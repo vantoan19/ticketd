@@ -19,6 +19,7 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[
 use crate::{Error, Workspace};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 // A stable scope for the one local person, independent of editing attribution.
 pub(crate) const LOCAL_PERSON: &str = "local-person";
@@ -47,8 +48,8 @@ pub struct InboxEntry {
 pub struct InboxAttention {
     /// Every entry, newest first.
     pub entries: Vec<InboxEntry>,
-    /// Each ticket that an agent moved to In review in an entry: where it stands now, so
-    /// an Undo of the review can be checked and restored.
+    /// Each ticket with an Inbox review entry: where it stands now, to guard decisions
+    /// and to verify an Undo before restoring it to Needs you.
     pub reviews: Vec<ReviewState>,
     /// The reminder each ticket with a reminder entry has now.
     pub reminders: Vec<ReminderState>,
@@ -60,6 +61,14 @@ pub struct ReviewState {
     pub reference: String,
     pub status: crate::Status,
     pub latest_status_change: Option<crate::HistoryEntry>,
+    /// The guarded-write number of the current local review transition.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status_history_number: Option<i64>,
+    /// The Inbox row proven to announce this transition.
+    pub current_review_entry_id: Option<i64>,
+    /// The transition signature when it can safely identify a saved Undo.
+    pub current_review_transition: Option<crate::HistoryEntry>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -87,8 +96,128 @@ fn entry_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<InboxEntry> {
     })
 }
 
-/// An entry where an agent, not the person, moved the ticket to In review.
-const AGENT_REVIEW: &str = "i.kind = 'status' AND i.to_value = 'In review' AND i.editing_agent IS NOT NULL AND i.editing_agent <> 'local-person'";
+/// An Inbox entry for a review transition.
+const REVIEW_ENTRY: &str = "i.kind = 'status' AND i.to_value = 'In review'";
+
+struct StatusTransition {
+    number: i64,
+    fields: crate::HistoryEntry,
+    sync_snapshot: bool,
+    entry_id: Option<i64>,
+}
+
+struct ReviewIdentity {
+    number: i64,
+    entry_id: Option<i64>,
+    transition: Option<crate::HistoryEntry>,
+}
+
+fn review_identities(
+    connection: &Connection,
+    entries: &[InboxEntry],
+) -> Result<HashMap<String, ReviewIdentity>, Error> {
+    let mut inbox_by_ticket: HashMap<&str, Vec<&InboxEntry>> = HashMap::new();
+    for entry in entries.iter().rev().filter(|entry| entry.kind == "status") {
+        inbox_by_ticket
+            .entry(&entry.reference)
+            .or_default()
+            .push(entry);
+    }
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT t.reference, h.number, h.from_value, h.to_value, h.timestamp, h.editing_agent, h.sync_snapshot,
+                CASE WHEN h.to_value = 'In review' THEN (
+                    SELECT i.id FROM workspace_events e
+                    JOIN inbox_entries i ON i.id = json_extract(e.current, '$._inbox_review[1]')
+                    WHERE e.at = h.timestamp AND e.ticket_id = h.ticket_id AND e.type = 'ticket.status_changed'
+                      AND json_extract(e.current, '$._inbox_review[0]') = h.number
+                      AND i.ticket_id = h.ticket_id AND i.person = ?1 AND {REVIEW_ENTRY}
+                ) END
+         FROM ticket_history h JOIN tickets t ON t.id = h.ticket_id
+         JOIN (
+             SELECT DISTINCT i.ticket_id FROM inbox_entries i WHERE i.person = ?1 AND {REVIEW_ENTRY}
+         ) reviews ON reviews.ticket_id = h.ticket_id
+         WHERE h.kind = 'status' AND t.status = 'In review'
+         ORDER BY h.number"
+    ))?;
+    let mut history_by_ticket: HashMap<String, Vec<StatusTransition>> = HashMap::new();
+    let mut rows = statement.query([LOCAL_PERSON])?;
+    while let Some(row) = rows.next()? {
+        history_by_ticket
+            .entry(row.get(0)?)
+            .or_default()
+            .push(StatusTransition {
+                number: row.get(1)?,
+                fields: crate::HistoryEntry {
+                    origin: None,
+                    kind: "status".into(),
+                    from_value: row.get(2)?,
+                    to_value: row.get(3)?,
+                    timestamp: row.get(4)?,
+                    editing_agent: row.get(5)?,
+                },
+                sync_snapshot: row.get(6)?,
+                entry_id: row.get(7)?,
+            });
+    }
+
+    let mut identities = HashMap::new();
+    for (reference, history) in history_by_ticket {
+        let Some(current) = history.last() else {
+            continue;
+        };
+        if current.sync_snapshot
+            || current.fields.to_value != "In review"
+            || history
+                .windows(2)
+                .any(|rows| rows[0].fields.to_value != rows[1].fields.from_value)
+        {
+            continue;
+        }
+
+        // The Inbox status rows are a subsequence of raw history: each was written
+        // after its history row in the same transaction. The earliest possible
+        // matches prove ownership only when the final match reaches the current
+        // number. Missed notifications and clock changes cannot make an earlier
+        // row own a later transition.
+        let mut remaining = history.iter().filter(|row| !row.sync_snapshot);
+        let mut matched = None;
+        for entry in inbox_by_ticket
+            .get(reference.as_str())
+            .into_iter()
+            .flatten()
+        {
+            let Some(row) = remaining.find(|row| {
+                row.fields.from_value == entry.from_value
+                    && row.fields.to_value == entry.to_value
+                    && row.fields.editing_agent == entry.editing_agent
+            }) else {
+                matched = None;
+                break;
+            };
+            matched = Some((row.number, entry.id));
+        }
+        let entry_id = current.entry_id.or_else(|| {
+            matched
+                .filter(|(number, _)| *number == current.number)
+                .map(|(_, id)| id)
+        });
+        // Existing Undo records store the transition fields, so expose that
+        // signature only when it identifies this one raw history row.
+        let transition = (!history
+            .iter()
+            .any(|row| row.number != current.number && row.fields == current.fields))
+        .then(|| current.fields.clone());
+        identities.insert(
+            reference,
+            ReviewIdentity {
+                number: current.number,
+                entry_id,
+                transition,
+            },
+        );
+    }
+    Ok(identities)
+}
 
 pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<(), Error> {
     tx.execute_batch("CREATE TABLE ticket_follows (person TEXT NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(id), PRIMARY KEY(person, ticket_id)); CREATE TABLE inbox_entries (id INTEGER PRIMARY KEY AUTOINCREMENT, person TEXT NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(id), kind TEXT NOT NULL, from_value TEXT NOT NULL, to_value TEXT NOT NULL, timestamp TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), read INTEGER NOT NULL DEFAULT 0); CREATE INDEX inbox_person_id ON inbox_entries(person, id DESC);")?;
@@ -123,6 +252,62 @@ pub(crate) fn record(
     // unattributed changes; changes attributed to an agent or a source still do.
     connection.execute("INSERT INTO inbox_entries (person, ticket_id, kind, from_value, to_value, editing_agent) SELECT person, ticket_id, ?2, ?3, ?4, ?5 FROM ticket_follows WHERE ticket_id = ?1 AND (?5 IS NOT NULL OR NOT EXISTS (SELECT 1 FROM sqlite_temp_master WHERE name = 'acting_person'))", params![ticket_id, kind, from, to, agent])?;
     Ok(())
+}
+
+pub(crate) struct ReviewNotificationBoundary {
+    event_id: i64,
+    entry_id: i64,
+}
+
+impl ReviewNotificationBoundary {
+    pub(crate) fn capture(connection: &Connection) -> Result<Self, Error> {
+        Ok(connection
+            .prepare_cached(
+                "SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'workspace_events'), 0),
+                        COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'inbox_entries'), 0)",
+            )?
+            .query_row([], |row| {
+                Ok(Self { event_id: row.get(0)?, entry_id: row.get(1)? })
+            })?)
+    }
+
+    pub(crate) fn record(
+        self,
+        connection: &Connection,
+        ticket: &str,
+        from: &str,
+        agent: Option<&str>,
+    ) -> Result<(), Error> {
+        let event: Option<(i64, String)> = connection
+            .prepare_cached(
+                "SELECT id, at FROM workspace_events
+                 WHERE id > ?2 AND ticket_id = ?1 AND type = 'ticket.status_changed'",
+            )?
+            .query_row(params![ticket, self.event_id], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .optional()?;
+        // The status history and event describe the same instant. The indexed
+        // timestamp finds candidates; the two stored numbers prove the match.
+        crate::history::record_at(
+            connection,
+            ticket,
+            "status",
+            from,
+            "In review",
+            agent,
+            event.as_ref().map(|(_, at)| at.as_str()),
+        )?;
+        if let Some((event, _)) = event {
+            connection.prepare_cached(&format!(
+                "UPDATE workspace_events SET current = json_set(current, '$._inbox_review', json_array(
+                    (SELECT MAX(number) FROM ticket_history WHERE ticket_id = ?3 AND kind = 'status'), i.id))
+                 FROM inbox_entries i WHERE workspace_events.id = ?1
+                   AND i.id > ?2 AND i.ticket_id = ?3 AND i.person = ?4 AND {REVIEW_ENTRY}",
+            ))?.execute(params![event, self.entry_id, ticket, LOCAL_PERSON])?;
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn remove_activity_entries(
@@ -355,7 +540,7 @@ impl Workspace {
     }
 
     /// Every Inbox entry, newest first, along with review state and active reminders.
-    /// Three queries, however long the Inbox is.
+    /// A fixed number of queries, however long the Inbox is.
     pub fn inbox_attention(&self) -> Result<InboxAttention, Error> {
         crate::read_scope::run(&self.connection, |connection| {
             let mut statement = connection.prepare_cached(&format!(
@@ -364,6 +549,7 @@ impl Workspace {
             let entries = statement
                 .query_map([LOCAL_PERSON], entry_from_row)?
                 .collect::<Result<Vec<_>, _>>()?;
+            let identities = review_identities(connection, &entries)?;
             let origin = crate::provenance::projection(
                 crate::provenance::Kind::Status,
                 "h.origin_id",
@@ -374,12 +560,12 @@ impl Workspace {
                      SELECT DISTINCT t.id, t.reference, t.status, t.number
                        FROM tickets t
                        JOIN inbox_entries i ON i.ticket_id = t.id
-                      WHERE i.person = ?1 AND {AGENT_REVIEW}
+                      WHERE i.person = ?1 AND {REVIEW_ENTRY}
                  ),
                  latest_status AS (
-                     SELECT ticket_id, kind, from_value, to_value, timestamp, editing_agent, origin_id
+                     SELECT ticket_id, number, kind, from_value, to_value, timestamp, editing_agent, origin_id
                        FROM (
-                         SELECT h.ticket_id, h.kind, h.from_value, h.to_value, h.timestamp, h.editing_agent, h.origin_id,
+                         SELECT h.ticket_id, h.number, h.kind, h.from_value, h.to_value, h.timestamp, h.editing_agent, h.origin_id,
                                 ROW_NUMBER() OVER (PARTITION BY h.ticket_id ORDER BY h.timestamp DESC, h.number DESC) AS rn
                            FROM visible_ticket_history h
                           WHERE h.ticket_id IN (SELECT id FROM review_tickets)
@@ -414,10 +600,15 @@ impl Workspace {
                 .collect::<Result<Vec<_>, _>>()?
                 .into_iter()
                 .map(|(reference, status, latest_status_change)| {
+                    let identity = identities.get(&reference);
                     Ok(ReviewState {
-                        reference,
                         status: status.parse()?,
                         latest_status_change,
+                        status_history_number: identity.map(|identity| identity.number),
+                        current_review_entry_id: identity.and_then(|identity| identity.entry_id),
+                        current_review_transition: identity
+                            .and_then(|identity| identity.transition.clone()),
+                        reference,
                     })
                 })
                 .collect::<Result<Vec<_>, Error>>()?;

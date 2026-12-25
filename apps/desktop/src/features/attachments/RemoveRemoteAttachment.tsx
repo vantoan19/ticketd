@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Trash2 } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { DialogShell } from "@/components/ui/dialog-shell";
+import "./file-dialog.css";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import {
@@ -102,9 +103,14 @@ export function RemoveRemoteAttachment({
       }}
       size="sm"
       title={`Remove ${file.display_name} from ticketd?`}
-      description="The file stays in Google Drive, with its sharing unchanged. Only ticketd's record of it goes, including for copies ticketd uploaded."
+      description={
+        <span data-file-dialog="remote">
+          This removes the file reference from ticketd. The original and its
+          sharing settings stay in Google Drive.
+        </span>
+      }
       primaryLabel="Remove from ticketd"
-      primaryIcon={<Trash2 />}
+      primaryIcon={<DesktopIcon name="Trash2" size={14} />}
       primaryVariant="destructive"
       initialFocus="cancel"
       blockedReason={

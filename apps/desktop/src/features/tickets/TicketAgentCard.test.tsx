@@ -272,7 +272,7 @@ test("a pending request replaces both working and ready for review, and answers 
   expect(screen.queryByRole("region", { name: "Ready for review" })).toBeNull();
   const deny = await within(card).findByRole("button", { name: "Deny" });
   expect(within(card).getByText(request.command)).toBeTruthy();
-  expect(within(card).getByText("/work/rate-limiter")).toBeTruthy();
+  expect(within(card).getByText(/\/work\/rate-limiter/)).toBeTruthy();
   const title = screen.getByRole("heading", { level: 1 });
   fireEvent.keyDown(title, { key: "3" });
   expect(bridge.invoke).not.toHaveBeenCalledWith(
@@ -302,7 +302,7 @@ test("a rejected answer keeps the chosen button focused and the same shortcut ca
     name: "Allow in this Chat",
   });
   const deny = card.getByRole<HTMLButtonElement>("button", { name: "Deny" });
-  expect(card.getByText("/work/other-folder")).toBeTruthy();
+  expect(card.getByText(/\/work\/other-folder/)).toBeTruthy();
   expect(card.getByText(request.options[1]!.warning!)).toBeTruthy();
   deny.focus();
   fireEvent.keyDown(deny, { key: "2" });

@@ -334,6 +334,14 @@ test("a stack shows its complete contact sheet in home order and a tile opens it
   const selected = screen.getByRole("button", { name: "After dark" });
   act(() => onCommandsChange.mock.lastCall?.[0]?.back?.());
   expect(document.activeElement).toBe(selected);
+  // Search opens a file while Files is already on screen.
+  const found = rows.find(
+    ({ attachment }) => attachment.display_name === "Before light",
+  )!;
+  act(() => onCommandsChange.mock.lastCall?.[0]?.show(found.attachment));
+  expect(
+    await screen.findByRole("heading", { name: "Before light" }),
+  ).toBeTruthy();
 });
 
 test("the contact sheet keeps the selected ticket when its opening file moves", async () => {

@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { Pencil, Plus } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
 import { Input } from "@/components/ui/input";
@@ -21,10 +21,12 @@ import { plansClient, type Plan } from "@/lib/api/plans";
 import { matchesShortcut } from "@/lib/shortcuts";
 import { useWaitingDelay } from "@/lib/waiting";
 import { useVisible } from "@/lib/workspace-reads";
+import { PlanRing } from "./PlanProgress";
 import { PlanOverviewWrapUp } from "./PlanOverviewWrapUp";
 import { PlanTicketsRail } from "./PlanTicketsRail";
 import type { ReportPlanActivity } from "./plan-last-look";
 import type { PlanOverviewWork } from "./plan-overview-work";
+import { reportRecordShown } from "./plan-record-shown";
 import { PlanRecordColumn } from "./record/PlanRecordColumn";
 import { usePlanFeed, usePlanRecord } from "./record/use-plan-record";
 import { usePlanAction, type PlanViewState } from "./usePlanView";
@@ -88,6 +90,10 @@ export function PlanOverview({
   const shown = useVisible() && activityVisible;
   const planShown = !beside && pane === "plan";
   const ticketsShown = beside || pane === "tickets";
+  useLayoutEffect(
+    () => (planShown ? reportRecordShown(plan.id) : undefined),
+    [plan.id, planShown],
+  );
   // Start the record and Activity feed in the same tick as the Plan view so
   // the column has no multi-round waterfall while `show_plan` settles.
   const { record: preloadedRecord } = usePlanRecord(plan.id, !beside);
@@ -144,7 +150,7 @@ export function PlanOverview({
   const switchRow = (
     <div className="plan-overview-switch">
       <SegmentedControl<NarrowPane>
-        aria-label="Show"
+        aria-label="Overview section"
         variant="section"
         value={pane}
         onValueChange={setPane}
@@ -160,6 +166,13 @@ export function PlanOverview({
           },
         ]}
       />
+      {/* A full page without Details still says how far the Plan is. */}
+      {!narrow && view && totalCount > 0 && (
+        <span className="plan-overview-switch-progress">
+          <PlanRing name={current.name} counts={view.counts} decorative />
+          {doneCount} of {totalCount} done
+        </span>
+      )}
       {narrow && view ? (
         <span className="plan-overview-switch-summary">
           {doneCount} of {totalCount} done
@@ -174,7 +187,7 @@ export function PlanOverview({
             disabled={state.pending}
             onClick={() => state.setAdding(true)}
           >
-            <Plus aria-hidden="true" />
+            <DesktopIcon name="Plus" size={14} />
             Add tickets
           </Button>
         )
@@ -216,6 +229,7 @@ export function PlanOverview({
                     state={state}
                     head={planShown ? head(titleId) : null}
                     wrapUp={narrow ? wrapUp : null}
+                    start={planShown && !ticketsShown}
                     visible={shown && planShown}
                     shortcutsActive={shown && planShown && selected === null}
                     onUnreadChange={setUnread}
@@ -388,7 +402,7 @@ function PlanPurpose({ plan, state }: { plan: Plan; state: PlanViewState }) {
           <span id={purposeId} className="plan-overview-purpose-text">
             {purpose || "Add purpose"}
           </span>
-          <Pencil aria-hidden="true" />
+          <DesktopIcon name="Pencil" size="inherit" />
         </button>
       )}
     </div>

@@ -1,17 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  BookOpen,
-  Bot,
-  FileText,
-  Folder,
-  Layers,
-  Paperclip,
-  Power,
-  Ticket,
-  Workflow,
-  Tags,
-  type LucideIcon,
-} from "lucide-react";
+  DesktopIcon,
+  type DesktopIconName,
+} from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { Item } from "@/components/ui/item";
 import { Progress } from "@/components/ui/progress";
@@ -20,20 +11,21 @@ import { windowClient } from "@/lib/api/window";
 import { syncApi, type SyncPendingItem } from "@/lib/sync-api";
 import { pendingCount, useSyncStatus } from "./sync-status";
 import "./sync.css";
+import "@/features/sync/review-dialogs.css";
 
-const ICONS: Record<SyncPendingItem["kind"], LucideIcon> = {
-  ticket: Ticket,
-  document: FileText,
-  workspace_instructions: BookOpen,
-  plan: Layers,
-  project: Folder,
-  automation_agent: Bot,
-  ticket_tag_layout: Tags,
-  ticket_tag_appearance: Tags,
-  automation: Workflow,
-  attachment: Paperclip,
-  attachment_tags: Tags,
-  record_origin: FileText,
+const ICONS: Record<SyncPendingItem["kind"], DesktopIconName> = {
+  ticket: "Ticket",
+  document: "FileText",
+  workspace_instructions: "BookOpen",
+  plan: "Layers",
+  project: "Folder",
+  automation_agent: "Bot",
+  ticket_tag_layout: "Tags",
+  ticket_tag_appearance: "Tags",
+  automation: "Workflow",
+  attachment: "Paperclip",
+  attachment_tags: "Tags",
+  record_origin: "FileText",
 };
 
 /** `count` is how many uploads wait; `pending` may list only the first of them. */
@@ -119,11 +111,10 @@ export function ExitDialog() {
             : "They are saved on this computer and upload the next time ticketd is open."
       }
       primaryLabel={finishing ? "Quit now" : "Quit"}
-      primaryIcon={<Power />}
+      primaryIcon={<DesktopIcon name="Power" size={14} />}
       primaryVariant="destructive"
       cancelLabel="Keep open"
       showClose={false}
-      initialFocus="primary"
       blockedReason={null}
       size="sm"
       onSubmit={() => void windowClient.quit()}
@@ -142,11 +133,10 @@ export function ExitDialog() {
       )}
       <ul className="sync-pending" aria-label="Still uploading">
         {pending.map((item, index) => {
-          const Icon = ICONS[item.kind];
           return (
             <Item asChild key={index}>
               <li>
-                <Icon aria-hidden="true" />
+                <DesktopIcon name={ICONS[item.kind]} />
                 {item.reference && <Reference>{item.reference}</Reference>}
                 <span className="sync-pending-title">{item.title}</span>
               </li>

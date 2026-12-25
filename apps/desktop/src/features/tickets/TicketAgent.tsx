@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { TriangleAlert } from "lucide-react";
+import { TriangleAlert } from "@/lib/icons";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";

@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState, type KeyboardEvent } from "react";
-import { Ban, Check, ChevronDown, Upload } from "lucide-react";
+import { Ban, Check, ChevronDown, Upload } from "@/features/settings/icons";
 import { Button } from "@/components/ui/button";
 import {
   Command,
@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/popover-footer";
 import { Tooltip } from "@/components/ui/tooltip";
 import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   tagGlyph,
   tagGlyphs,
@@ -220,11 +221,8 @@ export function TagIconPicker({
                     >
                       {/* cmdk's option owns onPointerMove, so the name hangs on a span filling the cell. */}
                       <Tooltip content={glyph.label}>
-                        <span className="tag-icon-glyph">
-                          <glyph.icon
-                            aria-hidden
-                            className="text-secondary-foreground"
-                          />
+                        <span className="tag-icon-glyph text-secondary-foreground">
+                          <DesktopIcon name={glyph.icon} />
                         </span>
                       </Tooltip>
                     </CommandItem>

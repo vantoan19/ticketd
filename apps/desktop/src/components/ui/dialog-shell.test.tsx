@@ -35,8 +35,8 @@ test("a destructive confirm opens on Cancel and takes one of the three sizes", (
   const dialog = screen.getByRole("dialog", { name: "Move T-FV10 to Trash?" });
   expect(dialog.getAttribute("data-size")).toBe("sm");
   const close = within(dialog).getByRole("button", { name: "Close" });
-  expect(close.getAttribute("data-size")).toBe("icon-compact");
-  expect(close.parentElement?.className).toContain("top-4");
+  expect(close.getAttribute("data-size")).toBe("icon-sm");
+  expect(close.parentElement?.className).toContain("top-3");
   expect(document.activeElement).toBe(
     screen.getByRole("button", { name: "Cancel" }),
   );
@@ -111,7 +111,7 @@ test("a failed submit keeps the dialog open with the error above the footer", ()
       onOpenChange={vi.fn()}
       title="Add tag"
       primaryLabel="Add tag"
-      primaryHint="⌘↵"
+      primaryShortcut="dialog-submit-form"
       blockedReason={null}
       footerNote="Adds to 3 tickets."
       error="Couldn't add the tag. The workspace is read-only."
@@ -127,7 +127,7 @@ test("a failed submit keeps the dialog open with the error above the footer", ()
   const primary = within(dialog).getByRole("button", { name: "Add tag" });
   expect(primary).toBeTruthy();
   const hint = primary.querySelector('[data-slot="button-key-hint"]');
-  expect(hint?.textContent).toBe("⌘↵");
+  expect(hint?.textContent).toBe(isMacPlatform() ? "⌘↵" : "Ctrl+Enter");
   expect(hint?.getAttribute("aria-hidden")).toBe("true");
   expect(document.activeElement).toBe(screen.getByRole("textbox"));
 });

@@ -1,100 +1,437 @@
-/* Flow owns lane geometry; shared graph kit owns all visual roles. */
-.plan-flow {
+/* A Plan's Flow: three columns, a card per open ticket and a line per link. */
+.plan-map {
+  --map-pad: 12px;
+  --map-gap: 32px;
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
-  min-height: 0;
   min-width: 0;
-}
-.plan-flow-scroll {
-  flex: 1;
-  overflow: auto;
   min-height: 0;
-  padding: 16px 20px;
+  isolation: isolate;
+  contain: inline-size layout style;
+  background: var(--background);
+  color: var(--foreground);
 }
-.plan-flow-lanes {
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(280px, 1fr));
-  gap: 32px;
-  min-height: 100%;
-  min-width: 592px;
+.plan-map-top,
+.plan-map-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 12px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--text-ui-line);
+  white-space: nowrap;
 }
-.plan-flow-lanes[data-has-later] {
-  grid-template-columns: repeat(3, minmax(280px, 1fr));
-  min-width: 904px;
+.plan-map-top {
+  container-type: inline-size;
+  border-bottom: 1px solid var(--hairline);
 }
-/* A lane's panel arrives with its heading, not before it: the well fades in on
-   the same step as the heading (graph-kit sets --enter-step from the lane's
-   index), so no empty panel waits on screen for its contents. */
-@keyframes plan-flow-lane-in {
-  from {
-    background-color: transparent;
-  }
+.plan-map-foot {
+  border-top: 1px solid var(--border);
 }
-.plan-flow-lanes > .ui-graph-flow-lane {
-  animation: plan-flow-lane-in var(--dur-enter) var(--ease-out) backwards;
-  animation-delay: calc(
-    var(--stagger) * min(var(--enter-step, 0), var(--stagger-steps))
-  );
+.plan-map :is(.plan-map-top, .plan-map-foot) .ui-button svg {
+  width: 16px;
+  height: 16px;
 }
-.plan-flow-edges {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  z-index: 1;
-  overflow: visible;
+.plan-map :is(.plan-map-top, .plan-map-foot) .ui-button {
+  flex: none;
+  height: 28px;
+  gap: 8px;
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
 }
-/* The lines draw once both ends are in place and take longer than an entrance.
-   Those two ratios are the only times here that no token names, so they are
-   named: a line starts two entrances after the lane cascade begins and takes
-   1.75 entrances to draw (480ms and 420ms with --dur-enter at 240ms). Their
-   arrowheads fade in as they draw. All of it is zero under reduced motion and a
-   held key, because the durations scale --dur-enter. */
-.plan-flow-edges {
-  --edge-wait-entrances: 2;
-  --edge-draw-entrances: 1.75;
-  --dur-edge-wait: calc(var(--dur-enter) * var(--edge-wait-entrances));
-  --dur-edge-draw: calc(var(--dur-enter) * var(--edge-draw-entrances));
+.plan-map .plan-map-top .ui-button {
+  color: var(--icon-foreground);
 }
-.plan-flow-edges .ui-drawn {
-  animation:
-    ui-draw var(--dur-edge-draw) var(--ease-out) var(--dur-edge-wait) both,
-    plan-flow-edge-in var(--dur-edge-draw) var(--ease-out) var(--dur-edge-wait)
-      both;
+.plan-map .plan-map-top .ui-button[data-size="icon-sm"] {
+  width: 28px;
+  margin-left: -6px;
 }
-@keyframes plan-flow-edge-in {
-  from {
-    opacity: 0;
-  }
+.plan-map .plan-map-top .ui-button:hover {
+  background: var(--hover);
+  color: var(--foreground);
 }
-.plan-flow-footer {
+.plan-map .plan-map-top .ui-button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--foreground);
+  box-shadow: none;
+}
+.plan-map .plan-map-foot .ui-button[data-open-ticket] {
+  padding: 0 12px;
+  font-weight: 500;
+  box-shadow: none;
+}
+.plan-map-top strong {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.plan-map-top progress {
+  width: clamp(60px, 10cqi + 2.4px, 144px);
+  height: 5px;
+  overflow: hidden;
+  appearance: none;
+  border: 0;
+  border-radius: var(--radius-segment);
+  background: var(--accent);
+}
+.plan-map-top progress::-webkit-progress-bar {
+  background: var(--accent);
+}
+.plan-map-top progress::-webkit-progress-value {
+  border-radius: var(--radius-segment);
+  background: var(--foreground);
+}
+.plan-map-counts {
   display: flex;
   align-items: center;
-  gap: 18px;
-  padding: 0 20px 12px;
-  min-height: 32px;
-  flex-wrap: wrap;
+  gap: 12px;
+  margin-inline-start: 8px;
 }
-.plan-flow-footer [data-slot="button"] {
-  margin-left: auto;
+.plan-map-counts > span,
+.plan-map-why,
+.plan-map-meta > span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
-.plan-flow-notice {
+.plan-map-counts > span {
+  gap: 5px;
+}
+.plan-map :is(.plan-map-counts, .plan-map-meta, .plan-map-why) svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.plan-map [data-group="Ready"] > svg {
+  color: var(--icon-positive);
+}
+.plan-map [data-group="In progress"] > svg {
+  color: var(--icon-progress);
+}
+.plan-map [data-group="In review"] > svg {
+  color: var(--icon-review);
+}
+.plan-map [data-group="Blocked"] > svg {
+  color: var(--error-foreground);
+}
+.plan-map-size,
+.plan-map-space {
+  margin-inline-start: auto;
+}
+.plan-map-size {
+  font-variant-numeric: normal;
+}
+.plan-map-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--map-pad);
+  scroll-padding: 66px var(--map-pad) 12px;
+}
+.plan-map-grid {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--map-gap);
+  min-width: 730px;
+  min-height: 100%;
+}
+.plan-map-well {
+  position: relative;
+  min-width: 0;
+  padding: 0 8px 8px;
+  border-radius: var(--radius-panel);
+  background: var(--column);
+}
+.plan-map-head {
+  position: sticky;
+  top: calc(-1 * var(--map-pad));
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  height: 58px;
+  padding: 0 13px;
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+  background: var(--column);
+}
+.plan-map-scroll[data-scrolled] .plan-map-head {
+  border-radius: 0;
+}
+.plan-map-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.plan-map-head strong {
+  font-size: var(--text-row);
+  font-weight: 500;
+  line-height: var(--text-row-line);
+}
+.plan-map-head small,
+.plan-map-stack > p {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.plan-map-head > span {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.plan-map-stack {
+  position: relative;
+  min-height: 36px;
+}
+.plan-map-stack > p {
+  margin: 0;
+  padding: 8px 13px;
+}
+.plan-map-card {
   position: absolute;
-  inset: 48px 0 0;
+  left: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  min-height: 86px;
+  padding: 12px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-card);
+  background: var(--card);
+  color: var(--foreground);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--dur-2) var(--ease-out);
+}
+.plan-map-card:is([data-adjacent], :hover) {
+  border-color: var(--control-boundary);
+}
+.plan-map-card[aria-pressed="true"] {
+  border-color: var(--foreground);
+  box-shadow: inset 0 0 0 0.5px var(--foreground);
+}
+.plan-map-card:focus-visible {
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-offset);
+}
+.plan-map-card strong {
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.plan-map-meta,
+.plan-map-why {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--text-caption-line);
+}
+.plan-map-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.plan-map-meta > span:last-child {
+  color: var(--icon-foreground);
+  white-space: nowrap;
+}
+.plan-map-card[aria-pressed="true"] .plan-map-meta > span:first-child {
+  color: var(--foreground);
+}
+.plan-map .plan-map-meta .ticket-agent-signal-label {
+  color: var(--icon-foreground);
+}
+.plan-map
+  .plan-map-meta
+  .ticket-agent-signal[data-waiting]
+  .ticket-agent-signal-label {
+  color: var(--icon-caution);
+}
+.plan-map .plan-map-meta .ticket-agent-signal .chat-spin {
+  width: 12px;
+  height: 12px;
+}
+.plan-map-lines {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  fill: none;
+  stroke: var(--control-boundary);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.15;
+}
+.plan-map-lines [data-lit] {
+  stroke: var(--foreground);
+  stroke-width: 1.6;
+}
+.plan-map-lines circle {
+  fill: var(--card);
+}
+.plan-map-foot > button:first-child {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  min-width: 108px;
+  margin-left: -4px;
+  padding: 0 8px;
+  overflow: hidden;
+  border-radius: var(--radius);
+  text-align: left;
+  cursor: pointer;
+}
+.plan-map-foot > button:first-child:hover {
+  background: var(--hover);
+}
+.plan-map-foot > button:first-child svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.plan-map-foot > button:first-child strong {
+  overflow: hidden;
+  color: var(--foreground);
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+.plan-map-links {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+}
+.plan-map-links button {
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.plan-map-links button:hover {
+  background: var(--accent);
+}
+.plan-map-links i,
+.plan-map-list i {
+  margin-left: 6px;
+  color: var(--muted-foreground);
+  font-style: normal;
+}
+.plan-map-list {
+  width: min(380px, calc(100vw - 32px));
+  padding: 4px;
+}
+.plan-map-search [data-slot="command-input-wrapper"] {
+  height: 32px;
+}
+.plan-map-search [data-slot="command-input-wrapper"]:focus-within {
+  outline: var(--focus-field-outline-width) solid var(--input-focus);
+  outline-offset: 1px;
+}
+.plan-map-search [data-slot="command-list"] {
+  max-height: min(340px, 43vh);
+  padding-top: 8px;
+}
+.plan-map-search [data-slot="command-group"] {
+  padding: 0;
+}
+.plan-map-search [data-slot="reference"] {
+  min-width: 60px;
+  color: var(--muted-foreground);
+  font-family: inherit;
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+}
+.plan-map-list-title {
+  margin: 0;
+  padding: 4px 8px 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.plan-map-list-title + div {
+  max-height: min(340px, 43vh);
+  overflow-y: auto;
+  padding-top: 4px;
+}
+.plan-map-list-title + div button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-align: left;
+  cursor: pointer;
+}
+.plan-map-list-title + div button:is(:hover, :focus-visible) {
+  background: var(--recessed);
+  outline-offset: -2px;
+}
+.plan-map-list-title + div svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.plan-map-list-title + div small {
+  flex: none;
+  min-width: 60px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+}
+.plan-map-list-title + div span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plan-map-list-title + div i {
+  flex: none;
+  margin-left: auto;
+  padding-left: 8px;
+  font-size: var(--text-caption);
+}
+.plan-map-notice {
+  position: absolute;
+  inset: 58px 0 0;
   display: flex;
   align-items: center;
   justify-content: center;
 }
-
-.plan-flow-placeholder {
-  height: 86px;
+.plan-map-placeholder {
   width: 100%;
+  height: 86px;
 }
 
-/* The Flow in the list pane's place: the Plan's compact header over the lanes. */
+/* The Flow in the list pane's place: the Plan's compact header over the columns. */
 .plan-flow-pane {
   display: flex;
   flex-direction: column;
@@ -102,26 +439,51 @@
   min-width: 0;
   contain: inline-size layout style;
 }
-/* A ticket beside the Flow keeps its minimum width; the lanes share the rest
-   instead of scrolling sideways. */
-.plan-flow-pane[data-beside] .plan-flow-scroll {
-  padding-inline: 12px;
-  overflow-x: hidden;
+
+.plan-map[data-width~="max-850"] {
+  --map-gap: 24px;
 }
-.plan-flow-pane[data-beside] .plan-flow-lanes,
-.plan-flow-pane[data-beside] .plan-flow-lanes[data-has-later] {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  min-width: 0;
+:where([data-width~="max-850"]) .plan-map-card {
+  padding: 12px 8px;
 }
-.plan-flow-pane[data-beside] .plan-flow-lanes[data-has-later] {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+:where([data-width~="max-850"]) :is(.plan-map-head, .plan-map-stack > p) {
+  padding-inline: 9px;
 }
-.plan-flow-pane[data-beside]
-  .plan-flow-lanes[data-has-later]
-  > .ui-graph-flow-lane {
-  padding: 10px;
+:where([data-width~="max-850"]) .plan-map-counts {
+  gap: 8px;
+  margin-inline-start: 4px;
 }
-.plan-flow-pane[data-beside] .plan-flow-footer {
-  padding-inline: 12px;
+:where([data-width~="max-850"]) .plan-map-top progress {
+  width: 60px;
+}
+:where([data-width~="max-773"]) .plan-map-counts {
+  display: none;
+}
+:where([data-width~="max-728"]) .plan-map-top progress,
+:where([data-width~="max-728"]) .plan-map-links {
+  display: none;
+}
+:where([data-width~="max-728"]) .plan-map-scroll {
+  scroll-snap-type: x proximity;
+}
+:where([data-width~="max-728"]) .plan-map-well {
+  scroll-snap-align: start;
+}
+:where([data-width~="max-728"]) .plan-map-foot > button:first-child {
+  margin-right: auto;
+}
+:where([data-width~="max-700"]) .plan-map-grid {
+  min-width: 800px;
+}
+:where([data-width~="max-510"]) .plan-map .plan-map-top .ui-button {
+  padding-inline: 7px;
+}
+:where([data-width~="max-510"]) .plan-map-foot > button:first-child strong {
+  display: none;
+}
+.plan-map[data-width~="max-450"] .plan-map-top {
+  gap: 4px;
+}
+.plan-map-meta .ticket-agent-marks {
+  gap: 5px;
 }

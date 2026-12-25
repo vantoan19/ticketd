@@ -6,3 +6,9 @@
   line-height: var(--text-caption-line);
   color: var(--muted-foreground);
 }
+
+@media (max-width: 480px) {
+  .settings-page .setup-checklist [data-slot="steps"] [data-slot="step"] {
+    padding-inline: 12px;
+  }
+}

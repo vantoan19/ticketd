@@ -272,7 +272,7 @@ test("a failed fold keeps the header focused and other rows available for retry"
   );
 });
 
-test("file rows show the whole file name and tell when and where they were added", async () => {
+test("file rows name the file and tell when and where they were added", async () => {
   const now = new Date(2026, 10, 28, 18, 0);
   vi.setSystemTime(now);
   const pictureName =
@@ -343,11 +343,17 @@ test("file rows show the whole file name and tell when and where they were added
   try {
     render(<AttachmentLibrary />, { wrapper: TestReads });
     const picture = await screen.findByRole("button", { name: pictureName });
-    expect(within(picture).getByText(pictureName)).toBeTruthy();
+    // One line, cut in the middle; the two parts still spell the whole name.
+    expect(picture.querySelector(".attachment-name-line")?.textContent).toBe(
+      pictureName,
+    );
     expect(
       screen.getByRole("button", {
         name: pictureName,
-        description: `${today.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} · T-REVIEW`,
+        // A picture says its type and size too.
+        description: new RegExp(
+          `^${today.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} · .+ · T-REVIEW$`,
+        ),
       }),
     ).toBe(picture);
     expect(
@@ -481,7 +487,9 @@ test.each([4, 1001])(
     expect(requests.map((ids) => ids.length)).toEqual([3]);
     expect(requests[0]).toEqual(["image-1", "image-2", "image-3"]);
 
-    const group = screen.getByRole("button", { name: `Release ${count}` });
+    const group = screen.getByRole("button", {
+      name: `Release ${count.toLocaleString("en-US")}`,
+    });
     group.focus();
     fireEvent.keyDown(group, { key: "ArrowDown" });
     expect(document.activeElement).toBe(stack);
@@ -1174,3 +1182,46 @@ test.each(["current", "recent"] as const)(
     );
   },
 );
+
+test("a row folded away is not the keyboard's stop, and closing its file brings it back", async () => {
+  // A ticket each, so the files do not stack into one row.
+  const files = Array.from({ length: 12 }, (_, index) => ({
+    ...row(`Trace ${index + 1}`),
+    home: { ...home, id: `ticket-${index}`, reference: `T-TR${index}` },
+  }));
+  mockFileViewReads(async (command, args) => {
+    if (command === "current_work_attachments")
+      return {
+        current: files.length,
+        groups: [{ plan, files }],
+        finished: 0,
+        unused: 0,
+        unused_size_bytes: 0,
+      };
+    if (command === "attachment_availability") return [];
+    if (command === "attachment_preview")
+      return {
+        attachment: files.at(-1)!.attachment,
+        status: "unsupported",
+        message: null,
+        media_type: null,
+        can_open: false,
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    return bridgeDefault(command, args);
+  });
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(await screen.findByRole("button", { name: "Show 4 more" }));
+  fireEvent.click(screen.getByRole("button", { name: "Trace 12" }));
+  const opened = await screen.findByRole("heading", { name: "Trace 12" });
+  const fewer = screen.getByRole("button", { name: "Show fewer" });
+  fireEvent.click(fewer);
+  const list = screen.getByRole("region", { name: "Files" });
+  expect(list.querySelector("[tabindex='0']")).toBeTruthy();
+  fireEvent.keyDown(opened, { key: "Escape" });
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Trace 12" }),
+    ),
+  );
+});

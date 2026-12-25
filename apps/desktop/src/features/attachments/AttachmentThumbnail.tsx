@@ -1,30 +1,24 @@
-import { useState, type Ref } from "react";
 import {
-  Archive,
-  File,
-  FileAudio,
-  FileCode,
-  FileImage,
-  FileSpreadsheet,
-  FileText,
-  FileVideo,
-} from "lucide-react";
+  DesktopIcon,
+  type DesktopIconName,
+} from "@/components/ui/desktop-icon";
+import { useState, type Ref } from "react";
 import type { ThumbnailAvailability } from "@/features/sync-review/availability";
 import type { Attachment } from "@/lib/api/attachments";
 import { useNearStill, type Still } from "./attachment-still";
 import { fileType, type FileFamily } from "./file-words";
 import "./attachment-thumbnail.css";
 
-const ICONS: Record<FileFamily, typeof File> = {
-  image: FileImage,
-  audio: FileAudio,
-  video: FileVideo,
-  text: FileText,
-  code: FileCode,
-  table: FileSpreadsheet,
-  pdf: FileText,
-  archive: Archive,
-  file: File,
+const ICONS: Record<FileFamily, DesktopIconName> = {
+  image: "FileImage",
+  audio: "FileHeadphone",
+  video: "FilePlay",
+  text: "FileText",
+  code: "FileCode",
+  table: "FileSpreadsheet",
+  pdf: "FileText",
+  archive: "Archive",
+  file: "File",
 };
 
 /** The glyph of a file's family: image, audio, video, text, code, table, archive (AT-24). */
@@ -35,8 +29,9 @@ export function FileIcon({
   family: FileFamily;
   className?: string;
 }) {
-  const Icon = ICONS[family];
-  return <Icon aria-hidden="true" {...(className && { className })} />;
+  const icon = <DesktopIcon name={ICONS[family]} size="inherit" />;
+  // The class goes on a wrapper: the icon's own look is not restyled.
+  return className ? <span className={className}>{icon}</span> : icon;
 }
 
 type ThumbnailSize =
@@ -119,7 +114,12 @@ export function AttachmentThumbnailFrame({
         />
       )}
       {pdf && (
-        <img src={pdf.url} alt="" onError={() => setFailedPdf(pdf.url)} />
+        <img
+          data-paper=""
+          src={pdf.url}
+          alt=""
+          onError={() => setFailedPdf(pdf.url)}
+        />
       )}
     </span>
   );

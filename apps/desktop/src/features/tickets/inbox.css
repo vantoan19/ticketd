@@ -3,6 +3,7 @@
 /* The Inbox is the list half of a triage split (S6): rows in the ticket
    row's anatomy, full width of the pane, the detail opening beside it. */
 .inbox {
+  container: inbox / inline-size;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -16,28 +17,40 @@
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  padding: 4px 0 64px;
+  padding-bottom: 48px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* With no entry to show, the empty state sits in the middle of the pane. */
+.inbox-body > .ui-empty:only-child {
+  margin-block: auto;
+}
+.inbox-body .ui-empty .ui-icon-tile {
+  border-radius: var(--radius);
+  background: var(--recessed);
+  color: var(--icon-foreground);
+}
+.inbox-body .ui-empty-sentence {
+  max-width: 300px;
 }
 /* Attention groups use quiet headings above inset rows (S08). */
 .inbox section h2 {
   position: sticky;
-  /* Cancel the scroll container’s initial list inset at the sticky edge. */
-  top: -4px;
+  top: 0;
   z-index: 1;
   display: flex;
+  flex: none;
   align-items: center;
   height: 36px;
   gap: 8px;
-  margin: 6px 8px 0;
-  padding: 0 10px 0 12px;
-}
-.inbox section h2[data-stuck] {
-  margin-inline: 0;
-  padding-inline: 20px 18px;
+  margin: 0;
+  padding: 0 16px;
 }
 .inbox section:first-of-type h2 {
-  margin-top: 0;
+  height: 40px;
+}
+.inbox section + section {
+  margin-top: 32px;
 }
 .inbox-entries {
   margin: 0;
@@ -48,22 +61,24 @@
   display: flex;
   align-items: flex-start;
   min-width: 0;
+  min-height: 64px;
   margin: 0 8px;
   gap: 8px;
-  padding: 10px 10px 10px 8px;
+  padding: 12px 8px;
 }
 .inbox-dot {
   display: flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 10px;
+  width: 6px;
   height: 20px;
 }
 .inbox-ticket {
   display: flex;
   flex: 1;
   flex-direction: column;
+  gap: 2px;
   min-width: 0;
   padding: 0;
 }
@@ -76,7 +91,7 @@
 .inbox-icon {
   display: flex;
   flex: none;
-  width: 22px;
+  width: 20px;
   height: 20px;
   align-items: center;
   justify-content: center;
@@ -93,7 +108,9 @@
 /* Unread: weight 500 and the dot (list I-02). */
 .inbox-summary {
   display: block;
-  padding-left: 30px;
+  padding-left: 28px;
+  /* The summary runs under the time, to the row's edge. */
+  margin-inline-end: -38px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -106,6 +123,16 @@
 .inbox-entry[data-static] .inbox-ticket {
   cursor: default;
 }
+.inbox-more {
+  position: absolute;
+  right: 8px;
+  bottom: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.inbox-entry:has(> .inbox-more) .inbox-summary {
+  padding-right: 64px;
+}
 /* The time sits on the trailing edge; actions overlay it (list I-06). */
 .inbox-trailing {
   position: relative;
@@ -113,37 +140,123 @@
   flex: none;
   align-items: center;
   justify-content: flex-end;
-  min-width: 40px;
+  min-width: 30px;
   height: 20px;
-  padding-left: 8px;
 }
 .inbox-actions {
   position: absolute;
-  top: -6px;
-  right: 0;
+  top: -4px;
+  right: -4px;
   display: flex;
-  gap: 2px;
+}
+/* The header's button, in the design's 13px with an 8px icon gap. */
+.inbox > .ui-pane-header .ui-button {
+  gap: 8px;
+  padding-inline: 8px;
 }
 .inbox-snooze-time {
   margin-left: auto;
   padding-left: 12px;
 }
 
+/* "N new": the rows that wait while the person reads. */
+.inbox [data-inbox-new] {
+  height: 28px;
+  margin-inline-start: 4px;
+  padding-inline: 8px;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
 .inbox-triage-document {
-  max-width: 704px;
+  max-width: 784px;
   width: 100%;
   margin-inline: auto;
   align-self: center;
-  padding: 26px 32px 0;
+  padding: 32px 32px 0;
 }
-:where(.ticket-detail[data-width~="max-480"]) .inbox-triage-document {
-  padding: 18px 16px 0;
+:where(.ticket-detail[data-width~="max-719"]) .inbox-triage-document {
+  padding: 24px 24px 0;
+}
+:where(.ticket-detail[data-width~="max-519"]) .inbox-triage-document {
+  padding: 16px 16px 0;
+}
+/* A narrow card keeps the actions and drops their key caps. */
+.ticket-detail[data-width~="max-640"] .inbox-triage-lip .ui-button-key-hint {
+  display: none;
+}
+.ticket-detail[data-width~="max-640"] .inbox-triage-card {
+  padding: 12px;
+}
+.ticket-detail[data-width~="max-640"]
+  .inbox-triage-lip
+  > .ui-card-footer[data-size="wide"] {
+  padding: 8px;
+  gap: 4px;
+  justify-content: flex-start;
+}
+.ticket-detail[data-width~="max-640"] .inbox-triage-lip .ui-footer-trailing {
+  gap: 4px;
+}
+.ticket-detail[data-width~="max-519"] .inbox-triage-lip .ui-footer-trailing {
+  display: contents;
+}
+.ticket-detail[data-width~="max-519"]
+  .inbox-triage-lip
+  .ui-footer-trailing:not(:has([data-variant="outline"]))
+  > :last-child:has([data-variant="default"]),
+.ticket-detail[data-width~="max-519"]
+  .inbox-triage-lip
+  .ui-footer-trailing:not(:has([data-variant="outline"]))
+  > [data-variant="default"]:last-child {
+  margin-inline-start: auto;
+}
+/* A review's two decisions take their own line together. */
+.ticket-detail[data-width~="max-519"]
+  .inbox-triage-lip
+  > .ui-card-footer:has([data-triage-send-back])::after {
+  content: "";
+  flex-basis: 100%;
+  order: 1;
+}
+.ticket-detail[data-width~="max-519"]
+  .inbox-triage-lip
+  .ui-footer-trailing
+  > [data-triage-send-back] {
+  order: 2;
+  margin-inline-start: auto;
+}
+.ticket-detail[data-width~="max-519"]
+  .inbox-triage-lip
+  .ui-footer-trailing
+  > [data-triage-send-back]
+  ~ * {
+  order: 2;
+  margin-inline-start: 0;
+}
+/* The Ticket under the triage card starts as close as the card does above. */
+.ticket-detail
+  .detail-scroll:has(> .inbox-triage-document)
+  > .detail-content
+  > .detail-document:not(.grid) {
+  padding-top: 32px;
+}
+.ticket-detail[data-width~="max-719"]
+  .detail-scroll:has(> .inbox-triage-document)
+  > .detail-content
+  > .detail-document:not(.grid) {
+  padding-top: 24px;
+}
+.ticket-detail[data-width~="max-519"]
+  .detail-scroll:has(> .inbox-triage-document)
+  > .detail-content
+  > .detail-document:not(.grid) {
+  padding-top: 16px;
 }
 .inbox-triage-document .ui-card-triage {
-  padding: 4px;
+  padding: 0;
 }
 .inbox-triage-card {
-  padding: 12px 14px;
+  padding: 16px 16px 12px;
 }
 .inbox-triage-header {
   display: flex;
@@ -162,12 +275,8 @@
   margin-inline-start: auto;
   flex-shrink: 0;
 }
-.inbox-triage-card > p {
-  max-width: 64ch;
-}
 .inbox-triage-summary {
-  margin: 6px 0 0;
-  max-width: 64ch;
+  margin: 8px 0 0;
 }
 .inbox-triage-summary[data-review] {
   display: -webkit-box;
@@ -175,30 +284,74 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
+.inbox-triage-lip[data-form],
+.inbox-triage-result {
+  padding: 12px 14px;
+  overflow-wrap: anywhere;
+}
+
 .inbox-triage-lip > .ui-card-footer[data-size="wide"] {
-  padding: 6px 6px 4px 8px;
-  gap: 6px 8px;
+  min-height: 48px;
+  padding: 8px 16px 8px 8px;
+  gap: 8px;
 }
-.inbox-triage-document [data-slot="card-footer"] {
-  gap: 6px 8px;
+.inbox-triage-lip
+  > .ui-card-footer[data-size="wide"]
+  > :is(.ui-footer-leading, .ui-footer-trailing) {
+  gap: 8px;
 }
-.inbox-triage-lip .ui-footer-leading,
-.inbox-triage-lip .ui-footer-trailing {
-  gap: 4px;
+.inbox-triage-lip > .ui-card-footer[data-size="wide"] .ui-button {
+  height: 28px;
+  min-height: 28px;
+  padding-inline: 8px;
+  gap: 8px;
 }
-.inbox-triage-document [data-slot="card-footer"] [data-slot="button"] {
-  padding-inline: 7px;
-  gap: 5px;
+.inbox-triage-lip > .ui-card-footer[data-size="wide"] .ui-button > svg {
+  width: 14px;
+  height: 14px;
+}
+.inbox-triage-lip .ui-button-key-hint {
+  min-width: 0;
+}
+.inbox-triage-card [data-triage-proof] {
+  max-width: 100%;
+  height: 28px;
+  margin: 8px 0 0 -4px;
+  padding-inline: 4px;
+  gap: 8px;
 }
 .inbox-triage-context {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
+}
+.inbox-triage-context .harness-mark {
+  inline-size: 24px;
+  block-size: 24px;
 }
 .inbox-triage-context svg {
   width: 16px;
   height: 16px;
+}
+/* What the agent said starts where its name does. */
+.inbox-triage-card[data-mark] .inbox-triage-summary {
+  padding-inline-start: 32px;
+}
+.inbox-triage-card[data-mark] > [data-triage-proof] {
+  margin-inline-start: 28px;
+  max-width: calc(100% - 28px);
+}
+:where(.ticket-detail[data-width~="max-480"])
+  .inbox-triage-card[data-mark]
+  .inbox-triage-summary {
+  padding-inline-start: 0;
+}
+:where(.ticket-detail[data-width~="max-480"])
+  .inbox-triage-card[data-mark]
+  > [data-triage-proof] {
+  margin-inline-start: -4px;
+  max-width: 100%;
 }
 .inbox-chat-detail {
   display: flex;
@@ -279,15 +432,42 @@
     min-height: 44px;
   }
 }
-.inbox-loading {
-  pointer-events: none;
+.inbox-triage-document .ui-footer-trailing > .ui-button {
+  color: var(--icon-foreground);
 }
-.inbox-loading-summary {
-  display: flex;
-  align-items: center;
-  height: var(--text-preview-line);
+/* Beside an open ticket the unread dot sits closer to its row. */
+@container inbox (width < 465px) {
+  .inbox-entry {
+    gap: 4px;
+  }
 }
-
 .ticket-detail[data-expanded] .inbox-triage-document {
   max-width: 760px;
+}
+@media (width < 660px) {
+  .inbox > .ui-pane-header > .ui-pane-header-title {
+    margin-inline-start: 4px;
+  }
+}
+
+/* Records that changed on two computers. */
+.inbox-conflicts h2 > .ui-button {
+  margin-inline-start: auto;
+  height: 28px;
+  min-height: 28px;
+  padding-inline: 8px;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.inbox-conflicts > .ui-button {
+  height: 28px;
+  min-height: 28px;
+  margin: 4px 0 0 44px;
+  padding-inline: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
 }

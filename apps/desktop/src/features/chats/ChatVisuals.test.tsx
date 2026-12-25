@@ -1047,7 +1047,7 @@ test("New Chat Suggested rows omit relative timestamps and git folders show comp
   expect(button("Worktree options: From main")).toBeTruthy();
 });
 
-test("a message that the pane later narrows to more than four lines offers Show more", async () => {
+test("a message that the pane later narrows to more than eight lines offers Show more", async () => {
   await show([
     {
       chat: chatState({ id: "c1", title: "Limiter" }),
@@ -1064,10 +1064,13 @@ test("a message that the pane later narrows to more than four lines offers Show 
   ]);
   expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   const box = document.querySelector<HTMLElement>(".chat-you > div")!;
-  Object.defineProperty(box, "clientHeight", { configurable: true, value: 80 });
+  Object.defineProperty(box, "clientHeight", {
+    configurable: true,
+    value: 160,
+  });
   Object.defineProperty(box, "scrollHeight", {
     configurable: true,
-    value: 100,
+    value: 240,
   });
   act(() => watching.get(box)?.([], {} as unknown as ResizeObserver));
   expect(screen.getByRole("button", { name: "Show more" })).toBeTruthy();
@@ -1140,4 +1143,61 @@ test("groups 2+ image and PDF sent attachments into .rich-media-grid and opens P
   expect(
     within(panel).getByRole("tab", { name: "audit.pdf", selected: true }),
   ).toBeTruthy();
+});
+
+test("a message that was never sent is sent once from the queue, and Edit takes it out", async () => {
+  const client = await show([
+    {
+      chat: chatState({
+        id: "c1",
+        title: "Limiter",
+        queue: [{ id: "u1", text: "Which orders used a gift card?" }],
+      }),
+      items: [
+        {
+          id: "u1",
+          at,
+          kind: "user",
+          text: "Which orders used a gift card?",
+          delivery: "not_sent",
+        },
+      ],
+    },
+  ]);
+  const sendNow = vi
+    .spyOn(client, "sendQueuedNow")
+    .mockReturnValue(new Promise<void>(() => {}));
+  const edit = vi.spyOn(client, "editQueued");
+  const send = vi.spyOn(client, "send");
+  // A second press while the first is on its way sends nothing more.
+  fireEvent.click(button("Send again"));
+  fireEvent.click(button("Send again"));
+  expect(sendNow.mock.calls).toEqual([["c1", "u1"]]);
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.click(button("Edit"));
+  await waitFor(() => expect(edit).toHaveBeenCalledWith("c1", "u1"));
+});
+
+test("a queued message names its files to the keyboard", async () => {
+  await show([
+    {
+      chat: chatState({
+        id: "c1",
+        title: "Limiter",
+        queue: [
+          {
+            id: "q1",
+            text: "Check these",
+            attachments: [
+              { id: "a", name: "refund.pdf", media_type: "application/pdf" },
+              { id: "b", name: "phone.png", media_type: "image/png" },
+            ],
+          },
+        ],
+      }),
+    },
+  ]);
+  const row = screen.getByRole("group", { name: "Check these" });
+  const files = document.getElementById(row.getAttribute("aria-describedby")!);
+  expect(files?.textContent).toBe("2 files: refund.pdf, phone.png");
 });

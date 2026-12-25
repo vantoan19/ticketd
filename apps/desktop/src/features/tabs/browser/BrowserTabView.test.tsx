@@ -277,10 +277,18 @@ describe("BrowserTabView", () => {
       "localhost:5174/tickets/T-1",
     );
 
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Address" }),
+    );
+    expect(client.navigate).not.toHaveBeenCalled();
+
     fireEvent.click(screen.getByRole("button", { name: "Address" }));
     const editInput = screen.getByRole("textbox", { name: "Address" });
     fireEvent.change(editInput, { target: { value: "vite.dev/guide" } });
     fireEvent.submit(editInput.closest("form")!);
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Address" }),
+    );
 
     await waitFor(() => {
       expect(client.navigate).toHaveBeenCalledWith(
@@ -411,6 +419,58 @@ describe("BrowserTabView", () => {
         true,
       );
     });
+  });
+
+  it("hides the native page behind the waiting line and counts each load from zero", async () => {
+    vi.useFakeTimers();
+    const { client, emit } = createMockBrowserClient();
+    render(
+      <TooltipProvider>
+        <BrowserTabView
+          tabId="browser-1"
+          owner={OWNER}
+          initialUrl="https://slow.example.com"
+          active
+          browserSupported
+          client={client}
+        />
+      </TooltipProvider>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(document.querySelector(".browser-wait")?.textContent).toBe(
+      "Waiting for slow.example.com · 10s",
+    );
+    expect(client.setVisible).toHaveBeenLastCalledWith("browser-1", false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Address" }));
+    const address = screen.getByRole("textbox", { name: "Address" });
+    fireEvent.change(address, { target: { value: "other.example.com" } });
+    await act(async () => {
+      fireEvent.submit(address.closest("form")!);
+    });
+    expect(document.querySelector(".browser-wait")).toBeNull();
+    expect(client.setVisible).toHaveBeenLastCalledWith("browser-1", true);
+
+    // The site answers and goes on fetching its pictures: the page stays in view.
+    act(() =>
+      emit({
+        kind: "navigation-state",
+        tabId: "browser-1",
+        owner: OWNER,
+        url: "https://other.example.com/",
+        loading: true,
+        canGoBack: true,
+        canGoForward: false,
+      }),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(document.querySelector(".browser-wait")).toBeNull();
+    expect(client.setVisible).toHaveBeenLastCalledWith("browser-1", true);
+    vi.useRealTimers();
   });
 
   it("integrates overlay screenshot-swap coordinator when ticketd dialogs and nested menus overlap", async () => {

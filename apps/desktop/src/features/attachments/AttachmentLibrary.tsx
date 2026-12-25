@@ -8,18 +8,7 @@ import {
   useState,
 } from "react";
 import type { PlaceStore } from "@/app/navigation";
-import {
-  Archive,
-  CloudDownload,
-  File,
-  Paperclip,
-  Plus,
-  RotateCcw,
-  Search,
-  SearchX,
-  Trash2,
-  Unlink,
-} from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -95,6 +84,7 @@ import {
 import { useFileActions } from "./use-file-actions";
 import { AttachmentRow } from "./AttachmentRow";
 import { PurgeAttachment } from "./PurgeAttachment";
+import { restoreQuarantinedFile } from "./preview-actions";
 import { RemoveRemoteAttachment } from "./RemoveRemoteAttachment";
 import { FILE_TYPE_LABELS, purged } from "./file-words";
 import {
@@ -120,6 +110,8 @@ export type AttachmentCommands = {
   open: (() => void) | null;
   more: (() => void) | null;
   back: (() => void) | null;
+  /** Opens a file's preview while Files is on screen. */
+  show: (file: Attachment) => void;
 };
 
 type Selection = {
@@ -137,6 +129,9 @@ type Selection = {
   | { kind: "file"; file: Attachment; renameRequest: number }
   | { kind: "sheet"; source: AttachmentStack["source"] }
 );
+
+/** From here on, Current work is too long for names over two lines. */
+const CROWDED_FILES = 100;
 
 export function AttachmentLibrary({
   onCommandsChange,
@@ -297,8 +292,17 @@ function Library({
   const returnTo = useRef<readonly (string | undefined)[] | "search" | null>(
     null,
   );
+  /** Set once Current work is read: it unfolds the group holding the row to return to. */
+  const revealRow = useRef<(rows: readonly (string | undefined)[]) => void>(
+    () => {},
+  );
   const closePreview = useCallback(() => {
     if (!selection) return;
+    revealRow.current([
+      selection.openingRow,
+      selection.anchor,
+      selection.stackId,
+    ]);
     returnTo.current =
       selection.kind === "sheet"
         ? [selection.stackId, selection.anchor, selection.openingRow]
@@ -349,8 +353,22 @@ function Library({
       open: previewCommands?.open ?? null,
       more: previewCommands?.more ?? null,
       back: selection ? closePreview : null,
+      show: (file) =>
+        setSelection({
+          kind: "file",
+          file,
+          anchor: file.id,
+          renameRequest: 0,
+        }),
     }),
-    [previewCommands, selection, closePreview, openSearch, setPicker],
+    [
+      previewCommands,
+      selection,
+      closePreview,
+      openSearch,
+      setPicker,
+      setSelection,
+    ],
   );
   useEffect(() => {
     onCommandsChange?.(commands);
@@ -456,6 +474,9 @@ function Library({
     groupedByTag,
     Boolean(openedContactSet || sheet),
   );
+  useLayoutEffect(() => {
+    revealRow.current = current.reveal;
+  });
   const browse = useBrowseFiles(
     { fileType, sort, quarantined, tagFilter },
     showBrowse && readNavigator,
@@ -792,18 +813,8 @@ function Library({
         : stackFallback,
   );
   function restore(file: Attachment) {
-    void attachments
-      .restore(file.id, crypto.randomUUID())
-      .then(() => {
-        changed();
-        statusLine.show({
-          message: `Restored ${file.display_name}`,
-          undo: async () => {
-            await attachments.quarantine(file.id, crypto.randomUUID());
-            changed();
-          },
-        });
-      })
+    void restoreQuarantinedFile(file, changed)
+      .then((outcome) => statusLine.show(outcome))
       .catch((reason: unknown) => {
         const failure = describeFailure(reason, `restore ${file.display_name}`);
         statusLine.show({
@@ -843,13 +854,13 @@ function Library({
       <>
         {canDownload && (
           <DropdownMenuItem onSelect={() => download(file)}>
-            <CloudDownload aria-hidden="true" />
+            <DesktopIcon name="CloudDownload" />
             Download
           </DropdownMenuItem>
         )}
         {canRestore && (
           <DropdownMenuItem onSelect={() => restore(file)}>
-            <RotateCcw aria-hidden="true" />
+            <DesktopIcon name="RotateCcw" />
             Restore
           </DropdownMenuItem>
         )}
@@ -861,7 +872,7 @@ function Library({
                 variant="destructive"
                 onSelect={() => setRemoving(file)}
               >
-                <Unlink aria-hidden="true" />
+                <DesktopIcon name="Unlink" />
                 Remove from ticketd…
               </DropdownMenuItem>
             )}
@@ -870,7 +881,7 @@ function Library({
                 variant="destructive"
                 onSelect={() => setPurging(file)}
               >
-                <Trash2 aria-hidden="true" />
+                <DesktopIcon name="Trash2" />
                 {file.purge_state === "pending"
                   ? "Finish deleting…"
                   : "Delete permanently…"}
@@ -899,15 +910,20 @@ function Library({
   const header = (
     <PaneHeader
       title={quarantined ? "Quarantine" : "Files"}
-      hideTitle={!quarantined}
+      hideTitle={false}
       leading={
         quarantined ? (
-          <ReturnCrumb origin="Files" onReturn={leaveQuarantine} />
+          <ReturnCrumb
+            origin="Files"
+            arrowSize={16}
+            onReturn={leaveQuarantine}
+          />
         ) : undefined
       }
       titleEditor={
         searching ? (
           <NavigatorSearch
+            clearIconSize={16}
             aria-label="Search files"
             placeholder="Search files…"
             value={search}
@@ -930,7 +946,7 @@ function Library({
               aria-keyshortcuts={ariaKeyShortcuts("attachments-search")}
               onClick={openSearch}
             >
-              <Search />
+              <DesktopIcon name="Search" />
             </IconButton>
           )}
           {(!libraryEmpty || searching) && (
@@ -940,7 +956,11 @@ function Library({
               onChange={chooseTagFilter}
               fileTypes={{
                 options: Object.entries(FILE_TYPE_LABELS).map(
-                  ([value, label]) => ({ value, label, icon: <File /> }),
+                  ([value, label]) => ({
+                    value,
+                    label,
+                    icon: <DesktopIcon name="File" />,
+                  }),
                 ),
                 selected: fileType,
                 onSelect: (value) => {
@@ -1002,29 +1022,31 @@ function Library({
               aria-keyshortcuts={ariaKeyShortcuts("attachments-add")}
               onClick={() => setPicker(true)}
             >
-              <Plus aria-hidden="true" />
+              <DesktopIcon name="Plus" />
             </IconButton>
           )}
         </>
       }
-    >
-      {!searching && !quarantined && (
-        <SegmentedControl
-          aria-label="Files view"
-          className="auto-cols-auto"
-          value={view}
-          onValueChange={setView}
-          options={[
-            {
-              value: "current",
-              label: "Current work",
-              ...(current.work ? { count: current.work.current } : {}),
-            },
-            { value: "recent", label: "Recent" },
-          ]}
-        />
-      )}
-    </PaneHeader>
+    />
+  );
+  // A library this full reads as a list: names give way rather than rows growing.
+  const crowded = (current.work?.current ?? 0) >= CROWDED_FILES;
+  const viewTabs = !searching && !quarantined && (
+    <div className="attachment-view-bar">
+      <SegmentedControl
+        aria-label="Files view"
+        value={view}
+        onValueChange={setView}
+        options={[
+          {
+            value: "current",
+            label: "Current work",
+            ...(current.work ? { count: current.work.current } : {}),
+          },
+          { value: "recent", label: "Recent" },
+        ]}
+      />
+    </div>
   );
   const renderRow = (
     row: AttachmentSearchResult | AttachmentBrowseRow,
@@ -1053,6 +1075,7 @@ function Library({
         }
         thumbnailStorage={thumbnailStorage(file.id)}
         open={selected?.id === file.id}
+        crowded={crowded}
         roving={roving.item(occurrenceId ?? file.id)}
         onOpen={() => selectFile(file, false, from)}
         onRename={() => selectFile(file, true, from)}
@@ -1068,7 +1091,7 @@ function Library({
   };
   const empty = (
     <EmptyState
-      icon={<Paperclip />}
+      icon={<DesktopIcon name="Paperclip" size="inherit" />}
       title={emptyCopy("attachments").title}
       description={emptyCopy("attachments").sentence}
     />
@@ -1076,21 +1099,21 @@ function Library({
   const quarantineCopy = emptyCopy("attachments-quarantine");
   const emptyQuarantine = (
     <EmptyState
-      icon={<Archive />}
+      icon={<DesktopIcon name="Archive" size="inherit" />}
       title={quarantineCopy.title}
       description={quarantineCopy.sentence}
     />
   );
   const emptyFiltered = (
     <EmptyState
-      icon={<SearchX />}
+      icon={<DesktopIcon name="SearchX" size="inherit" />}
       title="No matching files"
       description="Change or clear a filter."
     />
   );
   const emptyType = (
     <EmptyState
-      icon={<SearchX />}
+      icon={<DesktopIcon name="SearchX" size="inherit" />}
       title="No files of this type"
       action={
         <Button variant="outline" size="sm" onClick={() => chooseType("all")}>
@@ -1456,6 +1479,7 @@ function Library({
       <section
         ref={listPane}
         className="attachment-list-pane"
+        data-crowded={crowded || undefined}
         aria-label="Files"
         tabIndex={-1}
         hidden={!listShown}
@@ -1468,6 +1492,7 @@ function Library({
         }}
       >
         {header}
+        {viewTabs}
         {(fileType !== "all" || tagFilter) && (
           <div
             className="attachment-chip-row flex-wrap"
@@ -1703,6 +1728,7 @@ function Library({
       )}
       {purging && (
         <PurgeAttachment
+          key={purging.id}
           file={purging}
           onClose={() => setPurging(null)}
           onChanged={changed}
@@ -1744,7 +1770,8 @@ function NoSearchResults({
   });
   return (
     <EmptyState
-      icon={<SearchX />}
+      role="status"
+      icon={<DesktopIcon name="SearchX" size={20} />}
       title={copy.title}
       description={copy.sentence}
       action={

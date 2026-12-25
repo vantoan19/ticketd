@@ -1,6 +1,6 @@
 import { GithubMark } from "@/features/settings/sources/GithubMark";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
-import { useNow } from "@/lib/use-now";
+import { useNow, useNowSelector } from "@/lib/use-now";
 import {
   memo,
   useCallback,
@@ -16,17 +16,8 @@ import {
   type ReactNode,
 } from "react";
 import { m, useIsPresent, type MotionStyle } from "motion/react";
-import {
-  AlarmClock,
-  Bot,
-  ChevronRight,
-  Cloud,
-  CornerDownRight,
-  Folder,
-  Layers,
-  LoaderCircle,
-  Plus,
-} from "lucide-react";
+import { ChevronRight, Cloud, LoaderCircle } from "@/lib/icons";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { Item } from "@/components/ui/item";
 import { IconButton } from "@/components/ui/icon-button";
@@ -69,6 +60,7 @@ import { groupTickets } from "./ticket-groups";
 import {
   progressSummary,
   readiness,
+  blockedLabel,
   readinessLabel,
   readyForReview,
   rowContextItem,
@@ -103,7 +95,7 @@ type Mounted = {
   still: ReadonlySet<string>;
 };
 
-/** The shortest a row is, in px (list rows are 36px; Display can only make them taller). */
+/** The shortest a row or group heading is, in px. */
 const SHORTEST_ROW = 36;
 
 /**
@@ -250,6 +242,7 @@ function TicketRowFocus({
 export function TicketList({
   tickets,
   selected,
+  navigator = selected !== null,
   onOpen,
   bulkSelection,
   onToggle,
@@ -290,6 +283,8 @@ export function TicketList({
   reveal?: string | null;
   onRevealed?: () => void;
   selected: string | null;
+  /** Use the compact navigator when this List shares the screen with its reader. */
+  navigator?: boolean;
   onOpen: (reference: string, options?: RecordClickOptions) => void;
   bulkSelection: string[];
   onToggle: (reference: string) => void;
@@ -338,8 +333,19 @@ export function TicketList({
   /** Simple rows: one line, ending with the Ready or Blocked dot and the time. */
   simple?: boolean;
 }) {
-  const navigator = selected !== null;
   const attention = useInboxAttention();
+  const unreadUpdates = useMemo(
+    () =>
+      new Set(
+        attention?.entries
+          .filter(
+            (entry) =>
+              entry.kind === "activity" && !entry.read && !entry.deleted,
+          )
+          .map((entry) => entry.reference),
+      ),
+    [attention?.entries],
+  );
   const digest = useTicketAgentDigest();
   const ticketChats = new Map<string, ChatSummary>();
   for (const chat of digest === null ? (attention?.chats ?? []) : []) {
@@ -392,6 +398,16 @@ export function TicketList({
   let referenceChars = 0;
   for (const { reference } of sticky.tickets)
     referenceChars = Math.max(referenceChars, reference.length);
+  // And the time column to the longest time: "2h", "25 Nov", "25 thg 11, 2025".
+  const timeChars = useNowSelector((now) => {
+    let longest = 0;
+    for (const ticket of sticky.tickets)
+      longest = Math.max(
+        longest,
+        timeWidth(visibleAge(ticket, now, navigator, trashView)),
+      );
+    return longest;
+  });
   const { conflicts } = useConflicts();
   const needsReview = new Set(
     conflicts.filter((item) => item.kind === "ticket").map((item) => item.id),
@@ -492,9 +508,16 @@ export function TicketList({
       {/* Once the last rows are leaving, the list's own padding closes with them. */}
       <ul
         className="ticket-rows"
+        data-grouped={Boolean(grouping && !singleStatus) || undefined}
         data-empty={entries.length === 0 || undefined}
         data-primary-artwork={primaryHasIcons || undefined}
-        style={{ "--reference-chars": referenceChars } as CSSProperties}
+        data-trash={trashView || undefined}
+        style={
+          {
+            "--reference-chars": referenceChars,
+            "--time-chars": timeChars,
+          } as CSSProperties
+        }
       >
         <Presence initial={mounted.cascading.size > 0}>
           {entries.map((entry, position) => {
@@ -583,7 +606,7 @@ export function TicketList({
                             grouping.onAdd?.(status, event.currentTarget)
                           }
                         >
-                          <Plus aria-hidden="true" />
+                          <DesktopIcon name="Plus" />
                         </IconButton>
                       </span>
                     )}
@@ -835,6 +858,9 @@ export function TicketList({
                       <RowFace
                         {...details}
                         grouped={Boolean(grouping && !singleStatus)}
+                        unreadUpdate={
+                          !ticket.trashed && unreadUpdates.has(ticket.reference)
+                        }
                       />
                       {prAttention && (
                         <span hidden id={descriptionId}>
@@ -965,19 +991,20 @@ export function SourcePill({
 }
 
 function ContextIcon({ kind }: { kind: RowContextKind | "unlinked" }) {
-  const props = { "aria-hidden": true } as const;
   // The Duplicate status glyph, never a copy icon (list R-06).
   if (kind === "duplicate")
     return <StatusIcon status="Duplicate" size={12} decorative />;
-  if (kind === "subticket") return <CornerDownRight {...props} />;
-  if (kind === "unlinked") return <Folder {...props} strokeDasharray="2 3" />;
-  return kind === "plan" ? <Layers {...props} /> : <Folder {...props} />;
+  if (kind === "subticket")
+    return <DesktopIcon name="CornerDownRight" size={14} />;
+  if (kind === "plan") return <DesktopIcon name="Layers" size={14} />;
+  return <DesktopIcon name="Folder" size={14} />;
 }
 
 type RowFaceProps = {
   ticket: BrowseTicket;
   /** The group header names the status, so the row's glyph has no tooltip. */
   grouped: boolean;
+  unreadUpdate: boolean;
   scope: RowScope;
   hideContext: boolean;
   simple: boolean;
@@ -1000,12 +1027,20 @@ type RowFaceProps = {
 const RowFace = memo(function RowFace({
   ticket,
   grouped,
+  unreadUpdate,
   ...details
 }: RowFaceProps) {
   return (
     <>
-      {grouped ? (
-        // The group header already names the status (list R-02).
+      {grouped && !details.navigator ? (
+        // The group header already shows the status icon visually (list R-02);
+        // keep the status in the row's accessible name without a text span.
+        <span
+          role="img"
+          aria-label={ticket.status}
+          className="ticket-row-status"
+        />
+      ) : grouped ? (
         <span className="ticket-row-status">
           <StatusIcon status={ticket.status} />
         </span>
@@ -1026,6 +1061,15 @@ const RowFace = memo(function RowFace({
         <Tooltip content={ticket.title} overflowOnly>
           <span className="ticket-title">{ticket.title}</span>
         </Tooltip>
+        {unreadUpdate && (
+          <span
+            role="img"
+            aria-label="Unread update"
+            className="ticket-row-unread"
+          >
+            <StatusDot tone="unread" size={6} />
+          </span>
+        )}
         <SourcePill ticket={ticket} showOnRowFocus={!details.prAttention} />
       </span>
       {details.navigator ? (
@@ -1099,6 +1143,7 @@ function RowDetails({
   const due = reminder && Date.parse(reminder) <= now;
   const live = linkedTicketSignal(chat);
   const showState = !hasAgentSignal || needsReview || unavailable;
+  const blocker = state.kind === "blocked" ? blockedLabel(state) : null;
   const label =
     prAttention?.label ??
     (needsReview
@@ -1111,8 +1156,8 @@ function RowDetails({
             ? "Needs reply"
             : live === "working"
               ? "Working"
-              : state.kind === "blocked"
-                ? readinessLabel(state)
+              : blocker
+                ? blocker
                 : due
                   ? "Reminder due"
                   : readyForReview(ticket)
@@ -1188,6 +1233,9 @@ function RowDetails({
           {!hasAgentSignal && (
             <span
               className="ticket-row-state"
+              data-blocker={
+                (blocker !== null && label === blocker) || undefined
+              }
               aria-label={prAttention ? undefined : label || undefined}
             >
               {prAttention ? (
@@ -1196,9 +1244,11 @@ function RowDetails({
                   labelClassName="ticket-row-state-label"
                 />
               ) : label ? (
-                <Tooltip content={label}>
+                <Tooltip
+                  content={label === blocker ? readinessLabel(state) : label}
+                >
                   <span
-                    className={`ticket-row-state-content ${label === "Working" ? "text-foreground" : label === "Approval needed" || state.kind === "blocked" ? "text-status-blocked" : ""}`}
+                    className={`ticket-row-state-content ${label === "Working" ? "text-foreground" : label === "Approval needed" ? "text-status-blocked" : ""}`}
                   >
                     {label === "Working" && chat ? (
                       <HarnessMark
@@ -1212,17 +1262,20 @@ function RowDetails({
                           name={update?.editing_agent ?? ""}
                         />
                       ) : (
-                        <Bot size={12} aria-hidden="true" />
+                        <DesktopIcon name="Bot" size={12} />
                       )
                     ) : label === "Reminder due" ? (
-                      <AlarmClock size={12} aria-hidden="true" />
+                      <DesktopIcon name="AlarmClock" size={12} />
                     ) : label === duplicate?.label &&
                       duplicate?.kind === "duplicate" &&
                       !needsReview &&
                       !unavailable ? (
                       <StatusIcon status="Duplicate" size={12} decorative />
                     ) : (
-                      <StatusDot tone="attention" size={6} />
+                      <StatusDot
+                        tone={label === blocker ? "blocked" : "attention"}
+                        size={6}
+                      />
                     )}
                     <span className="ticket-row-state-label">{label}</span>
                     {label === "Working" && (
@@ -1261,7 +1314,7 @@ function RowDetails({
                   decorative
                 />
               ) : (
-                <Bot size={12} aria-hidden="true" />
+                <DesktopIcon name="Bot" size={12} />
               )}
               <span>{update.editing_agent}:</span>
               <span className="ticket-row-update-brief">
@@ -1276,6 +1329,11 @@ function RowDetails({
       )}
     </>
   );
+}
+
+/** A time's length in Latin characters; a CJK glyph takes two. */
+function timeWidth(label: string) {
+  return label.length + (label.match(/[\u2e80-\uffff]/g)?.length ?? 0);
 }
 
 function visibleAge(

@@ -111,6 +111,9 @@ describe("TabsPanel shell, geometry & interactions", () => {
     expect(triggers[1]?.tabIndex).toBe(0);
     expect(triggers[1]?.getAttribute("aria-controls")).toBe(panelBody.id);
     expect(triggers[2]?.getAttribute("aria-controls")).toBe(panelBody.id);
+    expect(
+      within(tablist).getAllByRole("tab", { description: "Preview tab" }),
+    ).toEqual([triggers[1]]);
 
     const rows = tablist.querySelectorAll(".tabs-tab");
     expect(rows[0]?.classList.contains("tabs-tab-mid")).toBe(false);

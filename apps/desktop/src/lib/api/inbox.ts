@@ -33,6 +33,9 @@ const reviewStateSchema = lazySchema(() =>
     reference: z.string(),
     status: z.enum(ticketStatuses),
     latest_status_change: historyEntrySchema.nullable(),
+    status_history_number: z.number().int().positive().optional(),
+    current_review_entry_id: z.number().int().positive().nullish(),
+    current_review_transition: historyEntrySchema.nullish(),
   }),
 );
 

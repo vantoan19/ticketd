@@ -5,13 +5,9 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import {
-  ArrowUpRight,
-  CircleDashed,
-  CircleX,
-  LoaderCircle,
-} from "lucide-react";
+import { ArrowUpRight, CircleDashed, CircleX, LoaderCircle } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Disclosure } from "@/components/ui/disclosure";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Time } from "@/components/ui/time";
@@ -113,6 +109,7 @@ export function PullRequestReview({
           triggerRef={trigger}
           label={<OutcomeLabel>{content}</OutcomeLabel>}
           variant="caption"
+          iconSize={12}
           closeOnEscape
         >
           <div className="pull-request-outcome-details">
@@ -182,7 +179,7 @@ function ChecksFailed({ label, stale }: { label: string; stale: boolean }) {
       className="pull-request-check-failure"
       data-stale={stale ? "" : undefined}
     >
-      <CircleX aria-hidden="true" />
+      <DesktopIcon name="CircleX" size="inherit" />
       {label}
     </span>
   );
@@ -280,6 +277,7 @@ export function PullRequestChecks({
           ref={fallback}
           label={<OutcomeLabel>{status}</OutcomeLabel>}
           variant="caption"
+          iconSize={12}
           closeOnEscape
           triggerRef={trigger}
         >
@@ -401,7 +399,9 @@ function CheckRow({
             data-stale={stale ? "" : undefined}
           />
         )}
-        <span className="truncate">{check.name}</span>
+        <span className="whitespace-normal wrap-anywhere text-start">
+          {check.name}
+        </span>
         <ArrowUpRight data-icon="inline-end" />
       </Button>
       <span

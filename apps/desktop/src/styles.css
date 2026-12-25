@@ -59,35 +59,47 @@
 [data-theme-preview] {
   color: var(--foreground);
   /* The type scale (DESIGN.md section 3). Every font-size uses one of these. */
-  --text-wordmark: 15px;
+  --text-wordmark: 17px;
+  --text-wordmark-line: 20px;
+  --text-wordmark-tracking: -0.035em;
   --text-caption: 12px;
   --text-caption-line: 16px;
-  --text-meta: 13px;
-  --text-meta-line: 20px;
-  --text-ui: 14px;
-  --text-ui-line: 20px;
+  --text-meta: var(--text-caption);
+  --text-meta-line: var(--text-caption-line);
+  --text-ui: 13px;
+  --text-ui-line: 18px;
+  /* Rows, record titles in lists, pane titles and default interface text. */
+  --text-row: 14px;
+  --text-row-line: 20px;
+  /* Text people read in a Chat, a report or a comment. */
+  --text-body: 14px;
+  --text-body-line: 23px;
+  /* The quiet opening line of a Document, a new Chat and the welcome pages. */
+  --text-hero: 28px;
+  --text-hero-line: 36px;
+  --text-hero-tracking: -0.02em;
   --text-code: 13px;
+  --text-code-line: 20px;
+  --text-diff: 12px;
+  --text-diff-line: 21px;
   --text-preview: var(--text-code);
   --text-preview-line: 18px;
   --text-reading: 16px;
-  --text-reading-line: 26px;
+  --text-reading-line: 24px;
   --text-reading-heading: 18px;
-  --text-reading-heading-line: 28px;
+  --text-reading-heading-line: 26px;
   --text-reading-heading-tracking: -0.2px;
   /* The Document reader's heading ladder (DESIGN.md section 3): sections,
      subsections, and a body-size bold for lower levels. */
-  --text-reading-section: 22px;
-  --text-reading-section-line: 30px;
-  --text-reading-section-tracking: -0.44px;
   --text-reading-subsection: 17px;
   --text-reading-subsection-line: 26px;
   --text-reading-subsection-tracking: -0.2px;
-  --reading-space-section: 44px;
+  --reading-space-section: var(--reading-space-subsection);
   --reading-space-subsection: 28px;
   --reading-space-minor: 20px;
   --reading-space-after-heading: 8px;
   --reading-space-item: 6px;
-  --reading-column: 600px;
+  --reading-column: 656px;
   /* The Document outline's ticks (DESIGN.md section 8). */
   --outline-tick-section: 16px;
   --outline-tick-subsection: 10px;
@@ -110,17 +122,17 @@
     transparent
   );
   --text-doc: 15px;
-  --text-doc-line: 24px;
-  --text-ticket-title: 25px;
-  --text-ticket-title-line: 32px;
-  --text-ticket-title-tracking: -0.024em;
-  --text-ticket-title-compact: 21px;
+  --text-doc-line: 25px;
+  --text-ticket-title: var(--text-title);
+  --text-ticket-title-line: var(--text-title-line);
+  --text-ticket-title-tracking: -0.02em;
+  --text-ticket-title-compact: 20px;
   --text-ticket-title-compact-line: 28px;
-  --text-ticket-report: 14.5px;
-  --text-ticket-report-line: 23px;
-  --text-doc-title: 28px;
-  --text-doc-title-line: 36px;
-  --text-doc-title-tracking: -0.84px;
+  --text-ticket-report: var(--text-body);
+  --text-ticket-report-line: var(--text-body-line);
+  --text-doc-title: var(--text-hero);
+  --text-doc-title-line: var(--text-hero-line);
+  --text-doc-title-tracking: var(--text-hero-tracking);
   --text-section-line: 40px;
   --text-section-tracking: -1.1px;
   --text-title: 24px;
@@ -128,105 +140,132 @@
   --text-section: 32px;
   background: var(--background);
   color-scheme: light;
-  --background: #fafafa;
-  --stage-background: #f1f1f2;
+  --background: #ffffff;
+  --stage-background: var(--background);
   --card: #ffffff;
-  --card-hover: #fbfbfb;
   --well: #f5f5f5;
-  --well-tray: #f5f5f5;
+  --well-tray: var(--well);
   --well-ring: #0000000f;
-  --sheet: #ffffff;
+  /* The ground of a column of cards: Board, Flow and the Workspace graph. */
+  --column: var(--well);
+  --sheet: var(--popover);
   --sheet-ring: #00000012;
   --track: #e8e8e8;
-  --faint: #8f8f8f;
+  --placeholder: #686868;
+  --faint: #888888;
   /* Workspace ticket tag markers, tinted fills and shared solid fills. */
   --tag-red-mark: #e5484d;
+  --tag-red-glyph: #cd4148;
   --tag-red-tint: #ffe0dd;
   --tag-red-solid: #d1343a;
   --tag-orange-mark: #d45a00;
+  --tag-orange-glyph: #b65714;
   --tag-orange-tint: #ffe3d2;
   --tag-orange-solid: #c2410c;
   --tag-yellow-mark: #a67900;
+  --tag-yellow-glyph: #936306;
   --tag-yellow-tint: #fae9cb;
   --tag-yellow-solid: #946200;
   --tag-green-mark: #2f8a45;
+  --tag-green-glyph: #247b37;
   --tag-green-tint: #d8f4db;
   --tag-green-solid: #2f7d3d;
   --tag-teal-mark: #067a6e;
+  --tag-teal-glyph: #007569;
   --tag-teal-tint: #d5f3ed;
   --tag-teal-solid: #067a6e;
   --tag-purple-mark: #7820bc;
+  --tag-purple-glyph: #7946bd;
   --tag-purple-tint: #f1e4ff;
   --tag-purple-solid: #7820bc;
   --tag-solid-foreground: #fff;
   --seg-done: #171717;
   --seg-review: #707070;
   --seg-progress: #b8b8b8;
-  --shadow-panel: 0 0 0 1px #00000012, 0 1px 3px #0000000a;
-  --shadow-card: 0 0 0 1px #0000000f, 0 1px 2px #0000000d;
+  --shadow-card: 0 0 0 1px var(--input);
   --shadow-card-lift:
     0 0 0 1px #00000014, 0 12px 28px -8px #00000033, 0 4px 8px -4px #0000001a;
   --shadow-tray: inset 0 0 0 1px var(--well-ring);
-  --shadow-sheet: 0 0 0 1px var(--sheet-ring), 0 1px 2px #00000007;
+  --shadow-sheet: var(--shadow-menu);
   --shadow-sheet-hover: 0 0 0 1px #00000020, 0 4px 12px -4px #00000012;
   --shadow-paper-button: 0 0 0 1px #0000001b, 0 1px 2px #0000000a;
-  --hairline: #0000000e;
-  --spine: #00000016;
-  --chip-well: #0000000b;
-  --surface: #fff;
-  --recessed: #f2f2f2;
+  --hairline: #ededed;
+  --spine: var(--border);
+  --chip-well: var(--recessed);
+  --surface: var(--background);
+  --recessed: var(--well);
   --segmented-track: var(--recessed);
   --segmented-thumb: var(--surface);
-  --footer-band: var(--recessed);
-  --shadow-segmented-thumb: 0 0 0 1px #0000000f, 0 1px 2px #00000014;
-  --workspace-band: var(--recessed);
-  --foreground: #171717;
-  --muted-foreground: #4d4d4d;
+  --shadow-segmented-thumb:
+    0 0 0 1px #0000000c, 0 1px 2px #0000000d, 0 2px 6px #0000000d;
+  --workspace-band: var(--surface);
+  --foreground: #131313;
+  --muted-foreground: #656565;
+  --icon-foreground: #4b4b4b;
   --disabled-foreground: #6b6b6b;
   --primary: #171717;
   --primary-foreground: #fff;
-  --primary-hover: #383838;
-  --secondary: #f2f2f2;
-  --secondary-foreground: #4d4d4d;
+  --primary-hover: #343434;
+  --secondary: var(--recessed);
+  --secondary-foreground: var(--foreground);
   --accent: #ebebeb;
-  --accent-foreground: #171717;
-  --muted: #f2f2f2;
-  --border: #00000014;
-  --group-hairline: #0000000d;
-  --input: #00000014;
-  --header-boundary: #0000001a;
+  --accent-foreground: var(--foreground);
+  --muted: var(--recessed);
+  --border: #e2e2e2;
+  --group-hairline: var(--hairline);
+  --input: #dedede;
+  --header-boundary: var(--border);
   /* Outlines and empty tracks of controls (switch, progress): 3:1 on the page. */
-  --control-boundary: #8f8f8f;
-  --ring: #0072f5;
+  --control-boundary: #818181;
+  --ring: #3368c6;
   /* The tint under the Context Ring: the record a right-click menu acts on (context-menu.css). */
   --ctx-target: #0072f512;
-  --input-focus: #005fcc;
+  --input-focus: var(--ring);
   --interactive: #0072f5;
   --link-foreground: #005fcc;
+  /* A link inside reading text or a form, quieter than a link on its own. */
+  --quiet-link-foreground: #3368c6;
   --destructive: #991b1b;
   /* The red of the Windows close button, which the in-app title bar repeats. */
   --window-close: #c42b1c;
   --window-close-foreground: #ffffff;
-  --error-surface: #fef2f2;
-  --error-foreground: #991b1b;
-  /* Menus, popovers, selects and command lists. Dialogs and sheets stay on
-     --surface (they sit over a scrim); in dark, floating overlays lift one
-     step above the panel so they never share its fill. */
+  --error-surface: #fff0ee;
+  --error-foreground: #b52729;
+  /* Menus and pickers float over the shared docked surface. */
   --popover: var(--surface);
-  --scrim-soft: #17171714;
-  --scrim-blur: 8px;
+  --scrim: rgb(17 19 24 / 19%);
+  --scrim-soft: rgb(17 17 17 / 14%);
   --popover-foreground: var(--foreground);
   /* Hover on selectable rows and cards: quieter than the --accent selection. */
-  --hover: #f7f7f7;
+  --hover: #f5f5f5;
+  /* The pointer on ghost and outline buttons and on report rows: a step stronger
+     than --hover in dark, which rows, menus and cards use. */
+  --ghost-hover: #f7f7f7;
   /* The tooltip chip: dark in both themes. */
   --tooltip: #171717;
   --tooltip-foreground: #fff;
-  --radius: 6px;
-  --radius-card: 8px;
-  --header-control-height: 28px;
+  --radius: 7px;
+  --radius-card: 9px;
+  --tag-radius: 4px;
+  --control-height: 28px;
+  --sidebar-row-height: 30px;
+  --sidebar-row-gap: 1px;
+  --text-sidebar: var(--text-row);
+  --text-sidebar-line: var(--text-row-line);
+  --pane-header-height: 48px;
+  --workspace-navigation-width: 260px;
+  --workspace-navigation-rail-width: 48px;
+  --record-inspector-width: 300px;
+  --ticket-prose-measure: 712px;
+  --target-coarse: 44px;
+  --focus-outline-width: 2px;
+  --focus-outline-offset: 2px;
+  --focus-outline-inset: -2px;
+  --focus-field-outline-width: 2px;
+  --header-control-height: var(--control-height);
   --icon-stroke: 1.75;
-  --radius-segment: 4px;
-  --radius-sheet: 10px;
+  --radius-segment: 5px;
+  --radius-sheet: var(--radius-panel);
   --radius-panel: 12px;
   --radius-tray: 14px;
   --radius-pill: 9999px;
@@ -241,32 +280,32 @@
   --shadow-medium:
     var(--shadow-border-base), 0 2px 2px #0000000a, 0 8px 8px -8px #0000000a,
     var(--shadow-background-border);
-  --shadow-large:
-    var(--shadow-border-base), 0 2px 2px #0000000a, 0 8px 16px -4px #0000000a,
-    var(--shadow-background-border);
+  --shadow-large: var(--shadow-menu);
   --shadow-tooltip:
     var(--shadow-border-base), 0 1px 1px #00000005, 0 4px 8px #0000000a,
     var(--shadow-background-border);
-  --shadow-menu:
-    var(--shadow-border-base), 0 1px 1px #00000005, 0 4px 8px -4px #0000000a,
-    0 16px 24px -8px #0000000f, var(--shadow-background-border);
-  --shadow-modal:
-    var(--shadow-border-base), 0 1px 1px #00000005, 0 8px 16px -4px #0000000a,
-    0 24px 32px -8px #0000000f, var(--shadow-background-border);
-  --status-ready: #45a557;
+  --shadow-menu: 0 0 0 1px #00000012, 0 1px 4px #0000000d, 0 5px 18px #00000012;
+  --shadow-modal: 0 0 0 1px #0000000e, 0 2px 6px #0000000a, 0 12px 48px #0002;
+  --status-ready: #188864;
   --status-checked: #45a557;
-  --status-blocked: #ff990a;
+  --status-blocked: #c96500;
   --status-unread: #0062d1;
   --status-neutral: var(--disabled-foreground);
   /* WCAG-safe semantic icon ink roles (Paper & Dot, DESIGN.md section 2).
      Raw --status-blocked stays strictly for StatusDot fills. */
-  --icon-positive: #18794e;
-  --icon-caution: #a15200;
+  --icon-positive: #08765c;
+  --icon-caution: #9b4907;
+  /* Ticket states: In progress and In review. */
+  --icon-progress: #9a5b06;
+  --icon-review: #7450af;
+  --caution-surface: #fff6e7;
+  /* The ground behind the mark of a check that passed. */
+  --positive-surface: #e8f6ef;
   /* Indicator colors beyond the status set: Taken over and If, Change ticket,
      Notify me (DESIGN.md section 2). */
   --violet: #7820bc;
   --teal: #067a6e;
-  --pink: #ea3e83;
+  /* Compatibility-only shadow. Draw keyboard focus with an outline and --ring. */
   --focus-ring: 0 0 0 2px var(--surface), 0 0 0 4px var(--ring);
   --dur-1: 80ms;
   --dur-2: 140ms;
@@ -493,6 +532,9 @@
   --syntax-number: #0550ae;
   --syntax-comment: #656d76;
   --syntax-title: #953800;
+  /* Darker where a line can be green or red, and for null, true and false. */
+  --syntax-keyword-diff: #713bc4;
+  --syntax-comment-diff: #555e68;
 }
 
 /*
@@ -502,116 +544,116 @@
 :root[data-theme="dark"],
 [data-theme-preview="dark"] {
   color-scheme: dark;
-  --background: #111111;
-  --stage-background: #0c0c0c;
-  --card: #252525;
-  --card-hover: #2c2c2c;
-  --well: #1e1e1e;
-  --well-tray: #1c1c1c;
+  --background: #101010;
+  --stage-background: var(--background);
+  --card: #222222;
+  --well: #232323;
+  --well-tray: var(--well);
   --well-ring: #ffffff1d;
-  --sheet: #252525;
+  --column: #181818;
+  --sheet: var(--popover);
   --sheet-ring: #ffffff25;
   --track: #343434;
-  --faint: #8e8e8e;
+  --placeholder: #aaaaaa;
+  --faint: #888888;
   --seg-done: #f5f5f5;
   --seg-review: #a3a3a3;
   --seg-progress: #595959;
   --ctx-target: #0072f52e;
-  --shadow-panel: 0 0 0 1px #ffffff1f;
-  --shadow-card:
-    0 0 0 1px #ffffff1c, inset 0 1px 0 #ffffff12, 0 2px 6px -2px #00000066;
+  --shadow-card: 0 0 0 1px var(--input);
   --shadow-card-lift:
     0 0 0 1px #ffffff2e, 0 16px 32px -8px #000000b3, 0 4px 10px -4px #00000080;
   --shadow-tray: inset 0 0 0 1px var(--well-ring);
-  --shadow-sheet:
-    0 0 0 1px var(--sheet-ring), inset 0 1px 0 #ffffff14,
-    0 2px 8px -2px #00000073;
+  --shadow-sheet: var(--shadow-menu);
   --shadow-sheet-hover:
     0 0 0 1px #ffffff38, inset 0 1px 0 #ffffff1a, 0 6px 16px -4px #0000008c;
   --shadow-paper-button: 0 0 0 1px #ffffff2e, inset 0 1px 0 #ffffff14;
-  --hairline: #ffffff1c;
-  --spine: #ffffff2e;
-  --chip-well: #ffffff16;
+  --hairline: #262626;
+  --spine: var(--border);
+  --chip-well: var(--recessed);
   --tag-red-mark: #ff6166;
+  --tag-red-glyph: #fc8282;
   --tag-red-tint: #472020;
   --tag-orange-mark: #ff7a33;
+  --tag-orange-glyph: #ffb15e;
   --tag-orange-tint: #462312;
   --tag-yellow-mark: #f5c518;
+  --tag-yellow-glyph: #dec064;
   --tag-yellow-tint: #392c01;
   --tag-green-mark: #63c174;
+  --tag-green-glyph: #7ccb88;
   --tag-green-tint: #18351d;
   --tag-teal-mark: #45dec5;
+  --tag-teal-glyph: #5ec8b7;
   --tag-teal-tint: #03362f;
   --tag-purple-mark: #bf89ec;
+  --tag-purple-glyph: #c29af5;
   --tag-purple-tint: #362545;
-  --surface: #151515;
-  --popover: #2f2f2f;
-  --scrim-soft: #00000066;
-  --scrim-blur: 8px;
-  --hover: #2d2d2d;
+  --surface: var(--background);
+  --popover: #191919;
+  --scrim: rgb(0 0 0 / 47%);
+  --scrim-soft: rgb(0 0 0 / 43%);
+  --hover: #232323;
+  --ghost-hover: #2d2d2d;
   --tooltip: #2e2e2e;
   --tooltip-foreground: #f5f5f5;
   --link-foreground: #58b4ff;
-  --recessed: #1c1c1c;
-  --segmented-track: #1c1c1c;
-  --segmented-thumb: #2f2f2f;
-  --footer-band: #1e1e1e;
-  --shadow-segmented-thumb: 0 0 0 1px #ffffff1c, inset 0 1px 0 #ffffff14;
-  --workspace-band: #1e1e1e;
-  --foreground: #f5f5f5;
-  --muted-foreground: #c6c6c6;
+  --quiet-link-foreground: #83b3ff;
+  --recessed: var(--well);
+  --segmented-track: var(--recessed);
+  --segmented-thumb: #424242;
+  --shadow-segmented-thumb: inset 0 0 0 1px #ffffff12, 0 1px 3px #0003;
+  --workspace-band: var(--surface);
+  --foreground: #f4f4f4;
+  --muted-foreground: #b2b2b2;
+  --icon-foreground: #b7b7b7;
   --disabled-foreground: #a3a3a3;
-  --primary: #f5f5f5;
-  --primary-foreground: #151515;
-  --primary-hover: #dcdcdc;
-  --secondary: #222222;
-  --secondary-foreground: #c6c6c6;
-  --accent: #2d2d2d;
-  --accent-foreground: #f5f5f5;
-  --muted: #222222;
-  /* Calm elevation ladder (#151515 -> #1a1a1a -> #1c1c1c -> #252525 -> #2f2f2f)
-     with WCAG AA/AAA ink contrast and crisp hairline/input boundaries. */
-  --border: #ffffff24;
-  --group-hairline: #ffffff1c;
-  --input: #ffffff29;
-  --header-boundary: #ffffff24;
-  --control-boundary: #8e8e8e;
-  --error-surface: #36191b;
-  --error-foreground: #ffd4d6;
-  /* Destructive labels on neutral surfaces: 6.91:1 on #1a1a1a, 5.32:1 on the
-     #2f2f2f popover. Text on --error-surface keeps --error-foreground. */
+  --primary: var(--foreground);
+  --primary-foreground: #141414;
+  --primary-hover: #dddddd;
+  --secondary: var(--recessed);
+  --secondary-foreground: var(--foreground);
+  --accent: #303030;
+  --accent-foreground: var(--foreground);
+  --muted: var(--recessed);
+  --border: #303030;
+  --group-hairline: var(--hairline);
+  --input: #363636;
+  --header-boundary: var(--border);
+  --ring: #83b3ff;
+  --control-boundary: #898989;
+  --error-surface: #391d20;
+  --error-foreground: #ff9087;
   --destructive: #ff7a7f;
   --shadow-border-base: 0 0 0 1px #ffffff24;
-  /* The reference's black-alpha drop layers vanish on #151515 and #1a1a1a, so
-     dark overlays carry deeper ones. The 14% ring comes from
-     --shadow-border-base (and gives the dark tooltip chip its edge). */
+  /* Dark tooltip elevation keeps a ring visible against the workspace. */
   --shadow-tooltip:
     var(--shadow-border-base), 0 1px 2px #0000004d, 0 8px 24px -6px #00000080,
     var(--shadow-background-border);
-  --shadow-menu:
-    var(--shadow-border-base), 0 1px 2px #0000004d, 0 8px 24px -6px #00000080,
-    var(--shadow-background-border);
-  --shadow-large:
-    var(--shadow-border-base), 0 1px 2px #0000004d, 0 8px 24px -6px #00000080,
-    var(--shadow-background-border);
-  --shadow-modal:
-    var(--shadow-border-base), 0 1px 2px #0000004d, 0 8px 24px -6px #00000080,
-    0 24px 48px -12px #000000a6, var(--shadow-background-border);
-  --status-ready: #45a557;
+  --shadow-menu: 0 0 0 1px #ffffff18, 0 2px 4px #0003, 0 6px 18px #0005;
+  --shadow-large: var(--shadow-menu);
+  --shadow-modal: 0 0 0 1px #ffffff1c, 0 4px 12px #0004, 0 16px 48px #0006;
+  --status-ready: #68cfaa;
   --status-checked: #45a557;
   --status-blocked: #ff990a;
   --status-unread: #58b4ff;
   --status-neutral: var(--disabled-foreground);
-  --icon-positive: #5ce09e;
-  --icon-caution: #ffbe55;
+  --icon-positive: #79d4b2;
+  --icon-caution: #ffc078;
+  --icon-progress: #edb158;
+  --icon-review: #c7abfd;
+  --caution-surface: #302316;
+  /* The ground behind the mark of a check that passed. */
+  --positive-surface: #102f28;
   --violet: #cf9eff;
   --teal: #45dec5;
-  --pink: #ea3e83;
   --syntax-keyword: #d2a8ff;
   --syntax-string: #a5d6ff;
   --syntax-number: #79c0ff;
   --syntax-comment: #9da7b1;
   --syntax-title: #ffa657;
+  --syntax-keyword-diff: #d2a8ff;
+  --syntax-comment-diff: #9da7b1;
 }
 
 @theme inline {
@@ -641,6 +683,7 @@
   --color-status-blocked: var(--status-blocked);
   --color-status-unread: var(--status-unread);
   --color-status-neutral: var(--status-neutral);
+  --color-icon-foreground: var(--icon-foreground);
   --color-icon-positive: var(--icon-positive);
   --color-icon-caution: var(--icon-caution);
   --color-violet: var(--violet);
@@ -660,7 +703,7 @@
     border-color: var(--border);
   }
   /* The base text role. The 16px root stays for rem maths; text that no
-     class sizes reads at the 14/20 working size, never at 16px. Portalled
+     class sizes reads at the 13/18 working size, never at 16px. Portalled
      overlays are outside body's flow of classes, so they set it too.
      --text-reading stays opt-in. */
   body,
@@ -738,8 +781,8 @@
      so it cannot erase a control's edge or an overlay's elevation. Rows inside
      scrollers draw it inset; text fields draw the 1px input focus below. */
   :focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
+    outline: var(--focus-outline-width) solid var(--ring);
+    outline-offset: var(--focus-outline-offset);
   }
   input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]),
   select,
@@ -766,8 +809,8 @@
     ):focus-visible,
   textarea:focus-visible,
   select:focus-visible {
-    outline: 1px solid var(--input-focus);
-    outline-offset: 2px;
+    outline: var(--focus-field-outline-width) solid var(--input-focus);
+    outline-offset: var(--focus-outline-offset);
   }
   input:disabled,
   textarea:disabled,
@@ -780,7 +823,7 @@
   }
   /* A placeholder is an example, not content (T6). */
   ::placeholder {
-    color: var(--disabled-foreground);
+    color: var(--placeholder);
   }
 }
 
@@ -789,37 +832,47 @@
   border-radius: var(--radius);
   font-size: var(--text-ui);
   font-weight: 400;
-  line-height: 14px;
-}
-.ui-button:is(
-  [data-size="compact"],
-  [data-size="compact-wrap"],
-  [data-size="compact-responsive"]
-) {
-  font-size: var(--text-meta);
   line-height: var(--text-ui-line);
 }
-.ui-button:where(
-  .ui-button-primary,
-  .ui-button-outline,
-  .ui-button-secondary,
-  .ui-button-ghost-destructive
-) {
+.ui-button:where(.ui-button-primary) {
   font-weight: 500;
 }
 .ui-button:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-offset);
+}
+.detail-header .ui-button-ghost:hover,
+.tph .ui-button-ghost:hover,
+.reader-bar .ui-button-ghost:hover {
+  color: var(--foreground);
+  background: var(--accent);
+}
+/* Controls inside a page sit close to each other: their ring is one pixel out,
+   not two. */
+:is(
+  .ticket-detail
+    :is(
+      .ticket-outline button,
+      .ticket-context-line button,
+      .ticket-rail-properties button,
+      .ticket-decision-card button
+    ),
+  :is([aria-labelledby="plan-index-heading"], .plan-header, .plan-overview)
+    :is(button, [tabindex], input),
+  .settings-page :is(.ui-input, .ui-button, [role="switch"], [role="radio"]),
+  .ui-dialog :is(.ui-button, [role="switch"])
+):focus-visible {
+  outline-offset: 1px;
+}
+/* Link a ticket and New Plan keep the usual ring on their buttons. */
+.ui-dialog:has(.link-ticket-dialog, [data-plan-name])
+  .ui-button.ui-button:focus-visible {
   outline-offset: 2px;
 }
 .ui-navigation-button:focus-visible {
   /* Navigation rows touch their scroll container's edges and each other.
      Keep focus inside the row so clipping and selected neighbors cannot hide it. */
-  outline-offset: -2px;
-}
-.ui-button.ui-button-compact-caption {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 400;
+  outline-offset: var(--focus-outline-inset);
 }
 .ui-button-quiet,
 .ui-button-icon-quiet {
@@ -827,20 +880,22 @@
 }
 .ui-button.ui-button-quiet {
   gap: 5px;
-  font-size: var(--text-caption);
-  line-height: var(--text-preview-line);
-  font-weight: 500;
+}
+.ui-button.ui-button-heading-disclosure {
+  min-height: var(--control-height);
+  font: inherit;
+}
+.ui-button-heading-disclosure > svg {
+  color: var(--muted-foreground);
 }
 .ui-button.ui-button-quiet-disclosure {
   min-height: 22px;
   gap: 4px;
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 500;
 }
 @media (pointer: coarse) {
+  .ui-button.ui-button-heading-disclosure,
   .ui-button.ui-button-quiet-disclosure {
-    min-height: 44px;
+    min-height: var(--target-coarse);
   }
 }
 .ui-button-icon-quiet {
@@ -870,6 +925,11 @@
 .ui-button-outline:hover,
 .ui-button-ghost:hover {
   color: var(--foreground);
+  background: var(--ghost-hover);
+}
+.settings-page .ui-button-outline:hover,
+.ui-dialog[data-surface="create"]
+  :is(.ui-button-outline, .ui-button-ghost):hover {
   background: var(--hover);
 }
 .ui-button-ghost:where(
@@ -938,11 +998,11 @@
   background: var(--recessed);
   box-shadow: var(--shadow-border-base);
 }
-/* Board H: a blocked dialog primary keeps its #F2F2F2 fill with an inset 1px
-   ring and #8F8F8F text. */
+/* A blocked dialog primary keeps its recessed fill, a 1px ring and quiet
+   text. */
 .dialog-shell-footer .ui-button-primary:disabled,
 .dialog-shell-footer .ui-button-primary[aria-disabled="true"] {
-  color: var(--control-boundary);
+  color: var(--muted-foreground);
   box-shadow: inset 0 0 0 1px var(--border);
 }
 .ui-button-ghost:disabled,
@@ -962,8 +1022,8 @@
 @media (pointer: coarse) {
   /* Paper actions may also be anchors via asChild. */
   a.ui-button-paper {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: var(--target-coarse);
+    min-height: var(--target-coarse);
   }
 }
 .ui-button[data-readonly]:disabled,
@@ -1011,10 +1071,13 @@
   font-weight: 400;
   line-height: 20px;
 }
+.ui-select > svg:last-child {
+  opacity: 0.5;
+}
 .ui-input:focus-visible,
 .ui-card-composer:focus-within {
   box-shadow: none;
-  outline: 1px solid var(--input-focus);
+  outline: var(--focus-field-outline-width) solid var(--input-focus);
   outline-offset: 0;
 }
 /* Every Picker wears the same outline wherever it sits (board D, drawn with
@@ -1041,21 +1104,20 @@
   box-shadow: inset 0 0 0 1px var(--control-boundary);
 }
 /* ChoiceTiles, CommandBlock and Steps: rings and hairlines are box-shadows
-   that utilities cannot express with tokens. The chosen tile wears the 2px
-   interactive ring; hover shows the control boundary; the radio is an
-   inset ring that thickens into a dot when chosen. */
+   that utilities cannot express with tokens. The chosen tile wears a neutral
+   foreground edge and radio dot; keyboard focus alone wears blue --ring. */
 [data-slot="choice-tile"]:enabled[data-state="unchecked"]:hover {
   box-shadow: 0 0 0 1px var(--control-boundary);
 }
 [data-slot="choice-tile"][data-state="checked"] {
-  box-shadow: 0 0 0 2px var(--interactive);
+  box-shadow: 0 0 0 1.5px var(--foreground);
 }
 [data-slot="choice-tile-radio"] {
   box-shadow: inset 0 0 0 1.5px var(--control-boundary);
 }
 [data-slot="choice-tile"][data-state="checked"]
   [data-slot="choice-tile-radio"] {
-  box-shadow: inset 0 0 0 5px var(--interactive);
+  box-shadow: inset 0 0 0 5px var(--foreground);
 }
 .ui-segmented {
   background: var(--segmented-track);
@@ -1065,6 +1127,10 @@
 .ui-segmented :is([role="radio"], [role="tab"]) {
   font-size: var(--text-code);
   line-height: var(--text-ui-line);
+}
+.ui-segmented :is([role="radio"], [role="tab"]),
+.ui-segmented .ui-glide {
+  border-radius: calc(var(--radius) - 1px);
 }
 .ui-segmented .ui-glide {
   background: var(--segmented-thumb);
@@ -1125,14 +1191,6 @@
   padding-inline: 0;
   font-size: var(--text-ui);
 }
-/* A disabled switch keeps its shape at full strength: a recessed track and a
-   disabled-foreground thumb, no opacity. */
-[data-slot="switch"]:disabled {
-  background: var(--recessed);
-}
-[data-slot="switch"]:disabled > [data-slot="switch-thumb"] {
-  background: var(--disabled-foreground);
-}
 [data-slot="command-block"] {
   box-shadow: inset 0 0 0 1px var(--border);
 }
@@ -1156,13 +1214,13 @@
   box-shadow: inset 0 0 0 1px var(--border);
 }
 .ui-select:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-offset);
 }
 /* A placeholder is an example, not content (T6): it reads quieter than any
    value. */
 .ui-input::placeholder {
-  color: var(--disabled-foreground);
+  color: var(--placeholder);
 }
 .ui-input[aria-invalid="true"],
 .ui-select[aria-invalid="true"] {
@@ -1190,7 +1248,7 @@
   box-shadow: var(--shadow-large);
 }
 .ui-popover[data-variant="status"] {
-  width: min(300px, calc(100vw - 24px));
+  width: min(318px, calc(100vw - 24px));
   min-width: 0;
   max-width: none;
   max-height: none;
@@ -1213,20 +1271,19 @@
 ) {
   box-shadow: var(--shadow-menu);
 }
-/* Dark: the menu's ring falls on the black under-ring and vanishes against a
-   panel of the menu's own colour, so menus wear an edge of their own. */
-:root[data-theme="dark"] .ui-menu,
-[data-theme-preview="dark"] .ui-menu,
-:root[data-theme="dark"] .ui-popover:has(> [role="menu"]),
-[data-theme-preview="dark"] .ui-popover:has(> [role="menu"]) {
-  border: 1px solid var(--border);
-}
 .ui-dialog,
 .ui-sheet {
   color: var(--foreground);
   background: var(--surface);
   border: 0;
   box-shadow: var(--shadow-modal);
+}
+/* A dialog floats one step above the page, like a menu; a sheet and the file
+   viewer stay on the page's own ground. */
+.ui-dialog:not([data-size="viewer"]) {
+  /* What paints the surface inside (footers, outline buttons) follows it. */
+  --surface: var(--popover);
+  background: var(--popover);
 }
 .ui-sheet[data-side="left"] {
   border-radius: 0 var(--radius-panel) var(--radius-panel) 0;
@@ -1251,7 +1308,7 @@
   box-shadow: inset 0 1px 0 var(--group-hairline);
 }
 .ui-overlay {
-  background: color-mix(in srgb, var(--background) 80%, transparent);
+  background: var(--scrim);
 }
 .ui-overlay[data-state="open"] {
   animation: palette-scrim var(--dur-3) var(--ease-out);
@@ -1439,6 +1496,10 @@ body:has([data-slot="dialog-overlay"])
   --menu-inset: 5px;
   padding: var(--menu-inset);
 }
+/* The filter menu and a card's status menu sit a pixel closer to their edge. */
+[data-slot="dropdown-menu-content"][data-menu-inset="tight"] {
+  --menu-inset: 4px;
+}
 [data-slot="dropdown-menu-separator"] {
   margin-inline: calc(-1 * var(--menu-inset));
   background: var(--group-hairline);
@@ -1547,7 +1608,10 @@ body:has([data-slot="dialog-overlay"])
 }
 [data-slot="command-item"],
 [data-slot="select-item"],
-[data-slot="dropdown-menu-item"] {
+[data-slot="dropdown-menu-item"],
+[data-slot="dropdown-menu-checkbox-item"],
+[data-slot="dropdown-menu-radio-item"],
+[data-slot="dropdown-menu-sub-trigger"] {
   min-height: 32px;
   font-size: var(--text-ui);
   border-radius: var(--radius);
@@ -1641,7 +1705,7 @@ body:has([data-slot="dialog-overlay"])
   box-shadow: none;
 }
 .ui-notice-callout .ui-notice-title {
-  font-weight: 600;
+  font-weight: 500;
 }
 .ui-notice-callout .ui-notice-description {
   font-size: var(--text-meta);
@@ -1737,14 +1801,15 @@ body:has([data-slot="dialog-overlay"])
 }
 .ui-failure-state-title {
   color: var(--foreground);
-  font-size: var(--text-ui);
+  font-size: var(--text-row);
   font-weight: 500;
-  line-height: var(--text-ui-line);
+  line-height: var(--text-row-line);
 }
 .ui-failure-state-sentence {
   color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  text-wrap: balance;
 }
 .ui-failure-state-actions {
   display: flex;
@@ -1761,13 +1826,16 @@ body:has([data-slot="dialog-overlay"])
 /* Startup recovery: the workspace could not be opened (DESIGN.md section 12). */
 .recovery-screen {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 100vh;
-  padding: calc(48px + var(--window-bar)) 16px 48px;
+  padding: calc(clamp(28px, 12dvh, 120px) + var(--window-bar)) 20px 32px;
   background: var(--background);
   color: var(--foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   place-items: start center;
 }
-/* One 520px column, 120px from the top: wordmark, tile, title, sentence, the
+/* One 520px column, at most 120px from the top: wordmark, tile, title, sentence, the
    file, Retry, then Details on a line of its own. */
 .recovery-screen-body {
   display: flex;
@@ -1775,69 +1843,169 @@ body:has([data-slot="dialog-overlay"])
   align-items: flex-start;
   width: 100%;
   max-width: 520px;
-  margin-top: 72px;
   text-wrap: pretty;
 }
 .recovery-wordmark {
-  font-size: var(--text-wordmark);
-  font-weight: 600;
-  line-height: 20px;
-  letter-spacing: -0.3px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-reading);
+  font-weight: 500;
+  line-height: var(--text-reading-line);
+  letter-spacing: -0.03em;
+}
+.recovery-wordmark::before {
+  content: "";
+  width: 20px;
+  height: 20px;
+  background: url("/wordmark/pinwheel.svg") center / contain no-repeat;
+}
+.dark .recovery-wordmark::before {
+  background-image: url("/wordmark/pinwheel-dark.svg");
 }
 .recovery-screen-body > [data-slot="icon-tile"] {
+  width: 40px;
+  height: 40px;
   margin-top: 24px;
+  border-radius: var(--radius-card);
+  background: var(--recessed);
+  color: var(--foreground);
+  box-shadow: none;
 }
 .recovery-title {
-  margin-top: 16px;
+  margin-top: 20px;
 }
-.recovery-title,
 .ui-input[data-variant="document-title"] {
   font-size: var(--text-title);
-  font-weight: 600;
+  font-weight: 500;
   line-height: var(--text-title-line);
   letter-spacing: -0.6px;
+}
+.recovery-title {
+  font-size: var(--text-hero);
+  font-weight: 400;
+  line-height: var(--text-hero-line);
+  letter-spacing: var(--text-hero-tracking);
 }
 .recovery-sentence {
   margin-top: 8px;
   color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
 }
 .recovery-path {
   display: flex;
   align-self: stretch;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
+  min-height: 56px;
   margin-top: 24px;
-  padding: 10px 8px 10px 12px;
-  border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: var(--shadow-border-base);
+  padding: 12px 12px 12px 16px;
+  border-radius: var(--radius-panel);
+  background: var(--background);
+  box-shadow: 0 0 0 1px var(--border);
 }
 .recovery-path [data-slot="path-text"] {
   flex: 1;
+  gap: 2px;
   min-width: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.recovery-path .ui-path-name {
+  font-family: Geist, sans-serif;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+}
+.recovery-path .ui-path-folder {
+  font-family: var(--font-mono);
+  font-size: var(--text-ui);
+  line-height: var(--text-row-line);
 }
 .recovery-path-actions {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
 }
 .recovery-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-top: 24px;
+  margin-top: 16px;
 }
 .recovery-details {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   align-self: stretch;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.recovery-screen .ui-button {
   gap: 8px;
-  margin-top: 16px;
+  height: 28px;
+  min-height: 28px;
+  padding-inline: 8px;
+  border-radius: var(--radius);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.recovery-screen .ui-button[aria-label="Copy path"] {
+  width: 28px;
+  padding: 0;
+}
+.recovery-screen .recovery-actions .ui-button {
+  height: 32px;
+  padding-inline: 12px;
+  font-weight: 500;
+}
+.recovery-screen .recovery-details > .ui-button,
+.recovery-screen .ui-failure-details > .ui-button {
+  margin-left: -8px;
+}
+.recovery-screen .ui-failure-details {
+  gap: 4px;
+  width: 100%;
+  padding: 12px 12px 8px;
+  border-radius: var(--radius-card);
+  background: var(--recessed);
+}
+.recovery-screen .ui-failure-details pre {
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-ui);
+  line-height: var(--text-row-line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 530px) {
+  .recovery-title {
+    font-size: var(--text-title);
+    line-height: var(--text-title-line);
+  }
+  .recovery-path {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px;
+  }
+  .recovery-path-actions {
+    justify-self: end;
+  }
+  .recovery-path :is(.ui-path-text, .ui-path-name) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+@media (max-height: 580px) {
+  .recovery-screen {
+    padding-top: 24px;
+  }
 }
 
 /* The workspace band: one 40px line for workspace-level state, at the top of the content panel. */
@@ -1851,6 +2019,27 @@ body:has([data-slot="dialog-overlay"])
   padding: 4px 8px 4px 16px;
   background: var(--workspace-band);
   box-shadow: inset 0 -1px 0 var(--border);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+/* A workspace that cannot save: taller, on the caution surface, Retry first. */
+.workspace-band[data-notice="failure"] {
+  height: auto;
+  min-height: 44px;
+  gap: 8px;
+  padding: 8px 12px 8px 16px;
+  background: var(--caution-surface);
+}
+.workspace-band[data-notice="failure"]
+  .workspace-band-message
+  > span:last-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.workspace-band[data-notice="failure"] .ui-button {
+  height: 28px;
+  min-height: 28px;
+  padding-inline: 12px;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
@@ -1949,6 +2138,24 @@ body:has([data-slot="dialog-overlay"])
 }
 .ui-card-footer[data-size="wide"] {
   padding: 11px 20px;
+}
+.ui-card-footer[data-size="tray"] {
+  gap: 6px 8px;
+  padding: 6px 8px 4px;
+  box-shadow: none;
+}
+.ui-card-footer[data-size="tray"]
+  > :is(.ui-footer-leading, .ui-footer-trailing) {
+  gap: 4px;
+  min-width: 0;
+}
+.ui-card-footer[data-size="tray"]
+  :is(
+    .ui-footer-leading > [data-slot="button"],
+    .ui-footer-trailing [data-slot="button"]
+  ) {
+  padding-inline: 7px;
+  gap: 5px;
 }
 
 /* Shared F2 Edge-to-Edge Hairline footer slot layout for CardFooter and PopoverFooter. */
@@ -2068,8 +2275,8 @@ body:has([data-slot="dialog-overlay"])
   background: var(--hover);
 }
 .ui-event-group-toggle:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-inset);
 }
 .ui-event-group-summary {
   overflow: hidden;
@@ -2149,14 +2356,14 @@ body:has([data-slot="dialog-overlay"])
   gap: 4px;
   max-width: 100%;
   height: 20px;
-  padding: 0 8px;
+  padding: 2px 8px;
   overflow: hidden;
   border-radius: var(--radius-pill);
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--input);
   color: var(--muted-foreground);
   font-size: var(--text-caption);
-  line-height: 20px;
+  line-height: var(--text-caption-line);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2166,8 +2373,8 @@ body:has([data-slot="dialog-overlay"])
   align-items: center;
 }
 .ui-badge:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-offset);
 }
 .ui-badge svg {
   width: 12px;
@@ -2176,8 +2383,7 @@ body:has([data-slot="dialog-overlay"])
 }
 .ui-badge-sm {
   height: 18px;
-  padding: 0 6px;
-  line-height: 18px;
+  padding: 1px 6px;
 }
 .ui-badge-filled {
   background: var(--recessed);
@@ -2192,7 +2398,7 @@ body:has([data-slot="dialog-overlay"])
 .ui-badge-doc {
   gap: 6px;
   height: 28px;
-  line-height: 28px;
+  padding-block: 6px;
   border-radius: var(--radius);
   color: var(--foreground);
 }
@@ -2219,7 +2425,8 @@ body:has([data-slot="dialog-overlay"])
 }
 .ui-reference {
   flex: none;
-  font-family: var(--font-mono);
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-code);
   font-weight: 400;
   line-height: var(--text-ui-line);
@@ -2229,8 +2436,9 @@ body:has([data-slot="dialog-overlay"])
 .ui-count {
   flex: none;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
 }
 .ui-section-header {
@@ -2251,16 +2459,8 @@ body:has([data-slot="dialog-overlay"])
   line-height: 20px;
   letter-spacing: -0.28px;
 }
-.detail-document .ui-section-header > h2 {
-  font-size: var(--text-doc);
-  font-weight: 600;
-  line-height: 22px;
-  letter-spacing: -0.22px;
-}
-:is(
-    .detail-document .ui-section-header > h2,
-    .ui-section-header[data-variant="compact"] > :is(h1, h2, h3, h4)
-  )
+.ui-section-header[data-variant="compact"]
+  > :is(h1, h2, h3, h4)
   > [data-slot="count"] {
   display: inline-flex;
   align-items: center;
@@ -2278,7 +2478,7 @@ body:has([data-slot="dialog-overlay"])
 }
 .ui-section-header > h1 {
   font-size: var(--text-doc-title);
-  font-weight: 600;
+  font-weight: 500;
   line-height: var(--text-doc-title-line);
   letter-spacing: var(--text-doc-title-tracking);
   text-wrap: balance;
@@ -2292,7 +2492,7 @@ body:has([data-slot="dialog-overlay"])
   align-items: center;
   gap: 7px;
   font-size: var(--text-ui);
-  font-weight: 600;
+  font-weight: 500;
   line-height: var(--text-ui-line);
   letter-spacing: -0.015em;
 }
@@ -2311,8 +2511,8 @@ body:has([data-slot="dialog-overlay"])
   .ui-section-header[data-variant="compact"]
     > [data-slot="section-header-actions"]
     :is(.ui-button, button) {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: var(--target-coarse);
+    min-height: var(--target-coarse);
   }
   .ui-section-header[data-variant="compact"]
     > [data-slot="section-header-actions"]
@@ -2421,13 +2621,14 @@ body:has([data-slot="dialog-overlay"])
   border-width: 2px;
   background: var(--scrollbar-thumb-active) padding-box;
 }
-/* The in-app title bar (WindowBar), where the native one is off: it sits on
-   the canvas above the shell, which gives up its height. */
+/* Windows draws its own title bar: a clear strip above the workspace that
+   drags the window and holds the caption buttons. */
 :root {
   --window-bar: 0px;
 }
 html[data-window-bar] {
   --window-bar: 32px;
+  --caption-button-width: 46px;
 }
 .window-bar {
   position: fixed;
@@ -2440,12 +2641,13 @@ html[data-window-bar] {
 }
 .window-controls {
   display: flex;
+  height: var(--window-bar);
 }
 .window-controls button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 46px;
+  width: var(--caption-button-width);
   height: var(--window-bar);
   border: 0;
   background: transparent;
@@ -2460,8 +2662,8 @@ html[data-window-bar] {
   color: var(--window-close-foreground);
 }
 .window-controls button:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-inset);
 }
 .window-controls svg {
   width: 14px;
@@ -2496,16 +2698,17 @@ html[data-window-bar] {
 }
 .skip-link:focus {
   transform: none;
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-offset);
 }
 .sidebar {
-  width: 232px;
+  width: var(--workspace-navigation-width);
   flex: none;
   display: flex;
   flex-direction: column;
-  /* 208px rows inside the 232px navigation column (C-Sidebar). */
-  padding: 0 12px;
+  /* Give the destination rows matching insets on both sides. */
+  padding: 0 8px;
+  font-variant-numeric: tabular-nums;
   /* Labels clip as the sidebar narrows to the rail. */
   overflow-x: clip;
   /* The width is the clock for what the rail drops: see the container rule
@@ -2520,6 +2723,18 @@ html[data-window-bar] {
     width var(--spring-smooth-t) var(--spring-smooth),
     padding-inline var(--spring-smooth-t) var(--spring-smooth);
 }
+.sidebar:not([data-mobile]) {
+  position: relative;
+}
+.sidebar::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 1;
+  width: 1px;
+  background: var(--border);
+  pointer-events: none;
+}
 .sidebar-header,
 .sidebar-body,
 .sidebar-footer,
@@ -2531,17 +2746,24 @@ html[data-window-bar] {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  /* Edge shadows appear only while there is more to scroll to. */
-  background:
-    linear-gradient(var(--sidebar) 30%, transparent) top / 100% 24px local,
-    linear-gradient(transparent, var(--sidebar) 70%) bottom / 100% 24px local,
-    linear-gradient(var(--border), transparent) top / 100% 8px scroll,
-    linear-gradient(transparent, var(--border)) bottom / 100% 8px scroll;
-  background-repeat: no-repeat;
+  /* The scrollbar uses the sidebar's right gutter, so the rows keep their width. */
+  margin-right: -9px;
+  scroll-padding-block: 6px;
+  --scrollbar-size: 9px;
+}
+/* Quiet like `.q-scroll`: no thumb until the sidebar is in use. */
+.sidebar-body::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb-idle) padding-box;
+}
+.sidebar-body:is(:hover, :focus-within)::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb-hover) padding-box;
 }
 .sidebar-footer {
   flex: none;
-  padding-top: 8px;
+}
+/* A line above the footer says that the sidebar goes on. */
+.sidebar[data-more-below] .sidebar-footer {
+  box-shadow: 0 -1px 0 var(--hairline);
 }
 .sidebar-footer .sidebar-nav {
   margin-top: 0;
@@ -2551,14 +2773,14 @@ html[data-window-bar] {
    transition and the rows below follow the height: the New ticket button drops
    a step and the collapse button takes its place. */
 .sidebar-top {
-  --top-step: calc(var(--header-control-height) + 4px);
+  --top-step: calc(var(--header-control-height) + 2px);
   position: relative;
-  height: 48px;
+  height: var(--pane-header-height);
   transition: height var(--spring-smooth-t) var(--spring-smooth);
 }
 .sidebar-top > button {
   position: absolute;
-  top: calc((48px - var(--header-control-height)) / 2);
+  top: calc((var(--pane-header-height) - var(--header-control-height)) / 2);
   right: 0;
   transition:
     top var(--spring-smooth-t) var(--spring-smooth),
@@ -2584,28 +2806,65 @@ html[data-window-bar] {
 .sidebar-footer-actions .ui-button {
   width: var(--header-control-height);
   height: var(--header-control-height);
+  color: var(--icon-foreground);
+}
+.sidebar :is(.sidebar-top, .sidebar-footer-actions) .ui-button:hover {
+  color: var(--foreground);
 }
 .sidebar-wordmark {
   position: absolute;
   top: 14px;
-  left: 12px;
+  left: 8px;
+  display: inline-flex;
+  align-items: center;
   font-size: var(--text-wordmark);
-  line-height: 20px;
+  line-height: var(--text-wordmark-line);
   font-weight: 600;
-  letter-spacing: -0.3px;
+  letter-spacing: var(--text-wordmark-tracking);
+  white-space: nowrap;
+}
+.sidebar-wordmark::before {
+  content: "";
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-right: 6px;
+  background: url("/wordmark/pinwheel.svg") center / contain no-repeat;
+}
+:is(.dark, [data-theme-preview="dark"]) .sidebar-wordmark::before {
+  background-image: url("/wordmark/pinwheel-dark.svg");
+}
+.dark [data-theme-preview="light"] .sidebar-wordmark::before {
+  background-image: url("/wordmark/pinwheel.svg");
 }
 .sidebar-wordmark-cursor {
   color: var(--muted-foreground);
 }
 .sidebar-jump {
-  margin-bottom: 6px;
+  margin: 0 0 8px;
 }
-.sidebar-jump button:focus-visible {
-  outline: 2px solid var(--ring);
+.sidebar .sidebar-jump button {
+  height: 32px;
+  background: var(--recessed);
+  color: var(--muted-foreground);
 }
-.sidebar-jump kbd {
+.sidebar .sidebar-jump button:hover {
+  background: var(--hover);
+}
+/* Sidebar controls touch each other and the window edge: the ring is inside. */
+.sidebar button:focus-visible {
+  outline-offset: var(--focus-outline-inset);
+}
+.sidebar-jump .ui-button-key-hint {
   flex: none;
+  min-width: 0;
+  padding-inline: 0;
   margin-inline-start: auto;
+  color: var(--muted-foreground);
+  font-family: inherit;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
 }
 /* What the rail drops fades with a slight blur: out first, in once the width
    has arrived. The elements stay in the row and the narrowing clips them. The
@@ -2616,13 +2875,13 @@ html[data-window-bar] {
 .sidebar-heading,
 .sidebar-count:not(:has([data-slot="status-dot"])),
 .sidebar-count > :not([data-slot="status-dot"]),
-.sidebar-jump kbd {
+.sidebar-jump .ui-button-key-hint {
   transition:
     opacity var(--dur-enter) var(--ease-out),
     filter var(--dur-enter) var(--ease-out);
 }
 .sidebar[data-collapsed]
-  :is(.sidebar-label, .sidebar-wordmark, .sidebar-jump kbd) {
+  :is(.sidebar-label, .sidebar-wordmark, .sidebar-jump .ui-button-key-hint) {
   opacity: 0;
   filter: blur(var(--motion-blur-out));
   pointer-events: none;
@@ -2644,7 +2903,7 @@ html[data-window-bar] {
       .sidebar-heading,
       .sidebar-count:not(:has([data-slot="status-dot"])),
       .sidebar-count > :not([data-slot="status-dot"]),
-      .sidebar-jump kbd
+      .sidebar-jump .ui-button-key-hint
     ) {
     opacity: 0;
     filter: blur(var(--motion-blur-out));
@@ -2661,13 +2920,13 @@ html[data-window-bar] {
    so the expanded row becomes the rail's column on the smooth spring. */
 .sidebar-footer-actions {
   position: relative;
-  height: 44px;
+  height: var(--pane-header-height);
   transition: height var(--spring-smooth-t) var(--spring-smooth);
 }
 .sidebar-footer-actions > button {
   position: absolute;
-  top: calc((40px - var(--header-control-height)) / 2);
-  left: 2px;
+  top: calc((var(--pane-header-height) - var(--header-control-height)) / 2);
+  left: 0;
   transition:
     top var(--spring-smooth-t) var(--spring-smooth),
     left var(--spring-smooth-t) var(--spring-smooth);
@@ -2683,19 +2942,25 @@ html[data-window-bar] {
   top: 4px;
   right: 3px;
 }
+.sidebar-footer-actions
+  [data-sync-status-trigger]
+  [data-slot="status-dot"][data-tone="neutral"] {
+  display: none;
+}
 .sidebar-footer-actions [aria-current="page"] {
   background: var(--accent);
+  color: var(--foreground);
 }
 .sidebar[data-collapsed] .sidebar-top {
   --top-step: 0px;
-  height: calc(20px + 2 * var(--header-control-height) + 4px);
+  height: calc(20px + 2 * var(--header-control-height));
 }
 .sidebar[data-collapsed] .sidebar-top > button {
   top: 10px;
-  right: 4px;
+  right: calc(100% - var(--header-control-height));
 }
 .sidebar[data-collapsed] .sidebar-top > button:last-child {
-  top: calc(10px + var(--header-control-height) + 4px);
+  top: calc(12px + var(--header-control-height));
 }
 /* Folding: New ticket drops first and the collapse button slides over after it. */
 .sidebar[data-collapsed] .sidebar-top > button:not(:last-child) {
@@ -2710,17 +2975,17 @@ html[data-window-bar] {
     right var(--spring-smooth-t) var(--spring-smooth);
 }
 .sidebar[data-collapsed] .sidebar-footer-actions {
-  height: calc(3 * var(--header-control-height) + 4px);
+  height: calc(3 * var(--header-control-height) + 18px);
 }
 .sidebar[data-collapsed] .sidebar-footer-actions > button {
-  top: 0;
+  top: 7px;
   left: calc(50% - var(--header-control-height) / 2);
 }
 .sidebar[data-collapsed] .sidebar-footer-actions > button:nth-of-type(2) {
-  top: var(--header-control-height);
+  top: calc(var(--header-control-height) + 9px);
 }
 .sidebar[data-collapsed] .sidebar-footer-actions > [data-sync-status-trigger] {
-  top: calc(2 * var(--header-control-height));
+  top: calc(2 * var(--header-control-height) + 11px);
 }
 .sidebar-nav {
   display: grid;
@@ -2728,7 +2993,7 @@ html[data-window-bar] {
   margin-top: 0;
 }
 .sidebar-nav ul {
-  gap: 1px;
+  gap: var(--sidebar-row-gap);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -2741,17 +3006,32 @@ html[data-window-bar] {
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 32px;
-  padding: 0 8px 0 10px;
+  height: var(--sidebar-row-height);
+  padding: 0 8px;
   border-radius: var(--radius);
   text-align: left;
-  color: var(--muted-foreground);
+  color: var(--foreground);
+  font-size: var(--text-sidebar);
+  font-weight: 400;
+  line-height: var(--text-sidebar-line);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 .sidebar-nav button svg {
   flex: none;
+}
+.sidebar-nav button > svg {
+  color: var(--icon-foreground);
+}
+.sidebar-nav .plan-ring {
+  stroke-width: var(--icon-stroke);
+}
+.sidebar-nav button > .status-glyph {
+  stroke-width: var(--icon-stroke);
+}
+.sidebar-nav button:not(:hover, [data-active="true"]) > .status-glyph {
+  color: var(--icon-foreground);
 }
 /* A long name gives way, never the count beside it (a Plan's "1/7"). */
 .sidebar-nav .sidebar-label {
@@ -2765,14 +3045,14 @@ html[data-window-bar] {
   align-items: center;
   gap: 6px;
   margin-left: auto;
-  font-size: 12px;
-  line-height: 16px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
 }
 .sidebar-nav button:hover {
   /* Hover is quieter than the current row (--accent). */
-  background: var(--recessed);
+  background: var(--hover);
   color: var(--foreground);
 }
 /* The current row's fill is the Glide beside its button, which travels from
@@ -2796,62 +3076,127 @@ html[data-window-bar] {
   background: transparent;
   color: var(--foreground);
 }
+.sidebar-nav button:is(:hover, [data-active="true"]) > svg {
+  color: inherit;
+}
 /* Back from Settings: no hover fill until the pointer moves (App.tsx). */
 html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   background: transparent;
-  color: var(--muted-foreground);
 }
 /* The whole body (top entries and lists) scrolls above the fixed footer. */
 .sidebar-body > * {
   flex-shrink: 0;
+  width: 100cqi;
 }
 .sidebar-scroll {
   flex: none;
 }
 .sidebar-heading {
-  color: var(--secondary-foreground);
+  color: var(--muted-foreground);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 28px;
-  margin: 14px 0 0;
-  padding-left: 10px;
-  font-size: var(--text-caption);
-  font-weight: 400;
-  line-height: 16px;
+  height: var(--sidebar-row-height);
+  margin: 0 0 var(--sidebar-row-gap);
+  padding: 0 2px 0 8px;
+  font-size: var(--text-sidebar);
+  line-height: var(--text-sidebar-line);
 }
 /* Projects and Plans headings open their page: the nav row's hover and
-   current fills on the label, with the text where it rests (no shift). */
-.sidebar-heading:has(.sidebar-heading-link) {
-  padding-left: 0;
-}
+   current fills around the label, with the text where it rests. */
 .sidebar-heading-link {
-  display: flex;
+  display: inline-flex;
+  flex: none;
   align-items: center;
-  width: 100%;
-  height: 28px;
-  padding: 0 10px;
+  height: var(--sidebar-row-height);
+  margin-left: -8px;
+  padding: 0 8px;
   border-radius: var(--radius);
   color: inherit;
   font: inherit;
   text-align: left;
 }
 .sidebar-heading-link:hover {
-  background: var(--recessed);
+  background: var(--hover);
   color: var(--foreground);
 }
 .sidebar-heading-link[aria-current="page"] {
   background: var(--accent);
+}
+.sidebar-group {
+  padding-top: 16px;
+}
+/* A folded group's menu: one line for each name, about 12 rows, and its page
+   always in view at the end. */
+[data-menu="sidebar-group"] {
+  width: 280px;
+  max-height: min(420px, var(--radix-dropdown-menu-content-available-height));
+  padding-bottom: 0;
+}
+[data-menu="sidebar-group"] [role="menuitemradio"] {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-menu="sidebar-group"]
+  [role="menuitemradio"]
+  > :is(svg, span:not(.absolute)) {
+  display: inline-block;
+  margin-right: 8px;
+  vertical-align: -2px;
+}
+[data-menu="sidebar-group"] [role="menuitemradio"] > span.absolute {
+  top: 0;
+  bottom: 0;
+  margin: auto 0;
+}
+[data-menu="sidebar-group"] [role="separator"] {
+  display: none;
+}
+[data-menu="sidebar-group"] [role="menuitem"]:last-child {
+  position: sticky;
+  bottom: 0;
+  margin: 4px -4px 0;
+  padding: 8px 12px;
+  border-radius: 0;
+  background: var(--popover);
+  box-shadow: 0 -1px 0 var(--hairline);
+}
+/* A long group's last row shows the rest; the heading of an open one stays in
+   view while it scrolls. */
+/* `clip` hides the same overflow as `hidden` and lets the heading stick. */
+.sidebar-scroll .ui-expand-body {
+  overflow: clip;
+}
+.sidebar-nav .sidebar-more button {
+  color: var(--muted-foreground);
+}
+.sidebar-nav .sidebar-more button:hover {
   color: var(--foreground);
 }
-.sidebar-heading + .sidebar-nav {
-  margin-top: 0;
+.sidebar-more .sidebar-count {
+  gap: 8px;
 }
-/* Collapsed: a 56px icon column. Names stay on the buttons as tooltips and
+.sidebar:not([data-collapsed]) .sidebar-group[data-open] .sidebar-heading {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--background);
+  border-radius: 0;
+}
+/* The row pitch never changes with height: short windows give up space between
+   groups first, then scroll. */
+@media (max-height: 859px) {
+  .sidebar-group {
+    padding-top: 12px;
+  }
+}
+/* Collapsed: a 48px icon column. Names stay on the buttons as tooltips and
    accessible names; counts give way to the unread dot at the icon's corner. */
 .sidebar[data-collapsed] {
-  width: 56px;
-  padding-inline: 10px;
+  width: var(--workspace-navigation-rail-width);
+  padding-inline: 9px;
 }
 /* The folded rail holds a few fixed destinations (Projects and Plans fold into
    one menu each) and does not scroll; the window's minimum height fits it. */
@@ -2872,6 +3217,11 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 /* The icon stays where it is; the label, already faded, is clipped by the row. */
 .sidebar[data-collapsed] .sidebar-nav button {
   position: relative;
+  gap: 0;
+  padding: 0 7px;
+}
+.sidebar[data-collapsed] .sidebar-group {
+  padding-top: 8px;
 }
 /* The dot alone, centred on the icon's top-right corner, cut out of the row
    by a 2px ring in the row's own fill (DESIGN.md section 6). */
@@ -2905,7 +3255,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   content: "";
   display: block;
   height: 1px;
-  margin: 10px 8px;
+  margin: 0 4px 6px;
   background: var(--border);
 }
 .sidebar[data-collapsed] .new-ticket-split {
@@ -2915,19 +3265,16 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   width: 32px;
   height: 20px;
 }
-/* One inset, elevated panel holds every view; the canvas shows around it. */
+/* Docked panes share the workspace canvas. The sheet layout sets its own inset. */
 .content-panel {
   display: flex;
   flex: 1;
   min-width: 0;
   min-height: 0;
   flex-direction: column;
-  margin: 8px 8px 8px 0;
-  border-radius: var(--radius-panel);
   position: relative;
   overflow: clip;
   background: var(--surface);
-  box-shadow: var(--shadow-panel);
 }
 .content-panel:focus {
   outline: none;
@@ -2954,6 +3301,10 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   flex: none;
   align-self: center;
 }
+/* The navigation and Search buttons are 30 wide, two more than a pane's. */
+.shell-nav .ui-button {
+  min-width: 30px;
+}
 .shell-nav-button {
   position: relative;
   display: inline-flex;
@@ -2964,6 +3315,13 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   right: 6px;
   box-shadow: 0 0 0 2px var(--surface);
   pointer-events: none;
+  --status-dot-size: 8px;
+}
+@media (pointer: fine) {
+  .shell-nav .ui-button {
+    width: 28px;
+    padding: 0;
+  }
 }
 .icon-button {
   display: inline-flex;
@@ -3046,8 +3404,8 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   outline: none;
 }
 .search:focus-within {
-  outline: 1px solid var(--input-focus);
-  outline-offset: 2px;
+  outline: var(--focus-field-outline-width) solid var(--input-focus);
+  outline-offset: var(--focus-outline-offset);
 }
 .search input:focus-visible {
   outline: none;
@@ -3082,13 +3440,13 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   flex-shrink: 0;
   position: relative;
   z-index: 2;
-  box-shadow: inset 0 -1px 0 0 var(--header-boundary);
+  border-bottom: 1px solid var(--header-boundary);
   display: flex;
   justify-content: space-between;
   align-items: center;
   flex-wrap: nowrap;
   gap: 0 4px;
-  height: 48px;
+  height: var(--pane-header-height);
   /* The reference starts on the document's 32px gutter; the header never
      wraps and never grows a row (feedback goes to the status line). */
   padding: 0 10px 0 20px;
@@ -3096,23 +3454,23 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   color: var(--muted-foreground);
 }
 .ui-sheet .detail-header {
-  box-shadow: inset 0 -1px 0 var(--group-hairline);
+  border-bottom-color: var(--group-hairline);
 }
 /* Nothing selected: no band over the empty pane, only the hint below. */
 .detail-header[data-empty] {
-  box-shadow: none;
+  border-bottom-color: transparent;
 }
 .detail-header h1 {
   font-size: var(--text-ui);
   font-weight: 400;
-  line-height: 20px;
+  line-height: var(--text-ui-line);
 }
 .detail-header .detail-reference {
   color: var(--muted-foreground);
   font-family: var(--font-mono);
   font-size: var(--text-code);
   font-weight: 400;
-  line-height: 20px;
+  line-height: var(--text-code-line);
 }
 .detail-actions {
   display: flex;
@@ -3133,7 +3491,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   min-width: 0;
   padding: 26px 32px 84px;
   width: 100%;
-  max-width: 704px;
+  max-width: calc(var(--ticket-prose-measure) + 64px);
   margin-inline: auto;
 }
 
@@ -3160,21 +3518,20 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   box-shadow: none;
   color: var(--foreground);
   font-size: var(--text-ticket-title);
-  font-weight: 600;
+  font-weight: 500;
   line-height: var(--text-ticket-title-line);
   letter-spacing: var(--text-ticket-title-tracking);
   text-wrap: pretty;
 }
 .editor-title textarea:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: var(--focus-outline-width) solid var(--ring);
   outline-offset: 4px;
-  border-radius: var(--radius-segment);
+  border-radius: calc(var(--radius-segment) - 1px);
 }
 .editor-save-state {
-  margin-top: 12px;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: 16px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 /* Empty announcements collapse; visual loading placeholders retain their geometry. */
 .detail-content [role="status"]:empty:not([data-slot="skeleton"]) {
@@ -3183,7 +3540,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .detail-document > .detail-title {
   margin: 0;
   font-size: var(--text-ticket-title);
-  font-weight: 600;
+  font-weight: 500;
   line-height: var(--text-ticket-title-line);
   letter-spacing: var(--text-ticket-title-tracking);
   text-wrap: pretty;
@@ -3193,7 +3550,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   cursor: col-resize;
 }
 .split-handle:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: var(--focus-outline-width) solid var(--ring);
   outline-offset: 0;
   z-index: 1;
 }
@@ -3250,24 +3607,6 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   justify-content: space-between;
   gap: 12px;
 }
-.create-form {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 16px;
-}
-.create-form .ticket-properties {
-  margin: 0;
-}
-.create-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.create-actions small {
-  color: var(--muted-foreground);
-}
 
 /* Description and note content share a readable document surface. */
 .markdown-document {
@@ -3280,79 +3619,55 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 @media (pointer: coarse) {
   .chat-you-actions .ui-button,
   .chat-turnpart .chat-fold {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: var(--target-coarse);
+    min-height: var(--target-coarse);
   }
 }
-/* Chat replies use the same document role as descriptions, including their
-   Markdown root rather than only its parent. */
+/* A reply reads at the body size, Markdown root and progress notes included. */
 .chat-ai,
 .chat-ai .markdown-document {
-  font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
 }
 .chat-ai .markdown-document code.inline-code {
   line-height: inherit;
 }
-/* Reply headings use the conversation's reading measure and gain emphasis
-   through weight. An expanded Chat gives the top heading more room. */
+.chat-ai .markdown-document strong {
+  font-weight: 600;
+}
 .chat-ai .markdown-document :where(h1, h2, h3, h4, h5, h6, p[data-bold-only]) {
   color: var(--foreground);
-  font-size: var(--text-doc);
-  font-weight: 600;
-  line-height: var(--text-doc-line);
-  letter-spacing: -0.01em;
+  font-size: var(--text-reading-heading);
+  font-weight: 500;
+  line-height: var(--text-reading-heading-line);
+  letter-spacing: 0;
 }
 .chat-ai
   .markdown-document
   > *
   + :is(h1, h2, h3, h4, h5, h6, p[data-bold-only]) {
-  margin-top: 20px;
+  margin-top: 28px;
+}
+.chat-ai
+  .markdown-document
+  > :is(h1, h2, h3, h4, h5, h6, p[data-bold-only])
+  + * {
+  margin-top: 12px;
 }
 .chat-ai .markdown-document > :is(h1, h2, h3) + * {
   margin-top: 6px;
 }
-.chat-ai .markdown-document > :is(h4, h5, h6, p[data-bold-only]) + * {
+.chat-ai .markdown-document li + li {
   margin-top: 4px;
 }
-.chat-ai
-  .markdown-document
-  > :is(h1, h2, h3, h4, h5, h6)
-  + .markdown-table-scroll {
-  margin-top: 16px;
-}
-.chat-pane[data-expanded] .chat-ai .markdown-document {
-  font-size: var(--text-reading);
-  line-height: var(--text-reading-line);
-}
-/* Headings scale with the body in expanded Chat. */
-.chat-pane[data-expanded]
-  .chat-ai
-  .markdown-document
-  :is(h2, h3, h4, h5, h6, p[data-bold-only]) {
-  font-size: var(--text-reading);
-  line-height: var(--text-reading-line);
-}
-.chat-pane[data-expanded] .chat-ai .markdown-document h1 {
-  font-size: var(--text-reading-heading);
-  line-height: var(--text-reading-heading-line);
-}
-/* A progress note is the agent talking while it works: the working size, ink,
-   not the answer's. Its headings and expanded-pane sizes follow it. */
-.chat-turn-response .chat-ai,
-.chat-turn-response .chat-ai .markdown-document,
-.chat-pane[data-expanded] .chat-turn-response .chat-ai .markdown-document,
-.chat-turn-response
-  .chat-ai
-  .markdown-document
-  :where(h1, h2, h3, h4, h5, h6, p[data-bold-only]),
-.chat-pane[data-expanded]
-  .chat-turn-response
-  .chat-ai
-  .markdown-document
-  :is(h1, h2, h3, h4, h5, h6, p[data-bold-only]) {
+.chat-ai .markdown-document :is(th, td) {
+  padding-block: 12px;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+  font-variant-numeric: normal;
+}
+.chat-ai .markdown-document th {
+  font-weight: 500;
 }
 .markdown-document > * + * {
   margin-top: 12px;
@@ -3416,11 +3731,11 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   font-variant-ligatures: none;
   font-size: var(--text-code);
   font-weight: 400;
-  line-height: var(--text-ui-line);
+  line-height: var(--text-code-line);
 }
 :is(.markdown-document, .rich-document) :not(pre) > code {
   background: var(--recessed);
-  border-radius: var(--radius-segment);
+  border-radius: calc(var(--radius-segment) - 1px);
   box-shadow: var(--shadow-tray);
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
@@ -3437,7 +3752,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   font-variant-ligatures: none;
   font-size: var(--text-code);
   font-weight: 400;
-  line-height: var(--text-ui-line);
+  line-height: var(--text-code-line);
 }
 .markdown-document input {
   margin-right: 8px;
@@ -3476,6 +3791,13 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 :is(.markdown-code-block, .chat-unified-diff) .hljs-comment {
   color: var(--syntax-comment);
 }
+.markdown-code-block .hljs-literal,
+.diff-line-row .diff-line-code :is(.hljs-keyword, .hljs-literal) {
+  color: var(--syntax-keyword-diff);
+}
+.diff-line-row .diff-line-code .hljs-comment {
+  color: var(--syntax-comment-diff);
+}
 .markdown-block-toolbar {
   display: flex;
   align-items: center;
@@ -3513,6 +3835,9 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   color: var(--foreground);
   font-weight: 500;
 }
+.chat-ai .markdown-code-block .hljs-literal {
+  color: var(--syntax-keyword-diff);
+}
 .chat-ai .markdown-code-block :is(.hljs-title, .hljs-function, .hljs-number) {
   color: var(--foreground);
 }
@@ -3533,7 +3858,6 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .markdown-check svg {
   width: 12px;
   height: 12px;
-  stroke-width: 3;
   opacity: 0;
   transform: scale(0.6);
 }
@@ -3560,8 +3884,8 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   cursor: default;
 }
 .rich-document li > input[type="checkbox"]:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-offset);
 }
 .rich-document li > input[type="checkbox"]:checked {
   background: var(--recessed);
@@ -3572,7 +3896,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   width: 12px;
   height: 12px;
   background: var(--foreground);
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.75 12.48L8.88 17.19Q9.25 17.53 9.62 17.16L20.25 6.4'/%3E%3C/svg%3E")
     center / contain no-repeat;
   opacity: 0;
   transform: scale(0.6);
@@ -3589,7 +3913,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .rich-document li > input[type="checkbox"] {
   width: 18px;
   height: 18px;
-  border-radius: var(--radius-segment);
+  border-radius: calc(var(--radius-segment) - 1px);
   box-shadow: inset 0 0 0 1.5px var(--control-boundary);
 }
 /* Forced colours drop backgrounds and box shadows, and the tick's mask takes its
@@ -3661,6 +3985,12 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 :is(.markdown-document, .rich-document) td {
   box-shadow: inset 0 -1px 0 var(--group-hairline);
 }
+.chat-ai
+  .markdown-document
+  > :is(h1, h2, h3, h4, h5, h6)
+  + .markdown-table-scroll {
+  margin-top: 16px;
+}
 .chat-ai .markdown-table-scroll {
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-border-base);
@@ -3670,12 +4000,11 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   line-height: var(--text-meta-line);
 }
 .chat-ai .markdown-table-scroll :is(th, td) {
-  padding: 8px 12px;
+  padding: 12px;
   white-space: nowrap;
 }
 .chat-ai .markdown-table-scroll th {
   background: var(--well);
-  line-height: var(--text-meta-line);
 }
 .chat-ai .markdown-table-scroll tbody tr:last-child > td {
   box-shadow: none;
@@ -3744,8 +4073,9 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   padding-block: 12px;
 }
 .chat-ai .mermaid-block > .markdown-block-toolbar .ui-button {
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
+  color: var(--foreground);
 }
 .mermaid-block :is(.mermaid-caption, [data-slot="copy-caption"]) {
   display: none;
@@ -3779,8 +4109,8 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
     :is(.mermaid-block, .markdown-code-block)
     > .markdown-block-toolbar
     .ui-button {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: var(--target-coarse);
+    min-height: var(--target-coarse);
   }
 }
 .mermaid-canvas {
@@ -3856,10 +4186,13 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 @media (max-width: 767px) {
   [data-mobile="true"].sidebar {
     width: min(280px, calc(100vw - 32px));
-    padding: 0 12px 12px;
+    padding: 0 12px;
   }
-  .content-panel {
-    margin: 8px;
+  /* The last action's icon lines up with the counts above it. */
+  [data-mobile="true"].sidebar
+    .sidebar-footer-actions
+    > [data-sync-status-trigger] {
+    left: calc(100% - var(--header-control-height) - 2px);
   }
   .ticket-personal-actions {
     margin-left: auto;
@@ -3973,15 +4306,16 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   --motion-rise-overlay: 0px;
 }
 
-.sidebar-nav button[data-active="true"] {
-  font-weight: 400;
-}
 .ui-button-ghost:disabled {
   background: transparent;
 }
 .ui-input:focus-visible {
   box-shadow: none;
   outline-offset: 0;
+}
+/* In a dialog a field's focus ring stands 1px off its fill. */
+.ui-dialog :is(.ui-input, .ui-select):focus-visible {
+  outline-offset: 1px;
 }
 .pagination {
   padding: 12px 8px;
@@ -4002,6 +4336,9 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   width: min(512px, calc(100vw - 32px));
   max-height: calc(100dvh - var(--dialog-top) - 16px);
   overflow-y: auto;
+}
+.ui-dialog[data-size="default"] {
+  border-radius: var(--radius-tray);
 }
 .ui-dialog[data-size="sm"] {
   width: min(480px, calc(100vw - 32px));
@@ -4030,6 +4367,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 /* The tooltip chip (DESIGN.md section 4): 12/16 text, 4px 8px, wrapping at
    240px, no arrow. */
 .ui-tooltip {
+  max-width: min(15rem, var(--radix-tooltip-content-available-width, 100vw));
   padding: 4px 8px;
   border-radius: var(--radius);
   background: var(--tooltip);
@@ -4044,6 +4382,14 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
    while the one it leaves still fades out. */
 .ui-tooltip {
   --tooltip-scale: 0.96;
+}
+/* A shortcut stays beside its words, which wrap, and never breaks itself. */
+.ui-tooltip:has(> kbd) {
+  flex-wrap: nowrap;
+}
+.ui-tooltip > kbd {
+  flex: none;
+  white-space: nowrap;
 }
 .ui-tooltip[data-state="delayed-open"] {
   animation: tooltip-enter var(--dur-2) var(--ease-out);
@@ -4161,31 +4507,71 @@ html[data-input="pointer"] .sidebar-nav button:focus-visible {
   min-height: 0;
   overflow-y: auto;
 }
-.ui-dialog[data-size="sm"] {
-  & [data-slot="dialog-shell-header"] {
-    padding-block-start: 16px;
-    padding-inline-start: 20px;
-  }
-  & [data-slot="dialog-title"] {
-    font-size: var(--text-reading);
-    line-height: var(--text-doc-line);
-    letter-spacing: normal;
-  }
-  & [data-slot="dialog-description"] {
-    font-size: var(--text-meta);
-    line-height: var(--text-meta-line);
-  }
-  & .dialog-shell-body {
-    padding: 12px 20px 16px;
-  }
+/* One inset for every dialog: 16px, a 16/24 title, fields as 32px recessed
+   wells, a hairline above the footer. */
+.dialog-shell-header {
+  padding: 16px 48px 0 16px;
 }
-/* Transparent F2 Edge-to-Edge Hairline footer: one note slot beside Cancel
-   and the primary. */
+.dialog-shell-header:only-child,
+.dialog-shell-header:has(+ .dialog-shell-footer) {
+  padding-block-end: 16px;
+}
+.dialog-shell-header [data-slot="dialog-title"] {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  font-weight: 500;
+  letter-spacing: normal;
+}
+.dialog-shell-header [data-slot="dialog-description"] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.dialog-shell-body {
+  padding: 16px;
+}
+.dialog-shell-body [data-slot="field-label"] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+}
+:where(.dialog-shell-body)
+  :is(input.ui-input, textarea.ui-input, .ui-select):where(
+    :not([data-variant])
+  ) {
+  background: var(--recessed);
+  box-shadow: none;
+}
+:where(.dialog-shell-body) input.ui-input:where(:not([data-variant])) {
+  height: 32px;
+  padding-inline: 8px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+:where(.dialog-shell-body) .ui-select:where(:not([data-variant])) {
+  height: 32px;
+  padding-inline: 12px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+:where(.dialog-shell-body) textarea.ui-input:where(:not([data-variant])) {
+  min-height: 72px;
+  padding: 6px 8px;
+}
+/* Transparent footer under a hairline: one note slot beside Cancel and the
+   primary. */
 .dialog-shell-footer {
   min-height: 56px;
-  padding: 11px 20px;
+  padding: 12px 16px;
   background: transparent;
-  box-shadow: inset 0 1px 0 var(--group-hairline);
+  border-top: 1px solid var(--group-hairline);
+}
+.dialog-shell-footer .ui-button {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.dialog-shell-footer
+  .ui-button:not(.ui-button-primary, .ui-button-destructive) {
+  font-weight: 400;
 }
 .ui-dialog [data-slot="dialog-title"][data-has-lead] {
   display: inline-flex;
@@ -4199,64 +4585,11 @@ html[data-input="pointer"] .sidebar-nav button:focus-visible {
 }
 .dialog-shell-note {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   text-align: right;
   text-wrap: pretty;
 }
-/* Export results share the existing dialog tokens in light and dark themes. */
-.portable-export-files {
-  display: grid;
-  gap: 12px;
-  font-size: var(--text-ui);
-  min-width: 0;
-}
-.portable-export-files li {
-  display: flex;
-  align-items: start;
-  gap: 12px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--border);
-  overflow-wrap: anywhere;
-}
-.portable-export-files svg {
-  flex-shrink: 0;
-  margin-top: 2px;
-}
-.portable-export-warning {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  font-size: var(--text-ui);
-}
-.portable-export-summary {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  border-block: 1px solid var(--border);
-}
-.portable-export-summary div {
-  display: flex;
-  flex-direction: column-reverse;
-  padding: 16px;
-}
-.portable-export-summary div + div {
-  border-left: 1px solid var(--border);
-}
-.portable-export-summary dt {
-  font-size: var(--text-caption);
-  color: var(--muted-foreground);
-}
-.portable-export-summary dd {
-  font-size: var(--text-title);
-  font-weight: 600;
-}
-.portable-export-files p {
-  color: var(--muted-foreground);
-}
-
 /* One stroke weight for all Lucide icons, including portalled controls. */
 svg.lucide {
   stroke-width: var(--icon-stroke);
@@ -4266,6 +4599,27 @@ kbd,
 [data-slot="kbd"] {
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
+}
+
+:is(.detail-header, .ui-pane-header) .ui-button[data-size="sm"] {
+  padding-inline: 8px;
+}
+
+/* A list header's quiet actions use the icon ink; a record header's and a
+   title control's use the text ink. Hover and pressed states outrank both. */
+:where(.ui-pane-header) .ui-button-ghost {
+  color: var(--icon-foreground);
+}
+:where(.detail-header, .ui-pane-header-title) .ui-button-ghost {
+  color: var(--foreground);
+}
+/* The narrow window's navigation buttons stay quieter than the pane's own. */
+.shell-nav .ui-button-ghost {
+  color: var(--muted-foreground);
+}
+/* A ticket's own header draws its way out in ink. */
+.detail-header .shell-nav .ui-button-ghost {
+  color: var(--foreground);
 }
 
 /* Compact header controls retain the pane's existing height and position. */
@@ -4279,8 +4633,8 @@ kbd,
 @media (pointer: coarse) {
   :is(.detail-header, .ui-pane-header, .ui-section-header[data-bar])
     .ui-button {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: var(--target-coarse);
+    min-height: var(--target-coarse);
   }
 }
 
@@ -4346,32 +4700,24 @@ kbd,
 
 [data-slot="choice-tiles"][data-variant="rows"]
   [data-slot="choice-tile"]:focus-visible {
-  outline-offset: -2px;
+  outline-offset: var(--focus-outline-inset);
 }
 
-/* Command palette: the shared command/dialog recipe (DESIGN section 4). */
+/* Command palette: centred by its full height, so the field keeps its place
+   while the results change. */
 .ui-dialog[data-size="palette"] {
-  --dialog-top: 96px;
-  width: min(640px, calc(100vw - 32px));
+  --palette-height: min(612px, calc(100dvh - 32px));
+  --dialog-top: calc((100dvh - var(--palette-height)) / 2);
+  width: min(680px, calc(100vw - 32px));
   background: var(--popover);
   overflow: hidden;
 }
-/* The palette and modal Capture use the shared dialog motion and soft scrim. */
+/* Search, create and Capture dim less than a confirm does. */
 .ui-overlay:has(+ .ui-dialog[data-size="palette"]),
-.ui-overlay[data-surface="modal-capture"] {
+.ui-overlay:is([data-surface="create"], [data-surface="modal-capture"]) {
   background: var(--scrim-soft);
 }
-/* WebKit can leave a backdrop filter unpainted. Blur the app underneath
-   Capture directly, outside the portalled scrim, dialog, and menus. */
-body:has(> .ui-overlay[data-surface="modal-capture"]) > #root {
-  transition: filter var(--dur-exit) var(--ease-in);
-}
-body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
-  > #root {
-  filter: blur(var(--scrim-blur));
-  transition-duration: var(--dur-3);
-  transition-timing-function: var(--ease-out);
-}
+
 @keyframes palette-scrim {
   from {
     opacity: 0;
@@ -4382,77 +4728,241 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 }
 [data-slot="command"][data-variant="palette"] {
   min-height: 0;
-  max-height: calc(100dvh - 112px);
   height: auto;
 }
 [data-variant="palette"] [data-slot="command-input-wrapper"] {
-  height: 44px;
-  padding: 0 14px;
+  flex: none;
+  height: 52px;
+  padding: 0 12px 0 16px;
   gap: 8px;
-  flex-shrink: 0;
+  border-bottom: 1px solid var(--group-hairline);
+  box-shadow: none;
+}
+[data-variant="palette"] [data-slot="command-input-wrapper"] > svg {
+  width: 16px;
+  height: 16px;
+}
+[data-variant="palette"]
+  [data-slot="command-input-wrapper"]:focus-within
+  > svg {
+  color: var(--ring);
 }
 [data-variant="palette"] [data-slot="command-input"] {
-  height: 44px;
-  padding-block: 0;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  height: 32px;
+  padding: 0;
+  outline: 0;
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
 }
 [data-variant="palette"] [data-slot="command-list"] {
   flex: 1 1 auto;
   min-height: 0;
-  max-height: 440px;
-  padding: 6px;
+  max-height: calc(var(--palette-height) - 92px);
+  padding: 8px;
+  scroll-padding: 8px;
 }
 [data-variant="palette"] [data-slot="command-group"] {
   padding: 0;
+  overflow: visible;
+}
+[data-variant="palette"]
+  [data-slot="command-group"]:not([hidden])
+  ~ [data-slot="command-group"]:not([hidden]) {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--group-hairline);
+}
+.ui-dialog[data-size="palette"] [data-slot="command-empty"] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 [data-variant="palette"] [cmdk-group-heading] {
+  line-height: var(--text-ui-line);
+  position: sticky;
+  top: -8px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
   height: 28px;
-  padding: 6px 10px;
+  padding: 0 8px;
+  background: var(--popover);
+  font-size: var(--text-ui);
+  font-weight: 400;
 }
 [data-variant="palette"] [data-slot="command-item"] {
   min-height: 36px;
-  padding: 0 10px;
-  gap: 10px;
+  padding: 8px;
+  gap: 8px;
   border-radius: var(--radius);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  white-space: nowrap;
+}
+[data-variant="palette"]
+  [data-slot="command-item"]
+  ~ [data-slot="command-item"] {
+  margin-top: 1px;
+}
+[data-variant="palette"] [data-slot="command-item"] > svg {
+  width: 16px;
+  height: 16px;
+  color: var(--icon-foreground);
+}
+[data-variant="palette"] [data-slot="command-item"] [data-slot="reference"] {
+  font-family: inherit;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+  margin-right: 4px;
+}
+[data-variant="palette"] [data-slot="command-input-wrapper"] button {
+  width: 28px;
+  height: 28px;
+}
+[data-variant="palette"] .search-wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--icon-caution);
+}
+[data-variant="palette"] .search-slow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+[data-variant="palette"] .search-slow svg {
+  width: 16px;
+  height: 16px;
+}
+[data-variant="palette"] [data-slot="glide"] {
+  display: none;
+}
+[data-variant="palette"] [data-slot="command-item"][data-selected="true"] {
+  background: var(--accent);
+}
+/* The Return mark follows the highlighted row; every row keeps its slot. */
+[data-variant="palette"] [data-slot="command-item"]::after {
+  content: "";
+  flex: 0 0 16px;
+  height: 16px;
+  opacity: 0;
+}
+[data-variant="palette"]
+  [data-slot="command-item"][data-selected="true"]::after {
+  opacity: 1;
+  background: var(--muted-foreground);
+  mask: url("data:image/svg+xml,%3Csvg width='16' height='16' xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M20 5v7a3 3 0 0 1 -3 3H4m5 -5 -5 5 5 5' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.ui-palette-passage {
+  margin-top: 2px;
+  overflow: hidden;
+  padding-top: 1px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A narrow palette wraps a long title and gives the words around a match a
+   second line. */
+@media (max-width: 540px) {
+  [data-variant="palette"] [data-slot="command-item"] > .truncate {
+    text-overflow: clip;
+    white-space: normal;
+  }
+  .ui-palette-passage {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+}
+[data-variant="palette"] [data-slot="command-item"]:has(.ui-palette-passage) {
+  align-items: flex-start;
+}
+[data-variant="palette"]
+  [data-slot="command-item"]:has(.ui-palette-passage)
+  > svg {
+  margin-top: 2px;
+}
+[data-variant="palette"] [data-slot="command-empty"] {
+  justify-content: center;
+  min-height: 88px;
+  padding: 16px;
+  text-align: center;
 }
 .ui-command-match {
-  color: inherit;
+  color: var(--foreground);
   background: transparent;
-  font-weight: 600;
+  font-weight: inherit;
   text-decoration: underline;
-  text-decoration-color: var(--faint);
-  text-underline-offset: 3px;
+  text-decoration-color: var(--control-boundary);
+  text-underline-offset: 2px;
 }
 .ui-palette-footer {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 0 14px;
+  gap: 16px;
+  height: 40px;
+  padding: 0 16px;
   background: transparent;
-  box-shadow: inset 0 1px 0 var(--group-hairline);
+  border-top: 1px solid var(--group-hairline);
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .ui-palette-footer > span {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  white-space: nowrap;
+}
+:is(
+    .ui-palette-footer,
+    [data-variant="palette"] [data-slot="command-input-wrapper"]
+  )
+  kbd {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: calc(var(--radius-segment) - 1px);
+  background: var(--recessed);
+  box-shadow: none;
+  color: var(--muted-foreground);
+  font-family: inherit;
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: var(--text-caption-line);
+}
+[data-variant="palette"] [data-slot="command-input-wrapper"] kbd {
+  min-width: 28px;
+  text-transform: capitalize;
 }
 @media (pointer: coarse) {
   [data-variant="palette"] [data-slot="command-item"] {
-    min-height: 44px;
+    min-height: var(--target-coarse);
   }
 }
-
 [data-variant="palette"] [data-slot="command-shortcut"] {
-  font-family: var(--font-mono);
+  font-family: inherit;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   letter-spacing: normal;
   font-variant-numeric: tabular-nums;
+}
+[data-variant="palette"]
+  [data-slot="command-shortcut"]
+  + [data-slot="command-shortcut"] {
+  margin-left: 8px;
 }
 
 .ui-palette-scope {
@@ -4471,14 +4981,15 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 }
 .ui-palette-scope [data-slot="reference"] {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
+  font-size: var(--text-ui);
+}
+@media (max-width: 540px) {
+  /* The typing hint gives way to the keys. */
+  .ui-palette-footer .ml-auto {
+    display: none;
+  }
 }
 @media (max-width: 600px) {
-  .ui-palette-footer {
-    flex-wrap: wrap;
-    gap: 8px 16px;
-    padding-block: 8px;
-  }
   .ui-palette-scope {
     max-width: 48%;
     overflow: hidden;
@@ -4491,35 +5002,14 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   padding: 16px;
 }
 
+.ui-navigation-button[data-active="true"] .sidebar-working {
+  color: var(--foreground);
+}
 .sidebar-working {
-  width: 12px;
-  height: 12px;
+  display: flex;
+  color: var(--icon-foreground);
 }
 
-/* A board's content action uses the shared card surface and elevation. */
-.ui-button-card {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: flex-start;
-  gap: 6px;
-  width: 100%;
-  height: auto;
-  padding: 10px 12px 11px;
-  border-radius: var(--radius-card);
-  background: var(--card);
-  box-shadow: var(--shadow-card);
-  color: var(--foreground);
-  white-space: normal;
-  text-align: left;
-  user-select: none;
-}
-.ui-button-card:hover {
-  background: var(--card-hover);
-}
-.ui-button-card[aria-pressed="true"] {
-  background: var(--accent);
-}
 .ui-button[data-size="icon-card"] {
   width: 24px;
   height: 24px;
@@ -4527,7 +5017,7 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 
 .ui-card-well {
   overflow: visible;
-  background: var(--well);
+  background: var(--column);
   border-radius: var(--radius-panel);
   box-shadow: none;
 }
@@ -4643,7 +5133,7 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   border-radius: var(--radius-card);
 }
 .markdown-editor[data-chrome="floating"]:focus-within {
-  outline: 1px solid var(--input-focus);
+  outline: var(--focus-field-outline-width) solid var(--input-focus);
   outline-offset: 0;
 }
 
@@ -4674,8 +5164,8 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   cursor: auto;
 }
 .markdown-check:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-offset);
 }
 
 .markdown-editor[data-chrome="floating"] .markdown-document,
@@ -4733,6 +5223,17 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   max-height: var(--radix-popover-content-available-height);
   overflow-y: auto;
 }
+/* A ticket property's picker (Status, Tags, Plan, Project): 250px, the search
+   field above rows that share its edges. */
+.ui-popover[data-variant="constrained-list"][data-choices] {
+  width: min(250px, calc(100vw - 24px));
+}
+.ui-popover[data-choices] [data-slot="command"] {
+  gap: 4px;
+}
+.ui-popover[data-choices] [data-slot="command-group"] {
+  padding: 0;
+}
 
 /* A constrained choice list keeps search visible and scrolls its results. */
 .ui-popover[data-pin-search] {
@@ -4766,19 +5267,12 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 
 /* Documents use the shared pane, navigator and reading roles (S13). */
 .documents-list-view {
-  border-inline-end: 1px solid var(--border);
+  box-shadow: inset -1px 0 var(--border);
+  padding-right: 1px;
 }
 :where([data-width~="max-879"]) .documents-list-view {
-  border-inline-end: 0;
-}
-.documents-group {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  font-weight: 500;
-  line-height: var(--text-caption-line);
-}
-.documents-folds {
-  box-shadow: inset 0 1px 0 var(--group-hairline);
+  box-shadow: none;
+  padding-right: 0;
 }
 .documents-page .document-list-open {
   border: 0;
@@ -4786,7 +5280,7 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   color: var(--foreground);
   font: inherit;
   font-size: var(--text-ui);
-  font-weight: 400;
+  font-weight: 500;
   line-height: var(--text-ui-line);
   cursor: pointer;
 }
@@ -4798,8 +5292,8 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   background: var(--accent);
 }
 .ui-item-navigator:has(.document-list-open:focus-visible) {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-inset);
 }
 .document-list-open:focus-visible {
   outline: none;
@@ -4810,33 +5304,49 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 }
 .document-list-meta,
 .document-list-date {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 /* [tabindex] outranks the rule that clears a scripted focus ring: the time is reached by key. */
 .document-list time[tabindex]:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-inset);
   border-radius: var(--radius-segment);
 }
 .document-bar {
   box-shadow: inset 0 -1px 0 0 var(--header-boundary);
+  background: var(--surface);
+  color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.document-bar .document-return,
-.document-bar .document-plan-crumb {
+.document-bar .ui-button {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  color: var(--icon-foreground);
+}
+.document-bar
+  .ui-button:is(:hover, [aria-pressed="true"], [data-state="open"]) {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.document-bar kbd {
+  background: var(--recessed);
+  box-shadow: none;
   color: var(--muted-foreground);
 }
 .document-crumb-sep {
-  color: var(--disabled-foreground);
+  color: var(--muted-foreground);
+}
+.document-crumb-title {
+  color: var(--foreground);
 }
 .document-title,
 .ui-input-title {
-  font-size: var(--text-section);
-  line-height: var(--text-section-line);
-  font-weight: 600;
-  letter-spacing: var(--text-section-tracking);
+  font-size: var(--text-hero);
+  line-height: var(--text-hero-line);
+  font-weight: 400;
+  letter-spacing: var(--text-hero-tracking);
 }
 .ui-input-title {
   background: transparent;
@@ -4849,8 +5359,8 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 }
 .document-meta {
   color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .document-meta .document-status {
   font-size: inherit;
@@ -4863,90 +5373,172 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   color: var(--disabled-foreground);
 }
 .document-workspace .document-body {
-  --text-editor: var(--text-reading);
-  --text-editor-line: var(--text-reading-line);
+  --text-editor: var(--text-doc);
+  --text-editor-line: var(--text-doc-line);
 }
 .document-workspace .document-body :is(.markdown-document, .rich-document) {
-  font-size: var(--text-reading);
-  line-height: var(--text-reading-line);
+  color: var(--foreground);
+  font-size: var(--text-doc);
+  line-height: var(--text-doc-line);
 }
-/* Blocks are 12px apart in rich editing as in reading: the editor's own 12px above and below
-   each block would add up to 24px wherever a reading rule gives a block less. */
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  :is(p, li):not(blockquote *) {
+  font-size: inherit;
+  line-height: inherit;
+}
 .document-workspace .document-body .rich-document > * {
   margin-block: 0;
 }
-.document-workspace .document-body .rich-document > * + * {
-  margin-top: 12px;
+/* Blocks are 16px apart, in reading and in rich editing. */
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  > *
+  + * {
+  margin-top: 16px;
 }
-/* The heading ladder: 22/30, 17/26, then the body size in bold, with room
-   above each and a short step below. Reading and rich editing share it. */
+/* The heading ladder: 20/28 for a part, 18/26 for a section, then the body size in medium. */
 .document-workspace
   .document-body
   :is(.markdown-document, .rich-document)
   :is(h1, h2, h3, h4, h5, h6) {
-  font-size: var(--text-reading);
-  line-height: var(--text-reading-line);
-  font-weight: 600;
+  color: var(--foreground);
+  font-size: var(--text-doc);
+  line-height: var(--text-doc-line);
+  font-weight: 500;
   letter-spacing: normal;
 }
-.document-workspace
-  .document-body
-  :is(.markdown-document, .rich-document)
-  :is(h1, h2) {
-  font-size: var(--text-reading-section);
-  line-height: var(--text-reading-section-line);
-  letter-spacing: var(--text-reading-section-tracking);
+.document-workspace .document-body :is(.markdown-document, .rich-document) h2 {
+  font-size: var(--text-reading-heading);
+  line-height: var(--text-reading-heading-line);
 }
-.document-workspace .document-body :is(.markdown-document, .rich-document) h3 {
-  font-size: var(--text-reading-subsection);
-  line-height: var(--text-reading-subsection-line);
-  letter-spacing: var(--text-reading-subsection-tracking);
+.document-workspace .document-body :is(.markdown-document, .rich-document) h1 {
+  font-size: var(--text-ticket-title-compact);
+  line-height: var(--text-ticket-title-compact-line);
 }
 .document-workspace
   .document-body
   :is(.markdown-document, .rich-document)
-  > *
-  + :is(h4, h5, h6) {
-  margin-top: var(--reading-space-minor);
+  :is(h4, h5, h6) {
+  color: var(--muted-foreground);
 }
 .document-workspace
   .document-body
   :is(.markdown-document, .rich-document)
-  > *
-  + h3 {
-  margin-top: var(--reading-space-subsection);
+  > :is(h1, h2):not(:first-child) {
+  margin-top: 32px;
 }
 .document-workspace
   .document-body
   :is(.markdown-document, .rich-document)
-  > *
-  + :is(h1, h2) {
-  margin-top: var(--reading-space-section);
+  > :is(h3, h4, h5, h6):not(:first-child) {
+  margin-top: 24px;
 }
 .document-workspace
   .document-body
   :is(.markdown-document, .rich-document)
   > :is(h1, h2, h3, h4, h5, h6) {
-  margin-bottom: var(--reading-space-after-heading);
+  margin-bottom: 0;
 }
 .document-workspace
   .document-body
   :is(.markdown-document, .rich-document)
   > :is(h1, h2, h3, h4, h5, h6)
-  + * {
-  margin-top: var(--reading-space-after-heading);
+  + :not(:first-child) {
+  margin-top: 8px;
 }
 .document-workspace
   .document-body
   :is(.markdown-document, .rich-document)
   li
-  + li,
+  + li {
+  margin-top: 4px;
+}
 .document-workspace
   .document-body
   :is(.markdown-document, .rich-document)
   li
   > :is(ul, ol) {
   margin-top: var(--reading-space-item);
+}
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  blockquote {
+  padding-left: 16px;
+}
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  :is(code, pre) {
+  font-size: var(--text-code);
+  line-height: var(--text-code-line);
+}
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  .ui-record-link {
+  color: var(--quiet-link-foreground);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  .ui-record-link
+  .ui-reference {
+  font: inherit;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+/* Tables: 13/18 in 40px rows, the first column stays while the others scroll. */
+.document-workspace .document-body table {
+  width: 100%;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.document-workspace .document-body :is(th, td) {
+  height: 40px;
+  min-width: 72px;
+  max-width: 320px;
+  padding-block: 8px;
+  overflow-wrap: break-word;
+  color: var(--foreground);
+  font: inherit;
+}
+.document-workspace .document-body table:has(tr > :nth-child(7)) :is(th, td) {
+  min-width: 112px;
+}
+.document-workspace .document-body th {
+  color: var(--muted-foreground);
+}
+.document-workspace .document-body :is(th, td):first-child {
+  position: sticky;
+  z-index: 1;
+  left: 0;
+  background: var(--surface);
+}
+.document-workspace .document-body td {
+  box-shadow: inset 0 -1px 0 var(--hairline);
+}
+.document-workspace .document-body th {
+  box-shadow: inset 0 -1px 0 var(--border);
+}
+/* A soft edge says columns are hidden on the right; the first layer covers it at the end. */
+.document-workspace .document-body .markdown-table-scroll {
+  background:
+    linear-gradient(to left, var(--surface) 50%, transparent) right / 48px 100%
+      no-repeat local,
+    linear-gradient(to left, var(--accent), transparent) right / 16px 100%
+      no-repeat scroll;
+}
+.document-workspace .document-body .md-callout-head,
+.document-workspace .document-body .md-callout-body {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
 }
 /* The column holds the text; a wide table may use the reader's width inside
    its gutters, centred on the column, and scrolls only beyond that. */
@@ -4978,14 +5570,15 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   min-height: 0;
 }
 .document-end {
+  color: var(--icon-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
 .document-end section > h2 {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 400;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
 }
 .document-end .connected-label {
   line-height: var(--text-ui-line);
@@ -5014,28 +5607,15 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   opacity: 1;
   pointer-events: auto;
 }
+.document-list
+  li[data-pinned]
+  .document-list-pin
+  > [data-slot="button"][aria-pressed="true"]:not(:hover, :focus-visible) {
+  background: transparent;
+  color: var(--muted-foreground);
+}
 
 /* Shared file presentation, referenced by library, ticket, Document and Chat previews. */
-.attachment-cleanup-files > li {
-  box-shadow: inset 0 -1px 0 var(--group-hairline);
-}
-.attachment-cleanup-files label {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.attachment-cleanup-files small,
-.attachment-cleanup-reason {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-}
-.attachment-cleanup-files input {
-  accent-color: var(--primary);
-}
-.attachment-cleanup-all {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
 .attachment-inline-preview {
   color: var(--muted-foreground);
   border-radius: var(--radius-segment);
@@ -5055,7 +5635,7 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   color: var(--foreground);
   font-family: var(--font-mono);
   font-size: var(--text-code);
-  line-height: 20px;
+  line-height: var(--text-code-line);
 }
 .attachment-preview-text-note {
   color: var(--muted-foreground);
@@ -5121,8 +5701,8 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   border-radius: var(--radius-card);
 }
 .attachment-mrow-main:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-inset);
 }
 .attachment-mrow-name {
   font-size: var(--text-ui);
@@ -5176,7 +5756,7 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   background: var(--hover);
 }
 .ui-comment-row-meta time:focus-visible {
-  outline-offset: -2px;
+  outline-offset: var(--focus-outline-inset);
 }
 .ticket-header-title {
   color: var(--muted-foreground);
@@ -5233,64 +5813,75 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 }
 
 /* S06 and S09 share the shell while retaining their own fixed bands. */
-.ui-dialog[data-surface="create"],
 .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"]) {
   --dialog-top: 96px;
-  box-shadow: var(--shadow-modal);
-}
-.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"]) {
   width: min(560px, calc(100vw - 32px));
   background: var(--popover);
 }
 .ui-dialog[data-surface="modal-capture"] {
   width: min(760px, calc(100vw - 32px));
 }
+/* New ticket stands in the middle of the window. */
+.ui-dialog[data-surface="create"] {
+  --dialog-top: 16px;
+  top: 50%;
+  translate: -50% -50%;
+  transform-origin: 50% 50%;
+  max-height: calc(100dvh - 32px);
+  width: min(640px, calc(100vw - 32px));
+}
 :where(.ui-dialog[data-surface="create"]) {
   /* Excluding size properties cancels the glide; theme colors still win. */
   transition-property: none;
 }
-.ui-dialog[data-surface="create"] {
-  width: min(560px, calc(100vw - 32px));
-}
 .ui-dialog[data-surface="create"][data-resizing] {
   /* Expand and collapse glide, and only then: a window resize must not (the
-     dialog sets data-resizing for the length of the spring). The top anchor
-     stays, so it never re-centres vertically. Height between auto and a length
-     interpolates where the webview supports interpolate-size; elsewhere it
-     snaps, as it did. */
+     dialog sets data-resizing for the length of the spring). Height between
+     auto and a length interpolates where the webview supports
+     interpolate-size; elsewhere it snaps, as it did. */
   interpolate-size: allow-keywords;
   transition:
     width var(--spring-smooth-t) var(--spring-smooth),
     height var(--spring-smooth-t) var(--spring-smooth);
 }
 .ui-dialog[data-surface="create"][data-expanded] {
-  width: min(760px, calc(100vw - 32px));
-  height: calc(100dvh - var(--dialog-top) - 16px);
+  width: min(880px, calc(100vw - 32px));
+  height: min(800px, calc(100dvh - 32px));
 }
 .dialog-shell-compact-header {
   height: 48px;
   flex: none;
   display: flex;
   align-items: center;
-  padding: 0 96px 0 20px;
+  padding: 0 96px 0 16px;
   box-shadow: inset 0 -1px 0 var(--group-hairline);
 }
 .dialog-shell-compact-header [data-slot="dialog-title"] {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
   font-weight: 500;
   letter-spacing: normal;
 }
 .dialog-shell-compact-actions {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  top: 10px;
+  right: 12px;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
 }
-.ui-dialog[data-surface="create"] .dialog-shell-body {
-  padding: 16px 20px;
+/* A dialog's shortcut hint is set in the interface face, like its label. */
+.dialog-shell-footer .ui-button-key-hint {
+  font-family: inherit;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+}
+/* A dialog's header buttons are 28px, smaller than a toolbar's. */
+.ui-dialog .dialog-shell-compact-actions .ui-button,
+.ui-dialog [data-slot="dialog-close"].ui-button[data-size="icon-sm"] {
+  width: 28px;
+  height: 28px;
 }
 .ui-dialog[data-surface="create"][data-expanded] .dialog-shell-body {
   flex: 1;
@@ -5308,7 +5899,7 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   padding: 0 8px;
   background: transparent;
   box-shadow: none;
-  font-weight: 600;
+  font-weight: 500;
 }
 .ui-input[data-variant="document-title"] {
   height: 32px;
@@ -5317,36 +5908,12 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 }
 .ui-input[data-variant="capture-title"],
 .capture-fixed-title {
-  font-weight: 600;
+  font-weight: 500;
   font-size: var(--text-reading);
   line-height: var(--text-reading-line);
 }
 .ui-input[data-variant="capture-title"] {
   height: 26px;
-}
-.create-form [data-slot="field-label"] {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 400;
-  color: var(--muted-foreground);
-}
-.create-description {
-  background: var(--surface);
-  border-radius: var(--radius);
-  box-shadow: inset var(--shadow-border-base);
-}
-.create-description:focus-within {
-  outline: 1px solid var(--input-focus);
-}
-.create-description .markdown-editor {
-  --text-editor: var(--text-meta);
-  --text-editor-line: var(--text-meta-line);
-  background: transparent;
-  box-shadow: none;
-}
-.create-description .rich-document {
-  min-height: 32px;
-  padding: 8px 10px 0;
 }
 .ui-dialog[data-surface="capture"] .markdown-editor,
 .ui-dialog[data-surface="modal-capture"] .markdown-editor {
@@ -5359,15 +5926,6 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   .rich-document {
   padding: 0;
   min-height: 24px;
-}
-.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
-  .dialog-shell-compact-header {
-  height: 40px;
-  padding-left: 16px;
-}
-.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
-  .dialog-shell-compact-actions {
-  top: 4px;
 }
 @media (max-width: 480px) {
   /* Share the first row with the actions while keeping their tab order. */
@@ -5404,15 +5962,6 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   }
 }
 .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
-  .dialog-shell-body {
-  padding: 12px 20px 18px;
-}
-.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
-  .dialog-shell-footer {
-  min-height: 48px;
-  padding: 10px 16px;
-}
-.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
   .document-main {
   display: flex;
   flex-direction: column;
@@ -5435,7 +5984,7 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 .ui-dialog[data-surface="modal-capture"]
   .document-body:has(.rich-document:focus-visible) {
   outline: 2px solid var(--input-focus);
-  outline-offset: -2px;
+  outline-offset: var(--focus-outline-inset);
 }
 .ui-dialog[data-surface="modal-capture"]
   .markdown-editor:has(.rich-document:focus-visible) {
@@ -5465,8 +6014,6 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
 }
 .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
   .dialog-shell-note {
@@ -5513,6 +6060,9 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 .workspace-band-reserve {
   min-height: 40px;
 }
+.workspace-band-reserve:has([data-notice="failure"]) {
+  min-height: 44px;
+}
 .workspace-band-slot .workspace-band {
   animation: band-in var(--dur-enter) var(--ease-out) var(--dur-1) backwards;
 }
@@ -5537,6 +6087,22 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 }
 .ui-popover[data-variant="workspace"] .workspace-band-message {
   align-items: flex-start;
+}
+.ui-popover[data-variant="workspace"] .ui-popover-footer .ui-button {
+  height: 28px;
+  min-height: 28px;
+  padding-inline: 12px;
+}
+/* The cutover notice carries a long action. */
+.ui-popover[data-variant="workspace"]:has([data-notice="cutover"]) {
+  width: min(306px, 100vw - 24px);
+}
+.ticket-list .ui-pane-header-actions [data-workspace-notice] svg {
+  width: 15px;
+  height: 15px;
+}
+[data-workspace-notice][data-state="open"] {
+  background: transparent;
 }
 .ui-popover[data-variant="workspace"]
   .workspace-band-message
@@ -5581,16 +6147,25 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 /* A row action keeps its compact mouse geometry and a real touch target. */
 @media (pointer: coarse) {
   .ui-button-icon-row-action {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: var(--target-coarse);
+    min-height: var(--target-coarse);
   }
 }
 
 /* Coarse controls keep their parent's row and clipping boundary with them. */
 @media (pointer: coarse) {
+  .sidebar[data-collapsed] {
+    padding-inline: 2px;
+  }
+  .sidebar-nav button {
+    min-height: var(--target-coarse);
+  }
   .sidebar-heading:has(.sidebar-heading-link) {
     height: 44px;
     flex: none;
+  }
+  .sidebar-heading-link {
+    height: 44px;
   }
   .sidebar-group,
   .sidebar-nav li {
@@ -5646,4 +6221,76 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   align-items: center;
   gap: 8px;
   margin-top: 24px;
+}
+.recovery-screen .upgrade-steps [data-slot="steps"] {
+  background: var(--background);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.recovery-screen .upgrade-steps [data-slot="steps"] [data-slot="step"] {
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 12px;
+  min-height: 56px;
+  padding: 12px 16px;
+  box-shadow: none;
+}
+.recovery-screen
+  .upgrade-steps
+  [data-slot="steps"]
+  [data-slot="step"]
+  + [data-slot="step"] {
+  box-shadow: inset 0 1px var(--hairline);
+}
+.recovery-screen
+  .upgrade-steps
+  [data-slot="steps"]
+  [data-slot="step"]
+  [data-slot="step-number"] {
+  width: 20px;
+  height: 20px;
+  font-variant-numeric: normal;
+}
+.recovery-screen
+  .upgrade-steps
+  [data-slot="steps"]
+  [data-state="done"]
+  [data-slot="step-number"] {
+  background: var(--recessed);
+  color: var(--foreground);
+}
+.recovery-screen
+  .upgrade-steps
+  [data-slot="steps"]
+  [data-state="current"]
+  [data-slot="step-number"] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.recovery-screen
+  .upgrade-steps
+  [data-slot="steps"]
+  [data-slot="step"]
+  > span:last-child {
+  gap: 0 16px;
+}
+.recovery-screen :is(.upgrade-step-trail, .upgrade-step-percent) {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+}
+.recovery-screen .ui-progress {
+  background: var(--accent);
+}
+.recovery-screen .ui-progress-indicator {
+  background: var(--primary);
+}
+@media (max-width: 530px) {
+  .recovery-screen .upgrade-steps [data-slot="steps"] [data-slot="step"] {
+    align-items: flex-start;
+    padding: 12px;
+  }
+  .recovery-screen [data-slot="step"] .upgrade-step-trail {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    margin-top: 4px;
+  }
 }

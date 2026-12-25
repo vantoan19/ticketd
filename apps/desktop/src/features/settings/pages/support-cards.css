@@ -1,6 +1,5 @@
 /* Support ticketd: two cards side by side. Each is a list surface with an
-   icon tile, one line, and a transparent F2 hairline footer. Tints derive from
-   --icon-caution so icons remain WCAG-safe in both light and dark themes. */
+   icon tile, one line, and a footer. */
 .support-cards {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -14,20 +13,17 @@
   flex: 1;
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 16px;
+  gap: 12px;
+  padding: 12px 16px;
 }
 .support-card-main > .ui-icon-tile {
   flex: none;
   box-shadow: none;
-  background: color-mix(in srgb, var(--tint) 14%, var(--surface));
-  color: var(--tint);
-}
-.support-card[data-kind="star"] {
-  --tint: var(--icon-caution);
-}
-.support-card[data-kind="coffee"] {
-  --tint: color-mix(in srgb, var(--icon-caution) 72%, var(--foreground));
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  color: var(--icon-foreground);
 }
 .support-card p {
   margin: 0;
@@ -41,4 +37,8 @@
   .support-cards {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+.support-cards .support-card .ui-card-footer {
+  min-height: 0;
+  padding: 8px 16px;
 }

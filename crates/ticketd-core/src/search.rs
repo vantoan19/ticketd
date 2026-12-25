@@ -128,6 +128,17 @@ pub struct TicketMetadata {
     pub prerequisites: Option<Vec<relationships::Prerequisite>>,
 }
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+/// First local raster image attached to a ticket, for Board card previews.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BoardCardImage {
+    pub id: String,
+    pub display_name: String,
+    pub original_filename: String,
+    pub locator: String,
+    pub image_count: usize,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A ticket as a list or board row shows it: its own values without the body, and
 /// what the row says about its relationships. The detail pane reads the whole Ticket.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -153,6 +164,10 @@ pub struct TicketRow {
     pub first_unresolved: Option<relationships::Prerequisite>,
     /// An open publication attempt needs to be resolved before another can start.
     pub publication_pending: bool,
+    /// First local raster image attachment and total attached raster image count.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    pub cover_image: Option<BoardCardImage>,
 }
 
 /// A ticket offered to pick up or link: who it is and when it last changed.
@@ -582,6 +597,7 @@ impl Workspace {
                         prerequisites: PrerequisiteCounts::default(),
                         first_unresolved: None,
                         publication_pending: false,
+                        cover_image: None,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -1009,5 +1025,70 @@ mod tests {
                 assert_eq!(opened.body, body);
             }
         }
+    }
+
+    #[test]
+    fn find_ticket_rows_hydrates_first_raster_cover_image_and_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("covers.sqlite3")).unwrap();
+        let ticket = workspace.create_ticket("Check retries").unwrap();
+        let other = workspace.create_ticket("No images").unwrap();
+        let png = dir.path().join("checkout.png");
+        let jpg = dir.path().join("confirm.jpg");
+        let svg = dir.path().join("diagram.svg");
+        let quarantined = dir.path().join("quarantined.png");
+        std::fs::write(&png, b"png").unwrap();
+        std::fs::write(&jpg, b"jpg").unwrap();
+        std::fs::write(&svg, b"<svg/>").unwrap();
+        std::fs::write(&quarantined, b"bad").unwrap();
+
+        let svg_att = workspace
+            .import_attachment("req-svg", &svg, Some("diagram.svg"))
+            .unwrap();
+        workspace
+            .set_ticket_attachment(&ticket.reference, &svg_att.id, true)
+            .unwrap();
+        let first = workspace
+            .import_attachment("req-png", &png, Some("Checkout.png"))
+            .unwrap();
+        workspace
+            .set_ticket_attachment(&ticket.reference, &first.id, true)
+            .unwrap();
+        let jpg_att = workspace
+            .import_attachment("req-jpg", &jpg, Some("Confirm.jpg"))
+            .unwrap();
+        workspace
+            .set_ticket_attachment(&ticket.reference, &jpg_att.id, true)
+            .unwrap();
+        let bad = workspace
+            .import_attachment("req-bad", &quarantined, Some("Quarantined.png"))
+            .unwrap();
+        workspace
+            .set_ticket_attachment(&ticket.reference, &bad.id, true)
+            .unwrap();
+        workspace
+            .connection
+            .execute(
+                "UPDATE attachments SET quarantined = 1 WHERE id = ?1",
+                [&bad.id],
+            )
+            .unwrap();
+
+        let rows = workspace
+            .find_ticket_rows(&TicketFilter::default())
+            .unwrap();
+        let with_cover = rows.iter().find(|row| row.id == ticket.id).unwrap();
+        let without_cover = rows.iter().find(|row| row.id == other.id).unwrap();
+        assert_eq!(
+            with_cover.cover_image,
+            Some(BoardCardImage {
+                id: first.id,
+                display_name: "Checkout.png".into(),
+                original_filename: "checkout.png".into(),
+                locator: first.locator,
+                image_count: 2,
+            })
+        );
+        assert_eq!(without_cover.cover_image, None);
     }
 }

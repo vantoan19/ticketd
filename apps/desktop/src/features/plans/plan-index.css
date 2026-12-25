@@ -1,47 +1,361 @@
 @import "../../components/ui/surface-roles/plans-plan.css";
 
-.plan-index-list {
-  display: grid;
-  gap: 12px;
+/* The Plans page is a ledger under the shared 48px bar (Desktop 73). */
+.ui-management-page[aria-labelledby="plan-index-heading"] {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: 100%;
+  max-width: none;
+  min-height: 0;
   margin: 0;
   padding: 0;
 }
-.plan-index-list .ui-card-summary {
-  position: relative;
+[aria-labelledby="plan-index-heading"] > div:has([data-slot="page-header"]) {
+  flex: none;
+  margin: 0;
+  padding: 0;
 }
-.plan-index-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-  padding: 16px 20px;
-}
-.plan-index-title,
-.plan-index-summary {
+[aria-labelledby="plan-index-heading"] [data-slot="page-header"] {
   display: flex;
   align-items: center;
-  gap: 6px;
+  min-height: 48px;
+  margin: 0;
+  padding: 0 12px 0 16px;
+  background: var(--background);
+  border-bottom: 1px solid var(--border);
 }
-.plan-index-summary {
-  justify-content: space-between;
+[aria-labelledby="plan-index-heading"] .ui-page-header {
+  display: flex;
+  flex: 1;
+  flex-flow: row nowrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
 }
-/* The footer button is also the hit target for the card body. */
+[aria-labelledby="plan-index-heading"]
+  .ui-page-header
+  :is(.ui-page-header-text, .ui-page-header-title, .ui-page-header-actions) {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+[aria-labelledby="plan-index-heading"] .ui-page-header .ui-page-header-text {
+  flex: 1;
+  justify-content: flex-start;
+}
+[aria-labelledby="plan-index-heading"] .ui-page-header .ui-page-header-actions {
+  flex: none;
+  flex-wrap: nowrap;
+  align-self: center;
+  width: auto;
+}
+/* The navigation buttons are 32 wide beside this page's taller header. */
+[aria-labelledby="plan-index-heading"] .shell-nav .ui-button {
+  width: 32px;
+  min-width: 32px;
+}
+[aria-labelledby="plan-index-heading"] .ui-page-header h1 {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 500;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+[aria-labelledby="plan-index-heading"]
+  [data-slot="segmented-control"]
+  > [role="radio"] {
+  min-width: max-content;
+  padding: 0 12px;
+}
+[aria-labelledby="plan-index-heading"]
+  [data-slot="segmented-control"]
+  > [role="radio"][aria-checked="false"]:not(:hover) {
+  color: var(--muted-foreground);
+}
+[aria-labelledby="plan-index-heading"] .ui-page-header-actions .ui-button {
+  height: 28px;
+  min-height: 28px;
+}
+[aria-labelledby="plan-index-heading"] [data-slot="segmented-control"] {
+  display: inline-flex;
+  width: auto;
+}
+.plan-index-list {
+  display: block;
+  flex: 1;
+  width: 100%;
+  max-width: 840px;
+  min-height: 0;
+  margin: 0 auto;
+  padding: 28px 24px 64px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.plan-index-list > li {
+  position: relative;
+  padding-block: 4px;
+}
+.plan-index-list > li + li::before {
+  content: "";
+  position: absolute;
+  inset: 0 12px auto;
+  height: 1px;
+  background: var(--hairline);
+}
+.plan-index-list .ui-card-summary {
+  position: relative;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) minmax(168px, 22%) 28px;
+  grid-template-rows: minmax(20px, auto) auto minmax(16px, auto);
+  gap: 4px 8px;
+  padding: 12px;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: transparent;
+  box-shadow: none;
+}
+.plan-index-list .ui-card-summary:hover {
+  background: var(--hover);
+  box-shadow: none;
+}
+.plan-index-list
+  .ui-card-summary
+  :is(
+    .plan-index-body,
+    .ui-card-footer,
+    .ui-footer-trailing,
+    .ui-footer-leading,
+    .plan-index-title,
+    .plan-index-summary
+  ) {
+  display: contents;
+}
+.plan-index-title > :is(.plan-ring, svg, [class*="rounded-full"]:first-child) {
+  grid-area: 1 / 1;
+  align-self: center;
+  color: var(--icon-foreground);
+}
+.plan-index-title .plan-index-name {
+  grid-area: 1 / 2;
+  margin-right: 16px;
+}
+.plan-index-title [data-slot="status-dot"] {
+  position: absolute;
+  top: 10px;
+  left: 22px;
+  border: 2px solid var(--background);
+}
+.plan-index-list .ui-card-summary:hover [data-slot="status-dot"] {
+  border-color: var(--hover);
+}
+.plan-index-purpose {
+  grid-area: 2 / 2;
+  min-width: 0;
+  margin-right: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plan-index-summary > span:first-child {
+  grid-area: 3 / 2;
+}
+.plan-index-summary > span:nth-child(2) {
+  grid-area: 1 / 3;
+  align-self: center;
+}
+.plan-index-list .plan-split-bar {
+  grid-area: 2 / 3;
+  align-self: start;
+  width: 100%;
+  height: 5px;
+  margin-top: 8px;
+  border-radius: var(--radius-pill);
+}
+.plan-index-list .plan-index-time {
+  grid-area: 3 / 3;
+  justify-self: start;
+  width: fit-content;
+}
+.plan-index-action {
+  grid-area: 3 / 2;
+  align-self: center;
+  justify-self: end;
+  margin-block: -5px;
+}
+.plan-index-list .plan-index-action .ui-button {
+  height: 28px;
+  margin-inline-end: 8px;
+  padding: 0 8px;
+  gap: 8px;
+}
+/* The chevron is also the hit target for the whole row. */
+.plan-index-list [data-plan-index-open] {
+  grid-column: 4;
+  grid-row: 1 / -1;
+  align-self: center;
+  justify-self: end;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+.plan-index-list [data-plan-index-open] svg {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+.plan-index-list [data-plan-index-open]:hover {
+  color: var(--foreground);
+}
 [data-plan-index-open]::before {
   position: absolute;
   inset: 0;
+  border-radius: var(--radius-card);
   content: "";
 }
 .plan-index-time,
 .plan-index-action {
-  /* Keep the time tooltip and Reactivate above the Open plan hit area. */
+  /* Keep the time tooltip and Reactivate above the row's hit area. */
   position: relative;
   z-index: 1;
 }
-@media (max-width: 640px) {
-  .plan-index-action button {
-    width: 28px;
-    padding-inline: 0;
+/* Many Plans: groups whose heading stays while its rows pass under it. */
+.plan-index-list > .plan-index-group {
+  position: sticky;
+  top: -28px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  margin: 28px 12px 0;
+  padding: 0;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--background);
+}
+.plan-index-list > .plan-index-group:first-child {
+  margin-top: -12px;
+}
+.plan-index-list > .plan-index-group::before,
+.plan-index-list > .plan-index-group + li::before {
+  content: none;
+}
+.plan-index-list > [data-done] [data-slot="status-dot"] {
+  display: none;
+}
+/* Above three archived Plans, Reactivate belongs to the row in use. */
+@media (hover: hover) {
+  .plan-index-list:has(> li:nth-child(4))
+    > li:not(:hover, :focus-within)
+    .plan-index-action {
+    opacity: 0;
   }
-  .plan-index-action-label {
-    display: none;
+}
+:where([data-width~="max-740"]) .plan-index-list {
+  padding: 16px 8px 48px;
+}
+:where([data-width~="max-740"]) .plan-index-list .ui-card-summary {
+  grid-template-columns: 16px minmax(0, 1fr) auto 28px;
+  grid-template-rows: minmax(20px, auto) auto auto auto;
+  padding: 12px 8px;
+}
+:where([data-width~="max-740"]) .plan-index-title [data-slot="status-dot"] {
+  left: 18px;
+}
+:where([data-width~="max-740"]) .plan-index-title .plan-index-name,
+:where([data-width~="max-740"]) .plan-index-purpose {
+  margin-right: 0;
+}
+:where([data-width~="max-740"]) .plan-index-purpose {
+  grid-area: 2 / 2 / 3 / 5;
+}
+:where([data-width~="max-740"]) .plan-index-summary > span:first-child {
+  grid-area: 3 / 2 / 4 / 5;
+}
+:where([data-width~="max-740"]) .plan-index-list .plan-split-bar {
+  grid-area: 4 / 2 / 5 / 5;
+  margin-top: 4px;
+}
+:where([data-width~="max-740"]) .plan-index-list .plan-index-time {
+  grid-area: 5 / 2 / 6 / 4;
+  align-self: center;
+  margin-top: 4px;
+}
+:where([data-width~="max-740"]) .plan-index-action {
+  grid-area: 5 / 3 / 6 / 5;
+  margin-block: 4px 0;
+}
+:where([data-width~="max-740"]) .plan-index-action .ui-button {
+  margin-inline-end: 0;
+}
+:where([data-width~="max-740"]) .plan-index-list [data-plan-index-open] {
+  grid-area: 1 / 4;
+  margin-block: -4px;
+}
+:where([data-width~="max-470"])
+  [aria-labelledby="plan-index-heading"]
+  .ui-shell-notice-slot:empty {
+  display: none;
+}
+:where([data-width~="max-470"])
+  [aria-labelledby="plan-index-heading"]
+  .ui-page-header
+  [data-variant="default"] {
+  width: 28px;
+  min-width: 28px;
+  padding: 0;
+  gap: 0;
+  font-size: 0;
+}
+
+.plan-index-summary .ticket-agent-signal {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 16px;
+  vertical-align: -3px;
+  color: var(--foreground);
+  font-variant-numeric: normal;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.plan-index-summary .ticket-agent-signal svg {
+  color: var(--icon-foreground);
+}
+
+.plan-index-summary .ticket-agent-signal-label {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+/* Placeholder rows are ruled like the rows they stand for. */
+.plan-index-list[aria-hidden="true"] > li {
+  margin-inline: 12px;
+  height: 96px;
+  border-bottom: 1px solid var(--hairline);
+}
+/* A phone-width row keeps only the Reactivate icon. */
+@media (max-width: 600px) {
+  .plan-index-list .plan-index-action .plan-index-action-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .plan-index-list .plan-index-action .ui-button {
+    gap: 0;
+    width: 28px;
+    padding: 0;
   }
 }

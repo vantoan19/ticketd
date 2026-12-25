@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight } from "@/features/settings/icons";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -160,8 +160,8 @@ export function SourcesPage({
               <tfoot>
                 <tr>
                   <td colSpan={5}>
-                    Connected on this computer only. Connect them again on your
-                    other computers.
+                    Connections stay on this computer. Set them up separately on
+                    other devices.
                   </td>
                 </tr>
               </tfoot>
@@ -199,7 +199,10 @@ function SourceTableRow({
         >
           <IconTile>
             {row.entry ? (
-              <SourceIcon svg={row.entry.connector.presentation?.icon_svg} />
+              <SourceIcon
+                svg={row.entry.connector.presentation?.icon_svg}
+                size={18}
+              />
             ) : (
               <GithubMark />
             )}

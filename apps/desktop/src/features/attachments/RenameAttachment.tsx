@@ -1,8 +1,9 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureCaption } from "@/components/ui/failure-alert";
+import { FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Tooltip } from "@/components/ui/tooltip";
+import { useFieldAssociation } from "@/components/ui/use-field-association";
 import { attachments, type Attachment } from "@/lib/api/attachments";
 import {
   describeFailure,
@@ -37,6 +38,7 @@ export function RenameAttachment({
     };
   }, []);
   const blocked = name.trim() ? null : "Enter a name.";
+  const nameField = useFieldAssociation({ invalid: blocked !== null });
   async function save() {
     if (blocked || busy) return;
     if (name === file.display_name) {
@@ -61,11 +63,6 @@ export function RenameAttachment({
       setBusy(false);
     }
   }
-  const saveButton = (
-    <Button type="submit" size="sm" disabled={busy || blocked !== null}>
-      {busy ? "Saving…" : "Save name"}
-    </Button>
-  );
   return (
     <form
       className="attachment-rename"
@@ -92,24 +89,18 @@ export function RenameAttachment({
       }}
     >
       <Input
+        {...nameField.control}
         aria-label="Display name"
         className="h-8"
         autoFocus
         value={name}
         disabled={busy}
-        aria-invalid={blocked ? true : undefined}
         onFocus={(event) => event.currentTarget.select()}
         onChange={(event) => setName(event.target.value)}
       />
-      {blocked ? (
-        <Tooltip content={blocked}>
-          <span tabIndex={0} className="inline-flex">
-            {saveButton}
-          </span>
-        </Tooltip>
-      ) : (
-        saveButton
-      )}
+      <Button type="submit" size="sm" disabled={busy || blocked !== null}>
+        {busy ? "Saving…" : "Save name"}
+      </Button>
       <Button
         type="button"
         variant="ghost"
@@ -119,14 +110,20 @@ export function RenameAttachment({
       >
         Cancel
       </Button>
-      {error && (
+      {blocked ? (
         <div className="attachment-rename-failure">
-          <FailureCaption
-            label="Not renamed"
-            failure={error}
-            onRetry={() => void save()}
-          />
+          <FieldError {...nameField.error}>{blocked}</FieldError>
         </div>
+      ) : (
+        error && (
+          <div className="attachment-rename-failure">
+            <FailureCaption
+              label="Not renamed"
+              failure={error}
+              onRetry={() => void save()}
+            />
+          </div>
+        )
       )}
     </form>
   );

@@ -488,3 +488,12 @@ test("folded acceptance criteria keep unfinished descendants and their parents v
     false,
   );
 });
+
+test("leaves Find to a Tabs panel beside the ticket", () => {
+  detail("Some text");
+  const panel = document.createElement("div");
+  panel.setAttribute("data-tabs-panel", "");
+  document.body.append(panel);
+  expect(fireEvent.keyDown(panel, { key: "f", metaKey: true })).toBe(true);
+  panel.remove();
+});

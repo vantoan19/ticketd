@@ -18,10 +18,13 @@
 }
 
 .diff-file-header,
-.diff-hunk-header,
 .diff-no-newline {
   font-family: var(--font-mono);
   white-space: pre;
+}
+
+.diff-hunk-header {
+  font-family: Geist, sans-serif;
 }
 
 .diff-line-row {
@@ -329,4 +332,51 @@
 .chat-file-stage[data-surface]
   :is(.diff-line-code, .diff-line-number, .diff-hunk-header) {
   font-size: var(--text-caption);
+}
+
+.diff-review-body {
+  font-family: Geist, sans-serif;
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
+
+.diff-review-meta {
+  font-family: Geist, sans-serif;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.diff-review-moved {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px;
+  color: var(--muted-foreground);
+  font-family: Geist, sans-serif;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+
+.diff-review-moved svg {
+  flex: none;
+}
+
+.diff-review-was {
+  display: block;
+  overflow: hidden;
+  margin: 0 0 8px;
+  padding: 2px 8px;
+  border-radius: var(--tag-radius);
+  background: var(--recessed);
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.review-batch-count {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }

@@ -7,13 +7,7 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
-import {
-  ArrowLeft,
-  ExternalLink,
-  LoaderCircle,
-  RefreshCw,
-  Settings,
-} from "lucide-react";
+import { ArrowLeft, LoaderCircle } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import {
@@ -25,6 +19,7 @@ import {
   PopoverFooter,
   PopoverFooterRow,
 } from "@/components/ui/popover-footer";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { StatusDot } from "@/components/ui/status-dot";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { SyncStatusIndicator } from "./SyncStatusParts";
@@ -127,7 +122,7 @@ export function SyncStatusPopup({
     touch: boolean;
     button: HTMLButtonElement;
   } | null>(null);
-  const returnFocus = useRef(false);
+  const returnFocus = useRef<string | null>(null);
   const enterFocus = useRef(false);
   const rows = groups.flatMap(({ rows }) => rows);
   const { label, tone, busy } = describeStatus(rows);
@@ -195,6 +190,7 @@ export function SyncStatusPopup({
       pointerCard.current = false;
       pointerPress.current = null;
       enterFocus.current = false;
+      returnFocus.current = null;
       keyboardOwnsCard.current = false;
     }
     setOpen(next);
@@ -214,6 +210,7 @@ export function SyncStatusPopup({
     if (!row.card) return;
     cancelTimer();
     keyboardOwnsCard.current = true;
+    setFocusId(row.id);
     if (active?.id === row.id) focusCard();
     else {
       enterFocus.current = true;
@@ -223,10 +220,7 @@ export function SyncStatusPopup({
 
   function leaveCard() {
     cancelTimer();
-    returnFocus.current = true;
-    if (active) buttons.current.get(active.id)?.focus();
-    else popup.current?.focus();
-    returnFocus.current = false;
+    returnFocus.current = active?.id ?? focused?.id ?? null;
     keyboardOwnsCard.current = false;
     setActiveId(null);
   }
@@ -234,6 +228,15 @@ export function SyncStatusPopup({
   useLayoutEffect(() => {
     const outer = popup.current;
     const panel = card.current;
+    if (!activeId && returnFocus.current) {
+      (buttons.current.get(returnFocus.current) ?? outer)?.focus();
+      returnFocus.current = null;
+    }
+    if (narrow) {
+      if (panel && !isInside(panel, document.activeElement)) focusCard();
+      enterFocus.current = false;
+      return;
+    }
     const row = activeId && buttons.current.get(activeId);
     if (!outer || !panel || !row) return;
     const place = () => placeCard(outer, row, panel);
@@ -256,7 +259,7 @@ export function SyncStatusPopup({
       window.removeEventListener("resize", place);
       outer.removeEventListener("scroll", place, true);
     };
-  }, [activeId]);
+  }, [activeId, narrow]);
 
   function pointerLeavesSurfaces(target: EventTarget | null) {
     if (isInside(card.current, target)) return;
@@ -307,7 +310,9 @@ export function SyncStatusPopup({
           size="icon-compact"
           label={`Sync status: ${label}`}
         >
-          <RefreshCw aria-hidden="true" data-spinning={busy || undefined} />
+          <span className="sync-status-glyph" data-spinning={busy || undefined}>
+            <DesktopIcon name="RefreshCw" />
+          </span>
           <StatusDot tone={tone} size={6} />
         </IconButton>
       </PopoverTrigger>
@@ -325,6 +330,12 @@ export function SyncStatusPopup({
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           popup.current?.focus();
+          // The card opens on the first problem from the top. A narrow window
+          // keeps the list, which the card would cover.
+          const problem = rows.find(
+            (row) => row.urgency === "attention" && row.card,
+          );
+          if (!narrow && problem) setActiveId(problem.id);
         }}
         onEscapeKeyDown={(event) => {
           if (!isInside(card.current, document.activeElement)) return;
@@ -332,7 +343,13 @@ export function SyncStatusPopup({
           leaveCard();
         }}
       >
-        <div className="sync-status-panel">
+        <div
+          className="sync-status-panel"
+          // Kept in layout under a narrow card, so the card sits where the list began.
+          data-covered={(narrow && !!active) || undefined}
+          aria-hidden={(narrow && !!active) || undefined}
+          inert={narrow && !!active}
+        >
           <header className="sync-status-header">
             {label === "Syncing…" ? (
               <LoaderCircle size={14} aria-hidden="true" data-spinning="" />
@@ -355,7 +372,7 @@ export function SyncStatusPopup({
                     onClick={group.action.onClick}
                     disabled={group.action.disabled}
                   >
-                    <RefreshCw aria-hidden="true" />
+                    <DesktopIcon name="RefreshCw" size="inherit" />
                     {group.action.label}
                   </Button>
                 )}
@@ -370,7 +387,7 @@ export function SyncStatusPopup({
                       data-sync-status-row={row.id}
                       data-active={active?.id === row.id || undefined}
                       onPointerEnter={(event) => {
-                        if (event.pointerType === "touch") return;
+                        if (narrow || event.pointerType === "touch") return;
                         pointerRow.current = row.id;
                         if (isInside(card.current, document.activeElement))
                           return;
@@ -382,7 +399,7 @@ export function SyncStatusPopup({
                           );
                       }}
                       onPointerLeave={(event) => {
-                        if (event.pointerType === "touch") return;
+                        if (narrow || event.pointerType === "touch") return;
                         pointerRow.current = null;
                         pointerLeavesSurfaces(event.relatedTarget);
                       }}
@@ -429,7 +446,8 @@ export function SyncStatusPopup({
                           if (
                             pointerPress.current?.button ===
                               event.currentTarget ||
-                            returnFocus.current
+                            returnFocus.current ||
+                            narrow
                           )
                             return;
                           cancelTimer();
@@ -446,6 +464,7 @@ export function SyncStatusPopup({
                               action.onClick();
                             }
                           } else if (
+                            narrow ||
                             event.detail === 0 ||
                             (pressed && press.touch)
                           )
@@ -502,7 +521,10 @@ export function SyncStatusPopup({
                             {isTextAction
                               ? action.label
                               : (action.icon ?? (
-                                  <RefreshCw aria-hidden="true" />
+                                  <DesktopIcon
+                                    name="RefreshCw"
+                                    size="inherit"
+                                  />
                                 ))}
                           </Button>
                         </span>
@@ -522,6 +544,7 @@ export function SyncStatusPopup({
             tabIndex={-1}
             aria-label={`${active.name} details`}
             className="sync-status-card"
+            data-narrow={narrow || undefined}
             onPointerEnter={(event) => {
               if (event.pointerType === "touch") return;
               pointerCard.current = true;
@@ -557,7 +580,7 @@ export function SyncStatusPopup({
                       <IconButton
                         label="Back to sync status"
                         size="icon-card"
-                        tabIndex={-1}
+                        tabIndex={narrow ? undefined : -1}
                         onClick={leaveCard}
                       >
                         <ArrowLeft aria-hidden="true" />
@@ -656,7 +679,7 @@ function CardActionFooter({
               </Button>
             );
           }
-          const Icon = link.external ? ExternalLink : Settings;
+          const glyph = link.external ? "ExternalLink" : "Settings";
           return (
             <IconButton
               key={label}
@@ -667,7 +690,7 @@ function CardActionFooter({
               busy={busy ?? false}
               {...props}
             >
-              {icon ?? <Icon aria-hidden="true" />}
+              {icon ?? <DesktopIcon name={glyph} size="inherit" />}
             </IconButton>
           );
         })

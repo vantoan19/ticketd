@@ -7,7 +7,7 @@ import { TicketCommandContext } from "@/lib/ticket-command-actions";
 import { localValue } from "./reminder-time";
 import { ReminderDateTime } from "./ReminderDateTime";
 import { shortcutLabel, ariaKeyShortcuts } from "@/lib/shortcuts";
-import { Bell, BellOff, CalendarClock, Clock } from "lucide-react";
+import { Bell, BellOff, CalendarClock, Clock } from "@/lib/icons";
 import {
   Popover,
   PopoverTrigger,

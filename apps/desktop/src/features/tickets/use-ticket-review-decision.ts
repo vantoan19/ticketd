@@ -1,5 +1,8 @@
 import { useContext, useEffect, useRef, useState } from "react";
-import { useStatusLine } from "@/components/ui/use-status-line";
+import {
+  useStatusLine,
+  type StatusLine,
+} from "@/components/ui/use-status-line";
 import { BridgeFailure } from "@/lib/api/bridge-failure";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { client, type ReviewDelivery, type Ticket } from "@/lib/api/client";
@@ -42,13 +45,6 @@ export function orderPrerequisiteBlockers(
     ...visible.filter((blocker) => blocker.unresolved),
     ...visible.filter((blocker) => !blocker.unresolved),
   ];
-}
-
-/** Move to Done uses paper when prerequisite blockers remain open. */
-export function reviewDoneButtonVariant(
-  openBlockerCount: number,
-): "paper" | "default" {
-  return openBlockerCount > 0 ? "paper" : "default";
 }
 
 export function openBlockersLabel(openBlockerCount: number): string {
@@ -128,6 +124,11 @@ async function nextReviewAfter(
 export function useTicketReviewDecision(
   active: boolean,
   readReviewQueue: ReadReviewQueue | undefined,
+  inbox?: {
+    line: StatusLine | undefined;
+    reviewNumber: number | undefined;
+    afterUndo: (restored: Ticket) => Promise<void> | undefined;
+  },
 ) {
   const { record: ticket, opening, changed, retry } = useOpenTicket();
   const knownTicket = useKnownTicket();
@@ -139,8 +140,12 @@ export function useTicketReviewDecision(
     agent.state?.kind === "request" &&
     (agent.openedWithCard || (agent.ready && showsTrackedWork(agent.state)));
   const reviewVisible =
-    !ticket.trashed && ticket.status === "In review" && !requestShowing;
-  const line = useStatusLine();
+    !ticket.trashed &&
+    ticket.status === "In review" &&
+    !requestShowing &&
+    (!inbox || inbox.reviewNumber === reviewNumber);
+  const paneLine = useStatusLine();
+  const line = inbox?.line ?? paneLine;
   const { revision: chatRevision, requestChat } = useChatFeature();
   const blocked = editingBlockedReason(useWorkspaceState()) !== null;
   const recovery = useDraftRecovery();
@@ -446,6 +451,27 @@ export function useTicketReviewDecision(
                 line.show({
                   message: `Restored ${reference} to In review. Chat delivery could not be confirmed.`,
                 });
+              }
+              if (!movedOn && inbox) {
+                async function restoreInbox() {
+                  try {
+                    await inbox?.afterUndo(restored);
+                  } catch (reason) {
+                    const failure = describeFailure(
+                      reason,
+                      `show ${reference} under Needs you again`,
+                    );
+                    line.show({
+                      tone: "error",
+                      message: `${failure.title}. ${failure.sentence}`,
+                      details: failure.details,
+                      ...(failure.action === "retry" && {
+                        action: { label: "Retry", run: restoreInbox },
+                      }),
+                    });
+                  }
+                }
+                await restoreInbox();
               }
             },
           }),

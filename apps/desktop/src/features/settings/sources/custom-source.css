@@ -18,7 +18,7 @@
 }
 .custom-source-add:focus-visible {
   outline: 2px solid var(--ring);
-  outline-offset: 4px;
+  outline-offset: 2px;
   border-radius: var(--radius);
 }
 .custom-source-chevron {
@@ -28,4 +28,58 @@
 .program-facts dt:first-of-type,
 .program-facts dt:first-of-type + dd {
   box-shadow: none;
+}
+.settings-list-row:has(.custom-source-add) {
+  gap: 12px;
+}
+.settings-list-row:has(.custom-source-add) .custom-source-chevron {
+  color: var(--muted-foreground);
+}
+/* Nothing connected yet, inside the Connections list. */
+.settings-list > .ui-empty {
+  padding: 24px 16px;
+}
+.settings-list > .ui-empty > .ui-icon-tile {
+  width: 28px;
+  height: 28px;
+  color: var(--icon-foreground);
+}
+.settings-list > .ui-empty > .ui-empty-title {
+  margin-top: 8px;
+}
+.settings-list > .ui-empty > .ui-empty-actions {
+  margin-top: 12px;
+}
+.ui-dialog:has(.program-facts) .dialog-shell-form > .absolute {
+  top: 14px;
+  right: 12px;
+}
+
+:root[data-theme="dark"]
+  .settings-list-row:has(.custom-source-add)
+  .custom-source-chevron {
+  color: var(--disabled-foreground);
+}
+@container cfg-column (width < 485px) {
+  .settings-list-row:has(.custom-source-add) {
+    gap: 8px;
+  }
+  .settings-list-row:has(.custom-source-add) > [data-slot="icon-tile"] {
+    width: 18px;
+  }
+}
+
+@media (max-width: 492px) {
+  :is(.ui-dialog, .settings-page) .cli-details.program-facts {
+    grid-template-columns: 104px minmax(0, 1fr);
+  }
+  .ui-dialog .cli-details.program-facts > dt {
+    padding-inline: 12px 4px;
+  }
+  .ui-dialog:has(.program-facts) .dialog-shell-footer {
+    row-gap: 12px;
+  }
+  .ui-dialog:has(.program-facts) .dialog-shell-note {
+    flex: 1 1 100%;
+  }
 }

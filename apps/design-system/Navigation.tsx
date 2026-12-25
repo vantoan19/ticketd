@@ -2,6 +2,7 @@ import { Button } from "@/components/ui/button";
 import {
   Sidebar,
   SidebarGroup,
+  SidebarHeader,
   SidebarProvider,
   SidebarContent,
   SidebarMenu,
@@ -10,7 +11,7 @@ import {
   SidebarTrigger,
   SidebarGroupLabel,
 } from "@/components/ui/sidebar";
-import { Ticket, CircleDot } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useLayoutEffect, useRef, useState } from "react";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { PaneHeader, ReturnCrumb } from "@/components/ui/list-header";
@@ -24,6 +25,7 @@ import {
 import { TicketList } from "@/features/tickets/TicketList";
 import { ticketFor } from "@/features/tickets/open-ticket/parts/ticket-fixture";
 import { useNarrowPane } from "@/features/tickets/useNarrowPane";
+import { RECORD_INSPECTOR_MIN_WIDTH } from "@/features/tabs/tabs-storage";
 import { installWidthQueries } from "@/lib/width-queries";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { bridgeDefault } from "@/test/bridge-defaults";
@@ -74,7 +76,10 @@ function Shell({ stacked }: Options) {
   const [visit, setVisit] = useState<Record<string, number>>({});
   return (
     <SidebarProvider className="h-dvh bg-background">
-      <Sidebar closeOnAction>
+      <Sidebar closeOnAction collapsible="icon">
+        <SidebarHeader>
+          <SidebarTrigger className="self-start" />
+        </SidebarHeader>
         <SidebarContent>
           <SidebarGroup>
             <SidebarGroupLabel>Workspace</SidebarGroupLabel>
@@ -84,6 +89,8 @@ function Shell({ stacked }: Options) {
                   <SidebarMenuItem key={place}>
                     <SidebarMenuButton
                       isActive={active === place}
+                      aria-label={place}
+                      tooltip={place}
                       onClick={() =>
                         active === place
                           ? setVisit({
@@ -93,11 +100,9 @@ function Shell({ stacked }: Options) {
                           : setActive(place)
                       }
                     >
-                      {place === places[0] ? (
-                        <Ticket aria-hidden />
-                      ) : (
-                        <CircleDot aria-hidden />
-                      )}
+                      <DesktopIcon
+                        name={place === places[0] ? "Ticket" : "CircleDot"}
+                      />
                       <span>{place}</span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
@@ -374,7 +379,7 @@ function Queue({
 }
 function TicketBody({ ticket }: { ticket: ReturnType<typeof ticketFor> }) {
   const root = useRef<HTMLDivElement>(null);
-  const inline = useNarrowPane(root);
+  const inline = useNarrowPane(root, RECORD_INSPECTOR_MIN_WIDTH, true);
   return (
     <div
       ref={root}
@@ -385,7 +390,7 @@ function TicketBody({ ticket }: { ticket: ReturnType<typeof ticketFor> }) {
       <div
         className={inline ? undefined : "q-scroll min-w-0 flex-1 overflow-auto"}
       >
-        <div className="mx-auto max-w-2xl space-y-4 p-6">
+        <div className="mx-auto box-content max-w-(--ticket-prose-measure) space-y-4 px-8 py-6 max-sm:px-4">
           <h2 className="text-xl font-semibold">{ticket.title}</h2>
           <p>{ticket.body}</p>
         </div>
@@ -394,8 +399,8 @@ function TicketBody({ ticket }: { ticket: ReturnType<typeof ticketFor> }) {
         aria-label="Ticket context"
         className={
           inline
-            ? "mx-auto max-w-2xl space-y-3 border-t p-6"
-            : "q-scroll w-58 space-y-3 overflow-auto border-l p-6"
+            ? "mx-auto box-content max-w-(--ticket-prose-measure) space-y-3 border-t px-8 py-6 max-sm:px-4"
+            : "q-scroll w-(--record-inspector-width) space-y-3 overflow-auto border-l p-6"
         }
       >
         <h3 className="font-semibold">Ticket context</h3>

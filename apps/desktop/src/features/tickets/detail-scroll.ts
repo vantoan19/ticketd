@@ -1,5 +1,3 @@
-export const RAIL_STICKY_TOP = 20;
-export const RAIL_STICKY_MARGIN = 20;
 export const QUIET_SCROLL_HIDE_MS = 700;
 
 /** The nearest ancestor that actually scrolls: the document column, the rail,
@@ -10,32 +8,6 @@ export function scrollParent(target: HTMLElement): HTMLElement | null {
     if (overflow === "auto" || overflow === "scroll") return node;
   }
   return null;
-}
-
-/**
- * Bi-directional smart-sticky calculation: keeps short rails pinned at 20px,
- * and lets tall rails glide with scroll direction so both ends are reachable.
- */
-export function computeSmartStickyTop({
-  currentTop,
-  deltaY,
-  scrollerHeight,
-  railHeight,
-}: {
-  currentTop: number;
-  deltaY: number;
-  scrollerHeight: number;
-  railHeight: number;
-}): number {
-  if (
-    scrollerHeight <= 0 ||
-    railHeight <= 0 ||
-    railHeight <= scrollerHeight - RAIL_STICKY_MARGIN * 2
-  ) {
-    return RAIL_STICKY_TOP;
-  }
-  const minTop = scrollerHeight - railHeight - RAIL_STICKY_MARGIN;
-  return Math.max(minTop, Math.min(RAIL_STICKY_TOP, currentTop - deltaY));
 }
 
 /** Auto-fade quiet scrollbar marker (`is-scrolling`) while a scroller moves. */
@@ -57,91 +29,6 @@ export function attachQuietScroll(
     scroller.removeEventListener("scroll", onScroll);
     if (timer !== null) clearTimeout(timer);
     scroller.classList.remove("is-scrolling");
-  };
-}
-
-/** Bind smart-sticky rail tracking onto the single `.detail-scroll` container. */
-export function attachSmartStickyRail(scroller: HTMLElement): {
-  sync: () => void;
-  destroy: () => void;
-} {
-  let stickyTop = RAIL_STICKY_TOP;
-  let lastScrollTop = scroller.scrollTop;
-  let trackedRail: HTMLElement | null = null;
-  let observedRail: HTMLElement | null = null;
-
-  const activeRail = () =>
-    scroller.querySelector<HTMLElement>(
-      ".detail-content:not([hidden], [data-leaving]) .ticket-detail-rail",
-    );
-
-  const resizeObserver =
-    typeof ResizeObserver === "function"
-      ? new ResizeObserver(() => applySticky(0))
-      : null;
-
-  function applySticky(deltaY: number) {
-    const rail = activeRail();
-    if (!rail) {
-      if (observedRail && resizeObserver) {
-        resizeObserver.unobserve(observedRail);
-        observedRail = null;
-      }
-      trackedRail = null;
-      stickyTop = RAIL_STICKY_TOP;
-      return;
-    }
-    if (rail !== trackedRail) {
-      trackedRail = rail;
-      stickyTop = RAIL_STICKY_TOP;
-      lastScrollTop = scroller.scrollTop;
-      if (resizeObserver && observedRail !== rail) {
-        if (observedRail) resizeObserver.unobserve(observedRail);
-        resizeObserver.observe(rail);
-        observedRail = rail;
-      }
-    }
-    stickyTop = computeSmartStickyTop({
-      currentTop: stickyTop,
-      deltaY,
-      scrollerHeight: scroller.clientHeight,
-      railHeight: rail.offsetHeight,
-    });
-    const nextTop = `${stickyTop}px`;
-    if (rail.style.top !== nextTop) {
-      rail.style.top = nextTop;
-    }
-  }
-
-  const onScroll = () => {
-    const nextScrollTop = scroller.scrollTop;
-    const deltaY = nextScrollTop - lastScrollTop;
-    lastScrollTop = nextScrollTop;
-    applySticky(deltaY);
-  };
-
-  scroller.addEventListener("scroll", onScroll, { passive: true });
-  resizeObserver?.observe(scroller);
-  const mutationObserver =
-    typeof MutationObserver === "function"
-      ? new MutationObserver(() => applySticky(0))
-      : null;
-  mutationObserver?.observe(scroller, {
-    childList: true,
-    subtree: true,
-    attributes: true,
-    attributeFilter: ["hidden", "data-leaving", "data-rail"],
-  });
-
-  applySticky(0);
-
-  return {
-    sync: () => applySticky(0),
-    destroy: () => {
-      scroller.removeEventListener("scroll", onScroll);
-      resizeObserver?.disconnect();
-      mutationObserver?.disconnect();
-    },
   };
 }
 

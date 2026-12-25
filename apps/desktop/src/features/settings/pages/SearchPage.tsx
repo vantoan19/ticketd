@@ -1,3 +1,4 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { SourceIcon } from "../sources/SourceIcon";
 import { emptyCopy } from "@/lib/empty-copy";
 import {
@@ -9,7 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { ChevronRight, SearchX, type LucideIcon } from "lucide-react";
+import { type SettingsIcon } from "@/features/settings/icons";
 import { EmptyState } from "@/components/ui/empty-state";
 import {
   SEARCH_INPUT_ID,
@@ -20,6 +21,7 @@ import {
   type SettingsPageId,
 } from "@/features/settings/settings-sections";
 import { browserClient, useBrowserSupported } from "@/lib/api/browser";
+import { useIsMobile } from "@/hooks/use-mobile";
 import {
   SETTINGS_ENTRIES,
   supportEntries,
@@ -39,7 +41,7 @@ interface PageInfo {
   id: SettingsPageId;
   label: string;
   group: string;
-  icon: LucideIcon;
+  icon: SettingsIcon;
   iconSvg?: string | null | undefined;
 }
 
@@ -61,10 +63,11 @@ function Highlighted({ text, query }: { text: string; query: string }) {
  * opens the first result and the arrows move the selection. This page shows
  * what it finds, one flat list, best match first.
  */
-export function SearchPage() {
+export function SettingsSearchResults() {
   const {
     query,
     openSetting,
+    setNavOpen,
     browserSupported: contextBrowserSupported,
   } = useSettingsState();
   const detectedBrowserSupported = useBrowserSupported(
@@ -141,7 +144,9 @@ export function SearchPage() {
       : 0;
   const open = (index: number) => {
     const result = results[index];
-    if (result) openSetting?.(result.page.id, result.entry.title);
+    if (!result) return;
+    setNavOpen?.(false);
+    openSetting?.(result.page.id, result.entry.title);
   };
   // Publish the keyboard selection in the same commit as the visible results.
   const keys = useRef({ needle, results: results.length, selected, open });
@@ -202,67 +207,74 @@ export function SearchPage() {
       : `${results.length} ${results.length === 1 ? "result" : "results"}.`;
 
   return (
-    // The query is typed in the nav's field, which keeps the focus.
-    <SettingsPage {...SEARCH_PAGE} focusTitle={false}>
-      <div className="settings-search-body">
-        <p
-          className={needle ? "sr-only" : "settings-search-status"}
-          role="status"
+    <div className="settings-search-body">
+      <p
+        className={needle ? "sr-only" : "settings-search-status"}
+        role="status"
+      >
+        {status}
+      </p>
+      {results.length > 0 && (
+        <SettingsSection
+          className="settings-search"
+          title={`${results.length} ${results.length === 1 ? "setting matches" : "settings match"} “${needle}”`}
+          caption="Enter opens the first one."
         >
-          {status}
-        </p>
-        {results.length > 0 && (
-          <SettingsSection
-            className="settings-search"
-            title={`${results.length} ${results.length === 1 ? "setting matches" : "settings match"} “${needle}”`}
-            caption="Enter opens the first one."
-          >
-            <SettingsList>
-              {results.map(({ entry, page }, index) => {
-                const Icon = page.icon;
-                return (
-                  <a
-                    key={`${page.id}:${entry.title}`}
-                    id={`${resultId}-${index}`}
-                    className="settings-search-result"
-                    href={`#settings-${page.id}`}
-                    aria-current={index === selected ? "true" : undefined}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      open(index);
-                    }}
-                  >
-                    {page.iconSvg ? (
-                      <SourceIcon svg={page.iconSvg} size={16} />
-                    ) : (
-                      <Icon size={16} aria-hidden="true" />
-                    )}
-                    <span className="settings-search-result-text">
-                      <span className="settings-list-row-title">
-                        <Highlighted text={entry.title} query={needle} />
-                      </span>
-                      <span className="settings-list-row-description">
-                        {page.group} › {page.label}
-                      </span>
+          <SettingsList>
+            {results.map(({ entry, page }, index) => {
+              const Icon = page.icon;
+              return (
+                <a
+                  key={`${page.id}:${entry.title}`}
+                  id={`${resultId}-${index}`}
+                  className="settings-search-result"
+                  href={`#settings-${page.id}`}
+                  aria-current={index === selected ? "true" : undefined}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    open(index);
+                  }}
+                >
+                  {page.iconSvg ? (
+                    <SourceIcon svg={page.iconSvg} size={16} />
+                  ) : (
+                    <Icon size={16} aria-hidden="true" />
+                  )}
+                  <span className="settings-search-result-text">
+                    <span className="settings-list-row-title">
+                      <Highlighted text={entry.title} query={needle} />
                     </span>
-                    <ChevronRight size={16} aria-hidden="true" />
-                  </a>
-                );
-              })}
-            </SettingsList>
-          </SettingsSection>
-        )}
-        {needle && results.length === 0 && (
-          <section className="settings-section">
-            {/* Unboxed, like every view's no-match block. */}
-            <EmptyState
-              icon={<SearchX />}
-              title={emptyCopy("settings-search", { query: needle }).title}
-              description={emptyCopy("settings-search").sentence}
-            />
-          </section>
-        )}
-      </div>
+                    <span className="settings-list-row-description">
+                      {page.group} › {page.label}
+                    </span>
+                  </span>
+                  <DesktopIcon name="ChevronRight" />
+                </a>
+              );
+            })}
+          </SettingsList>
+        </SettingsSection>
+      )}
+      {needle && results.length === 0 && (
+        <section className="settings-section">
+          {/* Unboxed, like every view's no-match block. */}
+          <EmptyState
+            icon={<DesktopIcon name="SearchX" size="inherit" />}
+            title={emptyCopy("settings-search", { query: needle }).title}
+            description={emptyCopy("settings-search").sentence}
+          />
+        </section>
+      )}
+    </div>
+  );
+}
+
+export function SearchPage() {
+  const { navOpen } = useSettingsState();
+  const mobile = useIsMobile();
+  return (
+    <SettingsPage {...SEARCH_PAGE} focusTitle={false}>
+      {(!mobile || !navOpen) && <SettingsSearchResults />}
     </SettingsPage>
   );
 }

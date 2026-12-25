@@ -1,5 +1,5 @@
 import type { ComponentProps, ReactNode } from "react";
-import { ExternalLink } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { cn } from "cn";
 import { workspaceClient } from "@/lib/api/workspace";
 import { useStatusLine } from "@/components/ui/use-status-line";
@@ -52,9 +52,7 @@ export function SourceLink({
         }}
       >
         {children}
-        {icon && (
-          <ExternalLink className="source-link-icon" aria-hidden="true" />
-        )}
+        {icon && <DesktopIcon name="ExternalLink" size="inherit" />}
       </a>
     </Tooltip>
   );

@@ -1,5 +1,5 @@
 import { useContext, useState } from "react";
-import { LoaderCircle, Square } from "lucide-react";
+import { LoaderCircle, Square } from "@/lib/icons";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useChatClient, type BackgroundTask } from "@/features/chats/client";

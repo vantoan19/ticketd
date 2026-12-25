@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Separator } from "@/components/ui/separator";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -9,32 +10,16 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import {
-  CheckCheck,
-  ChevronDown,
-  ChevronUp,
-  File,
-  FolderGit2,
-  GitBranch,
-  GitCommitHorizontal,
-  GitPullRequest,
-} from "lucide-react";
+import { ChevronDown, ChevronUp } from "@/lib/icons";
 import type { Evidence } from "@/lib/api/client";
 import { plural } from "@/lib/format";
+import { evidenceIcons } from "./evidence-model";
 import { useOpenTicket } from "./open-ticket";
 import { SourceLink } from "./SourceLink";
 
 const openCheckLimit = 2;
 
-const evidenceIcons = {
-  pull_request: GitPullRequest,
-  verification: CheckCheck,
-  commit: GitCommitHorizontal,
-  branch: GitBranch,
-  worktree: FolderGit2,
-};
-
-const previewKinds = ["pull_request", "verification", "commit"] as const;
+const previewKinds: Evidence["kind"][] = ["verification", "pull_request"];
 
 export function TicketReviewProof({
   onEvidence,
@@ -59,6 +44,9 @@ export function TicketReviewProof({
       : uniqueOpenChecks.slice(0, openCheckLimit);
     const evidence = value?.total ? value : null;
     if (!evidence && !uniqueOpenChecks.length) return null;
+    const summary = evidence?.proof.find(
+      (item) => item.kind === "verification",
+    );
     return (
       <div className="ticket-decision-row ticket-report-proof" data-review="">
         {uniqueOpenChecks.length > 0 && (
@@ -101,64 +89,98 @@ export function TicketReviewProof({
         {evidence && (
           <ReviewEvidence evidence={evidence} onEvidence={onEvidence} />
         )}
+        {summary && (
+          <span className="ticket-evidence-summary">
+            {[summary.name, shortValue(summary)].filter(Boolean).join(" · ")}
+          </span>
+        )}
       </div>
     );
   }
   if (!value?.total) return null;
-  const hidden = value.total - value.proof.length;
+  // One line of proof: a check before a pull request before a branch.
+  const item = previewKinds
+    .concat("branch")
+    .map((kind) => value.proof.find((proof) => proof.kind === kind))
+    .find((proof) => proof !== undefined);
   return (
     <div
       className="ticket-decision-row ticket-report-proof"
       role="group"
       aria-label="Update evidence"
     >
-      {value.proof.map((item) => {
-        const kind = item.kind;
-        if (kind === "commit" || kind === "worktree") return null;
-        const Icon = evidenceIcons[kind];
-        const content = (
-          <>
-            <Icon aria-hidden="true" />
-            <span className="truncate">{item.name}</span>
-          </>
-        );
-        return /^https:\/\/\S+$/.test(item.value) ? (
-          <Button
-            key={item.id}
-            asChild
-            variant="outline"
-            size="compact"
-            className="min-w-0 max-w-full"
-          >
-            <SourceLink url={item.value} icon={false}>
-              {content}
-            </SourceLink>
-          </Button>
-        ) : (
-          <Popover key={item.id}>
-            <PopoverTrigger asChild>
-              <Button
-                variant="outline"
-                size="compact"
-                className="min-w-0 max-w-full"
-              >
-                {content}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="start" aria-label={item.name}>
-              <PopoverTitle>{item.name}</PopoverTitle>
-              <p className="whitespace-pre-wrap break-words">{item.value}</p>
-            </PopoverContent>
-          </Popover>
-        );
-      })}
-      {hidden > 0 && (
+      {item ? (
+        <ProofLine item={item} onEvidence={onEvidence} />
+      ) : (
         <Button variant="ghost" size="compact" onClick={onEvidence}>
-          +{hidden} evidence
+          +{value.total} evidence
         </Button>
       )}
     </div>
   );
+}
+
+/** A link opens; any other proof leads to its row under Evidence. */
+function ProofLine({
+  item,
+  onEvidence,
+}: {
+  item: Evidence;
+  onEvidence: () => void;
+}) {
+  const kind = item.kind;
+  const Icon = evidenceIcons[kind];
+  const inlineValue = shortValue(item);
+  const content = (
+    <>
+      {kind === "verification" ? (
+        <DesktopIcon name="CheckCheck" size={14} />
+      ) : (
+        <Icon aria-hidden="true" size={14} />
+      )}
+      <span className="truncate">
+        {item.name}
+        {inlineValue && ` · ${inlineValue}`}
+      </span>
+    </>
+  );
+  return /^https:\/\/\S+$/.test(item.value) ? (
+    <Button
+      asChild
+      variant="ghost"
+      size="compact"
+      className="min-w-0 max-w-full"
+      data-proof={kind}
+    >
+      <SourceLink url={item.value} icon={false}>
+        {content}
+      </SourceLink>
+    </Button>
+  ) : (
+    <Button
+      variant="ghost"
+      size="compact"
+      className="min-w-0 max-w-full"
+      aria-label={inlineValue ? item.name : undefined}
+      aria-description={inlineValue}
+      data-opens=""
+      data-proof={kind}
+      onClick={onEvidence}
+    >
+      {content}
+    </Button>
+  );
+}
+
+/** A check's result, when it is short enough to sit beside its name. */
+function shortValue(item: Evidence): string | undefined {
+  const value = item.value.trim();
+  return item.kind === "verification" &&
+    value.length > 0 &&
+    value.length <= 40 &&
+    !/[\r\n\u2028\u2029]|\b(?:[a-z][\w+.-]*:\/\/|mailto:|www\.)/i.test(value)
+    ? value
+    : undefined;
 }
 
 function ReviewEvidence({
@@ -177,7 +199,7 @@ function ReviewEvidence({
       (proof) => !evidence.items.some((item) => item.id === proof.id),
     ),
   ];
-  const preferred = previewKinds
+  const preferred = (["pull_request", "verification", "commit"] as const)
     .map((kind) => available.find((item) => item.kind === kind))
     .filter((item) => item !== undefined);
   const items = [...new Set([...preferred, ...available])].slice(0, 3);
@@ -185,10 +207,10 @@ function ReviewEvidence({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="compact" className="ms-auto">
-          <File aria-hidden="true" data-icon="inline-start" />
+        <Button variant="ghost" size="compact">
+          <DesktopIcon name="File" size={14} />
           Evidence {evidence.total}
-          <ChevronDown aria-hidden="true" data-icon="inline-end" />
+          <DesktopIcon name="ChevronDown" size={14} />
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" aria-labelledby={title}>
@@ -204,7 +226,8 @@ function ReviewEvidence({
                   <div className="flex items-start gap-2 py-1">
                     <Icon
                       aria-hidden="true"
-                      className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+                      size={14}
+                      className="mt-0.5 shrink-0 text-muted-foreground"
                     />
                     <div className="min-w-0 grow wrap-anywhere">
                       {url ? (

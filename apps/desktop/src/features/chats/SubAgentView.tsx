@@ -8,7 +8,7 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
-import { GitBranch, Info, Square, Unplug, X } from "lucide-react";
+import { GitBranch, Info, Square, Unplug, X } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
 import { Reference } from "@/components/ui/reference";
@@ -696,7 +696,11 @@ export function SubAgentView({
               </InSubAgent>
             </div>
           </ReadingContext>
-          <JumpToLatest shown={!following} onJump={() => follow()} />
+          <JumpToLatest
+            shown={!following}
+            items={view.items}
+            onJump={() => follow()}
+          />
         </div>
         <footer
           className="chat-dock"

@@ -1,30 +1,160 @@
 /* Shared visual roles. Loaded with the owning layout to preserve lazy CSS order. */
 
-.mini {
-  border-radius: var(--radius-card);
+/* Choice tiles of the Appearance page. */
+.settings-page .mgmt-theme-tiles [data-slot="choice-tile"] {
+  gap: 12px;
+  padding: 6px 6px 12px;
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
 }
-.mini-screen {
+.settings-page .mgmt-theme-tiles [data-slot="choice-tile"]:enabled:hover {
+  background: var(--hover);
+}
+.settings-page
+  .mgmt-theme-tiles
+  [data-slot="choice-tile"][data-state="checked"] {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 2px var(--primary);
+}
+.settings-page .mgmt-theme-tiles [data-slot="choice-tile"] > span:last-child {
+  gap: 12px;
+  padding-inline-start: 6px;
+}
+.settings-page [data-slot="choice-tiles"][data-variant="rows"] {
+  gap: 0;
+  overflow: hidden;
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.settings-page
+  [data-slot="choice-tiles"][data-variant="rows"]
+  [data-slot="choice-tile"] {
+  gap: 8px;
+  padding-block: 12px;
+  border: 0;
+  border-radius: 0;
+  background: var(--surface);
+  box-shadow: none;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+}
+.settings-page
+  [data-slot="choice-tiles"][data-variant="rows"]
+  [data-slot="choice-tile"][data-state="checked"] {
+  background: var(--recessed);
+}
+.settings-page
+  [data-slot="choice-tiles"][data-variant="rows"]
+  [data-slot="choice-tile"]
+  + [data-slot="choice-tile"] {
+  box-shadow: inset 0 1px 0 var(--border);
+}
+.settings-page
+  [data-slot="choice-tiles"][data-variant="rows"]
+  [data-slot="choice-tile"]:focus-visible {
+  outline-offset: -2px;
+}
+.settings-page
+  .mgmt-layout-tiles
+  [data-slot="choice-tile"]
+  [data-slot="choice-tile-radio"] {
+  margin: 0;
+}
+
+/* The miniatures. */
+.mgmt-theme-preview {
+  border-radius: var(--radius);
+  background: var(--recessed);
+}
+.mgmt-mini-window {
+  --mgmt-preview-tray: var(--recessed);
+  --mgmt-preview-card: var(--background);
+  --mini-radius: 5px;
+  --mini-lane-radius: 3px;
+  --mini-bar-radius: 2px;
+  border-radius: var(--mini-radius);
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow: 0 0 0 1px var(--input);
+}
+.mgmt-mini-window[data-theme-preview="dark"] {
+  --mgmt-preview-tray: var(--popover);
+  --mgmt-preview-card: var(--recessed);
+}
+.mgmt-ticket-preview {
+  --mini-radius: 4px;
+  --mini-bar-radius: 2px;
+  border-radius: var(--mini-radius);
+  background: var(--surface);
+  color: var(--foreground);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.mgmt-mini-toolbar {
+  border-block-end: 1px solid var(--input);
+}
+.mgmt-ticket-preview .mgmt-mini-toolbar {
+  border-block-end-color: var(--border);
+}
+.mgmt-mini-toolbar i {
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, currentcolor 45%, transparent);
+}
+.mgmt-mini-toolbar b {
+  border-radius: var(--mini-bar-radius);
+  background: color-mix(in srgb, currentcolor 35%, transparent);
+}
+.mgmt-mini-sidebar {
+  border-inline-end: 1px solid var(--input);
+}
+.mgmt-mini-ticket-list {
+  border-inline-end: 1px solid var(--border);
+}
+.mgmt-mini-sidebar :is(i, b),
+.mgmt-mini-lane b,
+.mgmt-mini-card i,
+:is(.mgmt-mini-ticket-body, .mgmt-mini-ticket-list) :is(b, i) {
+  border-radius: var(--mini-bar-radius);
+  background: color-mix(in srgb, currentcolor 48%, transparent);
+}
+.mgmt-mini-sidebar b,
+.mgmt-mini-lane b,
+:is(.mgmt-mini-ticket-body, .mgmt-mini-ticket-list) b {
+  background: color-mix(in srgb, currentcolor 83%, transparent);
+}
+.mgmt-mini-board {
   background: var(--background);
 }
-.mini-side i,
-.mini-pane b {
-  border-radius: var(--radius-segment);
-  background: var(--track);
+.mgmt-mini-lane {
+  border-radius: var(--mini-lane-radius);
+  background: var(--mgmt-preview-tray);
 }
-.mini-side i[data-on] {
-  background: var(--accent);
+.mgmt-mini-card {
+  border-radius: var(--mini-bar-radius);
+  background: var(--mgmt-preview-card);
+  box-shadow: 0 0 0 1px var(--input);
 }
-.mini-pane {
-  border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: var(--shadow-panel);
+.mgmt-mini-card i:last-child {
+  background: color-mix(in srgb, currentcolor 24%, transparent);
 }
-.mini-pane b[data-head] {
-  background: var(--foreground);
+.mgmt-mini-ticket-body::after {
+  border-radius: var(--mini-bar-radius);
+  background: var(--disabled-foreground);
 }
-.mini[data-system] .mini-screen:first-child .mini-pane {
-  border-radius: var(--radius) 0 0 var(--radius);
+.settings-page .mgmt-layout-tiles [data-slot="choice-tile"]:first-child {
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
 }
-.mini[data-system] .mini-screen:last-child .mini-pane {
-  border-radius: 0 var(--radius) var(--radius) 0;
+.settings-page .mgmt-layout-tiles [data-slot="choice-tile"]:last-of-type {
+  border-radius: 0 0 var(--radius-panel) var(--radius-panel);
+}
+
+.settings-page
+  .mgmt-theme-tiles
+  [data-slot="choice-tile"]:enabled[data-state="unchecked"]:hover {
+  box-shadow: inset 0 0 0 1px var(--border);
 }

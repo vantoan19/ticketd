@@ -8,6 +8,10 @@ import {
 import { useReminderTime } from "@/features/tickets/use-reminder-time";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { searchMatch } from "@/lib/search-match";
+import { plainText } from "@/lib/plain-text";
+import { matchingPassage } from "./matching-passage";
+import { ChatResults, FileResults, PlanResults } from "./PaletteKinds";
+import type { Attachment } from "@/lib/api/attachments";
 import { documents, type DocumentSummary } from "@/features/documents/api";
 import {
   DocumentNavigation,
@@ -25,18 +29,13 @@ import { ReminderDateTime } from "@/features/tickets/ReminderDateTime";
 import { localValue } from "@/features/tickets/reminder-time";
 import { reminderPresets } from "@/features/tickets/reminder-presets";
 import { Button } from "@/components/ui/button";
-import { preserveNewerFocus } from "@/components/ui/use-focus-return";
 import {
-  Bot,
-  RefreshCw,
-  Check,
-  Circle,
-  Folder,
-  Tag,
-  Bell,
-  Copy,
-  Layers as PlanIcon,
-} from "lucide-react";
+  DesktopIcon,
+  type DesktopIconName,
+} from "@/components/ui/desktop-icon";
+import { IconButton } from "@/components/ui/icon-button";
+import { preserveNewerFocus } from "@/components/ui/use-focus-return";
+import { Bell, Circle, Folder, Layers as PlanIcon, Tag } from "@/lib/icons";
 import { type BrowseTicket, type Project } from "@/lib/api/client";
 import { useTicketCommands } from "./use-ticket-commands";
 import {
@@ -53,31 +52,7 @@ import {
 import { Duplicates } from "@/features/tickets/Duplicates";
 import { ConfirmLeaveDuplicate } from "@/features/tickets/ConfirmLeaveDuplicate";
 import { useResultCascade } from "./use-result-cascade";
-import {
-  Fragment,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  type RefObject,
-} from "react";
-import {
-  Inbox,
-  ListTodo,
-  CircleCheck,
-  MessagesSquare,
-  Files,
-  Paperclip,
-  Layers,
-  Settings,
-  Trash2,
-  SquarePen,
-  NotebookPen,
-  ZoomIn,
-  ZoomOut,
-  RotateCcw,
-  MessageSquarePlus,
-} from "lucide-react";
+import { useContext, useEffect, useRef, useState, type RefObject } from "react";
 import {
   Command,
   CommandEmpty,
@@ -85,7 +60,6 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
-  CommandSeparator,
   CommandShortcut,
   CommandMatch,
 } from "@/components/ui/command";
@@ -105,21 +79,31 @@ import type { GoTo } from "./use-command-keys";
 const targets: {
   id: GoTo;
   label: string;
-  icon: typeof Inbox;
+  icon: DesktopIconName;
   key?: ShortcutId;
   alias?: string;
 }[] = [
-  { id: "inbox", label: "Inbox", icon: Inbox, key: "go-inbox" },
-  { id: "all", label: "All tickets", icon: ListTodo, key: "go-all" },
-  { id: "ready", label: "Ready", icon: CircleCheck, key: "go-ready" },
-  { id: "chats", label: "Chats", icon: MessagesSquare, key: "go-chats" },
-  { id: "automations", label: "Automations", icon: Layers },
-  { id: "documents", label: "Documents", icon: Files, key: "go-documents" },
-  { id: "attachments", label: "Files", icon: Paperclip, alias: "Attachments" },
-  { id: "projects", label: "Projects", icon: Folder },
-  { id: "plans", label: "Plans", icon: Layers },
-  { id: "settings", label: "Settings", icon: Settings, key: "go-settings" },
-  { id: "trash", label: "Trash", icon: Trash2, key: "go-trash" },
+  { id: "inbox", label: "Inbox", icon: "Inbox", key: "go-inbox" },
+  { id: "all", label: "All tickets", icon: "ListTodo", key: "go-all" },
+  { id: "ready", label: "Ready", icon: "CircleCheck", key: "go-ready" },
+  { id: "chats", label: "Chats", icon: "MessagesSquare", key: "go-chats" },
+  { id: "automations", label: "Automations", icon: "Workflow" },
+  {
+    id: "documents",
+    label: "Documents",
+    icon: "Files",
+    key: "go-documents",
+  },
+  {
+    id: "attachments",
+    label: "Files",
+    icon: "Paperclip",
+    alias: "Attachments",
+  },
+  { id: "projects", label: "Projects", icon: "Folder" },
+  { id: "plans", label: "Plans", icon: "Layers" },
+  { id: "settings", label: "Settings", icon: "Settings", key: "go-settings" },
+  { id: "trash", label: "Trash", icon: "Trash2", key: "go-trash" },
 ];
 
 export function CommandPalette({
@@ -140,6 +124,7 @@ export function CommandPalette({
   onOpenChange,
   go,
   ticket,
+  openFile,
   returnFocus,
   resolveReturnFocus,
   reference,
@@ -189,6 +174,8 @@ export function CommandPalette({
   go: (target: GoTo) => void;
   /** Jump to a ticket; `trashed` tells where it lives. */
   ticket: (reference: string, trashed: boolean) => void;
+  /** Open a stored file in Files. */
+  openFile: (file: Attachment) => void;
 }) {
   const navigateSettings = useContext(SettingsNavigation);
   const openGraph = useContext(ContextGraphNavigation);
@@ -365,6 +352,11 @@ export function CommandPalette({
     open && !commandsOnly && !scope,
     () => true,
   );
+  const [fileFailure, setFileFailure] = useState<{
+    query: string;
+    failure: FailureDescription;
+  } | null>(null);
+  const [fileAttempt, setFileAttempt] = useState(0);
   const lookupFailures =
     !scope && !commandsOnly
       ? [
@@ -389,6 +381,15 @@ export function CommandPalette({
                 },
               ]
             : []),
+          ...(!referencesOnly && fileFailure?.query === query
+            ? [
+                {
+                  key: "files",
+                  failure: fileFailure.failure,
+                  retry: () => setFileAttempt((count) => count + 1),
+                },
+              ]
+            : []),
         ]
       : [];
   const ticketResults = [
@@ -398,6 +399,7 @@ export function CommandPalette({
         ...memoryTickets.filter(
           (item) =>
             !item.trashed &&
+            !search.results.some((result) => result.id === item.id) &&
             (referencesOnly
               ? item.reference
                   .toLowerCase()
@@ -413,15 +415,15 @@ export function CommandPalette({
         .map((item) => [item.id, item]),
     ).values(),
   ].slice(0, 8);
+  const matchedDocuments =
+    foundDocuments.query === query ? foundDocuments.items : [];
   const documentResults = [
-    ...new Map(
-      [
-        ...(foundDocuments.query === query ? foundDocuments.items : []),
-        ...recentDocuments.filter(
-          (item) => searchMatch(item.heading, query) !== null,
-        ),
-      ].map((item) => [item.id, item]),
-    ).values(),
+    ...matchedDocuments,
+    ...recentDocuments.filter(
+      (item) =>
+        !matchedDocuments.some((document) => document.id === item.id) &&
+        searchMatch(item.heading, query) !== null,
+    ),
   ].slice(0, 8);
   const run = (action: () => void, focus: "main" | "new-chat" = "main") => {
     navigated.current = focus;
@@ -431,7 +433,12 @@ export function CommandPalette({
   function drillBack() {
     setCustom(false);
     setScope(null);
+    clearQuery();
+  }
+  function clearQuery() {
     setQuery("");
+    setHighlight(undefined);
+    input.current?.focus({ preventScroll: true });
   }
   return (
     <>
@@ -482,7 +489,21 @@ export function CommandPalette({
             }
           }}
           onEscapeKeyDown={(event) => {
-            if (event.isComposing) event.preventDefault();
+            if (event.isComposing || event.repeat || event.keyCode === 229) {
+              event.preventDefault();
+              return;
+            }
+            if (custom) {
+              event.preventDefault();
+              setCustom(false);
+              input.current?.focus({ preventScroll: true });
+            } else if (query) {
+              event.preventDefault();
+              clearQuery();
+            } else if (scope && initialScope === null) {
+              event.preventDefault();
+              drillBack();
+            }
           }}
         >
           <DialogTitle className="sr-only">Go anywhere</DialogTitle>
@@ -548,6 +569,23 @@ export function CommandPalette({
           >
             <CommandInput
               escapeHint
+              className="min-w-0"
+              trailing={
+                query &&
+                !custom && (
+                  <IconButton
+                    type="button"
+                    label="Clear search"
+                    size="icon-xs"
+                    onClick={clearQuery}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") event.stopPropagation();
+                    }}
+                  >
+                    <DesktopIcon name="X" size={16} />
+                  </IconButton>
+                )
+              }
               scope={
                 scope && actions.ticket ? (
                   <span className="ui-palette-scope">
@@ -613,7 +651,11 @@ export function CommandPalette({
                 </Button>
               </div>
             )}
-            <CommandList ref={resultList} hidden={custom}>
+            <CommandList
+              ref={resultList}
+              hidden={custom}
+              className="[&_[cmdk-group]:not(:has([cmdk-item]))]:hidden"
+            >
               {scope &&
                 (scope === "Project"
                   ? [
@@ -640,60 +682,58 @@ export function CommandPalette({
                 )
                   .filter(({ options }) => options.length > 0)
                   .map(({ heading, options }, groupIndex) => (
-                    <Fragment key={groupIndex}>
-                      {groupIndex > 0 && <CommandSeparator />}
-                      <CommandGroup
-                        {...(heading && { heading })}
-                        {...(options[0]?.groupId && {
-                          value: options[0].groupId,
-                        })}
-                      >
-                        {options.map((option) => {
-                          const index = actions.options.indexOf(option);
-                          return (
-                            <CommandItem
-                              key={option.value || "none"}
-                              aria-label={option.label}
-                              aria-keyshortcuts={
-                                index < 9 && option.value !== "Duplicate"
-                                  ? String(index + 1)
-                                  : undefined
-                              }
-                              value={option.value || "none"}
-                              disabled={actions.blocked || actions.pending}
-                              onSelect={() => choose(option.value)}
-                            >
-                              {scope === "Status" ? (
-                                <StatusIcon status={option.value} decorative />
-                              ) : option.change ? (
-                                <TagChoiceIcon
-                                  size="picker"
-                                  color={option.color ?? "neutral"}
-                                  icon={option.artwork ?? null}
-                                  empty={
-                                    option.change.kind === "group" &&
-                                    option.change.next === null
-                                  }
-                                />
-                              ) : (
-                                <span className="size-4" />
-                              )}
-                              <span className="flex-1">{option.label}</span>
-                              <CommandShortcut aria-hidden="true">
-                                <span className="flex items-center gap-2">
-                                  {option.selected && (
-                                    <Check aria-hidden="true" />
-                                  )}
-                                  {index < 9 &&
-                                    option.value !== "Duplicate" &&
-                                    index + 1}
-                                </span>
-                              </CommandShortcut>
-                            </CommandItem>
-                          );
-                        })}
-                      </CommandGroup>
-                    </Fragment>
+                    <CommandGroup
+                      key={groupIndex}
+                      {...(heading && { heading })}
+                      {...(options[0]?.groupId && {
+                        value: options[0].groupId,
+                      })}
+                    >
+                      {options.map((option) => {
+                        const index = actions.options.indexOf(option);
+                        return (
+                          <CommandItem
+                            key={option.value || "none"}
+                            aria-label={option.label}
+                            aria-keyshortcuts={
+                              index < 9 && option.value !== "Duplicate"
+                                ? String(index + 1)
+                                : undefined
+                            }
+                            value={option.value || "none"}
+                            disabled={actions.blocked || actions.pending}
+                            onSelect={() => choose(option.value)}
+                          >
+                            {scope === "Status" ? (
+                              <StatusIcon status={option.value} decorative />
+                            ) : option.change ? (
+                              <TagChoiceIcon
+                                size="picker"
+                                color={option.color ?? "neutral"}
+                                icon={option.artwork ?? null}
+                                empty={
+                                  option.change.kind === "group" &&
+                                  option.change.next === null
+                                }
+                              />
+                            ) : (
+                              <span className="size-4" />
+                            )}
+                            <span className="flex-1">{option.label}</span>
+                            <CommandShortcut aria-hidden="true">
+                              <span className="flex items-center gap-2">
+                                {option.selected && (
+                                  <DesktopIcon name="Check" />
+                                )}
+                                {index < 9 &&
+                                  option.value !== "Duplicate" &&
+                                  index + 1}
+                              </span>
+                            </CommandShortcut>
+                          </CommandItem>
+                        );
+                      })}
+                    </CommandGroup>
                   ))}
               {!scope && actions.ticket && (
                 <CommandGroup
@@ -753,7 +793,7 @@ export function CommandPalette({
                           run(() => requestAnimationFrame(writeUpdate))
                         }
                       >
-                        <SquarePen aria-hidden="true" />
+                        <DesktopIcon name="SquarePen" />
                         <span className="flex-1">
                           <CommandMatch text="Write an update" query={filter} />
                         </span>
@@ -796,7 +836,7 @@ export function CommandPalette({
                           )
                         }
                       >
-                        <MessagesSquare aria-hidden="true" />
+                        <DesktopIcon name="MessagesSquare" />
                         <span className="flex-1">
                           {item.sub_agent
                             ? `Open sub-agent, “${item.sub_agent.title}” in “${item.title}”`
@@ -818,7 +858,7 @@ export function CommandPalette({
                         onOpenChange(false);
                       }}
                     >
-                      <Copy aria-hidden="true" />
+                      <DesktopIcon name="Copy" />
                       <span className="flex-1">Copy reference</span>
                       <CommandShortcut aria-hidden="true">
                         {shortcutLabel("ticket-copy-reference")}
@@ -827,26 +867,66 @@ export function CommandPalette({
                   )}
                 </CommandGroup>
               )}
-              {!scope && !commandsOnly && query.trim() && (
-                <CommandGroup heading="Tickets">
-                  {ticketResults.map((result) => (
-                    <CommandItem
-                      key={result.reference}
-                      value={result.reference}
-                      onSelect={() =>
-                        run(() => ticket(result.reference, result.trashed))
-                      }
-                    >
-                      <StatusIcon status={result.status} decorative />
-                      <Reference>
-                        <CommandMatch text={result.reference} query={query} />
-                      </Reference>
-                      <span className="min-w-0 flex-1 truncate">
-                        <CommandMatch text={result.title} query={query} />
-                      </span>
-                    </CommandItem>
-                  ))}
-                </CommandGroup>
+              {!scope &&
+                !commandsOnly &&
+                query.trim() &&
+                ticketResults.length > 0 && (
+                  <CommandGroup heading="Tickets">
+                    {ticketResults.map((result) => {
+                      // Said, not shown: what tells two equal titles apart.
+                      const context = [
+                        result.status,
+                        projects.find(
+                          (project) => project.id === result.project_id,
+                        )?.name,
+                        plans.find((plan) => plan.id === result.plan_id)?.name,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ");
+                      // The words around a match, when the title does not show it.
+                      const passage =
+                        !result.title
+                          .toLowerCase()
+                          .includes(query.trim().toLowerCase()) &&
+                        "body" in result &&
+                        result.body &&
+                        matchingPassage(plainText(result.body), query);
+                      return (
+                        <CommandItem
+                          key={result.reference}
+                          value={result.reference}
+                          onSelect={() =>
+                            run(() => ticket(result.reference, result.trashed))
+                          }
+                        >
+                          <StatusIcon status={result.status} decorative />
+                          <Reference>
+                            <CommandMatch
+                              text={result.reference}
+                              query={query}
+                            />
+                          </Reference>
+                          <span className="min-w-0 flex-1 truncate">
+                            <CommandMatch text={result.title} query={query} />
+                            <span className="sr-only"> {context} </span>
+                            {passage && (
+                              <small className="ui-palette-passage">
+                                <CommandMatch text={passage} query={query} />
+                              </small>
+                            )}
+                          </span>
+                        </CommandItem>
+                      );
+                    })}
+                  </CommandGroup>
+                )}
+              {!scope && !commandsOnly && !referencesOnly && query.trim() && (
+                <PlanResults
+                  plans={plans}
+                  counts={planCounts}
+                  query={query}
+                  run={run}
+                />
               )}
               {!scope &&
                 !commandsOnly &&
@@ -854,24 +934,62 @@ export function CommandPalette({
                 query.trim() &&
                 documentResults.length > 0 && (
                   <CommandGroup heading="Documents">
-                    {documentResults.map((document) => (
-                      <CommandItem
-                        key={document.id}
-                        value={`document-${document.id}`}
-                        onSelect={() => run(() => openDocument?.(document.id))}
-                      >
-                        <Files aria-hidden="true" />
-                        <span className="min-w-0 flex-1 truncate">
-                          <CommandMatch
-                            text={document.heading || "Untitled"}
-                            query={query}
-                          />
-                        </span>
-                        <CommandShortcut>Document</CommandShortcut>
-                      </CommandItem>
-                    ))}
+                    {documentResults.map((document) => {
+                      const context = [
+                        document.instruction_project?.name,
+                        document.plans?.[0]?.name,
+                        document.origin_ticket ??
+                          document.tickets?.[0]?.reference,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ");
+                      // The words around a match, when the heading does not
+                      // show it.
+                      const passage = (document.heading || "Untitled")
+                        .toLowerCase()
+                        .includes(query.trim().toLowerCase())
+                        ? ""
+                        : document.snippet;
+                      return (
+                        <CommandItem
+                          key={document.id}
+                          value={`document-${document.id}`}
+                          onSelect={() =>
+                            run(() => openDocument?.(document.id))
+                          }
+                        >
+                          <DesktopIcon name="Files" />
+                          <span className="min-w-0 flex-1 truncate">
+                            <CommandMatch
+                              text={document.heading || "Untitled"}
+                              query={query}
+                            />
+                            {context && (
+                              <span className="sr-only"> {context} </span>
+                            )}
+                            {passage && (
+                              <small className="ui-palette-passage">
+                                <CommandMatch text={passage} query={query} />
+                              </small>
+                            )}
+                          </span>
+                          <CommandShortcut>Document</CommandShortcut>
+                        </CommandItem>
+                      );
+                    })}
                   </CommandGroup>
                 )}
+              {!scope && !commandsOnly && !referencesOnly && query.trim() && (
+                <>
+                  <ChatResults query={query} run={run} />
+                  <FileResults
+                    query={query}
+                    attempt={fileAttempt}
+                    onFailure={setFileFailure}
+                    openFile={(file) => run(() => openFile(file))}
+                  />
+                </>
+              )}
               {!scope && documentCommands && (
                 <CommandGroup heading="Documents actions">
                   {matches("Search this Documents list") && (
@@ -884,7 +1002,7 @@ export function CommandPalette({
                         )
                       }
                     >
-                      <Files aria-hidden="true" />
+                      <DesktopIcon name="FileText" />
                       <span className="flex-1">
                         <CommandMatch
                           text="Search this Documents list"
@@ -907,7 +1025,7 @@ export function CommandPalette({
                         )
                       }
                     >
-                      <Files aria-hidden="true" />
+                      <DesktopIcon name="FileText" />
                       <span className="flex-1">
                         {documentCommands.pinned ? "Unpin" : "Pin"} the focused
                         Document
@@ -933,7 +1051,7 @@ export function CommandPalette({
                           run(() => requestAnimationFrame(command.run))
                         }
                       >
-                        <Inbox aria-hidden="true" />
+                        <DesktopIcon name="Inbox" />
                         <span className="flex-1">
                           <CommandMatch text={command.label} query={filter} />
                           {command.disabledReason && (
@@ -996,7 +1114,7 @@ export function CommandPalette({
                           )
                         }
                       >
-                        <Files aria-hidden="true" />
+                        <DesktopIcon name="Files" />
                         <span className="flex-1">
                           <CommandMatch text={command.label} query={filter} />
                         </span>
@@ -1060,7 +1178,7 @@ export function CommandPalette({
                         )
                       }
                     >
-                      <PlanIcon aria-hidden="true" />
+                      <DesktopIcon name="Layers" />
                       <span className="flex-1">Open the full graph</span>
                       <CommandShortcut aria-hidden="true">
                         {shortcutLabel("flow-full-graph")}
@@ -1076,7 +1194,7 @@ export function CommandPalette({
                       run(() => requestAnimationFrame(workspaceNotice.run))
                     }
                   >
-                    {workspaceNotice.label}
+                    <span className="flex-1">{workspaceNotice.label}</span>
                   </CommandItem>
                 </CommandGroup>
               )}
@@ -1101,7 +1219,7 @@ export function CommandPalette({
                           }
                           onSelect={() => run(() => go(target.id))}
                         >
-                          <target.icon aria-hidden="true" />
+                          <DesktopIcon name={target.icon} />
                           <span className="flex-1">
                             <CommandMatch text={target.label} query={filter} />
                           </span>
@@ -1142,13 +1260,13 @@ export function CommandPalette({
                         id: "go-agent-skills",
                         section: "agent-skills",
                         label: "Agent skills",
-                        icon: Bot,
+                        icon: "Bot",
                       },
                       {
                         id: "go-sync",
                         section: "workspace-sync",
                         label: "Workspace sync",
-                        icon: RefreshCw,
+                        icon: "RefreshCw",
                       },
                     ] as const
                   )
@@ -1163,7 +1281,7 @@ export function CommandPalette({
                           run(() => navigateSettings?.(target.section))
                         }
                       >
-                        <target.icon aria-hidden="true" />
+                        <DesktopIcon name={target.icon} />
                         <span className="flex-1">
                           <CommandMatch text={target.label} query={filter} />
                         </span>
@@ -1185,7 +1303,7 @@ export function CommandPalette({
                           value={`plan-${plan.id}`}
                           onSelect={() => run(() => openPlan?.(plan.id))}
                         >
-                          <PlanIcon aria-hidden="true" />
+                          <DesktopIcon name="Layers" />
                           <span className="min-w-0 flex-1 truncate">
                             <CommandMatch text={plan.name} query={filter} />
                           </span>
@@ -1206,24 +1324,24 @@ export function CommandPalette({
                       {
                         id: "ticket",
                         label: "New ticket",
-                        icon: SquarePen,
+                        icon: "SquarePen",
                         key: "new-ticket",
                       },
                       {
                         id: "capture",
                         label: "Capture a thought",
-                        icon: NotebookPen,
+                        icon: "NotebookPen",
                         key: "capture",
                       },
                       {
                         id: "chat",
                         label: "New Chat",
-                        icon: MessageSquarePlus,
+                        icon: "MessageSquarePlus",
                       },
                       {
                         id: "plan",
                         label: "New Plan",
-                        icon: Layers,
+                        icon: "Layers",
                         key: "new-plan",
                       },
                     ] as const
@@ -1246,7 +1364,7 @@ export function CommandPalette({
                           )
                         }
                       >
-                        <item.icon aria-hidden="true" />
+                        <DesktopIcon name={item.icon} />
                         <span className="flex-1">
                           <CommandMatch text={item.label} query={filter} />
                         </span>
@@ -1267,17 +1385,21 @@ export function CommandPalette({
                 <CommandGroup heading="View">
                   {(
                     [
-                      { id: "page-zoom-in", label: "Zoom in", icon: ZoomIn },
-                      { id: "page-zoom-out", label: "Zoom out", icon: ZoomOut },
+                      { id: "page-zoom-in", label: "Zoom in", icon: "ZoomIn" },
+                      {
+                        id: "page-zoom-out",
+                        label: "Zoom out",
+                        icon: "ZoomOut",
+                      },
                       {
                         id: "page-zoom-reset",
                         label: "Reset zoom",
-                        icon: RotateCcw,
+                        icon: "RotateCcw",
                       },
                     ] satisfies {
                       id: PageZoomAction;
                       label: string;
-                      icon: typeof ZoomIn;
+                      icon: DesktopIconName;
                     }[]
                   )
                     .filter((item) => matches(item.label))
@@ -1291,7 +1413,7 @@ export function CommandPalette({
                           pageZoom.run(item.id);
                         }}
                       >
-                        <item.icon aria-hidden="true" />
+                        <DesktopIcon name={item.icon} />
                         <span className="flex-1">
                           <CommandMatch text={item.label} query={filter} />
                         </span>

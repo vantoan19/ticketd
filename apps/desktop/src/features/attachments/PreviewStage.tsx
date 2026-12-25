@@ -6,11 +6,12 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { CloudDownload, Info } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { Progress } from "@/components/ui/progress";
+import { useStatusLine } from "@/components/ui/use-status-line";
 import { storageName } from "@/features/sync/storage-name";
 import { useSyncStatus } from "@/features/sync/sync-status";
 import {
@@ -34,7 +35,7 @@ import { TextStage } from "./TextStage";
 import { UnsupportedPreview } from "./UnsupportedPreview";
 import { extensionLabel, fileType } from "./file-words";
 import { formatProgress, formatSize } from "./format-size";
-import { openBlocked } from "./preview-actions";
+import { openBlocked, restoreQuarantinedFile } from "./preview-actions";
 import type { Preview } from "./use-attachment-preview";
 
 /** The largest file the app previews at all (100 MiB); a picture under it that is too large has too many pixels. */
@@ -159,6 +160,11 @@ export function PreviewStage({
     },
     [stageRef],
   );
+  function retryPreview() {
+    // Retry replaces the failed canvas. Leave keyboard focus in the file.
+    scroller.current?.focus({ preventScroll: true });
+    preview.retry();
+  }
   const type = fileType(file?.original_filename ?? "", info?.media_type);
   const provider = syncStatus?.provider;
   const storage = storageName(provider);
@@ -175,21 +181,24 @@ export function PreviewStage({
         onNavigate={onNavigate}
       />
     );
+  const statusLine = useStatusLine();
   const notice = file?.quarantined && !preview.gone && (
-    <Alert size="compact">
-      <Info aria-hidden="true" />
+    <Alert size="compact" data-quarantine="">
+      <DesktopIcon name="Info" size="inherit" />
       <AlertDescription>
         Quarantined. Restore it to use it in new places.
       </AlertDescription>
       <Button
-        variant="outline"
         size="compact"
         disabled={busy}
         onClick={() =>
           void preview.action("restore the file", async () => {
-            await attachments.restore(file.id, crypto.randomUUID());
-            preview.retryIfShown(file.id);
-            onChanged?.();
+            statusLine.show(
+              await restoreQuarantinedFile(file, () => {
+                preview.retryIfShown(file.id);
+                onChanged?.();
+              }),
+            );
           })
         }
       >
@@ -349,7 +358,7 @@ export function PreviewStage({
               ) : null
             ) : preview.stored?.state === "not_downloaded" ? (
               <Button size="sm" disabled={busy} onClick={download}>
-                <CloudDownload aria-hidden="true" />
+                <DesktopIcon name="CloudDownload" />
                 Download{size !== null && ` · ${formatSize(size)}`}
               </Button>
             ) : null
@@ -436,9 +445,9 @@ export function PreviewStage({
         label={label}
         role="alert"
         title="Couldn’t read this file"
-        sentence="ticketd can’t read its stored copy on this computer."
+        sentence="Check that the stored copy is accessible on this computer, then try again."
         action={
-          <RetryActions onRetry={preview.retry} details={info.message ?? ""} />
+          <RetryActions onRetry={retryPreview} details={info.message ?? ""} />
         }
       />
     );
@@ -512,7 +521,7 @@ export function PreviewStage({
         dismissFind={dismissTextFind}
         scope={info.text}
         attempt={preview.attempt}
-        onRetry={preview.retry}
+        onRetry={retryPreview}
         scrollerRef={scroller}
         keysRef={stageKeys}
         reachable={!stageRef}
@@ -555,7 +564,7 @@ export function PreviewStage({
         : "ticketd can't preview this file.",
     );
   else if (error)
-    body = <FailureState failure={error} onRetry={preview.retry} />;
+    body = <FailureState failure={error} onRetry={retryPreview} />;
   else
     body = <PreviewLoading shape={type.family === "pdf" ? "page" : "block"} />;
   return (
@@ -564,8 +573,8 @@ export function PreviewStage({
       className="attachment-preview-stage"
       // The format showing in the stage (a PDF's or picture's zoom keys) hears the keys first.
       onKeyDown={(event) => stageKeys.current?.(event)}
+      tabIndex={stageRef ? (stageTabIndex ?? (textShown ? 0 : -1)) : -1}
       {...(stageRef && {
-        tabIndex: stageTabIndex ?? (textShown ? 0 : -1),
         role: "group",
         "aria-label": [file?.display_name ?? "File", type.word, place]
           .filter(Boolean)

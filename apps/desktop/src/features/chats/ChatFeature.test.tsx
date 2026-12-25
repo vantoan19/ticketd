@@ -534,8 +534,8 @@ test("Chat details toggle shows 6px corner attention dot when rail is hidden and
     '[data-slot="status-dot"][data-tone="attention"]',
   ) as HTMLElement | null;
   expect(dot).not.toBeNull();
-  expect(dot?.style.width).toBe("6px");
-  expect(dot?.style.height).toBe("6px");
+  expect(dot?.style.width).toBe("var(--status-dot-size, 6px)");
+  expect(dot?.style.height).toBe("var(--status-dot-size, 6px)");
 
   fireEvent.keyDown(document.body, { key: "Tab" });
   act(() => toggle.focus());
@@ -557,46 +557,18 @@ test("Chat details toggle shows 6px corner attention dot when rail is hidden and
     hideToggle.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
   ).toBeNull();
 
-  // Failed and interrupted Chats also surface attention on the hidden-rail toggle.
-  for (const title of ["Failed turn", "Interrupted turn"]) {
+  // A failure alone asks nothing of the person, so it has no dot.
+  for (const title of ["Failed turn", "Interrupted turn", "Failed sub-agent"]) {
     fireEvent.click(
       await screen.findByRole("button", { name: new RegExp(`^${title}`) }),
     );
     await screen.findByRole("heading", { name: title });
-    const attentionToggle = screen.getByRole("button", {
-      name: "Details, needs attention",
-    });
     expect(
-      attentionToggle.querySelector(
-        '[data-slot="status-dot"][data-tone="attention"]',
+      document.querySelector(
+        '[data-details-toggle] [data-slot="status-dot"][data-tone="attention"]',
       ),
-    ).not.toBeNull();
+    ).toBeNull();
   }
-
-  // Sub-agent attention also shows the inline attention dot when Details is hidden.
-  fireEvent.click(
-    await screen.findByRole("button", { name: /^Failed sub-agent/ }),
-  );
-  await screen.findByRole("heading", { name: "Failed sub-agent" });
-  const compactHeader = screen
-    .getByRole("heading", { name: "Failed sub-agent" })
-    .closest("section")!
-    .querySelector(".detail-header") as HTMLElement;
-  const openDetailsToggle = within(compactHeader).getByRole("button", {
-    name: "Details",
-  });
-  if (openDetailsToggle.getAttribute("aria-pressed") === "true") {
-    fireEvent.click(openDetailsToggle);
-  }
-  const compactToggle = within(compactHeader).getByRole("button", {
-    name: /^Details, needs attention/,
-  });
-  expect(compactToggle.getAttribute("data-size")).toBe("icon-compact");
-  expect(
-    compactToggle.querySelector(
-      '[data-slot="status-dot"][data-tone="attention"]',
-    ),
-  ).not.toBeNull();
 });
 
 test("chats CSS preserves StatusDot fills, native Button roles, 28px worktree chip, and shared corner dot scoping", () => {

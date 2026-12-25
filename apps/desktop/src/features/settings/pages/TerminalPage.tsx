@@ -1,7 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { homeDir } from "@tauri-apps/api/path";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { FolderOpen } from "lucide-react";
+import { FolderOpen } from "@/features/settings/icons";
 import { Button } from "@/components/ui/button";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { PathText } from "@/components/ui/path-text";
@@ -95,6 +101,17 @@ export function TerminalPage({
   );
   const [attempt, setAttempt] = useState(0);
 
+  const resetButton = useRef<HTMLButtonElement>(null);
+  const changeButton = useRef<HTMLButtonElement>(null);
+  const resetHeldFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (savingAction !== null || !resetHeldFocus.current) return;
+    resetHeldFocus.current = false;
+    if (document.activeElement === document.body) {
+      changeButton.current?.focus({ preventScroll: true });
+    }
+  }, [savingAction]);
+
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -168,25 +185,25 @@ export function TerminalPage({
       });
   }, [activeClient, defaultFolder, pickFolder, savingAction]);
 
-  const handleUseHomeFolder = useCallback(() => {
+  const handleUseHomeFolder = useCallback(async () => {
     if (savingAction !== null) return;
     setSavingAction("reset");
     setSaveFailure(null);
-    void activeClient
-      .setSettings({ default_folder: null })
-      .then((updated) => {
-        if (!mountedRef.current) return;
-        setDefaultFolder(normalizeDefaultFolder(updated));
-      })
-      .catch((reason: unknown) => {
-        if (!mountedRef.current) return;
-        setSaveFailure(
-          describeFailure(reason, "reset the default terminal folder"),
-        );
-      })
-      .finally(() => {
-        if (mountedRef.current) setSavingAction(null);
-      });
+    try {
+      const updated = await activeClient.setSettings({ default_folder: null });
+      if (!mountedRef.current) return;
+      const folder = normalizeDefaultFolder(updated);
+      resetHeldFocus.current =
+        folder === null && document.activeElement === resetButton.current;
+      setDefaultFolder(folder);
+    } catch (reason) {
+      if (!mountedRef.current) return;
+      setSaveFailure(
+        describeFailure(reason, "reset the default terminal folder"),
+      );
+    } finally {
+      if (mountedRef.current) setSavingAction(null);
+    }
   }, [activeClient, savingAction]);
 
   return (
@@ -224,6 +241,7 @@ export function TerminalPage({
                   <>
                     {defaultFolder !== null && (
                       <Button
+                        ref={resetButton}
                         type="button"
                         variant="ghost"
                         size="sm"
@@ -231,12 +249,13 @@ export function TerminalPage({
                         disabled={
                           savingAction !== null && savingAction !== "reset"
                         }
-                        onClick={handleUseHomeFolder}
+                        onClick={() => void handleUseHomeFolder()}
                       >
                         Use home folder
                       </Button>
                     )}
                     <Button
+                      ref={changeButton}
                       type="button"
                       variant="outline"
                       size="sm"

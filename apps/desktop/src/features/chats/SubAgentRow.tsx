@@ -1,5 +1,5 @@
 import { Fragment, memo, useContext, useId, useState } from "react";
-import { Bot, ChevronRight, LoaderCircle } from "lucide-react";
+import { Bot, ChevronRight, LoaderCircle } from "@/lib/icons";
 import {
   Popover,
   PopoverContent,
@@ -17,6 +17,7 @@ import {
   subAgentLabel,
   subAgentSuffix,
 } from "@/features/chats/model";
+import { StatusDot } from "@/components/ui/status-dot";
 import { SubAgentsContext } from "@/features/chats/sub-agent-context";
 import { useNow } from "@/features/chats/use-now";
 import { TicketNavigation } from "@/features/tickets/navigation";
@@ -244,7 +245,11 @@ export const SubAgentRow = memo(function SubAgentRow({
           </span>
           {running && (
             <span className="chat-row-icon" aria-hidden="true">
-              <LoaderCircle size={12} className="chat-spin" />
+              {branch?.approval || branch?.question ? (
+                <StatusDot tone="attention" size={6} />
+              ) : (
+                <LoaderCircle size={12} className="chat-spin" />
+              )}
             </span>
           )}
           <ChevronRight size={14} className="chat-chevron" aria-hidden />

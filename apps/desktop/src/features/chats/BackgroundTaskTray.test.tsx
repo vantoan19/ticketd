@@ -250,9 +250,8 @@ test("Failed stays unmasked while tasks run", async () => {
   expect(toggle.getAttribute("aria-label")).toBe(
     "Details. Failed · 2 background tasks still running",
   );
-  expect(
-    toggle.querySelector('[data-slot="status-dot"]')?.getAttribute("data-tone"),
-  ).toBe("attention");
+  // A failure alone asks nothing of the person, so it has no dot.
+  expect(toggle.querySelector('[data-slot="status-dot"]')).toBeNull();
 });
 
 test("an interrupted Turn is not masked by its running tasks on the header toggle", async () => {
@@ -261,9 +260,8 @@ test("an interrupted Turn is not masked by its running tasks on the header toggl
   expect(toggle.getAttribute("aria-label")).toBe(
     "Details. Interrupted · 2 background tasks still running",
   );
-  expect(
-    toggle.querySelector('[data-slot="status-dot"]')?.getAttribute("data-tone"),
-  ).toBe("attention");
+  // A failure alone asks nothing of the person, so it has no dot.
+  expect(toggle.querySelector('[data-slot="status-dot"]')).toBeNull();
 });
 
 test("a monitor beside a Chat that is done shows a quiet count, not a status", async () => {

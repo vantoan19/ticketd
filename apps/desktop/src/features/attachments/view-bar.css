@@ -36,12 +36,29 @@
 }
 .attachment-picture-bar .ui-button-ghost[aria-pressed] {
   padding-inline: 8px;
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+}
+.attachment-picture-bar .ui-button-ghost:not([aria-pressed]) {
+  color: var(--icon-foreground);
+}
+/* Beside a Chat the overlay keeps the panel's corner and quiet steps. */
+.chats-workspace .tabs-panel .attachment-picture-bar .view-bar {
+  border-radius: var(--radius-panel);
+}
+.chats-workspace
+  .tabs-panel
+  .attachment-picture-bar
+  .ui-button-ghost:not([aria-pressed]) {
+  color: var(--muted-foreground);
 }
 .attachment-picture-bar .view-bar-value {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   min-width: 44px;
   color: var(--foreground);
+}
+/* A view that is not the chosen one still reads as a button. */
+.view-bar .ui-button-ghost[aria-pressed="false"] {
+  color: var(--icon-foreground);
 }
 .view-bar-group {
   display: flex;
@@ -51,8 +68,8 @@
 .view-bar-value {
   min-width: 4ch;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
@@ -86,4 +103,12 @@
 }
 .view-bar-search > .ui-input {
   padding-inline-start: 28px;
+}
+/* The board's small steps: 28px, drawn in the icon ink. */
+.view-bar .ui-button-ghost[data-size^="icon"] {
+  height: 28px;
+  color: var(--icon-foreground);
+}
+.ui-dialog[data-attachment-viewer] .view-bar-value {
+  color: var(--foreground);
 }

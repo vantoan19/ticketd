@@ -220,6 +220,49 @@ test("an HTML report's still is the sanitised report in a sandboxed frame, read 
   );
 });
 
+test("a grid report covers its preview frame as the track resizes", async () => {
+  const arrive = viewport();
+  let resizeTo: ((width: number, height: number) => void) | undefined;
+  const observe = vi.fn();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(
+        callback: (entries: Pick<ResizeObserverEntry, "contentRect">[]) => void,
+      ) {
+        resizeTo = (width, height) =>
+          callback([{ contentRect: new DOMRect(0, 0, width, height) }]);
+      }
+      observe = observe;
+      disconnect() {}
+    },
+  );
+  const file = stored("grid-report", "report.html");
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_html") return "<h1>Report</h1>";
+    return null;
+  });
+  const { container } = render(
+    <ul className="file-grid">
+      <li>
+        <AttachmentCard file={file} onOpen={() => {}} />
+      </li>
+    </ul>,
+  );
+  arrive();
+  await waitFor(() => expect(container.querySelector("iframe")).toBeTruthy());
+  const report = container.querySelector("iframe")!;
+
+  resizeTo?.(196, 122.5);
+  expect(report.style.transform).toBe("scale(0.153125)");
+  expect(observe).toHaveBeenCalledWith(report.parentElement);
+
+  resizeTo?.(224, 141);
+  expect(report.style.transform).toBe("scale(0.17625)");
+  expect(container.querySelector("iframe")).toBe(report);
+});
+
 test("a report that can't show, a failed read, a large report or a missing file keep the tile", async () => {
   const arrive = viewport();
   vi.mocked(invoke).mockImplementation(async (command, args) => {

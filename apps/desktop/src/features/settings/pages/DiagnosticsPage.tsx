@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronRight, ExternalLink, FolderOpen } from "lucide-react";
+import {
+  ChevronRight,
+  ExternalLink,
+  FolderOpen,
+} from "@/features/settings/icons";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -229,7 +233,7 @@ function ReportSection() {
         ) : startedAt ? (
           <SettingsRow
             title={
-              <StatusLabel tone="attention">Detailed logging is on</StatusLabel>
+              <StatusLabel tone="neutral">Detailed logging is on</StatusLabel>
             }
             description={
               <>
@@ -404,6 +408,9 @@ function RecentErrorsSection() {
     "read the recent errors",
   );
   const empty = emptyCopy("diagnostics-errors");
+  const [all, setAll] = useState(false);
+  const found = errors.status === "ready" ? errors.value : [];
+  const listed = all ? found : found.slice(0, SHOWN_ERRORS);
   return (
     <SettingsSection
       title="Recent errors"
@@ -433,9 +440,13 @@ function RecentErrorsSection() {
         />
       ) : (
         <SettingsList role="list" aria-label="Recent errors">
-          {errors.value.slice(0, SHOWN_ERRORS).map((group) => {
+          {listed.map((group) => {
             const page = settingOf(group.target);
-            const when = `${plural(group.count, "time")}, last ${relativeDateTime(group.last_seen, now)}`;
+            const times = plural(group.count, "time").replace(
+              String(group.count),
+              group.count.toLocaleString(),
+            );
+            const when = `${times}, last ${relativeDateTime(group.last_seen, now)}`;
             return (
               <RecentError
                 key={`${group.target}:${group.kind}`}
@@ -446,6 +457,15 @@ function RecentErrorsSection() {
               />
             );
           })}
+          {listed.length < found.length && (
+            <button
+              type="button"
+              className="settings-more"
+              onClick={() => setAll(true)}
+            >
+              Show {found.length - listed.length} more
+            </button>
+          )}
         </SettingsList>
       )}
     </SettingsSection>

@@ -1,7 +1,11 @@
 import * as React from "react";
 import { m } from "motion/react";
 import { cn } from "cn";
-import { ChevronRight, type LucideIcon } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import {
+  DesktopIcon,
+  type DesktopIconName,
+} from "@/components/ui/desktop-icon";
 import { Expand, Presence } from "@/components/ui/motion";
 import { arrival, departure, glide } from "@/components/ui/row-motion";
 import "./density.css";
@@ -86,7 +90,7 @@ function EventGroup({
   transformTemplate,
   children,
 }: {
-  icon: LucideIcon;
+  icon: LucideIcon | DesktopIconName;
   summary: string;
   time: React.ReactNode;
   chevron?: boolean;
@@ -113,14 +117,17 @@ function EventGroup({
           onClick={() => setOpen((value) => !value)}
         >
           <span className="ui-event-row-badge">
-            <Icon aria-hidden="true" />
+            {typeof Icon === "string" ? (
+              <DesktopIcon name={Icon} size={12} />
+            ) : (
+              <Icon aria-hidden="true" />
+            )}
           </span>
           <span className="ui-event-group-summary">{summary}</span>
           {chevron && (
-            <ChevronRight
-              className="ui-event-group-chevron"
-              aria-hidden="true"
-            />
+            <span className="ui-event-group-chevron">
+              <DesktopIcon name="ChevronRight" size={14} />
+            </span>
           )}
         </button>
         <span className="ui-event-row-time">{time}</span>
@@ -199,14 +206,14 @@ function CommentRow({
  * flexible interactive content, optional trailing controls and trailing time.
  */
 function SpineRow({
-  icon: Icon,
+  icon,
   time,
   trailing,
   className,
   children,
   ...props
 }: ItemProps & {
-  icon: LucideIcon;
+  icon: LucideIcon | DesktopIconName;
   time?: React.ReactNode;
   trailing?: React.ReactNode;
   children: React.ReactNode;
@@ -219,7 +226,11 @@ function SpineRow({
       {...props}
     >
       <span data-slot="spine-node" className="ui-spine-node">
-        <Icon aria-hidden="true" />
+        {typeof icon === "string" ? (
+          <DesktopIcon name={icon} size={12} />
+        ) : (
+          React.createElement(icon, { "aria-hidden": true })
+        )}
       </span>
       <div className="ui-spine-row-body">{children}</div>
       {trailing && <div className="ui-spine-row-trailing">{trailing}</div>}

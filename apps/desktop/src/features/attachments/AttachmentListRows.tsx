@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, FileText, Layers } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Count } from "@/components/ui/count";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
@@ -20,6 +20,8 @@ import { FileUnreadDot } from "./AttachmentRow";
 import { AttachmentThumbnail } from "./AttachmentThumbnail";
 import { applyAttachmentOpens } from "./attachment-opens";
 import { FilesListLoading } from "./FilesListLoading";
+import { fitName } from "./file-name";
+import { useFilenameMeasure } from "./use-filename-measure";
 import { useAttachmentContactSheet } from "./file-reads";
 import {
   attachmentStackIds,
@@ -147,7 +149,6 @@ function AttachmentStackRow({
       source.kind === row.home?.kind && source.id === row.home.id,
       stack,
     );
-  const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <li>
       <Item asChild variant="navigator">
@@ -188,9 +189,9 @@ function AttachmentStackRow({
                   {source.kind === "ticket" ? (
                     <StatusIcon status={source.status} size={14} />
                   ) : source.kind === "document" ? (
-                    <FileText size={14} aria-hidden="true" />
+                    <DesktopIcon name="FileText" size={14} />
                   ) : (
-                    <Layers size={14} aria-hidden="true" />
+                    <DesktopIcon name="Layers" size={14} />
                   )}
                   {reference && (
                     <Reference>
@@ -231,7 +232,10 @@ function AttachmentStackRow({
                 onOpenChange(!open);
               }}
             >
-              <Chevron />
+              <DesktopIcon
+                name={open ? "ChevronDown" : "ChevronRight"}
+                size={14}
+              />
             </IconButton>
           </span>
         </div>
@@ -356,6 +360,13 @@ function CollapsedStack({
     }
   }
   const stills = attachmentStackThumbnails(stack);
+  const name = useRef<HTMLSpanElement>(null);
+  const { width, measure } = useFilenameMeasure(name, false);
+  // A title too long for two lines keeps to one, even on the open row.
+  const long =
+    measure !== null &&
+    width > 2 &&
+    fitName(source.title, measure, width - 2).cut;
   const time = newest ? listTime(newest) : null;
   return (
     <>
@@ -370,7 +381,11 @@ function CollapsedStack({
         ))}
       </span>
       <span className="attachment-mrow-text">
-        <span className="attachment-mrow-name">
+        <span
+          ref={name}
+          className="attachment-mrow-name"
+          data-long={long || undefined}
+        >
           <SearchHighlight text={source.title} terms={[query]} />
         </span>
         <span className="attachment-mrow-caption" id={captionId}>

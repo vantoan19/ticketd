@@ -4,7 +4,7 @@ import {
   useContext,
   type ReactNode,
 } from "react";
-import { Download, RotateCw } from "lucide-react";
+import { Download, RotateCw } from "@/lib/icons";
 import type { FloatingPromptTone } from "@/components/ui/floating-prompt-card";
 import type { UpdateInfo, UpdateSnapshot } from "./client";
 import { workspaceClient } from "@/lib/api/workspace";

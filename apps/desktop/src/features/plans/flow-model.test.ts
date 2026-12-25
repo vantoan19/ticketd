@@ -1,37 +1,187 @@
 import { expect, test } from "vitest";
-import { flowDetour, flowLinkPath, type FlowBox } from "./flow-model";
+import {
+  buildFlowMap,
+  flowBranch,
+  flowColumns,
+  flowLine,
+  flowWhy,
+  layoutFlow,
+  type FlowBox,
+} from "./flow-model";
 
-// Now, Next and Later columns of 280px with 32px gutters; cards are 80px tall.
-const card = (lane: number, row: number): FlowBox => ({
-  left: lane * 312,
-  right: lane * 312 + 280,
-  top: 50 + row * 88,
-  bottom: 130 + row * 88,
-});
-/** Whether an axis-aligned segment passes through a box. */
-const crosses = (a: { x: number; y: number }, b: typeof a, box: FlowBox) =>
-  Math.max(a.x, b.x) > box.left &&
-  Math.min(a.x, b.x) < box.right &&
-  Math.max(a.y, b.y) > box.top &&
-  Math.min(a.y, b.y) < box.bottom;
+type Lanes = [string[], string[], string[]];
 
-test("a link that skips a lane runs around the cards of the lane it skips", () => {
-  // T-WL6 (Now, row 1) blocks T-WL5 (Later, row 0) past the Next lane's two cards.
-  const between = [card(1, 0), card(1, 1)];
-  const points = flowDetour(card(0, 1), card(2, 0), between)!;
-  expect(points.length).toBeGreaterThan(2);
-  expect(points[0]).toEqual({ x: 280, y: 178 });
-  expect(points.at(-1)).toEqual({ x: 624, y: 90 });
-  points.slice(1).forEach((point, index) =>
-    between.forEach((box) => {
-      expect(crosses(points[index]!, point, box)).toBe(false);
-    }),
+function map(
+  lanes: Lanes,
+  edges: [string, string][],
+  status: Record<string, string> = {},
+) {
+  return buildFlowMap(
+    lanes.flat().map((reference) => ({
+      reference,
+      title: `${reference} title`,
+      status: (status[reference] ?? "Todo") as "Todo",
+      availability: null,
+    })),
+    {
+      lanes,
+      edges: edges.map(([blocker, dependent]) => ({ blocker, dependent })),
+      undrawn: 0,
+      tickets: {},
+    },
   );
-  // It is drawn through those corners, not as the curve that crossed the cards.
-  expect(flowLinkPath(card(0, 1), card(2, 0), between)).toContain("Q");
+}
+
+const references = (items: { reference: string }[]) =>
+  items.map((item) => item.reference);
+
+test("tickets that unlock others come first, chain by chain", () => {
+  const columns = flowColumns(
+    map(
+      [["T-A9", "T-A1", "T-A5", "T-A2"], ["T-B1", "T-B2", "T-B5"], ["T-C2"]],
+      [
+        ["T-A1", "T-B1"],
+        ["T-A2", "T-B2"],
+        ["T-B2", "T-C2"],
+        ["T-A5", "T-B5"],
+        // T-A1 and T-A5 are one chain.
+        ["T-A5", "T-B1"],
+      ],
+      { "T-A2": "In progress" },
+    ),
+  );
+
+  expect(columns.columns.map(references)).toEqual([
+    ["T-A2", "T-A5", "T-A1", "T-A9"],
+    ["T-B2", "T-B5", "T-B1"],
+    ["T-C2"],
+  ]);
 });
 
-test("a link to the next lane, or past an empty one, stays a single curve", () => {
-  expect(flowDetour(card(0, 0), card(1, 0), [])).toBeNull();
-  expect(flowLinkPath(card(0, 0), card(2, 0), [])).toMatch(/^M280 90 C/);
+test("a card spans the rows of the cards placed beside it", () => {
+  const { spans, rows } = flowColumns(
+    map(
+      [["T-A1", "T-A2"], ["T-B1", "T-B2"], []],
+      [
+        ["T-A1", "T-B1"],
+        ["T-A1", "T-B2"],
+      ],
+    ),
+  );
+
+  expect(spans.get("T-A1")).toEqual({ from: 0, to: 1 });
+  expect(spans.get("T-A2")).toEqual({ from: 2, to: 2 });
+  expect(rows).toBe(3);
+});
+
+test("a branch keeps every ticket linked to its origin and no other", () => {
+  const whole = map(
+    [["T-A1", "T-A2"], ["T-B1"], ["T-C1"]],
+    [
+      ["T-A1", "T-B1"],
+      ["T-B1", "T-C1"],
+    ],
+  );
+  const { ordered } = flowColumns(
+    whole,
+    flowBranch(whole.byReference.get("T-C1")!),
+  );
+
+  expect(references(ordered)).toEqual(["T-A1", "T-B1", "T-C1"]);
+});
+
+test("a card sits in the middle of its rows, or follows the scroll when they are taller than the pane", () => {
+  const cards = [
+    { reference: "parent", from: 0, to: 2, height: 80 },
+    { reference: "one", from: 0, to: 0, height: 80 },
+    { reference: "two", from: 1, to: 1, height: 100 },
+    { reference: "three", from: 2, to: 2, height: 80 },
+  ];
+
+  const roomy = layoutFlow(cards, 3, 600);
+  expect(roomy.height).toBe(280);
+  expect(roomy.slots.get("parent")).toMatchObject({
+    top: 100,
+    follows: false,
+  });
+
+  expect(layoutFlow(cards, 3, 200).slots.get("parent")).toMatchObject({
+    top: 0,
+    max: 200,
+    follows: true,
+  });
+});
+
+const box = (column: number, y: number): FlowBox => ({
+  column,
+  x: column * 400,
+  y,
+  width: 300,
+  height: 80,
+});
+const line = (from: FlowBox, to: FlowBox, cards: FlowBox[] = []) =>
+  flowLine({ from, to, head: 58, rowTops: [0, 90, 180], cards });
+
+test("a line to the next column runs straight, or turns in the gap between", () => {
+  expect(line(box(0, 0), box(1, 0)).path).toBe("M300 98H398");
+  expect(line(box(0, 0), box(1, 90)).path).toBe(
+    "M300 98H339Q349 98 349 108V178Q349 188 359 188H398",
+  );
+});
+
+test("a line that skips a column crosses it through a free row", () => {
+  const middle = box(1, 0);
+  const drawn = line(box(0, 0), box(2, 0), [box(0, 0), middle, box(2, 0)]);
+
+  // Over the card in the way, along the row above it.
+  expect(drawn.path).toContain("Q780 56");
+  expect(drawn.path.endsWith("L798 98")).toBe(true);
+});
+
+test("a line inside a column runs along the left of its cards", () => {
+  const drawn = line(box(2, 0), box(2, 90));
+
+  expect(drawn.tail).toEqual([800, 120]);
+  expect(drawn.path).toContain("L791 ");
+  expect(drawn.path.endsWith("L798 188")).toBe(true);
+});
+
+test("a card says what it waits for, or what it unlocks", () => {
+  const whole = map(
+    [["T-A1", "T-A2"], ["T-B1", "T-B2"], []],
+    [
+      ["T-A1", "T-B1"],
+      ["T-A1", "T-B2"],
+    ],
+  );
+  const why = (reference: string) => flowWhy(whole.byReference.get(reference)!);
+
+  expect(why("T-A1")).toBe("Unlocks 2 tickets");
+  expect(flowWhy({ ...whole.byReference.get("T-A2")!, group: "Ready" })).toBe(
+    "Can start now",
+  );
+  const blocker = {
+    reference: "T-X1",
+    title: "Outside",
+    status: "Todo" as const,
+    inside_plan: false,
+    trashed: false,
+    unresolved: true,
+  };
+  const waiting = { ...whole.byReference.get("T-B1")!, waitsOn: [blocker] };
+  expect(flowWhy(waiting)).toBe("Needs T-X1 outside Plan");
+  expect(
+    flowWhy({
+      ...waiting,
+      waitsOn: [blocker, { ...blocker, reference: "T-X2" }],
+    }),
+  ).toBe("Needs T-X1 +1");
+});
+
+test("a Todo ticket its source holds is not Ready and cannot start", () => {
+  // Neither Ready nor Blocked.
+  const item = map([["T-A1"], [], []], []).byReference.get("T-A1")!;
+
+  expect(item.group).toBe("Held by source");
+  expect(flowWhy(item)).toBe("No open blockers");
 });

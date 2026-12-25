@@ -5,17 +5,6 @@
   min-width: 0;
   gap: 12px;
 }
-
-:where(.ticket-detail)
-  .detail-document
-  > :is(
-    .subtickets,
-    .evidence-section,
-    .detail-connected:has(> :is(.subtickets, .ticket-files)),
-    .activity
-  ) {
-  margin-block-start: 38px;
-}
 :where(.plan-record-column)
   :is(.evidence-section, .ticket-files, .activity)
   > [data-slot="section-header"] {
@@ -68,14 +57,17 @@
 .ticket-files-grid[data-ticket-files][data-wide] {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+.ticket-detail[data-width~="max-519"]
+  .ticket-files-grid[data-ticket-files][data-wide] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 
 /* Compact List view for high-volume file lists. */
 .ticket-files-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin: -3px;
-  padding: 3px;
+  margin: 0;
+  padding: 0;
 }
 .ticket-files-list-item {
   display: flex;
@@ -87,13 +79,16 @@
   display: flex;
   flex: 1 1 auto;
   align-items: center;
-  gap: 9px;
+  gap: 12px;
   min-width: 0;
-  min-height: 36px;
-  padding: 5px 8px;
+  min-height: 44px;
+  padding: 4px 8px;
 }
-.ticket-files-list-icon {
-  display: none;
+.ticket-files-list-row > [data-glyph="FileText"] {
+  flex: none;
+  width: 36px;
+  height: 26px;
+  padding: 5px;
 }
 .ticket-files-list-badge {
   flex: none;
@@ -108,15 +103,23 @@
   white-space: nowrap;
 }
 .ticket-files-list-meta {
-  flex: 0 1 auto;
+  flex: none;
   max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The action lies over the row's end, so every row keeps the full width. */
+.ticket-files-list-item {
+  position: relative;
+}
+.ticket-files-list-item:has(.ticket-files-list-action):is(:hover, :focus-within)
+  .ticket-files-list-row {
+  padding-inline-end: 44px;
+}
 .ticket-files-list-action {
-  flex: none;
-  margin-inline-end: 4px;
+  position: absolute;
+  inset-inline-end: 4px;
   opacity: 0;
   transition: opacity var(--dur-1) var(--ease-out);
 }
@@ -125,15 +128,14 @@
   opacity: 1;
 }
 @media (hover: none) {
+  .ticket-files-list-item:has(.ticket-files-list-action)
+    .ticket-files-list-row {
+    padding-inline-end: 44px;
+  }
   .ticket-files-list-action {
     opacity: 1;
   }
 }
-:where(.ticket-detail[data-width~="max-480"], .chat-pane[data-width~="max-460"])
-  .ticket-files-list-meta {
-  max-width: 110px;
-}
-
 /* Concentric Document Lightbox preview modal (14px tray -> 4px bezel -> 10px sheet). */
 .ticket-file-lightbox-tray {
   display: flex;
@@ -184,4 +186,120 @@
 }
 .ticket-file-lightbox-content {
   min-width: 0;
+}
+
+/* A Document's first page is drawn in the card's own width units, so it keeps
+   its shape however wide the grid makes the card. Plan records share it. */
+:is(.ticket-detail, .plan-record-column) .ticket-files .file-card-frame {
+  container-type: inline-size;
+}
+:is(.ticket-detail, .plan-record-column)
+  .ticket-files
+  .file-card-frame
+  > .file-card-page {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  gap: clamp(2px, 1.65cqw, 6px);
+  padding: clamp(9px, 6cqw, 20px);
+  transform: none;
+}
+:is(.ticket-detail, .plan-record-column)
+  .ticket-files
+  .file-card-page
+  > strong {
+  flex: none;
+  margin-bottom: 2px;
+  --text-page-title: clamp(10px, 5.7cqw, var(--text-doc));
+  font-size: var(--text-page-title);
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+}
+.ticket-detail .ticket-files .file-card-page > span {
+  color: color-mix(in srgb, var(--foreground) 79%, var(--surface));
+}
+:is(.ticket-detail, .plan-record-column) .ticket-files .file-card-page > span {
+  --text-page-line: clamp(7px, 3.6cqw, var(--text-caption));
+  font-size: var(--text-page-line);
+  line-height: 1.35;
+  opacity: 0.72;
+}
+:is(.ticket-detail, .plan-record-column)
+  .ticket-files
+  .file-card-page
+  > span:nth-child(2n) {
+  font-weight: 600;
+  opacity: 0.92;
+}
+.ticket-detail .ticket-files .file-card-name {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ticket-detail .ticket-files .file-card-caption {
+  margin-top: 0;
+  padding-top: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ticket-detail .ticket-files-grid[data-ticket-files] {
+  row-gap: 24px;
+}
+.ticket-detail .ticket-files .file-grid .file-card-frame {
+  background: var(--well-tray);
+  box-shadow: none;
+}
+.ticket-detail .ticket-files .file-grid .file-card-frame::after {
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--muted-foreground) 20%, transparent);
+}
+.ticket-detail .ticket-files .file-grid .file-card-frame > .file-card-page {
+  background: var(--surface);
+}
+.ticket-detail .ticket-files-list-row .file-thumb {
+  width: 36px;
+  height: 26px;
+}
+/* A picture's thumbnail keeps its own shape; the box is the list's icon box. */
+.ticket-detail .ticket-files-list-row .ui-badge.file-thumb,
+.ticket-detail .ticket-files-list-row .file-thumb img {
+  border-radius: var(--tag-radius);
+}
+
+.ticket-detail
+  .ticket-files
+  .file-grid
+  .file-card-open:hover
+  .file-card-frame::after {
+  box-shadow: inset 0 0 0 1px var(--control-boundary);
+}
+.ticket-detail .ticket-files .file-card-open:focus-visible {
+  outline-offset: 2px;
+}
+
+/* Pointing at a card, or focusing it, underlines its name. */
+:is(.ticket-detail, .plan-record-column)
+  .ticket-files
+  .file-card-open:is(:hover, :focus-visible)
+  .file-card-name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* The card's remove button sits on its own small raised square. */
+:is(.ticket-detail, .plan-record-column)
+  .ticket-files
+  .file-grid
+  .file-card-action
+  .ui-button {
+  width: 28px;
+  height: 28px;
+  background: var(--surface);
+  box-shadow: var(--shadow-segmented-thumb);
+}
+:is(.ticket-detail, .plan-record-column)
+  .ticket-files
+  .file-grid
+  .file-card-action {
+  top: 6px;
+  right: 6px;
 }

@@ -371,3 +371,54 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Rail disclosure marks are small. */
+.ticket-detail
+  .ticket-detail-rail
+  :is(
+    .ticket-rail-heading button,
+    .ui-section-header h2 button,
+    .rail-row-trailing,
+    .ui-disclosure-trigger,
+    .ticket-rail-chat-row [data-slot="dropdown-menu-trigger"]
+  )
+  > svg:is(svg, :last-child) {
+  width: 12px;
+  height: 12px;
+}
+
+.ticket-detail-rail .ticket-rail-property svg:not(.status-glyph) {
+  color: var(--icon-foreground);
+}
+
+/* A row's chevron is quieter than the icon of its value. */
+.ticket-detail-rail
+  .ticket-rail-property
+  :is(.rail-row-trailing, .rail-row)
+  > svg:last-child {
+  color: var(--muted-foreground);
+}
+.ticket-detail-rail .ticket-rail-property .rail-row-trailing > svg {
+  color: var(--muted-foreground);
+}
+/* A field's arrow points up while its menu is open. */
+.ticket-detail-rail
+  .ticket-rail-property
+  .rail-row[aria-expanded="true"]
+  .rail-row-trailing
+  > svg {
+  transform: rotate(180deg);
+}
+.ticket-detail-rail
+  .ticket-rail-property
+  > [data-ticket-rail-subtickets]
+  > svg:is(svg, :last-child),
+.ticket-detail-rail .ticket-rail-chat-row .ui-button > svg:last-child {
+  color: var(--muted-foreground);
+}
+.ticket-detail-rail .ticket-rail-property .ticket-rail-chat-icon svg {
+  color: var(--muted-foreground);
+}
+.ticket-rail-add .ui-button svg {
+  color: var(--icon-foreground);
+}

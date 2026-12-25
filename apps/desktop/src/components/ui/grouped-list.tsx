@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
 import { Count } from "@/components/ui/count";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   ariaKeyShortcuts,
   matchesShortcut,
@@ -32,7 +32,6 @@ export function GroupHeader({
   /** An optional registered Left/Right shortcut for closing and opening. */
   foldShortcut?: ShortcutId;
 }) {
-  const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <h2 className="ui-group-header" data-slot="group-header">
       <button
@@ -57,7 +56,10 @@ export function GroupHeader({
           }
         }}
       >
-        <Chevron aria-hidden="true" />
+        <DesktopIcon
+          name={open ? "ChevronDown" : "ChevronRight"}
+          size="inherit"
+        />
         <span className="ui-group-name">{label}</span> <Count>{count}</Count>
       </button>
     </h2>

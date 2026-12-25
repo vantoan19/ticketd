@@ -26,8 +26,8 @@ Passing functional tests does not establish visual quality. Review complete work
 
 ## Density and hierarchy checks
 
-- Keep the `16px` root, `14/20` working panes and ticket list row titles (`25/32` for Ticket detail titles, `21/28` in panes up to 480px wide, `28/36` for Document titles), `12/16` captions, `32px` sidebar items, `48px` pane headers, `36px` ledger rows (`56px` Detailed, `52px` navigator), and `36px` quiet status group headers.
-- Keep navigation on `--background` and the view inside one elevated `--surface` content panel with one subtle split boundary — no nested cards around list/detail panes.
+- Check text and control sizes against [the foundation roles](foundations.md#typography), including working text, record titles and the narrow ticket title. Check ledger and navigator rows against [the layout guidance](layout-and-motion.md#tickets-list-board-and-detail).
+- Use the shared canvas for navigation and docked panes. Check that the split divider meets the header and bottom edge. Reserve elevation for floating layers and collection cards.
 - Keep `styles.css` as the sole token source and keep presentation changes out of domain/draft state.
 
 ## Mechanical checks

@@ -1,4 +1,4 @@
-import { ArrowUp, ChevronDown, CornerUpRight, ListPlus } from "lucide-react";
+import { ArrowUp, ChevronDown, CornerUpRight, ListPlus } from "@/lib/icons";
 import { useRef } from "react";
 import { Button } from "@/components/ui/button";
 import {

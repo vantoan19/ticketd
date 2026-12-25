@@ -81,6 +81,30 @@ const CONDITION_WORDS: Partial<Record<string, string>> = {
   session_in_use: "Session in use elsewhere",
 };
 
+/** As the host's `blocked_word`: the Chat cannot go on without the person. */
+function blockedWord(problem: Problem, harness: ChatState["harness"]) {
+  switch (problem.kind) {
+    case "not_signed_in":
+      return `Sign in to ${harness.name}`;
+    case "not_installed":
+    case "incompatible":
+    case "unavailable":
+      return problemTitle(problem.kind, harness.name, false);
+    case "history_lost":
+      return problem.history_recovery === "start_fresh"
+        ? "Start a fresh session"
+        : "Choose what to carry over";
+    case "folder_missing":
+      return "Folder missing";
+    case "sandbox_unavailable":
+      return "Sandbox unavailable";
+    case "session_in_use":
+      return "Session in use elsewhere";
+    default:
+      return undefined;
+  }
+}
+
 /** As the host's `ChatProblemKind::blocks_send`. */
 const BLOCKS_SEND = new Set<ProblemKind>([
   "not_installed",
@@ -279,7 +303,7 @@ function mockStatus(chat: ChatState, items: TranscriptItem[]): ChatStatus {
     const n = chat.sub_agents.filter((one) => one.status === "running").length;
     return make(
       "working",
-      "Working",
+      chat.stopping ? "Stopping" : "Working",
       chat.opening
         ? "Starting"
         : n > 0
@@ -287,10 +311,17 @@ function mockStatus(chat: ChatState, items: TranscriptItem[]): ChatStatus {
           : null,
     );
   }
+  const blocked =
+    problem && !problem.past && chat.retention !== "archived"
+      ? blockedWord(problem, chat.harness)
+      : undefined;
+  if (blocked) return make("blocked", blocked);
   const marker = items.at(-1)?.kind === "marker" ? items.at(-1) : undefined;
   const reason = marker?.kind === "marker" ? marker.reason : undefined;
   if (reason === "stopped") return make("idle", "You stopped it");
   if (reason === "quit") return make("idle", "Stopped", "ticketd quit");
+  if (reason === "storage_failed")
+    return make("idle", "Stopped", "storage failed");
   if (reason === "sub_agents_stopped") {
     const n = marker?.kind === "marker" ? (marker.count ?? 1) : 1;
     return make(
@@ -305,11 +336,13 @@ function mockStatus(chat: ChatState, items: TranscriptItem[]): ChatStatus {
       "Failed",
       problem.message ?? `${chat.harness.name} stopped with an error`,
     );
+  if (chat.activity === "failed" && problem?.kind === "usage_limit")
+    return make("idle", "Usage limit reached");
   if (chat.activity === "failed")
     return make(
       unseen ? "failed" : "idle",
       "Failed",
-      `${chat.harness.name} ${problem?.kind === "usage_limit" ? "reached your usage limit" : "stopped with an error"}`,
+      `${chat.harness.name} stopped with an error`,
     );
   if (chat.activity === "interrupted")
     return make(
@@ -833,7 +866,13 @@ export function createMockChatClient(
       retention: chat.retention,
       activity: chat.activity,
       ...(runningStep && { current_step: stepWords(runningStep).label }),
-      needs_you: ["approval", "question", "failed"].includes(status.rank),
+      ...(chat.problem?.kind === "usage_limit" &&
+        chat.problem.resets_at != null && {
+          limit_resets_at: chat.problem.resets_at,
+        }),
+      needs_you: ["approval", "question", "blocked", "failed"].includes(
+        status.rank,
+      ),
       status,
       // Running monitors and long-running tasks: the row's quiet count.
       ...(quiet > 0 && { quiet_tasks: quiet }),
@@ -1991,7 +2030,15 @@ export function createMockChatClient(
         // As the host: an approval's decision is told on its step.
         folded: request.request === "approval",
         ...(request.request === "question" && {
-          answer: option?.label ?? ("text" in answer ? answer.text : ""),
+          answer:
+            option?.label ??
+            ("text" in answer
+              ? answer.text
+              : "answers" in answer
+                ? answer.answers
+                    .map((part) => part.values.join(", "))
+                    .join("\n")
+                : ""),
         }),
         resolved_at: now,
       });

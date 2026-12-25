@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useEffectEvent, useState } from "react";
-import { RefreshCw, Trash2 } from "lucide-react";
+import { RefreshCw, Trash2 } from "@/features/settings/icons";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -208,7 +208,8 @@ export function WorktreeRemovalDialog({
     }
   }
 
-  const name = worktreeName(preview?.branch ?? worktree.branch);
+  const branch = preview?.branch ?? worktree.branch;
+  const name = worktreeName(branch);
   const currentPreview =
     state.kind === "preview" || state.kind === "removing"
       ? state.preview
@@ -244,7 +245,9 @@ export function WorktreeRemovalDialog({
               ? "Remove worktree"
               : null
       }
-      primaryIcon={partial || retry ? <RefreshCw /> : <Trash2 />}
+      primaryIcon={
+        partial || retry ? <RefreshCw size={14} /> : <Trash2 size={14} />
+      }
       primaryVariant={retry ? "default" : "destructive"}
       blockedReason={blockedReason}
       cancelLabel={blocked ? "Close" : "Cancel"}
@@ -286,7 +289,7 @@ export function WorktreeRemovalDialog({
             </AlertDescription>
           </Alert>
         )}
-      <dl className="worktree-removal-details text-sm">
+      <dl className="worktree-removal-details">
         <dt>Folder</dt>
         <dd>
           <code>
@@ -298,8 +301,16 @@ export function WorktreeRemovalDialog({
             ))}
           </code>
         </dd>
-        <dt>{currentPreview ? "Branch kept" : "Branch"}</dt>
-        <dd>{preview?.branch ? <code>{preview.branch}</code> : "—"}</dd>
+        <dt>
+          {!preview?.branch
+            ? "Recorded branch"
+            : canDelete || blocker
+              ? "Branch kept"
+              : "Branch"}
+        </dt>
+        <dd>
+          <code>{branch}</code>
+        </dd>
         <dt>Size</dt>
         <dd>
           {currentPreview?.size_bytes != null
@@ -331,11 +342,9 @@ export function WorktreeRemovalDialog({
         )}
       </dl>
       {ignored.length > 0 && (
-        <div className="mt-2 grid gap-2 border-t border-border pt-4">
-          <p className="text-sm font-medium">
-            {canDelete ? "Ignored files will be deleted" : "Ignored files"}
-          </p>
-          <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
+        <div className="worktree-removal-ignored">
+          <p>{canDelete ? "Ignored files will be deleted" : "Ignored files"}</p>
+          <ul>
             {ignored.map((path) => (
               <li key={path} className="min-w-0 wrap-anywhere">
                 <code>{path}</code>
@@ -343,7 +352,7 @@ export function WorktreeRemovalDialog({
             ))}
           </ul>
           {canDelete && (
-            <label className="flex items-center gap-2 text-sm">
+            <label>
               <input
                 type="checkbox"
                 checked={acknowledged}

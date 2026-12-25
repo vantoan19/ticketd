@@ -252,7 +252,7 @@ it("the rail's footer buttons glide between the row and the column", () => {
     /\.sidebar-footer-actions \{[^}]*transition: height var\(--spring-smooth-t\)/,
   );
   expect(styles).toMatch(
-    /\.sidebar\[data-collapsed\] \.sidebar-footer-actions > \[data-sync-status-trigger\] \{[^}]*top: calc\(2 \* var\(--header-control-height\)\)/,
+    /\.sidebar\[data-collapsed\] \.sidebar-footer-actions > \[data-sync-status-trigger\] \{[^}]*top: calc\(2 \* var\(--header-control-height\) \+ 11px\)/,
   );
 });
 
@@ -323,7 +323,7 @@ it("what the rail drops stays hidden until the width has opened", () => {
     ".sidebar-wordmark",
     ".sidebar-heading",
     ".sidebar-count",
-    ".sidebar-jump kbd",
+    ".sidebar-jump .ui-button-key-hint",
   ])
     expect(rules).toContain(part);
   expect(rules).toMatch(/\.sidebar:not\(\[data-collapsed\]\)/);

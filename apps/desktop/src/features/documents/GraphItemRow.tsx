@@ -1,4 +1,4 @@
-import { Crosshair } from "lucide-react";
+import { Crosshair } from "@/lib/icons";
 import { GraphRow } from "@/components/ui/graph-kit";
 import { IconButton } from "@/components/ui/icon-button";
 import type { ContextGraph } from "@/lib/api/client";

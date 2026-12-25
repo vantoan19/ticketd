@@ -15,17 +15,25 @@ export function InboxTriageProvider({
   preserveSelection = false,
   children,
   onSelectionChange,
+  onDismiss,
 }: {
   active: boolean;
   /** Pause the current Inbox visit while Settings is open for Evidence. */
   preserveSelection?: boolean;
   children: ReactNode;
   onSelectionChange?: (selection: TriageSelection | null) => void;
+  onDismiss?: () => void;
 }) {
   const line = useStatusLine();
   const inInboxVisit = active || preserveSelection;
   const [wasInInboxVisit, setWasInInboxVisit] = useState(inInboxVisit);
-  const [selection, choose] = useState<TriageSelection | null>(null);
+  const [selection, setSelection] = useState<TriageSelection | null>(null);
+  const selectionVersion = useRef(0);
+  const choose = (next: TriageSelection | null) => {
+    selectionVersion.current += 1;
+    if (next === null) onDismiss?.();
+    setSelection(next);
+  };
   const [position, storePosition] = useState<{
     index: number;
     total: number;
@@ -53,13 +61,14 @@ export function InboxTriageProvider({
   }, [active, selection, onSelectionChange]);
   if (wasInInboxVisit !== inInboxVisit) {
     setWasInInboxVisit(inInboxVisit);
-    choose(null);
+    setSelection(null);
     setPosition(null);
   }
   return (
     <InboxTriageContext
       value={{
         selection: active ? selection : null,
+        getSelectionVersion: () => selectionVersion.current,
         line,
         choose,
         chatId: active && selection?.kind === "chat" ? selection.chat.id : null,

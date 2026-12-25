@@ -24,13 +24,13 @@ type Group = keyof typeof groups;
 function groupFor(name: string): Group {
   if (/^--(text-|font-)/.test(name)) return "Type";
   if (
-    /^--(reading-|outline-|scrollbar-size|header-control-height|scrim-blur)/.test(
+    /^--(reading-|outline-|scrollbar-size|header-control-height|control-height|pane-header-height|target-coarse)/.test(
       name,
     )
   )
     return "Sizing";
   if (
-    /^--(shadow-|radius|focus-ring|border|hairline|spine|group-hairline|header-boundary|control-boundary)/.test(
+    /^--(shadow-|radius|focus-|border|hairline|spine|group-hairline|header-boundary|control-boundary)/.test(
       name,
     )
   )
@@ -46,11 +46,12 @@ function groupFor(name: string): Group {
 // Only the desktop token blocks precede the Tailwind aliases. Read values
 // from the live root so aliases, dark overrides and reduced motion resolve.
 const [tokenBlock] = css.split("@theme inline", 1);
+// The legacy focus shadow remains in CSS for compatibility.
 const names = [
   ...new Set(
     tokenBlock?.match(/^\s*--[\w-]+(?=\s*:)/gm)?.map((name) => name.trim()),
   ),
-];
+].filter((name) => name !== "--focus-ring");
 const primaryRoles = [
   "--background",
   "--surface",
@@ -152,7 +153,7 @@ function Sample({ name }: { name: string }) {
       </span>
     );
   }
-  if (name.startsWith("--shadow-") || name === "--focus-ring")
+  if (name.startsWith("--shadow-"))
     return <i aria-hidden style={{ boxShadow: token }} />;
   if (name.startsWith("--radius"))
     return (
@@ -207,6 +208,9 @@ export function TokenBrowser() {
         />
         <a href={repo + "apps/desktop/src/styles.css"} target="_parent">
           Desktop source <ArrowUpRight aria-hidden />
+        </a>
+        <a href={repo + "docs/design/desktop-70-roles.csv"} target="_parent">
+          Desktop 70 role mapping <ArrowUpRight aria-hidden />
         </a>
       </div>
       <div className="token-groups" role="group" aria-label="Token groups">

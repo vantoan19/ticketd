@@ -116,6 +116,98 @@
   gap: 8px;
 }
 
+.link-ticket-dialog.link-ticket-dialog {
+  gap: 12px;
+}
+
+.link-ticket-sentence [data-slot="select-trigger"] {
+  height: 32px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  background: var(--recessed);
+  box-shadow: none;
+  line-height: var(--text-ui-line);
+}
+
+.link-ticket-sentence [data-slot="select-trigger"] > svg {
+  opacity: 0.5;
+}
+
+.link-ticket-sentence .ui-reference {
+  color: var(--foreground);
+}
+
+/* The search is a field like the others, and the list is as long as its matches. */
+.link-ticket-dialog [data-slot="command"] {
+  gap: 8px;
+}
+
+.link-ticket-dialog [data-slot="command-group"] {
+  padding: 0;
+}
+
+/* Titles line up however short a reference is. */
+.link-ticket-dialog
+  [cmdk-group-items]:has(> :nth-child(2))
+  [data-slot="command-item"]
+  > .ui-reference {
+  min-width: 52px;
+}
+
+/* One line of results still leaves room above the footer's rule. */
+.link-ticket-dialog [data-slot="command-list"] {
+  min-height: 40px;
+}
+
+.link-ticket-dialog [data-slot="command-input-wrapper"] {
+  height: 32px;
+  gap: 8px;
+  padding-inline: 8px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: none;
+}
+
+.link-ticket-dialog [data-slot="command-input-wrapper"]:focus-within {
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: -1px;
+}
+
+.link-ticket-dialog [data-slot="command-input-wrapper"] > svg {
+  color: var(--foreground);
+  opacity: 0.5;
+}
+
+.link-ticket-dialog [data-slot="command-input"] {
+  height: 100%;
+  padding: 0;
+  outline: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.link-ticket-dialog [data-slot="command-item"] {
+  min-height: 32px;
+}
+
+.ui-dialog:has(.link-ticket-dialog) .dialog-shell-footer {
+  border-top-color: var(--border);
+}
+
+.ui-dialog:has(.link-ticket-dialog) .dialog-shell-form > div:has(> button) {
+  top: 14px;
+}
+
+.ui-dialog:has(.link-ticket-dialog) .dialog-shell-note {
+  text-align: left;
+}
+
+.ui-dialog:has(.link-ticket-dialog)
+  .dialog-shell-footer
+  .ui-button-primary:disabled {
+  box-shadow: none;
+}
+
 /* The match list the duplicate review and Plan dependencies still share. */
 .link-ticket-results {
   margin-top: 4px;
@@ -214,7 +306,7 @@
   height: 5px;
 }
 .subtickets .ui-section-header {
-  margin-block-end: 12px;
+  margin-block-end: 8px;
 }
 .detail-connected:has(> .subtickets) {
   row-gap: 38px;

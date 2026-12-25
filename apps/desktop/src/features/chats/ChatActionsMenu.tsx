@@ -4,7 +4,6 @@ import {
   ArrowUpRight,
   Bell,
   BellOff,
-  Ellipsis,
   Link2,
   Mail,
   MailOpen,
@@ -16,7 +15,8 @@ import {
   Search,
   Trash2,
   X,
-} from "lucide-react";
+} from "@/lib/icons";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -172,7 +172,7 @@ export function ChatMoreMenu({
           data-chat-actions={!rowAction ? "" : undefined}
           size={rowAction ? "icon-row-action" : "icon-sm"}
         >
-          <Ellipsis aria-hidden />
+          <DesktopIcon name="Ellipsis" />
         </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent
@@ -292,7 +292,7 @@ export function ChatPaneMenu({
           data-chat-actions=""
           size="icon-sm"
         >
-          <Ellipsis aria-hidden />
+          <DesktopIcon name="Ellipsis" />
         </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent

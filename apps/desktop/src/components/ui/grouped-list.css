@@ -8,6 +8,7 @@
   gap: 8px;
   width: 100%;
   min-width: 0;
+  min-block-size: var(--control-height);
   padding: 4px 10px;
   border: 0;
   border-radius: var(--radius-card);
@@ -45,4 +46,9 @@
 .ui-group-toggle [data-slot="count"] {
   margin-left: auto;
   font-weight: 400;
+}
+@media (pointer: coarse) {
+  .ui-group-toggle {
+    min-block-size: 44px;
+  }
 }

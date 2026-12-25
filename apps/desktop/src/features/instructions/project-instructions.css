@@ -1,42 +1,26 @@
+/* A Project's guide and topic instructions (Desktop 73), on Settings and
+   inside an open Project: the guide as a plain line, one row for each topic. */
 .project-instructions-editor {
   container: project-instructions / inline-size;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 48px;
+  min-width: 0;
 }
 .project-instructions-editor[data-inline] {
-  gap: 16px;
-}
-.project-instructions-editor .settings-section {
-  margin-block-start: 0;
+  gap: 32px;
 }
 .settings-page-column > .project-instructions-editor {
-  margin-block-start: 32px;
+  margin-block-start: 40px;
+}
+.project-instructions-editor .settings-section {
+  display: block;
+  margin-block-start: 0;
 }
 .project-instructions-guide .settings-list-row-main,
 .project-instructions-editor .settings-list-footer-text,
 .project-instructions-topic .settings-list-row-description {
   overflow-wrap: anywhere;
-}
-.settings-list-row.project-instructions-topic {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 2px 12px;
-  min-height: 56px;
-  padding-block: 10px;
-}
-.project-instructions-topic .settings-list-row-main {
-  display: contents;
-}
-.project-instructions-topic .settings-list-row-title {
-  grid-area: 1 / 1;
-}
-.project-instructions-topic .settings-list-row-trailing {
-  grid-area: 1 / 2;
-}
-.project-instructions-topic .settings-list-row-description {
-  grid-column: 1 / -1;
 }
 .project-topic-title {
   display: flex;
@@ -44,16 +28,299 @@
   align-items: center;
   gap: 2px 8px;
 }
-
-@container project-instructions (max-width: 440px) {
+.project-instructions-editor .settings-section {
+  gap: 8px;
+}
+.project-instructions-editor .settings-list {
+  margin-top: 8px;
+  border: 0;
+  border-radius: var(--radius-panel);
+  background: var(--background);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.project-instructions-editor[data-inline]
+  .settings-list:has(.project-instructions-guide) {
+  border-radius: 0;
+  box-shadow: none;
+}
+.project-instructions-editor .settings-list-row {
+  position: relative;
+  min-height: 52px;
+  gap: 8px;
+  padding: 4px 16px;
+  border: 0;
+  box-shadow: none;
+}
+.project-instructions-editor .settings-list-row + .settings-list-row::before {
+  content: "";
+  position: absolute;
+  inset: 0 16px auto;
+  height: 1px;
+  background: var(--hairline);
+}
+.project-instructions-editor
+  :is(.settings-list-row-title, .settings-list-row-description) {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.project-instructions-editor .ui-button {
+  height: 28px;
+  min-height: 28px;
+  gap: 8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  box-shadow: none;
+  color: var(--icon-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.project-instructions-editor .ui-button svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: var(--icon-stroke);
+}
+.project-instructions-editor .ui-button[aria-haspopup] {
+  background: var(--well);
+  color: var(--foreground);
+}
+.project-instructions-editor .ui-button:not(:disabled):hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+.project-instructions-editor .settings-list-row.project-instructions-guide {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding-block: 14px;
+}
+.project-instructions-editor[data-inline]
   .settings-list-row.project-instructions-guide {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: 6px 12px;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  padding: 8px 0;
+}
+.project-instructions-editor .project-instructions-guide .ui-icon-tile {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--icon-foreground);
+}
+.project-instructions-editor[data-inline]
+  .project-instructions-guide
+  .ui-icon-tile {
+  width: 16px;
+}
+.project-instructions-editor .project-instructions-guide .ui-icon-tile svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: var(--icon-stroke);
+}
+.project-instructions-editor
+  .project-instructions-guide
+  .settings-list-row-main {
+  display: grid;
+  gap: 4px;
+}
+.project-instructions-editor
+  .project-instructions-guide
+  .settings-list-row-trailing {
+  grid-column: 3;
+  gap: 4px;
+  margin: 0;
+}
+.project-instructions-editor .settings-list-row.project-instructions-topic {
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr) 156px 54px;
+  align-items: center;
+  gap: 2px 8px;
+  min-height: 52px;
+  padding-block: 4px;
+}
+.project-instructions-editor
+  .project-instructions-topic
+  :is(.settings-list-row-main, .settings-list-row-title, .project-topic-title) {
+  display: contents;
+}
+.project-instructions-editor .project-topic-title > span:first-child {
+  grid-area: 1 / 1;
+  min-width: 0;
+  color: var(--foreground);
+  font-weight: 500;
+}
+.project-instructions-editor .project-topic-title > :nth-child(2) {
+  grid-area: 1 / 3;
+  min-width: 0;
+  padding-inline: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
+.project-instructions-editor
+  .project-instructions-topic
+  .project-topic-title
+  > button:nth-child(2) {
+  justify-content: space-between;
+  width: 100%;
+  color: var(--foreground);
+  margin: 0;
+}
+.project-instructions-editor
+  .project-instructions-topic
+  .settings-list-row-description {
+  grid-area: 1 / 2;
+  padding: 4px 0;
+}
+.project-instructions-editor
+  .project-instructions-topic
+  .settings-list-row-trailing {
+  grid-area: 1 / 4;
+  justify-self: end;
+  gap: 4px;
+  margin: 0;
+}
+@container project-instructions (max-width: 660px) {
+  .project-instructions-editor .settings-list-row.project-instructions-topic {
+    grid-template-columns: 82px minmax(0, 1fr) 54px;
+    padding-block: 8px;
   }
-  .project-instructions-guide .settings-list-row-trailing {
-    grid-column: 1 / -1;
-    justify-content: flex-end;
-    flex-wrap: wrap;
+  .project-instructions-editor .project-topic-title > :nth-child(2) {
+    grid-area: 1 / 2;
+    max-width: 156px;
+  }
+  .project-instructions-editor
+    .project-instructions-topic
+    .settings-list-row-description {
+    grid-area: 2 / 1 / 3 / -1;
+    padding-bottom: 2px;
+  }
+  .project-instructions-editor
+    .project-instructions-topic
+    .settings-list-row-trailing {
+    grid-area: 1 / 3;
+  }
+}
+@container project-instructions (max-width: 460px) {
+  .project-instructions-editor
+    .project-instructions-guide
+    .settings-list-row-trailing {
+    grid-column: 2 / -1;
+    justify-content: flex-start;
+  }
+  .project-instructions-editor .project-instructions-guide .ui-icon-tile {
+    align-self: start;
+    margin-top: 1px;
+  }
+  .project-instructions-editor
+    .project-instructions-guide
+    .settings-list-row-trailing
+    > .ui-button:first-child {
+    margin-left: -8px;
+  }
+}
+@container project-instructions (max-width: 342px) {
+  .project-instructions-editor .settings-list-row.project-instructions-topic {
+    grid-template-columns: minmax(0, 1fr) 56px;
+  }
+  .project-instructions-editor .project-topic-title > :nth-child(2) {
+    grid-area: 2 / 1 / 3 / -1;
+    padding-inline: 0;
+  }
+  .project-instructions-editor
+    .project-instructions-topic
+    .settings-list-row-trailing {
+    grid-area: 1 / 2;
+  }
+  .project-instructions-editor
+    .project-instructions-topic
+    .settings-list-row-description {
+    grid-area: 3 / 1 / 4 / -1;
+  }
+}
+.project-instructions-editor .ui-section-header :is(h2, h3, h4) {
+  color: var(--foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.project-instructions-editor .ui-section-header small {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-wrap: pretty;
+}
+.project-instructions-editor .settings-list-row .settings-list-row-title {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.project-instructions-editor
+  .settings-list-row
+  :is(.settings-list-row-description, .settings-list-footer-text) {
+  color: var(--muted-foreground);
+}
+.project-instructions-editor .settings-list-footer-text {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.project-instructions-editor .settings-list-row .settings-list-row-description {
+  margin: 0;
+}
+.project-instructions-editor[data-inline] .settings-list-footer {
+  background: none;
+}
+.project-topic-state {
+  font-weight: 400;
+}
+.project-instructions-editor
+  .settings-list
+  .settings-list-row
+  + .settings-list-row {
+  box-shadow: none;
+}
+.project-instructions-editor
+  .project-instructions-topic
+  .settings-list-row-trailing {
+  max-width: none;
+}
+.project-instructions-editor .settings-section > .ui-section-header {
+  min-height: 28px;
+  margin: 0;
+}
+.project-instructions-editor .settings-list .settings-list-footer {
+  gap: 16px;
+  padding: 10px 16px;
+}
+
+/* The Settings page reflows its own rows when narrow; these keep their grid. */
+.settings-page
+  .project-instructions-editor.project-instructions-editor
+  .settings-list-row:not([data-variant="stacked"]):has(.ui-button) {
+  padding-inline: 16px;
+}
+.settings-page
+  .project-instructions-editor.project-instructions-editor
+  .settings-list-row.project-instructions-topic:has(.ui-button) {
+  align-items: center;
+  gap: 2px 8px;
+}
+.settings-page
+  .settings-page-column
+  .project-instructions-editor.project-instructions-editor
+  > .settings-section.settings-section {
+  margin-block-start: 0;
+}
+
+@media (max-width: 480px) {
+  .project-instructions-editor
+    .project-instructions-guide
+    .settings-list-row-trailing
+    > .ui-button[data-variant="ghost"]:first-child {
+    margin-inline-start: -8px;
   }
 }

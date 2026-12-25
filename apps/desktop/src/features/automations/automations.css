@@ -11,30 +11,77 @@
 .auto-detail-pane > [data-size="hint"] {
   flex: 1;
 }
+.auto-no-selection {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 0;
+  padding: 16px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-align: center;
+}
+.auto-no-selection svg {
+  width: 22px;
+  height: 22px;
+}
+.ticket-list.auto-list-pane.chat-pane .ui-pane-header-title h1 button {
+  gap: 4px;
+}
+.ticket-list.auto-list-pane.chat-pane .ui-pane-header-title h1 button svg {
+  color: var(--icon-foreground);
+}
+.ticket-list.auto-list-pane.chat-pane .ui-pane-header-actions .ui-button svg {
+  width: 15px;
+  height: 15px;
+}
 
 /* --- The agent editor: one reading column of fields. --- */
 .agent-form {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  container: auto-agent / inline-size;
 }
 .agent-column {
   display: flex;
   flex-direction: column;
-  gap: 28px;
-  max-width: 640px;
+  gap: 16px;
+  max-width: 720px;
   margin: 0 auto;
-  padding: 24px 32px 48px;
+  padding: 40px 24px 64px;
 }
 .agent-field {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
+/* A short value sits beside its name. */
+.agent-field:has(> input.ui-input),
+.agent-field:has(> [role="radiogroup"]) {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 12px;
+}
+.agent-field > .agent-hint {
+  grid-column: 1 / -1;
+}
+/* What is written or listed takes the whole column, further down. */
+.agent-field:has(> textarea),
+.agent-field:has(> .settings-list) {
+  gap: 12px;
+  margin-top: 32px;
+}
 .agent-label {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px;
+  gap: 4px 8px;
   font-size: var(--text-ui);
   font-weight: 500;
   line-height: var(--text-ui-line);
@@ -43,37 +90,106 @@
 .agent-hint {
   margin: 0;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
+  font-size: var(--text-ui);
   font-weight: 400;
-  line-height: var(--text-caption-line);
+  line-height: var(--text-ui-line);
 }
 .agent-hint-error {
   color: var(--error-foreground);
 }
-/* A tool or a limit: one line, the note giving way before the name does. */
+.agent-column .ui-input {
+  height: 32px;
+  min-height: 28px;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: none;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-field > input.ui-input {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.agent-column textarea.ui-input {
+  height: auto;
+  min-height: 96px;
+  max-height: 40vh;
+  padding: 8px 12px;
+  resize: vertical;
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
+.agent-column .ui-input::placeholder {
+  color: var(--disabled-foreground);
+}
+.agent-column .ui-input:is(:hover, :focus) {
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+.agent-column [role="radiogroup"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.agent-column [data-slot="choice-tile"] {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--background);
+  box-shadow: none;
+}
+.agent-column [data-slot="choice-tile"]:hover {
+  background: var(--hover);
+}
+.agent-column [data-slot="choice-tile"][data-state="checked"] {
+  border-color: var(--foreground);
+}
+.agent-column [data-slot="choice-tile"] > span {
+  align-items: center;
+  width: 100%;
+  gap: 8px;
+}
+.agent-column [data-slot="choice-tile"] > span > span:last-child {
+  flex: 1;
+  flex-flow: row wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.agent-column [data-slot="choice-tile"] > span > span:last-child > span {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-column [data-slot="choice-tile-radio"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+.agent-column .settings-list {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--background);
+  box-shadow: none;
+}
+/* A tool or a limit: one line, the note wrapping before the name does. */
 .agent-tool {
   display: grid;
-  grid-template-columns: 168px minmax(0, 1fr) auto;
+  grid-template-columns: 152px minmax(0, 1fr) auto;
   align-items: center;
-  column-gap: 12px;
-  min-height: 48px;
-  padding: 6px 16px;
+  gap: 4px 12px;
+  min-height: 44px;
+  padding: 6px 12px;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
 .agent-tool + .agent-tool {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--hairline);
 }
 .agent-tool-title {
   font-weight: 500;
 }
 .agent-tool-desc {
-  overflow: hidden;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .agent-tool-control {
   display: inline-flex;
@@ -83,46 +199,186 @@
   grid-column: 1 / -1;
   padding: 2px 0 6px;
 }
+.agent-tool .ui-input {
+  height: 28px;
+}
+.agent-column .settings-list-footer {
+  padding: 8px 12px;
+  border-top: 1px solid var(--hairline);
+  background: var(--recessed);
+}
+.agent-column .settings-list-footer-text {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  white-space: normal;
+}
+.agent-column .agent-standing [data-slot="status-dot"] {
+  --status-dot-size: 8px;
+}
 .agent-standing {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+}
+/* Deleting is offered quietly; the dialog that follows is what warns. */
+.chat-pane:has(> .agent-form)
+  > .detail-header
+  button[data-variant="destructive"] {
+  gap: 8px;
+  margin-inline-end: 4px;
+  padding: 0 12px;
+  border: 1px solid var(--input);
+  background: transparent;
+  color: var(--foreground);
+  font-weight: 400;
+}
+.chat-pane:has(> .agent-form)
+  > .detail-header
+  button[data-variant="destructive"]
+  svg {
+  width: 16px;
+  height: 16px;
+}
+@container auto-agent (max-width: 600px) {
+  .agent-column {
+    padding: 16px;
+  }
+  .agent-field:has(> input.ui-input),
+  .agent-field:has(> [role="radiogroup"]) {
+    display: flex;
+    align-items: stretch;
+  }
+  .agent-column [data-slot="choice-tile"] > span {
+    align-items: flex-start;
+  }
+  .agent-column [data-slot="choice-tile-radio"] {
+    margin-top: 3px;
+  }
+  .agent-column [data-slot="choice-tile"] > span > span:last-child {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  .agent-tool {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 8px;
+    padding: 8px 12px;
+  }
+  .agent-tool-desc {
+    grid-row: 2;
+    grid-column: 1;
+  }
+  .agent-tool-control {
+    grid-row: 1 / 3;
+    grid-column: 2;
+  }
 }
 
-/* --- The Automations list: a row that is off is muted. --- */
-.chat-row[data-off] .chat-row-title,
-.chat-row[data-off] .chat-row-mark {
+/* --- The lists of Automations, agents and runs (Desktop 73). --- */
+.ticket-list.auto-list-pane.chat-pane .chat-rows,
+.ticket-list.auto-list-pane.chat-pane > .ui-pane-header + .chat-rows {
+  padding: 8px 8px 16px;
+}
+.auto-list-pane .chat-rows li {
+  margin: 0;
+  padding: 0;
+}
+.auto-list-pane .chat-rows li + li {
+  margin-top: 1px;
+}
+.auto-list-pane .chat-rows > li:has(> section) {
+  margin: 0;
+}
+.auto-list-pane .chat-row[data-slot="item"] {
+  grid-template-rows: 18px 18px;
+  align-content: center;
+  gap: 2px 8px;
+  width: 100%;
+  margin: 0;
+  border-radius: var(--radius);
+}
+.auto-list-pane .chat-row-mark {
+  align-self: start;
+  height: 18px;
+  color: var(--icon-foreground);
+}
+.auto-list-pane .chat-row-title {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.auto-list-pane .chat-row-time {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
+}
+.auto-list-pane .chat-row-sub {
+  grid-column: 2 / -1;
+  justify-content: start;
+  gap: 4px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+}
+.auto-list-pane .chat-row-sub > span:first-child {
+  flex: 0 1 auto;
+}
+.auto-list-pane .chat-row-sub > span + span {
+  max-width: none;
+}
+.auto-list-pane .chat-row-sub > span + span::before {
+  content: "·";
+  padding-right: 4px;
+}
+.auto-list-pane
+  .chat-row[data-off]:not([aria-current="true"])
+  :is(.chat-row-title, .chat-row-mark) {
   color: var(--muted-foreground);
 }
-/* An icon, then text: kept inline rather than a flex row, so the row's ellipsis
-   (chats.css, .chat-row-sub > span) cuts the text and the icon keeps its size. */
-.auto-row-start > svg {
-  display: inline-block;
-  margin-right: 4px;
-  vertical-align: -2px;
+.auto-list-pane .chat-row[data-needs-setup] .mgmt-automation-state,
+.auto-list-pane
+  .auto-runs
+  .chat-row[data-attention]
+  .chat-row-sub
+  > span:first-child {
+  color: var(--icon-caution);
 }
-/* In All runs the status is short and the Automation's name tells rows apart:
-   the status keeps its width and the name takes the rest. */
-.chat-row-sub:has(> .auto-row-start) > span:first-child {
-  flex: none;
-}
-.chat-row-sub > span + span.auto-row-start {
-  flex: 1 1 0;
-  max-width: none;
+.auto-list-pane .chat-row-sub strong {
+  font-weight: 400;
 }
 
 /* --- An Automation's runs: a list under day headings. --- */
 .chat-pane > .detail-header .chat-head-title + [data-slot="segmented-control"] {
   flex: none;
-  margin-left: 12px;
+  margin-left: 8px;
 }
 .auto-group {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   margin: 0;
-  padding: 12px 16px 4px;
+  padding: 4px 8px;
+  background: var(--background);
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
+  font-size: var(--text-ui);
   font-weight: 400;
-  line-height: var(--text-caption-line);
+  line-height: var(--text-ui-line);
+}
+.auto-group-count {
+  margin-inline-start: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.chat-rows > section + section::before,
+.chat-rows > li + li > section::before {
+  content: "";
+  display: block;
+  height: 1px;
+  margin: 12px 8px;
+  background: var(--hairline);
 }
 .auto-runs {
   margin: 0;
@@ -130,14 +386,18 @@
   list-style: none;
 }
 .auto-ref {
+  margin-right: 4px;
   color: var(--muted-foreground);
-  font-family: var(--font-mono);
-  font-weight: 500;
+  font-weight: 400;
 }
 .auto-list-foot {
+  display: flex;
   flex: none;
+  align-items: center;
+  min-height: 48px;
   margin: 0;
-  padding: 12px 16px 16px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
@@ -238,6 +498,9 @@
 }
 
 /* --- The editor: the canvas beside the step panel. --- */
+.auto-editor {
+  container: automation-editor / inline-size;
+}
 .flow-body {
   flex: 1;
   min-height: 0;
@@ -247,6 +510,63 @@
 }
 .flow-body[data-panel="none"] {
   grid-template-columns: minmax(0, 1fr);
+}
+@container automation-editor (width < 660px) {
+  /* The switch and close stay beside the name; Steps and Runs take a second
+     row under it. */
+  [data-management-pane] .auto-editor > .detail-header,
+  .auto-editor.auto-editor > .detail-header {
+    height: auto;
+    min-height: var(--pane-header-height);
+    flex-wrap: nowrap;
+    align-items: flex-start;
+    padding: 10px 12px 9px;
+  }
+
+  .auto-editor.chat-pane > .detail-header > .detail-title-group {
+    flex: 1 1 0;
+    flex-wrap: wrap;
+    row-gap: 9px;
+    min-width: 0;
+    height: auto;
+    min-height: var(--header-control-height);
+  }
+
+  .auto-editor > .detail-header .chat-head-title {
+    flex: 1 1 calc(100% - 36px);
+    min-width: 0;
+    max-width: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .auto-editor
+    > .detail-header
+    .chat-head-title
+    + [data-slot="segmented-control"] {
+    margin-left: 0;
+  }
+
+  .auto-editor > .detail-header > .detail-actions {
+    flex: none;
+    margin-inline-start: 0;
+  }
+
+  .flow-body:not([data-panel="none"]) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(120px, min(252px, 40%));
+    overflow: auto;
+  }
+
+  .flow-body > .flow-panel {
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--border);
+  }
+
+  [data-management-pane] .flow-body .flow-panel-section {
+    padding-block: 12px;
+  }
 }
 /* A column: the notice bar, when there is one, then the flow under it, so the
    flow is fitted to the room the bar leaves and never sits beneath it. */
@@ -266,9 +586,31 @@
 /* The zoom control, over the canvas at its lower left. */
 .flow-zoom {
   position: absolute;
-  left: 16px;
+  left: 50%;
   bottom: 16px;
   z-index: 5;
+  transform: translateX(-50%);
+}
+.flow-zoom .ui-graph-zoom {
+  height: 36px;
+  gap: 2px;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--radius-panel);
+  background: var(--popover);
+  box-shadow: var(--shadow-menu);
+}
+.flow-zoom .ui-graph-zoom button {
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius);
+  color: var(--icon-foreground);
+}
+.flow-zoom .ui-graph-zoom .ui-graph-zoom-percent {
+  width: 44px;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 /* The bar across the top of the canvas: switched off, not saved, changed
    elsewhere. Narrow, its buttons go under the sentence instead of squeezing it;
@@ -289,8 +631,9 @@
   background: var(--background);
 }
 .flow-canvas .react-flow__edge-path {
-  stroke: var(--muted-foreground);
+  stroke: var(--control-boundary);
   stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
 }
 .flow-canvas .react-flow__handle {
   opacity: 0;
@@ -311,82 +654,72 @@
   box-sizing: border-box;
   width: 100%;
   height: 100%;
-  border-radius: var(--radius-panel);
-  background: var(--surface);
+  border-radius: var(--radius-card);
+  background: var(--popover);
   color: var(--foreground);
-  box-shadow: var(--shadow-border-base);
+  box-shadow: 0 0 0 1px var(--input);
+}
+.flow-card:hover {
+  box-shadow: 0 0 0 1px var(--control-boundary);
 }
 /* A step added to an open flow: the card fades up, then its line draws. */
 .flow-canvas .react-flow__edge-path.ui-drawn {
   animation-delay: var(--dur-enter);
 }
 .flow-card[data-selected] {
-  background: var(--recessed);
-  box-shadow: 0 0 0 1.5px var(--foreground);
+  box-shadow: 0 0 0 1.6px var(--foreground);
 }
 /* Nothing chosen yet: a dashed edge, like the graph's out-of-scope cards. */
 .flow-card[data-unset] {
-  background: var(--background);
+  background: var(--popover);
   box-shadow: none;
-  outline: 1.5px dashed var(--control-boundary);
-  outline-offset: -1.5px;
+  outline: 1px dashed var(--control-boundary);
 }
 .flow-card[data-unset][data-selected] {
-  background: var(--recessed);
-  outline-color: var(--foreground);
+  outline: 0;
+  box-shadow: 0 0 0 1.6px var(--foreground);
 }
 .flow-card-main {
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr);
-  column-gap: 10px;
-  align-items: start;
+  gap: 12px;
+  align-items: center;
   box-sizing: border-box;
   width: 100%;
   height: 100%;
-  padding: 10px 40px 10px 12px;
+  padding: 8px 32px 8px 12px;
   border-radius: inherit;
   text-align: left;
   cursor: pointer;
+}
+[data-management-pane="run"] .flow-card-main {
+  padding-right: 12px;
 }
 .flow-card-main:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
-/* The icon tile says what kind of step it is: the trigger blue, Run agent
-   solid, If violet, Change ticket teal, Notify me pink. */
+/* A quiet icon tile; If is violet, Change ticket teal. */
 .flow-card-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 28px;
   height: 28px;
-  margin-top: 2px;
   border-radius: var(--radius);
-  background: color-mix(in srgb, var(--tile, transparent) 14%, transparent);
-  color: var(--tile, var(--muted-foreground));
+  background: var(--well);
+  color: var(--icon-foreground);
 }
-.flow-card[data-kind="trigger"] {
-  --tile: var(--interactive);
+.flow-card-icon svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: var(--icon-stroke);
 }
-.flow-card[data-kind="if"] {
-  --tile: var(--violet);
+.flow-card[data-kind="if"] .flow-card-icon {
+  color: var(--violet);
 }
-.flow-card[data-kind="change"] {
-  --tile: var(--teal);
-}
-.flow-card[data-kind="notify"] {
-  --tile: var(--pink);
-}
-.flow-card[data-kind="agent"]:not([data-run]) .flow-card-icon {
-  background: var(--foreground);
-  color: var(--surface);
-}
-/* A step a run did not reach has no color. An unfinished card keeps its kind's
-   color: its dashed edge already says it is unfinished. */
-.flow-card[data-run="waiting"] .flow-card-icon,
-.flow-card[data-run="not_run"] .flow-card-icon {
-  background: var(--recessed);
-  color: var(--muted-foreground);
+.flow-card[data-kind="change"] .flow-card-icon {
+  color: var(--teal);
 }
 .flow-card-text {
   display: flex;
@@ -407,12 +740,10 @@
   overflow: hidden;
   color: var(--foreground);
   font-size: var(--text-ui);
+  font-weight: 500;
   line-height: var(--text-ui-line);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.flow-card[data-unset] .flow-card-title {
-  color: var(--muted-foreground);
 }
 .flow-card-status {
   display: flex;
@@ -427,8 +758,21 @@
 }
 .flow-card-menu {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  top: 4px;
+  right: 4px;
+  opacity: 0;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.flow-card:hover .flow-card-menu,
+.flow-card:focus-within .flow-card-menu,
+.flow-card[data-selected] .flow-card-menu,
+.flow-card-menu:has([data-state="open"]) {
+  opacity: 1;
+}
+@media (hover: none) {
+  .flow-card-menu {
+    opacity: 1;
+  }
 }
 
 /* The + on a line shows on hover and on keyboard focus; the + that ends a path
@@ -444,12 +788,12 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-  box-shadow: var(--shadow-border-base);
-  color: var(--muted-foreground);
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius);
+  background: var(--popover);
+  box-shadow: 0 0 0 1px var(--input);
+  color: var(--icon-foreground);
   cursor: pointer;
   opacity: 0;
 }
@@ -471,8 +815,6 @@
   box-shadow: 0 0 0 1.5px var(--foreground);
 }
 .flow-gap[data-end] .flow-add {
-  width: 32px;
-  height: 32px;
   opacity: 1;
 }
 
@@ -622,22 +964,15 @@
 /* In a run, a step's tile takes the color of where it stands instead. The icon
    itself is drawn in the text color: a status color on its own tint is too faint
    to read (under 3:1 for Failed and Completed in light, Running in dark). */
-.flow-card[data-run="running"] .flow-card-icon,
-.flow-card[data-run="completed"] .flow-card-icon,
+.flow-card[data-run="running"] .flow-card-icon {
+  color: var(--ring);
+}
 .flow-card[data-run="failed"] .flow-card-icon {
-  color: var(--foreground);
-}
-.flow-card[data-run="running"] {
-  --tile: var(--status-unread);
-}
-.flow-card[data-run="completed"] {
-  --tile: var(--status-ready);
-}
-.flow-card[data-run="failed"] {
-  --tile: var(--status-blocked);
+  background: var(--error-surface);
+  color: var(--error-foreground);
 }
 .flow-card-status strong {
-  color: var(--foreground);
+  color: var(--error-foreground);
   font-weight: 500;
 }
 /* A step the run did not reach: dashed and quiet. */
@@ -645,53 +980,47 @@
 .flow-card[data-run="not_run"] {
   background: var(--background);
   box-shadow: none;
-  outline: 1.5px dashed var(--control-boundary);
-  outline-offset: -1.5px;
+  outline: 1px dashed var(--control-boundary);
+}
+.flow-card:is([data-run="waiting"], [data-run="not_run"]) .flow-card-icon {
+  background: none;
+  color: var(--muted-foreground);
 }
 .flow-card[data-run="waiting"] .flow-card-title,
 .flow-card[data-run="not_run"] .flow-card-title {
   color: var(--muted-foreground);
 }
 .flow-card[data-run][data-selected] {
-  background: var(--recessed);
-  outline-color: var(--foreground);
+  outline: 0;
+  box-shadow: 0 0 0 1.6px var(--foreground);
 }
 /* The lines the run followed stand out from the ones it did not; a failure
    path leaves its step dashed. */
 .flow-canvas .flow-edge-idle .react-flow__edge-path {
-  stroke: var(--control-boundary);
-}
-.flow-canvas .flow-edge-failure .react-flow__edge-path {
-  stroke-dasharray: 6 4;
+  opacity: 0.65;
+  stroke-dasharray: 3 4;
+  stroke-width: 1;
 }
 .flow-canvas .flow-edge-taken .react-flow__edge-path {
-  stroke: var(--status-ready);
-  stroke-width: 2;
+  stroke: var(--foreground);
+  stroke-width: 1.8;
 }
-.flow-canvas .flow-edge-failure.flow-edge-taken .react-flow__edge-path {
-  stroke: var(--status-blocked);
+.flow-canvas .flow-edge-failure .react-flow__edge-path {
+  stroke: var(--muted-foreground);
+  stroke-dasharray: 5 4;
 }
 .flow-canvas .react-flow__edge-textbg {
   fill: var(--background);
+  stroke: var(--input);
+  stroke-width: 1;
 }
 .flow-canvas .react-flow__edge-text {
-  fill: var(--muted-foreground);
+  fill: var(--foreground);
   font-size: var(--text-caption);
-}
-/* Yes and "If it fails" carry a color as well as their words. */
-.flow-canvas .flow-edge-yes .react-flow__edge-textbg {
-  fill: color-mix(in srgb, var(--status-ready) 14%, var(--surface));
-}
-/* Mixed far enough toward the text color to pass 4.5:1 on its tint in both
-   themes: 5.4:1 and 5.3:1 in light, over 7:1 in dark. */
-.flow-canvas .flow-edge-yes .react-flow__edge-text {
-  fill: color-mix(in srgb, var(--status-ready) 60%, var(--foreground));
-}
-.flow-canvas .flow-edge-failure .react-flow__edge-textbg {
-  fill: color-mix(in srgb, var(--status-blocked) 16%, var(--surface));
+  font-weight: 400;
 }
 .flow-canvas .flow-edge-failure .react-flow__edge-text {
-  fill: color-mix(in srgb, var(--status-blocked) 50%, var(--foreground));
+  fill: var(--muted-foreground);
 }
 /* A failed Stop or Run again, under the run's header. */
 .run-failure,
@@ -791,41 +1120,546 @@
   align-self: stretch;
   display: flex;
   flex-direction: column;
-  gap: 2px;
   min-width: 0;
   margin: 0;
   padding: 0;
+  border-block: 1px solid var(--border);
   list-style: none;
 }
+.ticket-runs > li + li {
+  border-top: 1px solid var(--hairline);
+}
 .ticket-run {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
   width: 100%;
-  min-width: 0;
-  padding: 4px;
-  border-radius: var(--radius);
-  text-align: left;
+  min-height: 40px;
+  padding: 8px 0;
+  text-align: start;
 }
 .ticket-run:hover {
-  background: var(--accent);
+  background: var(--recessed);
 }
 .ticket-run:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
+.ticket-notices .run-notice-message .ui-notice-title::after {
+  content: none;
+}
+
 .ticket-run-name {
-  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+}
+.ticket-run-mark {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+}
+.ticket-run-state,
+.ticket-run time {
+  color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
-  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.ticket-run-state {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.ticket-run time {
+  min-width: 60px;
+  text-align: end;
+}
+.ticket-run[data-run-state="needs_attention"] .ticket-run-state {
+  color: var(--icon-caution);
+}
+.ticket-run[data-run-state="needs_attention"] .ticket-run-mark {
+  background: color-mix(in srgb, var(--icon-caution) 8%, transparent);
+}
+.ticket-run[data-run-state="completed"] .ticket-run-state {
+  color: var(--icon-positive);
+}
+.ticket-run[data-run-state="completed"] .ticket-run-mark {
+  background: color-mix(in srgb, var(--icon-positive) 8%, transparent);
+}
+.ticket-detail .rail-section:has(> .ticket-runs) {
+  container: ticket-runs / inline-size;
+}
+@container ticket-runs (width < 460px) {
+  .ticket-run {
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+    row-gap: 2px;
+  }
+  .ticket-run-mark {
+    grid-row: 1 / span 2;
+  }
+  .ticket-run-state {
+    grid-row: 2;
+    grid-column: 2;
+  }
+}
+.ticket-list.auto-list-pane.chat-pane .ui-pane-header-title h1 button {
+  gap: 4px;
+}
+.ticket-list.auto-list-pane.chat-pane .ui-pane-header-title {
+  gap: 8px;
+}
+
+/* --- An Automation or a run beside the list (Desktop 73). --- */
+[data-management-pane] > .detail-header {
+  box-sizing: border-box;
+  height: 48px;
+  min-height: 48px;
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--border);
+  box-shadow: none;
+}
+[data-management-pane] > .detail-header .detail-actions {
+  gap: 2px;
+}
+[data-management-pane] > .detail-header [data-slot="segmented-control"] {
+  height: 28px;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius);
+  background: var(--well);
+}
+[data-management-pane] > .detail-header [role="radio"] {
+  height: 24px;
+  min-width: 52px;
+  padding: 0 8px;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+[data-management-pane] > .detail-header [role="radio"][aria-checked="true"] {
+  color: var(--foreground);
+}
+[data-management-pane] > .detail-header .ui-glide {
+  border-radius: var(--radius-segment);
+}
+[data-management-pane] .flow-canvas {
+  padding-bottom: 56px;
+}
+[data-management-pane] :is(.flow-panel, .mgmt-timeline) {
+  background: var(--background);
+}
+[data-management-pane] .flow-panel {
+  gap: 0;
+  padding: 0 16px 16px;
+  scroll-padding: 56px 0 16px;
+  scrollbar-width: thin;
+}
+[data-management-pane] .flow-panel-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex: none;
+  height: 48px;
+  margin: 0 -16px;
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--background);
+}
+[data-management-pane] .flow-panel-head h3 {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+[data-management-pane] .flow-panel-section {
+  gap: 8px;
+  padding: 16px 0;
+}
+[data-management-pane] .flow-panel-section + .flow-panel-section {
+  border-top: 1px solid var(--hairline);
+}
+[data-management-pane] .flow-panel-section > :is(label, span):first-child {
+  color: var(--muted-foreground);
+}
+[data-management-pane]
+  .flow-panel-section
+  :is(.ui-button, [role="combobox"], input, textarea) {
+  padding: 0 8px;
+  gap: 8px;
+  border-radius: var(--radius);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+/* A finger keeps the 44px target. */
+@media (pointer: fine) {
+  [data-management-pane]
+    .flow-panel-section
+    :is(.ui-button, [role="combobox"], input, textarea) {
+    min-height: 28px;
+  }
+}
+[data-management-pane]
+  .flow-panel-section
+  :is(.ui-button:has(.flow-pick-text), [role="combobox"], input) {
+  height: 32px;
+}
+[data-management-pane]
+  .flow-panel-section
+  :is(input, textarea, [role="combobox"], [data-variant="outline"]) {
+  border: 0;
+  background: var(--well);
+  box-shadow: none;
+}
+[data-management-pane] .flow-panel-section textarea {
+  padding: 8px;
+  line-height: var(--text-row-line);
+}
+/* A flow's labels grow against their cards as the canvas is zoomed out. */
+[data-management-pane] .react-flow {
+  --text-flow-caption: calc(var(--text-caption) * var(--flow-label-scale, 1));
+  --text-flow-caption-line: calc(
+    var(--text-caption-line) * var(--flow-label-scale, 1)
+  );
+  --text-flow-ui: calc(var(--text-ui) * var(--flow-label-scale, 1));
+  --text-flow-ui-line: calc(var(--text-ui-line) * var(--flow-label-scale, 1));
+}
+
+[data-management-pane]
+  .flow-card
+  :is(.flow-card-kind, .flow-card-detail, .flow-card-status) {
+  font-size: var(--text-flow-caption);
+  line-height: var(--text-flow-caption-line);
+}
+
+[data-management-pane] .flow-card .flow-card-title {
+  font-size: var(--text-flow-ui);
+  line-height: var(--text-flow-ui-line);
+}
+
+/* Past 1.2 there is no room for the detail line, so it steps aside. */
+[data-management-pane] .flow-card .flow-card-detail {
+  max-height: calc((1.2 - var(--flow-label-scale, 1)) * 999px);
+}
+
+[data-management-pane] .flow-canvas[data-slim] .flow-card-main {
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 8px;
+  padding: 4px 8px;
+}
+
+[data-management-pane] .flow-canvas[data-slim] .flow-card-icon {
+  width: 16px;
+  height: 16px;
+  background: none;
+}
+
+.flow-card-text {
+  gap: 2px;
+}
+.flow-zoom .ui-graph-zoom button {
+  position: relative;
+  width: 28px;
+}
+.flow-zoom .ui-graph-zoom .ui-graph-zoom-percent {
+  width: 44px;
+}
+.flow-zoom .ui-graph-zoom button:last-child {
+  margin-inline-start: 8px;
+}
+.flow-zoom .ui-graph-zoom button:last-child::before {
+  content: "";
+  position: absolute;
+  inset: 5px auto 5px -6px;
+  width: 1px;
+  background: var(--border);
+}
+[data-management-pane] > .detail-header [role="radio"] {
+  gap: 8px;
+}
+/* The marks of the runs list, and a state that is never cut before its
+   Automation's name. */
+.auto-runs .chat-row-mark [data-slot="status-dot"] {
+  --status-dot-size: 8px;
+}
+
+.auto-runs .chat-row-sub > span:first-child {
+  flex: none;
+}
+
+.auto-runs .auto-ref {
+  font-variant-numeric: tabular-nums;
+}
+
+/* A choice sits beside its name, and a note runs under both. */
+[data-management-pane] .flow-panel-section:has(> button > .flow-pick-text),
+[data-management-pane] .flow-panel-section.auto-recovery {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+[data-management-pane] .flow-panel-section .flow-panel-note {
+  grid-column: 1 / -1;
+}
+/* The recovery switch sits in a taller row. */
+[data-management-pane] .auto-recovery [data-slot="switch"] {
+  justify-self: end;
+  height: 32px;
+}
+[data-management-pane] .flow-condition {
+  grid-template-columns: 76px minmax(0, 1fr) 24px;
+}
+[data-management-pane] .flow-condition-value {
+  flex-direction: column;
+}
+/* To and From are one block. */
+[data-management-pane] .flow-panel-section + .flow-panel-next {
+  padding-top: 0;
+  border-top: 0;
+  margin-top: -8px;
+}
+
+/* The header's switch keeps its off thumb while setup still holds it. */
+.chats-workspace
+  .auto-editor
+  > .detail-header
+  [data-slot="switch"][data-state="unchecked"]:disabled
+  [data-slot="switch-thumb"] {
+  background: var(--control-boundary);
+}
+[data-management-pane] .flow-condition {
+  align-items: start;
+}
+[data-management-pane] .flow-condition > strong {
+  padding-top: 7px;
+  color: var(--muted-foreground);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+
+/* A schedule's time sits beside its name, and the week takes one row under it. */
+[data-management-pane] .flow-panel-section:has(> .flow-days) {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+[data-management-pane] .flow-panel-section > .flow-days {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+[data-management-pane] .flow-panel-section .flow-days .ui-button {
+  width: 100%;
+  padding: 0;
+}
+
+/* A step without its agent asks for one in the colour of what needs you. */
+[data-management-pane] .flow-panel-section .ui-button[data-unset],
+[data-management-pane] .detail-header .auto-left {
+  color: var(--icon-caution);
+}
+
+/* A run that needs attention says what it is, then why, on its own lines. */
+.ticket-notices
+  .run-notice-message
+  :is(.ui-notice-title, .ui-notice-description) {
+  display: block;
+}
+.ticket-notices .run-notice-message .ui-notice-title {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  font-weight: 500;
+}
+.detail-document .ticket-notices .ui-notice:has(> .run-notice-message) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  /* The same fill as the report card below it. */
+  background: color-mix(in srgb, var(--card), var(--recessed) 45%);
+  box-shadow: none;
+}
+:is(:root[data-theme="dark"], [data-theme-preview="dark"])
+  .detail-document
+  .ticket-notices
+  .ui-notice:has(> .run-notice-message) {
+  background: var(--sheet);
+}
+/* Centres the dot on the larger title line. */
+.ticket-notices
+  .run-notice-message[data-ticket-notice-message]
+  .ui-notice-title
+  > [data-slot="status-dot"] {
+  inset-block-start: 7px;
+}
+.ticket-notices .ui-notice > .run-notice-message {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ticket-notices .run-notice-message > * {
+  flex: none;
+}
+.ticket-notices:has(.run-notice-message) {
+  container: run-notice / inline-size;
+}
+@container run-notice (max-width: 640px) {
+  .detail-document .ticket-notices .ui-notice:has(> .run-notice-message) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .detail-document
+    .ticket-notices
+    .ui-notice:has(> .run-notice-message)
+    > [data-slot="alert-actions"][data-layout="footer"] {
+    justify-content: space-between;
+    justify-self: stretch;
+    width: 100%;
+    margin-inline: 0;
+    margin-top: 4px;
+  }
+}
+.ticket-detail .rail-section:has(> .ticket-runs) h2 {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--foreground);
+}
+
+/* The panel's controls are 28px, its pick buttons and fields 32px. */
+[data-management-pane] .flow-panel-head button {
+  width: 28px;
+  height: 28px;
+  color: var(--icon-foreground);
+}
+[data-management-pane]
+  .flow-panel-section
+  .ui-button:not([data-size="compact"]) {
+  height: 28px;
+}
+[data-management-pane] .flow-panel-section .ui-button:has(.flow-pick-text) {
+  height: 32px;
+}
+[data-management-pane] .flow-panel-section button:has(.flow-pick-text) svg {
+  width: 14px;
+  height: 14px;
+  color: var(--icon-foreground);
+}
+[data-management-pane] .flow-panel-section .flow-condition [data-size^="icon"] {
+  width: 28px;
+  min-width: 28px;
+  height: 32px;
+  color: var(--icon-foreground);
+  /* The design lets the remove button reach 4px into the panel's side. */
+  margin-inline-end: -4px;
+  padding: 0;
+}
+[data-management-pane] .flow-card .flow-card-menu .ui-button {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  border-radius: var(--radius);
+  color: var(--icon-foreground);
+}
+.chats-workspace[data-management-pane] .flow-canvas[data-slim] .flow-card-menu,
+[data-management-pane] .flow-canvas[data-slim] .flow-card .flow-card-menu {
+  top: 2px;
+  right: 2px;
+}
+[data-management-pane] .flow-card-title .ui-badge {
+  font-weight: 400;
+}
+[data-management-pane] .flow-panel-section > label {
+  line-height: var(--text-ui-line);
+}
+[data-management-pane] .flow-panel-section [data-slot="segmented-control"] {
+  width: 100%;
+  grid-auto-columns: 1fr;
+}
+[data-management-pane]
+  .flow-panel-section
+  [data-slot="segmented-control"]
+  [aria-checked="false"] {
+  color: var(--muted-foreground);
+}
+[data-management-pane] .flow-panel-section .flow-days .ui-button {
+  font-weight: 400;
+}
+
+/* Stacked in a column, a choice keeps its own height. */
+[data-management-pane] .flow-condition-value > * {
+  flex: none;
+}
+/* With a run history the connected sections sit 28px apart. */
+.ticket-detail .detail-connected:has(.ticket-runs) {
+  gap: 28px;
+}
+
+/* The Chat pane's narrow header rules do not apply to an Automation or a run:
+   their Back button stays the size and place of the other header controls. */
+.chats-workspace
+  :is(.auto-editor, .run-view).chat-pane.chat-pane
+  > .detail-header
+  > .detail-title-group
+  > .ui-button.ui-button {
+  width: var(--header-control-height);
+  height: var(--header-control-height);
+}
+.chats-workspace
+  .auto-editor.chat-pane.chat-pane
+  > .detail-header
+  > .detail-title-group
+  > .ui-button.ui-button {
+  color: var(--icon-foreground);
+}
+@container automation-editor (width < 660px) {
+  .chats-workspace
+    .auto-editor.auto-editor.chat-pane
+    > .detail-header.detail-header:has(> .detail-title-group) {
+    padding-inline: 12px;
+  }
+  .auto-editor.auto-editor .flow-panel .flow-panel-head {
+    height: 40px;
+    min-height: 40px;
+  }
+  .auto-editor.auto-editor .flow-zoom {
+    bottom: 8px;
+  }
+  .auto-editor.auto-editor .flow-canvas {
+    padding-bottom: 48px;
+  }
+}
+
+/* Under the flow, the week and its note line up with the fields. */
+[data-management-pane]
+  .flow-panel-section:has(> .flow-days, > .flow-inline)
+  + .flow-panel-note {
+  margin-top: -8px;
+}
+@container automation-editor (390px <= width < 660px) {
+  [data-management-pane] .flow-panel-section > .flow-days {
+    grid-column: 2;
+  }
+
+  [data-management-pane]
+    .flow-panel-section:has(> .flow-days)
+    + .flow-panel-note {
+    padding-inline-start: 84px;
+  }
+
+  [data-management-pane] .flow-condition-value:has(input) {
+    grid-template-columns: 100px minmax(0, 1fr);
+  }
+}
+
+/* In the narrowest pane, what is left to finish sits at the second row's end. */
+@container automation-editor (width <= 510px) {
+  .chats-workspace .auto-editor > .detail-header .detail-actions .auto-left {
+    position: absolute;
+    right: 16px;
+    bottom: 12px;
+  }
 }

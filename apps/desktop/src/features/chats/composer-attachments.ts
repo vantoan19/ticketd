@@ -9,11 +9,20 @@ export interface ChatAttachmentInput {
 
 type Capture = (file: File) => Promise<ChatAttachmentInput>;
 export class CaptureError extends Error {}
-type ItemIdentity = { id: number; name: string };
+/** A file the workspace never takes: the same file would fail again. */
+export class OverLimitError extends CaptureError {}
+/** `size` is the picked file's, kept for the line under its name. */
+type ItemIdentity = { id: number; name: string; size?: number };
 type Item = ItemIdentity &
   (
     | { state: "capturing" }
-    | { state: "failed"; error: string; source: File | null; dropped?: true }
+    | {
+        state: "failed";
+        error: string;
+        source: File | null;
+        dropped?: true;
+        overLimit?: true;
+      }
     | { state: "ready"; content: ChatAttachmentInput }
   );
 
@@ -44,6 +53,7 @@ export class ComposerAttachments {
       item: {
         id: this.nextId++,
         name: file.name || "Screenshot",
+        size: file.size,
         state: "capturing" as const,
       },
     }));
@@ -129,7 +139,7 @@ export class ComposerAttachments {
     try {
       const content = await this.capture(file);
       this.replace({
-        id: base.id,
+        ...base,
         name: content.name,
         state: "ready",
         content,
@@ -148,12 +158,16 @@ export class ComposerAttachments {
     const failure = describeFailure(reason, "capture the attachment", {
       readable: reason instanceof CaptureError,
     });
+    const overLimit = reason instanceof OverLimitError;
     this.replace({
       ...base,
       state: "failed",
-      error: `${failure.title}. ${failure.sentence}`,
+      error: overLimit
+        ? reason.message
+        : `${failure.title}. ${failure.sentence}`,
       source,
       ...(dropped && { dropped }),
+      ...(overLimit && { overLimit }),
     });
   }
 
@@ -175,9 +189,7 @@ export async function captureChatAttachment(
   validate?: (input: ChatAttachmentInput) => Promise<string>,
 ): Promise<ChatAttachmentInput> {
   if (file.size > limit)
-    throw new CaptureError(
-      `File exceeds the workspace upload limit of ${formatSize(limit)}.`,
-    );
+    throw new OverLimitError(`Over the ${formatSize(limit)} limit`);
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     const unreadable = () =>

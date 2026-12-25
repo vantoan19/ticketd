@@ -1,7 +1,7 @@
 import { useId, useState, type RefObject } from "react";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
+import { FailureAlert } from "@/components/ui/failure-alert";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { SettingsList } from "@/features/settings/layout/SettingsList";
@@ -9,12 +9,16 @@ import { GithubSignInRow } from "@/features/settings/sources/GithubSignInRow";
 import { SchemaForm } from "@/features/settings/sources/SchemaForm";
 import type { Draft } from "@/features/settings/sources/config-values";
 import { SourcePreview } from "@/features/settings/sources/SourcePreview";
-import { failureText } from "@/lib/api/describe-failure";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
 import {
   getGithubHostReadiness,
   previewGithubRepository,
   saveGithubRepository,
   type GithubHost,
+  type GithubProjectSite,
   type GithubRepository,
 } from "@/lib/api/github";
 import {
@@ -26,7 +30,7 @@ import {
 const repositoryField: SchemaField = {
   key: "repositories",
   label: "Repository",
-  help: "Choose a repository or type owner/name and press Enter.",
+  help: "Pick a repository or enter owner/name and press Enter.",
   placeholder: "e.g. northwind/web",
   required: true,
   type: "multi_select",
@@ -40,14 +44,14 @@ const filterFields: SchemaField[] = [
   {
     key: "assignee",
     label: "Assignee",
-    help: "Leave empty for any assignee. Use @me for your GitHub login.",
+    help: "Use @me for your login or leave blank for anyone.",
     required: false,
     type: "text",
   },
   {
     key: "labels",
     label: "Labels",
-    help: "Open issues must have every label you choose.",
+    help: "Open issues must have all selected labels.",
     required: false,
     type: "multi_select",
     allow_custom: true,
@@ -61,6 +65,7 @@ const addFields = [repositoryField, ...filterFields];
 export function GithubRepositoryEditor({
   repository,
   initialRepository,
+  projectSite,
   knownRepositories,
   knownHosts = [],
   onCancel,
@@ -70,6 +75,7 @@ export function GithubRepositoryEditor({
 }: {
   repository?: GithubRepository;
   initialRepository?: string;
+  projectSite?: GithubProjectSite;
   knownRepositories: readonly GithubRepository[];
   knownHosts?: readonly GithubHost[];
   onCancel: () => void;
@@ -89,7 +95,10 @@ export function GithubRepositoryEditor({
   const hostId = useId();
   const [working, setWorking] = useState<"preview" | "save" | null>(null);
   const [review, setReview] = useState<DiscoveryPreview | null>(null);
-  const [failure, setFailure] = useState("");
+  const [failure, setFailure] = useState<{
+    description: FailureDescription;
+    during: "check" | "preview" | "save";
+  } | null>(null);
   const [checkedHost, setCheckedHost] = useState<GithubHost | null>(null);
   const [checking, setChecking] = useState(false);
   const site = githubSite(host);
@@ -102,6 +111,8 @@ export function GithubRepositoryEditor({
   const assignee =
     typeof draft.assignee === "string" ? draft.assignee.trim() || null : null;
   const labels = Array.isArray(draft.labels) ? draft.labels : [];
+  const project = repository?.project ?? projectSite?.project;
+  const projectLogin = repository?.project_login ?? projectSite?.login;
   const name = names[0];
   const rule = { repository: `${site ?? ""}/${name ?? ""}`, assignee, labels };
   const alreadyAdded =
@@ -123,17 +134,20 @@ export function GithubRepositoryEditor({
   function update(key: string, value: string | string[]) {
     setDraft((current) => ({ ...current, [key]: value }));
     setReview(null);
-    setFailure("");
+    setFailure(null);
   }
 
   async function checkHost() {
     if (!site || checking) return;
     setChecking(true);
-    setFailure("");
+    setFailure(null);
     try {
       setCheckedHost(await getGithubHostReadiness(site));
     } catch (reason) {
-      setFailure(failureText(reason, "check GitHub sign-in"));
+      setFailure({
+        description: describeFailure(reason, "check GitHub sign-in"),
+        during: "check",
+      });
     } finally {
       setChecking(false);
     }
@@ -142,12 +156,15 @@ export function GithubRepositoryEditor({
   async function preview() {
     if (working || blockedReason) return;
     setWorking("preview");
-    setFailure("");
+    setFailure(null);
     setReview(null);
     try {
       setReview(await previewGithubRepository(rule));
     } catch (reason) {
-      setFailure(failureText(reason, "preview matches"));
+      setFailure({
+        description: describeFailure(reason, "preview matches"),
+        during: "preview",
+      });
     } finally {
       setWorking(null);
     }
@@ -157,21 +174,50 @@ export function GithubRepositoryEditor({
     if (working || blockedReason || !review) return;
     setWorking("save");
     onSavingChange?.(true);
-    setFailure("");
+    setFailure(null);
     try {
       await saveGithubRepository(rule);
       onSaved();
     } catch (reason) {
-      setFailure(failureText(reason, "save the repository"));
+      setFailure({
+        description: describeFailure(reason, "save the repository"),
+        during: "save",
+      });
     } finally {
       onSavingChange?.(false);
       setWorking(null);
     }
   }
 
+  const error = failure && (
+    <FailureAlert
+      size="compact"
+      failure={failure.description}
+      {...(failure.during === "preview" && { onRetry: () => void preview() })}
+    />
+  );
+
   const fields = (
     <>
-      {initialRepository && <p>{rule.repository}</p>}
+      {identity && (
+        <div
+          role="group"
+          aria-label="Repository scope"
+          // The row above shows the filters and Project; screen readers hear the scope here.
+          className={
+            repository ? "sr-only" : "settings-list-row-description break-all"
+          }
+        >
+          <p>{rule.repository}</p>
+          {(repository || project) && (
+            <p>Project · {project?.name ?? "No project"}</p>
+          )}
+          <p>
+            GitHub login ·{" "}
+            {projectLogin ?? readiness?.login ?? "Active GitHub CLI login"}
+          </p>
+        </div>
+      )}
       {!repository && !initialRepository && (
         <FieldGroup>
           <Field>
@@ -230,9 +276,7 @@ export function GithubRepositoryEditor({
           const choices = await sourcesClient.options("github", field, query, {
             github_site: site,
             repositories: names,
-            ...(repository?.project_login && {
-              account: repository.project_login,
-            }),
+            ...(projectLogin && { account: projectLogin }),
           });
           if (field !== "repositories") return choices;
           return choices.filter(
@@ -282,21 +326,17 @@ export function GithubRepositoryEditor({
         }
         onSubmit={() => void (review ? save() : preview())}
         busy={working !== null}
-        error={failure}
+        error={error}
         returnFocus={returnFocus}
       >
-        {fields}
+        <div className="github-add-fields">{fields}</div>
       </DialogShell>
     );
 
   return (
     <>
       {fields}
-      {failure && (
-        <Alert tone="error" size="compact">
-          <AlertDescription>{failure}</AlertDescription>
-        </Alert>
-      )}
+      {error}
       <div className="flex justify-end gap-2">
         <Button
           type="button"

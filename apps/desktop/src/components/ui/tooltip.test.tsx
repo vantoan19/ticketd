@@ -37,6 +37,40 @@ test("keyboard focus shows the label with its shortcut as keys", async () => {
   expect(tooltip.textContent).toBe("New ticketC");
 });
 
+test("a deferred keyboard tooltip opens only for the last card after focus settles", async () => {
+  vi.useFakeTimers();
+  try {
+    render(
+      <>
+        <Tooltip content="First detail" deferKeyboardFocus>
+          <button type="button">First</button>
+        </Tooltip>
+        <Tooltip content="Second detail" shortcut="Enter" deferKeyboardFocus>
+          <button type="button">Second</button>
+        </Tooltip>
+      </>,
+    );
+    const first = screen.getByRole("button", { name: "First" });
+    const second = screen.getByRole("button", { name: "Second" });
+    tabTo(first);
+    act(() => void vi.advanceTimersByTime(200));
+
+    fireEvent.keyDown(first, { key: "ArrowRight" });
+    act(() => second.focus());
+    await act(async () => void vi.advanceTimersByTime(399));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    await act(async () => void vi.advanceTimersByTime(1));
+    expect(screen.getByRole("tooltip").textContent).toBe("Second detailEnter");
+
+    tabTo(first);
+    fireEvent.keyDown(first, { key: "Escape" });
+    await act(async () => void vi.advanceTimersByTime(400));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("focus returned by a closing menu or dialog does not show the label", async () => {
   render(
     <Tooltip content="Ticket actions">

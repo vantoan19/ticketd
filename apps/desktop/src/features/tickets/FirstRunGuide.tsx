@@ -1,11 +1,9 @@
-import { useContext, useEffect } from "react";
-import { ListTodo } from "lucide-react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { enter } from "@/components/ui/enter";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { DrawnPath } from "@/components/ui/motion";
 import { Button } from "@/components/ui/button";
-import { IconTile } from "@/components/ui/icon-tile";
 import { PaneHeader } from "@/components/ui/list-header";
-import { ManagementPage } from "@/components/ui/page-header";
-import { Steps, Step } from "@/components/ui/steps";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Kbd } from "@/components/ui/kbd";
 import { emptyCopy } from "@/lib/empty-copy";
@@ -14,12 +12,12 @@ import { SettingsNavigation } from "@/lib/settings-navigation";
 import { useSyncStatus } from "@/features/sync/sync-status";
 import { useSettingsState } from "@/features/settings/use-settings-state";
 import { setupStep } from "@/features/setup/setup-state";
+import { firstRunTicket } from "./first-run-ticket";
 import "./first-run.css";
 
 /**
  * A guide to existing actions, with completion read from their real state.
- * It arrives in a short cascade (header, icon, title, lede, the steps card with
- * each step, hint) of its own (enter.ts). Once the list holds the first ticket
+ * It arrives in a short cascade (header, heading, the steps card, hint) of its own (enter.ts). Once the list holds the first ticket
  * the guide is simply no longer rendered: it is a page of the shell, whose
  * picture of it fades out (ViewRegion) and which the list then replaces.
  */
@@ -40,112 +38,176 @@ export function FirstRunGuide({
   useEffect(() => refreshIndicators("agent-skills"), [refreshIndicators]);
   const agents = setup ? setupStep(setup, "agents") : null;
   const agentsReady = agents?.done ?? false;
+  const connected = status?.connection === "connected";
   const copy = emptyCopy("workspace-first-run");
   return (
-    <div className="first-run-host" data-own-entrance="">
+    <div className="first-run-host mgmt-first-run" data-own-entrance="">
       <div {...enter(0)}>
         <PaneHeader title="All tickets" />
       </div>
-      <ManagementPage layout="guide" aria-labelledby="first-run-title">
-        <div className="flex" {...enter(1)}>
-          <IconTile>
-            <ListTodo />
-          </IconTile>
-        </div>
-        <div {...enter(2)}>
-          <h2 id="first-run-title" className="ui-guide-title">
-            {copy.title}
-          </h2>
-        </div>
-        <div {...enter(3)}>
-          <p className="ui-guide-lede">{copy.sentence}</p>
-        </div>
-        <Steps variant="settings" className="mt-4.5" enterFrom={4}>
-          <Step
-            state="current"
-            title="Create your first ticket"
-            description="Press C anywhere. Only a title is needed."
-            action={
-              <Tooltip
-                content={disabledReason ?? "New ticket"}
-                shortcut={shortcutLabel("new-ticket")}
-              >
-                <Button
-                  size="compact"
-                  aria-disabled={!!disabledReason}
-                  aria-description={disabledReason ?? undefined}
-                  aria-keyshortcuts={ariaKeyShortcuts("new-ticket")}
-                  onClick={(event) => {
-                    if (!disabledReason) onCreate(event.currentTarget);
-                  }}
+      <div
+        className="mgmt-welcome-scroll q-scroll"
+        role="region"
+        aria-labelledby="first-run-title"
+      >
+        <section className="mgmt-welcome">
+          <div {...enter(1)}>
+            <img
+              className="mgmt-welcome-ticket"
+              src={firstRunTicket}
+              alt=""
+              draggable={false}
+            />
+            <h2 id="first-run-title">{copy.title}</h2>
+            <p>
+              {connected
+                ? "Your tickets sync across your computers."
+                : copy.sentence}
+            </p>
+          </div>
+          <ol className="mgmt-welcome-steps" data-slot="steps" {...enter(2)}>
+            <GuideStep
+              number={1}
+              current
+              title="Create your first ticket"
+              description="All you need is a title."
+              action={
+                <Tooltip
+                  content={disabledReason ?? "New ticket"}
+                  shortcut={shortcutLabel("new-ticket")}
                 >
-                  New ticket{" "}
-                  <Kbd tone="inverted">{shortcutLabel("new-ticket")}</Kbd>
-                </Button>
-              </Tooltip>
-            }
-          />
-          <Step
-            {...(agentsReady && { state: "done" as const })}
-            settled={agents?.settled ?? false}
-            title={
-              <>
-                Let your agents in
-                {agentsReady && <span className="sr-only"> — Complete</span>}
-              </>
-            }
-            description="Install the ticketd command and skill so Claude Code and Codex can read and update tickets."
-            action={
-              <Tooltip content="Open Set up ticketd">
-                <Button
-                  size="compact"
-                  variant="outline"
-                  onClick={() => settings?.("setup")}
+                  <Button
+                    size="compact"
+                    aria-disabled={!!disabledReason}
+                    aria-description={disabledReason ?? undefined}
+                    aria-keyshortcuts={ariaKeyShortcuts("new-ticket")}
+                    onClick={(event) => {
+                      if (!disabledReason) onCreate(event.currentTarget);
+                    }}
+                  >
+                    New ticket{" "}
+                    <Kbd tone="inverted">{shortcutLabel("new-ticket")}</Kbd>
+                  </Button>
+                </Tooltip>
+              }
+            />
+            <GuideStep
+              number={2}
+              done={agentsReady}
+              settled={agents?.settled ?? false}
+              title="Work with your agents"
+              note={agentsReady ? "Ready" : undefined}
+              description={
+                agentsReady
+                  ? "Claude Code and Codex can read and update tickets."
+                  : "Let Claude Code and Codex read and update tickets."
+              }
+              action={
+                <Tooltip content="Open Set up ticketd">
+                  <Button
+                    size="compact"
+                    variant="outline"
+                    onClick={() => settings?.("setup")}
+                  >
+                    Set up ticketd
+                  </Button>
+                </Tooltip>
+              }
+            />
+            <GuideStep
+              number={3}
+              done={connected}
+              settled={status !== null}
+              title="Sync across computers"
+              note={connected ? "Connected" : "Optional"}
+              description="Use this workspace on another computer."
+              action={
+                <Tooltip
+                  content="Open Workspace sync"
+                  shortcut={shortcutLabel("go-sync")}
                 >
-                  Set up ticketd
-                </Button>
-              </Tooltip>
-            }
-          />
-          <Step
-            {...(status?.connection === "connected" && {
-              state: "done" as const,
-            })}
-            settled={status !== null}
-            title={
-              <>
-                Keep it on every computer{" "}
-                <span className="ui-guide-optional">· optional</span>
-                {status?.connection === "connected" && (
-                  <span className="sr-only"> — Complete</span>
-                )}
-              </>
-            }
-            description="Sync this workspace between your computers."
-            action={
-              <Tooltip
-                content="Open Workspace sync"
-                shortcut={shortcutLabel("go-sync")}
-              >
-                <Button
-                  size="compact"
-                  variant="ghost"
-                  aria-keyshortcuts={ariaKeyShortcuts("go-sync")}
-                  onClick={() => settings?.("workspace-sync")}
-                >
-                  Set up
-                </Button>
-              </Tooltip>
-            }
-          />
-        </Steps>
-        <div className="mt-3.5" {...enter(7)}>
-          <p className="ui-guide-hint">
+                  <Button
+                    size="compact"
+                    variant="outline"
+                    aria-keyshortcuts={ariaKeyShortcuts("go-sync")}
+                    onClick={() => settings?.("workspace-sync")}
+                  >
+                    Workspace sync
+                  </Button>
+                </Tooltip>
+              }
+            />
+          </ol>
+          <p className="mgmt-welcome-hint" {...enter(3)}>
             Press <Kbd>{shortcutLabel("command-palette")}</Kbd> to search or
             jump anywhere.
           </p>
-        </div>
-      </ManagementPage>
+        </section>
+      </div>
     </div>
+  );
+}
+
+/**
+ * One row of the checklist. A step that completes while it is on screen draws
+ * its check; one already done when its state first settled just shows it.
+ */
+function GuideStep({
+  number,
+  current = false,
+  done = false,
+  settled = true,
+  title,
+  note,
+  description,
+  action,
+}: {
+  number: number;
+  current?: boolean;
+  done?: boolean;
+  settled?: boolean;
+  title: string;
+  note?: string | undefined;
+  description: string;
+  action: ReactNode;
+}) {
+  const [arrivedDone, setArrivedDone] = useState<boolean | null>(null);
+  if (settled && arrivedDone === null) setArrivedDone(done);
+  return (
+    <li
+      data-slot="step"
+      data-state={done ? "done" : current ? "current" : undefined}
+      aria-current={current ? "step" : undefined}
+    >
+      <span
+        className="mgmt-step-number"
+        data-slot="step-number"
+        aria-hidden="true"
+      >
+        {!done ? (
+          number
+        ) : arrivedDone === false ? (
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <DrawnPath d="M20 6 9 17l-5-5" />
+          </svg>
+        ) : (
+          <DesktopIcon name="Check" size={14} />
+        )}
+      </span>
+      <span>
+        {done && <span className="sr-only">Completed: </span>}
+        <strong>{title}</strong>
+        {note && <span className="mgmt-step-note"> · {note}</span>}
+        <small>{description}</small>
+      </span>
+      {action}
+    </li>
   );
 }

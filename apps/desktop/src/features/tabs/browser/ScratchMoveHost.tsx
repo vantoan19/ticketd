@@ -14,6 +14,7 @@ import { searchMatch } from "@/lib/search-match";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { useOptionalMainObjectTabs } from "../main-object-tabs-context";
 import { openBrowserTab } from "../owner-tabs-runtime";
+import "./scratch-move.css";
 
 type Target =
   | { kind: "chat"; id: string }
@@ -110,6 +111,10 @@ export function ScratchMoveHost() {
         if (!open) setRequest(null);
       }}
       title="Move to Chat, ticket or Plan"
+      size="sm"
+      {...(request && {
+        description: <span data-transfer-url="">{request.url}</span>,
+      })}
       primaryLabel={null}
       blockedReason={null}
       onSubmit={() => {}}
@@ -117,6 +122,7 @@ export function ScratchMoveHost() {
       {request && (
         <RecordPicker
           things="Chats, tickets and Plans"
+          placeholder="Search by title or reference"
           revision={revision}
           search={async (query) => {
             const [chats, records] = await Promise.all([

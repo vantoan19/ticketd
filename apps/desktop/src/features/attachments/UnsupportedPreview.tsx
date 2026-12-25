@@ -1,4 +1,4 @@
-import { Check, Download, Link } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { useCopy } from "@/components/ui/use-copy";
 import type { Attachment } from "@/lib/api/attachments";
@@ -60,7 +60,11 @@ export function UnsupportedPreview({
                 busy={preview.busy}
                 onClick={() => exportFile(preview, file)}
               >
-                <Download aria-hidden="true" data-icon="inline-start" />
+                <DesktopIcon
+                  name="Download"
+                  size={14}
+                  data-icon="inline-start"
+                />
                 Export…
               </Button>
             )}
@@ -71,9 +75,13 @@ export function UnsupportedPreview({
                 onClick={() => void copy("link", link)}
               >
                 {copied ? (
-                  <Check aria-hidden="true" data-icon="inline-start" />
+                  <DesktopIcon
+                    name="Check"
+                    size={14}
+                    data-icon="inline-start"
+                  />
                 ) : (
-                  <Link aria-hidden="true" data-icon="inline-start" />
+                  <DesktopIcon name="Link" size={14} data-icon="inline-start" />
                 )}
                 {copied ? "Copied" : error ? "Copy unavailable" : "Copy link"}
               </Button>

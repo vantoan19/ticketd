@@ -19,7 +19,13 @@ import { planFlowFixture, planWorkFixture } from "@/test/plan-work-fixture";
 
 declare global {
   interface Window {
-    instructionsFixture: { empty: boolean; projects: boolean; plan: boolean };
+    instructionsFixture: {
+      empty: boolean;
+      projects: boolean;
+      plan: boolean;
+      chatFile?: boolean;
+      customCaption?: boolean;
+    };
     unknownCommands: string[];
   }
 }
@@ -179,6 +185,7 @@ const {
   empty,
   projects: withProjects,
   plan: seededPlan,
+  chatFile,
 } = window.instructionsFixture;
 
 const chatTitle = "The session expires while I'm typing a long comment";
@@ -243,6 +250,58 @@ export const chatClient = createMockChatClient({
     },
   ],
 });
+
+const receiptFile = {
+  id: "receipt-file",
+  display_name: "Confirmation.md",
+  original_filename: "Confirmation.md",
+  size_bytes: 128,
+  kind: "local_snapshot",
+  locator: "receipt-file/Confirmation.md",
+};
+const receiptText = "Receipt 1042\nPayment confirmed once after retry.";
+const savedReplies: SeedDocument[] = [];
+if (chatFile) {
+  const replies: Partial<Record<number, string>> = {
+    11: "Scenario 11 passed. The receipt identifier survived a retry.",
+    12: "The receipt confirms one payment after the retry. [Confirmation.md](ticketd://attachment/workspace/receipt-file)",
+  };
+  const createChat = chatClient.createChat;
+  chatClient.createChat = async (input) => {
+    const result = await createChat(input);
+    const id = result.chat_id;
+    for (let number = 1; number <= 12; number += 1) {
+      chatClient.push(id, {
+        id: `check-${number}`,
+        at: today,
+        turn_id: `review-${number}`,
+        kind: "user",
+        text: `Review payment scenario ${number} against the retry checklist.`,
+        delivery: "delivered",
+      });
+      chatClient.push(id, {
+        id: `reply-${number}`,
+        at: today,
+        turn_id: `review-${number}`,
+        kind: "response",
+        text:
+          replies[number] ??
+          `Scenario ${number} passed. The customer sees one confirmation and the earlier attempt remains visible in the audit history.`,
+        state: "complete",
+      });
+    }
+    chatClient.patch(id, { activity: "idle", turn_running: null, doing: null });
+    return result;
+  };
+  const saveAsDocument = chatClient.saveAsDocument;
+  chatClient.saveAsDocument = async (id, itemId, title, selection) => {
+    const savedId = await saveAsDocument(id, itemId, title, selection);
+    if (selection.kind === "response") {
+      savedReplies.push(document(savedId, title, selection.text));
+    }
+    return savedId;
+  };
+}
 
 // The header scenarios (T-AX216) need a Plan with tickets; the Instructions
 // scenarios do not seed one, so their lists stay empty.
@@ -336,6 +395,7 @@ function find(id: string | undefined) {
     ...guides,
     ...topics,
     ...projectTopics,
+    ...savedReplies,
     openWork,
     unlinked,
   ].find((entry) => entry.id === id);
@@ -364,6 +424,35 @@ mockIPC(
       projectIds?: string[];
     };
     switch (command) {
+      case "resolve_attachment_uri":
+        if (chatFile) return receiptFile;
+        return fallback(command, args);
+      case "attachment_availability":
+        if (chatFile) {
+          return [{ id: receiptFile.id, state: "downloaded", progress: null }];
+        }
+        return fallback(command, args);
+      case "attachment_preview":
+        if (chatFile) {
+          return {
+            attachment: receiptFile,
+            status: "unsupported",
+            media_type: null,
+            message: null,
+            can_open: true,
+            text_excerpt: { text: receiptText, truncated: false },
+            text: {
+              total_bytes: receiptText.length,
+              shown_bytes: receiptText.length,
+              partial: false,
+            },
+            usage: { total: 0, entries: [], legacy_drafts_pending: false },
+          };
+        }
+        return fallback(command, args);
+      case "attachment_text":
+        if (chatFile) return Array.from(new TextEncoder().encode(receiptText));
+        return fallback(command, args);
       case "list_projects":
         return withProjects ? [billing, legacy] : [];
       case "project_instructions_summaries":
@@ -680,7 +769,7 @@ mockIPC(
       case "plugin:window|scale_factor":
         return window.devicePixelRatio;
       case "plugin:window|is_decorated":
-        return true;
+        return !window.instructionsFixture.customCaption;
       case "plugin:window|is_maximized":
       case "plugin:window|is_fullscreen":
         return false;

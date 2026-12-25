@@ -250,7 +250,7 @@ test("a failed backup names the workspace file and the full disk", async () => {
   });
   expect(screen.getByText("Couldn't back up your workspace")).toBeTruthy();
   expect(
-    screen.getByText(/The disk is full, so ticketd can't make/),
+    screen.getByText(/The disk is full. Your workspace is unchanged/),
   ).toBeTruthy();
   expect(screen.getByText("up.db")).toBeTruthy();
   expect(screen.queryByText("ticketd can't open this workspace")).toBeNull();

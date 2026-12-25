@@ -44,17 +44,17 @@
 /* `#`, `@` and `/`: the level-2 Command list without its input, above the box. */
 .chat-menu {
   position: absolute;
-  bottom: calc(100% + 12px);
-  left: -8px;
+  bottom: calc(100% + 8px);
+  left: 0;
   z-index: 20;
   display: flex;
   flex-direction: column;
-  /* The menu surface (P3): at most 420px, from the composer's start edge
-     (CH-46), so it no longer spans a wide composer. */
-  width: min(420px, calc(100% + 16px));
-  max-height: 320px;
+  width: min(600px, 100%);
+  max-height: min(328px, 34vh);
   overflow-y: auto;
-  padding: 4px;
+  padding: 0 4px 4px;
+  scroll-padding-top: 34px;
+  scrollbar-width: thin;
   border-radius: var(--radius-panel);
   background: var(--popover);
   box-shadow: var(--shadow-menu);
@@ -75,17 +75,24 @@
   list-style: none;
 }
 .chat-menu-group {
-  padding: 6px 8px 2px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--popover);
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--text-ui-line);
 }
 .chat-menu-option {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 32px;
-  padding: 0 8px;
+  height: 30px;
+  padding: 0 12px;
   border-radius: var(--radius);
   color: var(--foreground);
   font-size: var(--text-ui);
@@ -96,9 +103,14 @@
 }
 .chat-menu-option svg {
   flex: none;
+  color: var(--icon-foreground);
+}
+.chat-menu-option .ui-reference {
+  flex: none;
   color: var(--muted-foreground);
 }
 .chat-menu-title {
+  flex: 0 1 auto;
   overflow: hidden;
   min-width: 0;
   text-overflow: ellipsis;
@@ -107,33 +119,47 @@
 .chat-menu-detail {
   overflow: hidden;
   min-width: 0;
-  margin-left: auto;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* A folder is cut from its start. */
+.chat-menu-title + .chat-menu-detail {
+  flex: 0 2 auto;
+  min-width: 96px;
+  margin-left: auto;
+  direction: rtl;
+  text-align: right;
 }
 /* A command name never wraps: it truncates, and leaves room for its description. */
 .chat-menu-mono {
   flex: none;
   overflow: hidden;
   min-width: 0;
-  max-width: 60%;
+  min-width: 144px;
+  max-width: 50%;
   font-family: var(--font-mono);
   font-size: var(--text-code);
+  line-height: var(--text-code-line);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .chat-menu-note,
 .chat-menu-foot {
   margin: 0;
-  padding: 6px 8px;
+  padding: 8px 12px;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .chat-menu-foot {
-  margin-top: 4px;
+  position: sticky;
+  bottom: -4px;
+  margin: 4px -4px -4px;
+  padding: 8px 16px;
+  background: var(--popover);
   box-shadow: 0 -1px 0 0 var(--group-hairline);
 }
 

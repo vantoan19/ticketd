@@ -288,7 +288,7 @@ async fn assert_nothing_runs(h: &HostScript) {
     }
     let status = h.attention().await;
     assert!(
-        !status.word.starts_with("Working"),
+        !matches!(status.word.as_str(), "Working" | "Stopping"),
         "the Chat still says it works: {status:?}"
     );
 }

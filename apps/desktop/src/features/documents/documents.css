@@ -20,7 +20,7 @@
 }
 .documents-page {
   display: grid;
-  grid-template-columns: 340px minmax(0, 1fr);
+  grid-template-columns: 320px minmax(0, 1fr);
   min-height: 0;
   overflow: hidden;
   padding: 0;
@@ -28,7 +28,7 @@
 .documents-list-view {
   display: flex;
   flex-direction: column;
-  width: 340px;
+  width: 320px;
   min-width: 0;
   min-height: 0;
   /* The view clips; it is not the scroller. The header, filters and notices stay put and only
@@ -40,28 +40,78 @@
   flex: none;
 }
 .documents-list-view > .documents-list-head {
+  container: docnav / inline-size;
   background: var(--surface);
   position: relative;
   z-index: 2;
   margin: 0;
 }
-/* The switch and the buttons keep the rows' 10px inset; searching, the field takes the header
-   with 8px on both sides (the board's L2). The rows sit left of the scrollbar's track, so the
-   header gives that room up on the right and its buttons stay in line with the rows' counts. */
 .documents-list-head .ui-pane-header:not([data-leading]) {
-  padding-inline: 10px calc(10px + var(--scrollbar-size));
+  gap: 4px;
+  padding-inline: 12px;
 }
-.documents-list-head .ui-pane-header[data-title-editor]:not([data-leading]) {
-  padding-inline: 8px calc(8px + var(--scrollbar-size));
+.documents-list-head .ui-pane-header:not([data-leading]):has(.ui-search-input) {
+  padding-inline: 8px 18px;
 }
-/* The shell's notice slot keeps 28px for a failure control; searching, while it is empty, the
-   field gets that room too. */
-.documents-list-head
-  .ui-pane-header[data-title-editor]
-  .ui-pane-header-actions:has(> .ui-shell-notice-slot:empty:only-child) {
+.documents-list-head .ui-pane-header .ui-pane-header-actions {
+  gap: 0;
+}
+/* A list wider than the two-pane column keeps the header's usual air. */
+@container docnav (min-width: 390px) {
+  .documents-list-head .ui-pane-header {
+    gap: 8px;
+  }
+  .documents-list-head .ui-pane-header .ui-pane-header-actions {
+    gap: 2px;
+  }
+}
+.documents-list-head [data-slot="search-input"] {
+  height: 28px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: none;
+}
+.documents-list-head [data-slot="search-input"] [data-slot="input"] {
+  height: 28px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.documents-list-head [data-slot="search-input"]:focus-within {
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: 0;
+}
+.documents-list-head [data-slot="search-input"] input:focus-visible {
+  outline: 0;
+  box-shadow: none;
+}
+.documents-list-head [data-slot="search-clear"] {
+  color: var(--muted-foreground);
+}
+.documents-list-head .ui-search-input > [data-slot="search-clear"] {
+  width: 30px;
+}
+.documents-list-head .ui-shell-notice-slot:empty {
   display: none;
 }
-/* 4px above the first group and 16px under the last row, as the board's list. */
+.documents-list-head .ui-pane-header-actions .ui-button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+.documents-list-head [data-slot="segmented-control"] {
+  grid-auto-columns: auto;
+  height: 28px;
+  gap: 2px;
+  padding: 2px;
+}
+.documents-list-head [data-slot="segmented-control"] [role="radio"] {
+  height: 24px;
+  gap: 4px;
+  padding-inline: 8px;
+}
+.documents-list-head [role="radio"][aria-checked="false"] {
+  color: var(--muted-foreground);
+}
 .documents-list-body {
   flex: 1 1 0;
   min-height: 0;
@@ -84,55 +134,145 @@
 .documents-list-view section {
   margin: 0;
 }
+.knowledge-document-home {
+  display: grid;
+  min-width: 0;
+  place-items: center;
+  align-self: stretch;
+  padding: 24px;
+  color: var(--muted-foreground);
+}
+:where([data-width~="max-879"]) .knowledge-document-home {
+  display: none;
+}
+.knowledge-document-home [data-slot="empty-state"] {
+  gap: 8px;
+}
+.knowledge-document-home [data-slot="empty-state"] > * {
+  margin-block: 0;
+}
+.knowledge-document-home [data-slot="icon-tile"] {
+  width: 28px;
+  height: 28px;
+  background: none;
+  box-shadow: none;
+}
+.knowledge-document-home [data-slot="icon-tile"] svg {
+  width: 22px;
+  height: 22px;
+}
+.knowledge-document-home .ui-empty-actions {
+  margin-top: 4px;
+}
+.knowledge-document-home .ui-empty-actions .ui-button {
+  height: 28px;
+  gap: 8px;
+  padding: 0 12px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--input);
+  color: var(--foreground);
+  font-size: var(--text-ui);
+}
 .documents-list-view ul {
   margin: 0;
   padding: 0;
 }
-/* Pinned and Recent head their rows like a group does: 12/16 medium muted, 14px above the
-   name and 6px under it, the count on the right edge. */
-.documents-list-view h2.documents-group {
+/* Group heads are 13/18 muted: Pinned and Recent on one line, the Plan groups with a toggle. */
+.documents-list-view h2.documents-group,
+.documents-list-view h2.documents-search-heading {
   display: flex;
   align-items: center;
   gap: 8px;
+  height: 36px;
   margin: 0;
-  padding: 14px 18px 6px;
+  padding: 12px 16px 4px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
 }
 .documents-group svg {
   flex: none;
   width: 14px;
   height: 14px;
-  margin-left: -4px;
 }
 .documents-group [data-slot="count"] {
   margin-left: auto;
-  font-weight: 400;
 }
-/* A closed group is followed by a tighter header. */
-.documents-group-block:has(> [data-slot="group-header"] [aria-expanded="false"])
-  + .documents-group-block
-  h2[data-slot="group-header"] {
-  padding-top: 6px;
+.documents-list-view .documents-group-block h2[data-slot="group-header"] {
+  position: sticky;
+  z-index: 2;
+  top: -12px;
+  height: auto;
+  min-height: 44px;
+  padding: 16px 8px 0;
+  background: var(--surface);
+  border: 0;
+  box-shadow: none;
+}
+.documents-list-view [data-slot="group-toggle"],
+.documents-list-view .ui-group-toggle {
+  min-height: 28px;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.documents-list-view .ui-group-toggle:hover {
+  background: var(--hover);
+}
+.documents-list-view .ui-group-toggle svg {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+.documents-list-view .ui-group-toggle .ui-group-name {
+  margin: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
 }
 .documents-group-name {
-  /* The name fills the line before it breaks. */
-  text-wrap: wrap;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.documents-list-view .ui-count {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--text-ui-line);
 }
 /* The two folds of old work sit apart, under a hairline. */
 .documents-folds {
-  margin-top: 10px;
+  margin-top: 12px;
 }
-.documents-folds
-  > .documents-group-block:first-child
-  h2[data-slot="group-header"] {
-  padding-top: 12px;
+.documents-folds::before {
+  content: "";
+  display: block;
+  margin: 0 16px 8px;
+  border-top: 1px solid var(--hairline);
+}
+.documents-list-view .documents-folds h2[data-slot="group-header"] {
+  min-height: 30px;
+  padding-block: 1px;
 }
 .documents-list-view .document-list li {
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  min-height: 54px;
+  align-content: center;
+  min-height: 56px;
   margin: 0 8px;
-  padding: 8px 10px;
+  padding: 8px;
+  border-radius: var(--radius);
+}
+.documents-list-view .document-list li::before {
+  content: none;
 }
 .document-list-content {
   min-width: 0;
@@ -148,16 +288,19 @@
 /* A title wraps to two lines before it is cut. */
 .document-list-title {
   display: -webkit-box;
+  padding-right: 24px;
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
 .document-list-meta {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
-  height: 16px;
+  height: 18px;
   margin: 2px 0 0;
+  /* Centres the 18px line in 16px, so a two-line row is 56px. */
+  height: 16px;
 }
 .document-list-context {
   display: flex;
@@ -174,17 +317,62 @@
   display: flex;
   flex: none;
 }
-.document-list-pin,
-.document-list li > [data-restore] {
+.document-list-pin {
   position: absolute;
   right: 4px;
   bottom: 4px;
 }
-.document-list [data-has-tag-preview] .document-list-pin {
-  bottom: auto;
-  top: 4px;
+/* A trashed row's one action sits in the middle of the row. */
+.document-list li > [data-restore] {
+  position: absolute;
+  top: 0;
+  right: 8px;
+  bottom: 0;
+  margin-block: auto;
+  padding-inline: 12px;
+  gap: 8px;
 }
-.document-list [data-has-tag-preview] > [data-restore] {
+.document-list li > .document-list-content:has(+ [data-restore]) {
+  padding-right: 64px;
+}
+.documents-list-view .document-list li .document-list-pin {
+  top: 6px;
+  right: 3px;
+  bottom: auto;
+  width: 24px;
+  height: 24px;
+}
+.documents-list-view .document-list-pin .ui-button {
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+.documents-list-view .document-list-pin .ui-button:hover {
+  background: var(--recessed);
+  color: var(--foreground);
+}
+.documents-list-view .document-list [data-variant="ticket-tag"] {
+  height: 18px;
+  gap: 4px;
+  padding: 0 4px;
+  border-radius: calc(var(--radius-segment) - 1px);
+}
+.documents-list-view .document-list .ui-badge.ui-badge-ticket-tag {
+  color: var(--icon-foreground);
+}
+.documents-list-view .document-list [data-open] .ui-badge-ticket-tag {
+  background: var(--surface);
+}
+.documents-list-view .document-list mark {
+  border-radius: calc(var(--radius-segment) - 3px);
+  background: color-mix(in srgb, var(--foreground) 8%, transparent);
+  box-shadow: inset 0 -1px var(--muted-foreground);
+  color: var(--foreground);
+}
+.document-list [data-has-tag-preview] .document-list-pin {
   bottom: auto;
   top: 4px;
 }
@@ -208,8 +396,8 @@
   margin: 2px 0 0;
   overflow: hidden;
   color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-preview-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
@@ -218,7 +406,7 @@
   position: absolute;
   width: 1px;
   height: 1px;
-  margin: -1px;
+  margin: 2px -1px -1px;
   clip-path: inset(50%);
   white-space: nowrap;
 }
@@ -232,21 +420,6 @@
   top: 6px;
   left: 0;
   display: flex;
-}
-/* The two groups of a word search (the board's .lgrp): a 12/16 muted name, 8px, its count. */
-.documents-list-view h2.documents-search-heading {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin: 0;
-  padding: 14px 18px 6px;
-  color: var(--muted-foreground);
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 16px;
-}
-.documents-search-group + .documents-search-group .documents-search-heading {
-  padding-top: 18px;
 }
 .documents-filters,
 .documents-restored {
@@ -274,23 +447,37 @@
   align-items: center;
   gap: 4px;
   height: 48px;
-  padding: 0 8px 0 12px;
+  padding: 0 12px;
+}
+.document-bar .ui-button {
+  height: 28px;
+  min-height: 28px;
+  gap: 8px;
+  padding: 0 8px;
+}
+.document-bar .ui-button:is([data-size^="icon"], [aria-pressed]) {
+  width: 28px;
+}
+.document-bar kbd {
+  height: 18px;
+  min-width: 18px;
+  font-family: inherit;
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+.document-bar .ui-button svg {
+  stroke-width: var(--icon-stroke);
 }
 .document-crumb-title {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The crumbs sit 6px apart (icon, Plan, "/", title) and the Plan's icon on the bar's 12px inset:
-   the Plan button keeps its padding for the hover fill and gives it back in negative margins. */
 .document-bar .document-plan-crumb {
-  margin-inline: -12px -10px;
+  margin-inline: -4px 0;
 }
 .document-bar .document-show-list ~ .document-plan-crumb {
-  margin-left: -12px;
-}
-.document-bar .document-plan-crumb .ui-button {
-  gap: 6px;
+  margin-left: 0;
 }
 /* When the bar runs out of room the Plan's name shortens first, to a floor that keeps its icon and
    a few letters, then the title (the Plan's shrink factor is far larger). The "/" never shrinks, so
@@ -310,12 +497,16 @@
 }
 .document-crumb-sep {
   flex: none;
-  margin-right: 2px;
+  margin-right: 4px;
+}
+/* In dark the separator steps back further than the crumbs it parts. */
+:root[data-theme="dark"] .document-bar .document-crumb-sep {
+  color: var(--faint);
 }
 /* The "Documents" crumb gives its padding back like the Plan crumb: its arrow sits on the bar's
    12px inset and the "/" is 6px away. */
 .document-bar .document-return {
-  margin-inline: -12px -10px;
+  margin-inline: -4px 0;
 }
 .document-bar .document-return[data-preferred] {
   flex: 0 1000 auto;
@@ -334,7 +525,7 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
   margin-left: auto;
 }
 .document-main {
@@ -342,21 +533,24 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 20px;
+  gap: 8px;
   min-height: 0;
   min-width: 0;
+  overflow-x: hidden;
   overflow-y: auto;
-  padding: 44px 40px 96px;
+  scroll-padding-top: 32px;
 }
-/* 36px above the title, as on the boards (the gutters and bottom are set above and below). */
+.documents-page .document-workspace {
+  --reading-column: 768px;
+}
 .documents-page .document-workspace > .document-main {
-  padding-top: 36px;
+  padding: 64px 32px 112px;
 }
 /* The column is the reading width, centred; the gutters stay 40px (24px and
    16px in narrow panes, where the column is the pane). */
 .document-workspace
   > .document-main
-  > :not(.document-body, .floating-edit-position, .document-rail-track) {
+  > :not(.document-body, .floating-edit-position) {
   width: 100%;
   max-width: var(--reading-column);
   margin-inline: auto;
@@ -366,7 +560,7 @@
   overflow-wrap: anywhere;
 }
 .document-title [data-slot="input"] {
-  height: 40px;
+  height: 36px;
   padding: 0;
   margin: 0;
 }
@@ -379,7 +573,7 @@
 .document-title [data-slot="textarea"] {
   grid-area: 1 / 1;
   width: 100%;
-  min-height: 40px;
+  min-height: 36px;
   margin: 0;
   padding: 0;
   font: inherit;
@@ -406,8 +600,9 @@
   flex: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 18.62px;
-  margin: -10px 0 0;
+  gap: 4px 18.62px;
+  min-height: 24px;
+  margin: 0;
   min-width: 0;
 }
 /* Meta line to body without a summary: 28px, as with one the summary's own margin makes 32. */
@@ -431,15 +626,16 @@
   grid-area: 1 / 1;
 }
 
+/* Meta to body without a summary: the summary's own 4px and 24px otherwise. */
 .document-meta + .document-body {
-  margin-top: 8px;
+  margin-top: 16px;
 }
 /* The author's one-line summary, under the meta line: read as text, edited in place. */
 .document-summary {
-  margin: 0 0 12px;
+  margin: 4px 0 24px;
   color: var(--muted-foreground);
-  font-size: var(--text-reading-subsection);
-  line-height: 27px;
+  font-size: var(--text-doc);
+  line-height: var(--text-doc-line);
   overflow-wrap: anywhere;
 }
 /* The edit field wraps and grows to show the whole summary: a copy of the text (data-value) sits
@@ -453,7 +649,7 @@
 .document-summary [data-slot="textarea"] {
   grid-area: 1 / 1;
   width: calc(100% + 16px);
-  min-height: 27px;
+  min-height: var(--text-doc-line);
   margin-inline: -8px;
   padding: 0 8px;
   font-size: inherit;
@@ -510,7 +706,8 @@
   line-height: inherit;
 }
 .document-meta .ui-reference {
-  font-size: 12px;
+  font-variant-numeric: normal;
+  font-size: inherit;
   line-height: inherit;
 }
 .document-meta .document-status {
@@ -523,12 +720,29 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
 }
 .document-meta .document-tags {
   /* The list stays accessible while its pills wrap alongside the edit action. */
   display: contents;
+}
+.document-meta .document-tags .ui-badge.ui-badge-ticket-tag {
+  border-radius: var(--radius-segment);
+  height: 22px;
+  gap: 2px;
+  padding: 0 4px 0 8px;
+}
+.document-meta .document-tags [data-variant="ticket-tag"] button {
+  width: 18px;
+  height: 18px;
+}
+.document-meta .document-tag-controls > button {
+  height: 24px;
+  gap: 8px;
+  padding-inline: 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .document-meta .document-tags li {
   display: inline-flex;
@@ -552,14 +766,87 @@
   min-width: 0;
 }
 .document-trash-notice {
-  margin-bottom: 24px;
+  margin-bottom: 17px;
+}
+.document-trash-notice ~ .document-meta + .document-body {
+  margin-top: 8px;
+}
+/* A trashed Document links nowhere, and its end line still closes it. */
+.document-trash-notice ~ .document-end:empty {
+  display: flex;
+}
+/* In Trash the list's crumb and name share one quiet line. */
+.documents-list-head .ui-pane-header:has(> .ui-return-crumb) {
+  gap: 4px;
+  padding-inline: 8px;
+}
+.documents-list-head .ui-return-crumb-origin {
+  color: inherit;
+}
+.document-trash-notice ~ .document-meta .document-tag-controls .ui-button {
+  color: var(--muted-foreground);
+}
+.documents-list-head .ui-return-crumb {
+  gap: 4px;
+}
+.documents-list-head .ui-return-crumb > .ui-button:not(:last-child) {
+  padding-inline-end: 8px;
+  color: var(--icon-foreground);
+}
+.documents-list-head .ui-return-crumb > span {
+  margin-inline-end: 4px;
+}
+.documents-list-head .ui-return-crumb ~ .ui-pane-header-title > h1 {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
+.document-return .ui-button svg {
+  width: 14px;
+  height: 14px;
+}
+/* One row, as a Ticket in Trash says it. */
+.document-main .document-trash-notice .ui-notice,
+.document-main
+  .document-trash-notice
+  .ui-notice:has(> [data-slot="alert-actions"][data-layout="footer"]) {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 8px 8px 16px;
+  box-shadow: none;
+}
+.document-main
+  .document-trash-notice
+  .ui-notice
+  > [data-slot="alert-actions"][data-layout="footer"] {
+  flex: none;
+  width: auto;
+  margin: 0 0 0 auto;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.document-main .document-trash-notice .ui-footer-trailing .ui-button {
+  padding-inline: 12px;
+  gap: 8px;
+  font-weight: 400;
 }
 /* The end of a Document: what it belongs to, then the mentions behind one closed line. */
 .document-end {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-top: 28px;
+  margin-top: 48px;
+  padding-top: 24px;
+  border-top: 1px solid var(--hairline);
+}
+.document-end:empty {
+  display: none;
 }
 .document-end section > h2 {
   margin: 0 0 8px;
@@ -600,7 +887,7 @@
 }
 /* A reference's own line box must not stretch the row by a pixel. */
 .document-end .connected-label .ui-reference {
-  line-height: 1;
+  line-height: var(--text-ui-line);
 }
 .document-end .document-linked-items .ui-reference {
   color: inherit;
@@ -635,6 +922,106 @@
 .document-details dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+.knowledge-document-details {
+  position: absolute;
+  z-index: 2;
+  top: 48px;
+  right: 0;
+  bottom: 0;
+  width: 300px;
+  padding: 12px 8px 24px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--surface);
+  box-shadow: inset 1px 0 0 var(--border);
+}
+.documents-page .document-workspace > .document-main[data-details] {
+  margin-inline-end: 300px;
+}
+.knowledge-document-details-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  padding-left: 8px;
+}
+.knowledge-document-details-header h2 {
+  margin: 0;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+}
+:is(.knowledge-document-details, [aria-label="Details"]) .document-details {
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 1px 8px;
+  align-items: start;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+:is(.knowledge-document-details, [aria-label="Details"])
+  .document-details
+  :is(dt, dd) {
+  min-height: 30px;
+  margin: 0;
+  padding: 5px 0 5px 8px;
+  overflow-wrap: anywhere;
+}
+:is(.knowledge-document-details, [aria-label="Details"]) .document-details dd {
+  padding-left: 0;
+}
+:is(.knowledge-document-details, [aria-label="Details"])
+  .document-details
+  .knowledge-detail-tickets {
+  grid-column: 1 / -1;
+  padding: 0;
+}
+:is(.knowledge-document-details, [aria-label="Details"])
+  .document-details
+  dt.knowledge-detail-tickets {
+  margin-top: 8px;
+  padding: 16px 8px 4px;
+  border-top: 1px solid var(--hairline);
+  color: var(--foreground);
+  font-weight: 500;
+}
+:is(.knowledge-document-details, [aria-label="Details"])
+  dd.knowledge-detail-tickets
+  button {
+  display: block;
+  width: 100%;
+  height: auto;
+  padding: 5px 8px;
+  border-radius: var(--radius);
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-align: left;
+  text-decoration: none;
+  white-space: normal;
+}
+:is(.knowledge-document-details, [aria-label="Details"])
+  dd.knowledge-detail-tickets
+  button:hover {
+  background: var(--recessed);
+  text-decoration: none;
+}
+.document-workspace
+  .document-body
+  .rich-document
+  :is(.slate-ul, .slate-taskList):has([type="checkbox"]) {
+  padding-left: 0;
+}
+.ui-popover[aria-label="Details"] {
+  width: min(calc(100vw - 24px), 300px);
+  padding: 8px;
+}
+.document-workspace:has(> .document-outline, > .document-rail)
+  > .document-main {
+  padding-bottom: max(112px, calc(100vh - 336px));
+}
+.document-meta .document-tags [data-variant="ticket-tag"] {
+  color: var(--icon-foreground);
 }
 .document-panel-form {
   display: flex;
@@ -709,17 +1096,84 @@
    stable both-edges` would do this, but WebKit leaves the left gutter out of a flex container and
    ignores `stable` when nothing scrolls.) A pane under 480px has no room for the ticks: it keeps the
    chevron's 32px. */
-.document-main {
-  overflow-y: scroll;
-  padding-inline: calc(72px + var(--scrollbar-size)) 72px;
+.document-workspace:has(> .document-outline) > .document-main {
+  padding-right: 52px;
 }
-:where([data-width~="max-479"]) .document-main {
-  padding-inline: calc(32px + var(--scrollbar-size)) 32px;
+:where([data-width~="max-509"])
+  .documents-page
+  .document-workspace
+  > .document-main {
+  padding: 32px 24px 112px;
+}
+:where([data-width~="max-509"])
+  .documents-page
+  .document-workspace:has(> .document-outline)
+  > .document-main {
+  padding-inline: 28px 48px;
 }
 :where([data-width~="max-479"]) .document-actions {
   gap: 2px;
 }
+/* A narrow reader keeps the edit bar to one row: icons alone and a short status. */
+[data-width~="max-509"] .document-workspace .floating-edit-position {
+  inset-inline: 8px;
+  bottom: 12px;
+}
+[data-width~="max-509"] .document-workspace .floating-edit-bar {
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  height: auto;
+  padding-block: 4px;
+}
+[data-width~="max-509"] .document-workspace .floating-edit-tools {
+  padding-inline: 4px;
+}
+[data-width~="max-509"]
+  .document-workspace
+  .floating-edit-bar
+  .editor-controls
+  > .ui-button {
+  width: 28px;
+  padding: 0;
+  gap: 0;
+  font-size: 0;
+}
+[data-width~="max-509"] .document-workspace .floating-edit-status {
+  width: auto;
+  min-width: 0;
+  max-width: 104px;
+  padding-inline: 4px;
+}
+[data-width~="max-509"]
+  .document-workspace
+  .floating-edit-status
+  > [role="status"] {
+  white-space: normal;
+}
+[data-width~="max-509"]
+  .document-workspace
+  .floating-edit-position
+  .ui-button[aria-label="Done editing"] {
+  padding-inline: 8px;
+}
+[data-width~="max-509"] .document-workspace .floating-edit-position kbd {
+  display: none;
+}
 
+[data-width~="max-509"]
+  .document-workspace
+  .floating-edit-position
+  .editor-controls {
+  flex: none;
+  justify-content: flex-start;
+}
+[data-width~="max-509"] .document-workspace .document-bar {
+  padding-inline: 8px;
+}
+[data-width~="max-509"] .document-bar .document-return {
+  flex: 0 0 34px;
+}
 .document-return {
   display: flex;
   min-width: 0;
@@ -746,6 +1200,89 @@
   display: none;
 }
 
+/* What went wrong with a save, above the edit bar: one white card as raised as the bar. */
+.document-workspace .floating-edit-feedback {
+  max-width: 560px;
+  border-radius: var(--radius-panel);
+  background: var(--popover);
+  box-shadow: var(--shadow-menu);
+}
+.document-workspace .floating-edit-position .floating-edit-feedback .ui-notice {
+  padding: 0;
+  border-radius: var(--radius-panel);
+  background: var(--popover);
+  box-shadow: none;
+}
+.document-workspace .floating-edit-feedback .ui-notice-title {
+  padding: 12px 16px 0;
+  font-weight: 500;
+}
+.document-workspace
+  .floating-edit-position
+  .floating-edit-feedback
+  .ui-notice
+  > .ui-notice-description {
+  padding: 16px;
+  color: var(--foreground);
+}
+.document-workspace
+  .floating-edit-position
+  .floating-edit-feedback
+  .ui-notice
+  > .ui-notice-title
+  + .ui-notice-description {
+  padding-top: 4px;
+}
+.document-workspace
+  .floating-edit-position
+  .floating-edit-feedback
+  .ui-notice
+  > .ui-notice-actions[data-slot="alert-actions"] {
+  margin: 0;
+  padding: 8px;
+}
+.document-workspace .floating-edit-feedback .ui-button-primary {
+  font-weight: 400;
+}
+
+.document-workspace .floating-edit-bar {
+  height: auto;
+  min-height: 38px;
+  gap: 8px;
+  padding: 4px;
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-menu);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.document-workspace .floating-edit-position .ui-button {
+  height: 28px;
+  min-height: 28px;
+  gap: 8px;
+  box-shadow: none;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.document-workspace .floating-edit-position .ui-button[data-size^="icon"] {
+  width: 28px;
+  padding: 0;
+}
+.document-workspace .floating-edit-tools {
+  padding: 0 8px;
+  border-color: var(--border);
+}
+.document-workspace .floating-edit-status {
+  width: auto;
+  min-width: 72px;
+  padding: 0 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.document-workspace .floating-edit-bar kbd {
+  font-family: inherit;
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
 /* The outline beside the list (DESIGN.md section 8): ticks at the reader's
    right edge that open a popover over the text. Both overlay the pane, so
    neither moves the column nor anything under it. */
@@ -895,8 +1432,8 @@
 }
 .markdown-document .fold {
   position: absolute;
-  top: calc((var(--text-reading-section-line) - 20px) / 2);
-  left: -28px;
+  top: 2px;
+  left: -24px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -908,9 +1445,6 @@
   background: none;
   color: var(--muted-foreground);
   opacity: 0;
-}
-.markdown-document h3 .fold {
-  top: calc((var(--text-reading-subsection-line) - 20px) / 2);
 }
 .markdown-document .fold svg {
   width: 14px;
@@ -1019,104 +1553,69 @@
 .document-bar[data-expanded] .document-return:not([data-preferred]) {
   display: none;
 }
+.document-actions:has([aria-keyshortcuts="E"]:disabled)
+  [aria-keyshortcuts="E"] {
+  display: none;
+}
 .document-position {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+  margin-right: 8px;
 }
 /* A fixed width, so the buttons never move between Documents (8 of 50, 12 of 120). */
 .document-position-text {
   min-width: 8ch;
-  padding-right: 4px;
+  padding-right: 8px;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: 16px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
   text-align: end;
   white-space: nowrap;
 }
-/* The rail hangs from a zero-height track that sticks to the top of the reader, and the block of
-   column, 64px gap and 200px rail is centred in the reader, as on boards C-wide and R2. Everything
-   is measured in the reader's content box, which has gutters of 32px (left) and 24px (right) and
-   never more than the reader's own width: nothing sticks out, so the reader never scrolls
-   sideways. A pane under 880px has no rail (below). */
+/* The rail is the pane's own side panel, beside the Document that scrolls. The column is
+   centred in what is left of it. */
 .context-view-wrapper:not([data-width~="max-879"]) .document-main[data-rail] {
-  --rail-gap: 64px;
-  --rail-width: 200px;
-  --rail-column: min(
-    var(--reading-column),
-    calc(100% - var(--rail-gap) - var(--rail-width))
-  );
-  --rail-offset: max(
-    0px,
-    calc(
-      (100% - var(--rail-column) - var(--rail-gap) - var(--rail-width)) / 2 -
-        4px
-    )
-  );
-  padding-inline: calc(32px + var(--scrollbar-size)) 24px;
+  --rail-width: 300px;
 }
-/* The column sits left of centre by the rail's room: the parts of the reader that are the column
-   take its width and offset. */
 .context-view-wrapper:not([data-width~="max-879"])
+  .documents-page
   .document-workspace
-  > .document-main[data-rail]
-  > :not(.document-body, .floating-edit-position, .document-rail-track) {
-  max-width: var(--rail-column);
-  margin-inline: var(--rail-offset) auto;
-}
-/* The body runs from the gutter to the column's right edge: the text keeps the column (flush with
-   that edge), and a wide table keeps the reader's width but stops short of the rail, growing to
-   the left instead; one as wide as the column lines up with the text. */
-.context-view-wrapper:not([data-width~="max-879"])
-  .document-main[data-rail]
-  > .document-body {
-  margin-right: calc(100% - var(--rail-offset) - var(--rail-column));
+  > .document-main[data-rail] {
+  padding-right: calc(32px + var(--rail-width));
+  scrollbar-width: none;
 }
 .context-view-wrapper:not([data-width~="max-879"])
-  .document-workspace
-  .document-main[data-rail]
-  .document-body
-  :is(
-    .markdown-document > :not(.markdown-table-scroll),
-    .markdown-table-scroll,
-    .markdown-editor
-  ) {
-  margin-inline: auto 0;
-}
-.document-rail-track {
-  /* The scroller's padding (36px) insets the sticky edge: -16px makes the track stick 20px below
-     the bar and the rail's own 8px offset puts the rail 28px below it, as on board R2 (and at 100px
-     at rest, as on board C-wide). The offset sits on the rail because engines differ on whether
-     a sticky box's margin counts. */
-  position: sticky;
-  top: -16px;
-  z-index: 1;
-  flex: none;
-  width: var(--rail-column);
-  height: 0;
-  /* The flex gap would otherwise leave 20px above the title. */
-  margin: 0 0 -20px var(--rail-offset);
+  .document-main[data-rail]::-webkit-scrollbar {
+  display: none;
 }
 .document-rail {
   position: absolute;
-  top: 8px;
-  left: calc(100% + var(--rail-gap));
+  z-index: 1;
+  top: 48px;
+  right: 0;
+  bottom: 0;
   display: flex;
   flex-direction: column;
-  gap: 24px;
-  width: var(--rail-width);
-  /* The rail stays inside the window: only the outline list scrolls (below), so Linked stays
-     in view under it. */
-  max-height: calc(100vh - 140px);
-  font-size: var(--text-preview);
-  line-height: var(--text-preview-line);
+  gap: 16px;
+  width: 300px;
+  padding: 12px 8px 24px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--surface);
+  box-shadow: inset 1px 0 0 var(--border);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.document-workspace:has(> [role="search"]) > .document-rail {
+  top: 97px;
 }
 .document-rail > nav {
   display: flex;
   flex: 0 1 auto;
   flex-direction: column;
-  min-height: 0;
+  min-height: 104px;
 }
 .document-rail-head {
   display: flex;
@@ -1125,34 +1624,43 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 10px;
+  min-height: 28px;
+  margin-bottom: 4px;
+  padding-left: 8px;
 }
 .document-rail-title {
   margin: 0;
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: 16px;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
 }
 .document-rail-actions {
   display: flex;
   gap: 2px;
 }
 .document-rail-actions .ui-button {
-  height: 20px;
-  padding: 0 4px;
-  border-radius: var(--radius-segment);
-  font-size: var(--text-caption);
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.document-rail-actions .ui-button:is(:hover, :focus-visible) {
+  background: var(--recessed);
+  color: var(--foreground);
 }
 .document-rail-outline {
   display: flex;
   flex: 0 1 auto;
   flex-direction: column;
   min-height: 0;
-  margin: 0;
-  padding: 0;
+  margin: 0 0 0 8px;
+  padding: 0 0 0 8px;
   overflow-y: auto;
   list-style: none;
-  box-shadow: inset 1px 0 0 var(--group-hairline);
+  box-shadow: inset 1px 0 0 var(--border);
 }
 /* A list that scrolls on its own (the rail's, the popover's) shows no scrollbar: its items keep
    their width, and a soft fade at the edge with more to scroll to says so. */
@@ -1182,30 +1690,45 @@
 .document-rail-outline li {
   margin: 0;
 }
+.document-rail-outline li + li {
+  margin-top: 1px;
+}
 .document-rail-outline a {
+  position: relative;
   display: flex;
   align-items: baseline;
   gap: 8px;
-  padding: 4px 0 4px 12px;
+  min-height: 30px;
+  padding: 5px 8px;
+  border-radius: var(--radius);
   color: var(--muted-foreground);
   text-decoration: none;
+  overflow-wrap: anywhere;
 }
 .document-rail-outline a[data-level="subsection"] {
   padding-left: 24px;
 }
-.document-rail-outline a:hover,
-.document-rail-outline a[data-section-current] {
+.document-rail-outline a[data-part] {
   color: var(--foreground);
 }
-.document-rail-outline a[data-current] {
+.document-rail-outline li + li:has(> a[data-part]) {
+  margin-top: 12px;
+}
+.document-rail-outline a:is(:hover, [data-current]) {
+  background: var(--recessed);
   color: var(--foreground);
-  box-shadow: inset 2px 0 0 var(--foreground);
+}
+.document-rail-outline a[data-current]::before {
+  content: "";
+  position: absolute;
+  inset: 5px auto 5px -8px;
+  width: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--icon-foreground);
 }
 .document-rail-outline a:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
-  /* Rounded like the other rings (a current link's marker keeps its straight edge at rest). */
-  border-radius: var(--radius);
 }
 .document-meta time:focus-visible {
   border-radius: var(--radius);
@@ -1223,47 +1746,57 @@
   width: 14px;
   height: 14px;
 }
+/* The outline keeps at least half of the rail, however many records are linked. */
 .document-rail-linked {
   flex: none;
+  max-height: 50%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline);
 }
 .document-rail-linked h2 {
-  margin: 0 0 8px;
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  font-weight: 400;
-  line-height: 16px;
+  margin: 0 8px 4px;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
 }
 .document-rail-linked .document-linked-items {
   padding: 0;
   margin: 0;
   list-style: none;
 }
-/* Linked is a plain list of 13/18 labels that wrap whole, as on board C-wide. */
 .document-rail-linked li > button {
   display: flex;
   align-items: flex-start;
+  justify-content: flex-start;
   gap: 8px;
+  width: 100%;
   height: auto;
-  min-height: 24px;
-  margin-left: -8px;
-  padding: 2px 8px;
-  font-size: var(--text-preview);
-  line-height: var(--text-preview-line);
+  min-height: 30px;
+  margin: 0 0 1px;
+  padding: 5px 8px;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   text-align: start;
   white-space: normal;
 }
-.document-rail-linked li > button svg {
+.document-rail .document-rail-linked li > button svg {
   flex: none;
   width: 14px;
   height: 14px;
-  margin-top: 2px;
+  margin-top: 3px;
+  color: var(--icon-foreground);
 }
 .document-rail-linked .connected-label {
   min-width: 0;
-  line-height: var(--text-preview-line);
+  line-height: var(--text-ui-line);
   overflow-wrap: anywhere;
 }
-.document-rail-linked .document-linked-role {
+.document-rail-linked :is(.document-linked-role, .ui-reference) {
+  color: var(--muted-foreground);
   font-size: inherit;
   line-height: inherit;
 }
@@ -1288,7 +1821,7 @@
 :where([data-width~="max-879"]) .document-expand,
 :where([data-width~="max-879"]) .document-show-list,
 :where([data-width~="max-879"]) .document-position,
-:where([data-width~="max-879"]) .document-rail-track {
+:where([data-width~="max-879"]) .document-rail {
   display: none;
 }
 :where([data-width~="max-879"])
@@ -1383,4 +1916,510 @@
   > .markdown-editor
   .cm-activeLineGutter {
   background: var(--recessed);
+}
+
+/* Editing in place marks the text with one line at its left edge, not a ring around it. */
+.document-workspace
+  .document-main
+  .document-body
+  .markdown-editor[data-chrome="floating"]:has(.rich-document:focus-visible) {
+  position: relative;
+  outline: none;
+}
+.document-workspace
+  .document-main
+  .document-body
+  .markdown-editor[data-chrome="floating"]:has(
+    .rich-document:focus-visible
+  )::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 -12px;
+  width: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--ring);
+  pointer-events: none;
+}
+/* Forced colors paint no background, so the line above would vanish: ring the text there. */
+@media (forced-colors: active) {
+  .document-workspace
+    .document-main
+    .document-body
+    .markdown-editor[data-chrome="floating"]:has(.rich-document:focus-visible) {
+    outline: 2px solid;
+  }
+}
+
+.ui-popover:has([aria-label="Insert block"]) {
+  padding: 8px;
+}
+.ui-popover:has([aria-label="Insert block"]) > .editor-caption {
+  height: 28px;
+  padding: 6px 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+[aria-label="Insert block"] .slash-option {
+  height: 28px;
+  min-height: 28px;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: calc(var(--radius) - 1px);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+[aria-label="Insert block"] .slash-option .editor-caption {
+  color: var(--muted-foreground);
+  font: inherit;
+}
+
+/* "Show 35 more" under the first rows of a long group or result part. */
+.documents-more {
+  display: flex;
+  padding: 0 8px;
+}
+.documents-more button.ui-button {
+  height: 30px;
+  padding: 0 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.documents-search-group .documents-more {
+  padding: 0;
+}
+.documents-list-view .document-list-meta .ticket-more-tags {
+  margin-block: -3px;
+}
+
+/* Find in the Document: one strip under the bar. */
+.document-workspace > [role="search"] {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  height: 49px;
+  padding: 8px 12px 8px 16px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--surface);
+}
+.document-workspace > [role="search"] > svg {
+  position: absolute;
+  left: 24px;
+  width: 14px;
+  height: 14px;
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+.document-workspace > [role="search"] input {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px 0 32px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: none;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.document-workspace > [role="search"] input::-webkit-search-cancel-button {
+  display: none;
+}
+.document-workspace > [role="search"] input:focus {
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: 0;
+}
+.document-workspace > [role="search"] [role="status"] {
+  min-width: 54px;
+  margin-inline: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.document-workspace > [role="search"] button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--radius);
+  color: var(--icon-foreground);
+}
+.document-workspace > [role="search"] button:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+.document-workspace > [role="search"] button > svg {
+  width: 16px;
+  height: 16px;
+}
+.document-workspace ::highlight(document-find) {
+  background-color: var(--accent);
+  color: var(--foreground);
+}
+.document-workspace ::highlight(document-find-current) {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+}
+.document-end .document-passages .document-passage p {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+/* "Show 35 more" under the first records of a long list. */
+.document-workspace .document-linked-more.document-linked-more button {
+  display: flex;
+  width: max-content;
+  max-width: 100%;
+  height: 30px;
+  margin: 0;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--text-ui-line);
+  text-decoration: none;
+}
+.document-workspace .document-linked-more.document-linked-more button:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+.document-workspace .document-end .document-linked-more {
+  margin-left: 14px;
+}
+.document-workspace
+  dd.knowledge-detail-tickets
+  .document-linked-more.document-linked-more
+  button {
+  height: 28px;
+}
+/* The design sets these rows without the character variants, and the reference in
+   proportional figures: a title wraps where it does there. */
+.document-rail-linked .connected-label {
+  font-feature-settings: normal;
+}
+.document-rail-linked .connected-label > * {
+  font-variant-numeric: normal;
+}
+/* A wide table keeps to the column's right edge and grows to the left only. */
+.context-view-wrapper:not([data-width~="max-879"])
+  .document-main[data-rail]
+  .document-body
+  .markdown-document
+  > .markdown-table-scroll {
+  max-width: calc(50% + min(var(--reading-column), 100%) / 2);
+  margin-right: max(0px, calc(50% - min(var(--reading-column), 100%) / 2));
+}
+/* A diagram in a Document: a framed block with its actions named. */
+.document-workspace .mermaid-block {
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.document-workspace .mermaid-block > .markdown-block-toolbar {
+  gap: 4px;
+  min-height: 40px;
+  padding: 4px 8px 4px 16px;
+  background: var(--recessed);
+  box-shadow: inset 0 -1px var(--hairline);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.document-workspace .mermaid-block > .markdown-block-toolbar button {
+  width: 28px;
+  height: 28px;
+  color: var(--foreground);
+}
+.document-workspace
+  .mermaid-block
+  > .markdown-block-toolbar
+  button:has(> .mermaid-caption, > [data-slot="copy-caption"]) {
+  gap: 4px;
+  width: auto;
+  padding-inline: 8px;
+}
+.document-workspace
+  .mermaid-block
+  > .markdown-block-toolbar
+  :is(.mermaid-caption, [data-slot="copy-caption"]) {
+  display: inline;
+}
+.document-workspace .mermaid-block > .mermaid-viewer {
+  max-height: none;
+  padding: 16px;
+}
+.document-workspace .mermaid-block > [role="alert"] {
+  padding: 12px 16px;
+  border-radius: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.document-workspace .mermaid-block .mermaid-source {
+  padding: 12px 16px;
+  box-shadow: inset 0 1px var(--hairline);
+  border-radius: 0;
+}
+.ui-popover[aria-label="Link a Document"] {
+  width: 320px;
+}
+[data-slot="popover-content"]:has(.editor-bubble) {
+  padding: 5px;
+}
+[data-slot="popover-content"]:has(.editor-bubble[data-document-selection]) {
+  padding: 4px;
+}
+[data-slot="popover-content"] .editor-bubble button {
+  width: 28px;
+  padding: 0;
+}
+.knowledge-document-details .document-details {
+  column-gap: 12px;
+}
+/* On a phone-wide window the way back is its arrow alone. */
+@media (max-width: 480px) {
+  .document-bar .document-return .document-crumb-name,
+  .document-bar .document-return ~ .document-crumb-sep {
+    display: none;
+  }
+}
+
+/* Compare two versions: one block for each passage that differs, saved text left, the draft right. */
+/* The New Document and Compare dialogs take the larger corner and the menu
+   shadow. Compare stands on the card surface; a capture's form paints its own. */
+.ui-dialog.ui-dialog:has(.document-compare, .document-main) {
+  border-radius: var(--radius-tray);
+  box-shadow: var(--shadow-menu);
+}
+.ui-dialog.ui-dialog:has(.document-compare) {
+  background: var(--card);
+}
+.ui-dialog.ui-dialog:has(.document-main) {
+  background: var(--card);
+}
+.ui-dialog:has(.document-main) .dialog-shell-form {
+  --surface: var(--background);
+  background: var(--popover);
+}
+.ui-dialog:has(.document-main)
+  :is([data-slot="dialog-shell-header"], .dialog-shell-footer) {
+  --group-hairline: var(--border);
+  --hairline: var(--border);
+}
+.ui-dialog .document-main input.ui-input[data-variant="capture-title"] {
+  width: 100%;
+  height: 28px;
+  margin-inline: 0;
+  padding-inline: 0;
+}
+.ui-dialog:has(.document-compare) {
+  width: min(760px, calc(100vw - 32px));
+  border-radius: var(--radius-tray);
+  box-shadow: var(--shadow-menu);
+}
+.ui-dialog:has(.document-compare) .dialog-shell-form > .absolute {
+  top: 12px;
+  right: 12px;
+}
+.ui-dialog:has(.document-compare) [aria-label="Close"] {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--icon-foreground);
+}
+.ui-dialog:has(.document-compare) [data-slot="dialog-shell-header"] {
+  padding: 16px 48px 0 16px;
+}
+.ui-dialog:has(.document-compare) [data-slot="dialog-title"] {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  letter-spacing: 0;
+}
+.ui-dialog:has(.document-compare) .dialog-shell-body {
+  padding: 16px;
+}
+.ui-dialog:has(.document-compare) .dialog-shell-footer {
+  gap: 8px 16px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--hairline);
+  background: var(--popover);
+}
+.document-compare {
+  display: grid;
+  gap: 24px;
+  color: var(--foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.document-compare section {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.document-compare h3 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+}
+.document-compare h3 span,
+.document-compare h3 em {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.document-compare h3 em {
+  margin-left: auto;
+  color: var(--icon-caution);
+  font-style: normal;
+}
+.document-compare section > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  border-radius: var(--radius-card);
+  background: var(--recessed);
+}
+.document-compare section > div > div {
+  min-width: 0;
+  padding: 12px;
+}
+.document-compare section > div > div + div {
+  border-left: 1px solid var(--border);
+}
+.document-compare b {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
+.document-compare p {
+  max-height: 240px;
+  margin: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.document-compare i {
+  color: var(--muted-foreground);
+  font-style: normal;
+}
+.document-compare mark {
+  border-radius: var(--radius-xs, 0);
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+  color: inherit;
+}
+.document-compare .document-compare-rest {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+:root.dark .document-compare section > div {
+  background: var(--popover);
+}
+@media (max-width: 640px) {
+  .document-compare section > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .document-compare section > div > div + div {
+    border-top: 1px solid var(--border);
+    border-left: 0;
+  }
+}
+
+/* New Document: a card with room to write, its title a step larger. */
+.ui-dialog[data-surface="capture"] .document-main {
+  min-height: 148px;
+  gap: 8px;
+}
+.ui-dialog[data-surface="capture"] .ui-input[data-variant="capture-title"] {
+  height: 32px;
+  font-size: var(--text-ticket-title-compact);
+  line-height: var(--text-ticket-title-compact-line);
+  letter-spacing: -0.02em;
+}
+.ui-dialog[data-surface="capture"] .document-status {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog[data-surface="capture"] .dialog-shell-footer {
+  min-height: 48px;
+  padding-block: 12px;
+}
+.ui-dialog[data-surface="capture"] .dialog-shell-footer kbd {
+  font-family: inherit;
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+
+/* What someone else saved while this was open: a line beside each new passage
+ * and one bar that counts them. */
+.document-workspace .document-body [data-changed] {
+  position: relative;
+}
+.document-workspace .document-body [data-changed]::before {
+  content: "";
+  position: absolute;
+  inset: 2px auto 2px -16px;
+  width: 2px;
+  background: var(--ring);
+}
+.document-workspace .floating-edit-bar.document-live {
+  gap: 12px;
+  padding: 4px 4px 4px 12px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.document-workspace .floating-edit-bar.document-live .ui-button {
+  padding-inline: 8px;
+  color: var(--foreground);
+}
+:where([data-width~="max-509"]) .document-live-since {
+  display: none;
+}
+
+/* Link a Document: a short list under a filled search field. */
+.ui-popover.document-link-pick {
+  width: min(320px, calc(100vw - 24px));
+  padding: 8px;
+  --choice-tall-height: 28px;
+}
+.document-link-pick [data-slot="command-input-wrapper"] {
+  height: 32px;
+  margin-bottom: 8px;
+  padding-inline: 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  color: var(--foreground);
+}
+.document-link-pick [data-slot="command-input-wrapper"] > svg {
+  color: inherit;
+  opacity: 0.5;
+}
+.document-link-pick [data-slot="command-input"] {
+  height: 32px;
+  padding: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.document-link-pick [data-slot="command-item"] {
+  min-height: 28px;
+  padding-block: 0;
+}
+.document-link-pick [data-slot="command-group"] {
+  padding: 0;
 }

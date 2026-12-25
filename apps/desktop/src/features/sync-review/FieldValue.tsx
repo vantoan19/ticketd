@@ -1,24 +1,46 @@
 import { StatusIcon } from "@/features/tickets/StatusIcon";
-import { diffWords } from "./text-diff";
+import { diffLines, diffWords, foldLines } from "./text-diff";
+import { Fragment, useMemo } from "react";
+import { plural } from "@/lib/format";
 
 /**
  * One field's value as the comparison shows it. With `against`, the words this
  * value has that the other lacks are marked: `ins` underlines them, `del`
  * strikes them through for a value that was since replaced.
  */
+/** A longer text shows only the lines that changed. */
+const foldFrom = 8;
+
 export function FieldValue({
   field,
   value,
   against,
   imagePng,
   mark = "ins",
+  comparing,
 }: {
   field: string;
   value: string;
   against?: string;
   imagePng?: string | undefined;
   mark?: "ins" | "del";
+  /**
+   * The two-computer comparison: it folds only runs of three or more equal
+   * lines, and `full` opens them.
+   */
+  comparing?: { full: boolean };
 }) {
+  // A long text that is read, not compared, shows its changed lines. The
+  // comparison is quadratic, so it runs once for a pair of texts.
+  const byLine =
+    field === "body" &&
+    !comparing &&
+    against !== undefined &&
+    value.split("\n").length > foldFrom;
+  const lines = useMemo(
+    () => (byLine ? diffLines(value, against).before : null),
+    [byLine, value, against],
+  );
   // Choosing an empty value clears the other side's text: say so, never a blank card.
   if (!value.trim())
     return <span className="sync-value text-muted-foreground">Empty</span>;
@@ -44,6 +66,67 @@ export function FieldValue({
       </span>
     );
   const Mark = mark;
+  const folded =
+    against !== undefined && comparing && !comparing.full
+      ? foldLines(value, against)
+      : null;
+  if (folded) {
+    return (
+      <span className="sync-body">
+        {folded.map((line, index) => {
+          if (line.kind === "folded")
+            return (
+              <span key={index} className="sync-same">
+                {plural(line.count, "line")} are the same
+              </span>
+            );
+          const marked = line.parts.some(
+            (part) => part.changed && part.text.trim(),
+          );
+          const words = line.parts.map((part, at) =>
+            part.changed && part.text.trim() ? (
+              <Mark key={at}>{part.text}</Mark>
+            ) : (
+              part.text
+            ),
+          );
+          return marked ? (
+            <span key={index} className="sync-diff">
+              {words}
+            </span>
+          ) : (
+            <Fragment key={index}>
+              {words}
+              {"\n"}
+            </Fragment>
+          );
+        })}
+      </span>
+    );
+  }
+  if (lines) {
+    return (
+      <span className="sync-body" data-lines="">
+        {lines.map((line, index) =>
+          line.kind === "same" ? (
+            <span key={index} className="sync-same">
+              {plural(line.count, "line")} the same
+            </span>
+          ) : (
+            <span key={index} className="sync-line">
+              {line.parts.map((part, at) =>
+                part.changed && part.text.trim() ? (
+                  <Mark key={at}>{part.text}</Mark>
+                ) : (
+                  part.text
+                ),
+              )}
+            </span>
+          ),
+        )}
+      </span>
+    );
+  }
   const parts =
     against === undefined
       ? [{ text: value, changed: false }]
