@@ -776,7 +776,7 @@
 .ticket-board[data-relations]
   .board-card-container:not([data-emphasis])
   [data-board-reference] {
-  background: color-mix(in srgb, var(--card) 38%, var(--recessed));
+  background: color-mix(in srgb, var(--card) 38%, var(--column));
   box-shadow: none;
   color: var(--muted-foreground);
 }
@@ -784,6 +784,11 @@
   .board-card-container:not([data-emphasis])
   :is(.board-card-title, .board-card-primary-icon, .board-card-primary-icon *) {
   color: var(--muted-foreground);
+}
+.ticket-board[data-relations]
+  .board-card-container:not([data-emphasis])
+  .board-card-media {
+  opacity: 0.57;
 }
 .ticket-board[data-relations]
   .board-card-container[data-emphasis]
@@ -813,8 +818,12 @@
   box-shadow: inset 0 0 0 1.5px var(--foreground);
 }
 .board-column-fold[data-prerequisite] [data-slot="reference"] {
-  padding: 6px 1px;
-  border-radius: var(--tag-radius);
+  display: inline-block;
+  padding: 8px 3px;
+  font-size: var(--text-caption);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--text-caption-line);
+  border-radius: var(--radius-segment);
   background: var(--foreground);
   color: var(--background);
 }
