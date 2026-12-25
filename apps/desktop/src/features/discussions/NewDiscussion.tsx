@@ -1,7 +1,6 @@
 /** The panel before a discussion starts: what it would be on, and the box for it. */
 import { useState, type ReactNode } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
-import { IconButton } from "@/components/ui/icon-button";
 import {
   PanelShell,
   QuoteHeader,
@@ -26,20 +25,8 @@ export function NewDiscussion({
     <PanelShell chrome={chrome} footer={composer(slot)}>
       <QuoteHeader
         quote={quote}
-        aside={
-          <>
-            <span ref={setSlot} className="discussion-context-slot" />
-            {clear && (
-              <IconButton
-                label={clear.label}
-                size="icon-control"
-                onClick={clear.run}
-              >
-                <DesktopIcon name="ArrowLeft" />
-              </IconButton>
-            )}
-          </>
-        }
+        jump={clear}
+        aside={<span ref={setSlot} className="discussion-context-slot" />}
       />
       <div className="discussion-first">
         <p>

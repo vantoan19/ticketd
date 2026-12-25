@@ -21,6 +21,14 @@ const count = (items: unknown[], one: string) =>
 const folderName = (path: string) =>
   path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
+/** What the closed row offers: a changed target is there to be read. */
+const rowName = ({ check }: ChangeRequest) =>
+  check.state === "document_changed"
+    ? "Review edit"
+    : check.state === "folder_changed"
+      ? "Review code change"
+      : "Requested change";
+
 const ended = (state: ChangeRequest["request"]["state"]) =>
   state === "answered" || state === "unanswered" || state === "stopped";
 
@@ -32,7 +40,7 @@ function summary({ request, target, check }: ChangeRequest) {
         ? `${place} reads as it did before. Open the Chat to see why, then ask again.`
         : `${request.agent_name} has not changed anything yet.`;
     case "document_changed":
-      return "The Document changed. Read it before you record the result.";
+      return "Compare the change in the Document.";
     case "folder_changed":
       return `${[
         check.commits.length && count(check.commits, "commit"),
@@ -65,6 +73,8 @@ export function Changes({
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [busy, setBusy] = useState(false);
   const [version, setVersion] = useState(0);
+  // The change whose row is open.
+  const [reading, setReading] = useState<string | null>(null);
 
   useEffect(() => {
     let stale = false;
@@ -110,34 +120,52 @@ export function Changes({
   if (!open.length && !failure) return null;
 
   return (
-    <div className="document-discussion-changes">
+    <>
       {failure && <FailureAlert size="compact" failure={failure} />}
-      <ul>
-        {open.map((change) => {
-          const { request, check } = change;
-          const files =
-            check.state === "folder_changed"
-              ? [...new Set([...check.committed, ...check.uncommitted])]
-              : [];
+      {open.map((change) => {
+        const { request, check } = change;
+        const files =
+          check.state === "folder_changed"
+            ? [...new Set([...check.committed, ...check.uncommitted])]
+            : [];
+        if (reading !== request.id)
           return (
-            <li key={request.id}>
-              <h3>
-                <DesktopIcon name="FilePenLine" />
-                Requested change
-              </h3>
-              <p>{summary(change)}</p>
-              {files.length > 0 && (
-                <ul>
-                  {files.slice(0, FILES_SHOWN).map((file) => (
-                    <li key={file}>{file}</li>
-                  ))}
-                  {files.length > FILES_SHOWN && (
-                    <li>{files.length - FILES_SHOWN} more</li>
-                  )}
-                </ul>
-              )}
+            <button
+              type="button"
+              key={request.id}
+              className="discussion-result discussion-change-row"
+              aria-expanded={false}
+              onClick={() => setReading(request.id)}
+            >
+              <DesktopIcon name="FilePenLine" size={14} />
+              <span>{rowName(change)}</span>
+              <DesktopIcon name="ChevronRight" size={14} />
+            </button>
+          );
+        return (
+          <section
+            key={request.id}
+            className="discussion-result discussion-change-panel"
+            aria-label="Requested change"
+          >
+            <h3>
+              <DesktopIcon name="FilePenLine" />
+              Requested change
+            </h3>
+            <p>{summary(change)}</p>
+            {files.length > 0 && (
+              <ul>
+                {files.slice(0, FILES_SHOWN).map((file) => (
+                  <li key={file}>{file}</li>
+                ))}
+                {files.length > FILES_SHOWN && (
+                  <li>{files.length - FILES_SHOWN} more</li>
+                )}
+              </ul>
+            )}
+            <div className="discussion-change-actions">
               {!readOnly && "revision" in check && (
-                <div className="document-discussion-actions">
+                <>
                   <Button
                     type="button"
                     size="control"
@@ -151,7 +179,7 @@ export function Changes({
                   </Button>
                   <Button
                     type="button"
-                    variant="ghost"
+                    variant="ghost-foreground"
                     size="control"
                     disabled={busy}
                     onClick={() =>
@@ -160,12 +188,20 @@ export function Changes({
                   >
                     Record as partly done
                   </Button>
-                </div>
+                </>
               )}
-            </li>
-          );
-        })}
-      </ul>
-    </div>
+              <Button
+                type="button"
+                variant="ghost-foreground"
+                size="control"
+                onClick={() => setReading(null)}
+              >
+                Cancel
+              </Button>
+            </div>
+          </section>
+        );
+      })}
+    </>
   );
 }

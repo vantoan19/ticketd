@@ -185,7 +185,7 @@ describe("Document discussions", () => {
     render(<Harness />);
     await open();
     selectText("retried");
-    expect(screen.getByText("retried", { selector: "q" })).toBeTruthy();
+    expect(screen.getByText("“retried”")).toBeTruthy();
     fireEvent.change(screen.getByRole("textbox", { name: "New comment" }), {
       target: { value: "Always?" },
     });
@@ -223,7 +223,7 @@ describe("Document discussions", () => {
     render(<Harness />);
     await open();
     expect(await screen.findByText("Passage changed")).toBeTruthy();
-    expect(screen.getByText("retried", { selector: "q" })).toBeTruthy();
+    expect(screen.getByText("“retried”")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Move discussion" }));
     const attach = await screen.findByRole<HTMLButtonElement>("button", {
       name: "Attach here",

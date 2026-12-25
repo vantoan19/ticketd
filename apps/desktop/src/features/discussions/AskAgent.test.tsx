@@ -332,9 +332,9 @@ describe("asking a saved Agent from a discussion", () => {
     const quoted = await screen.findByRole("region", {
       name: "Quoted from the Document",
     });
-    expect(
-      screen.getByRole("region", { name: "Instructions" }).textContent,
-    ).toContain("You are Payment Reviewer.");
+    screen.getByRole("checkbox", {
+      name: "Include Payment Reviewer’s instructions",
+    });
     fireEvent.click(quoted.querySelector("input")!);
     fireEvent.click(
       screen.getByRole("button", { name: "Send to Payment Reviewer" }),

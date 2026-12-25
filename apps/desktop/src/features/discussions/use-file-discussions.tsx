@@ -256,7 +256,11 @@ export function useFileDiscussions({
     if (!pinned) return { label: "Discussion", text: words, lost: moved(item) };
     // Words are filed under their place; a place with none is quoted by name.
     return {
-      label: words ? regionName(item) : pinned.filename,
+      label: moved(item)
+        ? "Original passage"
+        : words
+          ? regionName(item)
+          : pinned.filename,
       text: words || `${regionName(item)} · ${pinned.filename}`,
       lost: moved(item),
     };
