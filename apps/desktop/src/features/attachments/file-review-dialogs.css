@@ -18,7 +18,9 @@
 }
 
 /* Clean up: the choice is reversible, and the protected files say why. */
-.ui-dialog:has([data-file-dialog="cleanup"]) .dialog-shell-body {
+.ui-dialog:has([data-file-dialog="cleanup"])
+  .dialog-shell-form
+  .dialog-shell-body {
   gap: 0;
   padding: 8px 8px 16px;
 }
@@ -28,7 +30,7 @@
   gap: 12px;
   align-items: center;
   min-height: 32px;
-  padding-inline: 8px;
+  padding: 4px 8px 8px;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   cursor: pointer;

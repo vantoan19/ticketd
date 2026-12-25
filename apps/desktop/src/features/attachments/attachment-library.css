@@ -65,11 +65,12 @@
   [role="radio"] {
   padding-inline: 6px;
 }
-.attachment-workspace[data-narrow]
-  .attachment-list-pane
-  > [data-slot="pane-header"][data-collapsed]
-  .ui-shell-notice-slot:empty {
+/* An empty notice slot takes no room, and the shell's own buttons are the pane's size. */
+.attachment-workspace .ui-pane-header .ui-shell-notice-slot:empty {
   display: none;
+}
+.attachment-workspace .shell-nav .ui-button {
+  min-width: 28px;
 }
 /* Search takes the space used by the notice and its gap while the slot is empty. */
 .attachment-list-pane
@@ -529,13 +530,6 @@
 }
 .attachment-list-scroll .ui-search-match {
   border-radius: var(--tag-radius);
-}
-
-/* Quarantine needs the whole header for its way back and its name. */
-.attachment-list-pane
-  .ui-pane-header:has(.ui-return-crumb)
-  .ui-shell-notice-slot:empty {
-  display: none;
 }
 
 /* A row's still is cropped about its middle; a drawing is shown whole. */
