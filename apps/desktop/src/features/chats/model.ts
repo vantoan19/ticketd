@@ -2184,7 +2184,7 @@ export function subAgentLabel(
 
 export type SubAgentSecondLine = {
   text: string | undefined;
-  tone?: "error";
+  tone?: "error" | "attention";
 };
 
 /**
@@ -2209,8 +2209,10 @@ export function subAgentSecondLine(
   waiting: { needsApproval?: boolean; needsReply?: boolean },
 ): SubAgentSecondLine {
   const latest = record?.runs === run.run;
-  if (latest && waiting.needsApproval) return { text: "Needs your approval" };
-  if (latest && waiting.needsReply) return { text: "Needs your answer" };
+  if (latest && waiting.needsApproval)
+    return { text: "Needs your approval", tone: "attention" };
+  if (latest && waiting.needsReply)
+    return { text: "Needs your answer", tone: "attention" };
   if (run.status === "running") {
     return { text: (latest && record?.current_step) || "Starting…" };
   }

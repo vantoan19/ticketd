@@ -3926,7 +3926,10 @@ test("usage limit waiting card lets you opt in to continue once, hides Continue 
       ),
     );
     const scheduledText = await screen.findByText(
-      `Continues at ${sameClock}. If ticketd is closed then, it continues when ticketd next starts.`,
+      (_, node) =>
+        node?.tagName === "SPAN" &&
+        node.textContent ===
+          `Continues at ${sameClock}. If ticketd is closed then, it continues when ticketd next starts.`,
     );
     const scheduled = scheduledText.closest('[role="status"]') as HTMLElement;
     expect(scheduled).toBeTruthy();

@@ -558,7 +558,7 @@ test("sub-agent view puts ActivityDock above its hairline card and keeps calm St
     }),
   ).toBeTruthy();
   expect(chatsRoles).toMatch(
-    /\.chat-tray > \.chat-subagent-foot\s*\{[^}]*border-radius:\s*var\(--radius-card\);[^}]*background:\s*var\(--surface\);/,
+    /\.chat-tray > \.chat-subagent-foot\s*\{[^}]*border-radius:\s*var\(--radius-panel\);[^}]*background:\s*var\(--surface\);/,
   );
 });
 

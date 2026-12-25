@@ -229,8 +229,12 @@ test("running, failed, stopped, lost and resumed rows say so in their suffix", a
   await open(failedChat());
   expandFoldedTurn();
   expect(rowText(/^Sub-agent Review the retry backoff, failed/)).toMatch(
-    /Review the retry backoff.* · Failed/,
+    /Review the retry backoff/,
   );
+  const failedRow = row(/^Sub-agent Review the retry backoff, failed/).closest(
+    ".chat-subagent-row",
+  );
+  expect(failedRow?.querySelector(".chat-subagent-state-error")).toBeTruthy();
 });
 
 test("Antigravity's sub-agent shows its duration when it finishes", async () => {

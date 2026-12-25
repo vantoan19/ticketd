@@ -101,6 +101,13 @@ type Entry = { key: string; part: Part; started: string; ended: string } & (
 const endedPart = (state: BackgroundTask["state"] | SubAgent["status"]) =>
   state === "failed" || state === "lost" ? 2 : 3;
 
+function branchContains(branch: AgentBranch, id: string): boolean {
+  return (
+    branch.agent.id === id ||
+    branch.children.some((child) => branchContains(child, id))
+  );
+}
+
 /**
  * One owner's sub-agents and tasks in one order: what needs you, what runs (in
  * the order it started), what failed or was lost, then what finished, the newest
@@ -435,6 +442,12 @@ export function SubAgentTree({
     ? []
     : running.slice(RUNNING_CAP).map((entry) => entry.key);
   const finished = entries.filter((entry) => entry.part === 3);
+  const selectedInFinished =
+    selected != null &&
+    finished.some(
+      (entry) => entry.branch && branchContains(entry.branch, selected),
+    );
+  const revealFinished = showEarlier || selectedInFinished;
   const shown = entries.filter(
     (entry) => entry.part < 3 && !overflow.includes(entry.key),
   );
@@ -645,7 +658,7 @@ export function SubAgentTree({
                     type="button"
                     className="rail-row-more"
                     data-chat-tree-more=""
-                    aria-expanded={showEarlier}
+                    aria-expanded={revealFinished}
                     aria-controls={groupId}
                     onClick={() =>
                       setState((current) => ({
@@ -660,7 +673,7 @@ export function SubAgentTree({
                 </li>
               )}
               {filter === "all" &&
-                showEarlier &&
+                revealFinished &&
                 finished.map((entry) => (
                   <Row key={entry.key} entry={entry} controls={controls} />
                 ))}

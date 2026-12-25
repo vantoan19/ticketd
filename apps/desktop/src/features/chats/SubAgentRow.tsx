@@ -1,5 +1,5 @@
 import { Fragment, memo, useContext, useId, useState } from "react";
-import { Bot, Check, ChevronRight, LoaderCircle } from "@/lib/icons";
+import { Bot, Check, ChevronRight, LoaderCircle, X } from "@/lib/icons";
 import {
   Popover,
   PopoverContent,
@@ -166,7 +166,8 @@ export const SubAgentRow = memo(function SubAgentRow({
   const title = record?.title ?? "Sub-agent";
   const clock = subAgentClock(item, now);
   const suffix = subAgentSuffix(item, record, now).filter(
-    (part) => part.text !== clock,
+    (part) =>
+      part.text !== clock && !(item.status === "failed" && part.outcome),
   );
   const linkedTickets = record?.linked_tickets ?? [];
   const model = record?.capabilities.model ? record.model : undefined;
@@ -279,6 +280,11 @@ export const SubAgentRow = memo(function SubAgentRow({
         ) : item.status === "completed" &&
           record?.capabilities.end !== false ? (
           <Check size={14} className="chat-subagent-state-icon" />
+        ) : item.status === "failed" ? (
+          <X
+            size={14}
+            className="chat-subagent-state-icon chat-subagent-state-error"
+          />
         ) : null}
         <ChevronRight size={14} className="chat-chevron" aria-hidden />
       </span>

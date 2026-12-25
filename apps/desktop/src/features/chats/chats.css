@@ -808,6 +808,12 @@
   gap: 8px;
   padding: 8px 8px 8px 16px;
 }
+.chat-branch-banner-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
 .chat-branch-attachments {
   display: flex;
   flex-wrap: wrap;
@@ -2084,8 +2090,8 @@ button.web-source-pill {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 28px;
-  padding: 0 8px 0 16px;
+  min-height: 44px;
+  padding: 8px 8px 8px 16px;
 }
 .chat-tray-top .chat-dock-slot-content > [data-slot="alert"],
 .floating-composer-pill > [data-slot="alert"] {
@@ -2113,6 +2119,19 @@ button.web-source-pill {
   margin-top: 8px;
   margin-inline: -16px;
   padding: 10px 16px;
+}
+.chat-tray-top
+  .chat-dock-slot-content
+  > [data-slot="alert"]
+  > [data-slot="alert-actions"][data-layout="footer"]
+  > .ui-footer-leading
+  > .ui-button-ghost:first-child,
+.floating-composer-pill
+  > [data-slot="alert"]
+  > [data-slot="alert-actions"][data-layout="footer"]
+  > .ui-footer-leading
+  > .ui-button-ghost:first-child {
+  margin-inline-start: -10px;
 }
 .chat-tray-whisper {
   display: flex;

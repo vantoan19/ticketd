@@ -1481,8 +1481,27 @@ test("UI polish contracts: branch banner corners, F2 wait-card footers, on-grid 
     /\.chat-subagent-card-body\s*\{[^}]*overflow-wrap:\s*anywhere;/,
   );
   expect(chatsRoles).toMatch(
-    /\[data-chat-rail\] \.rail-kv-value\s*\{[^}]*font-weight:\s*400;/,
+    /\[data-chat-rail\] \.rail-kv-value\s*\{[^}]*font-weight:\s*500;/,
   );
+  expect(chatsRoles).toMatch(
+    /\.chat-subagent-title\s*\{[^}]*font-weight:\s*500;/,
+  );
+  expect(chatsRoles).toMatch(
+    /\.chat-subagent-detail\[data-tone="attention"\]\s*\{[^}]*color:\s*var\(--icon-caution\);[^}]*font-weight:\s*500;/,
+  );
+  expect(chatsRoles).toMatch(
+    /\.chat-subagent-group\s*\{[^}]*border-radius:\s*var\(--radius-panel\);/,
+  );
+  expect(chatsRoles).toMatch(
+    /\.chat-subagent-brief\s*\{[^}]*border-radius:\s*var\(--radius-panel\);/,
+  );
+  expect(chatsRoles).toMatch(
+    /\.chat-subagent-card\s*\{[^}]*border-radius:\s*var\(--radius-panel\);/,
+  );
+  expect(chatsRoles).toMatch(
+    /\.chat-tray > \.chat-subagent-foot\s*\{[^}]*border-radius:\s*var\(--radius-panel\);/,
+  );
+  expect(chatsRoles).toMatch(/\.chat-continue-line/);
   expect(chatsRoles).not.toMatch(
     /:is\(\.chat-request-footer, \.chat-option\) \.ui-button-key-hint/,
   );

@@ -18,8 +18,10 @@ import {
   ArrowUpRight,
   Check,
   ChevronDown,
+  Clock,
   Copy,
   LoaderCircle,
+  Pencil,
   Trash2,
   UserRound,
   X,
@@ -481,7 +483,11 @@ export function ProblemNotice({
                   ) : action === "check" ? (
                     <Button
                       key={action}
-                      variant="outline"
+                      variant={
+                        trailingActions.includes("continue")
+                          ? "ghost"
+                          : "outline"
+                      }
                       size={actionSize}
                       onClick={() => onAction(action)}
                     >
@@ -520,9 +526,14 @@ export function ProblemNotice({
                       ref={action === "resume" ? resumeButton : undefined}
                       onClick={() => onAction(action)}
                     >
-                      {action === "continue" && problem.resets_at != null
-                        ? continueButtonLabel(problem.resets_at, limitTick)
-                        : ACTION_LABEL[action]}
+                      {action === "continue" && problem.resets_at != null ? (
+                        <>
+                          <Clock aria-hidden />
+                          {continueButtonLabel(problem.resets_at, limitTick)}
+                        </>
+                      ) : (
+                        ACTION_LABEL[action]
+                      )}
                     </Button>
                   ),
                 )}
@@ -2164,29 +2175,41 @@ function Conversation({
                     <p>{editingBranch.error.sentence}</p>
                   </WaitingCard>
                 )}
-                {chat.continue_at && (
-                  <div
-                    className="chat-line chat-continue-line"
-                    role="status"
-                    data-continue-scheduled=""
-                  >
-                    <span>{scheduledContinueText(chat.continue_at)}</span>
-                    <span className="chat-spacer" />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="compact"
-                      onClick={() =>
-                        quietly(
-                          client.cancelContinue(id),
-                          "cancel scheduled continuation",
-                        )
-                      }
-                    >
-                      Cancel
-                    </Button>
-                  </div>
-                )}
+                {chat.continue_at &&
+                  (() => {
+                    const full = scheduledContinueText(chat.continue_at);
+                    const splitAt = full.indexOf(". ");
+                    const lead =
+                      splitAt >= 0 ? full.slice(0, splitAt + 1) : full;
+                    const rest = splitAt >= 0 ? full.slice(splitAt + 1) : "";
+                    return (
+                      <div
+                        className="chat-line chat-continue-line"
+                        role="status"
+                        data-continue-scheduled=""
+                      >
+                        <Clock size={14} className="shrink-0" aria-hidden />
+                        <span>
+                          <strong className="chat-continue-lead">{lead}</strong>
+                          {rest}
+                        </span>
+                        <span className="chat-spacer" />
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="compact"
+                          onClick={() =>
+                            quietly(
+                              client.cancelContinue(id),
+                              "cancel scheduled continuation",
+                            )
+                          }
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    );
+                  })()}
                 {!problem && !recoverAccount && !chat.continue_at && (
                   <ChatUsageProblem
                     harnessId={chat.harness.id}
@@ -2326,9 +2349,12 @@ function Conversation({
                   editingBranch ? (
                     <>
                       <div className="chat-branch-banner" role="status">
-                        <span>
-                          Sending starts a new Chat from here. This Chat and
-                          your files stay as they are.
+                        <span className="chat-branch-banner-lead">
+                          <Pencil size={14} className="shrink-0" aria-hidden />
+                          <span>
+                            Sending starts a new Chat from here. This Chat and
+                            your files stay as they are.
+                          </span>
                         </span>
                         <IconButton
                           type="button"

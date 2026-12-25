@@ -787,7 +787,8 @@ button.chat-steps:hover .chat-step-command {
 .floating-composer-pill > [data-slot="alert"],
 .chat-activity > :is(section, [data-request]),
 .chat-wait-card,
-.chat-needs-elsewhere {
+.chat-needs-elsewhere,
+.chat-continue-line {
   border-radius: var(--radius-panel);
   background: var(--surface);
   box-shadow: var(--shadow-border-base);
@@ -802,6 +803,10 @@ button.chat-steps:hover .chat-step-command {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
+}
+.chat-continue-lead {
+  color: var(--foreground);
+  font-weight: 500;
 }
 .chat-activity {
   font-size: var(--text-ui);
@@ -1326,7 +1331,7 @@ button.chat-steps:hover .chat-step-command {
 }
 .chat-subagent-group {
   border: 1px solid var(--border);
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-panel);
   background: var(--surface);
 }
 .chat-subagent-group > .chat-subagent-row + .chat-subagent-row {
@@ -1346,14 +1351,14 @@ button.chat-steps:hover .chat-step-command {
 .chat-subagent-group
   > .chat-subagent-row:first-child
   > .chat-subagent:focus-visible::after {
-  border-top-left-radius: var(--radius-card);
-  border-top-right-radius: var(--radius-card);
+  border-top-left-radius: var(--radius-panel);
+  border-top-right-radius: var(--radius-panel);
 }
 .chat-subagent-group
   > .chat-subagent-row:last-child
   > .chat-subagent:focus-visible::after {
-  border-bottom-left-radius: var(--radius-card);
-  border-bottom-right-radius: var(--radius-card);
+  border-bottom-left-radius: var(--radius-panel);
+  border-bottom-right-radius: var(--radius-panel);
 }
 .chat-subagent-badge {
   border-radius: var(--radius-pill);
@@ -1363,6 +1368,7 @@ button.chat-steps:hover .chat-step-command {
 }
 .chat-subagent-title {
   color: var(--foreground);
+  font-weight: 500;
 }
 .chat-subagent .chat-step-suffix {
   font-variant-numeric: tabular-nums;
@@ -1448,7 +1454,7 @@ button.chat-steps:hover .chat-step-command {
 }
 .chat-subagent-brief {
   border: 1px solid var(--border);
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-panel);
   background: var(--surface);
 }
 .chat-subagent-brief .chat-brief-text {
@@ -1491,7 +1497,7 @@ button.chat-steps:hover .chat-step-command {
 }
 .chat-subagent-card {
   border: 1px solid var(--border);
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-panel);
   background: var(--surface);
 }
 .chat-subagent-card-head {
@@ -1541,7 +1547,7 @@ button.chat-steps:hover .chat-step-command {
 }
 .chat-tray > .chat-subagent-foot {
   border: 1px solid var(--border);
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-panel);
   background: var(--surface);
 }
 .chat-subagent-actions [type="submit"]:disabled {
@@ -1557,6 +1563,13 @@ button.chat-steps:hover .chat-step-command {
   line-height: var(--text-caption-line);
 }
 .chat-subagent-detail[data-tone="error"] {
+  color: var(--error-foreground);
+}
+.chat-subagent-detail[data-tone="attention"] {
+  color: var(--icon-caution);
+  font-weight: 500;
+}
+.chat-subagent-state-error {
   color: var(--error-foreground);
 }
 .chat-subagent-pill .chat-plan-pill-count {
@@ -2047,7 +2060,7 @@ button.chat-steps:hover .chat-step-command {
   color: var(--foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
-  font-weight: 400;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
