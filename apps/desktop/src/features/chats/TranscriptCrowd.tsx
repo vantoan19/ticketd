@@ -47,8 +47,10 @@ export function TranscriptCrowd({
   const [toggled, setToggled] = useState(() => opened.get(id) ?? false);
   const open = toggled || Boolean(searched);
   const stateOf = (row: TurnRow): State => {
-    if (row.kind === "sub_agent")
-      return branch(row.item.sub_agent)?.approval ? "needs" : row.item.status;
+    if (row.kind === "sub_agent") {
+      const at = branch(row.item.sub_agent);
+      return at?.approval || at?.question ? "needs" : row.item.status;
+    }
     if (row.kind !== "step") return "completed";
     const task = tasks.find((one) => one.tool_id === row.step.toolId);
     return task?.state ?? "completed";

@@ -10179,6 +10179,39 @@ async fn follow_up_sent_while_a_setting_is_pending_queues_once_when_the_turn_sta
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_question_with_one_choice_also_takes_written_words() {
+    let f = Fixture::new().await;
+    let id = f.chats.create(f.input("Plan")).await.unwrap().chat_id;
+    settle().await;
+    f.emit(EventKind::InteractionRequested(InteractionRequest {
+        request: NativeRequestId::new("one"),
+        turn: Some(turn()),
+        owner: None,
+        item: None,
+        kind: InteractionKind::Question {
+            questions: vec![ticketd_chat_host::Question {
+                id: "where".to_owned(),
+                prompt: "Where?".to_owned(),
+                options: vec![choice("Here", None), choice("There", None)],
+                multi_select: false,
+            }],
+        },
+        detail: None,
+    }))
+    .await;
+    let (opened, _seen) = f.open(&id).await;
+    let item = opened
+        .snapshot
+        .items
+        .iter()
+        .find(|item| matches!(item, Item::Request { .. }))
+        .unwrap();
+    let item = serde_json::to_value(item).unwrap();
+    assert_eq!(item["free_text"], true);
+    assert_eq!(item["options"][1]["id"], "There");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_question_in_parts_is_answered_part_by_part() {
     let f = Fixture::new().await;
     let id = f.chats.create(f.input("Plan")).await.unwrap().chat_id;

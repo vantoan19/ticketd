@@ -197,6 +197,9 @@ import {
   turnStatus,
   visibleChatProblem,
   prioritizeRequest,
+  shownRequestIndex,
+  REQUEST_WAIT,
+  type RequestSelection,
   type NoticeAction,
   type PendingRequest,
   type TranscriptPart,
@@ -771,15 +774,15 @@ function Conversation({
     void run(action, name).catch(() => {});
   // Filled in once the composer's draft is at hand, further down.
   const messageAgain = useRef<{
-    send: (text: string) => void;
-    edit: (text: string) => void;
+    send: (queuedId: string) => void;
+    edit: (queuedId: string) => void;
   } | null>(null);
   const takesMessages = chat.has_composer && chat.retention !== "trashed";
   const actions = useMemo<TranscriptActions>(
     () => ({
       ...(takesMessages && {
-        sendAgain: (text: string) => messageAgain.current?.send(text),
-        editAgain: (text: string) => messageAgain.current?.edit(text),
+        sendAgain: (queuedId: string) => messageAgain.current?.send(queuedId),
+        editAgain: (queuedId: string) => messageAgain.current?.edit(queuedId),
       }),
       saveAsDocument: setSaving,
       savePlan: setSaving,
@@ -914,31 +917,31 @@ function Conversation({
   }, [picked]);
   const retrySend = useRef<(() => void) | null>(null);
   const dock = useRef<HTMLDivElement>(null);
-  // The pane's status line rises from the transcript, 8px above the tray, so
-  // it never covers the composer's controls (DESIGN.md section 12).
   // The transcript's items leave sub-agents' own out, so their requests are
   // read from everything the Chat holds.
   const agentRequests = useMemo(
     () =>
       all.filter(
         (item) =>
-          item.kind === "request" &&
-          item.request === "approval" &&
-          item.state === "pending" &&
-          !!item.owner,
+          item.kind === "request" && item.state === "pending" && !!item.owner,
       ),
     [all],
   );
-  const waitingAgents = useMemo(
-    () =>
-      new Set(
-        agentRequests.flatMap((item) =>
-          item.kind === "request" && item.owner ? [item.owner] : [],
-        ),
-      ),
-    [agentRequests],
-  );
+  const waitingAgents = useMemo(() => {
+    const waits = new Map<string, string>();
+    for (const item of agentRequests)
+      // An approval is named first when one sub-agent has both.
+      if (
+        item.kind === "request" &&
+        item.owner &&
+        waits.get(item.owner) !== REQUEST_WAIT.approval
+      )
+        waits.set(item.owner, REQUEST_WAIT[item.request]);
+    return waits;
+  }, [agentRequests]);
   const [tray, setTray] = useState<HTMLDivElement | null>(null);
+  // The pane's status line rises from the transcript, 8px above the tray, so
+  // it never covers the composer's controls (DESIGN.md section 12).
   useStatusLineAbove(tray);
   // Opening a Chat whose opener left (a list row re-sorted, a pane swapped)
   // must not strand the keyboard on the page: the message box takes it.
@@ -1072,9 +1075,19 @@ function Conversation({
   const [notifiedRequest] = useState(() =>
     focusRequest ? pending[0]?.id : undefined,
   );
-  const question = pending.find(
-    (item) => item.request === "question" && item.free_text,
-  );
+  const dockTarget =
+    requestTarget ??
+    (notifiedRequest !== undefined ? { id: notifiedRequest } : null);
+  const requestSelection = useState<RequestSelection>({
+    selectedId: null,
+    targetKey: null,
+  });
+  // The message box answers a question only while that question is the card on
+  // screen: an answer never reaches one the person cannot see.
+  const shown =
+    pending[shownRequestIndex(pending, requestSelection[0], dockTarget)];
+  const question =
+    shown?.request === "question" && shown.free_text ? shown : undefined;
   const draft = draftOf(client, id);
   const questionDrafts = draft.questions;
   const answerDrafts = useSyncExternalStore(
@@ -1347,24 +1360,25 @@ function Conversation({
     setAsked(null);
     return action;
   };
+  // Sends already on their way, so a second press sends nothing more.
+  const sendingQueued = useRef(new Map<string, Promise<void>>());
+  const sendQueued = (queuedId: string) => {
+    let sending = sendingQueued.current.get(queuedId);
+    if (!sending) {
+      sending = run(
+        client.sendQueuedNow(id, queuedId),
+        "send the queued message",
+      )
+        .then(() => {})
+        .finally(() => sendingQueued.current.delete(queuedId));
+      sendingQueued.current.set(queuedId, sending);
+    }
+    return sending;
+  };
   useLayoutEffect(() => {
     messageAgain.current = {
-      send: (text) =>
-        void run(
-          sent(client[isLive(chat) ? "queue" : "send"](id, text)),
-          "send the message",
-        ).catch(() => {}),
-      // Words already in the message box stay above the older ones.
-      edit: (text) => {
-        const current = draft.snapshot();
-        if (
-          draft.setText(
-            current.text.trim() ? `${current.text}\n\n${text}` : text,
-            current.tokens,
-          )
-        )
-          requestAnimationFrame(focusEdit);
-      },
+      send: (queuedId) => void sent(sendQueued(queuedId)).catch(() => {}),
+      edit,
     };
   });
   const submitMessage = async (
@@ -1813,12 +1827,8 @@ function Conversation({
                 <ActivityDock
                   chat={chat}
                   showQueue={false}
-                  focusTarget={
-                    requestTarget ??
-                    (notifiedRequest !== undefined
-                      ? { id: notifiedRequest }
-                      : null)
-                  }
+                  focusTarget={dockTarget}
+                  selection={requestSelection}
                   focusFirst={
                     onRequestsAnswered && answeredRequestGone
                       ? claimAnswerFocus
@@ -1868,12 +1878,7 @@ function Conversation({
                 queue={
                   <ChatQueueSection
                     chat={chat}
-                    onSendNow={(queuedId) =>
-                      run(
-                        client.sendQueuedNow(id, queuedId),
-                        "send the queued message",
-                      ).then(() => {})
-                    }
+                    onSendNow={sendQueued}
                     onReorder={(expected, order) =>
                       run(
                         client.reorderQueued(id, expected, order),
@@ -1988,10 +1993,7 @@ function Conversation({
                 onSteerHead={() => {
                   const head = steerableQueued(chat);
                   if (!recoverAccount && head && turnRuns(chat))
-                    run(
-                      client.sendQueuedNow(id, head.id),
-                      "send the queued message",
-                    ).catch(() => {});
+                    void sendQueued(head.id).catch(() => {});
                 }}
                 {...(pending.length > 0 &&
                   !hasAttachments && {
