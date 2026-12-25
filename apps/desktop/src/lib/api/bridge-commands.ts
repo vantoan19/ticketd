@@ -101,6 +101,8 @@ export type BridgeCommand =
   | "chat_capture_dropped_file"
   | "chat_change_setting"
   | "chat_check_again"
+  | "chat_schedule_continue"
+  | "chat_cancel_continue"
   | "chat_check_queue_edits"
   | "chat_close"
   | "chat_confirm_queue_edit"

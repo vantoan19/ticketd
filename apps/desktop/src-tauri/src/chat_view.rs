@@ -496,8 +496,8 @@ pub enum Item {
 
 #[cfg_attr(test, derive(ts_rs::TS))]
 /// Who started a turn the person did not: the Chat's harness resuming the main agent by
-/// itself (`harness`) or ticketd waking it (`ticketd`), and the sub-agent whose finish it
-/// follows when that is known.
+/// itself (`harness`), ticketd waking it after a sub-agent finished (`ticketd`), or
+/// ticketd continuing it after a usage limit reset (`ticketd_continue`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TurnOriginView {
     pub by: &'static str,
@@ -640,6 +640,11 @@ pub struct ChatState {
     /// Set while ticketd holds a note on lost sub-agents for the next message.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restart_notice: Option<RestartNotice>,
+    #[cfg_attr(test, ts(optional))]
+    /// RFC 3339 UTC time when the person asked ticketd to continue this Chat after a
+    /// usage limit resets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub continue_at: Option<String>,
     pub problem: Option<Problem>,
     #[cfg_attr(test, ts(optional))]
     /// A storage failure when another problem already has the main notice.
@@ -2801,6 +2806,7 @@ fn turn_item(turn: &ChatTurn) -> Item {
             by: match origin.by {
                 ChatTurnStarter::Harness => "harness",
                 ChatTurnStarter::Ticketd => "ticketd",
+                ChatTurnStarter::TicketdContinue => "ticketd_continue",
             },
             sub_agent: origin.sub_agent.clone(),
         }),
@@ -3546,6 +3552,7 @@ pub fn chat_state(
                 .is_some_and(|descriptor| descriptor.sub_agents.resume),
         }),
         problem,
+        continue_at: chat.continue_at.clone(),
         storage_problem,
         doing: chat
             .active_turn
@@ -4045,6 +4052,7 @@ mod tests {
             muted: false,
             pinned: false,
             restart_notice: Vec::new(),
+            continue_at: None,
             created_at: String::new(),
         }
     }

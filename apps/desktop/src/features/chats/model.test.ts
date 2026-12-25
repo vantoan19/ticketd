@@ -31,6 +31,10 @@ import {
   subAgentSecondLine,
   duration,
   problemNotice,
+  canScheduleContinue,
+  continueButtonLabel,
+  limitWhenLabel,
+  scheduledContinueText,
   mergeSteps,
   stepWords,
 } from "@/features/chats/model";
@@ -695,6 +699,51 @@ test("CH-34: a reset time reads in the computer's own clock, as message times do
   } finally {
     clock.mockRestore();
   }
+});
+
+test("continue after a usage limit formats same-day and other-day times and rejects missing or past resets", () => {
+  const now = new Date(2026, 11, 25, 18, 0).getTime();
+  const sameDay = new Date(2026, 11, 25, 19, 31).getTime() / 1000;
+  const nextDay = new Date(2026, 11, 26, 9, 5).getTime() / 1000;
+  const past = new Date(2026, 11, 25, 17, 59).getTime() / 1000;
+
+  expect(
+    canScheduleContinue(hostProblem({ kind: "usage_limit" }, "Codex"), now),
+  ).toBe(false);
+  expect(
+    canScheduleContinue(
+      hostProblem({ kind: "usage_limit", resets_at: past }, "Codex"),
+      now,
+    ),
+  ).toBe(false);
+  expect(
+    canScheduleContinue(
+      hostProblem({ kind: "usage_limit", resets_at: sameDay }, "Codex"),
+      now,
+    ),
+  ).toBe(true);
+
+  const sameClock = new Date(sameDay * 1000).toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  const nextDayClock = `${shortDay(nextDay)} at ${new Date(
+    nextDay * 1000,
+  ).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+  expect(limitWhenLabel(sameDay, now)).toBe(`at ${sameClock}`);
+  expect(continueButtonLabel(sameDay, now)).toBe(`Continue at ${sameClock}`);
+  expect(
+    scheduledContinueText(new Date(sameDay * 1000).toISOString(), now),
+  ).toBe(
+    `Continues at ${sameClock}. If ticketd is closed then, it continues when ticketd next starts.`,
+  );
+  expect(limitWhenLabel(nextDay, now)).toBe(`on ${nextDayClock}`);
+  expect(continueButtonLabel(nextDay, now)).toBe(`Continue on ${nextDayClock}`);
+  expect(
+    scheduledContinueText(new Date(nextDay * 1000).toISOString(), now),
+  ).toBe(
+    `Continues on ${nextDayClock}. If ticketd is closed then, it continues when ticketd next starts.`,
+  );
 });
 
 /** The day as the computer's own locale writes it. */

@@ -3863,6 +3863,106 @@ test.each([
   },
 );
 
+test("usage limit waiting card lets you opt in to continue once, hides Continue when missing or past, and collapses to Cancel line", async () => {
+  const fixedNow = new Date(2026, 11, 25, 18, 0).getTime();
+  const sameDay = new Date(2026, 11, 25, 19, 31).getTime() / 1000;
+  const nextDay = new Date(2026, 11, 26, 10, 15).getTime() / 1000;
+  const past = new Date(2026, 11, 25, 17, 0).getTime() / 1000;
+  const sameClock = new Date(sameDay * 1000).toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  const nextDayStr = new Date(nextDay * 1000).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+  });
+  const nextClock = new Date(nextDay * 1000).toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  const dateSpy = vi.spyOn(Date, "now").mockReturnValue(fixedNow);
+  try {
+    const client = await open(
+      one(
+        {
+          id: "c-limit",
+          title: "Rate limit chat",
+          harness: { id: "codex", name: "Codex" },
+          activity: "failed",
+          problem: {
+            kind: "usage_limit",
+            past: true,
+            resets_at: sameDay,
+          },
+        },
+        [youSaid],
+      ),
+    );
+    const schedule = vi.spyOn(client, "scheduleContinue");
+    const cancel = vi.spyOn(client, "cancelContinue");
+
+    const card = await screen.findByRole("alert");
+    expect(card.textContent).toContain("Codex reached your usage limit");
+    expect(card.textContent).toContain(`Resets at ${sameClock}`);
+    // Fact appears once on the card.
+    expect(card.textContent?.split(`Resets at ${sameClock}`)).toHaveLength(2);
+    const buttons = within(card).getAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      "Check again",
+      `Continue at ${sameClock}`,
+    ]);
+
+    fireEvent.click(buttons[1]!);
+    await waitFor(() =>
+      expect(schedule).toHaveBeenCalledWith(
+        "c-limit",
+        new Date(sameDay * 1000).toISOString(),
+      ),
+    );
+    const scheduledText = await screen.findByText(
+      `Continues at ${sameClock}. If ticketd is closed then, it continues when ticketd next starts.`,
+    );
+    const scheduled = scheduledText.closest('[role="status"]') as HTMLElement;
+    expect(scheduled).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    fireEvent.click(within(scheduled).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith("c-limit"));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+
+    // Another day includes the date on the button.
+    act(() =>
+      client.patch("c-limit", {
+        problem: { kind: "usage_limit", past: true, resets_at: nextDay },
+      }),
+    );
+    expect(
+      await screen.findByRole("button", {
+        name: `Continue on ${nextDayStr} at ${nextClock}`,
+      }),
+    ).toBeTruthy();
+
+    // Past or missing reset time shows only Check again.
+    act(() =>
+      client.patch("c-limit", {
+        problem: { kind: "usage_limit", past: true, resets_at: past },
+      }),
+    );
+    expect(screen.queryByRole("button", { name: /^Continue/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
+
+    act(() =>
+      client.patch("c-limit", {
+        problem: { kind: "usage_limit", past: true, resets_at: null },
+      }),
+    );
+    expect(screen.queryByRole("button", { name: /^Continue/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
+  } finally {
+    dateSpy.mockRestore();
+  }
+});
+
 const failedRun: Step = {
   kind: "run",
   target: "npm run test:all",

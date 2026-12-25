@@ -647,7 +647,7 @@ export type TranscriptPart =
   | {
       kind: "started";
       key: string;
-      by: "harness" | "ticketd";
+      by: "harness" | "ticketd" | "ticketd_continue";
       subAgent: string | undefined;
     };
 
@@ -1668,6 +1668,7 @@ export function composerPlaceholder(
 
 export type NoticeAction =
   | "check"
+  | "continue"
   | "copy-command"
   | "help"
   | "resend"
@@ -1884,6 +1885,43 @@ export function resetTime(seconds: number | null | undefined): string {
   const at = new Date(seconds * 1000);
   if (Number.isNaN(at.getTime())) return "";
   return `on ${shortDay(at)} at ${formatTime(at)}`;
+}
+
+/** True when a usage limit carries a valid reset time that is still in the future. */
+export function canScheduleContinue(
+  problem: Problem | null | undefined,
+  now = Date.now(),
+): problem is Problem & { resets_at: number } {
+  return (
+    problem?.kind === "usage_limit" &&
+    problem.resets_at != null &&
+    Number.isFinite(problem.resets_at) &&
+    problem.resets_at * 1000 > now
+  );
+}
+
+/** "at 7:31 PM" for today, or "on Dec 26 at 7:31 PM" for another local calendar day. */
+export function limitWhenLabel(seconds: number, now = Date.now()): string {
+  const at = new Date(seconds * 1000);
+  if (Number.isNaN(at.getTime())) return "";
+  const clock = formatTime(at);
+  return at.toDateString() === new Date(now).toDateString()
+    ? `at ${clock}`
+    : `on ${shortDay(at)} at ${clock}`;
+}
+
+export function continueButtonLabel(seconds: number, now = Date.now()): string {
+  return `Continue ${limitWhenLabel(seconds, now)}`;
+}
+
+export function scheduledContinueText(
+  continueAtIso: string,
+  now = Date.now(),
+): string {
+  const ms = Date.parse(continueAtIso);
+  if (Number.isNaN(ms))
+    return "Continues when the usage limit resets. If ticketd is closed then, it continues when ticketd next starts.";
+  return `Continues ${limitWhenLabel(ms / 1000, now)}. If ticketd is closed then, it continues when ticketd next starts.`;
 }
 
 /**

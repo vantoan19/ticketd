@@ -773,6 +773,7 @@ pub fn run() -> Result<(), tauri::Error> {
             tray::start(app.handle());
             chat_commands::on_notification_click(app.handle());
             chat_commands::watch_overview(app.handle());
+            chat_commands::start_continue_timer(app.handle());
             usage_scheduler::start(app.handle());
             updates::start(app.handle());
             agent_skills::refresh_at_launch();

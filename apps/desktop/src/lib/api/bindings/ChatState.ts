@@ -25,7 +25,12 @@ turn_running?: boolean,
 /**
  * Set while ticketd holds a note on lost sub-agents for the next message.
  */
-restart_notice?: RestartNotice, problem: Problem | null,
+restart_notice?: RestartNotice,
+/**
+ * RFC 3339 UTC time when the person asked ticketd to continue this Chat after a
+ * usage limit resets.
+ */
+continue_at?: string, problem: Problem | null,
 /**
  * A storage failure when another problem already has the main notice.
  */

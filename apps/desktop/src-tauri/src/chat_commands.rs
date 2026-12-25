@@ -1165,6 +1165,20 @@ pub async fn chat_check_again(bridge: State<'_, ChatBridge>, chat_id: String) ->
 }
 
 #[tauri::command]
+pub async fn chat_schedule_continue(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    continue_at: String,
+) -> Outcome<()> {
+    bridge.chats.schedule_continue(&chat_id, &continue_at).await
+}
+
+#[tauri::command]
+pub async fn chat_cancel_continue(bridge: State<'_, ChatBridge>, chat_id: String) -> Outcome<()> {
+    bridge.chats.cancel_continue(&chat_id).await
+}
+
+#[tauri::command]
 pub async fn chat_set_folder(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -1346,7 +1360,54 @@ fn page_close_keeps_running(bridge: &ChatBridge, prefs: &QuickCaptureSettings) -
 }
 
 fn chat_close_action(bridge: &ChatBridge) -> CloseAction {
-    close_action(bridge.chats.stopping(), bridge.chats.automations_on())
+    close_action(
+        bridge.chats.stopping(),
+        bridge.chats.automations_on() || bridge.chats.continues_scheduled(),
+    )
+}
+
+/// Fires scheduled usage-limit continuations once they come due (including overdue ones
+/// on startup), following the same wakeable timer pattern as reminders.
+pub fn start_continue_timer(app: &AppHandle) {
+    let chats = app.state::<ChatBridge>().chats();
+    let spawned = std::thread::Builder::new()
+        .name("chat-continue".into())
+        .spawn(move || {
+            let mut reported: Option<String> = None;
+            let mut seen = 0;
+            loop {
+                let next = chats.next_continue_due_in().and_then(|due| {
+                    if due == Some(Duration::ZERO) {
+                        let running = Arc::clone(&chats);
+                        let _ = tauri::async_runtime::block_on(running.continue_due())?;
+                        chats.next_continue_due_in()
+                    } else {
+                        Ok(due)
+                    }
+                });
+                let wait = match next {
+                    Ok(next) => {
+                        reported = None;
+                        next.map_or(crate::wake::IDLE, |due| due.min(crate::wake::IDLE))
+                    }
+                    Err(error) => {
+                        let message = error.message;
+                        if reported.as_deref() != Some(message.as_str()) {
+                            tracing::warn!(
+                                error_code = error.code,
+                                "scheduled Chat continuations could not be checked"
+                            );
+                            reported = Some(message);
+                        }
+                        crate::wake::IDLE
+                    }
+                };
+                crate::wake::CHANGED.wait(&mut seen, wait);
+            }
+        });
+    if let Err(error) = spawned {
+        tracing::error!(%error, "could not start the Chat continue timer");
+    }
 }
 
 fn keeps_running(bridge: &ChatBridge, prefs: &QuickCaptureSettings) -> bool {
@@ -1753,6 +1814,8 @@ command_family![
     chat_answer,
     chat_resolve_uncertain,
     chat_check_again,
+    chat_schedule_continue,
+    chat_cancel_continue,
     chat_set_folder,
     chat_rename,
     chat_set_retention,

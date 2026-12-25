@@ -1301,6 +1301,12 @@ impl ChatHost {
         self.ask(chat_id, Command::ResumeQueue).await
     }
 
+    /// Continues a Chat after a claimed usage-limit reset: dispatches queued messages if
+    /// any wait, or sends one short continuation prompt without saving a user message.
+    pub async fn continue_after_limit(&self, chat_id: &str) -> Result<(), HostError> {
+        self.ask(chat_id, Command::ContinueAfterLimit).await
+    }
+
     /// Sends one queued input now, alone: it steers the turn in progress or starts one,
     /// and a paused queue stays paused. Refused with `Working` while a turn that cannot
     /// be steered runs. Returns once it is held to send; delivery is reported as usual.

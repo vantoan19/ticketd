@@ -765,7 +765,7 @@ export type ChatAttachmentPreview =
  * ticketd woke it ("Started by ticketd: sub-agent finished").
  */
 export const turnOriginSchema = z.object({
-  by: z.enum(["harness", "ticketd"]),
+  by: z.enum(["harness", "ticketd", "ticketd_continue"]),
   /** The `SubAgent.id` whose finishing started the turn; the line's title opens it. */
   sub_agent: z.string().nullish(),
 });
@@ -1215,6 +1215,8 @@ export const chatStateSchema = z.object({
       resume: z.boolean(),
     })
     .nullish(),
+  /** RFC 3339 UTC time when ticketd will continue this Chat after a usage limit resets. */
+  continue_at: z.string().nullish(),
 });
 export type ChatState = z.infer<typeof chatStateSchema>;
 
@@ -1625,6 +1627,10 @@ export interface ChatClient {
   ): Promise<void>;
   /** Re-probes whatever blocked the Chat. */
   checkAgain(id: string): Promise<void>;
+  /** Schedules one continuation after a usage limit resets (RFC 3339 UTC in the future). */
+  scheduleContinue(id: string, continueAt: string): Promise<void>;
+  /** Cancels a scheduled continuation after a usage limit reset. */
+  cancelContinue(id: string): Promise<void>;
   setFolder(id: string, path: string): Promise<void>;
   rename(id: string, title: string): Promise<void>;
   archive(id: string): Promise<void>;
