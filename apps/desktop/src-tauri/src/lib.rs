@@ -725,7 +725,8 @@ pub fn run() -> Result<(), tauri::Error> {
                 }
             });
             let version = app.package_info().version.to_string();
-            let chat = chat_commands::ChatBridge::new(version);
+            let cache_dir = tauri::Manager::path(app).app_cache_dir().ok();
+            let chat = chat_commands::ChatBridge::new(version, cache_dir);
             let runner = automation_runner::AutomationRunner::new(
                 chat.chats(),
                 std::sync::Arc::new(open_workspace),

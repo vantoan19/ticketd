@@ -30,7 +30,10 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use ticketd_core::ChatAttachmentContent;
 
-use crate::install::{LaunchEnvironment, Os, parse_version};
+use crate::cli::{HarnessBinary, Locator};
+use crate::install::parse_version;
+#[cfg(test)]
+use crate::install::{LaunchEnvironment, Os};
 use crate::stdio::{Serving, spawn, spawn_configured};
 use crate::{
     Capabilities, Capability, Harness, HarnessAdapter, HarnessOptions, HarnessUsage, Inspection,
@@ -75,7 +78,8 @@ pub(crate) fn make_adapter(
         std::env::consts::EXE_SUFFIX
     ));
     if bridge.is_file() {
-        Ok(Arc::new(ClaudeAdapter::new(bridge)))
+        let locator = resources.locator.clone().unwrap_or_else(Locator::shared);
+        Ok(Arc::new(ClaudeAdapter::new(bridge).with_locator(locator)))
     } else {
         Err(missing(
             "Claude Code is unavailable: ticketd's Claude bridge is missing from this installation. Reinstall ticketd to restore it.",
@@ -91,6 +95,7 @@ use crate::OPTIONS_TTL;
 pub struct ClaudeAdapter {
     bridge: PathBuf,
     selected: Option<PathBuf>,
+    locator: Arc<Locator>,
     /// What the last check found Claude Code offers, bound to its executable path and time.
     offered: Arc<Mutex<Option<(PathBuf, HarnessOptions, Instant)>>>,
     /// Shared by every bridge it starts, so they share what `inspect` found.
@@ -103,6 +108,7 @@ impl ClaudeAdapter {
         Self {
             bridge: bridge.into(),
             selected: None,
+            locator: Locator::shared(),
             offered: Arc::default(),
             options: Options::default(),
         }
@@ -113,19 +119,30 @@ impl ClaudeAdapter {
         Self {
             bridge: bridge.into(),
             selected: Some(executable.into()),
+            locator: Arc::new(Locator::in_memory()),
             offered: Arc::default(),
             options: Options::default(),
         }
     }
 
+    /// Uses the supplied shared [`Locator`] for executable discovery.
+    pub fn with_locator(mut self, locator: Arc<Locator>) -> Self {
+        self.locator = locator;
+        self
+    }
+
     /// The installed Claude Code as an absolute path, which the bridge requires.
-    fn executable(&self) -> Option<PathBuf> {
+    async fn executable(&self) -> Option<PathBuf> {
         match &self.selected {
             Some(selected) => selected
                 .is_file()
                 .then(|| std::path::absolute(selected).ok())
                 .flatten(),
-            None => find(),
+            None => {
+                self.locator
+                    .find_harness_async(HarnessBinary::ClaudeCode)
+                    .await
+            }
         }
     }
 
@@ -149,7 +166,7 @@ impl ClaudeAdapter {
     }
 
     async fn options_at(&self, now: Instant) -> Result<HarnessOptions, String> {
-        let Some(executable) = self.executable() else {
+        let Some(executable) = self.executable().await else {
             self.clear_offered();
             return Err("Claude Code was not found".to_owned());
         };
@@ -164,14 +181,6 @@ impl ClaudeAdapter {
     }
 }
 
-/// Where Claude Code is installed, found the way Chats find it, without a bridge.
-pub(crate) fn find() -> Option<PathBuf> {
-    let found = locate(Os::current(), &LaunchEnvironment::current(), |path| {
-        path.is_file()
-    })?;
-    std::path::absolute(found).ok()
-}
-
 #[async_trait]
 impl HarnessAdapter for ClaudeAdapter {
     fn harness(&self) -> Harness {
@@ -183,7 +192,7 @@ impl HarnessAdapter for ClaudeAdapter {
     }
 
     async fn inspect(&self) -> Inspection {
-        let Some(executable) = self.executable() else {
+        let Some(executable) = self.executable().await else {
             self.clear_offered();
             return Inspection::NotInstalled;
         };
@@ -204,7 +213,7 @@ impl HarnessAdapter for ClaudeAdapter {
     }
 
     async fn read_usage(&self) -> HarnessUsage {
-        let Some(executable) = self.executable() else {
+        let Some(executable) = self.executable().await else {
             return HarnessUsage::empty(UsageState::Unavailable);
         };
         // This is an account probe. Do not capture its stderr in diagnostics.
@@ -228,7 +237,7 @@ impl HarnessAdapter for ClaudeAdapter {
     }
 
     async fn open(&self, request: OpenRequest) -> Result<OpenedRuntime, Problem> {
-        let executable = self.executable().ok_or_else(not_installed)?;
+        let executable = self.executable().await.ok_or_else(not_installed)?;
         let io = spawn(
             &self.bridge,
             &[],
@@ -361,36 +370,12 @@ fn not_installed() -> Problem {
 
 /// Where Claude Code may be, most specific first: `PATH` in order, then the folders
 /// its installers use.
+#[cfg(test)]
 fn candidates(os: Os, environment: &LaunchEnvironment) -> Vec<PathBuf> {
-    let names: &[&str] = match os {
-        // ponytail: an npm installation's `claude.cmd` shim is not selected, because
-        // the Agent SDK starts the executable directly. Such a user selects the
-        // executable explicitly.
-        Os::Windows => &["claude.exe"],
-        Os::Mac | Os::Linux => &["claude"],
-    };
-    let home = |relative: &str| environment.home.as_ref().map(|home| home.join(relative));
-    let folder = |path: &str| Some(PathBuf::from(path));
-    // The native installer's folder first, then package managers, then the folder
-    // of a migrated local installation.
-    let known = match os {
-        Os::Windows => vec![home(".local/bin"), home(".claude/local")],
-        Os::Mac => vec![
-            home(".local/bin"),
-            folder("/opt/homebrew/bin"),
-            folder("/usr/local/bin"),
-            home(".claude/local"),
-        ],
-        Os::Linux => vec![
-            home(".local/bin"),
-            folder("/usr/local/bin"),
-            folder("/usr/bin"),
-            home(".claude/local"),
-        ],
-    };
-    environment.candidates(names, known)
+    crate::cli::candidates_for(HarnessBinary::ClaudeCode, os, None, environment)
 }
 
+#[cfg(test)]
 fn locate(
     os: Os,
     environment: &LaunchEnvironment,

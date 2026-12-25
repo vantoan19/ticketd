@@ -974,3 +974,64 @@ async fn a_managed_update_preserves_the_old_runtime_and_can_retry() {
         matches!(updated.events.recv().await.unwrap().kind, EventKind::SessionIdentified { native_session } if native_session.0 == "managed-0.169.0")
     );
 }
+
+#[tokio::test]
+async fn version_probe_is_reused_across_installations_sign_in_and_open() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let temp = tempfile::tempdir().unwrap();
+    let exe = fixture_codex(temp.path(), "0.169.0");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&calls);
+    let locator = Arc::new(crate::cli::Locator::with_providers(
+        Os::current(),
+        std::env::consts::ARCH,
+        Arc::new(crate::install::LaunchEnvironment::default),
+        None,
+        Arc::new(|| None),
+        Arc::new(move |path, env| {
+            count.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                let borrowed: Vec<(&str, &str)> =
+                    env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+                crate::stdio::version_output(&path, &borrowed).await
+            })
+        }),
+        None,
+    ));
+    let adapter = CodexAdapter::with_executable(&exe).with_locator(locator);
+
+    assert!(matches!(
+        adapter.installations().await.system,
+        Inspection::Installed { .. }
+    ));
+    let (_stop, mut cancel) = tokio::sync::oneshot::channel();
+    assert_eq!(
+        adapter.sign_in_at(&exe, &mut cancel, |_| true).await.0,
+        CodexSignIn::SignedIn
+    );
+    let mut opened = adapter
+        .open(crate::OpenRequest {
+            generation: RuntimeGeneration(1),
+            chat_id: "version-cache-chat".to_owned(),
+            codex_account: None,
+            working_directory: temp.path().to_owned(),
+            session: SessionStart::New,
+            unattended: None,
+            ticketd_cli: None,
+            taken_over: false,
+            recorded_settings: None,
+            settings: StartSettings::default(),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        opened.events.recv().await.unwrap().kind,
+        EventKind::SessionIdentified { .. }
+    ));
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "installations(), sign_in_at(), and open() must share one cached --version probe"
+    );
+}

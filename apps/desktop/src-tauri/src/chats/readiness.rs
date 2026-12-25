@@ -195,12 +195,49 @@ impl Chats {
         statuses
     }
 
+    fn not_installed_harnesses(&self) -> Vec<&'static str> {
+        lock(&self.readiness.entries)
+            .iter()
+            .filter_map(|(target, entry)| {
+                (target.account_id.is_none()
+                    && entry
+                        .checked
+                        .as_ref()
+                        .is_some_and(|(status, _)| status.status == HarnessState::NotInstalled))
+                .then_some(target.harness_id)
+            })
+            .collect()
+    }
+
+    pub(super) async fn refresh_not_installed_harnesses(&self) -> Vec<&'static str> {
+        let missing = self.not_installed_harnesses();
+        if missing.is_empty() {
+            return Vec::new();
+        }
+        let path_changed = self.refresh_locator_path().await;
+        let mut recheck = Vec::new();
+        for id in missing {
+            if path_changed || self.locator.find_harness_by_key_async(id).await.is_some() {
+                recheck.push(id);
+            }
+        }
+        recheck
+    }
+
     async fn probe_harnesses(
         self: &Arc<Self>,
         host: &ChatHost,
         refresh: ReadinessRefresh,
     ) -> Outcome<Vec<HarnessStatus>> {
-        self.check_codex_installation(host);
+        if matches!(refresh, ReadinessRefresh::All | ReadinessRefresh::WithUsage) {
+            self.refresh_locator_path().await;
+        }
+        let not_installed_recheck = if matches!(refresh, ReadinessRefresh::SignedOut) {
+            self.refresh_not_installed_harnesses().await
+        } else {
+            Vec::new()
+        };
+        self.check_codex_installation_async(host).await;
         let refresh_usage = matches!(refresh, ReadinessRefresh::WithUsage);
         let force = (!matches!(refresh, ReadinessRefresh::Due)).then(|| self.readiness_force());
         let mut probes = tokio::task::JoinSet::new();
@@ -208,6 +245,7 @@ impl Chats {
             let system = UsageTarget::system(descriptor.key.as_str());
             let force = force.as_ref().filter(|_| {
                 !matches!(refresh, ReadinessRefresh::SignedOut)
+                    || not_installed_recheck.contains(&system.harness_id)
                     || lock(&self.readiness.entries)
                         .get(&system)
                         .and_then(|entry| entry.checked.as_ref())
@@ -350,7 +388,7 @@ impl Chats {
             loop {
                 let inspected = chats.inspect_login(&host, target, force.as_ref()).await;
                 if target.harness_id == "codex" {
-                    chats.check_codex_installation(&host);
+                    chats.check_codex_installation_async(&host).await;
                 }
                 let mut entries = lock(&chats.readiness.entries);
                 let Some(entry) = entries
@@ -415,7 +453,7 @@ impl Chats {
 
     pub(crate) async fn codex_installation_info(&self) -> Option<ticketd_chat_host::Installations> {
         let host = self.host().ok()?;
-        self.check_codex_installation(&host);
+        self.check_codex_installation_async(&host).await;
         self.codex_installations(&host, None).await
     }
 
@@ -450,9 +488,9 @@ impl Chats {
         };
         let observation = probe
             .get_or_init(|| async {
-                let fingerprint = host.installation_fingerprint("codex");
+                let fingerprint = host.installation_fingerprint_async("codex").await;
                 let mut inspection = host.inspect_installation("codex").await;
-                if host.installation_fingerprint("codex") != fingerprint {
+                if host.installation_fingerprint_async("codex").await != fingerprint {
                     let failed = Inspection::ProbeFailed {
                         reason: "The Codex installation changed during the check.".to_owned(),
                     };
@@ -855,6 +893,24 @@ impl Chats {
             }
         }
         next
+    }
+
+    pub(super) async fn check_codex_installation_async(&self, host: &ChatHost) {
+        let Some(expected) = lock(&self.readiness.last_installation).clone() else {
+            return;
+        };
+        let current_fp = host.installation_fingerprint_async("codex").await;
+        let check = expected.clone();
+        let replaced = tokio::task::spawn_blocking(move || {
+            check.fingerprint != current_fp
+                || (check.fingerprint.is_none()
+                    && check.path.as_deref().and_then(InstallationIdentity::file) != check.file)
+        })
+        .await
+        .unwrap_or(false);
+        if replaced && lock(&self.readiness.last_installation).as_ref() == Some(&expected) {
+            self.invalidate_harness_readiness("codex");
+        }
     }
 
     pub(super) fn check_codex_installation(&self, host: &ChatHost) {

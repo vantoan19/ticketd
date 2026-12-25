@@ -123,11 +123,13 @@ impl ChatFailure {
 fn codex_profile_adapter(
     harness_id: &str,
     id: uuid::Uuid,
+    locator: &Arc<ticketd_chat_host::cli::Locator>,
 ) -> Outcome<ticketd_chat_host::CodexAdapter> {
     if harness_id != "codex" {
         return Err(failed("A Codex account can only be used with Codex."));
     }
     ticketd_chat_host::CodexAdapter::new()
+        .with_locator(Arc::clone(locator))
         .for_account(id)
         .ok_or_else(|| failed("This Codex account is unavailable. Check Accounts in Settings."))
 }
@@ -1341,6 +1343,8 @@ pub struct Chats {
     options: Mutex<HashMap<&'static str, OptionsCache>>,
     /// The version each harness reported at its last check.
     versions: Mutex<HashMap<&'static str, Option<String>>>,
+    /// Shared CLI discovery, fingerprinting, version cache, and picker metadata store.
+    locator: Arc<ticketd_chat_host::cli::Locator>,
     /// Usage-capable harnesses' last observed ready binding.
     /// `Some(Some(_))` means ready; `Some(None)` means checked and not ready.
     readiness: Readiness,
@@ -1383,11 +1387,28 @@ impl Drop for RestoreAdmission<'_> {
 }
 
 impl Chats {
+    #[cfg(test)]
     pub fn new(
         open_workspace: WorkspaceOpener,
         adapters: Vec<Arc<dyn HarnessAdapter>>,
         unavailable: Vec<(&'static str, String)>,
         context: Option<ContextSource>,
+    ) -> Arc<Self> {
+        Self::with_locator(
+            open_workspace,
+            adapters,
+            unavailable,
+            context,
+            Arc::new(ticketd_chat_host::cli::Locator::in_memory()),
+        )
+    }
+
+    pub fn with_locator(
+        open_workspace: WorkspaceOpener,
+        adapters: Vec<Arc<dyn HarnessAdapter>>,
+        unavailable: Vec<(&'static str, String)>,
+        context: Option<ContextSource>,
+        locator: Arc<ticketd_chat_host::cli::Locator>,
     ) -> Arc<Self> {
         Arc::new(Self {
             open_workspace,
@@ -1409,6 +1430,7 @@ impl Chats {
             options: Mutex::new(HashMap::new()),
             versions: Mutex::new(HashMap::new()),
             readiness: Readiness::default(),
+            locator,
             usage_bindings: Mutex::new(HashMap::new()),
             usage_wake: watch::channel(0).0,
             built_rows: Mutex::default(),
@@ -1418,6 +1440,14 @@ impl Chats {
             #[cfg(test)]
             rows_built: AtomicU64::new(0),
         })
+    }
+
+    pub(crate) fn locator(&self) -> Arc<ticketd_chat_host::cli::Locator> {
+        Arc::clone(&self.locator)
+    }
+
+    pub(crate) async fn refresh_locator_path(&self) -> bool {
+        self.locator.refresh_path_async().await
     }
 
     /// Why Chats cannot run on this harness here. One harness being unavailable never
@@ -1714,8 +1744,9 @@ impl Chats {
     }
 
     /// The window gained or lost focus. Regaining it marks the open Chats seen and
-    /// reads them again, so a branch switched outside ticketd shows.
-    pub async fn set_focused(&self, focused: bool) {
+    /// reads them again, so a branch switched outside ticketd shows. When any Harness
+    /// is `NotInstalled`, focus also refreshes terminal `PATH` to catch new installs.
+    pub async fn set_focused(self: &Arc<Self>, focused: bool) {
         let visible = {
             let feeds = lock(&self.feeds);
             self.focused.store(focused, Ordering::SeqCst);
@@ -1728,6 +1759,12 @@ impl Chats {
             }
             visible
         };
+        if focused {
+            let recheck = self.refresh_not_installed_harnesses().await;
+            for id in recheck {
+                self.invalidate_harness_readiness(id);
+            }
+        }
         self.wake_usage();
         for (chat_id, id) in visible {
             self.retry_seen(id, &chat_id).await;
@@ -2134,7 +2171,7 @@ impl Chats {
     ) -> Outcome<ticketd_chat_host::HarnessUsage> {
         let host = self.host()?;
         if harness_id == "codex" {
-            self.check_codex_installation(&host);
+            self.check_codex_installation_async(&host).await;
         }
         host.read_usage_with(harness_id, force)
             .await
@@ -2202,7 +2239,9 @@ impl Chats {
         let Some(id) = account else {
             return self.options(harness_id).await;
         };
-        let options = codex_profile_adapter(harness_id, id)?.options().await;
+        let options = codex_profile_adapter(harness_id, id, &self.locator)?
+            .options()
+            .await;
         Ok(chat_reports::options_view("codex", "Codex", options))
     }
 
@@ -2229,20 +2268,35 @@ impl Chats {
             entry.generation
         };
         let reported = host.options(id).await.map_err(ChatFailure::from)?;
+        let snapshot_to_save = reported.as_ref().ok().cloned();
         let view = chat_reports::options_view(id, name, reported);
-        let mut options = lock(&self.options);
-        let entry = options.entry(id).or_default();
-        if entry.generation == generation {
-            // A failed probe is asked again next time rather than remembered.
-            if view.unavailable.is_none() {
-                entry.cached = Some(CachedOptions {
-                    version,
-                    asked_at: Instant::now(),
-                    view: view.clone(),
-                });
+        let should_persist = {
+            let mut options = lock(&self.options);
+            let entry = options.entry(id).or_default();
+            if entry.generation == generation {
+                // A failed probe is asked again next time rather than remembered.
+                if view.unavailable.is_none() {
+                    entry.cached = Some(CachedOptions {
+                        version: version.clone(),
+                        asked_at: Instant::now(),
+                        view: view.clone(),
+                    });
+                    true
+                } else {
+                    entry.cached = None;
+                    false
+                }
             } else {
-                entry.cached = None;
+                false
             }
+        };
+        if should_persist
+            && let Some(opts) = snapshot_to_save
+            && !opts.models.is_empty()
+        {
+            self.locator
+                .save_picker_metadata_async(id, version, opts)
+                .await;
         }
         Ok(view)
     }
@@ -2265,7 +2319,7 @@ impl Chats {
             folder
         };
         if let Some(id) = codex_account {
-            return codex_profile_adapter(harness_id, id)?
+            return codex_profile_adapter(harness_id, id, &self.locator)?
                 .skills(&folder)
                 .await
                 .map_err(failed);

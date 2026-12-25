@@ -577,6 +577,7 @@ esac
         .unwrap()
         .make_adapter)(&ticketd_chat_host::HostResources {
         executable_directory: None,
+        locator: None,
     })
     .unwrap();
     let chats = Chats::new(

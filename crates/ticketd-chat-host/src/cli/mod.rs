@@ -13,6 +13,14 @@ use std::time::{Duration, Instant};
 
 use crate::install::is_executable;
 
+mod locator;
+#[cfg(test)]
+pub(crate) use locator::candidates_for;
+pub use locator::{
+    ExecutableKey, FileStatKey, HarnessBinary, LoadedPickerMetadata, Locator,
+    PickerMetadataSnapshot,
+};
+
 const EXECUTABLE: &str = if cfg!(windows) {
     "ticketd.exe"
 } else {
@@ -303,7 +311,7 @@ pub(crate) fn path_directories<'a>(paths: impl IntoIterator<Item = &'a OsStr>) -
 /// The last terminal PATH an explicit recheck read, so later checks see it too.
 static TERMINAL_PATH: Mutex<Option<String>> = Mutex::new(None);
 
-fn remember_terminal_path(path: &str) {
+pub(crate) fn remember_terminal_path(path: &str) {
     if let Ok(mut latest) = TERMINAL_PATH.lock() {
         *latest = Some(path.to_string());
     }
@@ -319,7 +327,7 @@ pub(crate) fn cached_terminal_path() -> Option<String> {
 }
 
 #[cfg(not(windows))]
-fn read_terminal_path() -> Option<String> {
+pub(crate) fn read_terminal_path() -> Option<String> {
     let path = ask_login_shell()
         .into_iter()
         .find(|(name, _)| *name == "PATH")
@@ -334,7 +342,7 @@ pub(crate) fn cached_terminal_path() -> Option<String> {
 }
 
 #[cfg(windows)]
-fn read_terminal_path() -> Option<String> {
+pub(crate) fn read_terminal_path() -> Option<String> {
     // Registry.GetValue expands REG_EXPAND_SZ entries. Read both scopes in the
     // order Windows builds PATH for a fresh terminal and preserve non-ASCII paths.
     let powershell = PathBuf::from(std::env::var_os("SystemRoot")?)

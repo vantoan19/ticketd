@@ -14,7 +14,7 @@
 //! chooses how the user is billed.
 
 mod accounts;
-mod discovery;
+pub(crate) mod discovery;
 mod login;
 mod managed;
 #[cfg(test)]
@@ -28,14 +28,15 @@ pub(crate) mod tests;
 mod ticket_tool;
 mod usage;
 
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
-use crate::stdio::{Serving, opening_worktree_use, spawn_configured, version_output};
+use crate::cli::{HarnessBinary, Locator};
+use crate::stdio::{Serving, opening_worktree_use, spawn_configured};
 use crate::{
     Harness, HarnessAdapter, HarnessOptions, HarnessSkill, HarnessUsage, Inspection, OpenRequest,
     OpenedRuntime, Problem, ProblemKind, ProviderDetail, Refusal, Setting, Unattended, UsageState,
@@ -43,7 +44,7 @@ use crate::{
 use ticketd_core::{AutomationAgentTools, ChatAttachmentContent};
 
 pub use accounts::CodexAccounts;
-use discovery::{LaunchEnvironment, Os};
+use discovery::Os;
 pub use login::CodexSignIn;
 use runtime::Options;
 
@@ -62,6 +63,7 @@ pub struct CodexAdapter {
     managed: Option<ManagedCodex>,
     accounts: Option<CodexAccounts>,
     home: Option<PathBuf>,
+    locator: Arc<Locator>,
 }
 
 impl Default for CodexAdapter {
@@ -71,6 +73,7 @@ impl Default for CodexAdapter {
             managed: ManagedCodex::local(),
             accounts: CodexAccounts::local(),
             home: None,
+            locator: Locator::shared(),
         }
     }
 }
@@ -87,7 +90,15 @@ impl CodexAdapter {
             managed: None,
             accounts: CodexAccounts::local(),
             home: None,
+            locator: Arc::new(Locator::in_memory()),
         }
+    }
+
+    /// Uses the supplied shared [`Locator`] for executable discovery, fingerprinting,
+    /// and cached version probes.
+    pub fn with_locator(mut self, locator: Arc<Locator>) -> Self {
+        self.locator = locator;
+        self
     }
 
     pub async fn update_managed(
@@ -105,7 +116,9 @@ impl CodexAdapter {
     ) -> Result<(), InstallError> {
         let managed = self.managed.as_ref().ok_or(InstallError::NoLocalFolder)?;
         let active = managed.active().ok_or(InstallError::UnmanagedUpdate)?;
-        let installed = version_output(&active, &[])
+        let installed = self
+            .locator
+            .version(&active, &[])
             .await
             .map_err(|_| InstallError::UpdateUnavailable)?;
         match release.update_from(Some(&installed)) {
@@ -163,7 +176,7 @@ impl CodexAdapter {
         cancel: &mut tokio::sync::oneshot::Receiver<()>,
         open_browser: impl FnOnce(&str) -> bool,
     ) -> (CodexSignIn, Option<String>) {
-        let Ok(reported) = version_output(executable, &[]).await else {
+        let Ok(reported) = self.locator.version(executable, &[]).await else {
             return (CodexSignIn::Unavailable, None);
         };
         let minimum = if self.home.is_some() {
@@ -277,7 +290,7 @@ impl CodexAdapter {
                     .and_then(ManagedCodex::active)
                     .filter(|path| path != executable);
                 let (path, report) = if let Some(path) = fallback {
-                    let report = version_output(&path, &[]).await;
+                    let report = self.locator.version(&path, &[]).await;
                     (path, report)
                 } else {
                     (executable.clone(), Ok(version.clone().unwrap_or_default()))
@@ -317,9 +330,9 @@ impl CodexAdapter {
     }
 
     async fn installation(&self) -> Inspection {
-        let (system, managed) = self.candidates();
+        let (system, managed) = self.candidates_async().await;
         let system = match system {
-            Some(path) => Some((version_output(&path, &[]).await, path)),
+            Some(path) => Some((self.locator.version(&path, &[]).await, path)),
             None => None,
         };
         let (reported, executable) = match (system, managed) {
@@ -329,7 +342,7 @@ impl CodexAdapter {
             {
                 (Ok(version), path)
             }
-            (_, Some(path)) => (version_output(&path, &[]).await, path),
+            (_, Some(path)) => (self.locator.version(&path, &[]).await, path),
             (Some(system), None) => system,
             (None, None) => return Inspection::NotInstalled,
         };
@@ -424,9 +437,16 @@ impl CodexAdapter {
     fn candidates(&self) -> (Option<PathBuf>, Option<PathBuf>) {
         let system = match &self.selected {
             Some(selected) => selected.is_file().then(|| selected.clone()),
-            None => find(),
+            None => self.locator.find_harness(HarnessBinary::Codex),
         };
         (system, self.managed.as_ref().and_then(ManagedCodex::active))
+    }
+
+    async fn candidates_async(&self) -> (Option<PathBuf>, Option<PathBuf>) {
+        let adapter = self.clone();
+        tokio::task::spawn_blocking(move || adapter.candidates())
+            .await
+            .unwrap_or((None, None))
     }
 
     async fn named_executable(&self) -> Result<PathBuf, CodexSignIn> {
@@ -441,12 +461,14 @@ impl CodexAdapter {
         if self.home.is_some() {
             return self.named_executable().await.ok();
         }
-        let (system, managed) = self.candidates();
+        let (system, managed) = self.candidates_async().await;
         let Some(managed) = managed else {
             return system;
         };
         if let Some(path) = system
-            && version_output(&path, &[])
+            && self
+                .locator
+                .version(&path, &[])
                 .await
                 .ok()
                 .as_deref()
@@ -488,13 +510,6 @@ fn account_unavailable(name: &str) -> Problem {
 
 /// The oldest Codex Chats can run on.
 pub(crate) const MINIMUM_VERSION: (u64, u64, u64) = discovery::MINIMUM_VERSION;
-
-/// Where Codex is installed, found the way Chats find it.
-pub(crate) fn find() -> Option<PathBuf> {
-    discovery::locate(Os::current(), &LaunchEnvironment::current(), |path| {
-        path.is_file()
-    })
-}
 
 /// What `thread/start` and every `turn/start` are told for an unattended session:
 /// no approvals given (Codex may ask, and the session declines at once: with the
@@ -674,15 +689,7 @@ impl HarnessAdapter for CodexAdapter {
 
     fn installation_fingerprint(&self) -> Option<u64> {
         let (system, managed) = self.candidates();
-        let mut hash = DefaultHasher::new();
-        for candidate in [system, managed] {
-            candidate.hash(&mut hash);
-            if let Some(metadata) = candidate.and_then(|path| path.metadata().ok()) {
-                metadata.len().hash(&mut hash);
-                metadata.modified().ok().hash(&mut hash);
-            }
-        }
-        Some(hash.finish())
+        Some(self.locator.installation_fingerprint(&[system, managed]))
     }
 
     async fn inspect_login(
@@ -811,7 +818,9 @@ impl HarnessAdapter for CodexAdapter {
             (executable, None)
         };
         // The version floor holds for every open, attended or not (8A4).
-        let reported = version_output(&executable, &[])
+        let reported = self
+            .locator
+            .version(&executable, &[])
             .await
             .map_err(|reason| Problem {
                 kind: ProblemKind::Other,

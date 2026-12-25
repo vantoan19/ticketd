@@ -75,7 +75,7 @@ tauri = { workspace = true, features = ["test"] }
 zip.workspace = true
 # The host's sync tests run against the core's in-memory storage.
 ticketd-core = { workspace = true, features = ["desktop-bindings", "fake-remote", "test-template-db"] }
-ticketd-chat-host = { workspace = true, features = ["desktop-bindings"] }
+ticketd-chat-host = { workspace = true, features = ["desktop-bindings", "test-support"] }
 ts-rs.workspace = true
 tempfile = "3"
 # The runtime trace holds the write lock as another process would.

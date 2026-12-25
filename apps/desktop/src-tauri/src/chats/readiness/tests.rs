@@ -826,3 +826,93 @@ async fn cancel_quit_rebinds_ready_codex_slots_and_named_identity_unknown_stays_
     assert!(status.command.is_some());
     chats.quit().await;
 }
+
+#[tokio::test]
+async fn event_driven_path_refresh_runs_on_force_and_focus_only_while_not_installed() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    drop(Workspace::open(&path).unwrap());
+
+    let installed = |login| Inspection::Installed {
+        executable: PathBuf::from("fixture"),
+        version: Some("1.0.0".to_owned()),
+        login,
+        capabilities: ticketd_chat_host::Capabilities {
+            steering: ticketd_chat_host::Capability::Unsupported {
+                reason: "test".to_owned(),
+            },
+        },
+    };
+    let (inspect_tx, mut inspect_rx) = mpsc::unbounded_channel();
+    let path_calls = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&path_calls);
+    let locator = Arc::new(ticketd_chat_host::cli::Locator::with_path_refresher(
+        Arc::new(move || {
+            let n = count.fetch_add(1, Ordering::SeqCst) + 1;
+            Some(format!("/fake/bin-{n}"))
+        }),
+    ));
+    let chats = Chats::with_locator(
+        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        vec![Arc::new(ControlledAdapter {
+            descriptor: &CODEX,
+            probes: inspect_tx,
+        })],
+        Vec::new(),
+        None,
+        locator,
+    );
+
+    // Initial check observes Codex as NotInstalled; no PATH refresh ran yet.
+    let initial = tokio::spawn({
+        let chats = chats.clone();
+        async move { chats.harnesses().await.unwrap() }
+    });
+    let (_, reply) = inspect_rx.recv().await.unwrap();
+    reply.send(Inspection::NotInstalled).unwrap();
+    let statuses = initial.await.unwrap();
+    assert!(
+        statuses
+            .iter()
+            .any(|s| s.id == "codex" && s.status == HarnessState::NotInstalled)
+    );
+    assert_eq!(path_calls.load(Ordering::SeqCst), 0);
+
+    // Window focus while Codex is NotInstalled refreshes PATH and invalidates Codex.
+    let mut updates = chats.subscribe_readiness();
+    chats.set_focused(true).await;
+    assert_eq!(path_calls.load(Ordering::SeqCst), 1);
+    let invalidation = updates.recv().await.unwrap();
+    assert_eq!(invalidation.harness_id, "codex");
+    assert!(invalidation.status.is_none());
+
+    // Re-probing now finds Codex Ready.
+    let recovered = tokio::spawn({
+        let chats = chats.clone();
+        async move { chats.harnesses().await.unwrap() }
+    });
+    let (_, reply) = inspect_rx.recv().await.unwrap();
+    reply.send(installed(LoginState::SignedIn)).unwrap();
+    let statuses = recovered.await.unwrap();
+    assert!(
+        statuses
+            .iter()
+            .any(|s| s.id == "codex" && s.status == HarnessState::Ready)
+    );
+
+    // Once all Harnesses are installed, window focus must NOT refresh PATH.
+    chats.set_focused(true).await;
+    assert_eq!(path_calls.load(Ordering::SeqCst), 1);
+
+    // Force Refresh always refreshes PATH even when everything is Ready.
+    let forced = tokio::spawn({
+        let chats = chats.clone();
+        async move { chats.force_refresh_harnesses().await.unwrap() }
+    });
+    let (_, reply) = inspect_rx.recv().await.unwrap();
+    reply.send(installed(LoginState::SignedIn)).unwrap();
+    forced.await.unwrap();
+    assert_eq!(path_calls.load(Ordering::SeqCst), 2);
+}

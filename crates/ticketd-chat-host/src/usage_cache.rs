@@ -606,12 +606,22 @@ impl UsageCache {
                     .unwrap_or_default()
             };
             let usage = match executable {
-                Some(UsageExecutable::Checked { path, fingerprint })
-                    if adapter.installation_fingerprint() == Some(fingerprint) =>
-                {
-                    let usage = adapter.read_usage_at(&path, key.account_id).await;
-                    if adapter.installation_fingerprint() == Some(fingerprint) {
-                        Some(usage)
+                Some(UsageExecutable::Checked { path, fingerprint }) => {
+                    let check = Arc::clone(&adapter);
+                    let before =
+                        tokio::task::spawn_blocking(move || check.installation_fingerprint())
+                            .await
+                            .ok()
+                            .flatten();
+                    if before == Some(fingerprint) {
+                        let usage = adapter.read_usage_at(&path, key.account_id).await;
+                        let check = Arc::clone(&adapter);
+                        let after =
+                            tokio::task::spawn_blocking(move || check.installation_fingerprint())
+                                .await
+                                .ok()
+                                .flatten();
+                        (after == Some(fingerprint)).then_some(usage)
                     } else {
                         None
                     }

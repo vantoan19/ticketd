@@ -9,7 +9,6 @@ mod steps;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -18,8 +17,9 @@ use async_trait::async_trait;
 use ticketd_core::ChatAttachmentContent;
 use ticketd_core::harnesses::ANTIGRAVITY;
 
-use crate::install::{LaunchEnvironment, Os, is_executable, parse_version};
-use crate::stdio::{Serving, spawn_configured, version_output};
+use crate::cli::{HarnessBinary, Locator};
+use crate::install::parse_version;
+use crate::stdio::{Serving, spawn_configured};
 use crate::{
     Capabilities, Capability, Harness, HarnessAdapter, HarnessOptions, Inspection, LoginState,
     OpenRequest, OpenedRuntime, Problem, ProblemKind, Refusal, Setting, SteeringBehavior,
@@ -34,37 +34,23 @@ const REQUIREMENT: &str = "Antigravity CLI 1.5.2 or newer";
 /// `agent_message_chunk` instead of requesting an interactive reply, so it has no step row.
 pub(super) const QUESTION_TOOL: &str = "ask_question";
 
-pub(crate) fn make_adapter(_: &crate::HostResources) -> Result<Arc<dyn HarnessAdapter>, Problem> {
-    Ok(Arc::new(Antigravity))
+pub(crate) fn make_adapter(
+    resources: &crate::HostResources,
+) -> Result<Arc<dyn HarnessAdapter>, Problem> {
+    let locator = resources.locator.clone().unwrap_or_else(Locator::shared);
+    Ok(Arc::new(Antigravity { locator }))
 }
 
-struct Antigravity;
+struct Antigravity {
+    locator: Arc<Locator>,
+}
 
-fn executable() -> Option<PathBuf> {
-    let environment = LaunchEnvironment::current();
-    let os = Os::current();
-    let name = if os == Os::Windows { "agy.exe" } else { "agy" };
-    let terminal_path = (os != Os::Windows)
-        .then(crate::cli::cached_terminal_path)
-        .flatten();
-    let mut directories = crate::cli::path_directories(
-        [
-            terminal_path.as_deref().map(OsStr::new),
-            environment.path.as_deref(),
-        ]
-        .into_iter()
-        .flatten(),
-    );
-    directories.extend(environment.home.map(|home| home.join(".local/bin")));
-    if os == Os::Mac {
-        // Finder launches can lack the shell profile and both Homebrew prefixes.
-        directories.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+impl Default for Antigravity {
+    fn default() -> Self {
+        Self {
+            locator: Locator::shared(),
+        }
     }
-    directories
-        .into_iter()
-        .map(|directory| directory.join(name))
-        .filter(|candidate| is_executable(candidate))
-        .find_map(|candidate| std::path::absolute(candidate).ok())
 }
 
 fn capabilities() -> Capabilities {
@@ -124,17 +110,19 @@ impl Antigravity {
     /// Locates `agy` and verifies its version without probing sign-in.
     async fn inspect_installation(&self) -> Installation {
         // The first lookup can wait for the login shell.
-        let executable = match tokio::task::spawn_blocking(executable).await {
-            Ok(Some(executable)) => executable,
-            Ok(None) => return Installation::NotInstalled,
-            Err(error) => {
-                return Installation::ProbeFailed {
-                    reason: format!("Could not search for Antigravity: {error}"),
-                };
-            }
+        let Some(executable) = self
+            .locator
+            .find_harness_async(HarnessBinary::Antigravity)
+            .await
+        else {
+            return Installation::NotInstalled;
         };
-        let version = match version_output(&executable, &[DISABLE_AUTO_UPDATE]).await {
-            Ok(version) => version.trim().to_owned(),
+        let version = match self
+            .locator
+            .version(&executable, &[DISABLE_AUTO_UPDATE])
+            .await
+        {
+            Ok(version) => version,
             Err(reason) => return Installation::ProbeFailed { reason },
         };
         match parse_version(&version) {
@@ -303,7 +291,7 @@ impl HarnessAdapter for Antigravity {
 #[cfg(test)]
 pub(crate) fn scripted() -> crate::host_script::Runtime {
     crate::host_script::Runtime {
-        real: Arc::new(Antigravity),
+        real: Arc::new(Antigravity::default()),
         capabilities: capabilities(),
         open: |io, request| {
             Box::pin(async move {

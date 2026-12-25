@@ -85,11 +85,13 @@ impl ChatBridge {
         }
     }
 
-    pub fn new(app_version: String) -> Self {
+    pub fn new(app_version: String, cache_dir: Option<PathBuf>) -> Self {
+        let locator = Arc::new(cli::Locator::with_cache_dir(cache_dir));
         let resources = HostResources {
             executable_directory: std::env::current_exe()
                 .ok()
                 .and_then(|exe| exe.parent().map(std::path::Path::to_owned)),
+            locator: Some(Arc::clone(&locator)),
         };
         let mut adapters = Vec::new();
         let mut unavailable = Vec::new();
@@ -100,11 +102,12 @@ impl ChatBridge {
             }
         }
         Self {
-            chats: Chats::new(
+            chats: Chats::with_locator(
                 Arc::new(crate::open_workspace),
                 adapters,
                 unavailable,
                 Some(context_source(app_version)),
+                locator,
             ),
             quit_confirmed: AtomicBool::new(false),
             notifications: Mutex::new(HashMap::new()),
@@ -1720,7 +1723,7 @@ command_family![
     chat_list_attention: blocking,
     chat_harnesses,
     chat_harness_usage,
-    chat_harness_usage_cached,
+    chat_harness_usage_cached: blocking,
     chat_harness_catalog,
     chat_harness_options,
     chat_harness_skills,

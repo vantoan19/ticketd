@@ -121,7 +121,10 @@ async fn install(
         _ = canceled.changed() => Err(CodexInstallError::Canceled),
         result = async {
             if update {
-                CodexAdapter::new().update_managed(notify).await
+                CodexAdapter::new()
+                    .with_locator(bridge.chats().locator())
+                    .update_managed(notify)
+                    .await
             } else {
                 let managed = ManagedCodex::local().ok_or(CodexInstallError::NoLocalFolder)?;
                 managed.install_recommended(notify).await
@@ -130,6 +133,7 @@ async fn install(
     };
     match installed {
         Ok(()) => {
+            bridge.chats().refresh_locator_path().await;
             bridge.chats().invalidate_harness_readiness("codex");
             CodexInstallResult::Installed
         }

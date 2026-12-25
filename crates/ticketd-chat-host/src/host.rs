@@ -825,6 +825,14 @@ impl ChatHost {
         self.inner.adapters.get(harness)?.installation_fingerprint()
     }
 
+    pub async fn installation_fingerprint_async(&self, harness: &str) -> Option<u64> {
+        let adapter = Arc::clone(self.inner.adapters.get(harness)?);
+        tokio::task::spawn_blocking(move || adapter.installation_fingerprint())
+            .await
+            .ok()
+            .flatten()
+    }
+
     pub fn bind_usage_executable(
         &self,
         target: crate::UsageTarget,

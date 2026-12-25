@@ -45,7 +45,7 @@ async fn inspection_disables_auto_updates_for_its_version_probe() {
     const CHILD: &str = "TICKETD_TEST_ANTIGRAVITY_VERSION_PROBE";
     const TEST: &str = "antigravity::tests::inspection_disables_auto_updates_for_its_version_probe";
     if std::env::var_os(CHILD).is_some() {
-        let inspection = super::Antigravity.inspect().await;
+        let inspection = super::Antigravity::default().inspect().await;
         assert!(
             matches!(
                 &inspection,
@@ -107,16 +107,16 @@ async fn inspection_rejects_oversized_version_output_on_either_stream() {
         fs::write(&stdout, &version).unwrap();
         fs::write(&stderr, vec![b' '; BUDGET]).unwrap();
         assert!(matches!(
-            super::Antigravity.inspect().await,
+            super::Antigravity::default().inspect().await,
             Inspection::Installed { version: Some(version), .. } if version == "agy 1.5.15"
         ));
 
         version.push(b' ');
         fs::write(&stdout, &version).unwrap();
-        let oversized_stdout = super::Antigravity.inspect().await;
+        let oversized_stdout = super::Antigravity::default().inspect().await;
         fs::write(&stdout, b"agy 1.5.15\n").unwrap();
         fs::write(&stderr, vec![b' '; BUDGET + 1]).unwrap();
-        let oversized_stderr = super::Antigravity.inspect().await;
+        let oversized_stderr = super::Antigravity::default().inspect().await;
         assert_eq!(
             [oversized_stdout, oversized_stderr].map(|inspection| matches!(
                 inspection,
@@ -174,20 +174,20 @@ async fn inspection_skips_non_executable_candidates_and_probes_first_executable(
         let first = directory.join("first/agy");
         let second = directory.join("second/agy");
         let fallback = directory.join(".local/bin/agy");
-        let inspection = super::Antigravity.inspect().await;
+        let inspection = super::Antigravity::default().inspect().await;
         assert!(
             matches!(&inspection, Inspection::Installed { executable, .. } if executable == &second),
             "{inspection:?}"
         );
         write_version(&first, "1.5.1", 0o700);
-        let inspection = super::Antigravity.inspect().await;
+        let inspection = super::Antigravity::default().inspect().await;
         assert!(
             matches!(&inspection, Inspection::Incompatible { executable, .. } if executable == &first),
             "{inspection:?}"
         );
         fs::set_permissions(&first, Permissions::from_mode(0o600)).unwrap();
         fs::remove_file(second).unwrap();
-        let inspection = super::Antigravity.inspect().await;
+        let inspection = super::Antigravity::default().inspect().await;
         assert!(
             matches!(&inspection, Inspection::Installed { executable, .. } if executable == &fallback),
             "{inspection:?}"
@@ -2731,7 +2731,7 @@ async fn inspection_probes_login_over_acp_with_auto_update_disabled_and_options_
     const TEST: &str = "antigravity::tests::inspection_probes_login_over_acp_with_auto_update_disabled_and_options_skips_it";
     if let Some(marker) = std::env::var_os(CHILD) {
         let marker = PathBuf::from(marker);
-        let inspection = super::Antigravity.inspect().await;
+        let inspection = super::Antigravity::default().inspect().await;
         assert!(
             matches!(
                 &inspection,
@@ -2746,7 +2746,7 @@ async fn inspection_probes_login_over_acp_with_auto_update_disabled_and_options_
         let acp_calls_before_options = fs::read_to_string(&marker).unwrap_or_default();
         assert_eq!(acp_calls_before_options, "acp\n");
 
-        let options = super::Antigravity.options().await.unwrap();
+        let options = super::Antigravity::default().options().await.unwrap();
         assert_eq!(options.models.len(), 1);
         assert_eq!(fs::read_to_string(&marker).unwrap_or_default(), "acp\n");
         return;

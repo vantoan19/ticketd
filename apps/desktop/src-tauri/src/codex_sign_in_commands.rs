@@ -97,7 +97,7 @@ pub async fn codex_sign_in(
         // The authorization URL stays in the native process and system browser.
         progress.send("browser_opened").is_ok()
     };
-    let adapter = CodexAdapter::new();
+    let adapter = CodexAdapter::new().with_locator(bridge.chats().locator());
     if let Some(id) = account_id {
         let accounts = local_accounts()?;
         if let Some(chat_id) = restore_chat_id {
@@ -227,8 +227,14 @@ pub(crate) fn codex_track_accounts(
 }
 
 #[tauri::command]
-pub async fn codex_account_ready(account_id: Uuid) -> Option<bool> {
-    CodexAdapter::new().account_ready(account_id).await
+pub async fn codex_account_ready(
+    bridge: State<'_, ChatBridge>,
+    account_id: Uuid,
+) -> Result<Option<bool>, String> {
+    Ok(CodexAdapter::new()
+        .with_locator(bridge.chats().locator())
+        .account_ready(account_id)
+        .await)
 }
 
 #[tauri::command]
@@ -258,7 +264,7 @@ command_family![
     codex_pending_cleanup: blocking,
     codex_retry_cleanup: blocking,
     codex_account_ready,
-    codex_track_accounts,
+    codex_track_accounts: blocking,
     codex_sign_in,
     codex_cancel_sign_in,
 ];
