@@ -272,7 +272,7 @@ export function HistoryDialogs({
       </Confirm>
     );
   if (kind === "restore") {
-    const next = view.current_number + 1;
+    const next = view.next_number;
     return (
       <Confirm
         title={`Restore v${version.number}?`}

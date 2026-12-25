@@ -84,6 +84,8 @@ pub struct ArtifactView {
     pub updated_at: String,
     pub current_version_id: String,
     pub current_number: u32,
+    /// The number the next saved version gets; attempts hold theirs.
+    pub next_number: u32,
     pub version_id: String,
     pub number: u32,
     pub approved: Option<ArtifactViewApproval>,
@@ -251,6 +253,7 @@ impl Workspace {
             }
         }
         Ok(ArtifactView {
+            next_number: super::next_number(&self.connection, &id, current.number)?,
             id,
             title,
             summary,

@@ -34,7 +34,7 @@ export function EarlierVersion({
         : `Your draft · based on v${shown.draft_base}`}
       {shown && narrow && !historyOpen && !incomplete && !shown.removed && (
         <IconButton
-          label={`Restore v${view.number} as v${view.current_number + 1}…`}
+          label={`Restore v${view.number} as v${view.next_number}…`}
           onClick={() => onDialog({ kind: "restore", version: shown })}
         >
           <DesktopIcon name="RotateCcw" />

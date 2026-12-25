@@ -96,11 +96,11 @@ const proposalSchema = lazySchema(() =>
     owner: z
       .object({ kind: z.string(), id: z.string(), label: z.string() })
       .nullable()
-      .optional(),
+      .default(null),
     inputs: z.array(z.object({ file_id: z.string(), snapshot: z.string() })),
     versions: z.array(
       z.object({
-        saved_at: z.string().nullable().optional(),
+        saved_at: z.string().nullable().default(null),
         members: z.array(memberSchema),
       }),
     ),
