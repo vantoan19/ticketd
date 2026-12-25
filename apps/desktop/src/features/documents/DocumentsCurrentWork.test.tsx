@@ -370,14 +370,11 @@ it("keeps a Document from past the fold listed after it closes, with the focus",
       target={{ id: "11", key: 1 }}
     />,
   );
-  const back = await screen.findByRole("button", {
-    name: "Back to Documents",
-  });
   // The open Document's row is listed although it is past the fold.
   await waitFor(() =>
     expect(document.querySelector("[data-document-row='11']")).toBeTruthy(),
   );
-  fireEvent.click(back);
+  fireEvent.click(screen.getByRole("button", { name: "Back to Documents" }));
   await waitFor(() =>
     expect(document.activeElement?.getAttribute("data-document-row")).toBe(
       "11",

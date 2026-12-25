@@ -414,10 +414,14 @@ test("keyboard Enter and Space on request pager retain button focus, isolate per
     screen.getByRole("button", { name: "Next request" }),
   );
 
-  // Card 2 keeps its own isolated answerDraft.
-  const answerInput = screen.getByRole("textbox", { name: "Answer" });
-  fireEvent.change(answerInput, { target: { value: "us-east-1" } });
-  expect((answerInput as HTMLInputElement).value).toBe("us-east-1");
+  // The message box now answers card 2, with a draft of its own.
+  const answerBox = () =>
+    screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: /Answer, or pick above/,
+    });
+  expect(answerBox().value).toBe("");
+  fireEvent.change(answerBox(), { target: { value: "us-east-1" } });
+  expect(answerBox().value).toBe("us-east-1");
 
   // Space on Previous steps back to card 1 and preserves focus on Previous.
   const prev = screen.getByRole("button", { name: "Previous request" });
@@ -430,20 +434,12 @@ test("keyboard Enter and Space on request pager retain button focus, isolate per
   expect(document.activeElement).toBe(
     screen.getByRole("button", { name: "Previous request" }),
   );
-  expect(
-    (
-      screen.getByRole("textbox", {
-        name: /Answer, or pick above/,
-      }) as HTMLTextAreaElement
-    ).value,
-  ).toBe("release");
+  expect(answerBox().value).toBe("release");
 
   // Step forward once more to verify card 2 draft survived.
   fireEvent.click(screen.getByRole("button", { name: "Next request" }));
   await screen.findByText("2 of 2");
-  expect(
-    (screen.getByRole("textbox", { name: "Answer" }) as HTMLInputElement).value,
-  ).toBe("us-east-1");
+  expect(answerBox().value).toBe("us-east-1");
 });
 
 test("ActivityDock focusTarget auto-selects and focuses card #2+ when matched", async () => {
