@@ -19,12 +19,8 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.attempt-spin {
-  display: inline-flex;
-  flex: none;
-}
 .attempt-strip > svg,
-.attempt-strip > .attempt-spin {
+.attempt-strip > .ui-spin {
   color: var(--icon-foreground);
 }
 .attempt-strip.is-lost > svg {
@@ -106,7 +102,7 @@
   color: var(--foreground);
 }
 .attempt-line > svg,
-.attempt-line > .attempt-spin {
+.attempt-line > .ui-spin {
   color: var(--icon-foreground);
 }
 .attempt-line[data-failed] > svg {

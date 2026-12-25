@@ -2,7 +2,7 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import type { ArtifactAttempt } from "@/lib/api/artifact-attempts";
 import { compactAgo } from "@/lib/format";
 import { RunningTime } from "./RunningTime";
-import { Spin } from "./Spin";
+import { Spinner } from "@/components/ui/spinner";
 import { failedCause, progressWords, writingLine } from "./writing-words";
 import "./writing.css";
 
@@ -40,7 +40,7 @@ export function AttemptLine({
       data-failed={failed || undefined}
     >
       {attempt.state === "writing" ? (
-        <Spin size={12} />
+        <Spinner size={12} />
       ) : (
         <DesktopIcon
           name={failed ? "TriangleAlert" : "CircleDashed"}
