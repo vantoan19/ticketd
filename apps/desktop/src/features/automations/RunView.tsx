@@ -151,8 +151,7 @@ export function RunView({
       // run has either, there is no choice yet; later changes leave it alone.
       setSelected((current) => {
         if (current !== undefined) return current;
-        const going =
-          loaded.status === "queued" || loaded.status === "running";
+        const going = loaded.status === "queued" || loaded.status === "running";
         const opens = loaded.steps.find(
           (step) => step.status === (going ? "running" : "failed"),
         );

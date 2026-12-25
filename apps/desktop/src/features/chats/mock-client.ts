@@ -870,7 +870,9 @@ export function createMockChatClient(
         chat.problem.resets_at != null && {
           limit_resets_at: chat.problem.resets_at,
         }),
-      needs_you: ["approval", "question", "blocked", "failed"].includes(status.rank),
+      needs_you: ["approval", "question", "blocked", "failed"].includes(
+        status.rank,
+      ),
       status,
       // Running monitors and long-running tasks: the row's quiet count.
       ...(quiet > 0 && { quiet_tasks: quiet }),
