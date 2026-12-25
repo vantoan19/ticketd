@@ -26,7 +26,7 @@ const ICONS: Record<SyncPendingItem["kind"], DesktopIconName> = {
   attachment: "Paperclip",
   attachment_tags: "Tags",
   record_origin: "FileText",
-  artifact: "Shapes",
+  artifact: "Box",
 };
 
 /** `count` is how many uploads wait; `pending` may list only the first of them. */
