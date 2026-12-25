@@ -7,6 +7,7 @@
   min-width: 0;
   min-height: 0;
   height: 100%;
+  background: var(--background);
   container-type: inline-size;
 }
 .design-toolbar {
@@ -24,8 +25,20 @@
 .design-toolbar > [aria-label="Design outline"][aria-pressed="true"] {
   background: var(--accent);
 }
+.design-toolbar > [data-icon-action] {
+  color: var(--icon-foreground);
+}
 .design-mode-icon {
   display: none;
+}
+/* The two views take their words' width, not equal halves. */
+.design-modes [data-slot="segmented-control"] {
+  grid-auto-columns: max-content;
+  gap: 0;
+  padding: 1px;
+}
+.design-modes [data-slot="segmented-control"] > * {
+  height: 26px;
 }
 .design-divider {
   flex: none;
@@ -41,10 +54,14 @@
 }
 .design-picker > .ui-select {
   gap: 8px;
+  color: var(--foreground);
   min-width: 0;
   padding-inline: 8px;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+.design-picker > .ui-select > svg:first-child {
+  color: var(--foreground);
 }
 .design-picker-label {
   overflow: hidden;
@@ -56,6 +73,9 @@
 }
 .design-play {
   margin-left: 4px;
+}
+.design-play > .ui-button {
+  padding-inline: 12px;
 }
 
 .design-body {
@@ -153,6 +173,9 @@
 .design-search .ui-input {
   background: var(--recessed);
   box-shadow: none;
+}
+.design-summary {
+  margin-bottom: 0;
 }
 .design-summary[aria-expanded="true"] > svg {
   rotate: 90deg;
@@ -363,10 +386,12 @@
   align-items: center;
   gap: 2px;
 }
-.design-bar > span + span {
-  margin-left: 8px;
-  padding-left: 8px;
-  border-left: 1px solid var(--border);
+.design-bar > span + span::before {
+  width: 1px;
+  height: 15px;
+  margin: 0 6px;
+  background: var(--input);
+  content: "";
 }
 .design-bar .ui-button {
   color: var(--icon-foreground);

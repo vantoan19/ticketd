@@ -165,7 +165,7 @@ export function DesignCanvas(props: CanvasProps) {
           <Fragment key={item.id}>
             {index > 0 && (
               <li className="design-connector" aria-hidden="true">
-                <DesktopIcon name="ArrowRight" size={14} />
+                <DesktopIcon name="ArrowRight" />
               </li>
             )}
             <Card

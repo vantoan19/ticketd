@@ -82,7 +82,6 @@ export function DesignToolbar({
           <span className="design-modes">
             <SegmentedControl
               aria-label="View"
-              variant="section"
               value={focus ? "focus" : "overview"}
               onValueChange={onMode}
               options={[

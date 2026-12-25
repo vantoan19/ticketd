@@ -75,10 +75,7 @@ export function DesignOutline({
 }) {
   const hide = (
     <IconButton label="Hide outline" size="icon-compact" onClick={onHide}>
-      <DesktopIcon
-        name={isLargeDesign(design) ? "X" : "PanelLeftClose"}
-        size={15}
-      />
+      <DesktopIcon name={isLargeDesign(design) ? "X" : "PanelLeftClose"} />
     </IconButton>
   );
   if (isLargeDesign(design))
