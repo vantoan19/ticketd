@@ -9,6 +9,7 @@ import {
 import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader } from "@/components/ui/list-header";
 import type { ArtifactView } from "@/lib/api/artifacts";
+import { ArchivedStrip } from "./organize/ArchivedStrip";
 import { compactAgo } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { skip, useRead } from "@/lib/workspace-reads";
@@ -77,6 +78,7 @@ export function ArtifactViewer({
   onDetails,
   onExpanded,
   onFavorite,
+  onRestored,
 }: {
   view: ArtifactView;
   /** The File shown instead of the viewer, by name. */
@@ -92,6 +94,7 @@ export function ArtifactViewer({
   onDetails: () => void;
   onExpanded: () => void;
   onFavorite: () => void;
+  onRestored: () => void;
 }) {
   const file = view.files.find((each) => each.name === member && !each.primary);
   return (
@@ -143,6 +146,9 @@ export function ArtifactViewer({
           onVersion={onVersion}
         />
       </PaneHeader>
+      {view.archived && (
+        <ArchivedStrip view={view} onRestored={onRestored} />
+      )}
       {file ? (
         <div className="artifact-member">
           <div className="artifact-member-bar">

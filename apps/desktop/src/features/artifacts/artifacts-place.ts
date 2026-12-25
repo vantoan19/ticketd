@@ -4,6 +4,8 @@ import type { ArtifactFilters } from "./artifact-reads";
 export interface ArtifactsPlace {
   filters: ArtifactFilters;
   gallery: boolean;
+  /** Group the library by Project. */
+  byProject?: boolean;
   /** The open Artifact, with the version asked for when it is not current. */
   open: { id: string; version: string | null } | null;
   details: boolean;

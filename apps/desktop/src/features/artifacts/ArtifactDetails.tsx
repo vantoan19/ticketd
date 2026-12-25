@@ -103,6 +103,7 @@ export function ArtifactDetails({
   knownTags,
   retrying,
   links,
+  onKeepOpen,
   onMember,
   onVersion,
   onHistory,
@@ -116,6 +117,8 @@ export function ArtifactDetails({
   knownTags: string[];
   retrying: boolean;
   links: ArtifactLinkTargets;
+  /** Stay on this Artifact when a change takes it out of the library's list. */
+  onKeepOpen: () => void;
   onMember: (name: string | null) => void;
   onVersion: (version: string | null) => void;
   onHistory: () => void;
@@ -124,7 +127,7 @@ export function ArtifactDetails({
 }) {
   const now = useNow();
   const [renaming, setRenaming] = useState(false);
-  const { write, failure } = useArtifactWrite();
+  const { write, failure, retry } = useArtifactWrite();
   const age = compactAgo(view.updated_at, now);
   const missing = view.files.filter((file) => file.missing !== null);
   const tags = [...new Set([...view.tags, ...knownTags])].sort();
@@ -155,7 +158,13 @@ export function ArtifactDetails({
             {view.summary && <p>{view.summary}</p>}
           </div>
         </div>
-        {failure && <FailureAlert size="compact" failure={failure} />}
+        {failure && (
+          <FailureAlert
+            size="compact"
+            failure={failure}
+            onRetry={() => void retry()}
+          />
+        )}
         <Section name="Artifact">
           <dl className="artifact-facts">
             <dt>Type</dt>
@@ -305,9 +314,10 @@ export function ArtifactDetails({
           <button
             type="button"
             className="artifact-row"
-            onClick={() =>
-              void write(() => artifacts.setArchived(view.id, !view.archived))
-            }
+            onClick={() => {
+              onKeepOpen();
+              void write(() => artifacts.setArchived(view.id, !view.archived));
+            }}
           >
             <DesktopIcon name="Archive" />
             <span className="artifact-row-name">
