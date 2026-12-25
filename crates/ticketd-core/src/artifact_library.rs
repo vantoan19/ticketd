@@ -430,7 +430,32 @@ fn link_work(
     Ok(())
 }
 
+/// A time as changes are recorded, in UTC to the millisecond, so the two compare as text.
+/// `to_second` keeps a bound without a fraction covering its whole second. A date stays.
+fn recorded_time(bound: &str, to_second: bool) -> String {
+    let Ok(time) = chrono::DateTime::parse_from_rfc3339(bound) else {
+        return bound.to_owned();
+    };
+    let format = if to_second && !bound.contains('.') {
+        "%Y-%m-%dT%H:%M:%SZ"
+    } else {
+        "%Y-%m-%dT%H:%M:%S%.3fZ"
+    };
+    time.to_utc().format(format).to_string()
+}
+
 impl ArtifactLibraryQuery {
+    fn recorded(&self) -> Self {
+        let bound = |time: &Option<String>, to_second| {
+            time.as_deref().map(|time| recorded_time(time, to_second))
+        };
+        Self {
+            changed_since: bound(&self.changed_since, false),
+            changed_until: bound(&self.changed_until, true),
+            ..self.clone()
+        }
+    }
+
     fn matches(&self, entry: &ArtifactLibraryEntry, words: &[String]) -> bool {
         let in_view = match self.view {
             ArtifactLibraryView::All => !entry.archived,
@@ -553,6 +578,7 @@ impl Workspace {
         &self,
         query: &ArtifactLibraryQuery,
     ) -> Result<ArtifactLibraryPage, Error> {
+        let query = &query.recorded();
         let files = self.attachment_directory()?;
         let words: Vec<String> = query
             .text
@@ -581,6 +607,7 @@ impl Workspace {
         &self,
         query: &ArtifactLibraryQuery,
     ) -> Result<Vec<ArtifactLibraryAttempt>, Error> {
+        let query = &query.recorded();
         let files = self.attachment_directory()?;
         let words: Vec<String> = query
             .text

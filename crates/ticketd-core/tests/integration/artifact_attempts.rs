@@ -441,3 +441,53 @@ fn the_library_lists_an_attempt_by_the_query_its_artifact_matches() {
     assert_eq!(found[0].entry.as_ref().unwrap().id, artifact.id);
     assert!(listed(&workspace, "lookbook", None).is_empty());
 }
+
+#[test]
+fn several_files_without_a_first_one_are_finished_by_naming_it() {
+    let (desk, mut workspace, _) = Desk::new();
+    let id = workspace
+        .start_artifact_attempt(
+            "report",
+            NewArtifactAttempt {
+                target: ArtifactAttemptTarget::New {
+                    title: "Report".into(),
+                    summary: None,
+                    artifact_type: ArtifactType::File,
+                },
+                design: None,
+                unit: None,
+                total: None,
+                primary: None,
+                note: None,
+                agent: None,
+            },
+        )
+        .unwrap()
+        .id;
+    workspace
+        .add_artifact_attempt_part(
+            &id,
+            ArtifactAttemptAdd {
+                screen: None,
+                members: vec![
+                    member(&desk.file("report.txt", "words")),
+                    member(&desk.file("notes.txt", "more")),
+                ],
+                done: None,
+            },
+        )
+        .unwrap();
+
+    assert!(finish(&mut workspace, &id).is_err());
+    let saved = workspace
+        .finish_artifact_attempt(
+            "named",
+            &id,
+            ArtifactAttemptFinish {
+                primary: Some("report.txt".into()),
+                ..ArtifactAttemptFinish::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(saved.artifact.version.primary, "report.txt");
+}

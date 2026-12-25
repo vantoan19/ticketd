@@ -670,10 +670,8 @@ fn request_members(members: &[NewArtifactMember]) -> Result<Vec<RequestMember>, 
         .collect()
 }
 
-/// What makes two versions the same handoff: names, roles, contents and primary.
-/// Order and File identity do not.
 /// What makes two versions the same handoff: the primary, and each member's name, role
-/// and contents.
+/// and contents. Order and File identity do not.
 pub(crate) type VersionKey<'a> = (&'a str, BTreeSet<(&'a str, &'a str, &'a str)>);
 
 fn handoff_key<'a>(

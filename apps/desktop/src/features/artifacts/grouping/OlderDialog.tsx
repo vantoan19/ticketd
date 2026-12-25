@@ -23,6 +23,7 @@ import {
   chosenRows,
   draftOf,
   ready,
+  reviewKey,
   type OlderDraft,
 } from "./older-draft";
 import "./grouping.css";
@@ -92,6 +93,7 @@ function Review({
   const [stage, setStage] = useState<Stage>(
     files.groups.length ? "review" : "earlier",
   );
+  const [previewed, setPreviewed] = useState<string | null>(null);
   const [result, setResult] = useState<ArtifactGroupingResult | null>(null);
   const [undone, setUndone] = useState<ArtifactGroupingUndo | null>(null);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
@@ -100,10 +102,12 @@ function Review({
 
   const group: ArtifactOlderGroup | undefined =
     files.groups[Math.min(at, files.groups.length - 1)];
-  const draft = group && (drafts[group.proposal.id] ?? draftOf(group));
+  const draftFor = (each: ArtifactOlderGroup) =>
+    drafts[reviewKey(each)] ?? draftOf(each);
+  const draft = group && draftFor(group);
   const chosenGroups = files.groups.filter(
     (each) =>
-      batch.includes(each.proposal.id) ||
+      batch.includes(reviewKey(each)) ||
       each.proposal.id === group?.proposal.id,
   );
 
@@ -130,9 +134,7 @@ function Review({
     run(async () => {
       const done = await artifactOrganize.group(
         requestId,
-        chosenGroups.map((each) =>
-          choiceOf(each, drafts[each.proposal.id] ?? draftOf(each)),
-        ),
+        chosenGroups.map((each) => choiceOf(each, draftFor(each))),
       );
       setRequestId(crypto.randomUUID());
       setResult(done);
@@ -148,8 +150,13 @@ function Review({
               ? `Files grouped as ${created[0]?.title}`
               : `Files grouped into ${created.length} Artifacts`,
           undo: async () => {
-            await artifactOrganize.undo(grouping);
+            const { artifacts } = await artifactOrganize.undo(grouping);
             await wrote();
+            const kept = artifacts.find((each) => each.status === "kept");
+            if (kept)
+              statusLine.show({
+                message: `${kept.title} stays: ${kept.reason}.`,
+              });
           },
         });
       }
@@ -289,7 +296,8 @@ function Review({
     setStage("review");
   };
 
-  if (stage === "preview")
+  // A group that changed since its preview goes back to review.
+  if (stage === "preview" && previewed === reviewKey(group))
     return (
       <DialogShell
         {...shell}
@@ -299,11 +307,7 @@ function Review({
             : "Confirm grouping"
         }
         blockedReason={
-          chosenGroups.every((each) =>
-            ready(drafts[each.proposal.id] ?? draftOf(each)),
-          )
-            ? null
-            : ""
+          chosenGroups.every((each) => ready(draftFor(each))) ? null : ""
         }
         onSubmit={() => void confirm()}
         footerLeading={
@@ -322,9 +326,7 @@ function Review({
                 variant="ghost"
                 size="compact"
                 onClick={() => {
-                  setBatch((held) => [
-                    ...new Set([...held, group.proposal.id]),
-                  ]);
+                  setBatch((held) => [...new Set([...held, reviewKey(group)])]);
                   move(index + 1);
                 }}
               >
@@ -334,7 +336,7 @@ function Review({
           </>
         }
       >
-        <GroupPreview draft={draft} />
+        <GroupPreview group={group} draft={draft} />
       </DialogShell>
     );
 
@@ -346,7 +348,10 @@ function Review({
       {...shell}
       primaryLabel={`Preview ${chosenRows(draft).length} files`}
       blockedReason={ready(draft) ? null : ""}
-      onSubmit={() => setStage("preview")}
+      onSubmit={() => {
+        setPreviewed(reviewKey(group));
+        setStage("preview");
+      }}
       footerLeading={
         (many || earlier) && (
           <>
@@ -375,11 +380,11 @@ function Review({
       }
     >
       <GroupReview
-        key={group.proposal.id}
+        key={reviewKey(group)}
         group={group}
         draft={draft}
         onChange={(next) =>
-          setDrafts((held) => ({ ...held, [group.proposal.id]: next }))
+          setDrafts((held) => ({ ...held, [reviewKey(group)]: next }))
         }
       />
     </DialogShell>

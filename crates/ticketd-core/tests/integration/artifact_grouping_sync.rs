@@ -9,9 +9,10 @@ use ticketd_core::s3::S3Remote;
 use ticketd_core::sync::remote::*;
 use ticketd_core::sync::{AttachmentDownload, S3Binding};
 use ticketd_core::{
-    ArtifactEdit, ArtifactGroupingPlan, ArtifactLibraryQuery, ArtifactLibraryView, ArtifactOwner,
-    ArtifactPin, ArtifactRevision, ArtifactSource, ArtifactSuggestionScope, ArtifactType,
-    NewArtifact, NewArtifactMember, TicketPatch, UndoStatus, Workspace,
+    ArtifactAttemptTarget, ArtifactEdit, ArtifactGroupingPlan, ArtifactLibraryQuery,
+    ArtifactLibraryView, ArtifactOwner, ArtifactPin, ArtifactRevision, ArtifactSource,
+    ArtifactSuggestionScope, ArtifactType, NewArtifact, NewArtifactAttempt, NewArtifactMember,
+    TicketPatch, UndoStatus, Workspace,
 };
 
 use crate::support::s3_sim;
@@ -208,6 +209,8 @@ enum Work {
     Release,
     Archive,
     Favorite,
+    /// Never synced itself: only this desktop knows its next version is on the way.
+    Attempt,
 }
 
 fn work(world: &mut World<'_>, desk: usize, artifact: &str, kind: Work) {
@@ -295,6 +298,25 @@ fn work(world: &mut World<'_>, desk: usize, artifact: &str, kind: Work) {
         }
         Work::Favorite => {
             workspace.set_artifact_favorite(artifact, true).unwrap();
+        }
+        Work::Attempt => {
+            workspace
+                .start_artifact_attempt(
+                    "attempt",
+                    NewArtifactAttempt {
+                        target: ArtifactAttemptTarget::Artifact {
+                            artifact_id: artifact.into(),
+                            expected_version_id: None,
+                        },
+                        design: None,
+                        unit: None,
+                        total: None,
+                        primary: None,
+                        note: None,
+                        agent: None,
+                    },
+                )
+                .unwrap();
         }
         Work::Alternative => {
             workspace
@@ -458,6 +480,7 @@ offline_work_wins_over_an_undo_in_either_order! {
     release: Release,
     archive: Archive,
     favorite: Favorite,
+    attempt: Attempt,
 }
 
 #[test]

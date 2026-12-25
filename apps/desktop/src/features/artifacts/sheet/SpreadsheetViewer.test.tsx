@@ -177,7 +177,7 @@ test("a renamed sheet in a later version is not replaced by another", async () =
     { kind: "range", sheet: "Orders", range: "B1" },
   );
 
-  expect((await screen.findByRole("status")).textContent).toContain(
+  await screen.findByText(
     "This version has no sheet “Orders”. Showing the start.",
   );
 });

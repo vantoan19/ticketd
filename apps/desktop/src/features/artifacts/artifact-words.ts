@@ -1,5 +1,5 @@
 import type { DesktopIconName } from "@/components/ui/desktop-icon";
-import type { ArtifactType } from "@/lib/api/artifacts";
+import type { ArtifactType, ArtifactView } from "@/lib/api/artifacts";
 
 export const typeNames: Record<ArtifactType, string> = {
   design: "Design",
@@ -49,3 +49,10 @@ export function roleLabel(role: string, primary: boolean) {
   if (primary) return "Primary";
   return role.charAt(0).toUpperCase() + role.slice(1);
 }
+
+/**
+ * Whether showing this version is following current. While saves compete, nothing is
+ * current: `current_version_id` is what they share, and opens as that exact version.
+ */
+export const followsCurrent = (view: ArtifactView, versionId: string) =>
+  !view.unresolved && versionId === view.current_version_id;

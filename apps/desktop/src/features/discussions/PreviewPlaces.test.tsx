@@ -14,7 +14,8 @@ import type { PdfPlacing } from "@/features/attachments/PdfStage";
 import { returnToDiscussion } from "./return-to";
 import { useFileDiscussions } from "./use-file-discussions";
 
-vi.mock("@/lib/api/discussions", () => ({
+vi.mock("@/lib/api/discussions", async (original) => ({
+  ...(await original<typeof import("@/lib/api/discussions")>()),
   discussions: {
     seen: vi.fn(async () => {}),
     listFile: vi.fn(),

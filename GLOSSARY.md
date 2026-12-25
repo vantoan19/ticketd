@@ -128,7 +128,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Artifact reference** is a link from a Ticket, Plan, Document, Activity or evidence item to an **Artifact**. It either follows the current **Artifact version** or pins one. It belongs only to the record that made it.
 
-**Artifact acceptance** is a record that a person or Agent accepted one exact **Artifact version**, and when. It is optional, never moves to another version, and is separate from any tag.
+**Artifact acceptance** is a record that a person or Agent accepted one exact **Artifact version**, and when. It is optional, never moves to another version, and is separate from any tag. The desktop shows it as Approve and Approved.
 
 **Artifact release** is a person's explicit decision to stop keeping the contents of one historical **Artifact version**. The version keeps its identity and reads as released. It is never automatic.
 

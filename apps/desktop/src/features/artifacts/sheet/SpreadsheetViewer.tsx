@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureState } from "@/components/ui/failure-alert";
@@ -31,14 +31,20 @@ export function SpreadsheetViewer(props: MemberViewerProps) {
     member: file.name,
   });
   const content = read.value;
+  // Kept while the content is the same: the grid takes a new sheet as one just opened.
+  const sheets = useMemo(
+    () =>
+      !content || content.kind === "unreadable"
+        ? null
+        : sheetsOf(content, file.filename),
+    [content, file.filename],
+  );
   if (!content)
     return read.failure ? (
       <FailureState failure={read.failure} onRetry={read.retry} />
     ) : (
       <PreviewLoading />
     );
-  const sheets =
-    content.kind === "unreadable" ? null : sheetsOf(content, file.filename);
   if (!sheets?.length)
     return (
       <>
@@ -103,8 +109,7 @@ function Sheets({
       </>
     );
   const cut = [
-    sheet.truncated &&
-      `Only the first ${sheet.rows.length.toLocaleString()} rows are shown.`,
+    sheet.truncated && "Only part of this sheet is shown.",
     sheet.drawings && "Charts and pictures in this sheet aren’t shown.",
   ].filter(Boolean);
   return (
