@@ -196,6 +196,7 @@ async fn input_buffered_before_a_background_only_stop_waits_for_explicit_resume(
             mode: SendMode::Auto,
             attachments: Vec::new(),
             change: None,
+            note: None,
             reply,
         })
         .await

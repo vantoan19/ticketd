@@ -22,9 +22,9 @@ use tauri_plugin_opener::OpenerExt;
 use crate::chat_reports::SettingChangeView;
 use crate::chat_view::{LinkedRecord, Summary};
 use crate::chats::{
-    Answer, AttachmentInput, AttentionChats, ChatFailure, Chats, CloseAction, Created,
-    DocumentSelection, FolderFile, HarnessStatus, HistorySelection, LinkRef, NewChatInput, Opened,
-    Overview, QueueEditSave, QueueEditStatus, QueuedDraft, QuitAction, Restored, Retention,
+    Answer, AttachmentInput, AttentionChats, BranchChatInput, ChatFailure, Chats, CloseAction,
+    Created, DocumentSelection, FolderFile, HarnessStatus, HistorySelection, LinkRef, NewChatInput,
+    Opened, Overview, QueueEditSave, QueueEditStatus, QueuedDraft, QuitAction, Restored, Retention,
     UncertainDecision, close_action, quit_action,
 };
 use crate::quick_capture_prefs::QuickCaptureSettings;
@@ -720,6 +720,14 @@ pub fn chat_worktree_folders(
 #[tauri::command]
 pub async fn chat_create(bridge: State<'_, ChatBridge>, input: NewChatInput) -> Outcome<Created> {
     bridge.chats.create(input).await
+}
+
+#[tauri::command]
+pub async fn chat_branch_from_message(
+    bridge: State<'_, ChatBridge>,
+    input: BranchChatInput,
+) -> Outcome<Created> {
+    bridge.chats.branch_from_message(input).await
 }
 
 /// Attaches a view. Changes after the snapshot arrive on `changes` in order, numbered
@@ -1787,6 +1795,7 @@ command_family![
     chat_harness_skills,
     chat_folder_use: blocking,
     chat_create,
+    chat_branch_from_message,
     chat_open,
     chat_earlier,
     chat_close,

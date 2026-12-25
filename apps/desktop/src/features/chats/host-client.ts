@@ -364,6 +364,10 @@ export function createHostChatClient(
         .parse(await call("chat_folder_use", { path })),
     createChat: async (input) =>
       createdChatSchema.parse(await call("chat_create", { input })),
+    branchFromMessage: async (input) =>
+      createdChatSchema.parse(
+        await call("chat_branch_from_message", { input }),
+      ),
     async openChat(id, signal, history) {
       const key = signal ?? id;
       const feed: Feed = { key, waiting: [], last: 0, closed: false };

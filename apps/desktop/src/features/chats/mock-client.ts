@@ -1560,6 +1560,96 @@ export function createMockChatClient(
       }
       return { chat_id: id };
     },
+    async branchFromMessage(input) {
+      const source = get(input.source_chat_id);
+      if (source.chat.harness.id === "antigravity") {
+        throw new ChatError(
+          "failed",
+          "Antigravity does not support branching from an earlier message yet.",
+        );
+      }
+      const sourceMsg = source.items.find(
+        (item): item is Extract<TranscriptItem, { kind: "user" }> =>
+          item.kind === "user" && item.id === input.message_id,
+      );
+      if (!sourceMsg) {
+        throw new ChatError(
+          "failed",
+          "This message can't be edited in a new Chat.",
+        );
+      }
+      if (
+        source.chat.editable_message_ids &&
+        !source.chat.editable_message_ids.includes(input.message_id)
+      ) {
+        throw new ChatError(
+          "failed",
+          "This message can't be edited in a new Chat.",
+        );
+      }
+      const keptFiles: ChatAttachmentInput[] = (
+        input.source_attachment_ids ?? []
+      ).flatMap((attId) => {
+        const found = sourceMsg.attachments?.find((file) => file.id === attId);
+        return found
+          ? [{ name: found.name, dataUrl: "data:text/plain;base64," }]
+          : [];
+      });
+      const files = [...keptFiles, ...copyAttachments(input.attachments)];
+      let id: string;
+      do id = `chat-${(created += 1)}`;
+      while (chats.has(id));
+      const mergedLinks = [...source.chat.links];
+      for (const link of input.links ?? []) {
+        const record = (seed.records ?? []).find(
+          (item) => item.kind === link.kind && item.id === link.id,
+        );
+        if (
+          record &&
+          !mergedLinks.some(
+            (existing) =>
+              existing.kind === record.kind && existing.id === record.id,
+          )
+        ) {
+          mergedLinks.push(record);
+        }
+      }
+      store({
+        chat: chatState({
+          id,
+          title:
+            input.message.trim().slice(0, 60) ||
+            files[0]?.name ||
+            "Untitled Chat",
+          harness: source.chat.harness,
+          ...(source.chat.codex_account && {
+            codex_account: source.chat.codex_account,
+          }),
+          folder: source.chat.folder,
+          links: mergedLinks,
+          continued_from: {
+            chat_id: source.chat.id,
+            title: source.chat.title,
+            message_id: sourceMsg.id,
+            available: source.chat.retention !== "trashed",
+          },
+        }),
+      });
+      commit(get(id), () => {
+        startTurn(id, input.message, files);
+        const branched = get(id);
+        const firstUser = branched.items.find((item) => item.kind === "user");
+        if (firstUser && firstUser.kind === "user") {
+          firstUser.note = {
+            kind: "branched_files_changed",
+            sub_agents: [],
+            background_tasks: [],
+            text: "Note from ticketd: This Chat continues from an earlier message in another Chat. Files in the working folder may have changed since then.",
+          };
+        }
+      });
+      return { chat_id: id };
+    },
     async openChat(id, _signal, history) {
       const entry = get(id);
       // Opening a Chat any way marks it seen.

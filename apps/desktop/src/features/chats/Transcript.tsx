@@ -63,6 +63,7 @@ import {
   useWebLinkNavigation,
 } from "@/features/tabs/web-link-routing";
 import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import type { ChatHistoryRead } from "@/features/chats/use-chats";
 import { BackgroundTaskBadge } from "./BackgroundTaskBadge";
@@ -236,6 +237,8 @@ const UserMessageContext = createContext<{
   interruptsTools: boolean;
   /** What an unsent message's actions depend on. */
   chat?: Pick<ChatState, "queue" | "activity" | "steering">;
+  editable?: ReadonlySet<string>;
+  onEditMessage?: (item: ItemOf<"user">) => void;
 }>({
   opening: false,
   waiting: new Set(),
@@ -418,8 +421,18 @@ function UserMessage({
   item: ItemOf<"user">;
   actions: TranscriptActions;
 }) {
-  const { opening, waiting, harness, interruptsTools, chat } =
-    useContext(UserMessageContext);
+  const {
+    opening,
+    waiting,
+    harness,
+    interruptsTools,
+    chat,
+    editable,
+    onEditMessage,
+  } = useContext(UserMessageContext);
+  const canEdit = Boolean(
+    !item.steer && editable?.has(item.id) && onEditMessage,
+  );
   // An unsent message is still in the queue: its actions act on it there, so
   // nothing is ever sent twice.
   const queued =
@@ -489,9 +502,33 @@ function UserMessage({
               </div>
             </div>
             <div className="chat-you-actions">
+              {canEdit && onEditMessage && (
+                <IconButton
+                  type="button"
+                  variant="ghost"
+                  size="icon-compact"
+                  label="Edit message"
+                  onClick={() => onEditMessage(item)}
+                >
+                  <Pencil aria-hidden />
+                </IconButton>
+              )}
               {/* One copy confirmation everywhere: the shared CopyButton (CH-51). */}
               <CopyButton text={item.text} label="Copy message" />
             </div>
+          </div>
+        )}
+        {!item.text && canEdit && onEditMessage && (
+          <div className="chat-you-actions chat-you-actions-alone">
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="icon-compact"
+              label="Edit message"
+              onClick={() => onEditMessage(item)}
+            >
+              <Pencil aria-hidden />
+            </IconButton>
           </div>
         )}
         {!!item.attachments?.length &&
@@ -2710,6 +2747,7 @@ export function Transcript({
   readOnly: readOnlyView = false,
   alwaysOpenTurns = false,
   partsId,
+  onEditMessage,
 }: {
   /** A view that only reads (a sub-agent's): nothing in it saves or sends. */
   readOnly?: boolean;
@@ -2717,6 +2755,8 @@ export function Transcript({
   alwaysOpenTurns?: boolean;
   /** Optional id for the wrapper around `parts`, used by an outer disclosure's `aria-controls`. */
   partsId?: string | undefined;
+  /** Opens a new branched Chat draft from an eligible turn-starting user message. */
+  onEditMessage?: (item: ItemOf<"user">) => void;
   chat: ChatState;
   items: TranscriptItem[];
   parts: TranscriptPart[];
@@ -2805,7 +2845,16 @@ export function Transcript({
     () => steersAwaitingRead(items, working),
     [items, working],
   );
-  const { queue, activity, steering } = chat;
+  const {
+    queue,
+    activity,
+    steering,
+    editable_message_ids: editableList,
+  } = chat;
+  const editable = useMemo(
+    () => (readOnly ? new Set<string>() : new Set(editableList ?? [])),
+    [editableList, readOnly],
+  );
   const userMessages = useMemo(
     () => ({
       opening,
@@ -2813,8 +2862,20 @@ export function Transcript({
       harness,
       interruptsTools: steering.interrupts_tools === true,
       chat: { queue, activity, steering },
+      editable,
+      ...(onEditMessage && !readOnly && { onEditMessage }),
     }),
-    [opening, waiting, harness, queue, activity, steering],
+    [
+      opening,
+      waiting,
+      harness,
+      queue,
+      activity,
+      steering,
+      editable,
+      onEditMessage,
+      readOnly,
+    ],
   );
   const subAgentBranch = useMemo(
     () => agentBranches(chat.sub_agents, requests ?? []).branchOf,

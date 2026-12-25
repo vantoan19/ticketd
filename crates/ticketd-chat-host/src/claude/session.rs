@@ -65,6 +65,11 @@ pub(super) struct Session {
     /// Output can come before the harness says it is processing them, and a turn they
     /// start is not one the harness started by itself.
     pending_inputs: HashSet<String>,
+    /// Chain UUIDs supplied on streamed user messages, keyed by submission ID until
+    /// `input_processing` binds them to a turn.
+    pending_input_uuids: HashMap<String, String>,
+    /// Latest main-agent non-sidechain chain UUID observed for the active turn.
+    turn_branch_point: Option<(NativeTurnId, String)>,
     /// Steers Claude Code has not started, named by the result that last left them. The
     /// aborted tool's input ends with a result of its own before the steer that aborted it
     /// starts, and that result is not the end of the turn.
@@ -253,10 +258,42 @@ impl Session {
         self.pending_inputs.insert(submission.to_owned());
     }
 
+    /// The bridge handed an input to the SDK, along with its chain UUID when supplied.
+    pub fn input_handed_to_sdk(&mut self, submission: &str, uuid: Option<&str>) {
+        if let Some(uuid) = uuid.filter(|uuid| !uuid.is_empty()) {
+            self.pending_input_uuids
+                .insert(submission.to_owned(), uuid.to_owned());
+        }
+    }
+
     /// The bridge refused an input and no longer holds it: output with no input behind it
     /// is the harness's again.
     pub fn input_refused(&mut self, submission: &str) {
         self.pending_inputs.remove(submission);
+        self.pending_input_uuids.remove(submission);
+    }
+
+    fn note_branch_point(
+        &mut self,
+        turn: &NativeTurnId,
+        uuid: Option<&str>,
+        events: &mut Vec<EventKind>,
+    ) {
+        let Some(uuid) = uuid.filter(|uuid| !uuid.is_empty()) else {
+            return;
+        };
+        if self
+            .turn_branch_point
+            .as_ref()
+            .is_some_and(|(current, point)| current == turn && point == uuid)
+        {
+            return;
+        }
+        self.turn_branch_point = Some((turn.clone(), uuid.to_owned()));
+        events.push(EventKind::TurnBranchPoint {
+            turn: turn.clone(),
+            branch_point: uuid.to_owned(),
+        });
     }
 
     pub fn interrupt_written(&mut self) {
@@ -275,6 +312,8 @@ impl Session {
     pub fn clear_live(&mut self) {
         self.runtime.disconnected();
         self.pending_inputs.clear();
+        self.pending_input_uuids.clear();
+        self.turn_branch_point = None;
         self.unstarted_steers.clear();
         self.released_steers.clear();
         self.result_awaiting_steers = None;
@@ -321,6 +360,14 @@ impl Session {
         id
     }
 
+    pub(super) fn identify_from_event(
+        &mut self,
+        native_session: Option<&str>,
+        events: &mut Vec<EventKind>,
+    ) {
+        self.identify(native_session, events);
+    }
+
     fn identify(&mut self, native_session: Option<&str>, events: &mut Vec<EventKind>) {
         let Some(native_session) = native_session else {
             return;
@@ -351,6 +398,14 @@ impl Session {
                 }
                 let turn = self.turn_for_input(&mut events);
                 for submission in strings(event, "submission_ids") {
+                    if let Some(uuid) = self.pending_input_uuids.remove(&submission)
+                        && !self
+                            .turn_branch_point
+                            .as_ref()
+                            .is_some_and(|(current, _)| current == &turn)
+                    {
+                        self.note_branch_point(&turn, Some(&uuid), &mut events);
+                    }
                     events.push(EventKind::SubmissionEvidence {
                         submission: SubmissionId(submission),
                         evidence: DeliveryEvidence::Processing { turn: turn.clone() },
@@ -538,6 +593,7 @@ impl Session {
             return self.sub_agent_content(parent, event, events);
         }
         let turn = self.turn(events);
+        self.note_branch_point(&turn, text(event, "uuid"), events);
         if let Some(error) = text(event, "error") {
             self.turn_error = Some(error.to_owned());
             events.push(EventKind::Notice {
@@ -1109,6 +1165,12 @@ impl Session {
             return;
         }
         let owner = self.sub_agents.owner.get(tool_use).cloned();
+        if owner.is_none()
+            && event["parent_tool_use_id"].is_null()
+            && let Some(turn) = self.active_turn().cloned()
+        {
+            self.note_branch_point(&turn, text(event, "uuid"), events);
+        }
         let declined = text(event, "tool_use_id").is_some_and(|id| self.declined.remove(id));
         let known = text(event, "tool_use_id").and_then(|id| Some((id, self.tools.get(id)?)));
         // A sub-agent's Step needs no turn; the main agent's needs the one it ran in.
@@ -1570,6 +1632,7 @@ impl Session {
                 not_started: None,
             }
         }));
+        self.turn_branch_point = None;
     }
 }
 

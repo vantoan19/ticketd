@@ -566,6 +566,7 @@ mod tests {
                 origin: None,
                 started_at: String::new(),
                 ended_at: None,
+                branch_point_id: None,
             }),
             seen_through: 0,
             read_through: None,
@@ -574,6 +575,8 @@ mod tests {
             pinned: false,
             restart_notice: Vec::new(),
             continue_at: None,
+            continued_from_chat_id: None,
+            continued_from_message_id: None,
             created_at: String::new(),
         }
     }

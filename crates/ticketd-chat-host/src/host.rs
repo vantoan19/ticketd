@@ -11,8 +11,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, TryLockError};
 use std::time::Duration;
 
 use ticketd_core::{
-    ChatAttachmentContent, ChatInputChange, ChatInputReceipt, ChatLink, ChatMessage, ChatQueueEdit,
-    ChatSnapshot, Error, FailureKind, ManagedWorktreeUse, WorkspaceGuard,
+    ChatAttachmentContent, ChatInputChange, ChatInputReceipt, ChatLink, ChatMessage,
+    ChatMessageNote, ChatQueueEdit, ChatSnapshot, Error, FailureKind, ManagedWorktreeUse,
+    WorkspaceGuard,
 };
 use tokio::sync::{Mutex as AsyncMutex, broadcast, oneshot, watch};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
@@ -22,9 +23,10 @@ use crate::supervisor::{Command, CommandSender, Reply, Supervisor, bounded_close
 use crate::unattended::{UnattendedChat, set_aside_first_message};
 use crate::usage_cache::{HarnessUsageUpdate, UsageCache};
 use crate::{
-    ContextUsage, HarnessAdapter, HarnessCommand, HarnessOptions, HarnessRuntime, HarnessSettings,
-    HarnessUsage, Inspection, InteractionAnswer, InteractionKind, Problem, ProblemKind, SettingKey,
-    SettingOutcome, StartSettings, SteeringBehavior, Subscription,
+    ContextUsage, EventKind, HarnessAdapter, HarnessCommand, HarnessOptions, HarnessRuntime,
+    HarnessSettings, HarnessUsage, Inspection, InteractionAnswer, InteractionKind, NativeSessionId,
+    OpenRequest, Problem, ProblemKind, RuntimeGeneration, SessionStart, SettingKey, SettingOutcome,
+    StartSettings, SteeringBehavior, Subscription,
 };
 
 /// Provisional bounds, to be measured in #267.
@@ -669,6 +671,18 @@ impl HostLifecycle {
     }
 }
 
+/// Inputs for non-destructively forking a harness session through an inclusive turn/message boundary.
+#[derive(Debug, Clone)]
+pub struct BranchSessionRequest {
+    pub harness: String,
+    pub codex_account: Option<ticketd_core::CodexAccount>,
+    pub working_directory: std::path::PathBuf,
+    pub source_session: NativeSessionId,
+    pub up_to: String,
+    pub settings: StartSettings,
+    pub recorded_settings: Option<String>,
+}
+
 impl ChatHost {
     /// Starts the host. Stored state from an earlier process has no runtime behind it,
     /// so accepted history is replayed before reconciling lost contact.
@@ -1106,6 +1120,7 @@ impl ChatHost {
             mode,
             attachments,
             edit.map(ChatInputChange::Edit),
+            None,
         )
         .await
     }
@@ -1126,12 +1141,132 @@ impl ChatHost {
             mode,
             attachments,
             Some(ChatInputChange::Link(links)),
+            None,
         )
         .await?
         .into_message()
         .map_err(HostError::from)
     }
 
+    /// Saves the first message of a branched Chat along with its ticketd note before dispatch.
+    pub async fn send_branched(
+        &self,
+        chat_id: &str,
+        command_id: Option<&str>,
+        text: &str,
+        attachments: Vec<ChatAttachmentContent>,
+        links: Vec<ChatLink>,
+        note: Option<ChatMessageNote>,
+    ) -> Result<ChatMessage, HostError> {
+        let change = (!links.is_empty()).then_some(ChatInputChange::Link(links));
+        self.send_with_change(
+            chat_id,
+            command_id,
+            text,
+            SendMode::Auto,
+            attachments,
+            change,
+            note,
+        )
+        .await?
+        .into_message()
+        .map_err(HostError::from)
+    }
+
+    /// Non-destructively forks `source_session` inclusively through `up_to` via the
+    /// harness adapter before creating the new Chat row. Never leaves a Chat on failure.
+    pub async fn branch_session(
+        &self,
+        branch: BranchSessionRequest,
+    ) -> Result<NativeSessionId, HostError> {
+        let BranchSessionRequest {
+            harness,
+            codex_account,
+            working_directory,
+            source_session,
+            up_to,
+            settings,
+            recorded_settings,
+        } = branch;
+        self.serving()?;
+        let adapter = self
+            .inner
+            .adapters
+            .get(harness.as_str())
+            .cloned()
+            .ok_or(HostError::HarnessUnavailable(harness))?;
+        if !adapter.harness().can_branch {
+            return Err(HostError::Harness(Problem {
+                kind: ProblemKind::Other,
+                message: format!(
+                    "{} does not support branching from an earlier message yet.",
+                    adapter.harness().name
+                ),
+                detail: None,
+                resets_at: None,
+            }));
+        }
+        let request = OpenRequest {
+            generation: RuntimeGeneration(0),
+            chat_id: String::new(),
+            codex_account,
+            working_directory,
+            session: SessionStart::Branch {
+                session: source_session.clone(),
+                up_to,
+            },
+            unattended: None,
+            settings,
+            recorded_settings,
+            ticketd_cli: None,
+            taken_over: false,
+        };
+        let mut opened = adapter.open(request).await.map_err(HostError::Harness)?;
+        let result = timeout(Duration::from_secs(30), async {
+            while let Some(event) = opened.events.recv().await {
+                if let EventKind::SessionIdentified { native_session } = event.kind {
+                    return Ok(native_session);
+                }
+            }
+            Err(HostError::Harness(Problem {
+                kind: ProblemKind::Other,
+                message: format!(
+                    "{} did not report the branched session ID.",
+                    adapter.harness().name
+                ),
+                detail: None,
+                resets_at: None,
+            }))
+        })
+        .await
+        .unwrap_or_else(|_| {
+            Err(HostError::Harness(Problem {
+                kind: ProblemKind::Other,
+                message: format!(
+                    "{} timed out while branching the session.",
+                    adapter.harness().name
+                ),
+                detail: None,
+                resets_at: None,
+            }))
+        });
+        let _ = bounded_close(opened.runtime.as_ref()).await;
+        let forked = result?;
+        if forked == source_session {
+            return Err(HostError::Harness(Problem {
+                kind: ProblemKind::Other,
+                message: format!(
+                    "{} returned the original session instead of a branched session.",
+                    adapter.harness().name
+                ),
+                detail: None,
+                resets_at: None,
+            }));
+        }
+        Ok(forked)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn send_with_change(
         &self,
         chat_id: &str,
@@ -1140,6 +1275,7 @@ impl ChatHost {
         mode: SendMode,
         attachments: Vec<ChatAttachmentContent>,
         change: Option<ChatInputChange>,
+        note: Option<ChatMessageNote>,
     ) -> Result<ChatInputReceipt, HostError> {
         self.serving()?;
         // Warm routes preserve mailbox and takeover admission order.
@@ -1204,6 +1340,7 @@ impl ChatHost {
             mode,
             attachments,
             change,
+            note,
             reply,
         })
         .await

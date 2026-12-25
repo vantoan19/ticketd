@@ -660,3 +660,144 @@ test("ArrowUp in an empty box focuses a waiting card first, otherwise recalls th
     screen.getByRole("button", { name: "Allow once" }),
   );
 });
+
+test("editing an earlier message branches into a new Chat, restores drafts on cancel, and recovers on failure (T-UB953)", async () => {
+  const sourceChat = {
+    chat: chatState({
+      id: "source-1",
+      title: "Payment retries",
+      editable_message_ids: ["u2"],
+    }),
+    items: [
+      {
+        id: "u1",
+        at,
+        kind: "user" as const,
+        text: "Original first",
+        delivery: "delivered" as const,
+        turn_id: "t1",
+      },
+      {
+        id: "u2",
+        at,
+        kind: "user" as const,
+        text: "Second prompt",
+        delivery: "delivered" as const,
+        turn_id: "t2",
+        attachments: [
+          {
+            id: "att-1",
+            name: "spec.txt",
+            media_type: "text/plain",
+          },
+        ],
+      },
+      {
+        id: "u-steer",
+        at,
+        kind: "user" as const,
+        text: "Steer note",
+        delivery: "delivered" as const,
+        turn_id: "t2",
+        steer: true,
+      },
+    ],
+  };
+  const client = createMockChatClient({ chats: [sourceChat] });
+  const branchSpy = vi.spyOn(client, "branchFromMessage");
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads>
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Payment retries/ }),
+  );
+  await screen.findByRole("heading", { name: "Payment retries" });
+
+  // Only eligible message u2 offers Edit.
+  const editButtons = screen.getAllByRole("button", { name: "Edit message" });
+  expect(editButtons).toHaveLength(1);
+
+  // Type an unsent draft first, then start editing u2.
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: /Codex$/,
+  });
+  fireEvent.change(box, { target: { value: "My unsent draft" } });
+  fireEvent.click(editButtons[0]!);
+
+  expect(
+    screen.getByText(
+      "Sending starts a new Chat from here. This Chat and your files stay as they are.",
+    ),
+  ).toBeTruthy();
+  expect(
+    within(screen.getByRole("list", { name: "Kept attachments" })).getByText(
+      "spec.txt",
+    ),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Send in new Chat" })).toBeTruthy();
+  const branchBox = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: /Codex$/,
+  });
+  expect(branchBox.value).toBe("Second prompt");
+
+  // Canceling with X restores the unsent draft intact.
+  fireEvent.click(screen.getByRole("button", { name: "Cancel editing" }));
+  expect(
+    screen.queryByText(
+      "Sending starts a new Chat from here. This Chat and your files stay as they are.",
+    ),
+  ).toBeNull();
+  expect(
+    screen.getByRole<HTMLTextAreaElement>("textbox", { name: /Codex$/ }).value,
+  ).toBe("My unsent draft");
+
+  // Re-open Edit, simulate failure -> keeps edited text & kept attachments and shows reason in WaitingCard.
+  fireEvent.click(screen.getByRole("button", { name: "Edit message" }));
+  const editedBox = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: /Codex$/,
+  });
+  fireEvent.change(editedBox, { target: { value: "Second prompt edited" } });
+  branchSpy.mockRejectedValueOnce(new Error("Fork point unavailable"));
+  fireEvent.click(screen.getByRole("button", { name: "Send in new Chat" }));
+  expect(await screen.findByText(/Fork point unavailable/)).toBeTruthy();
+  expect(
+    within(screen.getByRole("list", { name: "Kept attachments" })).getByText(
+      "spec.txt",
+    ),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole<HTMLTextAreaElement>("textbox", { name: /Codex$/ }).value,
+  ).toBe("Second prompt edited");
+
+  // Retry succeeds: opens new Chat with "Continues from Payment retries" back-link and ticketd note caption.
+  fireEvent.click(screen.getByRole("button", { name: "Send in new Chat" }));
+  const backLink = await screen.findByRole("button", {
+    name: "Continues from Payment retries",
+  });
+  expect(
+    screen.getByRole("button", {
+      name: "With a note that files may have changed",
+    }),
+  ).toBeTruthy();
+  expect(branchSpy).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      source_chat_id: "source-1",
+      message_id: "u2",
+      message: "Second prompt edited",
+      source_attachment_ids: ["att-1"],
+    }),
+  );
+
+  // Clicking "Continues from Payment retries" returns to the source Chat.
+  fireEvent.click(backLink);
+  await screen.findByRole("heading", { name: "Payment retries" });
+  await waitFor(() => {
+    expect(document.activeElement?.getAttribute("data-chat-search")).toBe("u2");
+  });
+});
