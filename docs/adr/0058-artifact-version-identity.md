@@ -12,6 +12,6 @@ Advance current when the incoming version continues the known history. For concu
 
 ## Consequences
 
-- A pin can still open either submission while current is unresolved. A [discussion request](0055-artifact-revision-requests.md) keeps one target and starting version even when its feedback cites several versions. A stale request keeps its draft for a fresh choice.
+- A pin can still open either submission while current is unresolved. A [discussion request](0064-artifact-revision-requests.md) keeps one target and starting version even when its feedback cites several versions. A stale request keeps its draft for a fresh choice.
 - A complete member list can outlive local access to a payload. Show which members are missing and offer Retry against the exact references. Allow inspection of available, authorized Files. Require all members for approval, restore and complete export.
 - Keep the contenders and shared base protected during resolution. Apply [retention and expiry rules](0050-sync-file-expiry-without-deleting-provider-objects.md) to the exact referenced contents. Recovery cannot substitute a newer File revision for a missing one.
