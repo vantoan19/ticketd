@@ -106,6 +106,8 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::ArtifactLibraryQuery,
         core::ArtifactLibraryPage,
         core::ArtifactLibraryFilters,
+        core::SpreadsheetContent,
+        core::PresentationContent,
     );
 
     // Sources, GitHub, and refresh events.

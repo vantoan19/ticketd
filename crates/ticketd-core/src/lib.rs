@@ -1,6 +1,7 @@
 //! Shared ticket workflows for the desktop and CLI.
 pub mod agent_skills;
 pub mod harnesses;
+mod office;
 pub mod terminal_ipc;
 pub use search::{
     MetadataSelection, TicketMetadata, TicketMetadataPage, TicketRowPage, TicketWithUpdate,
@@ -18,8 +19,8 @@ pub use artifact_library::{
     ArtifactLibraryView, ArtifactPlanLink, ArtifactProject, ArtifactThumbnail, ArtifactTicketLink,
 };
 pub use artifact_links::{
-    ArtifactCandidate, ArtifactOwner, ArtifactPin, ArtifactReference, ArtifactReferenceOwner,
-    ArtifactResolution, ArtifactTarget, LinkedArtifact,
+    ArtifactCandidate, ArtifactOwner, ArtifactPin, ArtifactPlace, ArtifactReference,
+    ArtifactReferenceOwner, ArtifactResolution, ArtifactTarget, LinkedArtifact,
 };
 pub use artifacts::grouping::{
     ArtifactGrouping, ArtifactGroupingMember, ArtifactGroupingPlan, ArtifactGroupingResult,
@@ -39,6 +40,11 @@ pub use artifacts::{
     ArtifactSaveOptions, ArtifactSaveStatus, ArtifactSource, ArtifactStart, ArtifactType,
     ArtifactVersion, ArtifactVersionCleanup, ArtifactView, ArtifactViewApproval, ArtifactViewFile,
     ArtifactViewLink, ArtifactViewVersion, MissingArtifactMember, NewArtifact, NewArtifactMember,
+};
+pub use office::{
+    Deck, DeckCrop, DeckFill, DeckLine, DeckParagraph, DeckPicture, DeckRun, DeckShape, DeckSlide,
+    DeckStop, DeckText, PresentationContent, Sheet, SpreadsheetContent, read_presentation,
+    read_spreadsheet,
 };
 mod backlinks;
 pub use backlinks::{
