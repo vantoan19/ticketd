@@ -535,7 +535,7 @@ test("the Tickets page hears once that it was left, then draws nothing until it 
   render(<App />);
   await user.click(await screen.findByRole("button", { name: /^All tickets/ }));
   pageDraws.tickets = 0;
-  for (const name of ["Documents", "Files", "Documents"]) {
+  for (const name of ["Documents", "Artifacts", "Documents"]) {
     await user.click(screen.getByRole("button", { name }));
     await screen.findByRole("heading", { name });
   }
@@ -592,8 +592,8 @@ test("six page switches draw only the opened page and stay well below the 30,000
   await user.click(screen.getByRole("button", { name: /^Chats/ }));
   await screen.findByRole("heading", { name: "Chats" });
   await user.click(screen.getByRole("button", { name: /^All tickets/ }));
-  await user.click(screen.getByRole("button", { name: "Files" }));
-  await screen.findByRole("heading", { name: "Files" });
+  await user.click(screen.getByRole("button", { name: "Artifacts" }));
+  await screen.findByRole("heading", { name: "Artifacts" });
 
   // Projects stayed hidden for all six switches: it must not redraw at all.
   expect(pageDraws.projects).toBe(0);

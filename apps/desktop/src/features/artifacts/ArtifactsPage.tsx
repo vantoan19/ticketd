@@ -177,6 +177,9 @@ export function ArtifactsPage({
   const discussion = useArtifactDiscussions({
     view: view.value ?? null,
     member,
+    cover:
+      list.value?.entries.find((entry) => entry.id === view.value?.id)
+        ?.thumbnail ?? null,
     open: Boolean(place.discussion),
     onOpenChange: (open) =>
       change({
@@ -276,6 +279,7 @@ export function ArtifactsPage({
             <PreviewDiscussionContext.Provider value={discussion.preview}>
               <ArtifactViewer
                 discussionButton={discussion.button}
+                onCompare={discussion.hide}
                 attempt={
                   writing && {
                     // While it is written or waits, the header names current.

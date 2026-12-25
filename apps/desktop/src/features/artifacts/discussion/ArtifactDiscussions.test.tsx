@@ -98,6 +98,31 @@ function discussion(
   };
 }
 
+const PDF = {
+  kind: "pdf_region" as const,
+  page: 2,
+  x: 1000,
+  y: 2000,
+  width: 500,
+  height: 1000,
+  excerpt: "Keep the order pending",
+};
+const PASSAGE = {
+  kind: "html_passage" as const,
+  page: "cover.png",
+  selector: "#sizes > button",
+  quote: "50 x 70 cm",
+  heading: "Paper sizes",
+  excerpt: "50 x 70 cm",
+};
+const PICKED = {
+  page: "cover.png",
+  selector: "#frame",
+  quote: "Frame",
+  heading: "",
+  excerpt: "Frame",
+};
+
 const view = (version: number): ArtifactView => ({
   ...artifactView,
   version_id: `version-${version}`,
@@ -111,7 +136,13 @@ const view = (version: number): ArtifactView => ({
 
 const onShowPlace = vi.fn();
 
-function Harness({ version }: { version: number }) {
+function Harness({
+  version,
+  places = null,
+}: {
+  version: number;
+  places?: "pdf" | "html" | "media" | null;
+}) {
   const [open, setOpen] = useState(false);
   const { button, panel, preview } = useArtifactDiscussions({
     view: view(version),
@@ -122,12 +153,27 @@ function Harness({ version }: { version: number }) {
   });
   const { onFacts } = preview;
   useEffect(() => {
-    onFacts({ member: "cover.png", picture: true, places: null });
-  }, [onFacts]);
+    onFacts({ member: "cover.png", picture: places === null, places });
+  }, [onFacts, places]);
   return (
     <>
       {button}
       <div>{preview.overlay}</div>
+      <output aria-label="Page shown">
+        {JSON.stringify(preview.pdf?.show)}
+      </output>
+      <output aria-label="Passage shown">
+        {JSON.stringify(preview.html?.show)}
+      </output>
+      <button type="button" onClick={() => preview.html?.onPicked(PICKED)}>
+        Pick in report
+      </button>
+      <button
+        type="button"
+        onClick={() => preview.html?.onPickEnded("cancelled")}
+      >
+        Escape in report
+      </button>
       {panel}
     </>
   );
@@ -285,5 +331,99 @@ describe("Artifact discussions", () => {
         member: "cover.png",
       }),
     );
+  });
+
+  test("coming back from the Chat turns to the PDF page on its version", async () => {
+    listed(discussion("d1", "Too vague", {}, PDF));
+    returnToDiscussion({ sourceId: "artifact-1", discussionId: "d1" });
+    render(<Harness version={1} places="pdf" />);
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("Page shown").textContent).toBe(
+        JSON.stringify({ page: 2, y: 2500 }),
+      ),
+    );
+  });
+
+  test("coming back from the Chat outlines the place in the report", async () => {
+    listed(discussion("d1", "Which size?", {}, PASSAGE));
+    returnToDiscussion({ sourceId: "artifact-1", discussionId: "d1" });
+    render(<Harness version={1} places="html" />);
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("Passage shown").textContent).toContain(
+        "#sizes > button",
+      ),
+    );
+  });
+
+  test("another version is never scrolled to a pin of this one", async () => {
+    const user = userEvent.setup();
+    listed(discussion("d1", "Too vague", {}, PDF));
+    render(<Harness version={2} places="pdf" />);
+    await openPanel(user);
+
+    await screen.findByText("Pinned to v1");
+    expect(screen.queryByRole("button", { name: "Show place" })).toBeNull();
+    expect(screen.getByLabelText("Page shown").textContent).toBe("null");
+    screen.getByText("Keep the order pending");
+  });
+
+  test("a report place moves only when picked, and Escape keeps it", async () => {
+    const user = userEvent.setup();
+    listed(discussion("d1", "Which size?", {}, PASSAGE));
+    vi.mocked(discussions.relocateArtifact).mockResolvedValue(
+      discussion("d1", "Which size?"),
+    );
+    render(<Harness version={2} places="html" />);
+    await openPanel(user);
+
+    await user.click(await screen.findByRole("button", { name: "Relocate…" }));
+    await user.click(screen.getByRole("button", { name: "Escape in report" }));
+    await user.click(screen.getByRole("button", { name: "Relocate…" }));
+    expect(discussions.relocateArtifact).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Pick in report" }));
+
+    expect(discussions.relocateArtifact).toHaveBeenCalledWith(
+      "d1",
+      {
+        versionId: "version-2",
+        member: "cover.png",
+        locator: { kind: "html_passage", ...PICKED },
+      },
+      expect.any(String),
+    );
+  });
+
+  test("a moved pin still names where it was first", async () => {
+    const user = userEvent.setup();
+    const moved = discussion("d1", "Too vague", {}, PDF);
+    moved.file!.original = { ...moved.file!.original, locator: PASSAGE };
+    listed(moved);
+    render(<Harness version={1} places="pdf" />);
+    await openPanel(user);
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Original location · v1 · Paper sizes",
+      }),
+    );
+    expect(onShowPlace).toHaveBeenCalledWith({
+      versionId: "version-1",
+      member: "cover.png",
+    });
+  });
+
+  test("an unavailable File keeps the words of its place", async () => {
+    const user = userEvent.setup();
+    const lost = discussion("d1", "Too vague", {}, PDF);
+    lost.file!.reviewed_available = false;
+    listed(lost);
+    render(<Harness version={1} places="pdf" />);
+    await openPanel(user);
+
+    await screen.findByText("Not available on this computer");
+    screen.getByText("Keep the order pending");
+    expect(screen.queryByRole("button", { name: "Show place" })).toBeNull();
   });
 });
