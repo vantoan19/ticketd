@@ -183,6 +183,12 @@
   --tag-purple-tint: #f1e4ff;
   --tag-purple-solid: #7820bc;
   --tag-solid-foreground: #fff;
+  /* Behind an Agent's drawn face. The picture is the same in both themes. */
+  --face-orange: #ffe3d2;
+  --face-yellow: #fae9cb;
+  --face-green: #d8f4db;
+  --face-teal: #d5f3ed;
+  --face-purple: #f1e4ff;
   --seg-done: #171717;
   --seg-review: #707070;
   --seg-progress: #b8b8b8;

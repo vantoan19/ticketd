@@ -2,9 +2,9 @@ import type { ReactNode } from "react";
 import { faceOf, type FaceKey } from "@/features/agents/faces";
 import "@/features/agents/agents.css";
 
-const ART: Record<FaceKey, { tag: string; art: ReactNode }> = {
+const ART: Record<FaceKey, { tint: string; art: ReactNode }> = {
   owl: {
-    tag: "purple",
+    tint: "purple",
     art: (
       <>
         <path
@@ -51,7 +51,7 @@ const ART: Record<FaceKey, { tag: string; art: ReactNode }> = {
     ),
   },
   whale: {
-    tag: "teal",
+    tint: "teal",
     art: (
       <>
         <path
@@ -79,7 +79,7 @@ const ART: Record<FaceKey, { tag: string; art: ReactNode }> = {
     ),
   },
   fox: {
-    tag: "orange",
+    tint: "orange",
     art: (
       <>
         <path
@@ -99,7 +99,7 @@ const ART: Record<FaceKey, { tag: string; art: ReactNode }> = {
     ),
   },
   ghost: {
-    tag: "green",
+    tint: "green",
     art: (
       <>
         <path
@@ -134,7 +134,7 @@ const ART: Record<FaceKey, { tag: string; art: ReactNode }> = {
     ),
   },
   cat: {
-    tag: "yellow",
+    tint: "yellow",
     art: (
       <>
         <path
@@ -168,9 +168,7 @@ export function AgentFace({
       className="agent-face"
       data-size={size}
       data-face={key ?? "own"}
-      style={
-        face ? { backgroundColor: `var(--tag-${face.tag}-tint)` } : undefined
-      }
+      style={face ? { backgroundColor: `var(--face-${face.tint})` } : undefined}
       aria-hidden="true"
     >
       {face ? (
