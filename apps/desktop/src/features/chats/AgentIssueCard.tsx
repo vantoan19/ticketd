@@ -43,7 +43,7 @@ export function IssueButton({
   return (
     <Button
       type="button"
-      variant={primary ? "default" : "outline"}
+      variant={primary ? "default" : "edge"}
       size="control"
       {...props}
     />
@@ -87,6 +87,8 @@ export function Undelivered({
       <DialogShell
         open={asking}
         onOpenChange={setAsking}
+        variant="centered"
+        size="sm"
         title="Discard request?"
         primaryLabel="Discard request"
         blockedReason={null}

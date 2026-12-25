@@ -2032,7 +2032,7 @@ function Conversation({
                     {onDiscussion && (
                       <Button
                         type="button"
-                        variant="outline"
+                        variant="edge"
                         size="control"
                         onClick={onDiscussion}
                       >
