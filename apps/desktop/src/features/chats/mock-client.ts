@@ -81,6 +81,30 @@ const CONDITION_WORDS: Partial<Record<string, string>> = {
   session_in_use: "Session in use elsewhere",
 };
 
+/** As the host's `blocked_word`: the Chat cannot go on without the person. */
+function blockedWord(problem: Problem, harness: ChatState["harness"]) {
+  switch (problem.kind) {
+    case "not_signed_in":
+      return `Sign in to ${harness.name}`;
+    case "not_installed":
+    case "incompatible":
+    case "unavailable":
+      return problemTitle(problem.kind, harness.name, false);
+    case "history_lost":
+      return problem.history_recovery === "start_fresh"
+        ? "Start a fresh session"
+        : "Choose what to carry over";
+    case "folder_missing":
+      return "Folder missing";
+    case "sandbox_unavailable":
+      return "Sandbox unavailable";
+    case "session_in_use":
+      return "Session in use elsewhere";
+    default:
+      return undefined;
+  }
+}
+
 /** As the host's `ChatProblemKind::blocks_send`. */
 const BLOCKS_SEND = new Set<ProblemKind>([
   "not_installed",
@@ -287,6 +311,11 @@ function mockStatus(chat: ChatState, items: TranscriptItem[]): ChatStatus {
           : null,
     );
   }
+  const blocked =
+    problem && !problem.past && chat.retention !== "archived"
+      ? blockedWord(problem, chat.harness)
+      : undefined;
+  if (blocked) return make("blocked", blocked);
   const marker = items.at(-1)?.kind === "marker" ? items.at(-1) : undefined;
   const reason = marker?.kind === "marker" ? marker.reason : undefined;
   if (reason === "stopped") return make("idle", "You stopped it");
@@ -307,11 +336,13 @@ function mockStatus(chat: ChatState, items: TranscriptItem[]): ChatStatus {
       "Failed",
       problem.message ?? `${chat.harness.name} stopped with an error`,
     );
+  if (chat.activity === "failed" && problem?.kind === "usage_limit")
+    return make("idle", "Usage limit reached");
   if (chat.activity === "failed")
     return make(
       unseen ? "failed" : "idle",
       "Failed",
-      `${chat.harness.name} ${problem?.kind === "usage_limit" ? "reached your usage limit" : "stopped with an error"}`,
+      `${chat.harness.name} stopped with an error`,
     );
   if (chat.activity === "interrupted")
     return make(
@@ -839,7 +870,7 @@ export function createMockChatClient(
         chat.problem.resets_at != null && {
           limit_resets_at: chat.problem.resets_at,
         }),
-      needs_you: ["approval", "question", "failed"].includes(status.rank),
+      needs_you: ["approval", "question", "blocked", "failed"].includes(status.rank),
       status,
       // Running monitors and long-running tasks: the row's quiet count.
       ...(quiet > 0 && { quiet_tasks: quiet }),
