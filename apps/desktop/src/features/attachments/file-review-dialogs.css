@@ -334,21 +334,60 @@
   }
 }
 @media (max-width: 560px), (max-height: 600px) {
-  .ui-dialog:has(
-    [data-file-dialog="cleanup"],
-    [data-file-dialog="duplicate"],
-    [data-file-dialog="merge"]
-  ) {
+  .ui-dialog.ui-dialog:has(
+      [data-file-dialog="cleanup"],
+      [data-file-dialog="duplicate"],
+      [data-file-dialog="merge"]
+    ) {
     top: 12px;
-    width: calc(100vw - 20px);
+    width: min(640px, calc(100vw - 20px));
     max-height: calc(100dvh - 24px);
+  }
+  .ui-dialog:has(
+      [data-file-dialog="cleanup"],
+      [data-file-dialog="duplicate"],
+      [data-file-dialog="merge"]
+    )
+    :is(.dialog-shell-header, .dialog-shell-body) {
+    padding-block: 12px;
+  }
+  .ui-dialog:has([data-file-dialog="duplicate"])
+    .dialog-shell-form
+    .dialog-shell-body {
+    padding-block: 0;
+  }
+  .ui-dialog:has(
+      [data-file-dialog="cleanup"],
+      [data-file-dialog="duplicate"],
+      [data-file-dialog="merge"]
+    )
+    .dialog-shell-footer
+    .ui-button {
+    padding-inline: 8px;
+  }
+  .ui-dialog:has(
+      [data-file-dialog="cleanup"],
+      [data-file-dialog="duplicate"],
+      [data-file-dialog="merge"]
+    )
+    .dialog-shell-footer {
+    row-gap: 8px;
+  }
+  .ui-dialog:has(
+      [data-file-dialog="cleanup"],
+      [data-file-dialog="duplicate"],
+      [data-file-dialog="merge"]
+    )
+    .dialog-shell-form
+    > .absolute {
+    top: 10px;
   }
 }
 @media (max-width: 480px) {
   .ui-disclosure-body .attachment-cleanup-files li {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
-    padding-block: 4px 8px;
+    padding: 4px 0 8px;
   }
   .ui-disclosure-body .attachment-cleanup-files li label {
     min-height: 40px;
@@ -357,6 +396,32 @@
   .attachment-cleanup-reason {
     margin-top: 2px;
     padding-left: 58px;
+  }
+  .ui-dialog:has(
+      [data-file-dialog="cleanup"],
+      [data-file-dialog="duplicate"],
+      [data-file-dialog="merge"]
+    )
+    .dialog-shell-note:not(:empty) {
+    flex: 0 0 100%;
+  }
+  .file-choice-list [role="radio"].ui-button.ui-button {
+    display: grid;
+    grid-template-columns: 16px 34px minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: start;
+    padding-inline: 8px;
+  }
+  .file-choice-radio {
+    margin-top: 8px;
+  }
+  .file-choice-list .file-thumb {
+    width: 34px;
+    height: 32px;
+  }
+  .file-choice-list .file-choice-name > :first-child {
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
   .duplicate-attachment-candidates > div:first-child {
     display: grid;

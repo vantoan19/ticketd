@@ -124,8 +124,7 @@ export function MergeAttachmentDialog({
       title="Merge into another file"
       description={
         <span data-file-dialog="merge">
-          {source.display_name} becomes an older version of the file you pick.
-          Links to it keep working.
+          {`${source.display_name} becomes an older version of the file you pick. Links to it keep working.`}
         </span>
       }
       primaryLabel="Merge"
