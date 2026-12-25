@@ -817,8 +817,7 @@ export function TicketList({
                             event.key === "ArrowDown" || event.key === "j";
                           const next = ordered[index + (down ? 1 : -1)];
                           focusRow(next);
-                          if (!selectable && selected && next)
-                            onOpen(next.reference);
+                          if (selected && next) onOpen(next.reference);
                         } else if (
                           event.key === "Home" ||
                           event.key === "End"

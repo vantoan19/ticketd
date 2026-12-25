@@ -741,7 +741,6 @@ export function TicketPage({
           <TicketPeek
             select={select}
             revision={revision}
-            onOpen={openFromPeek}
             properties={properties(undefined, true)}
             beforeTitle={beforeTitle}
           >
