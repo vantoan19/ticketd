@@ -250,7 +250,7 @@ export function PlanDiscussions({
         ref={toggle}
         type="button"
         variant="ghost"
-        size="compact"
+        size="control"
         aria-expanded={open}
         aria-label={unresolved ? `Discussion (${count})` : "Discussion"}
         onClick={() => {

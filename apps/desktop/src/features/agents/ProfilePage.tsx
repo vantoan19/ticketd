@@ -27,6 +27,7 @@ import {
 import { AgentSuggestions } from "@/features/agents/Suggestions";
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import type { Project } from "@/lib/api/client";
+import { useWrote } from "@/lib/workspace-reads";
 
 const TAB_NAMES: Record<ProfileTab, string> = {
   profile: "Profile",
@@ -53,6 +54,7 @@ export function ProfilePage({
   projects?: readonly Project[] | undefined;
   go: OpenAgents;
 }) {
+  const wrote = useWrote();
   const panelId = useId();
   const catalog = useHarnessCatalog();
   const form = useProfileDraft(agent);
@@ -109,16 +111,7 @@ export function ProfilePage({
       }
       actions={
         <>
-          {edits(tab) && history.revisions.length > 0 && (
-            <Button
-              variant="ghost-foreground"
-              size="compact"
-              onClick={() => setReading(true)}
-            >
-              <DesktopIcon name="RotateCcwClock" data-icon="inline-start" />
-              History
-            </Button>
-          )}
+          {/* Before History, which stays at the edge as drawn. */}
           <DeleteAgent
             agent={agent}
             onDeleted={() => {
@@ -126,6 +119,16 @@ export function ProfilePage({
               go({ page: "directory" });
             }}
           />
+          {edits(tab) && history.revisions.length > 0 && (
+            <Button
+              variant="ghost-foreground"
+              size="control"
+              onClick={() => setReading(true)}
+            >
+              <DesktopIcon name="RotateCcwClock" data-icon="inline-start" />
+              History
+            </Button>
+          )}
         </>
       }
     >
@@ -186,9 +189,11 @@ export function ProfilePage({
           }}
           names={names}
           onReview={(changes) => form.set(patchOf(changes))}
+          onRestored={() => void wrote()}
         />
       )}
       <DialogShell
+        variant="centered"
         size="sm"
         open={leaving !== null}
         onOpenChange={(next) => !next && setLeaving(null)}

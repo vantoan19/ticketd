@@ -31,6 +31,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { plural } from "@/lib/format";
+import { useWrote } from "@/lib/workspace-reads";
 import "@/features/agents/profile.css";
 
 const DEFAULT_MODEL = "default";
@@ -130,7 +131,7 @@ function Advisers({
             Let {name} ask for advice from @{agent.handle}
             {(only || chosen.includes(agent.id)) && (
               <small>
-                {agent.name} {note} Only the lead Agent can ask for advice.
+                {`${agent.name} ${note} Only the lead Agent can ask for advice.`}
               </small>
             )}
           </span>
@@ -244,6 +245,7 @@ function Reach({ harness }: { harness: string }) {
       </p>
       <div className="agent-rule-more">
         <Disclosure
+          iconSize={14}
           label={
             <span className="agent-rule-label">
               <DesktopIcon name="BookOpen" />
@@ -288,6 +290,7 @@ export function ProfileForm({
   /** Told what differs from the saved profile after each edit. */
   onEdit?: ((changes: AgentChanges) => void) | undefined;
 }) {
+  const wrote = useWrote();
   const apps = useHarnessCatalog();
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
@@ -307,6 +310,7 @@ export function ProfileForm({
   }, [id]);
 
   const { draft, changes, dirty } = form;
+  const [drafted] = useState(() => Boolean(draft.preferences));
   const set = (edit: Partial<Draft>) => {
     const next = form.set(edit);
     onEdit?.(next);
@@ -326,7 +330,17 @@ export function ProfileForm({
   const blocked = !draft.name.trim() || Boolean(handleError) || saving;
   const chatApp =
     apps.find((entry) => entry.id === draft.harness)?.name ?? draft.harness;
-  const ready = !blocked && (section === "new" || dirty);
+  const [unchanged, setUnchanged] = useState(false);
+
+  const impact = automations.length > 0 && (
+    <p className="agent-impact">
+      <DesktopIcon name="Workflow" />
+      <span>
+        Also used by <b>{automations.join(", ")}</b>. Changes apply to future
+        runs.
+      </span>
+    </p>
+  );
 
   const save = () => {
     setSaving(true);
@@ -341,6 +355,7 @@ export function ProfileForm({
     sent.then(
       (result) => {
         setSaving(false);
+        void wrote();
         form.done(result.agent);
         setKept(result.automations.length ? result.unattended_kept : null);
         onSaved?.(result);
@@ -356,9 +371,12 @@ export function ProfileForm({
     <form
       className="agent-profile-form"
       data-section={section}
+      data-dirty={dirty || undefined}
       onSubmit={(event) => {
         event.preventDefault();
-        if (ready) save();
+        if (blocked) return;
+        if (section === "new" || dirty) save();
+        else setUnchanged(true);
       }}
     >
       {failure && <FailureAlert size="compact" failure={failure} />}
@@ -426,19 +444,25 @@ export function ProfileForm({
               </div>
             )}
           </Field>
-          <Field
-            label="Preferences"
-            hint="For your own Chats. Automations don’t see these."
-          >
-            {(field, noteId) => (
-              <Textarea
-                id={field}
-                aria-describedby={noteId}
-                value={draft.preferences}
-                onChange={(event) => set({ preferences: event.target.value })}
-              />
-            )}
-          </Field>
+          {/* A saved Agent's are behind its More menu. They show here when
+              a drafted or restored version brings some, so none is saved
+              unseen. */}
+          {(section === "new" ? drafted : "preferences" in changes) && (
+            <Field
+              label="Preferences"
+              hint="For your own Chats. Automations don’t see these."
+            >
+              {(field, noteId) => (
+                <Textarea
+                  id={field}
+                  aria-describedby={noteId}
+                  value={draft.preferences}
+                  onChange={(event) => set({ preferences: event.target.value })}
+                />
+              )}
+            </Field>
+          )}
+          {section === "profile" && !dirty && impact}
         </>
       )}
       {section !== "profile" && <RunsWith draft={draft} onChange={set} />}
@@ -453,15 +477,7 @@ export function ProfileForm({
               onChange={(advisers) => set({ advisers })}
             />
           )}
-          {automations.length > 0 && (
-            <p className="agent-impact">
-              <DesktopIcon name="Workflow" />
-              <span>
-                Also used by <b>{automations.join(", ")}</b>. Changes apply to
-                future runs.
-              </span>
-            </p>
-          )}
+          {impact}
         </>
       )}
       {section === "new" && (
@@ -478,17 +494,22 @@ export function ProfileForm({
         </Alert>
       )}
       <div className="agent-form-end">
-        <Button type="submit" size="compact" disabled={!ready}>
+        <Button type="submit" size="control" disabled={blocked}>
           Save profile
         </Button>
         <Button
           type="button"
           variant="ghost-foreground"
-          size="compact"
+          size="control"
           onClick={onCancel}
         >
           Cancel
         </Button>
+        {unchanged && !dirty && (
+          <p className="agent-save-note" role="status">
+            No changes to save
+          </p>
+        )}
         {section === "profile" && dirty && (
           <p className="agent-save-note" role="status">
             Unsaved changes

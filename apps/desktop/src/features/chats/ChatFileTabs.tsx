@@ -12,13 +12,13 @@ import {
   FileText,
   Globe,
   Image,
-  LoaderCircle,
   Terminal,
   X,
 } from "@/lib/icons";
 import { Tabs } from "radix-ui";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
+import { Spinner } from "@/components/ui/spinner";
 import { FileTabRows } from "./chat-menus";
 import { absolutePath, useChatMenuActions } from "./chat-menu-actions";
 import { ChatFileStage } from "./ChatFileStage";
@@ -181,10 +181,7 @@ export function ChatFileTabs({
                     }}
                   >
                     {spinning ? (
-                      <LoaderCircle
-                        className="chat-spin size-3 shrink-0"
-                        aria-hidden
-                      />
+                      <Spinner size={12} aria-hidden />
                     ) : (
                       <Icon className="size-4 shrink-0" aria-hidden />
                     )}

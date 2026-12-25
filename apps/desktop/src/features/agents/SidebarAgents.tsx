@@ -5,7 +5,6 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
-import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useRecentFirst } from "@/components/layout/use-folded-rows";
 import { agentActivity } from "@/features/agents/activity";
@@ -56,10 +55,10 @@ export function SidebarAgents({
         </button>
         <IconButton
           label="New Agent"
-          size="icon-compact"
+          size="icon-row-action"
           onClick={() => onOpen({ page: "new" })}
         >
-          <DesktopIcon name="Plus" size={14} />
+          <DesktopIcon name="Plus" />
         </IconButton>
       </div>
       <nav aria-label="Personal Agents" className="sidebar-nav">
@@ -77,12 +76,7 @@ export function SidebarAgents({
                     <span className="sidebar-label">{agent.name}</span>
                   </Tooltip>
                   <span className="sidebar-count">
-                    {needs && (
-                      <>
-                        <StatusDot tone="attention" />
-                        <span className="sr-only">Needs you</span>
-                      </>
-                    )}
+                    {needs && <span className="sr-only">Needs you</span>}
                     <span>@{agent.handle}</span>
                   </span>
                 </SidebarMenuButton>

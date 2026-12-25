@@ -244,7 +244,7 @@ export function usePlaceDiscussions({
     <Button
       type="button"
       variant="paper"
-      size="compact"
+      size="control"
       aria-pressed={picking}
       onClick={() => setPicking(!picking)}
     >
@@ -296,7 +296,7 @@ export function usePlaceDiscussions({
           {region && (
             <IconButton
               label="Comment on the whole File instead"
-              size="icon-compact"
+              size="icon-control"
               onClick={() => setPlace(null)}
             >
               <DesktopIcon name="X" />

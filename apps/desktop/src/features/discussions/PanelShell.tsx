@@ -30,7 +30,7 @@ export function PanelShell({
           {actions}
           <IconButton
             label="Close discussion"
-            size="icon-compact"
+            size="icon-control"
             onClick={chrome.onClose}
           >
             <DesktopIcon name="X" />

@@ -265,6 +265,9 @@ pub struct Unattended {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StartSettings {
     pub model: Option<String>,
+    /// With no `model`, the harness's default rather than the one the Chat last ran
+    /// with (`OpenRequest::recorded_settings`), which another participant used.
+    pub forget_recorded_model: bool,
     pub effort: Option<String>,
     /// A confirmed effort carried across a permission restart and model change.
     /// The harness can keep the new model's default if it no longer offers this level.

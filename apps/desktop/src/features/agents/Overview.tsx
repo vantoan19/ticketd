@@ -95,7 +95,7 @@ export function Overview({
         <>
           <Button
             variant="ghost-foreground"
-            size="compact"
+            size="control"
             onClick={() =>
               go({ page: "profile", agentId: agent.id, tab: "profile" })
             }
@@ -106,7 +106,7 @@ export function Overview({
           <span className="agent-facts-show" data-state={details}>
             <IconButton
               label="Show details"
-              size="icon-compact"
+              size="icon-control"
               onClick={() => setDetails("open")}
             >
               <DesktopIcon name="PanelRight" />
@@ -127,7 +127,7 @@ export function Overview({
       <div>
         <AgentIdentity agent={agent} />
         {agent.description && <p className="agent-job">{agent.description}</p>}
-        <Button size="compact" onClick={chat}>
+        <Button size="control" onClick={chat}>
           <DesktopIcon name="MessageCircle" data-icon="inline-start" />
           Start Chat
         </Button>
@@ -136,7 +136,7 @@ export function Overview({
           <section className="agent-now" aria-label="Working on">
             <div className="agent-section-head">
               <h2>
-                Working on <span>{running.length}</span>
+                Working on<span>{running.length}</span>
               </h2>
             </div>
             <ul>
@@ -153,7 +153,7 @@ export function Overview({
               <div className="agent-more-rows">
                 <Button
                   variant="ghost"
-                  size="compact"
+                  size="control"
                   onClick={() => setAll(true)}
                 >
                   Show {running.length - RUNNING} more
@@ -192,12 +192,20 @@ export function Overview({
                 <Button
                   key={idea.label}
                   variant="secondary"
-                  size="compact"
+                  size="control"
                   onClick={() => offer(idea)}
                 >
-                  <DesktopIcon name={idea.icon} data-icon="inline-start" />
+                  <DesktopIcon
+                    name={idea.icon}
+                    size={14}
+                    data-icon="inline-start"
+                  />
                   {idea.label}
-                  <DesktopIcon name="ArrowUpRight" data-icon="inline-end" />
+                  <DesktopIcon
+                    name="ArrowUpRight"
+                    size={14}
+                    data-icon="inline-end"
+                  />
                 </Button>
               ))}
             </div>
@@ -210,11 +218,15 @@ export function Overview({
               <h2>Recent work</h2>
               <Button
                 variant="ghost"
-                size="compact"
+                size="control"
                 onClick={() => go({ page: "requests", agentId: agent.id })}
               >
                 View all
-                <DesktopIcon name="ArrowRight" data-icon="inline-end" />
+                <DesktopIcon
+                  name="ArrowRight"
+                  size={14}
+                  data-icon="inline-end"
+                />
               </Button>
             </div>
             <ul className="agent-recents" aria-label="Recent work">
@@ -237,7 +249,8 @@ export function Overview({
 }
 
 function workIcon(item: AgentItem) {
-  if (item.state === "Approval needed") return "ShieldCheck" as const;
+  if (item.group === "needs" && /approval/i.test(item.state))
+    return "ShieldCheck" as const;
   if (item.work?.source.kind === "document") return "FileText" as const;
   if (item.work?.source.kind === "attachment") return "Paperclip" as const;
   return "MessagesSquare" as const;
@@ -278,13 +291,19 @@ function RunningRow({
     );
   return (
     <li>
-      <button type="button" className="agent-running" onClick={onOpen}>
+      <button
+        type="button"
+        className="agent-running"
+        aria-label={work?.question ?? item.title}
+        aria-describedby={`agent-asked-${item.chatId}-${work?.request.id ?? ""}`}
+        onClick={onOpen}
+      >
         <span className="agent-row-you" aria-hidden="true">
-          <DesktopIcon name="User" />
+          <DesktopIcon name="UserRound" />
         </span>
         <span className="agent-row-text">
           <strong>{work?.question ?? item.title}</strong>
-          <small>
+          <small id={`agent-asked-${item.chatId}-${work?.request.id ?? ""}`}>
             {work
               ? ["Asked by you", askedPlace(work)].filter(Boolean).join(" · ")
               : (item.detail ?? "Asked by you")}

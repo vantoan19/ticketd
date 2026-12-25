@@ -14,6 +14,7 @@ workspace = true
 [features]
 desktop-bindings = ["dep:ts-rs", "ticketd-core/desktop-bindings"]
 test-support = []
+perf-lab = ["ticketd-core/perf-lab"]
 
 [dependencies]
 ts-rs = { workspace = true, optional = true }

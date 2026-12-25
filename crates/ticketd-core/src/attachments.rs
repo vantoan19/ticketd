@@ -504,11 +504,11 @@ impl Workspace {
     }
 
     pub(crate) fn attachment_registered(&self, id: &str) -> Result<bool, Error> {
-        Ok(self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM attachments WHERE id=?1)",
-            [id],
-            |r| r.get(0),
-        )?)
+        // Asked once for every folder of local Files, so SQLite prepares it once.
+        Ok(self
+            .connection
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM attachments WHERE id=?1)")?
+            .query_row([id], |r| r.get(0))?)
     }
 
     /// The one rule for a caller that already holds a File ID (history, revision access,
@@ -537,12 +537,18 @@ impl Workspace {
         self.recover_upload_locked(&root, id)
     }
 
+    /// Registers every published upload that SQLite does not know yet, before an ordinary
+    /// read or write. It never waits for the upload lock: a restore point holds it for
+    /// minutes. What its holder leaves unregistered, the next call registers.
     pub(crate) fn recover_uploads(&self) -> Result<(), Error> {
         let root = self.attachment_directory()?;
         if !root.exists() {
             return Ok(());
         }
-        let _lock = lock_uploads(&root)?;
+        let _lock = match lock_uploads_within(&root, Duration::ZERO) {
+            Err(Error::UploadLock { .. }) => return Ok(()),
+            lock => lock?,
+        };
         #[cfg(test)]
         let started = std::time::Instant::now();
         let result = self.recover_uploads_locked(&root);

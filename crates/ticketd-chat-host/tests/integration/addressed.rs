@@ -477,19 +477,22 @@ async fn each_participant_opens_on_its_own_model_and_none_inherits_anothers() {
         .fake
         .opens()
         .into_iter()
-        .map(|open| (open.session, open.settings.model, open.settings.effort))
+        .map(|open| {
+            let picked = open.settings;
+            (open.session, picked.model, picked.forget_recorded_model)
+        })
         .collect();
     assert_eq!(
         opened,
         [
-            (SessionStart::New, Some("small".into()), None),
-            (SessionStart::New, Some("large".into()), None),
-            (SessionStart::New, None, None),
-            // Its own session keeps the model it is running.
+            (SessionStart::New, Some("small".into()), false),
+            (SessionStart::New, Some("large".into()), false),
+            (SessionStart::New, None, true),
+            // The Chat last ran with the writer's model, not the reviewer's.
             (
                 SessionStart::Resume(NativeSessionId("reviewer-1".into())),
-                None,
-                None
+                Some("small".into()),
+                false
             ),
         ]
     );

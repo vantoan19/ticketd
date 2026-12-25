@@ -2,8 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { Ticket } from "@/lib/api/client";
 import { listenForPullRequestObservations } from "@/lib/api/github-pull-requests";
 import { readTicketPullRequestAttention } from "@/lib/api/github-pull-request-attention";
-import { useWorkspaceChange } from "@/lib/workspace-change";
-import { useVisible } from "@/lib/workspace-reads";
+import { read, skip, useRead, useVisible } from "@/lib/workspace-reads";
 
 export type PullRequestAttention = {
   kind: "checks_failed" | "changes_requested";
@@ -12,7 +11,17 @@ export type PullRequestAttention = {
 };
 
 const empty: ReadonlyMap<string, PullRequestAttention> = new Map();
-type Projection = Awaited<ReturnType<typeof readTicketPullRequestAttention>>;
+
+/** `check` is the account check it was read after: an earlier one's flags are not reused. */
+const attentionRead = read({
+  key: "ticket-pull-request-attention",
+  // A read that fails says nothing about access to the pull requests: no flags.
+  call: ({ scope }: { scope: string; check: number }) =>
+    readTicketPullRequestAttention(JSON.parse(scope) as string[]).catch(
+      () => [],
+    ),
+  failure: "check linked pull requests",
+});
 
 function reason(label: string, count: number) {
   return `${label} on ${count} pull request${count === 1 ? "" : "s"}.`;
@@ -22,7 +31,6 @@ export function usePullRequestAttention(
   tickets: readonly Pick<Ticket, "reference" | "trashed">[],
 ) {
   const visible = useVisible();
-  const workspaceVersion = useWorkspaceChange();
   const scope = useMemo(
     () =>
       JSON.stringify(
@@ -37,26 +45,26 @@ export function usePullRequestAttention(
     [tickets],
   );
   const active = visible && scope !== "[]";
-  const [cacheVersion, setCacheVersion] = useState(0);
   const [accountCheck, setAccountCheck] = useState({ active, version: 0 });
   const accountVersion = accountCheck.version;
   // A hidden view cannot carry its previous account check into the next render.
   if (accountCheck.active !== active) {
     setAccountCheck({ active, version: accountVersion + 1 });
   }
-  const [result, setResult] = useState<{
-    scope: string;
-    accountVersion: number;
-    rows: Projection;
-    now: number;
-  }>();
+  const { value: rows, retry } = useRead(
+    attentionRead,
+    active ? { scope, check: accountVersion } : skip,
+    { discardWhenUnused: true },
+  );
+  // An answer holds only what is still current, so this moves at an expiry alone.
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     if (!active) return;
     let stopped = false;
     let unlisten: (() => void) | undefined;
     void listenForPullRequestObservations(() => {
-      if (!stopped) setCacheVersion((current) => current + 1);
+      if (!stopped) void retry();
     })
       .then((unsubscribe) => {
         if (stopped) unsubscribe();
@@ -79,35 +87,14 @@ export function usePullRequestAttention(
         recheckAccount,
       );
     };
-  }, [active]);
+  }, [active, retry]);
 
-  useEffect(() => {
-    if (!active) return;
-    let stopped = false;
-    function report(rows: Projection) {
-      if (!stopped) setResult({ scope, accountVersion, rows, now: Date.now() });
-    }
-    void readTicketPullRequestAttention(JSON.parse(scope) as string[])
-      .then(report)
-      .catch(() => report([]));
-    return () => {
-      stopped = true;
-    };
-  }, [active, scope, workspaceVersion, accountVersion, cacheVersion]);
-
-  const current =
-    active &&
-    accountCheck.active === active &&
-    result?.scope === scope &&
-    result.accountVersion === accountVersion
-      ? result
-      : undefined;
   const { byTicket, nextExpiry } = useMemo(() => {
-    if (!current) return { byTicket: empty, nextExpiry: Infinity };
+    if (!rows?.length) return { byTicket: empty, nextExpiry: Infinity };
     const byTicket = new Map<string, PullRequestAttention>();
     let nextExpiry = Infinity;
-    const stillCurrent = (deadline: number) => deadline > current.now;
-    for (const row of current.rows) {
+    const stillCurrent = (deadline: number) => deadline > now;
+    for (const row of rows) {
       const failures = row.checks_failed_until.filter(stillCurrent);
       const requests = row.changes_requested_until.filter(stillCurrent);
       const failed = failures.length;
@@ -129,21 +116,18 @@ export function usePullRequestAttention(
       });
     }
     return { byTicket, nextExpiry };
-  }, [current]);
+  }, [rows, now]);
 
   useEffect(() => {
-    if (!current || !Number.isFinite(nextExpiry)) return;
-    const now = Date.now();
-    const wait = Math.min(Math.max(0, nextExpiry - now), 2_147_483_647);
-    const timer = window.setTimeout(() => {
-      setResult((latest) =>
-        latest === current
-          ? { ...latest, now: Math.max(Date.now(), now + wait) }
-          : latest,
-      );
-    }, wait);
+    if (!Number.isFinite(nextExpiry)) return;
+    const started = Date.now();
+    const wait = Math.min(Math.max(0, nextExpiry - started), 2_147_483_647);
+    const timer = window.setTimeout(
+      () => setNow(Math.max(Date.now(), started + wait)),
+      wait,
+    );
     return () => window.clearTimeout(timer);
-  }, [current, nextExpiry]);
+  }, [now, nextExpiry]);
 
   return byTicket;
 }

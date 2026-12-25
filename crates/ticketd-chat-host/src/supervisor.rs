@@ -3549,7 +3549,8 @@ impl Supervisor {
                     ),
                     Ok(Addressing::Held { reason }) | Err(reason) => return Ok(Err(reason)),
                 };
-                let mut changed = core.set_chat_participant(&chat, participant.as_deref())?;
+                let switched = core.set_chat_participant(&chat, participant.as_deref())?;
+                let mut changed = switched;
                 if retire && let Some(participant) = &participant {
                     core.retire_chat_participant_session(&chat, participant)?;
                     changed = true;
@@ -3560,8 +3561,10 @@ impl Supervisor {
                     None
                 };
                 let own = match model {
-                    SessionModel::Own(model) if core.chat(&chat)?.native_session_id.is_none() => {
-                        model
+                    SessionModel::Own(model)
+                        if switched || core.chat(&chat)?.native_session_id.is_none() =>
+                    {
+                        Some(model)
                     }
                     _ => None,
                 };
@@ -3668,7 +3671,7 @@ impl Supervisor {
                         if background_work {
                             return Ok(PreparedDispatch::Held(BACKGROUND_WORK.to_owned()));
                         }
-                        core.set_chat_participant(chat, participant)?;
+                        // `align_participant` makes the choice once this session is closed.
                         return Ok(PreparedDispatch::SwitchParticipant {
                             keep_settings: address
                                 .as_ref()

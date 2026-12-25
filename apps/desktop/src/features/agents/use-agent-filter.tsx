@@ -60,7 +60,7 @@ export function useAgentFilter(chats: readonly { id: string }[] | undefined) {
     <>
       <DropdownMenu onOpenChange={(open) => open && void load()}>
         <DropdownMenuTrigger asChild>
-          <Button type="button" variant="ghost" size="compact">
+          <Button type="button" variant="ghost" size="control">
             <span className="truncate">Agent: {agent?.name ?? "All"}</span>
             <ChevronDown aria-hidden />
           </Button>

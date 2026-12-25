@@ -291,7 +291,7 @@ export function Thread({
           {!readOnly && kind !== "artifact" && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <IconButton label="More actions" size="icon-compact">
+                <IconButton label="More actions" size="icon-control">
                   <DesktopIcon name="Ellipsis" />
                 </IconButton>
               </DropdownMenuTrigger>
@@ -305,7 +305,7 @@ export function Thread({
           {!readOnly && !resolved && (
             <IconButton
               label="Resolve discussion"
-              size="icon-compact"
+              size="icon-control"
               onClick={() => void setResolved(true)}
             >
               <DesktopIcon name="CircleCheck" />
@@ -315,7 +315,7 @@ export function Thread({
             <Button
               type="button"
               variant="paper"
-              size="compact"
+              size="control"
               aria-label="Open Chat"
               onClick={() => openChat(last.chat_id)}
             >
@@ -335,7 +335,7 @@ export function Thread({
             <Button
               type="button"
               variant="paper"
-              size="compact"
+              size="control"
               onClick={() => void setResolved(false)}
             >
               Reopen
@@ -347,7 +347,7 @@ export function Thread({
             <Button
               type="button"
               variant="paper"
-              size="compact"
+              size="control"
               onClick={() => setContinued(history)}
             >
               <DesktopIcon name="MessageSquare" />
@@ -386,7 +386,7 @@ export function Thread({
             <Button
               type="button"
               variant="paper"
-              size="compact"
+              size="control"
               onClick={() => setMoving(true)}
             >
               Move discussion
@@ -395,7 +395,7 @@ export function Thread({
             <Button
               type="button"
               variant="paper"
-              size="compact"
+              size="control"
               onClick={() => void relocate(null)}
             >
               Move to whole {wholeName}
@@ -419,7 +419,7 @@ export function Thread({
         ))}
       </ol>
       {next !== null && (
-        <Button type="button" variant="ghost" size="compact" onClick={more}>
+        <Button type="button" variant="ghost" size="control" onClick={more}>
           More replies
         </Button>
       )}
@@ -450,7 +450,7 @@ export function Thread({
             <Button
               type="button"
               variant="paper"
-              size="compact"
+              size="control"
               onClick={() => setContinued(history)}
             >
               Continue here

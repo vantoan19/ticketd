@@ -102,7 +102,7 @@ function Exchange({ advice, lead }: { advice: Advice; lead: Lead }) {
         <Button
           type="button"
           variant="ghost"
-          size="compact"
+          size="control"
           onClick={() => open(advice.chat_id ?? "")}
         >
           Open Chat
@@ -194,7 +194,7 @@ export function AdviceFold({
             <Button
               type="button"
               variant="outline"
-              size="compact"
+              size="control"
               aria-label={`Ask ${each.adviser_name} again`}
               onClick={() =>
                 run(adviceClient.retry(each.id), "ask for advice again")
@@ -273,7 +273,7 @@ export function AdviceCard({
       <AlertActions>
         <Button
           type="button"
-          size="sm"
+          size="control"
           onClick={() =>
             retry
               ? run(adviceClient.retry(only.id), "ask for advice again")
@@ -286,7 +286,7 @@ export function AdviceCard({
           <Button
             type="button"
             variant="outline"
-            size="sm"
+            size="control"
             onClick={() => open(only.chat_id ?? "")}
           >
             Open Chat

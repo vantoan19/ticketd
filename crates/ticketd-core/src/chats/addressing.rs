@@ -183,8 +183,8 @@ pub struct AddressedInput {
     pub model: SessionModel,
 }
 
-/// Which model a participant's new session opens with. A session it already has keeps
-/// the one it is running.
+/// Which model a participant's session opens with when the Chat turns to it. While it
+/// keeps answering, a model the person picks in the Chat stays.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionModel {

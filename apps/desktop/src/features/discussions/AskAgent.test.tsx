@@ -10,8 +10,10 @@ import {
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentsClient, type Agent } from "@/features/agents/client";
+import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import {
   ChatFeatureContext,
+  ChatSummaryListContext,
   NO_CHAT_OVERVIEW,
 } from "@/features/chats/use-chats";
 import { agentRequests, type AgentRequest } from "@/lib/api/agent-requests";
@@ -362,6 +364,56 @@ describe("asking a saved Agent from a discussion", () => {
     expect(agentRequests.send).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     await waitFor(() => expect(agentRequests.stop).toHaveBeenCalledWith("r1"));
+  });
+
+  it("says an answer was interrupted when it can be resumed", async () => {
+    vi.mocked(discussions.list).mockResolvedValue(page(discussion));
+    vi.mocked(agentRequests.list).mockResolvedValue([
+      request({ state: "unanswered", resumable: true }),
+    ]);
+    render(<Wrapped />);
+    await openPanel();
+    expect(
+      await screen.findByText("Payment Reviewer · Interrupted"),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+  });
+
+  it("says when the Agent waits on the person, and leads to its Chat", async () => {
+    vi.mocked(discussions.list).mockResolvedValue(page(discussion));
+    vi.mocked(agentRequests.list).mockResolvedValue([request()]);
+    const [chat] = await createMockChatClient({
+      chats: [{ chat: chatState({ id: "chat-1", title: "Payment retries" }) }],
+    }).listChats("active");
+    const active = [
+      {
+        ...chat!,
+        needs_you: true,
+        status: { ...chat!.status, word: "Approval needed" },
+      },
+    ];
+    render(
+      <ChatSummaryListContext
+        value={{
+          summaries: { active, archived: [] },
+          error: null,
+          retry: () => {},
+        }}
+      >
+        <Wrapped />
+      </ChatSummaryListContext>,
+    );
+    await openPanel();
+    expect(
+      await screen.findByText("Payment Reviewer · Approval needed"),
+    ).toBeTruthy();
+    expect(screen.queryByText("Payment Reviewer is working")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Review in Chat" }));
+    expect(requestChat).toHaveBeenLastCalledWith({
+      kind: "open",
+      chatId: "chat-1",
+      retention: "active",
+    });
   });
 
   it("follows up with the same Agent, or keeps the words as a comment", async () => {

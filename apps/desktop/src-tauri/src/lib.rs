@@ -1,4 +1,5 @@
 //! Desktop adapter for the shared ticketd core.
+
 #[macro_use]
 mod command_dispatch;
 
@@ -43,6 +44,8 @@ mod inbox_commands;
 mod instruction_commands;
 mod notification_permission;
 mod participation_commands;
+#[cfg(feature = "perf-lab")]
+mod perf_agent;
 mod plan_commands;
 mod plan_record_commands;
 mod project_commands;
@@ -613,6 +616,15 @@ pub fn run() -> Result<(), tauri::Error> {
     install_bundled_sources(&sources);
     let refresh_registry = sources.clone();
     let context = tauri::generate_context!();
+    #[cfg(feature = "perf-lab")]
+    if context.config().identifier == "com.vantoan19.ticketd" {
+        let error = std::io::Error::other(
+            "perf-lab builds must override the Tauri identifier (pass TAURI_CONFIG with com.vantoan19.ticketd.perflab)",
+        );
+        return Err(tauri::Error::Setup(
+            (Box::new(error) as Box<dyn std::error::Error>).into(),
+        ));
+    }
     #[cfg(target_os = "linux")]
     let clipboard_dev_url = if tauri::is_dev() {
         context.config().build.dev_url.clone()

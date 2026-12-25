@@ -3,6 +3,7 @@ import { createRef, useEffect, useState } from "react";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { MotionProvider } from "@/components/ui/motion";
+import { Visibility } from "@/lib/workspace-reads";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { applyTokens, rootTokens } from "@/test/motion-tokens";
 import { TicketListPane } from "./TicketListPane";
@@ -19,7 +20,7 @@ vi.mock("@tauri-apps/api/core", () => bridge);
 vi.mock("./TicketBoard", () => ({
   TicketBoard: () => <div data-testid="board" />,
 }));
-const asked = vi.hoisted(() => ({ cascade: [] as boolean[] }));
+const asked = vi.hoisted(() => ({ cascade: [] as boolean[], draws: 0 }));
 vi.mock("./TicketList", () => ({
   TicketList: ({
     cascade,
@@ -28,6 +29,7 @@ vi.mock("./TicketList", () => ({
     cascade: boolean;
     onCascaded: () => void;
   }) => {
+    asked.draws += 1;
     // Recorded as the list mounts, which is when it reads the flag.
     useState(() => asked.cascade.push(cascade));
     useEffect(() => {
@@ -40,6 +42,7 @@ vi.mock("./TicketList", () => ({
 let restoreTokens: () => void;
 beforeEach(() => {
   asked.cascade.length = 0;
+  asked.draws = 0;
   restoreTokens = applyTokens(rootTokens);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   vi.stubGlobal(
@@ -64,13 +67,20 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   restoreTokens();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   bridge.invoke.mockReset();
 });
 
-type State = { loading: boolean; layout: "list" | "board"; count: number };
+type State = {
+  loading: boolean;
+  layout: "list" | "board";
+  count: number;
+  hidden?: boolean;
+  trash?: boolean;
+};
 function workspaceOf({ loading, layout, count }: State) {
   const tickets = Array.from({ length: count }, (_, i) => ({
     id: String(i + 1),
@@ -127,22 +137,45 @@ function Pane(state: State) {
   return (
     <MotionProvider>
       <TestReads>
-        <TicketListPane
-          workspace={workspaceOf(state)}
-          bulk={bulk}
-          listRef={listRef}
-          planState={{ pending: false, apply: vi.fn() } as never}
-          onOpen={vi.fn()}
-          onCreate={vi.fn()}
-        />
+        <Visibility hidden={state.hidden ?? false}>
+          <TicketListPane
+            workspace={{ ...workspaceOf(state), trash: state.trash ?? false }}
+            bulk={bulk}
+            listRef={listRef}
+            planState={{ pending: false, apply: vi.fn() } as never}
+            onOpen={vi.fn()}
+            onCreate={vi.fn()}
+          />
+        </Visibility>
       </TestReads>
     </MotionProvider>
   );
 }
 
-test("a list on screen from the start asks for no cascade", () => {
+test("a list on screen from the start asks for no cascade and draws its rows once", () => {
   render(<Pane loading={false} layout="list" count={3} />);
   expect(asked.cascade).toEqual([false]);
+  expect(asked.draws).toBe(1);
+});
+
+test("the room for the bulk bar stays while the list is hidden and follows the bar once it is back", () => {
+  let bar = 60;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, 0, 400, bar),
+  );
+  const list = { loading: false, layout: "list", count: 3 } as const;
+  const { container, rerender } = render(<Pane {...list} />);
+  const room = () =>
+    container
+      .querySelector<HTMLElement>(".ticket-list")!
+      .style.getPropertyValue("--list-overlays-height");
+  expect(room()).toBe("60px");
+  bar = 0;
+  rerender(<Pane {...list} hidden />);
+  expect(room()).toBe("60px");
+  // Trash has no bulk bar, so nothing changes size when it shows.
+  rerender(<Pane {...list} trash />);
+  expect(room()).toBe("0px");
 });
 
 test("rows that replace placeholders that were shown ask for one, once", () => {

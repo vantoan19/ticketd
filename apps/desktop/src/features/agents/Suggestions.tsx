@@ -27,7 +27,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { useOnWorkspaceChange } from "@/lib/workspace-change";
-import { useRead } from "@/lib/workspace-reads";
+import { useRead, useWrote } from "@/lib/workspace-reads";
 import "@/features/agents/proposals.css";
 
 function title({ change }: Proposal, lines: Line[]): string {
@@ -125,6 +125,10 @@ function Suggestion({
     isNew && automation?.trigger && automation.trigger.kind !== "by_hand";
   const starts = lines.find((line) => line.label === "Starts")?.text;
   const heading = title(proposal, differing);
+  const runner =
+    (automation &&
+      agentsRunBy(automation.steps).map(names.agent).join(" and ")) ||
+    "It";
   const onlyRunsThisAgent = agentId && `Run ${names.agent(agentId)}`;
   // "Off" and "Add switched off" already say what a new Automation does.
   const effect = review && !startsItself ? effects(review) : null;
@@ -132,7 +136,10 @@ function Suggestion({
   return (
     <section className="agent-suggestion" aria-label={heading}>
       <header>
-        <DesktopIcon name={automation ? "Workflow" : "NotebookPen"} size={18} />
+        <DesktopIcon
+          name={automation ? "Workflow" : "NotebookPen"}
+          size="inherit"
+        />
         <h2>{heading}</h2>
         <small>{automation && isNew ? "Off" : "Needs review"}</small>
       </header>
@@ -191,8 +198,8 @@ function Suggestion({
             {startsItself ? (
               <>
                 <Button
-                  variant="paper"
-                  size="compact"
+                  variant="edge"
+                  size="control"
                   disabled={busy}
                   onClick={() => setEnabling(true)}
                 >
@@ -200,7 +207,7 @@ function Suggestion({
                 </Button>
                 <Button
                   variant="ghost-foreground"
-                  size="compact"
+                  size="control"
                   disabled={busy}
                   onClick={() =>
                     decide(accept(review.seen), "add the Automation")
@@ -211,7 +218,7 @@ function Suggestion({
               </>
             ) : (
               <Button
-                size="compact"
+                size="control"
                 disabled={busy}
                 onClick={() =>
                   decide(accept(review.seen), "apply the suggestion")
@@ -226,7 +233,7 @@ function Suggestion({
             )}
             <Button
               variant="ghost-foreground"
-              size="compact"
+              size="control"
               disabled={busy}
               onClick={() =>
                 decide(proposalsClient.decline(id), "decline the suggestion")
@@ -236,6 +243,7 @@ function Suggestion({
             </Button>
           </div>
           <DialogShell
+            variant="centered"
             size="sm"
             open={enabling}
             onOpenChange={setEnabling}
@@ -258,9 +266,10 @@ function Suggestion({
               );
             }}
           >
-            <p>
-              {starts}, on this desktop. This gives it permission to start
-              without a message from you.
+            <p className="agent-enable-note">
+              {runner} will run {starts?.replace(/^Every/, "every")} on this
+              desktop. This gives it permission to start without a message from
+              you.
             </p>
           </DialogShell>
         </>
@@ -343,11 +352,13 @@ export function AgentSuggestions({
   agentId: string;
   names: Names;
 }) {
+  const wrote = useWrote();
   const proposals = useRead(proposalsRead, null);
   const all = proposals.value ?? [];
   const own = all.filter((item) => agentsOf(item).includes(agentId));
   const loose = all.filter((item) => agentsOf(item).length === 0);
-  const decided = () => void proposals.retry();
+  // An accepted one changes an Agent or an Automation too.
+  const decided = () => void wrote();
   if (!proposals.value)
     return proposals.failure ? (
       <FailureAlert size="compact" failure={proposals.failure} />

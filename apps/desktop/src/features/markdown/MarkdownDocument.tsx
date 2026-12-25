@@ -45,7 +45,7 @@ import {
   isPromoteClick,
   type RecordClickOptions,
 } from "@/features/tabs/record-tab-navigation";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { writeClipboard } from "@/lib/clipboard";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { RecordLink } from "@/components/ui/record-link";
@@ -767,7 +767,7 @@ function MarkdownLink({ href, children, node }: DocumentLinkProps) {
   const openDocument = useContext(DocumentNavigation);
   const openPlan = useContext(PlanNavigation);
   const openArtifact = useContext(ArtifactNavigation);
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const replacement = useContext(AttachmentReplacement);
   const glyph = useContext(AttachmentCards);
   if (href?.startsWith("ticketd://attachment/"))

@@ -67,7 +67,8 @@ import { useTicketSeenTime } from "./ticket-seen-time";
 import { revealTicketDescription } from "./description-navigation";
 import { StatusDot } from "@/components/ui/status-dot";
 import { noun, plural } from "@/lib/format";
-import { useWorkspaceChange } from "@/lib/workspace-change";
+import { useLatchedWorkspaceChange } from "@/lib/workspace-change";
+import { useVisible } from "@/lib/workspace-reads";
 import type { Plan } from "@/lib/api/plans";
 import type { LatestUpdate } from "@/lib/api/progress";
 import type { RecordClickOptions } from "@/features/tabs/record-tab-navigation";
@@ -128,8 +129,10 @@ export function TicketPage({
     retry,
   } = useOpenTicket();
   // Readers not yet on the Open Ticket (the source's conversation, rendered
-  // Markdown, the editor's conflict check) follow the Workspace's change.
-  const revision = useWorkspaceChange();
+  // Markdown, the editor's conflict check) follow the Workspace's change while shown.
+  const visible = useVisible();
+  const followRevision = active && visible;
+  const revision = useLatchedWorkspaceChange(followRevision);
   const seenTime = useTicketSeenTime(ticket.id, reading);
   const [representedUpdate, setRepresentedUpdate] =
     useState<LatestUpdate | null>(null);

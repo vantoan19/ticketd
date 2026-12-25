@@ -118,7 +118,7 @@ export function HomePane({
       <IconButton
         label="View Agent profile"
         variant="ghost"
-        size="icon-compact"
+        size="icon-control"
         onClick={onProfile}
       >
         <DesktopIcon name="SlidersHorizontal" />
@@ -156,7 +156,7 @@ export function HomePane({
         notice={
           <>
             An earlier Home Chat.{" "}
-            <Button variant="link" size="sm" onClick={() => setOver(null)}>
+            <Button variant="link" size="control" onClick={() => setOver(null)}>
               Back to Home
             </Button>
           </>
@@ -245,7 +245,7 @@ export function HomePane({
               This Chat stays with {harnessName(home.chat_harness ?? "")}.{" "}
               <Button
                 variant="link"
-                size="sm"
+                size="control"
                 onClick={() => setOver({ kind: "review" })}
               >
                 Start a new Home Chat
@@ -287,7 +287,7 @@ function HomeMenu({
             <IconButton
               label="Home Chat history and memory"
               variant="ghost"
-              size="icon-compact"
+              size="icon-control"
             >
               <DesktopIcon name="History" />
             </IconButton>

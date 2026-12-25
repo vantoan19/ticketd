@@ -36,7 +36,7 @@ export function TimePicker({
   };
   return (
     <div className="document-discussions-target">
-      <Button type="button" variant="outline" size="compact" onClick={pick}>
+      <Button type="button" variant="outline" size="control" onClick={pick}>
         Use current time
       </Button>
       {value && (
@@ -44,12 +44,12 @@ export function TimePicker({
           <span className="document-discussion-author">
             At {formatTime(value)}
           </span>
-          <Button type="button" variant="outline" size="compact" onClick={end}>
+          <Button type="button" variant="outline" size="control" onClick={end}>
             End range here
           </Button>
           <IconButton
             label="Comment on the whole File instead"
-            size="icon-compact"
+            size="icon-control"
             onClick={() => {
               setHint("");
               onChange(null);

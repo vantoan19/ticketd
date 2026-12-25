@@ -95,7 +95,7 @@ export function DiscussionPanel({
     back: !indexed && (
       <IconButton
         label="All discussions"
-        size="icon-compact"
+        size="icon-control"
         onClick={() => onView("list")}
       >
         <DesktopIcon name="ArrowLeft" />
@@ -137,7 +137,7 @@ export function DiscussionPanel({
             fresh && (
               <IconButton
                 label="New comment"
-                size="icon-compact"
+                size="icon-control"
                 onClick={() => onView("new")}
               >
                 <DesktopIcon name="Plus" />
@@ -167,14 +167,14 @@ export function DiscussionPanel({
               ),
           )}
           {more && (
-            <Button type="button" variant="ghost" size="compact" onClick={more}>
+            <Button type="button" variant="ghost" size="control" onClick={more}>
               Show more
             </Button>
           )}
           <Button
             type="button"
             variant="ghost"
-            size="compact"
+            size="control"
             aria-pressed={resolved}
             onClick={() => onResolved(!resolved)}
           >

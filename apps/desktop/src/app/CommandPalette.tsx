@@ -23,7 +23,7 @@ import {
   workspaceGraphCommand,
   ContextGraphNavigation,
 } from "@/features/documents/navigation";
-import { useLinkedChats, useChatFeature } from "@/features/chats/use-chats";
+import { useLinkedChats, useChatRequests } from "@/features/chats/use-chats";
 import { statusLabel } from "@/features/chats/model";
 import { ReminderDateTime } from "@/features/tickets/ReminderDateTime";
 import { localValue } from "@/features/tickets/reminder-time";
@@ -299,7 +299,7 @@ export function CommandPalette({
     close: () => onOpenChange(false),
     refresh,
   });
-  const chat = useChatFeature();
+  const chat = useChatRequests();
   const { list: linkedChats } = useLinkedChats(
     open && actions.ticket ? { kind: "ticket", id: actions.ticket.id } : null,
   );

@@ -233,7 +233,7 @@ export function useArtifactDiscussions({
               <Button
                 type="button"
                 variant="paper"
-                size="compact"
+                size="control"
                 disabled={drafted?.kind !== "time"}
                 onClick={() => drafted && move(item.id, drafted)}
               >
@@ -244,7 +244,7 @@ export function useArtifactDiscussions({
           <Button
             type="button"
             variant="paper"
-            size="compact"
+            size="control"
             onClick={() => move(item.id, WHOLE)}
           >
             Move to whole File
@@ -252,7 +252,7 @@ export function useArtifactDiscussions({
           <Button
             type="button"
             variant="ghost"
-            size="compact"
+            size="control"
             onClick={() => {
               setRelocating(null);
               found.setPicking(false);
@@ -268,7 +268,7 @@ export function useArtifactDiscussions({
             <Button
               type="button"
               variant="paper"
-              size="compact"
+              size="control"
               onClick={() =>
                 onShowPlace({
                   versionId: spot.version_id,
@@ -283,7 +283,7 @@ export function useArtifactDiscussions({
             <Button
               type="button"
               variant="paper"
-              size="compact"
+              size="control"
               onClick={() => relocate(item)}
             >
               Relocate…
@@ -328,7 +328,7 @@ export function useArtifactDiscussions({
       ref={toggle}
       type="button"
       variant="ghost"
-      size="compact"
+      size="control"
       aria-pressed={open}
       onClick={found.toggleOpen}
     >

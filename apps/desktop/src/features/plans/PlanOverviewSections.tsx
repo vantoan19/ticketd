@@ -19,7 +19,7 @@ import {
   type TicketAgent,
   type TicketAgentRequest,
 } from "@/features/chats/ticket-agents";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { useTicketAgentDigest } from "@/features/chats/use-ticket-agents";
 import { useChatAboutTicket } from "@/features/chats/use-ticket-chats";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
@@ -481,7 +481,7 @@ function PlanRequestAction({
   reference: string;
   requests: TicketAgentRequest[];
 }) {
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const open = ({ agent, id }: TicketAgentRequest) =>
     requestChat(openAgentChat(agentTarget(agent, id), reference, true));
   const first = requests[0];

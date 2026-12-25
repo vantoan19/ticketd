@@ -1,4 +1,6 @@
 import {
+  memo,
+  useDeferredValue,
   useId,
   useLayoutEffect,
   useRef,
@@ -37,7 +39,8 @@ import { usePlanAction, type PlanViewState } from "./usePlanView";
 import "./plan-overview.css";
 import "./plan-overview-split.css";
 
-type NarrowPane = "plan" | "tickets";
+export type PlanOverviewPane = "plan" | "tickets";
+type NarrowPane = PlanOverviewPane;
 
 /**
  * The Plan Overview (Design v4 plan boards): one column under a `Plan |
@@ -45,7 +48,7 @@ type NarrowPane = "plan" | "tickets";
  * what opens; Plan is the Plan's own record. Both stay mounted. Beside an open
  * ticket (`header` given) only the tickets stay, as the navigator.
  */
-export function PlanOverview({
+export const PlanOverview = memo(function PlanOverview({
   plan,
   plans,
   state,
@@ -58,6 +61,8 @@ export function PlanOverview({
   onActivitySeen,
   header,
   narrow = false,
+  initialPane,
+  onPaneChange,
   onScroll,
 }: {
   plan: Plan;
@@ -81,6 +86,10 @@ export function PlanOverview({
    * first and the switch carries the "3 of 8 done" summary, not Add tickets.
    */
   narrow?: boolean;
+  /** Remembered side for this Plan when returning to it. */
+  initialPane?: PlanOverviewPane | undefined;
+  /** Reports when the person switches between the Plan and Tickets sides. */
+  onPaneChange?: ((pane: PlanOverviewPane) => void) | undefined;
   /** How far the Overview is scrolled, as it changes. */
   onScroll?: (top: number) => void;
 }) {
@@ -89,11 +98,16 @@ export function PlanOverview({
   const titleId = useId();
   const beside = Boolean(header);
   const layout = beside ? "navigator" : "single";
-  const [pane, setPane] = useState<NarrowPane>(narrow ? "plan" : "tickets");
-  const [unread, setUnread] = useState(false);
+  const [pane, setPaneState] = useState<NarrowPane>(
+    initialPane ?? (narrow ? "plan" : "tickets"),
+  );
+  const setPane = (next: NarrowPane) => {
+    setPaneState(next);
+    onPaneChange?.(next);
+  };
   // Coming back from an Agent's Chat lands on the pane that holds the comments.
   const back = useReturnedDiscussion(plan.id);
-  if (back && pane !== "plan") setPane("plan");
+  if (back && pane !== "plan") setPaneState("plan");
   const shown = useVisible() && activityVisible;
   const planShown = !beside && pane === "plan";
   const ticketsShown = beside || pane === "tickets";
@@ -104,6 +118,7 @@ export function PlanOverview({
   // Start the record and Activity feed in the same tick as the Plan view so
   // the column has no multi-round waterfall while `show_plan` settles.
   const { record: preloadedRecord } = usePlanRecord(plan.id, !beside);
+  const unread = preloadedRecord?.unread ?? false;
   const feedNeeded =
     !beside &&
     !(
@@ -111,7 +126,6 @@ export function PlanOverview({
       preloadedRecord.update_count === 0 &&
       preloadedRecord.event_count === 0
     );
-  usePlanFeed(plan.id, false, feedNeeded);
   // The scroller that is remembered: the record column, or the navigator beside a ticket.
   const scrollRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -237,6 +251,7 @@ export function PlanOverview({
       ref={paneRef}
     >
       {header}
+      <PreloadPlanFeed planId={plan.id} active={feedNeeded} />
       <StatusLineRegion host={paneRef}>
         <div className="plan-overview-split" data-layout={layout}>
           {!beside && (
@@ -252,43 +267,52 @@ export function PlanOverview({
             >
               <div className="plan-overview-column">
                 {switchRow}
-                {view ? (
-                  <PlanRecordColumn
-                    view={view}
-                    state={state}
-                    head={
-                      planShown ? (
-                        <>
-                          {head(titleId)}
-                          {discussions}
-                        </>
-                      ) : null
-                    }
-                    wrapUp={narrow ? wrapUp : null}
-                    start={planShown && !ticketsShown}
-                    visible={shown && planShown}
-                    shortcutsActive={shown && planShown && selected === null}
-                    onUnreadChange={setUnread}
-                  />
-                ) : (
-                  <>
-                    {planShown ? head(titleId) : null}
-                    {!planShown ? null : loadError ? (
-                      <FailureState failure={loadError} onRetry={reload} />
-                    ) : (
-                      <WaitingGate when={waitingPlan}>
-                        <div
-                          className="plan-overview-loading"
-                          role="status"
-                          aria-label="Loading Plan"
-                        >
-                          <Skeleton className="h-4 w-3/4" />
-                          <Skeleton className="h-4 w-1/2" />
-                        </div>
-                      </WaitingGate>
-                    )}
-                  </>
-                )}
+                <DeferredSlot
+                  ready={Boolean(view)}
+                  immediate={planShown}
+                  fallback={
+                    <>
+                      {planShown ? head(titleId) : null}
+                      {!planShown ? null : loadError ? (
+                        <FailureState failure={loadError} onRetry={reload} />
+                      ) : (
+                        <WaitingGate when={waitingPlan}>
+                          <div
+                            className="plan-overview-loading"
+                            role="status"
+                            aria-label="Loading Plan"
+                          >
+                            <Skeleton className="h-4 w-3/4" />
+                            <Skeleton className="h-4 w-1/2" />
+                          </div>
+                        </WaitingGate>
+                      )}
+                    </>
+                  }
+                >
+                  {() =>
+                    view ? (
+                      <PlanRecordColumn
+                        view={view}
+                        state={state}
+                        head={
+                          planShown ? (
+                            <>
+                              {head(titleId)}
+                              {discussions}
+                            </>
+                          ) : null
+                        }
+                        wrapUp={narrow ? wrapUp : null}
+                        start={planShown && !ticketsShown}
+                        visible={shown && planShown}
+                        shortcutsActive={
+                          shown && planShown && selected === null
+                        }
+                      />
+                    ) : null
+                  }
+                </DeferredSlot>
               </div>
             </div>
           )}
@@ -309,21 +333,25 @@ export function PlanOverview({
             >
               <div className="plan-overview-rail-column">
                 {!beside && switchRow}
-                <PlanTicketsRail
-                  plan={plan}
-                  state={state}
-                  work={work}
-                  projects={projects}
-                  plans={plans}
-                  selected={selected}
-                  onOpen={onOpen}
-                  activityVisible={shown && ticketsShown}
-                  onActivitySeen={onActivitySeen}
-                  failureHere={beside || !planShown}
-                  head={beside || planShown ? null : head(titleId)}
-                  page={!beside}
-                  lead={beside || narrow ? null : wrapUp}
-                />
+                <DeferredSlot ready={Boolean(view)} immediate={ticketsShown}>
+                  {() => (
+                    <PlanTicketsRail
+                      plan={plan}
+                      state={state}
+                      work={work}
+                      projects={projects}
+                      plans={plans}
+                      selected={selected}
+                      onOpen={onOpen}
+                      activityVisible={shown && ticketsShown}
+                      onActivitySeen={onActivitySeen}
+                      failureHere={beside || !planShown}
+                      head={beside || planShown ? null : head(titleId)}
+                      page={!beside}
+                      lead={beside || narrow ? null : wrapUp}
+                    />
+                  )}
+                </DeferredSlot>
               </div>
             </div>
           </aside>
@@ -331,6 +359,36 @@ export function PlanOverview({
       </StatusLineRegion>
     </section>
   );
+});
+
+/**
+ * Isolates `useDeferredValue` inside the hidden side's slot so mounting that
+ * side after the first frame does not re-render `PlanOverview` or the visible side.
+ */
+function DeferredSlot({
+  ready,
+  immediate,
+  children,
+  fallback = null,
+}: {
+  ready: boolean;
+  immediate: boolean;
+  children: () => ReactNode;
+  fallback?: ReactNode;
+}) {
+  const deferred = useDeferredValue(ready, immediate);
+  return deferred || immediate ? children() : fallback;
+}
+
+function PreloadPlanFeed({
+  planId,
+  active,
+}: {
+  planId: string;
+  active: boolean;
+}) {
+  usePlanFeed(planId, false, active);
+  return null;
 }
 
 function moveBetweenPlanOverviewRows(event: KeyboardEvent<HTMLElement>) {

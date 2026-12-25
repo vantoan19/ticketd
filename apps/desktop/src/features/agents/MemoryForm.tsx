@@ -85,10 +85,10 @@ export function MemoryForm({
     >
       <MemoryFields draft={draft} projects={projects} />
       <div className="agent-home-actions">
-        <Button type="submit" size="sm" disabled={!draft.text.trim()}>
+        <Button type="submit" size="control" disabled={!draft.text.trim()}>
           Save
         </Button>
-        <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
+        <Button type="button" size="control" variant="ghost" onClick={onCancel}>
           Cancel
         </Button>
       </div>

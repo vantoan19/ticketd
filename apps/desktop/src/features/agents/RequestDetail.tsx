@@ -73,7 +73,7 @@ export function RequestDetail({
         </span>
         <Button
           variant="ghost-foreground"
-          size="compact"
+          size="control"
           onClick={() => go({ page: "overview", agentId: agent.id })}
         >
           <AgentFace agent={agent} size={20} />
@@ -83,7 +83,7 @@ export function RequestDetail({
         <div className="agent-bar-actions">
           <Button
             variant="ghost-foreground"
-            size="compact"
+            size="control"
             onClick={() => openItem(item)}
           >
             <DesktopIcon name="MessageCircle" data-icon="inline-start" />
@@ -129,7 +129,7 @@ export function RequestDetail({
               {question && (
                 <div className="agent-request-message">
                   <span className="agent-row-you" aria-hidden="true">
-                    <DesktopIcon name="User" />
+                    <DesktopIcon name="UserRound" />
                   </span>
                   <strong>You</strong>
                   {item.work && (
@@ -166,7 +166,7 @@ export function RequestDetail({
                   </div>
                 )
               )}
-              <Button size="compact" onClick={() => openItem(item)}>
+              <Button size="control" onClick={() => openItem(item)}>
                 {item.group === "needs" ? "Review in Chat" : "Continue in Chat"}
                 <DesktopIcon name="ArrowRight" data-icon="inline-end" />
               </Button>
@@ -267,7 +267,7 @@ function Approval({
           {more > 0 && (
             <Button
               variant="ghost-foreground"
-              size="compact"
+              size="control"
               aria-expanded={unfolded}
               onClick={() => setUnfolded(!unfolded)}
             >
@@ -289,7 +289,7 @@ function Approval({
           <Button
             key={option.id}
             variant={option === primary ? "default" : "outline"}
-            size="sm"
+            size="control"
             busy={sending !== null}
             onClick={() => submit({ option_id: option.id })}
           >

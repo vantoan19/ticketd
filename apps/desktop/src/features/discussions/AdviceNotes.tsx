@@ -117,7 +117,7 @@ export function AdviceNotes({
                 <Button
                   type="button"
                   variant="ghost"
-                  size="compact"
+                  size="control"
                   onClick={open}
                 >
                   <AgentFace
@@ -139,7 +139,7 @@ export function AdviceNotes({
               <Button
                 type="button"
                 variant="ghost"
-                size="compact"
+                size="control"
                 onClick={() =>
                   run(adviceClient.retry(advice.id), "ask for advice again")
                 }
@@ -152,7 +152,7 @@ export function AdviceNotes({
               <Button
                 type="button"
                 variant="ghost"
-                size="compact"
+                size="control"
                 onClick={() =>
                   run(adviceClient.resume(advice.lead_chat_id), "resume")
                 }
@@ -168,7 +168,7 @@ export function AdviceNotes({
           <Button
             type="button"
             variant="ghost"
-            size="compact"
+            size="control"
             onClick={() => run(adviceClient.resume(chatId), "resume")}
           >
             Resume

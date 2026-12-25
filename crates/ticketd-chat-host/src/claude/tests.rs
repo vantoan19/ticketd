@@ -1032,6 +1032,39 @@ async fn a_resumed_chat_opens_with_the_settings_it_last_ran_with() {
     assert!(opened.is_ok(), "the session opens");
 }
 
+#[tokio::test(start_paused = true)]
+async fn an_agent_without_a_model_does_not_resume_on_anothers() {
+    let (mut peer, io) = pipes();
+    peer.load(fixture!("resume_own_default_model"));
+    let recorded = json!({
+        "claude_code_version": "2.1.322",
+        "cwd": "/work/chat-1",
+        "model": "claude-opus-test",
+        "permission_mode": "plan",
+        "reopen_with": {"permission_mode": "plan"},
+    });
+    let request = OpenRequest {
+        generation: GENERATION,
+        chat_id: "chat-1".into(),
+        working_directory: PathBuf::from("/work/chat-1"),
+        session: SessionStart::Resume(NativeSessionId::new("sess-9")),
+        unattended: None,
+        ticketd_cli: None,
+        codex_account: None,
+        taken_over: false,
+        isolate_memory: false,
+        recorded_settings: Some(recorded.to_string()),
+        settings: StartSettings {
+            forget_recorded_model: true,
+            ..StartSettings::default()
+        },
+    };
+    let opening = open_over(io, &request, Path::new(CLAUDE), Options::default());
+    let (opened, ()) = tokio::join!(opening, peer.play());
+
+    assert!(opened.is_ok(), "the session opens");
+}
+
 /// A Chat the person put in Full access is still in it after a restart.
 #[tokio::test(start_paused = true)]
 async fn a_resumed_chat_in_full_access_stays_in_it() {

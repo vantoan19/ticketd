@@ -26,6 +26,9 @@ import {
   type TurnBlock,
 } from "@/features/chats/stretch";
 import { formatTime } from "@/lib/format";
+import { keepUnchanged } from "@/lib/workspace-reads";
+
+export { keepUnchanged };
 
 /**
  * Applies one change-log entry to the snapshot it follows. Returns "resync"
@@ -40,7 +43,13 @@ export function applyChange(
   if (change.kind === "resync" || change.seq !== snapshot.cursor + 1)
     return "resync";
   const cursor = change.seq;
-  if (change.kind === "chat") return { ...snapshot, chat: change.chat, cursor };
+  if (change.kind === "chat")
+    // Parts that did not change keep their objects, so what draws them does not draw again.
+    return {
+      ...snapshot,
+      chat: keepUnchanged(snapshot.chat, change.chat),
+      cursor,
+    };
   if (change.kind === "history") {
     const earlierIds = new Set(change.items.map((item) => item.id));
     return {
@@ -74,6 +83,30 @@ export function applyChange(
         )
       : [...snapshot.items, change.item],
   };
+}
+
+/**
+ * What a reopened Chat shows. It is sent before the steps older than its history are
+ * counted; until those counts arrive, its sub-agents keep the ones on show.
+ */
+export function reopened(
+  shown: ChatSnapshot,
+  opened: ChatSnapshot,
+): ChatSnapshot {
+  const before = new Map(
+    shown.chat.sub_agents.map((agent) => [agent.id, agent]),
+  );
+  const sub_agents = opened.chat.sub_agents.map((agent) => {
+    const { steps_count, files_changed } = before.get(agent.id) ?? agent;
+    return agent.steps_count !== undefined || steps_count === undefined
+      ? agent
+      : {
+          ...agent,
+          steps_count,
+          ...(files_changed !== undefined && { files_changed }),
+        };
+  });
+  return { ...opened, chat: { ...opened.chat, sub_agents } };
 }
 
 /** Running, succeeded, and any other outcome; then what three or more count as. */

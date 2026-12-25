@@ -89,7 +89,8 @@ function Harness({
   const { button, panel, index } = useDocumentDiscussions({
     documentId: "doc",
     title: "Payment retries",
-    reloadKey: "1",
+    // As when the changed Document has been stored.
+    reloadKey: headings.join(),
     body,
     readOnly,
     beforeWrite,
@@ -240,7 +241,10 @@ describe("Document discussions", () => {
   });
 
   it("files a quote under its heading only where there is more than one", async () => {
-    vi.mocked(discussions.list).mockResolvedValue(page(discussion()));
+    // Each read answers with its own list, as the bridge does.
+    vi.mocked(discussions.list).mockImplementation(async () =>
+      page(discussion()),
+    );
     const { rerender } = render(<Harness headings={["Retries"]} />);
     await open();
     expect(await screen.findByText("Payment retries")).toBeTruthy();
@@ -286,6 +290,8 @@ describe("Document discussions", () => {
     render(<Harness />);
     await open();
     selectText("retried");
+    // jsdom reports the selection itself a moment later, as a browser does.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
     fireEvent.change(screen.getByRole("textbox", { name: "New comment" }), {
       target: { value: "Always?" },
     });

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import { ShellLeading } from "@/components/ui/list-header";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,
@@ -31,13 +32,9 @@ export function AgentPage({
     <div className="agent-page-frame">
       <section className="agent-page" aria-label={label}>
         <header className="agent-bar">
+          <ShellLeading navOnly />
           <span className="agent-crumb">
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label={`Back to ${back.label}`}
-              onClick={back.onClick}
-            >
+            <Button variant="ghost" size="control" onClick={back.onClick}>
               <DesktopIcon name="ArrowLeft" data-icon="inline-start" />
               <span>{back.label}</span>
             </Button>
@@ -46,7 +43,7 @@ export function AgentPage({
           {title}
           {actions && <div className="agent-bar-actions">{actions}</div>}
         </header>
-        <div className="agent-scroll">
+        <div className="agent-scroll q-scroll">
           <div className="agent-column">{children}</div>
         </div>
       </section>
@@ -72,7 +69,7 @@ export function AgentSwitch({
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost-foreground"
-          size="sm"
+          size="control"
           aria-label={`Switch Agent, now ${current.name}`}
         >
           <span className="agent-crumb-now">{label}</span>

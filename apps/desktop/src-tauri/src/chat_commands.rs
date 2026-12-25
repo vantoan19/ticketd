@@ -99,6 +99,11 @@ impl ChatBridge {
                 Err(problem) => unavailable.push((entry.descriptor.key.as_str(), problem.message)),
             }
         }
+        #[cfg(feature = "perf-lab")]
+        if let Some(scripted) = crate::perf_agent::adapters() {
+            adapters = scripted;
+            unavailable.clear();
+        }
         Self {
             chats: Chats::new(
                 Arc::new(crate::open_workspace),

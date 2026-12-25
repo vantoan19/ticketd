@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -15,6 +16,7 @@ import {
   mockFileViewReads,
   registeredFileAvailability,
 } from "@/test/bridge-defaults";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 
@@ -103,6 +105,48 @@ test("Files search shows name matches and matching work with file counts", async
   fireEvent.keyDown(ticket, { key: "ArrowRight" });
   expect(ticket.getAttribute("aria-expanded")).toBe("true");
   expect(screen.getByRole("button", { name: "before.log" })).toBeTruthy();
+});
+
+test("a hidden Files page does not search again until it is back", async () => {
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "search_files"
+      ? {
+          names: [fileRow("trace", "Live trace.log", null)],
+          homes: [],
+          names_count: 1,
+          work_count: 0,
+        }
+      : bridgeDefault(command),
+  );
+  const searches = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(
+        ([command, args]) =>
+          command === "search_files" &&
+          JSON.stringify(args).includes('"trace"'),
+      ).length;
+  const signal = fakeChangeSignal();
+  const files = (active: boolean) => (
+    <TestReads signal={signal}>
+      <AttachmentLibrary active={active} />
+    </TestReads>
+  );
+  const view = render(files(true));
+  fireEvent.click(screen.getByRole("button", { name: "Search files" }));
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search files" }), {
+    target: { value: "trace" },
+  });
+  await screen.findByRole("heading", { name: "Names 1" });
+  const asked = searches();
+
+  view.rerender(files(false));
+  await act(async () => signal.change());
+  await act(async () => signal.change());
+  expect(searches()).toBe(asked);
+
+  view.rerender(files(true));
+  await waitFor(() => expect(searches()).toBe(asked + 1));
 });
 
 test.each([

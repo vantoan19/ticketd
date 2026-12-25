@@ -49,6 +49,8 @@ export function AgentFacts({
   ).length;
   const open = (tab: ProfileTab) =>
     go({ page: "profile", agentId: agent.id, tab });
+  const chatApp =
+    catalog.find((entry) => entry.id === agent.runs_with.harness)?.name ?? "";
   const settings: {
     tab: ProfileTab;
     name: string;
@@ -59,11 +61,15 @@ export function AgentFacts({
       tab: "profile",
       name: "Profile",
       icon: "SlidersHorizontal",
-      value:
-        catalog.find((entry) => entry.id === agent.runs_with.harness)?.name ??
-        "",
+      value: chatApp,
     },
-    { tab: "access", name: "Access", icon: "ShieldCheck", value: "" },
+    {
+      tab: "access",
+      name: "Access",
+      icon: "ShieldCheck",
+      // An Agent has no access of its own: its Chats use the Chat app's.
+      value: chatApp && `${chatApp} settings`,
+    },
     {
       tab: "memory",
       name: "Memory",
@@ -93,20 +99,20 @@ export function AgentFacts({
         <div className="agent-bar-actions">
           <IconButton
             label="Hide details"
-            size="icon-compact"
+            size="icon-control"
             onClick={onClose}
           >
             <DesktopIcon name="X" />
           </IconButton>
         </div>
       </header>
-      <div className="agent-scroll">
+      <div className="agent-scroll q-scroll">
         <section>
           <div className="agent-facts-head">
             <h3>Instructions</h3>
             <IconButton
               label="Edit instructions"
-              size="icon-compact"
+              size="icon-control"
               onClick={() => open("profile")}
             >
               <DesktopIcon name="Pencil" size={14} />
@@ -118,7 +124,7 @@ export function AgentFacts({
           {agent.instructions.length > FOLD && (
             <Button
               variant="ghost-foreground"
-              size="compact"
+              size="control"
               aria-expanded={unfolded}
               onClick={() => setUnfolded(!unfolded)}
             >

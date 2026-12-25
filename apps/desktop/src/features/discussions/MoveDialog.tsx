@@ -35,7 +35,7 @@ export function MoveDialog({
         <Button
           type="button"
           variant="ghost"
-          size="sm"
+          size="control"
           onClick={() => void move(null)}
         >
           Move to whole {whole}

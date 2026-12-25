@@ -14,6 +14,30 @@
  * - `dayLabel` for a day heading: "Today", "Yesterday", then "Tuesday 22 December".
  */
 
+// Making a formatter costs far more than using one, and a list formats hundreds of dates.
+// One made before the computer changed time zone would keep the old zone.
+const formatters = new Map<string, Intl.DateTimeFormat>();
+let offset = new Date().getTimezoneOffset();
+
+function format(
+  date: Date,
+  options: Intl.DateTimeFormatOptions,
+  locale?: string,
+): string {
+  const now = new Date().getTimezoneOffset();
+  if (now !== offset) {
+    offset = now;
+    formatters.clear();
+  }
+  const key = JSON.stringify([locale, options]);
+  let formatter = formatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, options);
+    formatters.set(key, formatter);
+  }
+  return formatter.format(date);
+}
+
 /** The noun for a count: "ticket" for 1, "tickets" otherwise. */
 export function noun(count: number, singular: string, pluralForm?: string) {
   return count === 1 ? singular : (pluralForm ?? `${singular}s`);
@@ -51,18 +75,12 @@ export function formatDateTime(
   const date = new Date(timestamp);
   return Number.isNaN(date.getTime())
     ? timestamp
-    : date.toLocaleString(undefined, {
-        dateStyle: "medium",
-        timeStyle,
-      });
+    : format(date, { dateStyle: "medium", timeStyle });
 }
 
 /** Locale time of day for a date, such as 9:00 AM or 09:00. */
 export function formatTime(date: Date): string {
-  return date.toLocaleTimeString(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  });
+  return format(date, { hour: "numeric", minute: "2-digit" });
 }
 
 /** Midnight at the start of the date's local day, in milliseconds. */
@@ -76,7 +94,7 @@ export function startOfLocalDay(date: Date): number {
 
 /** "Nov 2", with the year only when it is not this year. */
 function shortDate(then: Date, now: number): string {
-  return then.toLocaleDateString(undefined, {
+  return format(then, {
     month: "short",
     day: "numeric",
     ...(then.getFullYear() !== new Date(now).getFullYear()
@@ -149,19 +167,19 @@ export function listTime(
     (startOfLocalDay(new Date(now)) - startOfLocalDay(then)) / DAY,
   );
   if (days === 0)
-    return then.toLocaleTimeString(locale, {
-      hour: "numeric",
-      minute: "2-digit",
-    });
-  if (days > 0 && days < 7)
-    return then.toLocaleDateString(locale, { weekday: "short" });
-  return then.toLocaleDateString(locale, {
-    day: "numeric",
-    month: "short",
-    ...(then.getFullYear() !== new Date(now).getFullYear()
-      ? { year: "numeric" }
-      : {}),
-  });
+    return format(then, { hour: "numeric", minute: "2-digit" }, locale);
+  if (days > 0 && days < 7) return format(then, { weekday: "short" }, locale);
+  return format(
+    then,
+    {
+      day: "numeric",
+      month: "short",
+      ...(then.getFullYear() !== new Date(now).getFullYear()
+        ? { year: "numeric" }
+        : {}),
+    },
+    locale,
+  );
 }
 
 /** A day heading: "Today", "Yesterday", then the weekday and date, by the local
