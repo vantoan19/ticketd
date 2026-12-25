@@ -315,7 +315,9 @@ async function windowsCaption(page, capture) {
   await capture("windows-caption");
   if (narrow) await button(page, "Back to Chats").click();
   await openNavigation(page);
-  await page.getByRole("button", { name: /^Files\b/ }).click();
+  // Files has no sidebar row: it opens from the command palette.
+  await page.keyboard.press("Control+k");
+  await page.getByRole("option", { name: "Files", exact: true }).click();
   const files = page.locator(".attachment-list-pane header");
   const bar = await box(files);
   pixels(bar.height, 48, "The Files header is 48px tall");

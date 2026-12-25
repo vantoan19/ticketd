@@ -48,6 +48,7 @@ import {
   renderBulk,
   setupAppTestLifecycle,
   viewportState,
+  openFiles,
 } from "./app-test-harness";
 
 setupAppTestLifecycle();
@@ -55,7 +56,7 @@ setupAppTestLifecycle();
 test("command palette opens with navigation and returns focus on Escape", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
-  const opener = await screen.findByRole("button", { name: "Files" });
+  const opener = await screen.findByRole("button", { name: "Artifacts" });
   opener.focus();
   fireEvent.keyDown(opener, { key: "k", ctrlKey: true });
   const input = await screen.findByRole(
@@ -130,11 +131,8 @@ test("the command palette finds Files by name and by its former name", async () 
   fireEvent.change(input, { target: { value: "attachments" } });
   fireEvent.click(screen.getByRole("option", { name: "Files" }));
   expect(await screen.findByRole("region", { name: "Files" })).toBeTruthy();
-  expect(
-    within(context)
-      .getByRole("button", { name: "Files" })
-      .getAttribute("aria-current"),
-  ).toBe("page");
+  // Files is reached from here and from its owners, not from a sidebar row.
+  expect(within(context).queryByRole("button", { name: "Files" })).toBeNull();
 });
 
 test.each([
@@ -145,7 +143,7 @@ test.each([
 ])("G then %s navigates to %s", async (key, label) => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
-  await screen.findByRole("button", { name: "Files" });
+  await screen.findByRole("button", { name: "Artifacts" });
   fireEvent.keyDown(document.body, { key: "g" });
   fireEvent.keyDown(document.body, { key });
   await vi.waitFor(() =>
@@ -179,7 +177,7 @@ test.each(["fv1", "T-FV11", "Unloaded title"])(
       },
     );
     render(<App />);
-    await screen.findByRole("button", { name: "Files" });
+    await screen.findByRole("button", { name: "Artifacts" });
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     const input = await screen.findByRole("combobox", {
       name: "Search tickets and destinations",
@@ -413,9 +411,12 @@ test.each(["Inbox", "Documents", "Plans", "Settings", "Files"])(
       command === "find_tickets" ? [bulkTicket(1)] : bridgeDefault(command),
     );
     render(<App />);
-    fireEvent.click(
-      await screen.findByRole("button", { name: new RegExp(`^${view}$`) }),
-    );
+    await screen.findByRole("button", { name: "Artifacts" });
+    if (view === "Files") await openFiles();
+    else
+      fireEvent.click(
+        await screen.findByRole("button", { name: new RegExp(`^${view}$`) }),
+      );
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     const input = await screen.findByRole(
       "combobox",
@@ -531,7 +532,7 @@ test.each([
   async (interruption) => {
     bridge.invoke.mockImplementation(bridgeDefault);
     render(<App />);
-    await screen.findByRole("button", { name: "Files" });
+    await screen.findByRole("button", { name: "Artifacts" });
     fireEvent.keyDown(document.body, { key: "g" });
     fireEvent.keyDown(document.body, interruption);
     fireEvent.keyDown(document.body, { key: "i" });
@@ -546,7 +547,7 @@ test.each([
 test("a G sequence expires after one second", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
-  await screen.findByRole("button", { name: "Files" });
+  await screen.findByRole("button", { name: "Artifacts" });
   vi.useFakeTimers();
   fireEvent.keyDown(document.body, { key: "g" });
   await act(async () => vi.advanceTimersByTimeAsync(1001));

@@ -399,6 +399,7 @@
 }
 .artifact-info-title {
   display: flex;
+  align-items: center;
   gap: 12px;
   padding: 16px 8px;
 }
@@ -508,7 +509,7 @@
 }
 .artifact-row > svg {
   flex: none;
-  color: var(--icon-foreground);
+  color: var(--foreground);
 }
 .artifact-row-name {
   flex: 1;
