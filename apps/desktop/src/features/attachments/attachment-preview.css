@@ -76,24 +76,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.dialog-shell-form:has(.merge-attachment-dialog) > .dialog-shell-footer {
-  background: var(--muted);
-}
-
-.merge-attachment-dialog > [data-slot="search-input"] {
-  width: 100%;
-}
-
-.merge-attachment-dialog .file-thumb {
-  width: 32px;
-  height: 32px;
-}
-
-.merge-attachment-dialog [data-state="checked"] .merge-attachment-dialog-radio {
-  border-color: var(--ring);
-  background: var(--ring);
-}
-
 .attachment-preview:has(.view-bar-dock) > .ui-status-line-slot[data-inside] {
   bottom: 64px;
 }

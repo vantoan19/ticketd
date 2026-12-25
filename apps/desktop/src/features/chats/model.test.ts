@@ -1084,10 +1084,10 @@ test("an unseen Chat opened for the first time marks its last ended turn New", (
 
 test("a stop that was not confirmed is one notice, and Stop itself is the retry", () => {
   expect(noticeOf({ kind: "stop_unconfirmed" })).toEqual({
-    tone: "attention",
+    tone: "neutral",
     title: "Stop not confirmed",
-    body: "Codex may still be running.",
-    actions: [],
+    body: "ticketd asked Codex to stop and got no answer. It may still be running and changing files. Nothing new is sent until it stops.",
+    actions: ["stop"],
   });
 });
 

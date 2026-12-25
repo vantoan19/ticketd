@@ -751,8 +751,9 @@ test("Stop waits while stopping and is the retry once the stop is not confirmed"
       problem: { kind: "stop_unconfirmed" },
     }),
   );
-  expect(await screen.findByText("Stop not confirmed")).toBeTruthy();
-  expect(screen.getByText("Codex may still be running.")).toBeTruthy();
+  expect(
+    await screen.findByText(/may still be running and changing files/),
+  ).toBeTruthy();
   noButton("Check again");
   expect(button("Stop")).toHaveProperty("disabled", false);
 });
@@ -774,15 +775,21 @@ test("Stop retries a pending harness shutdown after the Chat goes idle", async (
       can_retry_stop: true,
     }),
   );
-  expect(await screen.findByText("Stop not confirmed")).toBeTruthy();
+  expect(
+    await screen.findByText(/may still be running and changing files/),
+  ).toBeTruthy();
   expect(working()).toBeUndefined();
+  expect(button("Stop again")).toBeTruthy();
   fireEvent.click(button("Stop"));
   expect(stop).toHaveBeenCalledWith("c1");
   await waitFor(() => noButton("Stop"));
 
   act(() => client.patch("c1", { problem: { kind: "stop_unconfirmed" } }));
-  expect(await screen.findByText("Stop not confirmed")).toBeTruthy();
+  expect(
+    await screen.findByText(/may still be running and changing files/),
+  ).toBeTruthy();
   noButton("Stop");
+  noButton("Stop again");
 });
 
 test("Send now sends one queued message and keeps the other held for editing", async () => {

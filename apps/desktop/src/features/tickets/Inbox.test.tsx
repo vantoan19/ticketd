@@ -1006,6 +1006,8 @@ test("updates on one ticket share a row that opens and marks them all", async ()
 });
 
 test("returning after a removed event selects and focuses its next surviving neighbor", async () => {
+  // An hour apart: entries made in the same millisecond have no fixed order.
+  store[1] = { ...store[1]!, timestamp: hours(1) };
   store.push(entry({ id: 3, title: "Neighbor", timestamp: hours(2) }));
   const select = vi.fn();
   let saved: unknown;

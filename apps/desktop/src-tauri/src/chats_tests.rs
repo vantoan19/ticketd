@@ -7186,7 +7186,7 @@ async fn a_linked_sub_agents_question_in_the_digest_names_the_exact_live_request
             questions: vec![ticketd_chat_host::Question {
                 id: "build".to_owned(),
                 prompt: prompt.to_owned(),
-                options: vec!["Release candidate".to_owned()],
+                options: vec![choice("Release candidate", None)],
                 multi_select: false,
             }],
         },
@@ -9538,7 +9538,7 @@ async fn list_attention_builds_one_row_per_chat_across_mixed_active_and_archived
                     questions: vec![ticketd_chat_host::Question {
                         id: "q1".to_owned(),
                         prompt: "Choose target".to_owned(),
-                        options: vec!["A".to_owned()],
+                        options: vec![choice("A", None)],
                         multi_select: false,
                     }],
                 },
@@ -10186,7 +10186,10 @@ async fn a_question_in_parts_is_answered_part_by_part() {
     let part = |name: &str, options: &[&str], multi_select| ticketd_chat_host::Question {
         id: name.to_owned(),
         prompt: format!("{name}?"),
-        options: options.iter().map(|&option| option.to_owned()).collect(),
+        options: options
+            .iter()
+            .map(|&option| choice(option, (option == "A").then_some("The first")))
+            .collect(),
         multi_select,
     };
     f.emit(EventKind::InteractionRequested(InteractionRequest {
@@ -10216,7 +10219,8 @@ async fn a_question_in_parts_is_answered_part_by_part() {
     assert_eq!(
         item["parts"][1],
         json!({"id": "show", "prompt": "show?", "multi_select": true,
-            "options": [{"id": "A", "label": "A"}, {"id": "B", "label": "B"}]})
+            "options": [{"id": "A", "label": "A", "description": "The first"},
+                {"id": "B", "label": "B"}]})
     );
     let request_id = item["id"].as_str().unwrap().to_owned();
 
@@ -10266,4 +10270,11 @@ async fn a_question_in_parts_is_answered_part_by_part() {
             answer("show", &["A", "Something else"]),
         ])
     );
+}
+
+fn choice(label: &str, description: Option<&str>) -> ticketd_chat_host::QuestionOption {
+    ticketd_chat_host::QuestionOption {
+        label: label.to_owned(),
+        description: description.map(str::to_owned),
+    }
 }

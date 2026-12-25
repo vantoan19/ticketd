@@ -17,7 +17,8 @@ import { matchesShortcut } from "@/lib/shortcuts";
 import { AttachmentThumbnail } from "./AttachmentThumbnail";
 import { fileType } from "./file-words";
 import { formatSize } from "./format-size";
-import "./duplicate-attachment-dialog.css";
+import "./file-dialog.css";
+import "./file-review-dialogs.css";
 
 const GROUPS_SHOWN = 5;
 const FILES_SHOWN = 4;
@@ -215,10 +216,11 @@ export function DuplicateAttachmentDialog({
       }
     >
       <p
+        data-file-dialog="duplicate"
         role="status"
         className={
           success
-            ? "duplicate-attachment-status text-sm text-muted-foreground"
+            ? "duplicate-attachment-status text-sm"
             : "duplicate-attachment-status sr-only"
         }
       >
@@ -243,7 +245,7 @@ export function DuplicateAttachmentDialog({
         <div className="duplicate-attachment-layout">
           <nav
             aria-label="Duplicate groups"
-            className="duplicate-attachment-groups q-scroll flex min-w-0 flex-col gap-0.5 overflow-y-auto"
+            className="duplicate-attachment-groups q-scroll flex min-w-0 flex-col overflow-y-auto"
           >
             {visibleGroups.map((item) => (
               <Button
@@ -251,7 +253,7 @@ export function DuplicateAttachmentDialog({
                 type="button"
                 variant={item.key === group.key ? "secondary" : "ghost"}
                 size="compact-wrap"
-                className="min-h-13 min-w-0 justify-start text-start"
+                className="min-w-0 justify-start text-start"
                 aria-current={item.key === group.key}
                 disabled={busy}
                 onClick={() => {
@@ -261,7 +263,7 @@ export function DuplicateAttachmentDialog({
               >
                 <span className="flex min-w-0 flex-col gap-0.5">
                   <span className="truncate">{item.filename}</span>
-                  <span className="text-xs text-muted-foreground">
+                  <span className="text-muted-foreground font-normal">
                     {plural(item.files.length, "file")} ·{" "}
                     {item.ticket_count > 0
                       ? plural(item.ticket_count, "ticket")
@@ -331,7 +333,7 @@ export function DuplicateAttachmentDialog({
                 setError(undefined);
               }}
               disabled={busy}
-              className="q-scroll flex min-h-0 min-w-0 flex-col gap-0.5 overflow-y-auto"
+              className="file-choice-list q-scroll min-h-0 overflow-y-auto"
             >
               {visibleFiles?.map(({ attachment, owner_label, available }) => (
                 <Button
@@ -339,27 +341,20 @@ export function DuplicateAttachmentDialog({
                   asChild
                   variant={target?.id === attachment.id ? "secondary" : "ghost"}
                   size="compact-wrap"
-                  className="min-h-14 min-w-0 justify-start text-start"
                 >
-                  <RadioGroup.Item
-                    value={attachment.id}
-                    disabled={!available}
-                    className="duplicate-attachment-option"
-                  >
+                  <RadioGroup.Item value={attachment.id} disabled={!available}>
                     <span
                       aria-hidden="true"
-                      className="duplicate-attachment-radio size-4 shrink-0 rounded-full"
+                      className="duplicate-attachment-radio file-choice-radio"
                     />
                     <AttachmentThumbnail
                       file={attachment}
                       storage={{ available, current: true }}
                       size="row"
                     />
-                    <span className="flex min-w-0 flex-1 flex-col gap-0">
-                      <span className="truncate">
-                        {attachment.display_name}
-                      </span>
-                      <span className="whitespace-normal wrap-break-word text-xs text-muted-foreground">
+                    <span className="file-choice-name">
+                      <span>{attachment.display_name}</span>
+                      <span>
                         {owner_label} ·{" "}
                         {fileType(attachment.original_filename).word} ·{" "}
                         {formatSize(attachment.size_bytes)}
@@ -367,10 +362,7 @@ export function DuplicateAttachmentDialog({
                       </span>
                     </span>
                     {attachment.added_at && (
-                      <time
-                        dateTime={attachment.added_at}
-                        className="min-w-7 shrink-0 self-end text-right text-xs text-muted-foreground tabular-nums"
-                      >
+                      <time dateTime={attachment.added_at}>
                         {compactAgo(attachment.added_at)}
                       </time>
                     )}

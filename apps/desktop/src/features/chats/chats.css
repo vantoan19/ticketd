@@ -2752,6 +2752,7 @@ button.web-source-pill {
   }
 }
 .chat-subagent-linked > .chat-subagent-linked-wrap {
+  margin-left: -8px;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -2764,6 +2765,7 @@ button.web-source-pill {
   gap: 6px;
 }
 .chat-subagent-linked {
+  padding-inline: var(--chat-gutter);
   padding-bottom: 12px;
   border-bottom: 1px solid var(--hairline);
 }
@@ -4909,9 +4911,9 @@ button.web-source-pill {
     content: none;
   }
 }
-.chat-linked .chat-chip .ui-reference,
-.chat-linked .chat-chip,
-.chat-linked .chat-chip > button {
+.chat-linked:not(.chat-subagent-linked) .chat-chip .ui-reference,
+.chat-linked:not(.chat-subagent-linked) .chat-chip,
+.chat-linked:not(.chat-subagent-linked) .chat-chip > button {
   font-size: var(--text-row);
   line-height: var(--text-row-line);
 }

@@ -276,6 +276,7 @@ const ACTION_LABEL: Record<ButtonAction, string> = {
   discard: "Don't send",
   "start-fresh": "Start fresh",
   resume: "Resume in a fresh session…",
+  stop: "Stop again",
 };
 
 /**
@@ -292,6 +293,7 @@ export function ProblemNotice({
   alternativeAction,
   flat = false,
   inPicker = false,
+  canStop = false,
 }: {
   problem: Problem;
   harness: string;
@@ -301,6 +303,8 @@ export function ProblemNotice({
   alternativeAction?: ReactNode;
   flat?: boolean;
   inPicker?: boolean;
+  /** Stop can still reach the agent. */
+  canStop?: boolean;
 }) {
   const notice = problemNotice(
     problem.path
@@ -324,7 +328,11 @@ export function ProblemNotice({
     ): action is Exclude<
       (typeof notice.actions)[number],
       "help" | "copy-command" | "discard"
-    > => action !== "help" && action !== "copy-command" && action !== "discard",
+    > =>
+      action !== "help" &&
+      action !== "copy-command" &&
+      action !== "discard" &&
+      (action !== "stop" || canStop),
   );
   const hasFooter =
     leadingActions.length > 0 ||
@@ -425,7 +433,7 @@ export function ProblemNotice({
                           ? "default"
                           : "outline"
                       }
-                      size={actionSize}
+                      size={action === "stop" ? "compact" : actionSize}
                       ref={action === "resume" ? resumeButton : undefined}
                       onClick={() => onAction(action)}
                     >
@@ -1512,6 +1520,7 @@ function Conversation({
   const trashed = chat.retention === "trashed";
   const onNotice = (action: Exclude<ButtonAction, "copy-command">) => {
     if (action === "check") quietly(client.checkAgain(id), "check again");
+    else if (action === "stop") stop();
     else if (action === "start-fresh") {
       void run(client.resume(id, { kind: "none" }), "start a fresh session")
         .then(() => setFreshStarts((count) => count + 1))
@@ -1788,6 +1797,7 @@ function Conversation({
                     harness={harness}
                     onAction={onNotice}
                     resumeButton={resumeButton}
+                    canStop={canStopFromComposer}
                     folderPicker={folderPicker}
                   />
                 )}
@@ -3051,7 +3061,12 @@ export function ChatDetail({
                     className="chat-spin"
                     aria-hidden="true"
                   />
-                  <span>Working</span>
+                  <span>
+                    {chat?.problem?.kind === "stop_unconfirmed" &&
+                    !chat.problem.past
+                      ? "Stop not confirmed"
+                      : "Working"}
+                  </span>
                 </span>
               )}
               {/* A slow history save, beside the title where nothing moves;

@@ -37,7 +37,7 @@
   text-align: center;
 }
 
-.ticket-files-list-icon {
+.ticket-files-list-row > [data-glyph="FileText"] {
   border-radius: var(--tag-radius);
   background: var(--well-tray);
 }

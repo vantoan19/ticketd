@@ -448,7 +448,7 @@
   align-items: center;
   margin: 12px 0 16px;
 }
-.plan-workspace .record-tab-ticket-body .ticket-context-line {
+.plan-workspace[data-plan] .record-tab-ticket-body .ticket-context-line {
   margin-block-end: 18px;
 }
 .record-tab-ticket-body
@@ -559,7 +559,7 @@
 .record-tab-ticket-body
   .ticket-files-list
   .ticket-files-list-row
-  :is(.ticket-files-list-icon, .file-thumb, .ui-badge.file-thumb) {
+  :is([data-glyph="FileText"], .file-thumb, .ui-badge.file-thumb) {
   width: 30px;
   height: 26px;
 }
@@ -658,7 +658,7 @@
   width: 16px;
   height: 16px;
 }
-.record-tab-ticket-body .ticket-files-list-icon {
+.record-tab-ticket-body .ticket-files-list-row > [data-glyph="FileText"] {
   color: var(--muted-foreground);
 }
 .record-tab-ticket-body
@@ -669,9 +669,15 @@
   line-height: var(--text-body-line);
 }
 .record-tab-stage .reader-bar {
+  gap: 4px;
   background: transparent;
 }
+.chats-workspace .record-tab-stage .reader-bar {
+  background: var(--surface);
+}
 .record-tab-stage .reader-bar .ui-button-outline {
+  gap: 8px;
+  background: transparent;
   padding-inline: 8px;
   border: 1px solid var(--input);
   box-shadow: none;
@@ -711,10 +717,51 @@
 .record-tab-ticket-body
   .detail-document
   .activity
-  .ui-event-group-header
-  .ui-event-row-badge {
+  :is(.ui-event-group-header .ui-event-row-badge, .ui-spine-node) {
   background: var(--recessed);
-  box-shadow: none;
+  box-shadow:
+    inset 0 0 0 1px var(--well-ring),
+    0 0 0 3px var(--surface);
+  color: var(--disabled-foreground);
+}
+.record-tab-ticket-body
+  .detail-document
+  .activity
+  .ui-timeline[data-variant="spine"]
+  :is(.ui-event-group-toggle, .ui-spine-row) {
+  gap: 10px;
+}
+.plan-workspace[data-plan]
+  .record-tab-ticket-body
+  .detail-document
+  .activity
+  .ui-timeline[data-variant="spine"]
+  :is(.ui-event-group-toggle, .ui-spine-row) {
+  gap: 12px;
+}
+.record-tab-ticket-body .detail-document .activity .ui-event-group-summary {
+  font-variant-numeric: tabular-nums;
+}
+/* An update without a face sits in a round well. */
+.record-tab-ticket-body
+  .detail-document
+  .activity
+  .ui-timeline[data-variant="spine"]
+  .ui-comment-row:not([data-face])
+  > .ui-event-row-badge {
+  border-radius: var(--radius-pill);
+  color: var(--muted-foreground);
+}
+.record-tab-ticket-body .ticket-files-list .ticket-files-list-row .file-thumb {
+  border-radius: var(--radius);
+  box-shadow: inset 0 0 0 1px var(--well-ring);
+}
+.record-tab-ticket-body
+  .ticket-files-list
+  .ticket-files-list-row
+  .file-thumb
+  img {
+  border-radius: var(--radius);
 }
 
 .record-tab-ticket-body
