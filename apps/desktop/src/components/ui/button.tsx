@@ -13,6 +13,7 @@ const buttonVariants = cva(
         destructive: "ui-button-destructive",
         outline: "ui-button-outline",
         paper: "ui-button-paper",
+        edge: "ui-button-edge",
         property: "ui-button-property",
         secondary: "ui-button-secondary",
         ghost: "ui-button-ghost",

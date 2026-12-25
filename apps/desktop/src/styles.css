@@ -932,6 +932,15 @@
 .ui-button-paper:hover {
   background: color-mix(in srgb, var(--segmented-thumb), var(--foreground) 4%);
 }
+/* A secondary action on the page itself: a hairline edge and no fill. */
+.ui-button-edge {
+  color: var(--foreground);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+.ui-button-edge:hover {
+  background: var(--hover);
+}
 .ui-button-outline:hover,
 .ui-button-ghost:hover {
   color: var(--foreground);
@@ -990,6 +999,7 @@
 .ui-button-ghost[aria-pressed="true"],
 .ui-button-outline[data-state="open"]:where(:not([data-open-fill="surface"])),
 .ui-button-paper[data-state="open"]:where(:not([data-open-fill="surface"])),
+.ui-button-edge:is([aria-pressed="true"], [data-state="open"]),
 .ui-button-paper:active,
 .ui-button-ghost[data-state="open"] {
   color: var(--foreground);
@@ -1010,6 +1020,13 @@
   color: var(--disabled-foreground);
   background: var(--recessed);
   box-shadow: var(--shadow-border-base);
+}
+.ui-button-edge:disabled,
+.ui-button-edge[aria-disabled="true"] {
+  color: var(--foreground);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--input);
+  opacity: 0.52;
 }
 /* A blocked dialog primary keeps its recessed fill, a 1px ring and quiet
    text. */
@@ -5837,6 +5854,14 @@ kbd,
 }
 .ui-dialog[data-surface="modal-capture"] {
   width: min(760px, calc(100vw - 32px));
+}
+/* A short Agent dialog stands in the middle too, and keeps its own overlay. */
+.ui-dialog[data-surface="centered"] {
+  --dialog-top: 16px;
+  top: 50%;
+  translate: -50% -50%;
+  transform-origin: 50% 50%;
+  max-height: calc(100dvh - 32px);
 }
 /* New ticket stands in the middle of the window. */
 .ui-dialog[data-surface="create"] {
