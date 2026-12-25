@@ -409,7 +409,7 @@
 .agent-memory-more,
 .agent-memory-teach {
   display: flex;
-  margin-left: -8px;
+  margin-left: -10px;
 }
 .agent-memory > h3 + .agent-memory-group {
   margin-top: -8px;
