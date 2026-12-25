@@ -82,18 +82,6 @@ pub struct ArtifactView {
     pub links: Vec<ArtifactViewLink>,
 }
 
-/// One version of an Artifact, as a list to open from.
-#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ArtifactViewVersion {
-    pub id: String,
-    pub number: u32,
-    pub current: bool,
-    pub saved_at: String,
-    pub saved_by: Option<String>,
-    pub approved: bool,
-}
-
 /// A related Artifact that a File could continue.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -158,8 +146,14 @@ fn link_label(connection: &Connection, kind: &str, record: &str) -> Result<Optio
 }
 
 impl Workspace {
-    /// Open the current version, or exactly the one asked for.
+    /// Open the current version, or exactly the one asked for. While offline saves
+    /// compete there is no current version, so the newest of them opens.
     pub fn artifact_view(&self, id: &str, version: Option<&str>) -> Result<ArtifactView, Error> {
+        let waiting = match version {
+            None => self.newest_contender(id)?,
+            Some(_) => None,
+        };
+        let version = version.or(waiting.as_deref());
         let review = self.artifact_review(id, version)?;
         let Artifact {
             id,
@@ -248,24 +242,6 @@ impl Workspace {
             files,
             links,
         })
-    }
-
-    /// Every version, newest first.
-    pub fn artifact_view_versions(&self, id: &str) -> Result<Vec<ArtifactViewVersion>, Error> {
-        let mut versions: Vec<_> = self
-            .artifact_history(id)?
-            .into_iter()
-            .map(|entry| ArtifactViewVersion {
-                id: entry.id,
-                number: entry.number,
-                current: entry.current,
-                saved_at: entry.origin.created_at,
-                saved_by: entry.origin.actor,
-                approved: !entry.acceptances.is_empty(),
-            })
-            .collect();
-        versions.reverse();
-        Ok(versions)
     }
 
     /// The suggested type, the holder and the related Artifacts of a managed File.
