@@ -441,7 +441,7 @@ export function TabsPanel({
       )}
       <div className="tph">
         {returnTo && (
-          <div ref={returnRef} className="self-center">
+          <div ref={returnRef} className="tph-return">
             <ReturnCrumb
               origin={returnTo}
               onReturn={onToggleExpand}

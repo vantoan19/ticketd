@@ -87,3 +87,12 @@
 .ticket-availability [aria-pressed="true"] .ui-count {
   color: var(--foreground);
 }
+
+/* A narrow list keeps Filters tight against Display. */
+.ticket-list[data-width~="max-519"]
+  > .ui-pane-header
+  .list-controls
+  .ui-button[data-slot] {
+  gap: 4px;
+  padding-inline: 4px;
+}
