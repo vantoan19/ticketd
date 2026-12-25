@@ -3,9 +3,10 @@
 use crate::{BridgeFailure, open_workspace};
 use serde::{Deserialize, Serialize};
 use ticketd_core::{
-    ArtifactEdit, ArtifactLibraryFilters, ArtifactLibraryPage, ArtifactLibraryQuery,
-    ArtifactSaveOptions, ArtifactSaveStatus, ArtifactSource, ArtifactType, ArtifactView,
-    ArtifactViewVersion, NewArtifact, NewArtifactMember,
+    ArtifactCleanup, ArtifactEdit, ArtifactLibraryFilters, ArtifactLibraryPage,
+    ArtifactLibraryQuery, ArtifactReleaseOutcome, ArtifactSaveOptions, ArtifactSaveStatus,
+    ArtifactSource, ArtifactType, ArtifactView, ArtifactViewVersion, NewArtifact,
+    NewArtifactMember,
 };
 
 /// Where a saved File comes from: one the Workspace already manages, or one chosen on disk.
@@ -54,6 +55,8 @@ pub(crate) struct ArtifactVersionSave {
     #[cfg_attr(test, ts(type = "\"saved\" | \"unchanged\" | \"conflict\""))]
     status: ArtifactSaveStatus,
     view: ArtifactView,
+    /// On a conflict, the version that keeps the person's save beside current.
+    draft_version_id: Option<String>,
 }
 
 #[tauri::command]
@@ -154,6 +157,8 @@ fn add_artifact_version(
             )?;
             Ok(ArtifactVersionSave {
                 status: save.status,
+                draft_version_id: (save.status == ArtifactSaveStatus::Conflict)
+                    .then(|| save.artifact.version.id.clone()),
                 view: w.artifact_view(&id, None)?,
             })
         })
@@ -198,6 +203,91 @@ fn edit_artifact(id: String, edit: ArtifactEditInput) -> Result<ArtifactView, Br
         .map_err(BridgeFailure::from)
 }
 
+#[tauri::command]
+fn artifact_approve(
+    request_id: String,
+    id: String,
+    version_id: String,
+) -> Result<ArtifactView, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| {
+            w.accept_artifact(&request_id, &id, &version_id, None)?;
+            w.artifact_view(&id, Some(&version_id))
+        })
+        .map_err(BridgeFailure::from)
+}
+
+/// Save the next version with the Files of an earlier one, or of a saved draft.
+#[tauri::command]
+fn artifact_restore(
+    request_id: String,
+    id: String,
+    version_id: String,
+    expected_version_id: String,
+) -> Result<ArtifactView, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| {
+            w.restore_artifact(&request_id, &id, &version_id, &expected_version_id, None)?;
+            w.artifact_view(&id, None)
+        })
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn artifact_choose(
+    request_id: String,
+    id: String,
+    version_id: String,
+    seen: Vec<String>,
+) -> Result<ArtifactView, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| {
+            w.choose_artifact_version(&request_id, &id, &version_id, &seen, None)?;
+            w.artifact_view(&id, None)
+        })
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn artifact_save_alternative(
+    request_id: String,
+    id: String,
+    version_id: String,
+    title: String,
+) -> Result<ArtifactView, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| {
+            let saved = w.save_artifact_alternative(&request_id, &id, &version_id, &title)?;
+            w.artifact_view(&saved.id, None)
+        })
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn artifact_cleanup(id: String) -> Result<ArtifactCleanup, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.artifact_cleanup(&id))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn artifact_release_size(id: String, version_ids: Vec<String>) -> Result<u64, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.artifact_release_size(&id, &version_ids))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn artifact_release(
+    request_id: String,
+    id: String,
+    version_ids: Vec<String>,
+) -> Result<ArtifactReleaseOutcome, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| w.release_artifact_versions(&request_id, &id, &version_ids, None))
+        .map_err(BridgeFailure::from)
+}
+
 command_family![
     artifact_library: blocking,
     artifact_library_filters: blocking,
@@ -209,4 +299,11 @@ command_family![
     edit_artifact: blocking,
     set_artifact_favorite: blocking,
     set_artifact_archived: blocking,
+    artifact_approve: blocking,
+    artifact_restore: blocking,
+    artifact_choose: blocking,
+    artifact_save_alternative: blocking,
+    artifact_cleanup: blocking,
+    artifact_release_size: blocking,
+    artifact_release: blocking,
 ];

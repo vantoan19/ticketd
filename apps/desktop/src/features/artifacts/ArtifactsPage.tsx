@@ -1,5 +1,5 @@
 import { open as chooseFile } from "@tauri-apps/plugin-dialog";
-import { useDeferredValue, useEffect, useState } from "react";
+import { useDeferredValue, useEffect, useRef, useState } from "react";
 import type { Places } from "@/app/navigation";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { useContainerWidth } from "@/features/tabs/use-container-width";
@@ -16,6 +16,8 @@ import {
 import { ArtifactViewer } from "./ArtifactViewer";
 import type { ArtifactTarget } from "./organize/artifact-record";
 import { useArtifactArrival } from "./organize/use-artifact-arrival";
+import { HistoryDialogs, type HistoryDialog } from "./history/HistoryDialogs";
+import { VersionHistory } from "./history/VersionHistory";
 import { RefreshFailed } from "./RefreshFailed";
 import { SaveArtifactDialog } from "./SaveArtifactDialog";
 import { useArtifactWrite } from "./use-artifact-write";
@@ -73,11 +75,17 @@ export function ArtifactsPage({
   const narrow = width > 0 && width < ONE_PANE;
   const byProject = place.byProject ?? false;
   const [member, setMember] = useState<string | null>(null);
-  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [dialog, setDialog] = useState<HistoryDialog | null>(null);
   const [saving, setSaving] = useState<ArtifactSource | null>(null);
+  const shownDialog: HistoryDialog | null =
+    dialog ??
+    (place.draft
+      ? { kind: "newer", draftId: place.draft, reopened: false }
+      : null);
   const [retrying, setRetrying] = useState(false);
 
   const { write, failure } = useArtifactWrite();
+  const main = useRef<HTMLDivElement>(null);
   const filters = useDeferredValue(place.filters);
   const list = usePagedRead(artifactLibraryRead, filters, {
     keepPreviousData: true,
@@ -93,7 +101,7 @@ export function ArtifactsPage({
     setMember(null);
     change({
       open: id ? { id, version } : null,
-      ...(id === null && { details: false, expanded: false }),
+      ...(id === null && { details: false, history: false, expanded: false }),
     });
   };
   const showLibrary = narrow ? !place.open : !place.expanded;
@@ -133,7 +141,11 @@ export function ArtifactsPage({
         />
       )}
       {showViewer && (
-        <div className="artifacts-main">
+        <div
+          ref={main}
+          className="artifacts-main"
+          inert={narrow && (place.details || place.history)}
+        >
           {failure && <FailureAlert size="compact" failure={failure} />}
           {view.value ? (
             <ArtifactViewer
@@ -143,8 +155,11 @@ export function ArtifactsPage({
               details={place.details}
               expanded={place.expanded}
               narrow={narrow}
-              versionsOpen={versionsOpen}
-              onVersionsOpen={setVersionsOpen}
+              history={place.history}
+              onHistory={() =>
+                change({ history: !place.history, details: false })
+              }
+              onDialog={setDialog}
               onBack={() => show(null)}
               onVersion={(version) => show(view.value!.id, version)}
               onMember={setMember}
@@ -159,11 +174,13 @@ export function ArtifactsPage({
                   open: { id: view.value!.id, version: null },
                 })
               }
-              onDetails={() => change({ details: !place.details })}
+              onDetails={() =>
+                change({ details: !place.details, history: false })
+              }
               onExpanded={() =>
                 change({
                   expanded: !place.expanded,
-                  ...(place.expanded && { details: false }),
+                  ...(place.expanded && { details: false, history: false }),
                   ...(openId && { open: { id: openId, version: null } }),
                 })
               }
@@ -196,12 +213,58 @@ export function ArtifactsPage({
           }
           onMember={setMember}
           onVersion={(version) => show(view.value!.id, version)}
-          onHistory={() => setVersionsOpen(true)}
+          onHistory={() => change({ history: true, details: false })}
           onRetry={() => {
             setRetrying(true);
             void view.retry().finally(() => setRetrying(false));
           }}
-          onClose={() => change({ details: false })}
+          narrow={narrow}
+          onClose={() => {
+            change({ details: false });
+            // The panel covered its own button when the page is one pane wide.
+            requestAnimationFrame(() =>
+              main.current
+                ?.querySelector<HTMLElement>('[aria-label="Artifact details"]')
+                ?.focus(),
+            );
+          }}
+        />
+      )}
+      {place.history && view.value && showViewer && (
+        <VersionHistory
+          view={view.value}
+          retrying={retrying}
+          onVersion={(version) => show(view.value!.id, version)}
+          onDialog={setDialog}
+          onRetry={() => {
+            setRetrying(true);
+            void view.retry().finally(() => setRetrying(false));
+          }}
+          narrow={narrow}
+          onClose={() => {
+            change({ history: false });
+            requestAnimationFrame(() =>
+              main.current
+                ?.querySelector<HTMLElement>(".artifact-bar-button.is-version")
+                ?.focus(),
+            );
+          }}
+        />
+      )}
+      {shownDialog && view.value && (
+        <HistoryDialogs
+          dialog={shownDialog}
+          view={view.value}
+          cover={
+            list.value?.entries.find((entry) => entry.id === view.value?.id)
+              ?.thumbnail ?? null
+          }
+          onVersion={(version) => show(view.value!.id, version)}
+          onOpenArtifact={(id) => show(id)}
+          onClose={() => {
+            setDialog(null);
+            change({ draft: undefined });
+          }}
         />
       )}
       {saving && (
@@ -211,6 +274,13 @@ export function ArtifactsPage({
           onSaved={(saved) => {
             setSaving(null);
             show(saved.id);
+          }}
+          onConflict={(saved, draftId, baseId) => {
+            setSaving(null);
+            // Back on the version the person worked from, with the viewer whole.
+            show(saved.id, baseId);
+            change({ expanded: true, details: false, history: false });
+            setDialog({ kind: "newer", draftId, reopened: false });
           }}
         />
       )}

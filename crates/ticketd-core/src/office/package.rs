@@ -5,7 +5,11 @@ use std::{
     io::{Cursor, Read},
 };
 
-use quick_xml::{Reader, escape::unescape, events::Event};
+use quick_xml::{
+    Reader,
+    escape::unescape,
+    events::{BytesStart, Event},
+};
 
 use super::Unreadable;
 
@@ -15,7 +19,10 @@ pub(super) const PART_BYTES: u64 = 32 * 1024 * 1024;
 /// Everything read from one file, uncompressed: the guard against a zip bomb.
 const TOTAL_BYTES: u64 = 128 * 1024 * 1024;
 const DEPTH: usize = 64;
-const NODES: usize = 400_000;
+/// Elements and attributes kept in trees, over everything read from one file.
+const NODES: usize = 2_000_000;
+/// Attributes of one element. The reader compares them with each other.
+const ATTRIBUTES: usize = 256;
 
 pub(super) const DAMAGED: Unreadable =
     Unreadable("This file is damaged, password protected or not the format its name says.");
@@ -24,6 +31,7 @@ pub(super) const TOO_LARGE: Unreadable = Unreadable("This file is too large to s
 pub(super) struct Package {
     archive: zip::ZipArchive<Cursor<Vec<u8>>>,
     read: u64,
+    nodes: usize,
 }
 
 impl Package {
@@ -32,7 +40,11 @@ impl Package {
         if archive.len() > ENTRIES {
             return Err(TOO_LARGE);
         }
-        Ok(Self { archive, read: 0 })
+        Ok(Self {
+            archive,
+            read: 0,
+            nodes: 0,
+        })
     }
 
     /// One part by its name in the package; `None` when the package has no such part.
@@ -56,7 +68,7 @@ impl Package {
 
     pub(super) fn xml(&mut self, name: &str) -> Result<Option<Node>, Unreadable> {
         self.part(name, PART_BYTES)?
-            .map(|bytes| parse(&bytes))
+            .map(|bytes| parse(&bytes, &mut self.nodes))
             .transpose()
     }
 
@@ -185,6 +197,23 @@ pub(super) enum Item {
     Close,
 }
 
+fn element(start: &BytesStart<'_>) -> Result<Node, Unreadable> {
+    let mut node = Node::new(start.local_name().into_inner());
+    for attribute in start.attributes() {
+        if node.attributes.len() == ATTRIBUTES {
+            return Err(TOO_LARGE);
+        }
+        let attribute = attribute.map_err(|_| DAMAGED)?;
+        node.attributes.push((
+            attribute.key.into_inner().to_owned(),
+            unescape(&attribute.value)
+                .map_err(|_| DAMAGED)?
+                .into_owned(),
+        ));
+    }
+    Ok(node)
+}
+
 pub(super) fn walk(
     bytes: &[u8],
     mut visit: impl FnMut(Item) -> Result<(), Unreadable>,
@@ -199,37 +228,15 @@ pub(super) fn walk(
                 if depth > DEPTH {
                     return Err(TOO_LARGE);
                 }
-                let mut node = Node {
-                    name: start.local_name().into_inner().to_owned(),
-                    ..Node::default()
-                };
-                for attribute in start.attributes() {
-                    let attribute = attribute.map_err(|_| DAMAGED)?;
-                    node.attributes.push((
-                        attribute.key.into_inner().to_owned(),
-                        unescape(&attribute.value)
-                            .map_err(|_| DAMAGED)?
-                            .into_owned(),
-                    ));
-                }
-                visit(Item::Open { node, empty: false })?;
+                visit(Item::Open {
+                    node: element(&start)?,
+                    empty: false,
+                })?;
             }
-            Event::Empty(empty) => {
-                let mut node = Node {
-                    name: empty.local_name().into_inner().to_owned(),
-                    ..Node::default()
-                };
-                for attribute in empty.attributes() {
-                    let attribute = attribute.map_err(|_| DAMAGED)?;
-                    node.attributes.push((
-                        attribute.key.into_inner().to_owned(),
-                        unescape(&attribute.value)
-                            .map_err(|_| DAMAGED)?
-                            .into_owned(),
-                    ));
-                }
-                visit(Item::Open { node, empty: true })?;
-            }
+            Event::Empty(empty) => visit(Item::Open {
+                node: element(&empty)?,
+                empty: true,
+            })?,
             Event::Text(text) => visit(Item::Text(text.xml10_content().into_owned()))?,
             Event::CData(data) => visit(Item::Text(data.xml10_content().into_owned()))?,
             Event::GeneralRef(reference) => {
@@ -258,16 +265,15 @@ pub(super) fn walk(
     if depth == 0 { Ok(()) } else { Err(DAMAGED) }
 }
 
-/// One XML part as a tree.
-pub(super) fn parse(bytes: &[u8]) -> Result<Node, Unreadable> {
+/// One XML part as a tree. `count` is what the file has used of its nodes so far.
+fn parse(bytes: &[u8], count: &mut usize) -> Result<Node, Unreadable> {
     let mut stack: Vec<Node> = Vec::new();
     let mut root = None;
-    let mut count = 0_usize;
     walk(bytes, |item| {
         match item {
             Item::Open { node, empty } => {
-                count += 1;
-                if count > NODES {
+                *count += 1 + node.attributes.len();
+                if *count > NODES {
                     return Err(TOO_LARGE);
                 }
                 if !empty {

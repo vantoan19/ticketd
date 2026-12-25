@@ -66,6 +66,7 @@ pub(super) const RELEASES: Migration = Migration {
 };
 
 /// Who released a version, and when.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactRelease {
     /// An agent name, or `Person` when none was given.
@@ -74,6 +75,7 @@ pub struct ArtifactRelease {
 }
 
 /// Why a version cannot be released. The codes are a stable part of the CLI output.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ArtifactProtectionCode {
@@ -104,6 +106,7 @@ impl ArtifactProtectionCode {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactProtection {
     pub code: ArtifactProtectionCode,
@@ -117,6 +120,7 @@ fn reason(code: ArtifactProtectionCode, message: impl Into<String>) -> ArtifactP
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ArtifactCleanupStatus {
@@ -125,6 +129,7 @@ pub enum ArtifactCleanupStatus {
     Released,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactVersionCleanup {
     pub version_id: String,
@@ -140,6 +145,7 @@ pub struct ArtifactVersionCleanup {
     pub reclaimable: Vec<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactKeptMember {
     pub member: String,
@@ -148,12 +154,14 @@ pub struct ArtifactKeptMember {
 }
 
 /// Every version of an Artifact, oldest first, as cleanup sees it.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactCleanup {
     pub id: String,
     pub versions: Vec<ArtifactVersionCleanup>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ArtifactReleaseStatus {
@@ -162,6 +170,7 @@ pub enum ArtifactReleaseStatus {
     Refused,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactReleaseOutcome {
     pub id: String,
@@ -268,12 +277,12 @@ fn held_by(
     Ok(reasons)
 }
 
-/// What besides this version holds a member's contents: other retained versions of any
+/// What besides these versions holds a member's contents: other retained versions of any
 /// Artifact, and what protects the File or keeps that revision of it. `None` once the
 /// File's bytes are purged.
 fn holders(
     connection: &Connection,
-    version_id: &str,
+    released: &BTreeSet<&str>,
     member: &ArtifactMember,
 ) -> Result<Option<Vec<String>>, Error> {
     let file = attachments::read_attachment(connection, &member.file_id)?;
@@ -292,24 +301,27 @@ fn holders(
             "SELECT DISTINCT v.number, v.id, a.title FROM artifact_members m
              JOIN artifact_versions v ON v.id = m.version_id
              JOIN artifacts a ON a.id = v.artifact_id
-             WHERE m.attachment_id = ?1 AND v.id <> ?2 AND (?3 OR m.payload_id = ?4)
+             WHERE m.attachment_id = ?1 AND (?2 OR m.payload_id = ?3)
                  AND v.id NOT IN (",
             released_versions!(),
             ") ORDER BY v.number, v.id"
         ))?
-        .query_map(
-            params![member.file_id, version_id, current, member.payload_id],
-            |row| {
-                Ok(format!(
-                    "version {} of '{}' ({})",
-                    row.get::<_, u32>(0)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(1)?
-                ))
-            },
-        )?
+        .query_map(params![member.file_id, current, member.payload_id], |row| {
+            let version: String = row.get(1)?;
+            let text = format!(
+                "version {} of '{}' ({version})",
+                row.get::<_, u32>(0)?,
+                row.get::<_, String>(2)?,
+            );
+            Ok((version, text))
+        })?
         .collect::<Result<Vec<_>, _>>()?;
-    held_by.extend(others);
+    held_by.extend(
+        others
+            .into_iter()
+            .filter(|(version, _)| !released.contains(version.as_str()))
+            .map(|(_, text)| text),
+    );
     if current {
         held_by.extend(
             attachment_retention::read_protection_summary(connection, &file)?
@@ -356,7 +368,7 @@ fn survey(connection: &Connection, artifact_id: &str) -> Result<ArtifactCleanup,
             let reasons = held_by(connection, artifact_id, &id, &drafts)?;
             if reasons.is_empty() {
                 for member in &version.members {
-                    match holders(connection, &id, member)? {
+                    match holders(connection, &BTreeSet::from([id.as_str()]), member)? {
                         Some(held_by) if held_by.is_empty() => {
                             reclaimable.push(member.name.clone());
                         }
@@ -392,6 +404,33 @@ impl Workspace {
     /// changes nothing.
     pub fn artifact_cleanup(&self, id: &str) -> Result<ArtifactCleanup, Error> {
         crate::read_scope::run(&self.connection, |tx| survey(tx, id))
+    }
+
+    /// The bytes that nothing would keep once exactly these versions are released. A
+    /// release itself deletes nothing: ordinary File cleanup can then take them.
+    pub fn artifact_release_size(
+        &self,
+        artifact_id: &str,
+        version_ids: &[String],
+    ) -> Result<u64, Error> {
+        let selected: BTreeSet<&str> = version_ids.iter().map(String::as_str).collect();
+        crate::read_scope::run(&self.connection, |tx| {
+            let mut counted = BTreeSet::new();
+            let mut bytes = 0;
+            for id in &selected {
+                for member in read_version(tx, artifact_id, id)?.members {
+                    let key = (member.file_id.clone(), member.payload_id.clone());
+                    if counted.contains(&key) {
+                        continue;
+                    }
+                    if holders(tx, &selected, &member)?.is_some_and(|held_by| held_by.is_empty()) {
+                        counted.insert(key);
+                        bytes += member.size_bytes;
+                    }
+                }
+            }
+            Ok(bytes)
+        })
     }
 
     /// Release exactly the selected versions. Eligibility is checked again inside the

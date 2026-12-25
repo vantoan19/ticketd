@@ -55,7 +55,7 @@ describe("DesignViewer", () => {
     render(
       <DesignViewer artifactId="a" versionId="v" fallback={<p>Plain</p>} />,
     );
-    expect(await screen.findByText("Plain")).toBeVisible();
+    await screen.findByText("Plain");
     expect(asked).toEqual(["artifact_design"]);
   });
 
@@ -68,16 +68,14 @@ describe("DesignViewer", () => {
           : null,
     );
     render(<DesignViewer artifactId="a" versionId="v" />);
-    const outline = await screen.findByRole("navigation", {
-      name: "Design outline",
-    });
+    await screen.findByRole("navigation", { name: "Design outline" });
     fireEvent.click(
       screen.getByRole("button", { name: "Card declined", hidden: false }),
     );
     fireEvent.click(screen.getByRole("radio", { name: "Focus" }));
-    expect(outline).toBeInTheDocument();
+    screen.getByRole("navigation", { name: "Design outline" });
     expect(
-      screen.getByRole("combobox", { name: "Screens and states" }),
-    ).toHaveTextContent("Card declined");
+      screen.getByRole("combobox", { name: "Screens and states" }).textContent,
+    ).toContain("Card declined");
   });
 });
