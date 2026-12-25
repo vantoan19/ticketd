@@ -30,10 +30,12 @@ const named = (numbers: number[]) =>
 export function CleanupDialog({
   view,
   versions,
+  onReleased,
   onClose,
 }: {
   view: ArtifactView;
   versions: ArtifactVersionSummary[];
+  onReleased: (versionIds: string[]) => void;
   onClose: () => void;
 }) {
   const wrote = useWrote();
@@ -74,7 +76,10 @@ export function CleanupDialog({
     try {
       const outcome = await artifacts.release(request.current, view.id, ids);
       await wrote();
-      if (outcome.status === "released") return onClose();
+      if (outcome.status === "released") {
+        onReleased(ids);
+        return onClose();
+      }
       setRefused(true);
       setConfirming(false);
       setSelected([]);
@@ -135,7 +140,7 @@ export function CleanupDialog({
               ? "Measuring the space…"
               : size === 0
                 ? "No space is freed: other versions or records keep the same Files."
-                : `Frees up to ${formatSize(size)}: Files that nothing else keeps are cleared by storage cleanup.`}
+                : `Frees up to ${formatSize(size)} once storage cleanup clears the Files that nothing else keeps.`}
           </p>
         </div>
       ) : (
