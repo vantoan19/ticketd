@@ -51,6 +51,10 @@ export function bridgeDefault(
         trashed_guide: null,
         topics: [],
       };
+    case "chat_artifacts":
+      return [];
+    case "artifact_card":
+      return null;
     case "retry_workspace_open":
       return null;
     case "workspace_upgrade_state":

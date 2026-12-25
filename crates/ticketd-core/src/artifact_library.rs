@@ -189,7 +189,7 @@ pub struct ArtifactLibraryFilters {
     pub projects: Vec<ArtifactProject>,
 }
 
-fn pictures(filename: &str) -> bool {
+pub(crate) fn pictures(filename: &str) -> bool {
     Path::new(filename)
         .extension()
         .and_then(|extension| extension.to_str())

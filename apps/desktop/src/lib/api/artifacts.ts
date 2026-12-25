@@ -13,6 +13,8 @@ import type { ArtifactLibraryEntry as WireArtifactLibraryEntry } from "./binding
 import type { ArtifactLibraryFilters as WireArtifactLibraryFilters } from "./bindings/ArtifactLibraryFilters";
 import type { ArtifactLibraryPage as WireArtifactLibraryPage } from "./bindings/ArtifactLibraryPage";
 import type { ArtifactLibraryQuery as WireArtifactLibraryQuery } from "./bindings/ArtifactLibraryQuery";
+import type { ArtifactCard as WireArtifactCard } from "./bindings/ArtifactCard";
+import type { ChatArtifact as WireChatArtifact } from "./bindings/ChatArtifact";
 import type { ValidatedWire } from "./validated-wire";
 
 export const artifactTypes = [
@@ -75,6 +77,9 @@ export const artifactViewSchema = lazySchema(() =>
         removable: z.boolean(),
       }),
     ),
+    chat: z
+      .object({ chat_id: z.string(), title: z.string().nullable() })
+      .nullable(),
   }),
 );
 export type ArtifactView = ValidatedWire<
@@ -164,6 +169,13 @@ const artifactSaveOptionsSchema = lazySchema(() =>
         current_version_id: z.string(),
       }),
     ),
+    links: z.array(
+      z.object({
+        kind: z.enum(["ticket", "plan"]),
+        record: z.string(),
+        label: z.string(),
+      }),
+    ),
   }),
 );
 export type ArtifactSaveOptions = ValidatedWire<
@@ -178,6 +190,42 @@ const artifactVersionSaveSchema = lazySchema(() =>
     draft_version_id: z.string().nullable(),
   }),
 );
+
+const artifactCardSchema = lazySchema(() =>
+  z.object({
+    artifact_id: z.string(),
+    version_id: z.string(),
+    title: z.string(),
+    artifact_type: artifactTypeSchema,
+    number: z.number().int(),
+    current_version_id: z.string(),
+    released: z.boolean(),
+    incomplete: z.boolean(),
+    primary: z.string(),
+    thumbnail: z
+      .object({
+        attachment_id: z.string(),
+        target: z.string().nullable(),
+        locator: z.string(),
+      })
+      .nullable(),
+  }),
+);
+export type ArtifactCard = ValidatedWire<
+  typeof artifactCardSchema,
+  WireArtifactCard
+>;
+const chatArtifactSchema = lazySchema(() =>
+  z.object({
+    turn_id: z.string().nullable(),
+    saved_at: z.string(),
+    card: artifactCardSchema,
+  }),
+);
+export type ChatArtifact = ValidatedWire<
+  typeof chatArtifactSchema,
+  WireChatArtifact
+>;
 
 export type ArtifactSource = WireArtifactSourceInput;
 export type ArtifactSaveInput = WireArtifactSaveInput;
@@ -254,6 +302,16 @@ export type ArtifactLibraryFilterValues = ValidatedWire<
 >;
 
 export const artifacts = {
+  async chatArtifacts(chatId: string): Promise<ChatArtifact[]> {
+    return z
+      .array(chatArtifactSchema)
+      .parse(await invoke("chat_artifacts", { chatId }));
+  },
+  async card(id: string, versionId: string): Promise<ArtifactCard | null> {
+    return artifactCardSchema
+      .nullable()
+      .parse(await invoke("artifact_card", { id, versionId }));
+  },
   async library(query: ArtifactLibraryQuery): Promise<ArtifactLibraryPage> {
     return artifactLibraryPageSchema.parse(
       await invoke("artifact_library", { query }),

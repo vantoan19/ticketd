@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use crate::{
     ArtifactLibraryQuery, Attachment, AttachmentKind, AttachmentPurgeState, Error, RecordOrigin,
-    Workspace, artifact_heads, attachment_revisions, attachments, backup, backup_archive,
+    Workspace, artifact_heads, attachment_revisions, attachments, backup, backup_archive, chats,
     format::{ChangeToken::Moves, Storage, Table, named::Migration},
     provenance::{self, Kind},
     tags, write_scope,
@@ -48,8 +48,8 @@ pub use release::{
 };
 pub use review::{ArtifactAcceptance, ArtifactAvailability, ArtifactReview, MissingArtifactMember};
 pub use view::{
-    ArtifactContinuation, ArtifactSaveOptions, ArtifactView, ArtifactViewApproval,
-    ArtifactViewFile, ArtifactViewLink, ArtifactViewPin,
+    ArtifactContinuation, ArtifactSaveLink, ArtifactSaveOptions, ArtifactView,
+    ArtifactViewApproval, ArtifactViewFile, ArtifactViewLink, ArtifactViewPin,
 };
 pub use view_history::{ArtifactViewAcceptance, ArtifactViewVersion};
 
@@ -192,6 +192,13 @@ pub enum ArtifactSource {
     },
     /// The member with this name in the starting version, with its exact contents.
     Member(String),
+    /// A copy of a private Chat file, made by `Workspace::chat_file_copy`.
+    ChatCopy {
+        chat_id: String,
+        /// Names the file for retries; the copy's own path differs every time.
+        from: String,
+        path: PathBuf,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -604,7 +611,7 @@ fn name_members(members: &mut [NewArtifactMember]) -> Result<(), Error> {
     for member in &mut *members {
         if member.name.is_none() {
             member.name = Some(match &member.source {
-                ArtifactSource::Path(path) => path
+                ArtifactSource::Path(path) | ArtifactSource::ChatCopy { path, .. } => path
                     .file_name()
                     .and_then(|name| name.to_str())
                     .ok_or_else(|| invalid("a member path must name a file"))?
@@ -639,6 +646,7 @@ fn source_text(source: &ArtifactSource) -> Result<String, Error> {
             None => format!("file:{id}"),
         },
         ArtifactSource::Member(name) => format!("member:{name}"),
+        ArtifactSource::ChatCopy { from, .. } => from.clone(),
     })
 }
 
@@ -755,6 +763,7 @@ impl Workspace {
             };
             insert_artifact(tx, &artifact)?;
             insert_version(tx, &artifact.id, &artifact.version)?;
+            chats::artifacts::saved(tx, &artifact.version.id, &new.members)?;
             Ok(artifact)
         })
     }
@@ -859,6 +868,7 @@ impl Workspace {
                 members,
             };
             insert_version(tx, artifact_id, &version)?;
+            chats::artifacts::saved(tx, &version.id, &revision.members)?;
             if stale {
                 tx.execute(
                     "INSERT INTO artifact_kept_aside(version_id, artifact_id) VALUES (?1, ?2)",
@@ -943,6 +953,7 @@ impl Workspace {
                 members: source.members.clone(),
             };
             insert_version(tx, artifact_id, &version)?;
+            chats::artifacts::saved(tx, &version.id, &[])?;
             set_current(tx, artifact_id, &version.id)?;
             Ok(outcome(
                 ArtifactSaveStatus::Saved,
@@ -1111,7 +1122,9 @@ impl Workspace {
         let conflict = || Error::RequestConflict(request_id.to_owned());
         let stored: SaveRequest = serde_json::from_str(&previous).map_err(|_| conflict())?;
         for (index, (member, requested)) in members.iter().zip(&mut request.members).enumerate() {
-            if let ArtifactSource::Path(path) = &member.source {
+            if let ArtifactSource::Path(path) | ArtifactSource::ChatCopy { path, .. } =
+                &member.source
+            {
                 requested.sha256 = path_digest(path).or_else(|| {
                     stored
                         .members
@@ -1143,7 +1156,7 @@ impl Workspace {
         for (member, requested) in members.iter().zip(&mut request.members) {
             let name = member.name.as_deref().unwrap_or_default();
             let prepared = match &member.source {
-                ArtifactSource::Path(path) => {
+                ArtifactSource::Path(path) | ArtifactSource::ChatCopy { path, .. } => {
                     let new = self.stage_member(root, path)?;
                     requested.sha256 = Some(new.sha256().to_owned());
                     match base_member(name) {
