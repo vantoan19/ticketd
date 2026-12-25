@@ -11,6 +11,11 @@ const changeSchema = lazySchema(() =>
     target: z.discriminatedUnion("kind", [
       z.object({ kind: z.literal("document"), id: z.string() }),
       z.object({ kind: z.literal("folder"), path: z.string() }),
+      z.object({
+        kind: z.literal("artifact"),
+        id: z.string(),
+        version_id: z.string(),
+      }),
     ]),
     check: z.discriminatedUnion("state", [
       z.object({ state: z.literal("unchanged") }),
@@ -21,6 +26,17 @@ const changeSchema = lazySchema(() =>
         commits: z.array(z.string()),
         committed: z.array(z.string()),
         uncommitted: z.array(z.string()),
+      }),
+      z.object({
+        state: z.literal("artifact_saved"),
+        artifact_id: z.string(),
+        version_id: z.string(),
+        number: z.number(),
+      }),
+      z.object({ state: z.literal("artifact_unchanged") }),
+      z.object({
+        state: z.literal("artifact_stale"),
+        draft_version_id: z.string(),
       }),
       z.object({ state: z.literal("unverifiable"), reason: z.string() }),
     ]),

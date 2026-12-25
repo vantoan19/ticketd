@@ -20,10 +20,12 @@ export function Outcomes({
   outcomes: DiscussionOutcome[];
   onOpenTicket?: ((reference: string) => void) | undefined;
 }) {
-  if (!outcomes.length) return null;
+  // An Artifact's new version shows under the reply that made it.
+  const shown = outcomes.filter(({ kind }) => kind !== "artifact");
+  if (!shown.length) return null;
   return (
     <ul className="document-discussion-outcomes">
-      {outcomes.map(({ id, kind, partial, target }) => (
+      {shown.map(({ id, kind, partial, target }) => (
         <li key={id}>
           {kind !== "ticket" ? (
             <span className="discussion-done">

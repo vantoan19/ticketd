@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureState } from "@/components/ui/failure-alert";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
 import { useRead } from "@/lib/workspace-reads";
 import { ArtifactFilePreview } from "../ArtifactFilePreview";
 import { artifactSpreadsheetRead } from "../artifact-viewer-reads";
+import { PreviewDiscussionContext } from "../preview-discussion";
 import { useReportPlace } from "../use-report-place";
 import { ViewerNotice } from "../ViewerNotice";
 import type { MemberViewerProps } from "../viewer-place";
@@ -64,6 +66,18 @@ function Sheets({
   const sheet = sheets[index]!;
   const range = rangeName(selection);
   useReportPlace({ kind: "range", sheet: sheet.name, range }, onPlace);
+  const discussion = useContext(PreviewDiscussionContext);
+  const onFacts = discussion?.onFacts;
+  const marks = discussion?.marks;
+  useEffect(() => {
+    if (!original)
+      onFacts?.({
+        member: file.name,
+        picture: false,
+        places: null,
+        exact: "cells",
+      });
+  }, [onFacts, file.name, original]);
   const select = (next: Selection) =>
     setState({ sheet: index, selection: next, notice: null });
   const open = (next: number) =>
@@ -134,6 +148,25 @@ function Sheets({
               </Button>
             ))}
           </div>
+        )}
+        {marks && (
+          <span className="sheet-comment">
+            <Button
+              variant="ghost"
+              size="compact"
+              onClick={() =>
+                marks.pick({
+                  kind: "cells",
+                  sheet_id: sheet.id ?? null,
+                  sheet: sheet.name,
+                  range,
+                })
+              }
+            >
+              <DesktopIcon name="MessageSquarePlus" />
+              Comment on {range}
+            </Button>
+          </span>
         )}
       </div>
       {notice && <ViewerNotice>{notice}</ViewerNotice>}

@@ -13,7 +13,7 @@ import {
   returned,
   useReturnedDiscussion,
 } from "@/features/discussions/return-to";
-import { Thread, type PinnedIssue } from "@/features/discussions/Thread";
+import type { PinnedIssue } from "@/features/discussions/Thread";
 import {
   usePlaceDiscussions,
   WHOLE,
@@ -35,6 +35,7 @@ import type {
 } from "../preview-discussion";
 import type { ViewerPlace } from "../viewer-place";
 import { ArtifactDiscussionList } from "./ArtifactDiscussionList";
+import { ArtifactThread } from "./ArtifactThread";
 import { placeHeading, placeIdentity, placesOf } from "./place-label";
 import { SendToChatDialog } from "./SendToChatDialog";
 import { useAsking } from "./use-asking";
@@ -96,6 +97,8 @@ export function useArtifactDiscussions({
   open,
   onOpenChange,
   onShowPlace,
+  onOpenVersion = () => {},
+  onReviewDraft = () => {},
   cover = null,
 }: {
   /** Null while no Artifact is open. */
@@ -106,6 +109,8 @@ export function useArtifactDiscussions({
   onOpenChange: (open: boolean) => void;
   /** Shows the version and File a pin is on. */
   onShowPlace: (spot: ArtifactSpotTarget) => void;
+  onOpenVersion?: (artifactId: string, versionId: string) => void;
+  onReviewDraft?: (draftId: string) => void;
   /** The library's picture of the Artifact on screen. */
   cover?: ThumbSource;
 }) {
@@ -516,7 +521,10 @@ export function useArtifactDiscussions({
           footer: found.composer(null),
         }}
         thread={(item, chrome) => (
-          <Thread
+          <ArtifactThread
+            view={view}
+            onOpenVersion={onOpenVersion}
+            onReviewDraft={onReviewDraft}
             discussion={item}
             chrome={chrome}
             readOnly={false}

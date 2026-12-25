@@ -8,6 +8,7 @@
 pub(crate) mod artifacts;
 mod feedback;
 pub(crate) mod outcomes;
+pub(crate) mod revisions;
 
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
