@@ -716,6 +716,6 @@
 .agent-replied > summary > small {
   margin-inline-start: 8px;
 }
-.agent-working button svg {
+.agent-working button svg * {
   fill: currentColor;
 }
