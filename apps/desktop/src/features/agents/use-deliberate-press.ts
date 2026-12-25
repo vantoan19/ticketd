@@ -16,10 +16,10 @@ export const SETTLE_MS = 500;
  */
 export function useDeliberatePress(replaced: boolean) {
   const [shown] = useState(() => performance.now());
-  const began = useRef<EventTarget | null>(null);
+  const settled = () => performance.now() - shown >= SETTLE_MS;
+  const began = useRef<{ on: EventTarget; counts: boolean } | null>(null);
   const begin = (event: SyntheticEvent) => {
-    began.current =
-      performance.now() - shown < SETTLE_MS ? null : event.currentTarget;
+    began.current = { on: event.currentTarget, counts: settled() };
   };
   return {
     onPointerDown: begin,
@@ -27,15 +27,21 @@ export function useDeliberatePress(replaced: boolean) {
     onMouseDown: begin,
     onKeyDown(event: KeyboardEvent) {
       if (event.key !== "Enter" && event.key !== " ") return;
+      begin(event);
+      if (!event.repeat) return;
       // A held key would click again and again.
-      if (event.repeat) event.preventDefault();
-      else begin(event);
+      event.preventDefault();
+      began.current = { on: event.currentTarget, counts: false };
     },
     /** Whether this click answers. */
     takes(event: MouseEvent) {
-      const own = began.current === event.currentTarget;
+      const press = began.current;
       began.current = null;
-      return event.detail <= 1 && (own || !replaced);
+      if (event.detail > 1) return false;
+      if (!replaced) return true;
+      if (press) return press.counts && press.on === event.currentTarget;
+      // VoiceOver can press with a bare click, which no pointer or key began.
+      return event.detail === 0 && settled();
     },
   };
 }

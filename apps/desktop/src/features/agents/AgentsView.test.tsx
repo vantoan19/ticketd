@@ -557,3 +557,14 @@ test("a deliberate press on the next request answers it", async () => {
   fireEvent.click(next);
   await waitFor(() => expect(answer).toHaveBeenCalledTimes(2));
 });
+
+test("a press from assistive technology answers once the buttons have settled", async () => {
+  const { answer, next, wait } = await answerFirst();
+
+  wait(SETTLE_MS - 1);
+  fireEvent.click(next, { detail: 0 });
+  expect(answer).toHaveBeenCalledOnce();
+  wait(1);
+  fireEvent.click(next, { detail: 0 });
+  await waitFor(() => expect(answer).toHaveBeenCalledTimes(2));
+});
