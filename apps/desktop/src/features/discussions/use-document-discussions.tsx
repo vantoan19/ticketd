@@ -357,6 +357,7 @@ export function useDiscussions({
           item.source.kind === "ticket_update"
             ? "Whole update"
             : `Whole ${whole}`,
+        plain: true,
       };
     const gone = state.state === "ambiguous" || state.state === "missing";
     return {
@@ -385,6 +386,7 @@ export function useDiscussions({
           : {
               label: title,
               text: elsewhere ? "Whole update" : `Whole ${whole}`,
+              plain: true,
             }
       }
       clear={

@@ -84,7 +84,7 @@ export function MessageContext({
             : section.id.startsWith("advice:")
               ? "Advice already received"
               : section.kind === "agent_defaults"
-                ? `Include ${name}’s instructions`
+                ? `Include instructions from ${name}`
                 : section.kind === "memory"
                   ? `Include the memory “${section.body}”`
                   : section.body;

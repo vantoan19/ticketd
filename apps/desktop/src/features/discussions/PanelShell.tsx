@@ -68,6 +68,8 @@ export type Quote = {
   label: string;
   /** The words themselves; nothing for a whole source. */
   text?: string | undefined;
+  /** `text` names what is discussed, so it is not set in quotation marks. */
+  plain?: boolean | undefined;
   /** The words are no longer where they were. */
   lost?: boolean | undefined;
   /** Scrolls the source to them. */
@@ -88,7 +90,11 @@ export function QuoteHeader({
   const words = (
     <span className="discussion-quote-words">
       <span className="discussion-muted">{quote.label}</span>
-      {quote.text && <span className="discussion-quoted">“{quote.text}”</span>}
+      {quote.text && (
+        <span className="discussion-quoted">
+          {quote.plain ? quote.text : `“${quote.text}”`}
+        </span>
+      )}
     </span>
   );
   const arrow = <DesktopIcon name="ArrowLeft" size={15} />;

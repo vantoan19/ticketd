@@ -106,7 +106,12 @@ export function useChips(
         if (!line) continue;
         const count = { id: item.id, count: item.entry_count };
         const box = block.getBoundingClientRect();
-        let top = line.top - origin.top + parent.scrollTop;
+        // Centred on its line: the text's own box is shorter than the line's.
+        let top =
+          line.top +
+          (line.height - CHIP_HEIGHT) / 2 -
+          origin.top +
+          parent.scrollTop;
         let left: number;
         if (inline) {
           // After the last word; on a line of its own when that one is full.

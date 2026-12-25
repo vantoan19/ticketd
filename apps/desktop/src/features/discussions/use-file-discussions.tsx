@@ -365,6 +365,10 @@ export function useFileDiscussions({
             Show region
           </Button>
         )}
+        {/* "Original passage" heads the quote, so the place is named here. */}
+        {moved(item) && placeWords(pinned.locator) && (
+          <span className="discussion-muted">{placeName(pinned.locator)}</span>
+        )}
         {preview.reference(item)}
         {/* A discussion that moved has the controls, which say it already. */}
         {!moved(item) && preview.status}

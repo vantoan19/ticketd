@@ -333,7 +333,7 @@ describe("asking a saved Agent from a discussion", () => {
       name: "Quoted from the Document",
     });
     screen.getByRole("checkbox", {
-      name: "Include Payment Reviewer’s instructions",
+      name: "Include instructions from Payment Reviewer",
     });
     fireEvent.click(quoted.querySelector("input")!);
     fireEvent.click(
