@@ -140,17 +140,15 @@ export function runningTree(agents: readonly SubAgent[]) {
   return list;
 }
 
-/** "N sub-agents running". */
+/** "N sub-agents working". */
 export const runningWords = (count: number) =>
-  `${count} ${count === 1 ? "sub-agent" : "sub-agents"} running`;
+  `${count} ${count === 1 ? "sub-agent" : "sub-agents"} working`;
 
-/** The pill's words; one that waits for the person is not counted as running. */
+/** The pill's words; waiting sub-agents lead before the count still working. */
 export function stripWords(count: number, waiting: number) {
   if (waiting === 0) return runningWords(count);
-  const needs = `${waiting} ${waiting === 1 ? "needs" : "need"} you`;
-  return count > waiting
-    ? `${runningWords(count - waiting)} · ${needs}`
-    : `${waiting} ${waiting === 1 ? "sub-agent needs" : "sub-agents need"} you`;
+  const needs = `${waiting} ${waiting === 1 ? "sub-agent needs" : "sub-agents need"} you`;
+  return count > waiting ? `${needs} · ${count - waiting} working` : needs;
 }
 
 export type AgentBranch = {

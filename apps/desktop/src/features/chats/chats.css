@@ -3174,28 +3174,73 @@ button.web-source-pill {
   }
 }
 
-/* Sub-agents (#609). A sub-agent's row is a stripe-free container holding the
-   primary step button (`[bot] Title · suffix ›`) and right-aligned sibling Ticket anchors.
-   The title gives way with an ellipsis; the clock or outcome never does. */
-.chat-subagent-row {
+/* Sub-agents (#609, T-UB954). Consecutive sub-agents share one white-paper
+   bordered card; each row puts who on the left (robot badge, title, model,
+   linked tickets after model) and duration, state, and › on the right. */
+.chat-subagent-group {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 8px;
+  flex-direction: column;
+  overflow: hidden;
   min-width: 0;
+}
+.chat-subagent-row {
+  position: relative;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
   border-left: none;
 }
 .chat-subagent-row > .chat-subagent {
-  flex: 1 1 200px;
+  position: static;
+  flex: 0 1 auto;
   min-width: 0;
+  min-height: 0;
+  padding: 0;
+  gap: 10px;
+  align-items: center;
+}
+.chat-subagent-row > .chat-subagent::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.chat-subagent-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
 }
 .chat-subagent-refs {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   flex: none;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+  margin-left: 0;
+}
+.chat-subagent-right {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
   margin-left: auto;
+  padding-left: 8px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.chat-subagent-state-icon {
+  flex: none;
+}
+:where(:is(.ticket-detail, .chat-pane)[data-width~="max-400"])
+  .chat-subagent-row {
+  flex-wrap: wrap;
 }
 :where(:is(.ticket-detail, .chat-pane)[data-width~="max-400"])
   .chat-subagent-row
@@ -3204,7 +3249,7 @@ button.web-source-pill {
 }
 :where(:is(.ticket-detail, .chat-pane)[data-width~="max-400"])
   .chat-subagent-refs {
-  margin-left: 24px;
+  margin-left: 38px;
 }
 .chat-quiet-ref {
   display: inline-flex;
@@ -3263,18 +3308,15 @@ button.web-source-pill {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* A sub-agent row reads like a step. The model stays in its own view, and while
-   it runs the mark is the spinner. */
-.chat-subagent-row .chat-subagent-model {
+/* At 480px the model drops first while duration, state and › stay. */
+:where(.chat-pane[data-width~="max-480"])
+  .chat-subagent-row
+  .chat-subagent-model {
   display: none;
 }
-.chat-subagent:is([data-running], [data-waiting]) > .chat-row-icon:first-child {
-  display: none;
-}
-.chat-subagent:is([data-running], [data-waiting])
-  > .chat-subagent-lines
-  + .chat-row-icon {
-  order: -1;
+.chat-subagent-nested {
+  flex: none;
+  white-space: nowrap;
 }
 .chat-subagent-meta {
   flex: none;
@@ -3450,6 +3492,17 @@ button.web-source-pill {
   flex: 1;
   min-width: 0;
   height: 30px;
+}
+.chat-subagent-item:has(.chat-subagent-item-lines) {
+  height: auto;
+  min-height: 36px;
+  padding-block: 4px;
+}
+.chat-subagent-item-lines {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
 }
 .chat-subagent-item .chat-subagent-title {
   flex: 0 1 auto;

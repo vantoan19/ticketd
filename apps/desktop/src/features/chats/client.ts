@@ -579,6 +579,8 @@ export const subAgentSchema = z.object({
       source: z.enum(["main_agent", "sub_agent"]),
     })
     .nullish(),
+  /** Whether this sub-agent runs in the background beside the main agent's turn. */
+  background: z.boolean().optional(),
   capabilities: subAgentCapabilitiesSchema.default({
     brief: true,
     text: true,

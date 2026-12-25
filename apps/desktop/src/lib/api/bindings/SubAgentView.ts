@@ -37,4 +37,8 @@ folder?: string,
 /**
  * Files changed by this sub-agent, derived from its file records and completed edit steps.
  */
-files?: Array<FileView>, usage?: SubAgentUsage, brief?: BriefView, capabilities: SubAgentCapabilities, linked_tickets: Array<SubAgentLinkedTicket>, };
+files?: Array<FileView>, usage?: SubAgentUsage, brief?: BriefView,
+/**
+ * Whether it runs in the background (so the main agent can keep working beside it).
+ */
+background: boolean, capabilities: SubAgentCapabilities, linked_tickets: Array<SubAgentLinkedTicket>, };

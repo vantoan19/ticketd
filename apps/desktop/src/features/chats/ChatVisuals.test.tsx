@@ -530,7 +530,7 @@ test("a row naming two long files keeps to one line until its names cannot fit",
   ).toEqual(["host.rs", ".md"]);
 });
 
-test("a path in a step row is its folder, muted, then its name", async () => {
+test("a file in a step row shows its file name only while a folder keeps its path", async () => {
   await show([
     {
       chat: chatState({ id: "c1", title: "Limiter", activity: "working" }),
@@ -553,11 +553,11 @@ test("a path in a step row is its folder, muted, then its name", async () => {
     },
   ]);
   const file = button("Open src/auth/limiter.ts");
-  expect(file.querySelector(".chat-path-dir")?.textContent).toBe("src/auth/");
-  expect(file.textContent).toBe("src/auth/limiter.ts");
+  expect(file.querySelector(".chat-path-dir")).toBeNull();
+  expect(file.textContent).toBe("limiter.ts");
   // The row's count reads "+13" alone.
   expect(document.querySelector(".chat-file-counts")?.textContent).toBe("+13");
-  // A folder in a row that opens is the same.
+  // A folder in a row that opens keeps its muted folder prefix.
   const folder = document.querySelector(".chat-steps code.chat-path");
   expect(folder?.textContent).toBe("src/auth");
   expect(folder?.querySelector(".chat-path-dir")?.textContent).toBe("src/");
@@ -615,9 +615,9 @@ test("a Read step file opens externally; one that is gone becomes plain text and
   );
   fireEvent.click(button("Read 3 files"));
   const first = button("Open src/auth/index.ts");
-  // Its folder comes before the name, muted, so two files of one name stay apart.
-  expect(first.textContent).toBe("src/auth/index.ts");
-  expect(first.querySelector(".chat-path-dir")?.textContent).toBe("src/auth/");
+  // Main-agent steps show the file name only; the full path lives in the tooltip and accessible name.
+  expect(first.textContent).toBe("index.ts");
+  expect(first.querySelector(".chat-path-dir")).toBeNull();
   fireEvent.click(first);
   await waitFor(() =>
     expect(client.openedFiles).toEqual(["src/auth/index.ts"]),

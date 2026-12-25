@@ -162,7 +162,7 @@ function renderChats(
 }
 
 describe("Chat header v4, Details > Context branch telemetry, and ⋯ menu", () => {
-  test("header keeps Working status, drops branch chip into Details > Context, and ends with ⋯, Details, Tabs", async () => {
+  test("header omits Working status, drops branch chip into Details > Context, and ends with ⋯, Details, Tabs", async () => {
     const user = userEvent.setup();
     renderChats([
       {
@@ -198,7 +198,7 @@ describe("Chat header v4, Details > Context branch telemetry, and ⋯ menu", () 
     const header = document.querySelector("[data-chat-header]") as HTMLElement;
     expect(header).toBeTruthy();
 
-    expect(within(header).getByText("Working")).toBeTruthy();
+    expect(within(header).queryByText("Working")).toBeNull();
     expect(header.querySelector("[data-header-context]")).toBeNull();
     expect(within(header).queryByText("feat/rate-limit")).toBeNull();
 

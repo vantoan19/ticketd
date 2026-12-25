@@ -56,6 +56,7 @@
           "text": "Scan the session routes in src/auth for session fixation: is the session id regenerated after sign-in and after a privilege change? Change nothing.",
           "source": "main_agent"
         },
+        "background": false,
         "capabilities": {
           "brief": true,
           "text": true,

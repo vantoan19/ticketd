@@ -57,6 +57,7 @@ test("counts read as one number, with commas and with who needs you", () => {
     kindCounts([{ kind: "command" }, { kind: "daemon" }, { kind: "monitor" }]),
   ).toBe("3 background tasks");
   expect(diffstat(2310, 1984)).toBe("+2,310 −1,984");
-  expect(stripWords(4, 1)).toBe("3 sub-agents running · 1 needs you");
+  expect(stripWords(4, 1)).toBe("1 sub-agent needs you · 3 working");
   expect(stripWords(1, 1)).toBe("1 sub-agent needs you");
+  expect(stripWords(2, 0)).toBe("2 sub-agents working");
 });

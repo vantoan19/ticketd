@@ -2854,11 +2854,14 @@ export function ChatDetail({
     chat && snapshot && current
       ? subAgentView(chat, snapshot.items, current.id, undefined, path)
       : undefined;
-  const headerWorking = Boolean(
-    !view &&
-    chat &&
-    (chat.activity === "working" || rawToggleSignal?.signal === "working"),
-  );
+  const headerStatus =
+    !view && chat
+      ? chat.problem?.kind === "stop_unconfirmed" && !chat.problem.past
+        ? "Stop not confirmed"
+        : chat.stopping
+          ? "Stopping"
+          : null
+      : null;
   const compactHeader = showLinkedStrip;
   const main = useMemo(() => {
     if (!chat || !items) return undefined;
@@ -3096,7 +3099,7 @@ export function ChatDetail({
                   {chat?.title ?? (title || "Chat")}
                 </h2>
               </Tooltip>
-              {headerWorking && (
+              {headerStatus && (
                 <span
                   className="chat-head-status"
                   role="status"
@@ -3107,14 +3110,7 @@ export function ChatDetail({
                     className="chat-spin"
                     aria-hidden="true"
                   />
-                  <span>
-                    {chat?.problem?.kind === "stop_unconfirmed" &&
-                    !chat.problem.past
-                      ? "Stop not confirmed"
-                      : chat?.stopping
-                        ? "Stopping"
-                        : "Working"}
-                  </span>
+                  <span>{headerStatus}</span>
                 </span>
               )}
               {/* A slow history save, beside the title where nothing moves;

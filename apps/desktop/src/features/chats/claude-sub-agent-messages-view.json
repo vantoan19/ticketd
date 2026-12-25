@@ -69,6 +69,7 @@
           "text": "Say what you will check, read README.txt, write a note file with the limit, then report the limit.",
           "source": "main_agent"
         },
+        "background": false,
         "capabilities": {
           "brief": true,
           "text": true,
