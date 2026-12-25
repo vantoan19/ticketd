@@ -76,7 +76,8 @@ export function useAgentChatParts(
   // Cut off by something other than the person's own Stop.
   const cutOff =
     chat.activity === "interrupted" &&
-    items.findLast((item) => item.kind === "marker")?.reason !== "stopped";
+    [...items].reverse().find((item) => item.kind === "marker")?.reason !==
+      "stopped";
   // What needs the person, and what has no answer to sit under yet.
   const open = [...placed.byAnswer.values(), ...placed.byMessage.values()];
   const trail = open.map((group) => {
