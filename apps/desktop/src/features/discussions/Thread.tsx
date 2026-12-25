@@ -297,7 +297,7 @@ export function Thread({
           {last && !elsewhere && (
             <Button
               type="button"
-              variant="ghost-foreground"
+              variant="edge"
               size="control"
               aria-label="Open Chat"
               onClick={() => openChat(last.chat_id)}
@@ -317,7 +317,7 @@ export function Thread({
             Resolved
             <Button
               type="button"
-              variant="ghost-foreground"
+              variant="edge"
               size="control"
               onClick={() => void setResolved(false)}
             >
@@ -329,7 +329,7 @@ export function Thread({
             <span className="discussion-muted">Synced</span>
             <Button
               type="button"
-              variant="ghost-foreground"
+              variant="edge"
               size="control"
               onClick={() => setContinued(history)}
             >
@@ -364,7 +364,7 @@ export function Thread({
           {canSelect ? (
             <Button
               type="button"
-              variant="ghost-foreground"
+              variant="edge"
               size="control"
               onClick={() => setMoving(true)}
             >
@@ -373,7 +373,7 @@ export function Thread({
           ) : (
             <Button
               type="button"
-              variant="ghost-foreground"
+              variant="edge"
               size="control"
               onClick={() => void relocate(null)}
             >
@@ -428,7 +428,7 @@ export function Thread({
           {!readOnly && !resolved && (
             <Button
               type="button"
-              variant="ghost-foreground"
+              variant="edge"
               size="control"
               onClick={() => setContinued(history)}
             >

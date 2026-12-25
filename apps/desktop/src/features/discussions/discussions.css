@@ -71,13 +71,6 @@
   gap: 2px;
   margin-left: auto;
 }
-/* An action drawn as an outline on the panel: no fill of its own. */
-.discussion-bar-actions > .ui-button[aria-label="Open Chat"],
-.discussion-issue-actions > .ui-button,
-.discussion-closed > .ui-button,
-.discussion-requests .ui-button {
-  box-shadow: inset 0 0 0 1px var(--input);
-}
 .discussion-bar-actions > .ui-button[aria-label="Open Chat"] {
   gap: 6px;
 }
