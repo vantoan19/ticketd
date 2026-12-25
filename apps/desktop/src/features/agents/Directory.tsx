@@ -143,7 +143,7 @@ export function Directory({
           </Button>
         </div>
       </header>
-      <div className="agent-scroll">
+      <div className="agent-scroll q-scroll">
         <div className="agent-ledger">
           <div className="agent-tools">
             <h1>Personal Agents</h1>

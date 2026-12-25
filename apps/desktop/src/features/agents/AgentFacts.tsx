@@ -106,7 +106,7 @@ export function AgentFacts({
           </IconButton>
         </div>
       </header>
-      <div className="agent-scroll">
+      <div className="agent-scroll q-scroll">
         <section>
           <div className="agent-facts-head">
             <h3>Instructions</h3>

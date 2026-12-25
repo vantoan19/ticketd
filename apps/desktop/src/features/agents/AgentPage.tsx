@@ -46,7 +46,7 @@ export function AgentPage({
           {title}
           {actions && <div className="agent-bar-actions">{actions}</div>}
         </header>
-        <div className="agent-scroll">
+        <div className="agent-scroll q-scroll">
           <div className="agent-column">{children}</div>
         </div>
       </section>
