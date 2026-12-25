@@ -1,0 +1,461 @@
+/* The three dialogs that review files: clean up, possible duplicates, merge. */
+.ui-dialog:has([data-file-dialog="cleanup"]) {
+  --file-dialog-top: clamp(16px, 5dvh, 48px);
+  top: var(--file-dialog-top);
+  max-height: calc(100dvh - var(--file-dialog-top) - 16px);
+}
+.ui-dialog[data-size="lg"]:has([data-file-dialog="duplicate"]) {
+  width: min(880px, calc(100vw - 32px));
+}
+.ui-dialog:has(
+    [data-file-dialog="cleanup"],
+    [data-file-dialog="duplicate"],
+    [data-file-dialog="merge"]
+  )
+  .dialog-shell-note {
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Clean up: the choice is reversible, and the protected files say why. */
+.ui-dialog:has([data-file-dialog="cleanup"])
+  .dialog-shell-form
+  .dialog-shell-body {
+  gap: 0;
+  padding: 8px 8px 16px;
+}
+.attachment-cleanup-all {
+  display: flex;
+  flex: none;
+  gap: 12px;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 8px 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  cursor: pointer;
+}
+.attachment-cleanup-files {
+  display: grid;
+  flex: none;
+  gap: 1px;
+}
+.attachment-cleanup-files li {
+  min-width: 0;
+  border-radius: var(--radius);
+}
+.attachment-cleanup-files li label {
+  display: grid;
+  grid-template-columns: 16px 38px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  min-height: 56px;
+  padding: 8px;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.attachment-cleanup-files small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.attachment-cleanup-all input,
+.attachment-cleanup-files input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+.attachment-cleanup-files li:has(input:checked) {
+  background: var(--recessed);
+}
+.attachment-cleanup-files li:has(input:enabled):hover {
+  background: var(--accent);
+}
+.attachment-cleanup-files .file-thumb {
+  width: 38px;
+  height: 30px;
+  overflow: hidden;
+  border-radius: var(--radius-segment);
+  background: var(--background);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+.attachment-cleanup-files .file-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.ui-dialog:has([data-file-dialog="cleanup"]) [data-slot="disclosure"] {
+  flex: none;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+}
+.ui-dialog:has([data-file-dialog="cleanup"]) .ui-disclosure-trigger {
+  min-height: 32px;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has([data-file-dialog="cleanup"]) .ui-disclosure-trigger .ui-count {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has([data-file-dialog="cleanup"]) .ui-disclosure-body {
+  padding: 0;
+}
+.ui-disclosure-body .attachment-cleanup-files li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding-inline: 28px 8px;
+}
+.ui-disclosure-body .attachment-cleanup-files li label {
+  grid-template-columns: 38px minmax(0, 1fr);
+  cursor: default;
+}
+.ui-disclosure-body .attachment-cleanup-files input:disabled {
+  display: none;
+}
+.attachment-cleanup-reason {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-wrap: pretty;
+}
+
+/* Possible duplicates: the groups at the left, the files of one at the right. */
+.ui-dialog:has([data-file-dialog="duplicate"]) .dialog-shell-body {
+  gap: 0;
+  padding: 0;
+  border-top: 1px solid var(--border);
+  box-shadow: none;
+}
+.ui-dialog:has([data-file-dialog="duplicate"]) .dialog-shell-body > p {
+  padding: 12px 16px;
+}
+.ui-dialog:has([data-file-dialog="duplicate"])
+  .dialog-shell-body
+  > p.duplicate-attachment-status:not(.sr-only) {
+  background: var(--success-surface);
+  color: var(--success-foreground);
+}
+.duplicate-attachment-layout {
+  display: grid;
+  grid-template-columns: 228px minmax(0, 1fr);
+  min-width: 0;
+  min-height: 236px;
+}
+.duplicate-attachment-groups {
+  gap: 1px;
+  padding: 8px;
+  border-right: 1px solid var(--border);
+}
+.duplicate-attachment-groups .ui-button.ui-button {
+  height: auto;
+  min-height: 56px;
+  padding: 8px;
+  border-radius: var(--radius);
+  background: transparent;
+  box-shadow: none;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+}
+.duplicate-attachment-groups .ui-button.ui-button:hover {
+  background: var(--hover);
+}
+.duplicate-attachment-groups .ui-button.ui-button[aria-current="true"] {
+  background: var(--accent);
+}
+.duplicate-attachment-groups .attachment-name-line {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+  white-space: pre;
+}
+.duplicate-attachment-groups .ui-button > span {
+  max-width: 100%;
+}
+.duplicate-attachment-candidates {
+  padding: 16px 8px;
+}
+.duplicate-attachment-candidates > div:first-child {
+  padding-inline: 8px;
+}
+.duplicate-attachment-candidates h3 {
+  margin-bottom: 2px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.duplicate-attachment-candidates .ui-button.ui-button[data-size="sm"] {
+  height: 28px;
+  padding-inline: 12px;
+  box-shadow: inset 0 0 0 1px var(--input);
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+
+/* Merge into another file. */
+.merge-attachment-dialog > label {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.merge-attachment-dialog > [data-slot="search-input"] {
+  width: 100%;
+}
+.merge-attachment-dialog [data-slot="search-input"] input {
+  height: 32px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: none;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+/* The version to keep, or the file to merge into. */
+.file-choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  border-radius: var(--radius);
+  scroll-padding-block: 4px;
+}
+.file-choice-list [role="radio"].ui-button.ui-button {
+  justify-content: flex-start;
+  gap: 12px;
+  height: auto;
+  min-width: 0;
+  min-height: 56px;
+  padding: 8px;
+  border-radius: var(--radius);
+  background: transparent;
+  box-shadow: none;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+  text-align: start;
+  white-space: normal;
+}
+.file-choice-list [role="radio"].ui-button.ui-button:hover {
+  background: var(--hover);
+}
+.file-choice-list [role="radio"].ui-button.ui-button[aria-checked="true"] {
+  background: var(--accent);
+}
+.file-choice-list [role="radio"].ui-button.ui-button:focus-visible {
+  outline-offset: -2px;
+}
+.file-choice-radio {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--control-boundary);
+  border-radius: var(--radius-pill);
+  background: var(--background);
+}
+[role="radio"][aria-checked="true"] .file-choice-radio {
+  border: 5px solid var(--foreground);
+}
+[role="radio"]:disabled .file-choice-radio {
+  border-color: var(--border);
+}
+.file-choice-list .file-thumb {
+  width: 44px;
+  height: 34px;
+  overflow: hidden;
+  border-radius: var(--radius-segment);
+  background: var(--recessed);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+.file-choice-list .file-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.file-choice-list .file-thumb,
+.attachment-cleanup-files .file-thumb {
+  position: relative;
+}
+.file-choice-list .file-thumb img,
+.attachment-cleanup-files .file-thumb img {
+  position: absolute;
+  inset: 0;
+}
+.file-choice-list .file-thumb img[src^="data:image/svg"],
+.attachment-cleanup-files .file-thumb img[src^="data:image/svg"] {
+  object-fit: contain;
+  background: var(--recessed);
+}
+.file-choice-name {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.file-choice-name > :first-child {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-choice-name > :last-child {
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.file-choice-list time {
+  flex: none;
+  align-self: flex-start;
+  min-width: 28px;
+  margin-top: 1px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+@media (max-width: 759px) {
+  .duplicate-attachment-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .duplicate-attachment-groups {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-right: 0;
+    border-bottom: 1px solid var(--hairline);
+  }
+}
+@media (max-width: 560px), (max-height: 600px) {
+  .ui-dialog.ui-dialog:has(
+      [data-file-dialog="cleanup"],
+      [data-file-dialog="duplicate"],
+      [data-file-dialog="merge"]
+    ) {
+    top: 12px;
+    width: min(640px, calc(100vw - 20px));
+    max-height: calc(100dvh - 24px);
+  }
+  .ui-dialog:has(
+      [data-file-dialog="cleanup"],
+      [data-file-dialog="duplicate"],
+      [data-file-dialog="merge"]
+    )
+    :is(.dialog-shell-header, .dialog-shell-body) {
+    padding-block: 12px;
+  }
+  .ui-dialog:has([data-file-dialog="duplicate"])
+    .dialog-shell-form
+    .dialog-shell-body {
+    padding-block: 0;
+  }
+  .ui-dialog:has(
+      [data-file-dialog="cleanup"],
+      [data-file-dialog="duplicate"],
+      [data-file-dialog="merge"]
+    )
+    .dialog-shell-footer
+    .ui-button {
+    padding-inline: 8px;
+  }
+  .ui-dialog:has(
+      [data-file-dialog="cleanup"],
+      [data-file-dialog="duplicate"],
+      [data-file-dialog="merge"]
+    )
+    .dialog-shell-footer {
+    row-gap: 8px;
+  }
+  .ui-dialog:has(
+      [data-file-dialog="cleanup"],
+      [data-file-dialog="duplicate"],
+      [data-file-dialog="merge"]
+    )
+    .dialog-shell-form
+    > .absolute {
+    top: 10px;
+  }
+}
+@media (max-width: 480px) {
+  .ui-disclosure-body .attachment-cleanup-files li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    padding: 4px 0 8px;
+  }
+  .ui-disclosure-body .attachment-cleanup-files li label {
+    min-height: 40px;
+    padding-block: 0;
+  }
+  .attachment-cleanup-reason {
+    margin-top: 2px;
+    padding-left: 58px;
+  }
+  .ui-dialog:has(
+      [data-file-dialog="cleanup"],
+      [data-file-dialog="duplicate"],
+      [data-file-dialog="merge"]
+    )
+    .dialog-shell-note:not(:empty) {
+    flex: 0 0 100%;
+  }
+  .file-choice-list [role="radio"].ui-button.ui-button {
+    display: grid;
+    grid-template-columns: 16px 34px minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: start;
+    padding-inline: 8px;
+  }
+  .file-choice-radio {
+    margin-top: 8px;
+  }
+  .file-choice-list .file-thumb {
+    width: 34px;
+    height: 32px;
+  }
+  .file-choice-list .file-choice-name > :first-child {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .duplicate-attachment-candidates > div:first-child {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 4px;
+    align-items: center;
+  }
+  .duplicate-attachment-candidates > div:first-child > div {
+    display: contents;
+  }
+  .duplicate-attachment-candidates > div:first-child p {
+    grid-area: 2 / 1 / 3 / -1;
+  }
+  .duplicate-attachment-candidates > div:first-child .ui-button {
+    grid-area: 1 / 2 / 2 / -1;
+  }
+}
+
+@media (forced-colors: active) {
+  .file-choice-radio {
+    border-color: ButtonText;
+  }
+  [role="radio"]:disabled .file-choice-radio {
+    border-color: GrayText;
+  }
+}

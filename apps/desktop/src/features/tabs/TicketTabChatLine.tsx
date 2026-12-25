@@ -1,4 +1,4 @@
-import { ArrowUpRight, LoaderCircle, MessageSquare } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { ChatStatus } from "@/features/chats/ChatStatus";
 import { statusLabel } from "@/features/chats/model";
 import { useChatFeature, useLinkedChats } from "@/features/chats/use-chats";
@@ -25,7 +25,7 @@ export function TicketTabChatLine({
   const working =
     chat.status.rank === "working" &&
     (chat.activity === "working" || chat.activity === "waiting") &&
-    statusLabel(chat.status) === "Working";
+    ["Working", "Stopping"].includes(statusLabel(chat.status));
   return (
     <button
       type="button"
@@ -41,9 +41,13 @@ export function TicketTabChatLine({
       }
     >
       {working ? (
-        <LoaderCircle className="chat-spin" aria-hidden="true" />
+        <span className="contents">
+          <span className="inline-flex chat-spin">
+            <DesktopIcon name="LoaderCircle" size="inherit" />
+          </span>
+        </span>
       ) : (
-        <MessageSquare aria-hidden="true" />
+        <DesktopIcon name="MessageSquare" size="inherit" />
       )}
       <span className="ticket-tab-chat-title">{chat.title}</span>
       <span className="ticket-tab-chat-status">
@@ -55,7 +59,7 @@ export function TicketTabChatLine({
           }}
           activity={chat.activity}
         />
-        <ArrowUpRight aria-hidden="true" />
+        <DesktopIcon name="ArrowUpRight" size="inherit" />
       </span>
     </button>
   );

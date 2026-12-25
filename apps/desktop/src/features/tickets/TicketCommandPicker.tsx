@@ -1,15 +1,7 @@
 import { useReminderTime } from "./use-reminder-time";
 import "./properties.css";
 import { useRef, useState, type ReactNode } from "react";
-import {
-  Bell,
-  BellOff,
-  CalendarClock,
-  Clock,
-  Folder,
-  Layers,
-  X,
-} from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { ChoiceList, type Choice } from "@/components/ui/choice-list";
 import { Button } from "@/components/ui/button";
 import {
@@ -84,7 +76,9 @@ export function TicketCommandPicker({
   const time = useReminderTime(draft, occurrence);
   const instants = time.instants;
   function choose(value: string) {
-    if (scope === "Reminder" && value === "custom") {
+    if (scope === "Plan" && value === (ticket.plan_id ?? "")) {
+      setOpen(false);
+    } else if (scope === "Reminder" && value === "custom") {
       setCustom(true);
       setDraft(
         localValue(
@@ -144,6 +138,7 @@ export function TicketCommandPicker({
           variant={custom ? "form-footer" : "constrained-list"}
           data-pin-search={scope === "Tags" || undefined}
           align="start"
+          data-choices=""
           aria-label={`${scope} choices`}
           onFocusOutside={(event) => {
             const target = event.detail.originalEvent.target;
@@ -220,7 +215,11 @@ export function TicketCommandPicker({
                         void actions.apply("custom", false, selected);
                     }}
                   >
-                    <Bell data-icon="inline-start" aria-hidden="true" />
+                    <DesktopIcon
+                      name="Bell"
+                      size="inherit"
+                      data-icon="inline-start"
+                    />
                     Set reminder
                   </Button>
                 }
@@ -239,27 +238,27 @@ export function TicketCommandPicker({
                 ...(scope === "Project" && {
                   icon:
                     option.value === "" ? (
-                      <X aria-hidden="true" />
+                      <DesktopIcon name="FolderDashed" size="inherit" />
                     ) : (
-                      <Folder aria-hidden="true" />
+                      <DesktopIcon name="Folder" size="inherit" />
                     ),
                 }),
                 ...(scope === "Plan" && {
                   icon:
                     option.value === "" ? (
-                      <X aria-hidden="true" />
+                      <DesktopIcon name="X" size="inherit" />
                     ) : (
-                      <Layers aria-hidden="true" />
+                      <DesktopIcon name="Layers" size="inherit" />
                     ),
                 }),
                 ...(scope === "Reminder" && {
                   icon:
                     option.value === "custom" ? (
-                      <CalendarClock aria-hidden="true" />
+                      <DesktopIcon name="CalendarClock" size="inherit" />
                     ) : option.value === "dismiss" ? (
-                      <BellOff aria-hidden="true" />
+                      <DesktopIcon name="BellOff" size="inherit" />
                     ) : (
-                      <Clock aria-hidden="true" />
+                      <DesktopIcon name="Clock" size="inherit" />
                     ),
                 }),
                 ...(option.change && {
@@ -317,6 +316,9 @@ export function TicketCommandPicker({
   );
 }
 
+/** How many rows a picker shows before it scrolls. */
+const MENU_ROWS = 11;
+
 /** Shared choice presentation for persisted ticket properties and unpublished drafts. */
 export function TicketPropertyChoices({
   scope,
@@ -341,12 +343,42 @@ export function TicketPropertyChoices({
   onSelect: (value: string) => void;
   onCreate?: (value: string) => void;
 }) {
-  const clear = options.find((option) => option.value === "");
+  // "No project" stays when the search finds no project.
+  const typed = query?.trim() ?? "";
+  const unmatched =
+    scope === "Project" &&
+    typed !== "" &&
+    options.every((option) => option.value === "");
+  const clear =
+    options.find((option) => option.value === "") ??
+    (unmatched ? { value: "", label: "No project" } : undefined);
+  // The tags that are on come first in a long list, so they are not lost in it.
+  // The set is taken once per opening: a toggle never reorders the rows.
+  const [onAtOpen] = useState(
+    () => new Set(typeof selected === "string" ? [] : selected),
+  );
+  const rows = options.filter((option) => option.value !== "");
+  const first =
+    scope === "Tags" && !typed && rows.length > MENU_ROWS
+      ? rows.filter(
+          (option) =>
+            onAtOpen.has(option.value) && !option.value.startsWith("empty:"),
+        )
+      : [];
+  const ordered = [
+    ...first.map((option) => ({
+      ...option,
+      group: "On this ticket",
+      groupId: "on-ticket",
+      groupCount: first.length,
+    })),
+    ...rows.filter((option) => !first.includes(option)),
+  ];
   const fallbackIcon =
     scope === "Project" ? (
-      <Folder aria-hidden="true" />
+      <DesktopIcon name="Folder" size="inherit" />
     ) : scope === "Plan" ? (
-      <Layers aria-hidden="true" />
+      <DesktopIcon name="Layers" size="inherit" />
     ) : undefined;
   return (
     <ChoiceList
@@ -357,17 +389,25 @@ export function TicketPropertyChoices({
       selected={selected}
       {...(query !== undefined && { query })}
       {...(onQueryChange && { onQueryChange })}
-      groups={options
-        .filter((option) => option.value !== "")
-        .map((option) => ({
-          ...option,
-          ...(!option.icon && fallbackIcon && { icon: fallbackIcon }),
-          disabled: disabled || (option.disabled ?? false),
-        }))}
+      {...(unmatched && {
+        unmatched: empty ?? `No projects match “${typed}”.`,
+      })}
+      groups={ordered.map((option) => ({
+        ...option,
+        ...(!option.icon && fallbackIcon && { icon: fallbackIcon }),
+        disabled: disabled || (option.disabled ?? false),
+      }))}
       {...(clear && {
         clear: {
           ...clear,
-          ...(!clear.icon && { icon: <X aria-hidden="true" /> }),
+          ...(!clear.icon && {
+            icon: (
+              <DesktopIcon
+                name={scope === "Project" ? "FolderDashed" : "X"}
+                size="inherit"
+              />
+            ),
+          }),
           disabled,
         },
       })}

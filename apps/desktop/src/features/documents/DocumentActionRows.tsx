@@ -1,15 +1,4 @@
-import {
-  ArrowUpRight,
-  Download,
-  History,
-  Link2,
-  Network,
-  Pin,
-  PinOff,
-  SquarePen,
-  Trash2,
-  Undo2,
-} from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { menuGroupSeparators, useMenuParts } from "@/components/ui/menu-parts";
 import { shortcutLabel } from "@/lib/shortcuts";
 
@@ -50,27 +39,31 @@ export function DocumentActionRows({ actions }: { actions: DocumentActions }) {
     <>
       {actions.onOpen && (
         <Item onSelect={actions.onOpen}>
-          <ArrowUpRight aria-hidden />
+          <DesktopIcon name="ArrowUpRight" />
           Open
           <Shortcut>↵</Shortcut>
         </Item>
       )}
       {actions.onOpenGraph && (
         <Item onSelect={actions.onOpenGraph}>
-          <Network aria-hidden />
+          <DesktopIcon name="Network" />
           Open in graph
         </Item>
       )}
       {actions.onHistory && (
         <Item onSelect={actions.onHistory}>
-          <History aria-hidden />
+          <DesktopIcon name="History" />
           History…
         </Item>
       )}
       {sep[1] && <Separator />}
       {actions.pin && (
         <Item onSelect={actions.pin.toggle}>
-          {actions.pin.pinned ? <PinOff aria-hidden /> : <Pin aria-hidden />}
+          {actions.pin.pinned ? (
+            <DesktopIcon name="PinOff" />
+          ) : (
+            <DesktopIcon name="Pin" />
+          )}
           {actions.pin.pinned ? "Unpin Document" : "Pin Document"}
           <Shortcut>{shortcutLabel("documents-pin")}</Shortcut>
         </Item>
@@ -80,14 +73,14 @@ export function DocumentActionRows({ actions }: { actions: DocumentActions }) {
           disabled={actions.createTicketDisabled ?? false}
           onSelect={actions.onCreateTicket}
         >
-          <SquarePen aria-hidden />
+          <DesktopIcon name="SquarePen" />
           Create ticket from this
         </Item>
       )}
       {sep[2] && <Separator />}
       {actions.onCopyLink && (
         <Item onSelect={actions.onCopyLink}>
-          <Link2 aria-hidden />
+          <DesktopIcon name="Link2" />
           Copy Markdown link
         </Item>
       )}
@@ -96,7 +89,7 @@ export function DocumentActionRows({ actions }: { actions: DocumentActions }) {
           disabled={actions.exportBusy ?? false}
           onSelect={actions.onExport}
         >
-          <Download aria-hidden />
+          <DesktopIcon name="Download" />
           Export Markdown with files…
         </Item>
       )}
@@ -107,9 +100,9 @@ export function DocumentActionRows({ actions }: { actions: DocumentActions }) {
           onSelect={actions.trash.toggle}
         >
           {actions.trash.trashed ? (
-            <Undo2 aria-hidden />
+            <DesktopIcon name="Undo2" />
           ) : (
-            <Trash2 aria-hidden />
+            <DesktopIcon name="Trash2" />
           )}
           {actions.trash.trashed ? "Restore" : "Move to Trash"}
         </Item>

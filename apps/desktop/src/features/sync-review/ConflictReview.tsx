@@ -1,6 +1,7 @@
 import { instructionModes } from "@/features/instructions/mode-copy";
 import { Fragment, useEffect, useId, useRef, useState } from "react";
-import { Pencil } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { IconButton } from "@/components/ui/icon-button";
 import { Button } from "@/components/ui/button";
 import { ChoiceTile, ChoiceTiles } from "@/components/ui/choice-tiles";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -22,6 +23,8 @@ import { FieldValue } from "./FieldValue";
 import { conflictLabel, dayTime } from "./labels";
 import { useConflicts } from "./use-conflicts";
 import { useRequestIds } from "./use-request-ids";
+import { foldLines } from "./text-diff";
+import "../sync/review-dialogs.css";
 import "./sync-review.css";
 
 type Choice = Resolution["choice"];
@@ -55,22 +58,28 @@ function choiceDescription(
  * to begin with because it is the one kept until the person decides.
  */
 export function ConflictReview({
-  conflict: summary,
+  conflict: opened,
   onClose,
   onResolved,
 }: {
   conflict: ConflictSummary;
   onClose: () => void;
-  onResolved?: () => void | Promise<void>;
+  onResolved?: (resolved: ConflictSummary) => void | Promise<void>;
 }) {
   const ids = useId();
+  // The record on screen: the one opened, or one the arrows moved to.
+  const [summary, setSummary] = useState(opened);
   const { kind, id } = summary;
+  // Choices and edits are kept by record, so moving away keeps them.
+  const record = `${kind}:${id}`;
+  const [full, setFull] = useState<Record<string, boolean>>({});
   const [conflict, setConflict] = useState<Conflict | null>(null);
   const [choices, setChoices] = useState<Record<string, Choice>>({});
   // One edit draft per field: two texts can be edited in the same review.
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   // A failure in plain words, or what the review found; shown above the footer.
   const [error, setError] = useState<FailureDescription | string>("");
+  const [refreshRequired, setRefreshRequired] = useState(false);
   const [busy, setBusy] = useState(false);
   // Set at once, where `busy` waits for a render: a second submit finds it.
   const saving = useRef(false);
@@ -103,17 +112,41 @@ export function ConflictReview({
     if (conflict)
       compare.current?.querySelector<HTMLElement>('[role="radio"]')?.focus();
   }, [conflict]);
-  const choiceOf = (field: string): Choice => choices[field] ?? "local";
-  async function save() {
+  const choiceOf = (field: string): Choice =>
+    choices[`${record}:${field}`] ?? "local";
+  const at = conflicts.findIndex(
+    (item) => item.kind === kind && item.id === id,
+  );
+  const previous = at > 0 ? conflicts[at - 1] : undefined;
+  const next = at >= 0 ? conflicts[at + 1] : undefined;
+  function show(other: ConflictSummary) {
+    setSummary(other);
+    setConflict(null);
+    setError("");
+    setRefreshRequired(false);
+    setWasListed(false);
+  }
+  async function submit() {
     if (!conflict || saving.current) return;
     saving.current = true;
     setBusy(true);
     setError("");
+    if (refreshRequired) {
+      await reload();
+      saving.current = false;
+      setBusy(false);
+      return;
+    }
     const resolutions = conflict.fields.map(
       ({ field, detected_at }): Resolution => {
         const choice = choiceOf(field);
         return choice === "edited"
-          ? { field, choice, value: drafts[field] ?? "", detected_at }
+          ? {
+              field,
+              choice,
+              value: drafts[`${record}:${field}`] ?? "",
+              detected_at,
+            }
           : { field, choice, detected_at };
       },
     );
@@ -123,8 +156,12 @@ export function ConflictReview({
         resolutions,
         requestId(resolutions),
       );
-      await onResolved?.();
-      onClose();
+      await onResolved?.(summary);
+      if (next) {
+        show(next);
+        saving.current = false;
+        setBusy(false);
+      } else onClose();
     } catch (reason) {
       const failure = toFailure(reason);
       if (failure.code === "review_changed") await reload();
@@ -136,27 +173,75 @@ export function ConflictReview({
   /** Shows the values as they are now, after a save found them changed. */
   async function reload() {
     try {
-      setConflict(await syncReview.conflict({ kind, id }));
-      // A side was picked on a value that is no longer the one shown.
+      const fresh = await syncReview.conflict({ kind, id });
+      setConflict(fresh);
+      setRefreshRequired(false);
+      // A side was picked on a value that is no longer the one shown. Other
+      // values, and other records, keep their picks.
+      const stale = new Set(
+        (conflict?.fields ?? [])
+          .filter(
+            (old) =>
+              !fresh.fields.some(
+                (now) =>
+                  now.field === old.field &&
+                  now.local === old.local &&
+                  now.remote === old.remote &&
+                  now.detected_at === old.detected_at,
+              ),
+          )
+          .map(({ field }) => `${record}:${field}`),
+      );
       setChoices((made) =>
         Object.fromEntries(
-          Object.entries(made).filter(([, choice]) => choice === "edited"),
+          Object.entries(made).filter(
+            ([key, choice]) => choice === "edited" || !stale.has(key),
+          ),
         ),
       );
+      // Every edit is kept above, so the person is told it survived.
+      const edited = Object.values(choices).includes("edited");
       setError(
-        "The values changed while you were reviewing. Check them and save again.",
+        `The values changed during review. ${edited ? "Your edit is still here. " : ""}Check both versions and save again.`,
       );
-    } catch {
+    } catch (reason) {
+      const failure = toFailure(reason);
+      if (failure.code !== "not_found") {
+        setRefreshRequired(true);
+        setError(describeFailure(failure, "refresh the comparison"));
+        return;
+      }
       setConflict(null);
+      setRefreshRequired(false);
       setError(
         "Nothing is left to review here: the values were settled meanwhile.",
       );
-      await onResolved?.();
+      await onResolved?.(summary);
     }
   }
   const now = new Date();
   const fields = conflict?.fields ?? [];
   const devices = [...new Set(fields.map((field) => field.remote_device))];
+  // With three fields or more, one press picks a whole column.
+  const columnPick = (side: "local" | "remote", device: string) =>
+    fields.length >= 3 && (
+      <button
+        type="button"
+        className="sync-use-all"
+        aria-label={`Use all from ${device}`}
+        disabled={busy}
+        onClick={() =>
+          setChoices({
+            ...choices,
+            ...Object.fromEntries(
+              fields.map(({ field }) => [`${record}:${field}`, side]),
+            ),
+          })
+        }
+      >
+        Use all
+      </button>
+    );
   return (
     <DialogShell
       open
@@ -167,13 +252,15 @@ export function ConflictReview({
       description={[summary.reference, summary.title]
         .filter(Boolean)
         .join(" · ")}
-      primaryLabel="Save"
+      primaryLabel={
+        refreshRequired ? "Refresh comparison" : next ? "Save and next" : "Save"
+      }
       cancelLabel={withdrawn ? "Close" : "Later"}
       blockedReason={
         withdrawn ? "" : conflict ? null : error ? "" : "Loading both versions…"
       }
-      footerNote="This desktop’s version is used until you save or a newer change arrives."
-      onSubmit={() => void save()}
+      footerNote="This desktop keeps its version until you save or a newer change arrives."
+      onSubmit={() => void submit()}
       size="lg"
       busy={busy}
       primaryFirst
@@ -187,6 +274,38 @@ export function ConflictReview({
             ),
         })}
     >
+      {at >= 0 && conflicts.length > 1 && (
+        <div className="sync-nav">
+          <span className="sync-nav-count">
+            {at + 1} of {conflicts.length}
+          </span>
+          <IconButton
+            type="button"
+            label="Previous record"
+            size="icon-compact"
+            disabled={busy || !previous}
+            onClick={() => previous && show(previous)}
+          >
+            <DesktopIcon
+              name="ChevronRight"
+              size={16}
+              className="-scale-x-100"
+            />
+          </IconButton>
+          <IconButton
+            type="button"
+            label="Next record"
+            size="icon-compact"
+            disabled={busy || !next}
+            onClick={() => next && show(next)}
+          >
+            <DesktopIcon name="ChevronRight" size={16} />
+          </IconButton>
+        </div>
+      )}
+      {!conflict && !error && !withdrawn && (
+        <span className="sync-compare-wait" />
+      )}
       {withdrawn ? (
         <p role="status">
           A newer change settled this while it was open, so nothing is left to
@@ -195,9 +314,10 @@ export function ConflictReview({
       ) : null}
       {conflict && !withdrawn && (
         <div className="sync-compare" ref={compare}>
-          <span />
+          <span className="sync-compare-spacer" />
           <div className="sync-compare-head">
             <strong>This desktop</strong>
+            {columnPick("local", "this desktop")}
             <span>
               {conflict.local_device} ·{" "}
               {dayTime(
@@ -211,6 +331,7 @@ export function ConflictReview({
           </div>
           <div className="sync-compare-head">
             <strong>{devices.join(", ")}</strong>
+            {columnPick("remote", devices.join(", "))}
             <span>
               {dayTime(
                 latest(
@@ -226,6 +347,21 @@ export function ConflictReview({
             const label = conflictLabel(kind, entry, now);
             const body = field === "body" || field.endsWith(":body");
             const choice = choiceOf(field);
+            const key = `${record}:${field}`;
+            const unfolded = full[key] ?? false;
+            const foldable =
+              body &&
+              Boolean(foldLines(local, remote) || foldLines(remote, local));
+            const unfold = foldable && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setFull({ ...full, [key]: !unfolded })}
+              >
+                {unfolded ? "Show only the differences" : "Show the full text"}
+              </Button>
+            );
             return (
               <Fragment key={field}>
                 <div className="sync-compare-field" id={`${ids}-${field}`}>
@@ -239,7 +375,10 @@ export function ConflictReview({
                     value={choice}
                     disabled={busy}
                     onValueChange={(value) =>
-                      setChoices({ ...choices, [field]: value as Choice })
+                      setChoices({
+                        ...choices,
+                        [`${record}:${field}`]: value as Choice,
+                      })
                     }
                   >
                     <ChoiceTile
@@ -252,12 +391,21 @@ export function ConflictReview({
                       )}
                       aria-label={`${label} from this desktop${body ? "" : `: ${local || "empty"}`}`}
                       title={
-                        <FieldValue
-                          field={field}
-                          value={local}
-                          against={remote}
-                          imagePng={entry.local_image_png}
-                        />
+                        <>
+                          <span
+                            className="sync-compare-device"
+                            aria-hidden="true"
+                          >
+                            This desktop · {conflict.local_device}
+                          </span>
+                          <FieldValue
+                            field={field}
+                            value={local}
+                            against={remote}
+                            imagePng={entry.local_image_png}
+                            comparing={{ full: unfolded }}
+                          />
+                        </>
                       }
                     />
                     <ChoiceTile
@@ -270,17 +418,27 @@ export function ConflictReview({
                       )}
                       aria-label={`${label} from ${remote_device}${body ? "" : `: ${remote || "empty"}`}`}
                       title={
-                        <FieldValue
-                          field={field}
-                          value={remote}
-                          against={local}
-                          imagePng={entry.remote_image_png}
-                        />
+                        <>
+                          <span
+                            className="sync-compare-device"
+                            aria-hidden="true"
+                          >
+                            {remote_device}
+                          </span>
+                          <FieldValue
+                            field={field}
+                            value={remote}
+                            against={local}
+                            imagePng={entry.remote_image_png}
+                            comparing={{ full: unfolded }}
+                          />
+                        </>
                       }
                     />
                     {body && choice === "edited" && (
                       <ChoiceTile
                         value="edited"
+                        className="col-span-full"
                         aria-label={`Your edited ${label.toLowerCase()}`}
                         title="Your edit"
                       />
@@ -295,15 +453,16 @@ export function ConflictReview({
                             <Textarea
                               autoFocus
                               aria-label={`Edited ${label.toLowerCase()}`}
-                              value={drafts[field] ?? ""}
+                              value={drafts[key] ?? ""}
                               disabled={busy}
                               onChange={(event) =>
                                 setDrafts({
                                   ...drafts,
-                                  [field]: event.target.value,
+                                  [key]: event.target.value,
                                 })
                               }
                             />
+                            {unfold && <div>{unfold}</div>}
                           </>
                         ) : (
                           <div>
@@ -316,14 +475,15 @@ export function ConflictReview({
                                 // The edit starts from the side that was selected.
                                 setDrafts({
                                   ...drafts,
-                                  [field]: choice === "remote" ? remote : local,
+                                  [key]: choice === "remote" ? remote : local,
                                 });
-                                setChoices({ ...choices, [field]: "edited" });
+                                setChoices({ ...choices, [key]: "edited" });
                               }}
                             >
-                              <Pencil />
+                              <DesktopIcon name="Pencil" size="inherit" />
                               Edit instead
                             </Button>
+                            {unfold}
                           </div>
                         )}
                       </div>

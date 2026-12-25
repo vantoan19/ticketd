@@ -57,6 +57,7 @@ import {
   setupAppTestLifecycle,
   viewportState,
 } from "./app-test-harness";
+import { watchPlanHeaderWidth } from "@/test/narrow-plan-header";
 
 setupAppTestLifecycle();
 
@@ -95,7 +96,7 @@ test("a Project keeps its tag filter and open ticket across a visit to the Inbox
   await user.click(
     await screen.findByRole("menuitemcheckbox", { name: "board" }),
   );
-  await user.keyboard("{Escape}");
+  await user.keyboard("{Escape}{Escape}");
   expect(await screen.findByLabelText("Active filters")).toBeTruthy();
   await user.click(await screen.findByRole("button", { name: /Kept row/ }));
   expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
@@ -154,7 +155,7 @@ test("each Project keeps its own place, and a ticket trashed meanwhile drops out
   await user.click(
     await screen.findByRole("menuitemcheckbox", { name: "board" }),
   );
-  await user.keyboard("{Escape}");
+  await user.keyboard("{Escape}{Escape}");
   await user.click(await screen.findByRole("button", { name: /Kept row/ }));
   expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
 
@@ -660,7 +661,7 @@ test("Back restores the whole place: the Project filters and open ticket", async
   await user.click(
     await screen.findByRole("menuitemcheckbox", { name: "board" }),
   );
-  await user.keyboard("{Escape}");
+  await user.keyboard("{Escape}{Escape}");
   await user.click(await screen.findByRole("button", { name: /Kept row/ }));
   expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
 
@@ -816,7 +817,9 @@ test("Escape closes a menu over a ticket beside a Chat first, and the ticket sta
   );
 });
 
-test("Escape closes a menu over a ticket beside the Flow first, and the ticket stays", async () => {
+test("Escape closes a menu over a ticket beside the Flow first, and the ticket stays", async ({
+  onTestFinished,
+}) => {
   const user = userEvent.setup();
   const plan = { id: "P-layers", name: "Layered flow", archived: false };
   const tickets = [
@@ -840,6 +843,8 @@ test("Escape closes a menu over a ticket beside the Flow first, and the ticket s
       return bridgeDefault(command, args);
     },
   );
+  const planHeader = watchPlanHeaderWidth();
+  onTestFinished(planHeader.restore);
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: /^Layered flow/ }));
   fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
@@ -862,6 +867,7 @@ test("Escape closes a menu over a ticket beside the Flow first, and the ticket s
   ).toBeTruthy();
   // The Plan stays on Flow while the ticket tab remains open beside it; with
   // Tabs open the view switch folds into a menu showing the current view.
+  act(() => planHeader.narrow());
   expect(screen.getByRole("button", { name: "Flow" })).toBeTruthy();
 });
 
@@ -954,7 +960,7 @@ test("Back to a Documents step whose Document is already open does not reload it
   expect(opened()).toBe(before);
 });
 
-test("a ticket opened from the Documents reader leaves a way back to Documents", async () => {
+test("a ticket link returns to the same Document and its editing session", async () => {
   const user = userEvent.setup();
   const ticket = bulkTicket(1);
   const doc = {
@@ -969,6 +975,7 @@ test("a ticket opened from the Documents reader leaves a way back to Documents",
     if (command === "recent_documents")
       return [{ id: doc.id, heading: doc.title }];
     if (command === "open_document" || command === "show_document") return doc;
+    if (command === "save_document") return { ...doc, title: "Edited reader" };
     if (command === "document_tags") return [];
     if (command === "document_version") return [doc.updated_at, false];
     if (command === "document_row")
@@ -989,15 +996,26 @@ test("a ticket opened from the Documents reader leaves a way back to Documents",
   await user.click(await screen.findByRole("button", { name: "Documents" }));
   await user.click(await screen.findByRole("button", { name: doc.title }));
   await screen.findByRole("heading", { name: doc.title });
-  await user.click(await screen.findByRole("button", { name: /T-KQ1 First/ }));
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  const title = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Title",
+  });
+  const link = screen.getByRole("button", { name: /T-KQ1 First/ });
+  act(() => {
+    fireEvent.change(title, { target: { value: "Edited reader" } });
+    title.setSelectionRange(0, 6);
+    link.focus();
+    fireEvent.click(link);
+  });
   expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
   const wayBack = await screen.findByRole("button", {
     name: "Back to Documents",
   });
   await user.click(wayBack);
-  expect(
-    await screen.findByRole("heading", { name: "Documents" }),
-  ).toBeTruthy();
+  expect(await screen.findByRole("textbox", { name: "Title" })).toBe(title);
+  expect(title).toHaveProperty("value", "Edited reader");
+  expect([title.selectionStart, title.selectionEnd]).toEqual([0, 6]);
+  expect(document.activeElement).toBe(link);
   expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
 });
 
@@ -1105,7 +1123,7 @@ test("a palette jump clears the remembered filters of All tickets that would hid
   await user.click(
     await screen.findByRole("menuitemcheckbox", { name: "board" }),
   );
-  await user.keyboard("{Escape}");
+  await user.keyboard("{Escape}{Escape}");
   expect(await screen.findByLabelText("Active filters")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Untagged row/ })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Trash" }));
@@ -1169,10 +1187,12 @@ test("a palette jump clears only the filters that hide the ticket, for that visi
     await screen.findByRole("menuitemcheckbox", { name: "board" }),
   );
   await user.keyboard("{Escape}");
-  await user.click(await screen.findByRole("button", { name: /^Filters/ }));
+  expect(document.activeElement).toBe(
+    screen.getByRole("menuitem", { name: /^Tags/ }),
+  );
+  expect(screen.queryByLabelText("Active filters")).toBeNull();
   await user.click(await screen.findByRole("menuitem", { name: /^Status/ }));
   await user.click(await screen.findByRole("menuitemradio", { name: /^Todo/ }));
-  await user.keyboard("{Escape}");
   const chips = () => screen.getByLabelText("Active filters").textContent;
   await vi.waitFor(() => {
     expect(chips()).toContain("board");
@@ -1533,7 +1553,7 @@ test("Back never restores a ticket beside a different Chat opened meanwhile", as
   ).toBeNull();
 });
 
-test("minimizing an expanded Inbox Chat returns it beside the Inbox instead of closing it", async () => {
+test("minimizing an expanded Inbox Chat keeps it open and closing it clears the saved Inbox place", async () => {
   const { ChatClientContext } = await import("@/features/chats/client");
   const { createMockChatClient, chatState } =
     await import("@/features/chats/mock-client");
@@ -1592,6 +1612,26 @@ test("minimizing an expanded Inbox Chat returns it beside the Inbox instead of c
     document.querySelector(".ticket-workspace")?.classList.contains("expanded"),
   ).toBe(false);
   expect(screen.getByRole("heading", { name: "Needs approval" })).toBeTruthy();
+
+  fireEvent.keyDown(screen.getByRole("button", { name: "Chat actions" }), {
+    key: "Enter",
+  });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Close Chat" }));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("heading", { name: "Needs approval" }),
+    ).toBeNull(),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Files" }));
+  await screen.findByRole("heading", { name: "Files" });
+  fireEvent.click(screen.getByRole("button", { name: /^Inbox/ }));
+  const row = await screen.findByRole("button", { name: /^Needs approval/ });
+  await act(async () => {});
+  expect(row.closest(".inbox-entry")?.getAttribute("aria-current")).not.toBe(
+    "true",
+  );
+  expect(screen.queryByRole("heading", { name: "Needs approval" })).toBeNull();
 });
 
 test("Back shortcut from Settings returns focus to the sidebar Settings button", async () => {

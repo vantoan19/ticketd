@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { Download, Monitor } from "lucide-react";
+import { Download, Monitor } from "@/features/settings/icons";
 
 import { Button } from "@/components/ui/button";
 import { PathText } from "@/components/ui/path-text";
@@ -195,7 +195,7 @@ export function CodexInstallation({
           className="codex-installation-row"
           leading={
             <SettingsRowTile>
-              {canInstall ? <Download /> : <Monitor />}
+              {canInstall ? <Download size={18} /> : <Monitor size={18} />}
             </SettingsRowTile>
           }
           title={

@@ -1,11 +1,11 @@
 import { workspaceMessages } from "./workspace-messages";
 import { use, useRef, useState, type ReactNode } from "react";
-import { RotateCw } from "lucide-react";
 import { m, useIsPresent } from "motion/react";
 import { Expand, Presence } from "@/components/ui/motion";
 import { blur, exitTransition } from "@/lib/motion-tokens";
 import { useHeldExpand } from "@/components/ui/use-held-expand";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureDetails } from "@/components/ui/failure-alert";
 import { PopoverBody, PopoverFooter } from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -99,7 +99,7 @@ export function WorkspaceBand({
       <div role="status" data-slot="workspace-band" className="workspace-band">
         <PopoverBody>
           <p className="workspace-band-message">
-            <StatusDot tone="attention" size={10} />
+            <StatusDot tone="attention" size={8} />
             <span>{workspaceMessages[state.problem]}</span>
           </p>
         </PopoverBody>
@@ -112,7 +112,7 @@ export function WorkspaceBand({
               disabled={pending}
               onClick={retry}
             >
-              <RotateCw aria-hidden="true" />
+              <DesktopIcon name="RotateCw" size="inherit" />
               Retry
             </Button>
           }
@@ -121,7 +121,12 @@ export function WorkspaceBand({
     );
   }
   return (
-    <div role="status" data-slot="workspace-band" className="workspace-band">
+    <div
+      role="status"
+      data-slot="workspace-band"
+      data-notice="failure"
+      className="workspace-band"
+    >
       <p className="workspace-band-message">
         <StatusDot tone="attention" size={10} />
         <Tooltip content={workspaceMessages[state.problem]} overflowOnly>
@@ -129,13 +134,7 @@ export function WorkspaceBand({
         </Tooltip>
       </p>
       <FailureDetails details={state.details} variant="popover" />
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        disabled={pending}
-        onClick={retry}
-      >
+      <Button type="button" size="sm" disabled={pending} onClick={retry}>
         Retry
       </Button>
     </div>

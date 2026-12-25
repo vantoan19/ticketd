@@ -9,7 +9,7 @@
    truncate. */
 [data-slot="context-menu-content"],
 [data-slot="context-menu-sub-content"] {
-  width: 256px;
+  width: min(256px, calc(100vw - 32px));
 }
 /* Below a 560px window a submenu opens in place of its menu, under a back row
    (drawn on the narrow boards), so nothing overlaps or leaves the window. */

@@ -1,0 +1,29 @@
+.paper-wait {
+  width: min(100%, 8rem);
+  height: auto;
+  color: var(--muted-foreground);
+  animation: paper-wait-fold calc(2 * var(--dur-shimmer)) var(--ease-in-out);
+}
+
+@keyframes paper-wait-fold {
+  0%,
+  100% {
+    opacity: 0;
+    transform: perspective(8rem) rotateY(-35deg) scale(0.85);
+  }
+  24%,
+  80% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+:root[data-motion="instant"] .paper-wait {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .paper-wait {
+    animation: none;
+  }
+}

@@ -37,6 +37,19 @@ fn repository(path: &Path) {
 fn removal_keeps_the_branch_and_retires_the_checkout_from_storage() {
     let temp = TempDir::new().unwrap();
     let (mut workspace, source, checkout) = removal_fixture(&temp);
+    let sibling = temp.path().join("sibling");
+    git(
+        &source,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "sibling",
+            sibling.to_str().unwrap(),
+            "main",
+        ],
+    );
+    std::fs::write(sibling.join("tracked.txt"), "unrelated edits").unwrap();
     let ticket_id = checkout.ticket_id.as_ref().unwrap();
     let chat = workspace
         .create_chat_for_first_message_in_worktree(
@@ -71,6 +84,7 @@ fn removal_keeps_the_branch_and_retires_the_checkout_from_storage() {
     assert!(preview.ignored_paths.is_empty());
     assert_eq!(preview.related_chats, ["Work from the original checkout"]);
     assert!(preview.blocker.is_none());
+    assert!(checkout.path.is_dir());
 
     let review = preview.review.unwrap();
     let result = workspace
@@ -88,7 +102,11 @@ fn removal_keeps_the_branch_and_retires_the_checkout_from_storage() {
             .lines()
             .filter(|line| line.starts_with("worktree "))
             .count(),
-        1
+        2
+    );
+    assert_eq!(
+        std::fs::read_to_string(sibling.join("tracked.txt")).unwrap(),
+        "unrelated edits"
     );
     assert_eq!(
         git(&source, &["rev-parse", "refs/heads/ticketd/cleanup"]),

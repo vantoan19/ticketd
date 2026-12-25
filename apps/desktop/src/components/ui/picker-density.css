@@ -1,0 +1,129 @@
+/* The ticket tab's property row reads as plain muted text, brightening on hover or while open. */
+[data-density~="ticket"]
+  .ticket-context-line
+  .rail-row:not(:has(.ticket-context-tags)),
+[data-density~="ticket"]
+  .ticket-context-add
+  [data-slot="dropdown-menu-trigger"] {
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-weight: 400;
+}
+[data-density~="ticket"]
+  .ticket-context-line
+  .rail-row:not(:has(.ticket-context-tags)):is(:hover, [data-state="open"]),
+[data-density~="ticket"]
+  .ticket-context-add
+  [data-slot="dropdown-menu-trigger"]:is(:hover, [data-state="open"]) {
+  background: transparent;
+  box-shadow: none;
+  color: var(--foreground);
+}
+[data-choice-size="tall"] {
+  --choice-tall-height: 36px;
+}
+
+:is([data-slot="choice-check"], [data-slot="select-item-indicator"]) svg {
+  color: var(--foreground);
+}
+
+/* Compact lists share the field inset and keep search outside the scroll region.
+   The field is a recessed 30px well; the caret marks focus. */
+[data-choice-size="default"] > [data-slot="command-input-wrapper"] {
+  height: 30px;
+  gap: 8px;
+  padding-inline: 8px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: none;
+}
+
+[data-choice-size="default"] [data-slot="command-input"] {
+  height: 100%;
+  padding: 0;
+  outline: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+[data-choice-size="default"]
+  :is([data-slot="command-item"], [data-slot="command-empty"]),
+[data-slot="select-content"] [data-slot="select-item"] {
+  min-height: var(--choice-row-height, var(--control-height));
+  padding-block: 4px;
+  line-height: var(--text-ui-line);
+}
+
+/* Menus with many choices: headings stay, the way to clear the field stays at
+   the bottom. */
+.ui-popover[data-variant="constrained-list"] [cmdk-group-heading] {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 8px;
+  background: var(--popover);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
+
+.pick-count {
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-popover[data-variant="constrained-list"]
+  [data-slot="command-group"]:last-child:has(
+    > [cmdk-group-items] > [cmdk-item][data-value^="No "]:only-child
+  ) {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: var(--popover);
+  box-shadow: 0 -1px 0 var(--group-hairline);
+}
+
+.ui-popover[data-variant="constrained-list"][data-choices]
+  [data-slot="choice-check"]
+  svg {
+  color: var(--ring);
+}
+
+.pick-none {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  margin: 0;
+  padding: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  overflow-wrap: anywhere;
+}
+
+[data-unarmed] [data-slot="command-item"][data-selected="true"] {
+  background: transparent;
+}
+
+[data-unarmed] [data-slot="glide"] {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  [data-choice-size="default"] > [data-slot="command-input-wrapper"],
+  [data-slot="select-content"] [data-slot="select-item"] {
+    min-height: var(--target-coarse);
+  }
+}
+
+/* A choice row reads at the list's own line, also where the row is tall. */
+[data-choice-size] [data-slot="command-item"] {
+  line-height: var(--text-ui-line);
+}

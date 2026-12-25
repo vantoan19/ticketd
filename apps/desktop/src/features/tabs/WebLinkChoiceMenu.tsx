@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { ArrowUpRight, Check, Globe } from "lucide-react";
+import { ArrowUpRight, Check, Globe } from "@/lib/icons";
 import {
   Popover,
   PopoverAnchor,

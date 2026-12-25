@@ -377,10 +377,10 @@ export function panToInclude(
 
 /**
  * The view that fits `bounds` (flow coordinates) into a view of `size` pixels
- * inside `padding`, zoomed within `zoom`. It is React Flow's fit, except for
- * one case: a graph larger than the view at the lowest zoom (Fit never goes
- * below 100%) is aligned to the top and left padding, so the view opens on the
- * start of the graph rather than partway down its middle.
+ * inside `padding`, zoomed within `zoom`. The zoom goes by width alone, so a
+ * tall graph keeps its cards legible. What still overflows is aligned to the
+ * top and left padding, so the view opens on the start of the graph rather than
+ * partway down its middle.
  */
 export function fitViewport(
   bounds: { x: number; y: number; width: number; height: number },
@@ -392,10 +392,7 @@ export function fitViewport(
     width: size.width - padding.left - padding.right,
     height: size.height - padding.top - padding.bottom,
   };
-  const fitted = Math.min(
-    room.width / bounds.width,
-    room.height / bounds.height,
-  );
+  const fitted = room.width / bounds.width;
   const scale = Math.min(zoom.max, Math.max(zoom.min, fitted));
   const place = (
     start: number,

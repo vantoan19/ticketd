@@ -61,14 +61,13 @@ function picker(
   return screen.getByRole("button", { name: /^Claude Code/ });
 }
 
-test("with no model reported, the trigger is the mark and the effort, and never says Default", () => {
+test("with no model reported, the trigger names the harness and the effort, and never says Default", () => {
   const trigger = picker(
     [{ id: "default", label: "Default (recommended)" }],
     "default",
   );
   expect(trigger.getAttribute("aria-label")).toBe("Claude Code, effort Medium");
-  expect(trigger.textContent).toBe("Medium");
-  expect(trigger.querySelector(".chat-control-label")).toBeNull();
+  expect(trigger.textContent).toBe("Claude CodeMedium");
 });
 
 test("a model the harness says it runs is named before the effort", () => {
@@ -93,7 +92,7 @@ test("a model picked by name is named, and a harness with no models names none",
     picker([{ id: "sonnet", label: "Sonnet 5" }], "sonnet").textContent,
   ).toBe("Sonnet 5Medium");
   cleanup();
-  expect(picker([], null).textContent).toBe("Medium");
+  expect(picker([], null).textContent).toBe("Claude CodeMedium");
 });
 
 test("the effort's bars are in the trigger beside its word, for the narrow composer to swap in", () => {
@@ -120,23 +119,23 @@ const hiddenBelow = (selector: string) => {
   return widths[0];
 };
 
-test("Permissions drops its label at 420px before the picker gives up the effort's word at 380px, keeping Ask before edits unclipped", () => {
+test("Permissions drops its label at 510px before the picker gives up the effort's word at 460px, keeping Ask before edits unclipped", () => {
   const permission = hiddenBelow(".chat-permission-label");
   const word = hiddenBelow(".chat-control-effort");
-  expect(word).toBe(380);
+  expect(word).toBe(460);
   expect(permission).toBeGreaterThan(word ?? 0);
-  expect(permission).toBe(420);
+  expect(permission).toBe(510);
   expect(css).toMatch(
     /\.chat-controls > \[data-control="permission"\]\s*\{[^}]*flex:\s*none;/,
   );
 });
 
-test("the bars show beside the effort word at every width and stay visible when the word hides below 380px", () => {
-  expect(css).not.toMatch(
-    /\[data-control\] \.effort-glyph \{\s*display: none;/,
+test("the effort's word stands alone and gives way to its bars below 460px", () => {
+  expect(css).toMatch(
+    /:has\(\.chat-control-effort:not\(:empty\)\) > \.effort-glyph \{\s*display: none;/,
   );
-  expect(css).toMatch(/\[data-control\] \.effort-glyph \{\s*display: block;/);
-  const narrow = /@container \(max-width: 380px\) \{([\s\S]*?\n)\}\n/.exec(css);
+  const narrow = /@container \(max-width: 460px\) \{([\s\S]*?\n)\}\n/.exec(css);
+  expect(narrow?.[1]).toMatch(/\.effort-glyph \{\s*display: block;/);
   expect(narrow?.[1]).toMatch(/\.chat-control-effort \{\s*display: none;/);
 });
 
@@ -318,8 +317,8 @@ test.each([false, true])(
     ) as HTMLElement | null;
     expect(dot).not.toBeNull();
     expect(dot?.getAttribute("aria-hidden")).toBe("true");
-    expect(dot?.style.width).toBe("6px");
-    expect(dot?.style.height).toBe("6px");
+    expect(dot?.style.width).toBe("var(--status-dot-size, 6px)");
+    expect(dot?.style.height).toBe("var(--status-dot-size, 6px)");
 
     expect(
       claudeTab.querySelector(

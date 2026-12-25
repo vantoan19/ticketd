@@ -60,6 +60,13 @@ export function progressSummary(ticket: BrowseTicket) {
   return isFullTicket(ticket) ? ticket.progress_summary : ticket.latest_update;
 }
 
+/** A card or row has no room for names: several blockers read as one count. */
+export function blockedLabel(value: Readiness) {
+  return value.kind === "blocked" && value.more > 0
+    ? `Blocked by ${value.more + 1} tickets`
+    : readinessLabel(value);
+}
+
 /** Visible form: the count comes right after the first blocker so truncation cannot hide it. */
 export function readinessShortLabel(value: Readiness) {
   if (value.kind !== "blocked" || value.more === 0)

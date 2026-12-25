@@ -1,4 +1,4 @@
-import { FileText } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   useCallback,
   useContext,
@@ -35,6 +35,7 @@ export type DocumentTabStageProps = {
    * click can replace it.
    */
   onKeepPreview: () => void;
+  onUnsavedChange?: ((unsaved: boolean) => void) | undefined;
   onTitleChange?: ((title: string) => void) | undefined;
   onOpenDocument?: ((id: string, title?: string) => void) | undefined;
   onOpenTicket?: ((reference: string) => void) | undefined;
@@ -76,6 +77,7 @@ export function DocumentTabStage({
   active,
   preview,
   onKeepPreview,
+  onUnsavedChange,
   onTitleChange,
   onOpenDocument,
   onOpenTicket,
@@ -202,6 +204,7 @@ export function DocumentTabStage({
           onClose={handleClose}
           onSaved={handleSaved}
           onDirtyEdit={handleDirtyEdit}
+          onUnsavedChange={onUnsavedChange}
           onOpenDocument={handleOpenDocument}
           {...(handleOpenTicket && { onOpenTicket: handleOpenTicket })}
           {...(handleOpenPlan && { onOpenPlan: handleOpenPlan })}
@@ -214,7 +217,7 @@ export function DocumentTabStage({
             data-document-reader-bar=""
           >
             <span className="document-reader-bar-identity">
-              <FileText size={15} aria-hidden="true" />
+              <DesktopIcon name="FileText" size={15} />
               <span className="ui-reader-bar-title document-reader-bar-title">
                 Document
               </span>

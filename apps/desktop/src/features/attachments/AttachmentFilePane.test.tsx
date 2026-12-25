@@ -30,6 +30,7 @@ window.ResizeObserver ??= class {
 };
 
 afterEach(() => {
+  vi.restoreAllMocks();
   cleanup();
   vi.resetAllMocks();
 });
@@ -380,6 +381,7 @@ test("the file pane records one open while retrying the same file", async () => 
     "2026-11-28T09:00:00.000Z",
   );
 
+  retry.focus();
   fireEvent.click(retry);
   await waitFor(() => {
     expect(
@@ -387,6 +389,9 @@ test("the file pane records one open while retrying the same file", async () => 
     ).toHaveLength(2);
   });
   await screen.findByRole("button", { name: "Retry" });
+  expect(document.activeElement).toBe(
+    screen.getByRole("group", { name: /Preview screenshot/ }),
+  );
   expect(
     bridge.mock.calls.filter(
       ([command]) => command === "record_attachment_open",
@@ -435,6 +440,40 @@ test("a stale row home stops showing once the loaded preview has no home", async
     await screen.findByRole("img", { name: file.display_name }),
   ).toBeTruthy();
   expect(screen.queryByRole("button", { name: ticket.reference })).toBeNull();
+});
+
+test("a narrow Files pane folds Details away until it is asked for", async () => {
+  setPreference("attachmentDetails", true);
+  serveFile(ticket);
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(
+    await screen.findByRole("button", { name: file.display_name }),
+  );
+  const pane = screen.getByRole("region", { name: file.display_name });
+  await within(pane).findByRole("img", { name: file.display_name });
+  expect(
+    within(pane).queryByRole("complementary", { name: "Details" }),
+  ).toBeNull();
+
+  fireEvent.keyDown(within(pane).getByRole("heading"), { key: "i" });
+  expect(
+    within(pane).getByRole("complementary", { name: "Details" }),
+  ).toBeTruthy();
+});
+
+test("closing Details with its X keeps the keyboard in the file", async () => {
+  setPreference("attachmentDetails", true);
+  serveFile(ticket);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(
+    await screen.findByRole("button", { name: file.display_name }),
+  );
+  const pane = screen.getByRole("region", { name: file.display_name });
+  fireEvent.click(
+    await within(pane).findByRole("button", { name: "Close details" }),
+  );
+  expect(pane.contains(document.activeElement)).toBe(true);
 });
 
 test("I opens Details, and Files and the viewer remember the same choice", async () => {

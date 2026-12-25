@@ -1,15 +1,34 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { currentHeading, OUTLINE_MINIMUM } from "@/features/markdown/outline";
 import { revealTicketDescription } from "./description-navigation";
 import { scrollDetailToElement } from "./detail-scroll";
+import { TicketRailToggle } from "./RailSection";
 
 type Heading = { offset: number; text: string; level: number };
 
 const READING_BAND_OFFSET = 120;
 const JUMP_SETTLE_MS = 700;
+const LATEST_UPDATE_OFFSET = -106;
+const DESCRIPTION_OFFSET = -105;
 const SECTION_LANDMARKS = [
+  {
+    offset: LATEST_UPDATE_OFFSET,
+    selector:
+      '.ticket-decision-card:is([aria-label="Latest update"], [aria-label="Ready for review"], [aria-label="Request from an agent"], [aria-label="Done"], [aria-label="Sent back"])',
+  },
+  {
+    offset: DESCRIPTION_OFFSET,
+    selector: ".ticket-description",
+    label: "Description",
+  },
   {
     offset: -104,
     selector: 'section.subtickets [data-slot="section-header"] h2',
@@ -19,8 +38,17 @@ const SECTION_LANDMARKS = [
     selector: 'section.evidence-section [data-slot="section-header"] h2',
   },
   {
+    offset: -101.5,
+    selector: "section:has(> .ticket-runs) h2",
+  },
+  {
     offset: -102,
     selector: 'section.ticket-files [data-slot="section-header"] h2',
+  },
+  {
+    offset: -102.5,
+    selector: "section.source-conversation h2",
+    label: "Discussion",
   },
   {
     offset: -103,
@@ -40,12 +68,18 @@ function headingLabelText(element: HTMLElement): string {
 export function TicketOutline({
   column,
   ticketId,
+  placement,
 }: {
   column: RefObject<HTMLDivElement | null>;
   ticketId: string;
+  /** A description with its own headings leads the rail with them; a short
+      one lists the page's sections at the rail's end. */
+  placement?: "lead" | "trailing";
 }) {
   const [headings, setHeadings] = useState<Heading[]>([]);
   const [current, setCurrent] = useState<number>();
+  const [outlineOpen, setOutlineOpen] = useState(true);
+  const outlineId = useId();
   const [expandedForTicket, setExpandedForTicket] = useState<string | null>(
     null,
   );
@@ -70,7 +104,12 @@ export function TicketOutline({
           ? bounds.top
           : Number.POSITIVE_INFINITY;
       });
-      const index = currentHeading(offsets, line);
+      // Scrolled to the end, the last section can no longer reach the line.
+      const end =
+        scroller.scrollHeight > scroller.clientHeight &&
+        scroller.scrollTop > 0 &&
+        scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1;
+      const index = end ? tracked.length - 1 : currentHeading(offsets, line);
       const visible = index === null ? undefined : tracked[index]?.offset;
       if (
         chosen.current &&
@@ -91,17 +130,14 @@ export function TicketOutline({
     const read = () => {
       // Folded sections keep their headings in the DOM, so a heading can take
       // the reader to a section whose disclosure has not been opened yet.
-      const markdownElements = Array.from(
+      const described = Array.from(
         content.querySelectorAll<HTMLElement>(
           ".ticket-description [data-heading-offset]",
         ),
       );
-      if (markdownElements.length < OUTLINE_MINIMUM) {
-        tracked = [];
-        sectionTargets.current.clear();
-        setHeadings((previous) => (previous.length === 0 ? previous : []));
-        return;
-      }
+      // Only a long description lists its own headings.
+      const markdownElements =
+        described.length >= OUTLINE_MINIMUM ? described : [];
       const nextTracked: {
         element: HTMLElement;
         offset: number;
@@ -115,16 +151,33 @@ export function TicketOutline({
       }));
       const nextTargets = new Map<number, HTMLElement>();
       for (const landmark of SECTION_LANDMARKS) {
+        if (
+          landmark.offset === DESCRIPTION_OFFSET &&
+          markdownElements.length > 0
+        )
+          continue;
         const headingEl = content.querySelector<HTMLElement>(landmark.selector);
         if (!headingEl || headingEl.closest("[hidden]")) continue;
         nextTargets.set(landmark.offset, headingEl);
         nextTracked.push({
           element: headingEl,
           offset: landmark.offset,
-          text: headingLabelText(headingEl),
+          text:
+            "label" in landmark
+              ? landmark.label
+              : landmark.offset === LATEST_UPDATE_OFFSET
+                ? (headingEl.getAttribute("aria-label") ?? "")
+                : headingLabelText(headingEl),
           level: 2,
         });
       }
+      nextTracked.sort(({ element: a }, { element: b }) =>
+        a === b
+          ? 0
+          : a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING
+            ? -1
+            : 1,
+      );
       sectionTargets.current = nextTargets;
       tracked = nextTracked.map(({ element, offset }) => ({ element, offset }));
       const next = nextTracked.map(({ offset, text, level }) => ({
@@ -154,7 +207,7 @@ export function TicketOutline({
       childList: true,
       subtree: true,
       characterData: true,
-      attributeFilter: ["hidden", "data-heading-offset"],
+      attributeFilter: ["aria-label", "hidden", "data-heading-offset"],
     });
     const sizes =
       typeof ResizeObserver === "undefined"
@@ -177,18 +230,26 @@ export function TicketOutline({
     };
   }, [column, ticketId]);
 
+  // Description headings have document offsets; page sections are negative.
+  const long = headings.some(({ offset }) => offset >= 0);
   if (headings.length < OUTLINE_MINIMUM) return null;
+  if (placement && long !== (placement === "lead")) return null;
+  // The newest update sits above the headings it would be listed with.
+  const listed = long
+    ? headings.filter(({ offset }) => offset !== LATEST_UPDATE_OFFSET)
+    : headings;
   const sectionLevel = Math.max(
     2,
-    Math.min(...headings.map(({ level }) => level)),
+    Math.min(...listed.map(({ level }) => level)),
   );
-  const topHeadings = headings.filter(({ level }) => level <= sectionLevel);
-  const subCount = headings.length - topHeadings.length;
+  const topHeadings = listed.filter(({ level }) => level <= sectionLevel);
+  const subCount = listed.length - topHeadings.length;
   const visibleHeadings =
-    subheadingsOpen || subCount === 0 ? headings : topHeadings;
+    subheadingsOpen || subCount === 0 ? listed : topHeadings;
 
   // When subheadings are folded, keep highlighting the enclosing top-level section.
-  let displayedCurrent = current;
+  let displayedCurrent =
+    long && current === LATEST_UPDATE_OFFSET ? listed[0]?.offset : current;
   if (!subheadingsOpen && current !== undefined) {
     const activeIndex = headings.findIndex(({ offset }) => offset === current);
     if (activeIndex >= 0 && headings[activeIndex]!.level > sectionLevel) {
@@ -204,69 +265,84 @@ export function TicketOutline({
   return (
     <nav className="ticket-outline" aria-label="On this page">
       <div className="ticket-outline-header">
-        <h2 className="ticket-rail-heading">On this page</h2>
-        <span className="ticket-outline-count">{headings.length}</span>
+        <h2 className="ticket-rail-heading">
+          <TicketRailToggle
+            controls={outlineId}
+            expanded={outlineOpen}
+            onToggle={() => setOutlineOpen((open) => !open)}
+          >
+            On this page
+          </TicketRailToggle>
+        </h2>
+        {long && <span className="ticket-outline-count">{listed.length}</span>}
       </div>
-      <ul>
-        {visibleHeadings.map(({ text, level, offset }) => (
-          <li key={offset} data-subsection={level > sectionLevel || undefined}>
-            <Button
-              type="button"
-              variant="ghost"
-              size="compact"
-              title={text}
-              aria-current={
-                displayedCurrent === offset ? "location" : undefined
-              }
-              onClick={() => {
-                chosen.current = {
-                  offset,
-                  until: Date.now() + JUMP_SETTLE_MS,
-                };
-                setCurrent(offset);
-                if (offset < 0) {
-                  const target = sectionTargets.current.get(offset);
-                  const scroller =
-                    column.current?.closest<HTMLElement>(".detail-scroll");
-                  if (target) {
-                    target.tabIndex = -1;
-                    target.focus({ preventScroll: true });
-                    if (scroller) scrollDetailToElement(scroller, target, 24);
-                  }
-                } else {
-                  revealTicketDescription(ticketId, { headingOffset: offset });
-                }
-              }}
+      <div id={outlineId} className="ticket-outline-body" hidden={!outlineOpen}>
+        <ul>
+          {visibleHeadings.map(({ text, level, offset }) => (
+            <li
+              key={offset}
+              data-subsection={level > sectionLevel || undefined}
             >
-              {text}
-            </Button>
-          </li>
-        ))}
-      </ul>
-      {subCount > 0 && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="compact"
-          aria-expanded={subheadingsOpen}
-          onClick={() =>
-            setExpandedForTicket((prev) =>
-              prev === ticketId ? null : ticketId,
-            )
-          }
-        >
-          {subheadingsOpen ? (
-            <ChevronUp aria-hidden="true" />
-          ) : (
-            <ChevronDown aria-hidden="true" />
-          )}
-          <span>
-            {subheadingsOpen
-              ? "Hide subheadings"
-              : `+${subCount} ${subCount === 1 ? "subheading" : "subheadings"}`}
-          </span>
-        </Button>
-      )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="compact"
+                title={text}
+                aria-current={
+                  displayedCurrent === offset ? "location" : undefined
+                }
+                onClick={() => {
+                  chosen.current = {
+                    offset,
+                    until: Date.now() + JUMP_SETTLE_MS,
+                  };
+                  setCurrent(offset);
+                  if (offset < 0) {
+                    const target = sectionTargets.current.get(offset);
+                    const scroller =
+                      column.current?.closest<HTMLElement>(".detail-scroll");
+                    if (target) {
+                      target.tabIndex = -1;
+                      target.focus({ preventScroll: true });
+                      if (scroller) scrollDetailToElement(scroller, target, 24);
+                    }
+                  } else {
+                    revealTicketDescription(ticketId, {
+                      headingOffset: offset,
+                    });
+                  }
+                }}
+              >
+                {text}
+              </Button>
+            </li>
+          ))}
+        </ul>
+        {subCount > 0 && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            aria-expanded={subheadingsOpen}
+            onClick={() =>
+              setExpandedForTicket((prev) =>
+                prev === ticketId ? null : ticketId,
+              )
+            }
+          >
+            {subheadingsOpen ? (
+              <DesktopIcon name="ChevronUp" size={14} />
+            ) : (
+              <DesktopIcon name="ChevronDown" size={14} />
+            )}
+            <span>
+              {subheadingsOpen
+                ? "Hide subheadings"
+                : `+${subCount} ${subCount === 1 ? "subheading" : "subheadings"}`}
+            </span>
+          </Button>
+        )}
+      </div>
     </nav>
   );
 }

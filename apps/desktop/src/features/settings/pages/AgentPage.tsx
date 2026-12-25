@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bot, ExternalLink, UserRound } from "lucide-react";
+import { Bot, ExternalLink, UserRound } from "@/features/settings/icons";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { PathText } from "@/components/ui/path-text";
@@ -234,7 +234,7 @@ function AgentSignIn({
         <SettingsRow
           leading={
             <SettingsRowTile>
-              <UserRound />
+              <UserRound size={18} />
             </SettingsRowTile>
           }
           title={

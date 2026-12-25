@@ -10,12 +10,13 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import type { Project } from "@/lib/api/client";
+import type { Project, Ticket } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
 import { DraftRecoveryProvider } from "@/lib/draft-recovery";
 import type { DraftRetention } from "@/lib/api/attachments";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { CreateTicketDialog } from "./CreateTicketDialog";
+import { ticketFor } from "./open-ticket/parts/ticket-fixture";
 
 // The description editor and its source editor load lazily. Load them once up front so no test waits on
 // the import, which is slow when many test files start together.
@@ -207,7 +208,7 @@ test("the empty description says what to write and that Markdown works", async (
     name: "Description rich text",
   });
   expect(editor.style.getPropertyValue("--editor-placeholder")).toBe(
-    '"Markdown works here; type / for blocks."',
+    '"Add a description or type / for blocks"',
   );
 });
 
@@ -230,7 +231,22 @@ test("the primary shortcut hint names the platform modifier", () => {
   render(<Harness create={vi.fn()} />);
   const button = screen.getByRole("button", { name: /^Create ticket/ });
   expect(button.textContent).toBe("Create ticketCtrl+Enter");
+  expect(button.getAttribute("aria-keyshortcuts")).toBe("Control+Enter");
   vi.restoreAllMocks();
+});
+
+test("the first submission keeps the Create ticket label while a save is pending", async () => {
+  const create = vi.fn(() => new Promise<string>(() => {}));
+  render(<Harness create={create} />);
+  const title = screen.getByRole("textbox", { name: "Title" });
+  fireEvent.change(title, { target: { value: "Pending ticket" } });
+  const primary = screen.getByRole("button", { name: "Create ticket" });
+  fireEvent.click(primary);
+  await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(screen.getByRole("button", { name: "Create ticket" })).toBe(primary);
+  expect(primary.getAttribute("aria-busy")).toBe("true");
+  fireEvent.keyDown(primary, { key: "Enter", ctrlKey: true });
+  expect(create).toHaveBeenCalledOnce();
 });
 
 test("opening from a project scope preselects that project", () => {
@@ -512,7 +528,7 @@ test("a lost-response submission reuses its request ID and follow choice after r
       theme: "system",
       openTickets: "split",
       ticketLayout: "list",
-      sidebarCollapsed: false,
+      sidebar: "auto",
       ticketRows: "detailed",
       followCreated: false,
     }),
@@ -795,6 +811,102 @@ test("Searching blockers waits 300 ms before appearing in DraftBlockerPicker", a
     await act(async () => resolveSearch([]));
     expect(screen.queryByText("Searching blockers…")).toBeNull();
     expect(screen.getByText("No matches")).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("only current search results can become draft blockers", async () => {
+  vi.useFakeTimers();
+  try {
+    const alpha = ticketFor("T-KQ12", { title: "Alpha" });
+    const bravo = ticketFor("T-KQ13", { title: "Bravo" });
+    const suggestions = Array.from({ length: 10 }, (_, i) =>
+      ticketFor(`T-RX${i + 1}`, { title: `Suggestion ${i + 1}` }),
+    );
+    const trashed = ticketFor("T-KQ14", { title: "In Trash", trashed: true });
+    const lookups: {
+      query: unknown;
+      resolve: (tickets: Ticket[]) => void;
+      reject: (error: Error) => void;
+    }[] = [];
+    const base = answers.invoke.getMockImplementation()!;
+    answers.invoke.mockImplementation(async (command, args) => {
+      if (command === "show_ticket") return bravo;
+      if (command === "search_tickets")
+        return new Promise<Ticket[]>((resolve, reject) => {
+          lookups.push({ query: args?.query, resolve, reject });
+        });
+      return base(command, args);
+    });
+    const advance = () => act(() => vi.advanceTimersByTimeAsync(150));
+    render(<Harness create={vi.fn()} />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    fireEvent.click(screen.getByRole("button", { name: "Blocked by: none" }));
+    const input = screen.getByRole("combobox", { name: "Blocked by choices" });
+    const type = (value: string) =>
+      fireEvent.change(input, { target: { value } });
+    const alphaRow = () => screen.queryByRole("option", { name: /Alpha/ });
+    const expectUnchosen = () => {
+      const stale = alphaRow();
+      if (stale) fireEvent.click(stale);
+      expect(
+        screen.getByRole("button", { name: "Blocked by: none" }),
+      ).toBeTruthy();
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(
+        screen.getByRole("button", { name: "Blocked by: none" }),
+      ).toBeTruthy();
+      expect(alphaRow()).toBeNull();
+    };
+
+    await advance();
+    await act(async () => lookups[0]!.resolve([...suggestions, trashed]));
+    expect(lookups[0]!.query).toBe("");
+    expect(screen.getAllByRole("option")).toHaveLength(10);
+    type("Alpha");
+    await advance();
+    await act(async () => lookups[1]!.resolve([alpha]));
+    expect(alphaRow()).toBeTruthy();
+
+    type("Bravo");
+    expectUnchosen();
+    await advance();
+    await act(async () => lookups[2]!.reject(new Error("Lookup unavailable")));
+    expectUnchosen();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expectUnchosen();
+    await advance();
+    await act(async () => lookups[3]!.resolve([bravo, trashed]));
+    fireEvent.click(screen.getByRole("option", { name: /Bravo/ }));
+    expect(
+      screen.getByRole("button", { name: "Blocked by: T-KQ13" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /In Trash/ })).toBeNull();
+
+    type("Alpha");
+    expect(alphaRow()).toBeNull();
+    await advance();
+    type("t-kq13");
+    await advance();
+    await act(async () =>
+      lookups[5]!.resolve([
+        ticketFor("T-KQ11", { title: "Mentions T-KQ13" }),
+        bravo,
+      ]),
+    );
+    await act(async () => lookups[4]!.resolve([alpha]));
+    expect(alphaRow()).toBeNull();
+    expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual(
+      ["T-KQ13Bravo", "T-KQ11Mentions T-KQ13"],
+    );
+    type("No matches");
+    fireEvent.click(
+      screen.getByRole("option", { name: /T-KQ13.*Selected blocker/ }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Blocked by: none" }),
+    ).toBeTruthy();
   } finally {
     vi.useRealTimers();
   }

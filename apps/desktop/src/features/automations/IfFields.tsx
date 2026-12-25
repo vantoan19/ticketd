@@ -1,4 +1,4 @@
-import { Check, CircleDot, Folder, Tag, X } from "lucide-react";
+import { Check, CircleDot, Folder, Tag, X } from "@/lib/icons";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { Button } from "@/components/ui/button";
 import {

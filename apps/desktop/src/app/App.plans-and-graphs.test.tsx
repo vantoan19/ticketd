@@ -167,12 +167,12 @@ test("Plans rows show counts, status words and the latest member change", async 
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Plans" }));
   const rows = await screen.findByRole("list", { name: "Active Plans" });
-  expect(await within(rows).findByText("4 of 10")).toBeTruthy();
+  expect(await within(rows).findByText("4 of 10 done")).toBeTruthy();
   expect(
     within(rows).getByText("1 in review · 2 in progress · 2 ready · 1 blocked"),
   ).toBeTruthy();
   expect(within(rows).queryByText("Desktop app")).toBeNull();
-  expect(within(rows).queryByText("Ship together")).toBeNull();
+  expect(within(rows).getByText("Ship together")).toBeTruthy();
   expect(within(rows).queryByText("Launch specification")).toBeNull();
   expect(rows.querySelector("time")?.getAttribute("datetime")).toBe(
     "2026-02-01T00:00:00Z",
@@ -279,7 +279,7 @@ test("a canceled-only Plan can be archived and has no invented time", async () =
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Plans" }));
   const cards = await screen.findByRole("list", { name: "Active Plans" });
-  expect(await within(cards).findByText("0 of 0")).toBeTruthy();
+  expect(await within(cards).findByText("0 of 0 done")).toBeTruthy();
   expect(
     within(cards).getByText("No open tickets · ready to archive"),
   ).toBeTruthy();
@@ -958,30 +958,29 @@ test("Document sync metadata survives floating Saved feedback and waits for Driv
   expect(metadata.textContent).toBe("Saved on this computer");
   const stateRow = metadata.closest(".document-meta") as HTMLElement;
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
     target: { value: "Sync safety revised" },
   });
   const bar = screen.getByRole("group", { name: "Edit controls" });
-  expect(await within(bar).findByText("Saving…")).toBeTruthy();
+  await act(async () => vi.advanceTimersByTimeAsync(400));
+  expect(within(bar).getByText("Saving…")).toBeTruthy();
   expect(within(stateRow).queryByText("Synced to Drive")).toBeNull();
-  await vi.waitFor(() =>
-    expect(bridge.invoke).toHaveBeenCalledWith(
-      "save_document",
-      expect.objectContaining({ title: "Sync safety revised" }),
-    ),
+  expect(bridge.invoke).toHaveBeenCalledWith(
+    "save_document",
+    expect.objectContaining({ title: "Sync safety revised" }),
   );
   await act(async () => finishSave());
-  expect(await within(bar).findByText("Saved")).toBeTruthy();
+  expect(within(bar).getByText("Saved")).toBeTruthy();
   expect(
     screen.getByRole("status", { name: "Document sync status" }).textContent,
   ).toBe("Saved on this computer");
   expect(within(stateRow).queryByText("Synced to Drive")).toBeNull();
   uploaded = true;
   act(() => syncPush.send(syncStatus()));
-  expect(await within(stateRow).findByText("Synced to Drive")).toBeTruthy();
-  await vi.waitFor(() => expect(within(bar).queryByText("Saved")).toBeNull(), {
-    timeout: 4000,
-  });
+  expect(within(stateRow).getByText("Synced to Drive")).toBeTruthy();
+  await act(async () => vi.advanceTimersByTimeAsync(3000));
+  expect(within(bar).queryByText("Saved")).toBeNull();
   expect(
     screen
       .getByRole("status", { name: "Document sync status" })
@@ -992,7 +991,7 @@ test("Document sync metadata survives floating Saved feedback and waits for Driv
   expect(screen.queryByRole("group", { name: "Edit controls" })).toBeNull();
 });
 
-test("the Workspace graph is hidden from desktop navigation by default", async () => {
+test("an unavailable Workspace graph is left out of desktop navigation", async () => {
   const plan = { id: "P-example", name: "Example Plan", archived: false };
   const ticket = bulkTicket(1, { plan_id: plan.id });
   bridge.invoke.mockImplementation(
@@ -1075,7 +1074,7 @@ test("Plan Flow uses all members, selects only incident edges, opens tickets and
   const rect = vi
     .spyOn(Element.prototype, "getBoundingClientRect")
     .mockImplementation(function (this: Element) {
-      const reference = this.getAttribute("aria-label")?.split(" ")[0];
+      const reference = this.getAttribute("data-step");
       const index = reference === "T-KQ1" ? 1 : reference === "T-KQ2" ? 2 : 0;
       const x = index * 344;
       return {
@@ -1152,38 +1151,47 @@ test("Plan Flow uses all members, selects only incident edges, opens tickets and
   fireEvent.click(await screen.findByRole("button", { name: /^Flow example/ }));
   fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
   const flow = await screen.findByRole("region", { name: "Plan Flow" });
-  const now = within(flow).getByRole("region", { name: "Can start" });
+  const now = within(flow).getByRole("region", { name: "Now" });
   expect(
     (await within(now).findAllByRole("button")).map((button) =>
-      button.getAttribute("aria-label"),
+      button.getAttribute("data-step"),
     ),
-  ).toEqual(["T-KQ15 Drop indicator", "T-KQ14 Draggable ghost"]);
-  const next = within(flow).getByRole("region", { name: "After one step" });
+  ).toEqual(["T-KQ15", "T-KQ14"]);
+  expect(
+    within(now).getByRole("button", { name: "T-KQ15 Drop indicator" }),
+  ).toBeTruthy();
+  expect(
+    within(now).getByRole("button", { name: "T-KQ14 Draggable ghost" }),
+  ).toBeTruthy();
+  const next = within(flow).getByRole("region", { name: "Next" });
   const selected = within(next).getByRole("button", {
-    name: "T-KQ1 In progress Stable columns",
+    name: "T-KQ1 Stable columns",
   });
+  expect(selected.getAttribute("aria-description")).toContain("In progress");
   fireEvent.click(selected);
-  expect(flow.querySelectorAll("[data-hot]")).toHaveLength(3);
+  expect(flow.querySelectorAll("g[data-lit]")).toHaveLength(3);
   const ready = within(now).getByRole("button", { name: /T-KQ15/ });
   fireEvent.click(ready);
-  expect(flow.querySelectorAll("[data-hot]")).toHaveLength(1);
+  expect(flow.querySelectorAll("g[data-lit]")).toHaveLength(1);
   fireEvent.keyDown(ready, { key: "j" });
-  expect(document.activeElement?.getAttribute("aria-label")).toContain(
-    "T-KQ14",
-  );
+  expect(document.activeElement?.getAttribute("data-step")).toBe("T-KQ14");
   fireEvent.keyDown(document.activeElement!, { key: "Enter" });
   expect(
     await screen.findByRole("button", { name: "Open T-KQ14 as main view" }),
   ).toBeTruthy();
   // The Plan stays on Flow with the card selected while T-KQ14 opens in its Tabs panel.
-  expect(screen.getByRole("button", { name: "Flow" })).toBeTruthy();
+  expect(
+    screen.getByRole("radio", { name: "Flow", checked: true }),
+  ).toBeTruthy();
   expect(
     screen
       .getByRole("button", { name: /^T-KQ14 / })
       .getAttribute("aria-pressed"),
   ).toBe("true");
-  // Closing the ticket tab returns to the full Flow with the card still selected.
-  fireEvent.click(screen.getByRole("button", { name: "Close T-KQ14" }));
+  // Closing the ticket tab returns to the selected card in the full Flow.
+  const close = screen.getByRole("button", { name: "Close T-KQ14" });
+  close.focus();
+  fireEvent.click(close);
   await vi.waitFor(() =>
     expect(
       screen.queryByRole("button", { name: "Open T-KQ14 as main view" }),
@@ -1191,7 +1199,11 @@ test("Plan Flow uses all members, selects only incident edges, opens tickets and
   );
   const returned = screen.getByRole("button", { name: /^T-KQ14 / });
   expect(returned.getAttribute("aria-pressed")).toBe("true");
-  expect(screen.getByRole("button", { name: "Flow" })).toBeTruthy();
+  expect(document.activeElement).toBe(returned);
+  expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
+  expect(
+    screen.getByRole("radio", { name: "Flow", checked: true }),
+  ).toBeTruthy();
   const cardBeforeNavigation = await screen.findByRole("button", {
     name: "T-KQ15 Drop indicator",
   });
@@ -1283,7 +1295,10 @@ test("A Flow card opens beside the Flow, and the close button returns to the ful
       screen.queryByRole("button", { name: "Open T-KQ2 as main view" }),
     ).toBeNull(),
   );
-  expect(screen.getByRole("button", { name: "Flow" })).toBeTruthy();
+  expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
+  expect(
+    screen.getByRole("radio", { name: "Flow", checked: true }),
+  ).toBeTruthy();
   expect(
     screen
       .getByRole("button", { name: "T-KQ2 Second" })
@@ -1343,8 +1358,10 @@ test("Plan List and Board ticket clicks open preview tabs in the Plan Tabs panel
   expect(
     await screen.findByRole("button", { name: "Open T-KQ1 as main view" }),
   ).toBeTruthy();
-  // Plan stays the main object (the List view menu remains visible, not full ticket detail heading).
-  expect(screen.getByRole("button", { name: "List" })).toBeTruthy();
+  // Plan stays the main object: its view switch stays, not the full ticket heading.
+  expect(
+    screen.getByRole("radio", { name: "List", checked: true }),
+  ).toBeTruthy();
   expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
 
   // Clicking a second ticket row replaces the shared preview tab.
@@ -1399,7 +1416,7 @@ test("Flow refuses to invent lanes when a Plan exceeds its bounded member window
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Plans" }));
   const cards = await screen.findByRole("list", { name: "Active Plans" });
-  expect(await within(cards).findByText("0 of 501")).toBeTruthy();
+  expect(await within(cards).findByText("0 of 501 done")).toBeTruthy();
   expect(within(cards).getByText("501 ready")).toBeTruthy();
   expect(within(cards).queryByText("Ready to wrap up")).toBeNull();
   fireEvent.click(
@@ -1506,16 +1523,18 @@ test("Flow loads members beyond the first page before deriving blocking depth", 
   fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
   const flow = await screen.findByRole("region", { name: "Plan Flow" });
   expect(
-    await within(
-      within(flow).getByRole("region", { name: "Can start" }),
-    ).findByRole("button", { name: "T-KQ52 Flow member 52" }),
+    await within(within(flow).getByRole("region", { name: "Now" })).findByRole(
+      "button",
+      { name: "T-KQ52 Flow member 52" },
+    ),
   ).toBeTruthy();
   expect(
-    within(
-      within(flow).getByRole("region", { name: "After one step" }),
-    ).getByRole("button", { name: "T-KQ1 Flow member 1" }),
+    within(within(flow).getByRole("region", { name: "Next" })).getByRole(
+      "button",
+      { name: "T-KQ1 Flow member 1" },
+    ),
   ).toBeTruthy();
-  expect(within(flow).getByText("Waits on T-KQ52")).toBeTruthy();
+  expect(within(flow).getByText("Needs T-KQ52")).toBeTruthy();
 });
 
 test("Workspace graph bounds many Plan reads and exposes omitted islands for explicit expansion", async ({
@@ -2335,28 +2354,32 @@ test("reading a ticket’s latest update preserves the unseen state of its idle 
 });
 
 test.each([null, "codex"])(
-  "a Todo ticket does not show an idle update card (attribution: %s)",
+  "a Todo ticket leads with its latest report (attribution: %s)",
   async (editing_agent) => {
     const tickets = paletteTickets();
-    bridge.invoke.mockImplementation((command: string, args: unknown) =>
-      command === "find_tickets"
-        ? tickets
-        : command === "show_ticket"
-          ? tickets[1]
-          : command === "latest_update"
-            ? {
-                activity_id: "update",
-                editing_agent,
-                brief: {
-                  text: "Kept the description steady",
-                  truncated: false,
-                },
-                reported_at: "2026-11-16T00:00:00Z",
-                updated_at: "2026-11-16T00:00:00Z",
-                supporting_document_id: null,
-              }
-            : bridgeDefault(command, args as undefined),
-    );
+    const report = "Kept the description steady";
+    const activity = {
+      id: "update",
+      ticket_id: tickets[1]!.id,
+      editing_agent,
+      brief: report,
+      reported_at: "2026-11-16T00:00:00Z",
+      updated_at: "2026-11-16T00:00:00Z",
+      supporting_document_id: null,
+    };
+    bridge.invoke.mockImplementation((command: string, args: unknown) => {
+      if (command === "find_tickets") return tickets;
+      if (command === "show_ticket") return tickets[1];
+      if (command === "latest_update")
+        return {
+          ...activity,
+          activity_id: activity.id,
+          brief: { text: report, truncated: false },
+        };
+      if (command === "activity_feed") return [{ type: "authored", activity }];
+      if (command === "get_activity") return activity;
+      return bridgeDefault(command, args as undefined);
+    });
     render(<App />);
     fireEvent.click(
       await screen.findByRole("button", { name: /Focused Ticket/ }),
@@ -2367,7 +2390,19 @@ test.each([null, "codex"])(
         screen.queryByRole("status", { name: "Loading ticket agent context" }),
       ).toBeNull(),
     );
-    expect(screen.queryByRole("region", { name: "Latest update" })).toBeNull();
+    const card = within(
+      await screen.findByRole("region", { name: "Latest update" }),
+    );
+    expect(await card.findByText(report)).toBeTruthy();
+    expect(card.getByText(editing_agent ?? "You")).toBeTruthy();
+    expect(card.getByRole("button", { name: "Reply" })).toBeTruthy();
+    expect(
+      await screen.findByRole("button", { name: /Latest update.*shown above/ }),
+    ).toBeTruthy();
+    expect(screen.getAllByText(report)).toHaveLength(1);
+    expect(
+      screen.queryByRole("button", { name: /^(Move to Done|Send back)$/ }),
+    ).toBeNull();
   },
 );
 
@@ -2611,6 +2646,11 @@ test.each(["All tickets", "Plan"])(
       }),
     );
     await user.keyboard("{Escape}");
+    expect(document.activeElement).toBe(
+      screen.getByRole("menuitem", { name: /^Tags/ }),
+    );
+    expect(screen.queryByLabelText("Active filters")).toBeNull();
+    await user.keyboard("{Escape}");
     const bar = await screen.findByLabelText("Active filters");
     expect(bar.textContent).toContain("Tagsboard and ui");
     await vi.waitFor(() => {
@@ -2637,44 +2677,46 @@ test.each(["All tickets", "Plan"])(
   },
 );
 
-test("leaving a focused filter submenu cancels the earlier pointer hover opening intent", async () => {
-  bridge.invoke.mockImplementation((command: string, args?: object) => {
-    if (command === "search_tags") return ["board", "ui"];
-    if (command === "find_tickets")
-      return [bulkTicket(1, { title: "Intent row" })];
-    return bridgeDefault(command, args);
-  });
-  render(<App />);
-  await screen.findByRole("button", { name: /Intent row/ });
-  vi.useFakeTimers({ shouldAdvanceTime: true });
-  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTimeAsync });
-  try {
-    await user.click(screen.getByRole("button", { name: "Filters" }));
-    const tags = screen.getByRole("menuitem", { name: "Tags" });
-    await user.hover(tags);
-    await user.click(tags);
-    await user.keyboard("{ArrowRight}");
-    expect(document.activeElement).toBe(
-      screen.getByRole("menuitemcheckbox", { name: "board" }),
-    );
-    await user.keyboard("{ArrowLeft}");
-    expect(screen.queryByRole("menu", { name: "Tags" })).toBeNull();
-    expect(document.activeElement).toBe(tags);
-    // The old hover timer must not reopen a submenu the person just left.
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(101);
+test.each(["ArrowLeft", "Escape"])(
+  "a filter submenu stays dismissed after %s and an earlier hover timer",
+  async (exitKey) => {
+    bridge.invoke.mockImplementation((command: string, args?: object) => {
+      if (command === "search_tags") return ["board", "ui"];
+      if (command === "find_tickets")
+        return [bulkTicket(1, { title: "Intent row" })];
+      return bridgeDefault(command, args);
     });
-    expect(screen.queryByRole("menu", { name: "Tags" })).toBeNull();
-    expect(document.activeElement).toBe(tags);
-    await user.keyboard("{ArrowRight}");
-    expect(screen.getByRole("menu", { name: "Tags" })).toBeTruthy();
-    expect(document.activeElement).toBe(
-      screen.getByRole("menuitemcheckbox", { name: "board" }),
-    );
-  } finally {
-    vi.useRealTimers();
-  }
-});
+    render(<App />);
+    await screen.findByRole("button", { name: /Intent row/ });
+    await userEvent.click(screen.getByRole("button", { name: "Filters" }));
+    vi.useFakeTimers();
+    try {
+      const tags = screen.getByRole("menuitem", { name: "Tags" });
+      fireEvent.pointerMove(tags, { pointerType: "mouse" });
+      fireEvent.click(tags);
+      fireEvent.keyDown(tags, { key: "ArrowRight" });
+      const choice = screen.getByRole("menuitemcheckbox", { name: "board" });
+      expect(document.activeElement).toBe(choice);
+      fireEvent.keyDown(choice, { key: exitKey });
+      expect(screen.queryByRole("menu", { name: "Tags" })).toBeNull();
+      expect(document.activeElement).toBe(tags);
+      fireEvent.keyDown(tags, { key: "ArrowLeft" });
+      // The old hover timer must not reopen a submenu the person just left.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(101);
+      });
+      expect(screen.queryByRole("menu", { name: "Tags" })).toBeNull();
+      expect(document.activeElement).toBe(tags);
+      fireEvent.keyDown(tags, { key: "ArrowRight" });
+      expect(screen.getByRole("menu", { name: "Tags" })).toBeTruthy();
+      expect(document.activeElement).toBe(
+        screen.getByRole("menuitemcheckbox", { name: "board" }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 test("filter drafts keep every tag and Status when keyboard selection closes a pointer-opened menu", async ({
   onTestFinished,
@@ -2731,7 +2773,7 @@ test("filter drafts keep every tag and Status when keyboard selection closes a p
     screen.queryByRole("heading", { name: "Your workspace is ready" }),
   ).toBeNull();
   expect(
-    screen.getByText("No results in All tickets with 2 filters applied."),
+    screen.getByText("Remove a filter above to see more tickets."),
   ).toBeTruthy();
   expect(
     bridge.invoke.mock.calls
@@ -2757,7 +2799,13 @@ test("filter drafts keep every tag and Status when keyboard selection closes a p
         .getAttribute("aria-checked"),
     ).toBe("true");
   await user.keyboard("{Escape}");
-  await user.click(within(bar).getByRole("button", { name: "Clear filters" }));
+  expect(document.activeElement).toBe(
+    screen.getByRole("menuitem", { name: /^Tags/ }),
+  );
+  await user.keyboard("{Escape}");
+  await user.click(
+    screen.getAllByRole("button", { name: "Clear filters" })[0]!,
+  );
   await screen.findByRole("button", { name: /Other draft row/ });
   expect(screen.queryByLabelText("Active filters")).toBeNull();
 });

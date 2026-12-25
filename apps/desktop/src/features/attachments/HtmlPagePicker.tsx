@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Check, ChevronDown, Undo2 } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import {
   Command,
@@ -116,7 +116,7 @@ export function HtmlPagePicker({
             size="compact"
           >
             {pageLabel}
-            <ChevronDown aria-hidden="true" data-icon="inline-end" />
+            <DesktopIcon name="ChevronDown" data-icon="inline-end" />
           </Button>
         </PopoverTrigger>
       </Tooltip>
@@ -179,7 +179,7 @@ export function HtmlPagePicker({
                   {path === start && (
                     <span className="html-page-start">Start page</span>
                   )}
-                  {path === current && <Check aria-hidden="true" />}
+                  {path === current && <DesktopIcon name="Check" />}
                 </CommandItem>
               ))}
             </CommandGroup>
@@ -187,7 +187,7 @@ export function HtmlPagePicker({
         </Command>
         <div className="html-page-picker-footer">
           <Button variant="ghost" size="compact" onClick={() => choose(start)}>
-            <Undo2 aria-hidden="true" data-icon="inline-start" />
+            <DesktopIcon name="Undo2" data-icon="inline-start" />
             Go to start page
           </Button>
         </div>

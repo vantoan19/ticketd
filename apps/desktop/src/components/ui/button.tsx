@@ -29,6 +29,8 @@ const buttonVariants = cva(
         "compact-caption":
           "ui-button-compact-caption h-7 gap-1.5 px-2.5 [&_svg]:size-3.5",
         quiet: "ui-button-quiet px-2 [&_svg]:size-3.5",
+        "heading-disclosure":
+          "ui-button-heading-disclosure h-7 justify-start gap-1.5 ps-px pe-2 [&_svg]:size-3.5",
         "quiet-disclosure":
           "ui-button-quiet-disclosure h-auto max-w-full whitespace-normal wrap-anywhere px-1.5 py-0.5 text-start [&_svg]:size-3",
         "compact-wrap":

@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { ChevronDown, Info, Unplug } from "lucide-react";
+import { ChevronDown, Info, Unplug } from "@/lib/icons";
 import type { ChatState, MessageNote } from "@/features/chats/client";
 
 const agents = (n: number) => `${n} ${n === 1 ? "sub-agent" : "sub-agents"}`;

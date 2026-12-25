@@ -12,7 +12,7 @@ The interface is composed, legible, and predictable — built from a neutral lig
 2. **Context** (status, Project, Plan, relationships, evidence) stays readable and close to the work without boxing every section into a card.
 3. **Operations** (follow, reminders, filters, editing controls, admin actions) use compact triggers and reveal forms on demand.
 
-Group with alignment and spacing first; use shadow boundaries only where navigation, scrolling panes, or floating overlays meet. Give each action surface one primary action, and keep color to small status dots, WCAG-safe semantic icons, and tag markers — never pastel button walls or colored status panels. Concentric surface framing (`--radius-tray` 14px → 4px bezel → `--radius-sheet` 10px → 4px mat → `--radius` 6px), the Dark Mode lighter-on-elevation ladder (`#151515` → `#1a1a1a` → `#1c1c1c` → `#252525` → `#2f2f2f` with WCAG-safe inks), and `.q-scroll` quiet overlay scrollbars are defined in [`docs/design/foundations.md`](docs/design/foundations.md).
+Group with alignment and spacing first; use shadow boundaries only where navigation, scrolling panes, or floating overlays meet. Give each action surface one primary action, and keep color to small status dots, WCAG-safe semantic icons, and tag markers — never pastel button walls or colored status panels. Small controls use a 7px radius, cards use 9px and groups use 12px. Docked panes share the workspace canvas. See [the foundations](docs/design/foundations.md) for the elevation, focus and scrollbar rules.
 
 ## Design-system levels
 

@@ -34,10 +34,12 @@ import {
   type RecordClickOptions,
 } from "@/features/tabs";
 import { WebLinkNavigationProvider } from "@/features/tabs/web-link-routing";
+import { RECORD_INSPECTOR_MIN_WIDTH } from "@/features/tabs/tabs-storage";
+import { useRecordTabsLayout } from "@/features/tabs/use-record-tabs-layout";
 import { TicketHeader } from "@/features/tickets/TicketHeader";
 import "@/features/tabs/record-tab.css";
 import { useBackLayer } from "@/lib/back-layers";
-import { attachQuietScroll, attachSmartStickyRail } from "./detail-scroll";
+import { attachQuietScroll } from "./detail-scroll";
 import {
   ContextGraphNavigation,
   PlanNavigation,
@@ -63,8 +65,6 @@ type InboxTarget = { reference: string; id: string; key: number };
 
 /** Hidden pages kept besides the selected one; any page holding a draft is kept too. */
 const RECENT_PAGES = 3;
-// Keeps the 232px smart-sticky rail on Tight 1024px windows (after the folded sidebar).
-const TICKET_RAIL_MIN_WIDTH = 920;
 
 /** Two ways to arrive at a note (the Inbox, a backlink); the later one wins. */
 function newest(
@@ -193,11 +193,16 @@ export function TicketDetails({
   const tabsPanelOpen = ticketMainActive && panelState.open;
   const panelWidth = clampTabsPanelWidth(panelState.width, layoutWidth);
   const ticketOwnerKey = selected ? mainObjectKey("ticket", selected) : null;
-  const [tabsExpanded, setTabsExpanded] = useState(false);
-  if ((!tabsPanelOpen || !ticketMainActive) && tabsExpanded) {
-    setTabsExpanded(false);
-  }
-  useBackLayer(ticketMainActive && tabsExpanded, () => setTabsExpanded(false));
+  const tabsLayout = useRecordTabsLayout({
+    store: ticketTabStore,
+    open: tabsPanelOpen,
+    canvasWidth: layoutWidth,
+    panelWidth,
+    mainRef: pane,
+    closePanel: () => mainTabs.registry.setPanelOpen(false),
+  });
+  const tabsExpanded = tabsLayout.expanded;
+  useBackLayer(tabsExpanded, tabsLayout.restore);
   const openAttachmentInTabs = useCallback<MainObjectAttachmentOpener>(
     (attachment, options) => {
       if (!ticketTabStore) return;
@@ -264,6 +269,13 @@ export function TicketDetails({
         gutter
       )
         scrollerNode.style.setProperty("--ticket-scrollbar-gutter", gutter);
+      // The property rail is as tall as the column and scrolls on its own.
+      const height = `${scrollerNode.clientHeight}px`;
+      if (
+        scrollerNode.clientHeight > 0 &&
+        scrollerNode.style.getPropertyValue("--ticket-scroll-height") !== height
+      )
+        scrollerNode.style.setProperty("--ticket-scroll-height", height);
     };
     measureGutter();
     if (typeof ResizeObserver === "undefined") return;
@@ -271,23 +283,12 @@ export function TicketDetails({
     observer.observe(scrollerNode);
     return () => observer.disconnect();
   }, [scrollerNode]);
-  const smartStickyRef = useRef<{ sync: () => void } | null>(null);
   useEffect(() => {
     if (!scrollerNode) return;
-    const stopQuiet = attachQuietScroll(scrollerNode);
-    const sticky = attachSmartStickyRail(scrollerNode);
-    smartStickyRef.current = sticky;
-    return () => {
-      smartStickyRef.current = null;
-      stopQuiet();
-      sticky.destroy();
-    };
+    return attachQuietScroll(scrollerNode);
   }, [scrollerNode]);
   const place = useContext(ReadingPlaceContext);
-  const narrow = useNarrowPane(scroller, TICKET_RAIL_MIN_WIDTH, true);
-  useLayoutEffect(() => {
-    smartStickyRef.current?.sync();
-  }, [selected, expanded, narrow, hidden]);
+  const narrow = useNarrowPane(pane, RECORD_INSPECTOR_MIN_WIDTH, true);
   const [scrolledReference, setScrolledReference] = useState<string | null>(
     null,
   );
@@ -463,6 +464,7 @@ export function TicketDetails({
                   {...(openGraph && {
                     onOpenGraph: () => showGraph(selected),
                   })}
+                  {...(peek && { onOpenTicket: pageActions.expand })}
                   position={position}
                   outsideResults={outsideResults}
                   projects={projects}
@@ -576,8 +578,11 @@ export function TicketDetails({
             canvasWidth={layoutWidth}
             expanded={tabsExpanded}
             onWidthChange={mainTabs.registry.setPanelWidth}
-            onToggleExpand={() => setTabsExpanded((current) => !current)}
-            onRestoreExpanded={() => setTabsExpanded(false)}
+            returnTo={
+              tabsLayout.singlePane ? ticket?.title || selected : undefined
+            }
+            onToggleExpand={tabsLayout.toggle}
+            onRestoreExpanded={tabsLayout.restore}
             onOpenPanel={() => mainTabs.registry.setPanelOpen(true)}
           />
         )}
@@ -592,6 +597,7 @@ export function TicketDetails({
       hidden={hidden}
       inert={leaving}
       data-tabs-expanded={tabsExpanded ? "" : undefined}
+      onFocusCapture={tabsLayout.rememberFocus}
     >
       <OverlayBoundary element={boundary}>
         <MainObjectOwnerKeyContext.Provider value={ticketOwnerKey}>

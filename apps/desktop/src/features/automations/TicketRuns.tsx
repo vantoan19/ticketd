@@ -1,5 +1,5 @@
 import { useContext, useState } from "react";
-import { ArrowUpRight, RotateCw } from "lucide-react";
+import { ArrowUpRight, RotateCw } from "@/lib/icons";
 import {
   Alert,
   AlertActions,
@@ -108,19 +108,21 @@ export function RunNotices({
             aria-label={`${nameOf(run)} needs attention`}
             className="mb-6"
           >
-            <AlertTitle>
-              {nameOf(run)} needs attention · {chatTime(run.created_at)}
-            </AlertTitle>
-            {(run.reason || run.automation_deleted) && (
-              <AlertDescription>
-                {[
-                  run.reason,
-                  run.automation_deleted && "Its Automation was deleted.",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-              </AlertDescription>
-            )}
+            <div data-ticket-notice-message className="run-notice-message">
+              <AlertTitle>
+                {nameOf(run)} needs attention · {chatTime(run.created_at)}
+              </AlertTitle>
+              {(run.reason || run.automation_deleted) && (
+                <AlertDescription>
+                  {[
+                    run.reason,
+                    run.automation_deleted && "Its Automation was deleted.",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                </AlertDescription>
+              )}
+            </div>
             <AlertActions
               leading={
                 <Button
@@ -213,20 +215,22 @@ export function TicketRunsSection({ runs }: { runs: TicketRun[] }) {
   const openRun = useContext(RunNavigation);
   if (runs.length === 0) return null;
   return (
-    <RailSection label="Runs">
+    <RailSection label="Runs" count={runs.length}>
       <ul className="ticket-runs">
         {runs.map((run) => (
           <li key={run.id}>
             <button
               type="button"
               className="ticket-run"
+              data-run-state={run.needs_you ? "needs_attention" : run.status}
               onClick={() => openRun?.(run.id)}
             >
-              <span className="ticket-run-name">{nameOf(run)}</span>
-              <span className="ticket-run-state">
-                <RunMark run={run} />
-                {runStatusText(run)} · {chatTime(run.created_at)}
+              <span className="ticket-run-mark">
+                <RunMark run={run} size={15} dot={8} />
               </span>
+              <span className="ticket-run-name">{nameOf(run)}</span>
+              <span className="ticket-run-state">{runStatusText(run)}</span>
+              <time dateTime={run.created_at}>{chatTime(run.created_at)}</time>
             </button>
           </li>
         ))}

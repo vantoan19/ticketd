@@ -100,16 +100,16 @@ test("tile glyphs follow the file type: code, table and archive", () => {
     );
     const classes = container
       .querySelector(".file-card-tile svg")
-      ?.getAttribute("class");
+      ?.getAttribute("data-glyph");
     cleanup();
     return classes;
   };
-  expect(glyph("report.html")).toContain("lucide-file-code");
-  expect(glyph("capture.har")).toContain("lucide-file-code");
-  expect(glyph("refunds.csv")).toContain("lucide-file-spreadsheet");
-  expect(glyph("traces.zip")).toContain("lucide-archive");
-  expect(glyph("run.log")).toContain("lucide-file-text");
-  expect(glyph("sandbox.p12")).toContain("lucide-file");
+  expect(glyph("report.html")).toBe("FileCode");
+  expect(glyph("capture.har")).toBe("FileCode");
+  expect(glyph("refunds.csv")).toBe("FileSpreadsheet");
+  expect(glyph("traces.zip")).toBe("Archive");
+  expect(glyph("run.log")).toBe("FileText");
+  expect(glyph("sandbox.p12")).toBe("File");
 });
 
 test("a Drive reference names its type from Drive's last-known details", async () => {
@@ -141,8 +141,8 @@ test("a Drive reference names its type from Drive's last-known details", async (
   );
   expect(card.textContent).toContain("SHEET ↗");
   expect(
-    card.querySelector(".file-card-tile svg")?.getAttribute("class"),
-  ).toContain("lucide-file-spreadsheet");
+    card.querySelector(".file-card-tile svg")?.getAttribute("data-glyph"),
+  ).toContain("FileSpreadsheet");
 });
 
 test("a Drive file of another kind uses its mime type and extension, or says only Google Drive", () => {

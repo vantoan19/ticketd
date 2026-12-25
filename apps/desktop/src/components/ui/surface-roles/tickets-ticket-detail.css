@@ -51,14 +51,15 @@
   white-space: nowrap;
 }
 .ticket-rail-label {
-  color: var(--disabled-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
-.ticket-rail-properties {
-  border-radius: var(--radius-tray);
-  background: var(--well-tray);
-  box-shadow: inset 0 0 0 1px var(--well-ring);
+.ticket-detail-rail
+  > :is(.ticket-rail-properties, .ticket-outline, .linked-work):not(
+    :last-child
+  ) {
+  border-block-end: 1px solid var(--hairline);
 }
 .ticket-rail-property[data-tone="muted"] {
   --ticket-rail-value-ink: var(--muted-foreground);
@@ -69,11 +70,12 @@
 .ticket-rail-property [data-ticket-rail-subtickets],
 .ticket-rail-property
   .ticket-rail-chat-row
-  > [data-slot="dropdown-menu-trigger"] {
+  [data-slot="dropdown-menu-trigger"] {
   border-radius: var(--radius);
   color: var(--ticket-rail-value-ink, var(--foreground));
-  font-size: var(--text-meta);
-  font-weight: var(--ticket-rail-value-weight, 500);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: var(--ticket-rail-value-weight, 400);
   transition:
     background-color var(--dur-1) var(--ease-out),
     box-shadow var(--dur-1) var(--ease-out);
@@ -87,10 +89,10 @@
   .ui-disclosure-trigger[aria-expanded="true"],
 .ticket-rail-property
   .ticket-rail-chat-row
-  > [data-slot="dropdown-menu-trigger"]:hover,
+  [data-slot="dropdown-menu-trigger"]:hover,
 .ticket-rail-property
   .ticket-rail-chat-row
-  > [data-slot="dropdown-menu-trigger"][data-state="open"] {
+  [data-slot="dropdown-menu-trigger"][data-state="open"] {
   background: var(--sheet);
   box-shadow: var(--shadow-tray);
 }
@@ -107,7 +109,7 @@
 .ticket-rail-property [data-ticket-rail-subtickets] > [data-icon="inline-end"],
 .ticket-rail-property
   .ticket-rail-chat-row
-  > [data-slot="dropdown-menu-trigger"]
+  [data-slot="dropdown-menu-trigger"]
   > svg:last-child {
   opacity: 0.45;
   transition: opacity var(--dur-1) var(--ease-out);
@@ -121,47 +123,49 @@
   > [data-icon="inline-end"],
 .ticket-rail-property
   .ticket-rail-chat-row
-  > [data-slot="dropdown-menu-trigger"]:hover
+  [data-slot="dropdown-menu-trigger"]:hover
   > svg:last-child {
   opacity: 0.85;
 }
-.ticket-rail-add {
-  border-top: 1px solid var(--hairline);
+.ticket-rail-property
+  .rail-row:not([data-readonly], :has(.ticket-context-tags)) {
+  background: var(--recessed);
 }
-.ticket-rail-add > button {
-  border-radius: var(--radius);
-  color: var(--disabled-foreground);
-  font-size: var(--text-caption);
+.ticket-rail-property
+  .rail-row:not([data-readonly], :has(.ticket-context-tags)):is(
+    :hover,
+    [data-state="open"]
+  ) {
+  background: var(--accent);
+  box-shadow: none;
 }
-.ticket-rail-add > button:hover {
-  background: var(--sheet);
-  color: var(--foreground);
-  box-shadow: var(--shadow-tray);
+.ticket-rail-field .rail-row-trailing {
+  color: var(--muted-foreground);
 }
 .ticket-context-line .rail-row:not(:has(.ticket-context-tags)),
 .ticket-context-add [data-slot="dropdown-menu-trigger"],
-.ticket-context-line
-  .ticket-rail-chat-row
-  > [data-slot="dropdown-menu-trigger"] {
+.ticket-context-line .ticket-rail-chat-row [data-slot="dropdown-menu-trigger"] {
   border-radius: var(--radius);
-  background: var(--well-tray);
-  box-shadow: inset 0 0 0 1px var(--well-ring);
+  background: var(--chip-well);
+  box-shadow: none;
   color: var(--foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-preview-line);
-  font-weight: 500;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
   transition:
     background-color var(--dur-1) var(--ease-out),
     box-shadow var(--dur-1) var(--ease-out);
 }
-.ticket-context-line .rail-row[data-muted],
-.ticket-context-add [data-slot="dropdown-menu-trigger"],
+
+.ticket-rail-property
+  .rail-row:has(.ticket-context-tags):is(:hover, [data-state="open"])
+  .ui-badge,
 .ticket-context-line
-  .ticket-rail-chat-row
-  > [data-slot="dropdown-menu-trigger"] {
-  color: var(--muted-foreground);
-  font-weight: 400;
+  .rail-row:has(.ticket-context-tags):is(:hover, [data-state="open"])
+  .ui-badge {
+  background: var(--accent);
 }
+
 .ticket-context-line .rail-row:has(.ticket-context-tags),
 .ticket-context-line
   .rail-row:has(.ticket-context-tags):is(:hover, [data-state="open"]) {
@@ -174,16 +178,20 @@
   [data-slot="dropdown-menu-trigger"]:is(:hover, [data-state="open"]),
 .ticket-context-line
   .ticket-rail-chat-row
-  > [data-slot="dropdown-menu-trigger"]:is(:hover, [data-state="open"]) {
-  background: var(--hover);
+  [data-slot="dropdown-menu-trigger"]:is(:hover, [data-state="open"]) {
+  background: var(--accent);
 }
 .ticket-rail-heading,
 .ticket-detail-rail .linked-work .ui-section-header > h2 {
-  color: var(--disabled-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 500;
   letter-spacing: normal;
+}
+.ticket-rail-count {
+  color: var(--muted-foreground);
+  font-weight: 400;
 }
 .ticket-detail-rail
   .linked-work
@@ -191,73 +199,56 @@
   > [data-slot="disclosure"]
   > .ui-disclosure-trigger {
   border-radius: var(--radius);
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 500;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
 
   &:hover {
-    background: var(--hover);
+    background: var(--ghost-hover);
     color: var(--foreground);
   }
   & > [data-slot="count"] {
-    color: var(--disabled-foreground);
-    font-family: var(--font-mono);
+    color: var(--muted-foreground);
     font-weight: 400;
   }
 }
-.ticket-detail [data-linked-work-blockers][data-unresolved] {
-  color: var(--icon-caution);
-  font-weight: 500;
-}
-.ticket-outline-count {
-  color: var(--disabled-foreground);
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-variant-numeric: tabular-nums;
+.ticket-detail-rail .linked-work .reference-row-title {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .ticket-outline ul {
   border-inline-start: 1px solid var(--spine);
 }
-.ticket-outline .ui-button {
+.ticket-outline-body .ui-button {
   color: var(--muted-foreground);
-  font-size: var(--text-preview);
-  line-height: var(--text-preview-line);
-  border-radius: 0 var(--radius) var(--radius) 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  border-radius: var(--radius);
   transition:
     color var(--dur-1) var(--ease-out),
     background-color var(--dur-1) var(--ease-out);
 }
 .ticket-outline li[data-subsection] .ui-button {
   color: var(--disabled-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
 }
 /* The square list row keeps the marker straight beside the rounded button. */
 .ticket-outline li:has(> .ui-button[aria-current])::before {
   content: "";
   position: absolute;
-  inset-inline-start: -1.5px;
-  top: 4px;
-  bottom: 4px;
+  inset-inline-start: -7px;
+  top: 5px;
+  bottom: 5px;
   width: 2px;
   border-radius: var(--radius-pill);
-  background: var(--foreground);
+  background: var(--secondary-foreground);
 }
 .ticket-outline .ui-button[aria-current] {
+  background: var(--recessed);
   color: var(--foreground);
-  font-weight: 500;
 }
-.ticket-outline > .ui-button {
+.ticket-outline-body > .ui-button {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-}
-.list-position {
-  border-radius: var(--radius);
-  background: var(--well-tray);
-  box-shadow: inset 0 0 0 1px var(--well-ring);
 }
 .list-position-text {
   color: var(--muted-foreground);
@@ -274,13 +265,15 @@
       .chat-beside[data-beside="stacked"]
     )
     .detail-header.ui-pane-header {
-    border-block-end: 1px solid var(--hairline);
     box-shadow: none;
   }
 }
 .detail-header.ui-pane-header .ticket-header-reference > .detail-reference {
   color: var(--foreground);
-  font-weight: 500;
+  font-family: inherit;
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--text-ui-line);
 }
 .ticket-header-reference [data-ticket-reference-copy] .ui-button {
   color: var(--disabled-foreground);
@@ -293,21 +286,10 @@
 .ticket-header-reference [data-ticket-reference-copy] .ui-button[data-copied] {
   color: var(--icon-positive);
 }
-.detail-header.ui-pane-header .list-position {
-  border-radius: var(--radius-card);
-}
-.detail-header.ui-pane-header .list-position-text {
-  color: var(--disabled-foreground);
-  font-family: var(--font-mono);
-  line-height: 18px;
-}
-.ticket-header-divider {
-  background: var(--hairline);
-}
 .ticket-header-title {
   border-inline-start: 1px solid var(--hairline);
   color: var(--muted-foreground);
-  font-size: var(--text-meta);
+  font-size: var(--text-ui);
   font-weight: 500;
 }
 .header-source-link {
@@ -342,8 +324,8 @@
 }
 .take-ownership-effects {
   color: var(--secondary-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .take-ownership-effects dt {
   color: var(--foreground);
@@ -354,7 +336,6 @@
   font-size: var(--text-caption);
   line-height: 16px;
 }
-.source-number,
 .rail-source-identity .source-link {
   font-family: var(--font-mono);
   font-size: var(--text-code);
@@ -382,4 +363,9 @@
 
 .ticket-header-title {
   white-space: nowrap;
+}
+
+.ticket-detail .ticket-outline .ui-button:hover {
+  background: var(--hover);
+  color: var(--foreground);
 }

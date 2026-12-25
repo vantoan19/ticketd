@@ -1,13 +1,6 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { cn } from "cn";
-import {
-  ArrowRightToLine,
-  ListX,
-  Maximize2,
-  Minimize2,
-  Pin,
-  Plus,
-  X,
-} from "lucide-react";
+
 import {
   useCallback,
   useEffect,
@@ -21,9 +14,17 @@ import {
   type ReactNode,
 } from "react";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
 import { Kbd } from "@/components/ui/kbd";
+import { ReturnCrumb } from "@/components/ui/list-header";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { Tooltip } from "@/components/ui/tooltip";
 import {
@@ -41,6 +42,12 @@ export type TabsPanelItem = {
   preview: boolean;
   icon?: ReactNode;
   tooltip?: string;
+  /** Something in this tab waits for the person, even while another tab is open. */
+  mark?: "asks" | "unsaved" | undefined;
+  /** The row's name in the All tabs list, when the tab's short title does not say enough. */
+  listName?: ReactNode;
+  /** What is happening in the tab, shown at the end of its row in the All tabs list. */
+  listState?: string | undefined;
   /** Show tooltip on hover even when the label is not truncated (e.g. Terminal folder/status). */
   tooltipAlways?: boolean | undefined;
   /** Context menu rows shown before Close actions (e.g. `Hide from agents`). */
@@ -92,25 +99,25 @@ function TabContextMenu({
       {preview && onKeep && (
         <>
           <Item onSelect={onKeep}>
-            <Pin aria-hidden="true" />
+            <DesktopIcon name="Pin" />
             Keep tab
           </Item>
           <Separator />
         </>
       )}
       <Item onSelect={onClose}>
-        <X aria-hidden="true" />
+        <DesktopIcon name="X" />
         Close tab
       </Item>
       {onCloseOthers && hasOthers && (
         <Item onSelect={onCloseOthers}>
-          <ListX aria-hidden="true" />
+          <DesktopIcon name="ListX" />
           Close other tabs
         </Item>
       )}
       {onCloseToRight && hasRight && (
         <Item onSelect={onCloseToRight}>
-          <ArrowRightToLine aria-hidden="true" />
+          <DesktopIcon name="ArrowRightToLine" />
           Close tabs to the right
         </Item>
       )}
@@ -124,6 +131,11 @@ function TabContextMenu({
   );
 }
 
+const MARK_DESCRIPTION = {
+  asks: "Waits for your answer",
+  unsaved: "Not saved",
+};
+
 /**
  * Shared right-hand Tabs panel shell (`520px` default, `[410, canvas - 480]` clamped).
  * Designed for reuse across Chat, Ticket, and Plan main objects.
@@ -135,6 +147,8 @@ export function TabsPanel({
   width,
   canvasWidth,
   expanded,
+  returnTo,
+  keepExpand = false,
   onToggleExpand,
   onSelectTab,
   onKeepTab,
@@ -155,6 +169,9 @@ export function TabsPanel({
   width: number;
   canvasWidth: number;
   expanded: boolean;
+  returnTo?: string | undefined;
+  /** A ticket or Plan keeps the expand control beside its way back. */
+  keepExpand?: boolean;
   onToggleExpand: () => void;
   onSelectTab: (key: string) => void;
   onKeepTab?: (key: string) => void;
@@ -171,11 +188,22 @@ export function TabsPanel({
   children?: ReactNode;
 }) {
   const baseId = useId();
+  const returnRef = useRef<HTMLDivElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
   const lastTapRef = useRef<{ key: string; at: number } | null>(null);
   const lastKeptRef = useRef<{ key: string; at: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [overflow, setOverflow] = useState({ start: false, end: false });
+
+  useLayoutEffect(() => {
+    if (!open || !returnTo) return;
+    const focused = document.activeElement;
+    if (focused === document.body || focused?.closest("[inert]")) {
+      returnRef.current
+        ?.querySelector("button")
+        ?.focus({ preventScroll: true });
+    }
+  }, [open, returnTo]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("tabs-resizing", dragging);
@@ -211,23 +239,30 @@ export function TabsPanel({
     updateOverflow();
   }, [open, tabs, clamped, expanded, updateOverflow]);
 
-  useEffect(() => {
-    if (!open) return;
-    const strip = stripRef.current;
-    if (!strip || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => updateOverflow());
-    observer.observe(strip);
-    return () => observer.disconnect();
-  }, [open, updateOverflow]);
-
-  useEffect(() => {
-    if (!open || !activeKey) return;
+  const revealActiveTab = useCallback(() => {
+    if (!activeKey) return;
     const strip = stripRef.current;
     const tab = Array.from(
       strip?.querySelectorAll<HTMLElement>("[data-tab-key]") ?? [],
     ).find((element) => element.dataset.tabKey === activeKey);
     tab?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
-  }, [open, activeKey, tabs.length]);
+  }, [activeKey]);
+
+  useLayoutEffect(() => {
+    if (open) revealActiveTab();
+  }, [open, revealActiveTab, tabs.length]);
+
+  useEffect(() => {
+    if (!open) return;
+    const strip = stripRef.current;
+    if (!strip || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      revealActiveTab();
+      updateOverflow();
+    });
+    observer.observe(strip);
+    return () => observer.disconnect();
+  }, [open, revealActiveTab, updateOverflow]);
 
   const commitWidth = useCallback(
     (nextWidth: number) => {
@@ -388,6 +423,9 @@ export function TabsPanel({
           : undefined
       }
     >
+      <span id={`${baseId}-preview`} hidden>
+        Preview tab
+      </span>
       {!expanded && (
         <div
           role="separator"
@@ -405,6 +443,16 @@ export function TabsPanel({
         />
       )}
       <div className="tph">
+        {returnTo && (
+          <div ref={returnRef} className="tph-return">
+            <ReturnCrumb
+              origin={returnTo}
+              arrowSize={keepExpand ? 16 : 14}
+              onReturn={onToggleExpand}
+              separator={false}
+            />
+          </div>
+        )}
         <div
           ref={stripRef}
           role="tablist"
@@ -430,6 +478,8 @@ export function TabsPanel({
                 tabIndex={isActive ? 0 : -1}
                 aria-selected={isActive}
                 aria-controls={panelBodyId}
+                aria-describedby={tab.preview ? `${baseId}-preview` : undefined}
+                aria-description={tab.mark && MARK_DESCRIPTION[tab.mark]}
                 className="tabs-tab-trigger"
                 onClick={(event) => {
                   const now = performance.now();
@@ -517,6 +567,7 @@ export function TabsPanel({
                   )}
                   data-tab-key={tab.key}
                   data-preview={tab.preview ? "" : undefined}
+                  data-mark={tab.mark}
                   onClick={(event) => {
                     if (event.target !== event.currentTarget) return;
                     if (tab.key !== activeTab?.key) {
@@ -545,7 +596,7 @@ export function TabsPanel({
                         onCloseTab(tab.key);
                       }}
                     >
-                      <X size={13} strokeWidth={2} aria-hidden="true" />
+                      <DesktopIcon name="X" size={14} />
                     </button>
                   </Tooltip>
                 </div>
@@ -554,6 +605,51 @@ export function TabsPanel({
           })}
         </div>
         <div className="tph-actions">
+          {(overflow.start || overflow.end) && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="compact"
+                  data-tabs-count=""
+                  aria-label={`All ${tabs.length} tabs`}
+                >
+                  {tabs.length}
+                  <DesktopIcon name="ChevronDown" size={14} />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" data-tabs-list="">
+                <DropdownMenuRadioGroup
+                  aria-label="All tabs"
+                  value={activeTab?.key ?? ""}
+                  onValueChange={onSelectTab}
+                >
+                  {tabs.map((tab) => (
+                    <DropdownMenuRadioItem key={tab.key} value={tab.key}>
+                      <span className="tabs-list-icon" aria-hidden="true">
+                        {tab.icon}
+                      </span>
+                      <span className="tabs-list-name">
+                        {tab.listName ?? tab.title}
+                      </span>
+                      {(tab.listState ?? tab.mark) && (
+                        <span className="tabs-list-state">
+                          {tab.mark === "unsaved" && (
+                            <span className="tabs-mark" aria-hidden="true" />
+                          )}
+                          {tab.listState ??
+                            (tab.mark === "unsaved"
+                              ? "Not saved"
+                              : "Waits for you")}
+                        </span>
+                      )}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           {newTabControl ?? (
             <Tooltip content="New tab" fallbackSide="bottom">
               <span className="inline-flex">
@@ -564,23 +660,25 @@ export function TabsPanel({
                   aria-label="New tab"
                   disabled
                 >
-                  <Plus aria-hidden="true" />
+                  <DesktopIcon name="Plus" />
                 </Button>
               </span>
             </Tooltip>
           )}
-          <IconButton
-            size="icon-compact"
-            label={expanded ? "Restore layout" : "Expand Tabs"}
-            aria-pressed={expanded}
-            onClick={onToggleExpand}
-          >
-            {expanded ? (
-              <Minimize2 aria-hidden="true" />
-            ) : (
-              <Maximize2 aria-hidden="true" />
-            )}
-          </IconButton>
+          {(!returnTo || keepExpand) && (
+            <IconButton
+              size="icon-compact"
+              label={expanded && !returnTo ? "Restore layout" : "Expand Tabs"}
+              aria-pressed={expanded && !returnTo}
+              onClick={onToggleExpand}
+            >
+              {expanded && !returnTo ? (
+                <DesktopIcon name="Minimize2" />
+              ) : (
+                <DesktopIcon name="Maximize2" />
+              )}
+            </IconButton>
+          )}
         </div>
       </div>
       {tabs.length === 0 ? (

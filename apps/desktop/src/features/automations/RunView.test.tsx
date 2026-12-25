@@ -18,6 +18,10 @@ import type {
 } from "@/features/automations/client";
 import { ChatClientContext } from "@/features/chats/client";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
+import {
+  ChatFeatureContext,
+  NO_CHAT_OVERVIEW,
+} from "@/features/chats/use-chats";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { deferred } from "@/lib/workspace-reads/test-support";
 
@@ -206,11 +210,22 @@ const chat = createMockChatClient({
     },
   ],
 });
+const requestChat = vi.fn();
 const page = (version: number) => (
   <WorkspaceChangeProvider value={version}>
-    <ChatClientContext value={chat}>
-      <AutomationsView />
-    </ChatClientContext>
+    <ChatFeatureContext
+      value={{
+        overview: NO_CHAT_OVERVIEW,
+        revision: version,
+        openRequest: null,
+        chatRequest: null,
+        requestChat,
+      }}
+    >
+      <ChatClientContext value={chat}>
+        <AutomationsView />
+      </ChatClientContext>
+    </ChatFeatureContext>
   </WorkspaceChangeProvider>
 );
 /** Opens the Automation's newest run from its Runs list. */
@@ -279,7 +294,7 @@ test("a run that needs attention opens on the canvas with each step's status and
   ]);
   expect(screen.getByRole("status").textContent).toBe("Needs attention");
   // It opens on the step that failed: why, and the agent's Chat.
-  const panel = screen.getByRole("complementary", { name: "Run agent" });
+  const panel = screen.getByRole("complementary", { name: "Timeline" });
   expect(panel.textContent).toContain(
     "The agent reached its limit of 40 turns before finishing.",
   );
@@ -570,7 +585,7 @@ test("a run whose failed step had a failure path is Completed, with the step Fai
         ...path.map((step) => reached(step.id, "completed")),
       ],
     });
-  const WENT_ON = "The run went on down this step’s failure path.";
+  const WENT_ON = "The failure path ran and the automation completed.";
   runs = [
     handled([
       { id: "say-so", kind: "notify", text: "Not verified", opens: "run" },
@@ -579,6 +594,24 @@ test("a run whose failed step had a failure path is Completed, with the step Fai
   const view = await openRun();
 
   expect(screen.getByRole("status").textContent).toBe("Completed");
+  const timeline = screen.getByRole("list", { name: "Steps reached" });
+  const entries = within(timeline)
+    .getAllByRole("listitem")
+    .map((item) => within(item).getAllByRole("button")[0]!);
+  expect(entries).toHaveLength(3);
+  expect(entries[1]?.textContent).toMatch(/Verifier.*Failed/);
+  expect(entries[2]?.textContent).toMatch(/Not verified.*Completed/);
+  entries[1]?.focus();
+  fireEvent.keyDown(entries[1]!, { key: "j" });
+  expect(document.activeElement).toBe(entries[2]);
+  fireEvent.click(entries[2]!);
+  expect(entries[2]?.getAttribute("aria-current")).toBe("step");
+  // Escape closes the timeline and leaves focus on the button that shows it.
+  fireEvent.keyDown(entries[2]!, { key: "Escape" });
+  expect(screen.queryByRole("list", { name: "Steps reached" })).toBeNull();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Show timeline" }),
+  );
   // The failure path follows its step; the steps after the one that failed did
   // not run.
   expect(cards().slice(1)).toEqual([
@@ -591,7 +624,7 @@ test("a run whose failed step had a failure path is Completed, with the step Fai
   fireEvent.click(
     screen.getByRole("button", { name: /^Run agent: Verifier, .*Failed$/ }),
   );
-  const panel = screen.getByRole("complementary", { name: "Run agent" });
+  const panel = screen.getByRole("complementary", { name: "Timeline" });
   expect(panel.textContent).toContain(
     "The agent reached its limit of 1 turns.",
   );
@@ -602,13 +635,17 @@ test("a run whose failed step had a failure path is Completed, with the step Fai
   view.rerender(page(1));
   await waitFor(() => expect(cards()).toHaveLength(5));
   expect(
-    screen.getByRole("complementary", { name: "Run agent" }).textContent,
+    screen.getByRole("complementary", { name: "Timeline" }).textContent,
   ).toContain(WENT_ON);
 });
 
 // #387 3B4: it also says what the Chat is allowed once taken over.
-const TAKE_OVER =
-  "A run of Verify on staging. Reply to take it over; it moves to your Chats and Codex uses your own approval settings.";
+const TAKE_OVER_WORDS =
+  "Reply to take over. The run ends and this conversation moves to Chats. Codex uses your own approval settings.";
+/** The line is set in two weights, so it is found by all of its words. */
+const TAKE_OVER = (_: string, element: Element | null) =>
+  !!element?.classList.contains("auto-handoff") &&
+  element.textContent === TAKE_OVER_WORDS;
 const failedRun = (owned: boolean) =>
   run({
     status: owned ? "needs_attention" : "taken_over",
@@ -716,6 +753,7 @@ test("a run's Chat that is still being read shows its title and says it is openi
 });
 
 test("a run's Chat opens in the page and says above the composer that replying takes it over", async () => {
+  requestChat.mockClear();
   runs = [failedRun(true)];
   const view = await openRun();
 
@@ -723,19 +761,46 @@ test("a run's Chat opens in the page and says above the composer that replying t
 
   expect(await screen.findByText(TAKE_OVER)).toBeTruthy();
   expect(screen.getByRole("textbox")).toBeTruthy();
+  expect(requestChat).not.toHaveBeenCalled();
 
   // The person replied: the Chat is theirs, and the line says where it came from.
   runs = [{ ...failedRun(false), status: "taken_over" }];
-  view.rerender(page(1));
-  await waitFor(() => expect(screen.queryByText(TAKE_OVER)).toBeNull());
-  expect(screen.getByRole("textbox")).toBeTruthy();
-  expect(
-    screen.getByText(
-      /You took this over from a run of .+\. The run ended here\./,
-    ),
-  ).toBeTruthy();
-
-  fireEvent.click(screen.getByRole("button", { name: "View run" }));
+  await act(async () => view.rerender(page(1)));
+  expect(screen.queryByText(TAKE_OVER)).toBeNull();
+  expect(requestChat).toHaveBeenCalledExactlyOnceWith({
+    kind: "open",
+    chatId: "chat-1",
+    retention: "active",
+  });
+  await act(async () => view.rerender(page(2)));
+  expect(requestChat).toHaveBeenCalledTimes(1);
   await screen.findByRole("application", { name: "Steps" });
+  expect(screen.queryByRole("textbox")).toBeNull();
   expect(screen.getByRole("status").textContent).toBe("Taken over");
+});
+
+test("a working run opens on its running step and counts the rounds still to come", async () => {
+  const [agent] = VERIFY.steps;
+  runs = [
+    run({
+      definition: {
+        name: VERIFY.name,
+        trigger: VERIFY.trigger,
+        conditions: [],
+        steps: [
+          agent!,
+          { ...agent!, id: "verify-2" },
+          { ...agent!, id: "verify-3" },
+        ],
+      },
+      steps: [reached("verify", "completed"), reached("verify-2", "running")],
+    }),
+  ];
+  await openRun();
+
+  const entry = within(screen.getByRole("list", { name: "Steps reached" }))
+    .getAllByRole("button")
+    .find((button) => button.textContent?.includes("Running"));
+  expect(entry?.getAttribute("aria-current")).toBe("step");
+  expect(entry?.textContent).toContain("2 of 3");
 });

@@ -163,7 +163,9 @@ test("a running plan lives in the dock; an unfinished one becomes a card that sa
   client.push("c1", reply);
   client.patch("c1", { activity: "idle" });
   const card = await screen.findByRole("region", { name: "Plan, 1 of 2 done" });
-  expect(within(card).getByText("Not finished")).toBeTruthy();
+  expect(
+    within(card).getByText("· Not finished", { exact: false }),
+  ).toBeTruthy();
   const doneIcon = within(card).getByRole("img", { name: "Done" });
   expect(doneIcon.getAttribute("width")).toBe("14");
   expect(doneIcon.getAttribute("height")).toBe("14");
@@ -181,7 +183,7 @@ test("a running plan lives in the dock; an unfinished one becomes a card that sa
   ).not.toBeNull();
   fireEvent.click(saveButton);
   const dialog = await screen.findByRole("dialog");
-  expect(dialog.textContent).toContain("only finished steps are checked");
+  expect(dialog.textContent).toContain("Only completed steps will be checked");
   fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
   await waitFor(() => expect(client.savedDocuments).toHaveLength(1));
   expect(save).toHaveBeenCalledWith(
@@ -449,7 +451,7 @@ test("Find in Chat locates and highlights turn failure StopMarker text (T-UB710)
   expect(stopLine?.hasAttribute("data-chat-active-match")).toBe(true);
 });
 
-test("user bubbles render inline code, file:line chips, and external Show more past 3 lines", async () => {
+test("user bubbles render inline code, file:line chips, and external Show more past 8 lines", async () => {
   const watchers = new Map<Element, ResizeObserverCallback>();
   const origObserver = window.ResizeObserver;
   window.ResizeObserver = class {
@@ -492,18 +494,18 @@ test("user bubbles render inline code, file:line chips, and external Show more p
     clampBox.style.lineHeight = "24px";
     Object.defineProperty(clampBox, "clientHeight", {
       configurable: true,
-      value: 72,
+      value: 192,
     });
     Object.defineProperty(clampBox, "scrollHeight", {
       configurable: true,
-      value: 72,
+      value: 192,
     });
     act(() => watchers.get(clampBox)?.([], {} as unknown as ResizeObserver));
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
 
     Object.defineProperty(clampBox, "scrollHeight", {
       configurable: true,
-      value: 96,
+      value: 216,
     });
     act(() => watchers.get(clampBox)?.([], {} as unknown as ResizeObserver));
     const more = screen.getByRole("button", { name: "Show more" });
@@ -1278,7 +1280,7 @@ test("T-AX238: assistant turn with git commit step renders Commit Receipt Card, 
   expect(within(card).getByText("perf: enable WAL checkpoint")).toBeTruthy();
   expect(within(card).getByText("↑1")).toBeTruthy();
   expect(card.querySelector(".git-commit-meta")?.textContent).toBe(
-    "1 file (+42 \u22128)",
+    "1 file +42 \u22128",
   );
   expect(card.querySelector('[data-slot="status-dot"]')).toBeTruthy();
   expect(within(card).getByText(/passed/)).toBeTruthy();

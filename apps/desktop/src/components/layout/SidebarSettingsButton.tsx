@@ -1,5 +1,5 @@
 import { useEffect, type ComponentProps } from "react";
-import { Settings } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { StatusDot } from "@/components/ui/status-dot";
 import { refreshDetailedLogging } from "@/features/settings/detailed-logging";
@@ -44,7 +44,7 @@ export function SidebarSettingsButton({
         aria-description={description || undefined}
         onClick={onClick}
       >
-        <Settings aria-hidden="true" />
+        <DesktopIcon name="Settings" />
         {!!description && (
           <StatusDot
             tone={description === "Update ready" ? "unread" : "attention"}

@@ -5,7 +5,9 @@ import {
   type RefObject,
   type KeyboardEventHandler,
 } from "react";
-import { XIcon, FilePlus2, type LucideIcon } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { FilePlus2 } from "@/lib/icons";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
@@ -21,15 +23,16 @@ import {
   ariaKeyShortcuts,
   matchesShortcut,
   shortcutLabel,
+  type ShortcutId,
 } from "@/lib/shortcuts";
 
 /**
  * The one dialog (DESIGN.md section 11, P5). Anchored at max(48px, 12vh) and
  * growing downward, so typing, searching or a result never re-centres it.
  *
- * - Header: a 24/32 title naming the action and its target (a confirm asks a
+ * - Header: a 16/24 title naming the action and its target (a confirm asks a
  *   question: "Move T-FV10 to Trash?"), one optional sentence, the close X.
- * - Body (`children`): 24px inset, scrolls inside; header and footer stay put.
+ * - Body (`children`): 16px inset, scrolls inside; header and footer stay put.
  * - `error`: the failure. The dialog stays open and shows it as a compact
  *   error Alert above the footer; clear it when the person retries.
  * - Footer: a transparent Edge-to-Edge Hairline band (`--group-hairline`).
@@ -68,7 +71,7 @@ export function DialogShell({
   footerLeading,
   footerNote,
   error,
-  primaryHint,
+  primaryShortcut,
   submitShortcut = false,
   showClose = true,
   initialFocus,
@@ -94,7 +97,7 @@ export function DialogShell({
   title: string;
   titleIcon?: LucideIcon;
   titleDot?: StatusDotTone;
-  description?: string;
+  description?: ReactNode;
   size?: "sm" | "md" | "lg";
   /**
    * The primary's label; null where there is nothing to confirm (an empty
@@ -127,8 +130,8 @@ export function DialogShell({
    * described failure with Retry and Details.
    */
   error?: ReactNode;
-  /** The primary's shortcut, shown as a key inside it ("⌘↵"). */
-  primaryHint?: string;
+  /** Advertises a shortcut handled by the consumer. */
+  primaryShortcut?: ShortcutId;
   /** Enables the shared form submit shortcut and its primary button hint. */
   submitShortcut?: boolean;
   /** The corner Close button; off where the footer holds the only two ways out. */
@@ -167,16 +170,14 @@ export function DialogShell({
   const TitleIcon = titleIcon ?? (capture ? FilePlus2 : null);
   const canSubmit = !blocked && !busy;
   const canDismiss = !busy && !preventDismiss;
-  const submitHint = submitShortcut
-    ? shortcutLabel("dialog-submit-form")
-    : primaryHint;
+  const shortcut = submitShortcut ? "dialog-submit-form" : primaryShortcut;
   const header = (
     <div
       data-slot="dialog-shell-header"
       className={
         compact
           ? "dialog-shell-compact-header"
-          : `flex flex-col gap-1 pt-6 pr-16 pl-6 ${children || tabs ? "" : "pb-5"}`
+          : "dialog-shell-header flex flex-col gap-1"
       }
     >
       <DialogTitle data-has-lead={titleDot || TitleIcon ? "" : undefined}>
@@ -218,9 +219,7 @@ export function DialogShell({
       // its width and focus; it does not drop out of the tab order.
       disabled={blocked && !busy}
       busy={busy}
-      aria-keyshortcuts={
-        submitShortcut ? ariaKeyShortcuts("dialog-submit-form") : undefined
-      }
+      aria-keyshortcuts={shortcut && ariaKeyShortcuts(shortcut)}
       {...(blocked && { "aria-describedby": reasonId })}
       // Submits here rather than through the form's default action, which an
       // ancestor in the React tree (a rich editor holding the opener) may
@@ -240,7 +239,7 @@ export function DialogShell({
         </span>
       )}
       {primaryLabel}
-      {submitHint && <ButtonKeyHint>{submitHint}</ButtonKeyHint>}
+      {shortcut && <ButtonKeyHint>{shortcutLabel(shortcut)}</ButtonKeyHint>}
     </Button>
   );
   return (
@@ -289,7 +288,7 @@ export function DialogShell({
             {header}
             {/* Outside the form: a SegmentedControl's radios are view choices,
                 not fields the form submits. */}
-            <div className="shrink-0 px-6 pt-5">{tabs}</div>
+            <div className="shrink-0 px-4 pt-4">{tabs}</div>
           </>
         )}
         <form
@@ -321,14 +320,14 @@ export function DialogShell({
           {!tabs && header}
           {children && (
             <div
-              className="dialog-shell-body flex flex-col gap-2 px-6 pt-5 pb-6"
+              className="dialog-shell-body flex flex-col gap-2"
               data-boundary={bodyBoundary}
             >
               {children}
             </div>
           )}
           {error && (
-            <div className="shrink-0 px-6 pb-4">
+            <div className="shrink-0 px-4 pb-4">
               {typeof error === "string" ? (
                 <Alert tone="error" size="compact">
                   <AlertDescription>{error}</AlertDescription>
@@ -355,9 +354,7 @@ export function DialogShell({
               className={
                 compact
                   ? "dialog-shell-compact-actions"
-                  : size === "sm"
-                    ? "absolute top-4 right-4"
-                    : "absolute top-6 right-4"
+                  : "absolute top-3 right-3"
               }
             >
               {headerActions}
@@ -365,12 +362,12 @@ export function DialogShell({
                 <IconButton
                   type="button"
                   variant="ghost"
-                  size={!compact && size === "sm" ? "icon-compact" : "icon-sm"}
+                  size="icon-sm"
                   label="Close"
                   {...(onCancel && { onClick: onCancel })}
                   disabled={!canDismiss}
                 >
-                  <XIcon />
+                  <DesktopIcon name="X" />
                 </IconButton>
               </DialogClose>
             </div>

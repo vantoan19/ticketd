@@ -1,0 +1,44 @@
+/* The usage dialog is a small reading card: 400 wide, 13/18 throughout. */
+.ui-dialog:has(.usage-detail) {
+  top: clamp(16px, 10dvh, 104px);
+  width: min(400px, calc(100vw - 32px));
+  max-height: calc(100dvh - clamp(16px, 10dvh, 104px) - 16px);
+}
+.ui-dialog:has(.usage-detail) .dialog-shell-form > .absolute {
+  top: 14px;
+  right: 12px;
+}
+.ui-dialog:has(.usage-detail) .dialog-shell-header {
+  padding: 16px 44px 16px 16px;
+}
+.ui-dialog:has(.usage-detail) .dialog-shell-form .dialog-shell-body {
+  padding: 16px;
+  box-shadow: inset 0 1px var(--border);
+}
+.ui-dialog:has(.usage-detail) .usage-detail {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has(.usage-detail) .usage-detail strong {
+  letter-spacing: -0.02em;
+}
+.ui-dialog:has(.usage-detail) .usage-detail dl {
+  gap: 8px 16px;
+}
+.ui-dialog:has(.usage-detail) .dialog-shell-footer {
+  border-top: 0;
+  background: var(--surface);
+  box-shadow: inset 0 1px var(--border);
+}
+.ui-dialog:has(.usage-detail)
+  .dialog-shell-footer
+  .ui-button[data-variant="ghost"] {
+  color: var(--foreground);
+}
+@media (max-width: 680px) {
+  .ui-dialog:has(.usage-detail) {
+    top: 12px;
+    width: min(400px, calc(100vw - 24px));
+    max-height: calc(100dvh - 24px);
+  }
+}

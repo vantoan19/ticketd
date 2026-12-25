@@ -7,7 +7,7 @@
 .publication-preview {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
 }
 .publication-attachment-links {
   margin: 0;
@@ -33,9 +33,9 @@
   gap: 8px;
 }
 .publication-label {
-  color: var(--muted-foreground);
   font-size: var(--text-ui);
-  line-height: 20px;
+  font-weight: 500;
+  line-height: var(--text-ui-line);
 }
 .publication-title {
   margin: 0;
@@ -59,8 +59,8 @@
 .publication-detail {
   margin: 0;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: 16px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .publication-error {
   overflow-wrap: anywhere;
@@ -111,49 +111,55 @@
   gap: 8px;
 }
 
-.publication-field [data-publication-destination] {
-  font-family: var(--font-mono);
-  font-size: var(--text-code);
-}
 .publication-field h3 {
   font-size: var(--text-ui);
-  line-height: 20px;
+  line-height: var(--text-ui-line);
   font-weight: 500;
 }
 .publication-issue-card {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 16px;
+  padding: 12px;
   border-radius: var(--radius);
-  background: var(--background);
-  box-shadow: var(--shadow-border-base);
+  background: var(--recessed);
 }
 .publication-issue-card h4 {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   font-weight: 500;
-  letter-spacing: -0.28px;
 }
-.publication-issue-card .markdown-preview {
+.publication-issue-card :is(.markdown-preview, p) {
   font-size: var(--text-ui);
-  line-height: 20px;
+  line-height: var(--text-ui-line);
 }
 .publication-local-list {
   display: grid;
-  gap: 6px;
+  gap: 4px;
   list-style: disc;
   margin: 0;
   padding-left: 20px;
   color: var(--secondary-foreground);
   font-size: var(--text-ui);
-  line-height: 20px;
+  line-height: var(--text-ui-line);
 }
 .publication-inline-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+.ticket-notices .publication-inline-actions .ui-button {
+  gap: 8px;
+  padding-inline: 8px;
+}
+.ticket-notices
+  .publication-inline-actions
+  > .ui-button[data-variant="ghost"]:first-child {
+  margin-inline-start: -8px;
+}
+.publication-candidate-card .source-number {
+  font-weight: 500;
 }
 .publication-candidate-panel,
 .publication-candidate-card {
@@ -168,7 +174,7 @@
 }
 .publication-candidate-card h4 {
   font-size: var(--text-ui);
-  line-height: 20px;
+  line-height: var(--text-ui-line);
   font-weight: 500;
 }
 
@@ -183,5 +189,29 @@
 /* A fixed repository is still essential preview content, so keep it readable. */
 .publication-field [data-publication-destination][data-readonly]:disabled {
   color: var(--foreground);
-  background: var(--surface);
+}
+.publication-field [data-publication-destination] {
+  padding-inline: 8px;
+  background: var(--recessed);
+}
+
+/* The design's publish dialog: 620px, in the middle of the window. */
+.ui-dialog:has(.publication-preview) {
+  top: 50%;
+  width: min(620px, calc(100vw - 32px));
+  translate: -50% -50%;
+}
+.ui-dialog:has(.publication-preview) .dialog-shell-footer {
+  border-block-start-color: var(--border);
+}
+.ui-dialog:has(.publication-preview) .dialog-shell-note {
+  text-align: start;
+}
+.ticket-notices .ui-notice-description .source-number {
+  color: var(--foreground);
+}
+.ui-dialog:has(.publication-preview)
+  .dialog-shell-form
+  > div:has(> [aria-label="Close"]) {
+  top: 14px;
 }

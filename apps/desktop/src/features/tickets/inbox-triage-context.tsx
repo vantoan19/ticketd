@@ -12,6 +12,7 @@ export function triageId(selection: TriageSelection) {
 }
 export const InboxTriageContext = createContext<{
   selection: TriageSelection | null;
+  getSelectionVersion?: () => number;
   line: StatusLine;
   /** The Chat entry selected: it opens beside the list, with no triage card. */
   chatId: string | null;

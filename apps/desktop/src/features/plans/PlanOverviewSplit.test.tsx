@@ -291,7 +291,10 @@ test("the Tickets page groups tickets by status; progress and ticket files are D
   expect(
     inRail.getAllByRole("button", { name: /Approve the release/ }).length,
   ).toBeGreaterThan(0);
-  expect(inRail.queryByText(/of 4 done/)).toBeNull();
+  // The switch row says how far the Plan is; CSS hides that beside Details.
+  expect(inRail.getByText(/of 4 done/).className).toBe(
+    "plan-overview-switch-progress",
+  );
   // What moved since the last look still follows the tickets.
   await inRail.findByRole("heading", { name: "Since you last looked" });
   expect(inRail.queryByRole("heading", { name: /Ticket files/ })).toBeNull();

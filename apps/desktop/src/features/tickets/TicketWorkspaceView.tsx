@@ -48,6 +48,8 @@ import {
   MainObjectAttachmentOpenerContext,
   MainObjectDetailsPopover,
   MainObjectDocumentNavigationProvider,
+  DETAILS_COLUMN_WIDTH,
+  MIN_MAIN_WIDTH,
   MainObjectOwnerKeyContext,
   MainObjectTabsPanel,
   clampTabsPanelWidth,
@@ -64,6 +66,7 @@ import {
   type RecordClickOptions,
 } from "@/features/tabs";
 import { WebLinkNavigationProvider } from "@/features/tabs/web-link-routing";
+import { useRecordTabsLayout } from "@/features/tabs/use-record-tabs-layout";
 import { useNarrowPane } from "@/features/tickets/useNarrowPane";
 import { setLayoutWhenReady } from "@/features/tickets/set-layout-when-ready";
 import {
@@ -196,6 +199,14 @@ export function TicketWorkspaceView({
     useContainerWidth<HTMLDivElement>();
   const planDetailsId = useId();
   const planDetailsToggleRef = useRef<HTMLButtonElement>(null);
+  const connectPlanDetails = useCallback((column: HTMLElement | null) => {
+    if (!column) return;
+    return () => {
+      if (column.contains(document.activeElement)) {
+        planDetailsToggleRef.current?.focus({ preventScroll: true });
+      }
+    };
+  }, []);
   // The content panel’s width, not the window’s: collapsing the sidebar gives it back.
   const narrow = useNarrowPane(workspaceRef, STACK_MIN_WIDTH);
   const roomForThree = !useNarrowPane(workspaceRef, BESIDE_THREE_MIN_WIDTH);
@@ -431,7 +442,7 @@ export function TicketWorkspaceView({
       if (dependenciesOpen) {
         // The Flow keeps its own selection: focus goes back to that card.
         workspaceRef.current
-          ?.querySelector<HTMLElement>('.plan-flow [aria-pressed="true"]')
+          ?.querySelector<HTMLElement>('.plan-map-card[aria-pressed="true"]')
           ?.focus({ preventScroll: true });
       } else if (overviewPlan) {
         const row = reference
@@ -844,6 +855,8 @@ export function TicketWorkspaceView({
     defaultOpen: planLayoutWidth > 0,
     enabled: planMainObjectActive,
     ownerKey: planOwnerKey,
+    // A Plan's page reads well beside its Details down to the tabs' main width.
+    minWidth: MIN_MAIN_WIDTH + DETAILS_COLUMN_WIDTH,
   });
   const outerPlanNavigation = useContext(PlanNavigation);
   const outerTicketNavigation = useContext(TicketNavigation);
@@ -933,15 +946,21 @@ export function TicketWorkspaceView({
       workspace.plans,
     ],
   );
-  const [planTabsExpanded, setPlanTabsExpanded] = useState(false);
-  if ((!planTabsPanelOpen || !planMainObjectActive) && planTabsExpanded) {
-    setPlanTabsExpanded(false);
-  }
+  const planTabsLayout = useRecordTabsLayout({
+    store: planTabStore,
+    open: planTabsPanelOpen,
+    canvasWidth: planLayoutWidth,
+    panelWidth: planPanelWidth,
+    mainRef: planMainRef,
+    closePanel: () => mainTabs.registry.setPanelOpen(false),
+    preserveOpenerOnReopen: true,
+  });
+  const planTabsExpanded = planTabsLayout.expanded;
   useBackLayer(
     planMainObjectActive &&
       (planTabsExpanded || (planDetailsOpen && planDetailsDocked)),
     () => {
-      if (planTabsExpanded) setPlanTabsExpanded(false);
+      if (planTabsExpanded) planTabsLayout.restore();
       else closePlanDetails();
     },
   );
@@ -1007,6 +1026,31 @@ export function TicketWorkspaceView({
       ? (activeTab.reference ?? activeTab.id)
       : null;
   }, [planTabSnapshot, planTabsPanelOpen]);
+  const flowTicketTabOwner = useRef<typeof planTabStore>(null);
+  useLayoutEffect(() => {
+    const previousOwner = flowTicketTabOwner.current;
+    flowTicketTabOwner.current =
+      dependenciesOpen && activePlanTicketRef ? planTabStore : null;
+    // An owned tab closes through the tab store, outside the detail pane's return path.
+    if (
+      planMainObjectActive &&
+      dependenciesOpen &&
+      previousOwner === planTabStore &&
+      previousOwner &&
+      planTabSnapshot?.open.length === 0 &&
+      document.activeElement === document.body
+    ) {
+      workspaceRef.current
+        ?.querySelector<HTMLElement>('.plan-map-card[aria-pressed="true"]')
+        ?.focus({ preventScroll: true });
+    }
+  }, [
+    activePlanTicketRef,
+    dependenciesOpen,
+    planMainObjectActive,
+    planTabSnapshot,
+    planTabStore,
+  ]);
   const planTabsRunningTerminal = Boolean(
     scopedPlan &&
     mainTabs.extensions.hasRunningTerminal?.({
@@ -1033,7 +1077,11 @@ export function TicketWorkspaceView({
       compact={besideList}
       narrow={narrow}
       controls={
-        <PlanListControls workspace={workspace} filtersMenu={filtersMenu} />
+        <PlanListControls
+          workspace={workspace}
+          filtersMenu={filtersMenu}
+          onOpen={openTicketFromPlan}
+        />
       }
       {...(planMainObjectActive &&
         wayBack && {
@@ -1140,6 +1188,7 @@ export function TicketWorkspaceView({
       ref={connectPlanLayout}
       className="main-object-workspace"
       data-tabs-expanded={planTabsExpanded ? "" : undefined}
+      onFocusCapture={planTabsLayout.rememberFocus}
     >
       <div
         ref={planMainRef}
@@ -1164,7 +1213,9 @@ export function TicketWorkspaceView({
                   planMainObjectActive ? openPlanAttachmentUriInTabs : null
                 }
               >
-                {!besideList && !narrowTicket && planHeader}
+                {!besideList && !narrowTicket && planHeader && (
+                  <div className="contents">{planHeader}</div>
+                )}
                 <ResizablePanelGroup
                   orientation="horizontal"
                   resizeTargetMinimumSize={{ fine: 8, coarse: 44 }}
@@ -1227,6 +1278,9 @@ export function TicketWorkspaceView({
                   <ResizablePanel
                     id="list"
                     panelRef={listPanelRef}
+                    // A narrower window takes the room from the ticket, so the
+                    // list keeps the width it was designed or dragged to.
+                    groupResizeBehavior="preserve-pixel-size"
                     minSize={inboxMode ? 360 : 300}
                     maxSize={
                       !inboxMode &&
@@ -1280,6 +1334,7 @@ export function TicketWorkspaceView({
                                   id={scopedPlan.id}
                                   active={!hidden}
                                   openTicket={selected ?? activePlanTicketRef}
+                                  tickets={planState.view?.members}
                                   readPlace={workspace.flowPlace}
                                   onPlaceChange={workspace.rememberFlow}
                                   emptyPlan={
@@ -1305,6 +1360,10 @@ export function TicketWorkspaceView({
                             <TicketListPane
                               // Kept mounted under the Flow: Board scroll and drafts survive it.
                               hidden={Boolean(dependenciesOpen)}
+                              navigator={
+                                activePlanTicketRef !== null &&
+                                !planTabsExpanded
+                              }
                               visible={
                                 !hidden &&
                                 !dependenciesOpen &&
@@ -1347,7 +1406,8 @@ export function TicketWorkspaceView({
                                     )?.scrollLeft ?? 0;
                                 setSelected(reference);
                                 setNarrowDetail(true);
-                                if (narrow) focusPane.current = "detail";
+                                if (narrow || board)
+                                  focusPane.current = "detail";
                                 // The Open tickets preference: a ticket opened from the list may
                                 // take the full width. Narrow windows already show it that way.
                                 else if (!board && openTickets === "expanded") {
@@ -1470,6 +1530,8 @@ export function TicketWorkspaceView({
               <PlanDetailsSidebar
                 plan={scopedPlan}
                 view={planState.view}
+                failed={Boolean(planState.loadError)}
+                showLatestUpdate={!overviewPlan}
                 onNavigate={closePlanDetails}
                 onOpenFile={openPlanAttachmentInTabs}
                 onOpenTicket={openTicketFromPlan}
@@ -1482,15 +1544,19 @@ export function TicketWorkspaceView({
         planDetailsOpen &&
         !planDetailsDocked && (
           <aside
+            ref={connectPlanDetails}
             id={planDetailsId}
             className="main-details-column"
             data-details-column=""
+            inert={planTabsExpanded || undefined}
             aria-label="Plan details"
           >
             <div className="main-details-header">Details</div>
             <PlanDetailsSidebar
               plan={scopedPlan}
               view={planState.view}
+              failed={Boolean(planState.loadError)}
+              showLatestUpdate={!overviewPlan}
               onOpenFile={openPlanAttachmentInTabs}
               onOpenTicket={openTicketFromPlan}
             />
@@ -1509,8 +1575,9 @@ export function TicketWorkspaceView({
           canvasWidth={planLayoutWidth}
           expanded={planTabsExpanded}
           onWidthChange={mainTabs.registry.setPanelWidth}
-          onToggleExpand={() => setPlanTabsExpanded((current) => !current)}
-          onRestoreExpanded={() => setPlanTabsExpanded(false)}
+          returnTo={planTabsLayout.singlePane ? "Plan" : undefined}
+          onToggleExpand={planTabsLayout.toggle}
+          onRestoreExpanded={planTabsLayout.restore}
           onOpenPanel={() => mainTabs.registry.setPanelOpen(true)}
         />
       )}

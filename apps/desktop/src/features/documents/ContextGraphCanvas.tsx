@@ -1,3 +1,4 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Background,
@@ -12,7 +13,6 @@ import {
   type ReactFlowInstance,
   type Viewport,
 } from "@xyflow/react";
-import { FileText, Layers } from "lucide-react";
 import {
   GRAPH_ZOOM,
   useViewportGlide,
@@ -29,7 +29,13 @@ import {
   GraphNodeCard,
   ZoomControls,
 } from "@/components/ui/graph-kit";
+import {
+  liveTicketAgents,
+  ticketAgentRequests,
+} from "@/features/chats/ticket-agents";
+import { useTicketAgentDigest } from "@/features/chats/use-ticket-agents";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
+import { TicketAgentSignal } from "@/features/tickets/TicketAgentSignal";
 import {
   centerZoom,
   countNotFullyShown,
@@ -52,8 +58,8 @@ const ZOOM_STEP = 1.2;
 const FOCUS_ZOOM_IN = 1.6;
 /** A lone card must not be blown up to fill the view. */
 const MAX_FIT_ZOOM = 1;
-/** Fit never zooms out past 100%, so card text stays legible; the user pans. */
-const MIN_FIT_ZOOM = GRAPH_ZOOM.fit;
+/** Fit zooms out until the graph is as wide as the canvas; a tall one pans. */
+const MIN_FIT_ZOOM = GRAPH_ZOOM.min;
 /** The container width at which Fit's margins are their full size. */
 const FULL_MARGIN_WIDTH = 1000;
 
@@ -67,7 +73,7 @@ function fitPadding(width: number) {
   return {
     top: 52,
     right: Math.round(24 * scale),
-    bottom: 56,
+    bottom: 60,
     left: Math.round(24 * scale),
   };
 }
@@ -95,8 +101,8 @@ function fitAll(
       ...glideOptions,
     });
   }
-  // Fit never zooms out past 100%, so a tall graph overflows: the view then
-  // opens on its top (fitViewport), not on its middle.
+  // Fit goes by width, so a tall graph overflows: the view then opens on its
+  // top (fitViewport), not on its middle.
   return flow.setViewport(
     fitViewport(
       flow.getNodesBounds(nodes),
@@ -130,20 +136,28 @@ const SIDES = ["top", "right", "bottom", "left"] as const;
  * on line 2. The card is a button, so the map is reachable by keyboard; React
  * Flow's node click selects it. Handles are plumbing.
  */
-function CardNode({ data }: NodeProps<Node<CardData>>) {
+function CardNode({ id, data }: NodeProps<Node<CardData>>) {
+  const digest = useTicketAgentDigest();
+  const agents = liveTicketAgents(digest?.get(id));
+  const requests = ticketAgentRequests(agents);
   const card = (
     <GraphNodeCard
       icon={
         data.kind === "plan" ? (
-          <Layers aria-hidden="true" />
+          <DesktopIcon name="Layers" size="inherit" />
         ) : data.kind === "document" ? (
-          <FileText aria-hidden="true" />
+          <DesktopIcon name="FileText" size="inherit" />
         ) : (
           <StatusIcon status={data.status || "Todo"} size={14} decorative />
         )
       }
       reference={data.ref}
       meta={data.caption}
+      signal={
+        agents.length > 0 && (
+          <TicketAgentSignal agents={agents} requests={requests} />
+        )
+      }
       trailing={
         data.availability ? (
           <AvailabilityMark availability={data.availability} />
@@ -625,8 +639,17 @@ export function ContextGraphCanvas({
   const lit = useMemo(() => {
     if (!focusId) return null;
     const island = islands?.find((each) => each.id === focusId);
-    return new Set([focusId, ...(island?.memberIds ?? [])]);
-  }, [focusId, islands]);
+    if (island) return new Set([focusId, ...(island.memberIds ?? [])]);
+    // A card keeps what it touches readable too.
+    return new Set([
+      focusId,
+      ...edges.flatMap((edge) =>
+        edge.source === focusId || edge.target === focusId
+          ? [edge.source, edge.target]
+          : [],
+      ),
+    ]);
+  }, [edges, focusId, islands]);
   // Lines bend around the cards in their way. That depends only on where the
   // cards are, so selecting a card does not route every line again.
   const cardRects = useMemo(() => {

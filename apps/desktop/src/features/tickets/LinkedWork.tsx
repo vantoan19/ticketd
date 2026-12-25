@@ -8,17 +8,10 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { createPortal } from "react-dom";
 import { Progress } from "@/components/ui/progress";
-import {
-  ArrowUpRight,
-  ChevronRight,
-  Copy,
-  MoreHorizontal,
-  Plus,
-  Unlink,
-  X,
-} from "lucide-react";
+import { MoreHorizontal, Unlink, X } from "@/lib/icons";
 import {
   ContextMenuItem,
   ContextMenuSeparator,
@@ -63,6 +56,7 @@ import {
   externalSource,
 } from "@/features/tickets/ticket-source";
 import { RailPlacement } from "@/features/tickets/rail-placement";
+import { TicketRailToggle } from "./RailSection";
 import { ReferenceRow } from "@/features/tickets/ReferenceRow";
 import { Presence } from "@/components/ui/motion";
 import { orderBlockers, type LinkedWorkState } from "./useLinkedWork";
@@ -201,19 +195,19 @@ function LinkedRowRows({
   return (
     <>
       <ContextMenuItem onSelect={onOpen}>
-        <ArrowUpRight aria-hidden />
+        <DesktopIcon name="ArrowUpRight" size={14} />
         Open
         <ContextMenuShortcut>↵</ContextMenuShortcut>
       </ContextMenuItem>
       <ContextMenuItem onSelect={() => copy("reference", row.reference)}>
-        <Copy aria-hidden />
+        <DesktopIcon name="Copy" size={14} />
         Copy reference
       </ContextMenuItem>
       {removable && (
         <>
           <ContextMenuSeparator />
           <ContextMenuItem variant="destructive" onSelect={() => onRemove(row)}>
-            <Unlink aria-hidden />
+            <DesktopIcon name="Unlink" size={14} />
             {removeLabel(row.kind)}
           </ContextMenuItem>
           {blocker && (
@@ -221,7 +215,7 @@ function LinkedRowRows({
               variant="destructive"
               onSelect={() => onRemove(blocker)}
             >
-              <Unlink aria-hidden />
+              <DesktopIcon name="Unlink" size={14} />
               Remove blocker
             </ContextMenuItem>
           )}
@@ -261,6 +255,8 @@ export function LinkedWork({
 }) {
   const { ticket, reference, current, pending } = work;
   const titleId = useId();
+  const linksId = useId();
+  const [linksOpen, setLinksOpen] = useState(true);
   const mentions = useOpenTicket("backlinks");
   const documentLinks = useOpenTicket("documentBacklinks");
   const placement = use(RailPlacement);
@@ -384,6 +380,7 @@ export function LinkedWork({
   useImperativeHandle(ref, () => ({
     openSubtickets: () => setSubticketsOpen(true),
     restoreRowFocus(focus, page) {
+      setLinksOpen(true);
       if (focus.kind === "parent") setParentOpen(true, false);
       const group = groups.findIndex(({ rows }) =>
         rows.some(
@@ -571,7 +568,7 @@ export function LinkedWork({
           />
         </svg>
         <span aria-hidden="true">{ofTotal(done, total)}</span>
-        <ChevronRight aria-hidden="true" data-icon="inline-end" />
+        <DesktopIcon name="ChevronRight" size={14} data-icon="inline-end" />
       </Button>
     ) : null,
   );
@@ -607,12 +604,23 @@ export function LinkedWork({
     >
       <SectionHeader
         title={
-          <>
-            Linked
-            {railLinkedTotal > 0 && (
-              <span aria-hidden="true"> ({railLinkedTotal})</span>
-            )}
-          </>
+          rail ? (
+            <TicketRailToggle
+              controls={linksId}
+              expanded={linksOpen}
+              onToggle={() => setLinksOpen((open) => !open)}
+            >
+              Linked
+              {railLinkedTotal > 0 && (
+                <span className="ticket-rail-count" aria-hidden="true">
+                  {" "}
+                  ({railLinkedTotal})
+                </span>
+              )}
+            </TicketRailToggle>
+          ) : (
+            "Linked"
+          )
         }
         titleId={titleId}
         level={2}
@@ -625,7 +633,7 @@ export function LinkedWork({
               disabled={pending}
               onClick={(event) => work.openLink("related", event.currentTarget)}
             >
-              <Plus aria-hidden="true" />
+              <DesktopIcon name="Plus" />
             </IconButton>
           ) : undefined
         }
@@ -645,110 +653,117 @@ export function LinkedWork({
           </div>
         )}
       </SectionHeader>
-      {!current && (
-        <div
-          className="linked-work-loading"
-          role="status"
-          aria-label="Loading relationships"
-        >
-          <Skeleton shape="circle" className="size-4" />
-          <Skeleton className="h-3 w-11" />
-          <Skeleton className="h-3 flex-1" />
-        </div>
-      )}
-      {current?.failure && (
-        <FailureState
-          size="inline"
-          failure={current.failure}
-          onRetry={work.retry}
-        />
-      )}
-      {rail && parent.length > 0 && (
-        <RelationshipGroup
-          kind="parent"
-          label="Parent"
-          rows={parent}
-          total={parent.length}
-          partial={false}
-          triggerLabel="Parent"
-          open={parentOpen}
-          onOpenChange={setParentOpen}
-          renderRow={renderRow}
-          focusRestore={focusRestore?.focus}
-        />
-      )}
-      {groups.map((group, index) => {
-        const disclosure = disclosures[index];
-        if (
-          !disclosure ||
-          (group.total === 0 && !group.partial) ||
-          (rail && group.kind === "blocked_by") ||
-          (separateSubtickets && group.kind === "subticket")
-        )
-          return null;
-        const [open, setOpen] = disclosure;
-        return (
+      <div
+        id={linksId}
+        className="linked-work-body"
+        hidden={rail && !linksOpen}
+      >
+        {!current && (
+          <div
+            className="linked-work-loading"
+            role="status"
+            aria-label="Loading relationships"
+          >
+            <Skeleton shape="circle" className="size-4" />
+            <Skeleton className="h-3 w-11" />
+            <Skeleton className="h-3 flex-1" />
+          </div>
+        )}
+        {current?.failure && (
+          <FailureState
+            size="inline"
+            failure={current.failure}
+            onRetry={work.retry}
+          />
+        )}
+        {rail && parent.length > 0 && (
           <RelationshipGroup
-            key={group.kind}
-            {...group}
-            open={open}
-            onOpenChange={setOpen}
+            kind="parent"
+            label="Parent"
+            rows={parent}
+            total={parent.length}
+            partial={false}
+            triggerLabel="Parent"
+            open={parentOpen}
+            onOpenChange={setParentOpen}
             renderRow={renderRow}
             focusRestore={focusRestore?.focus}
-            note={group.kind === "subticket" ? subticketNote : undefined}
-            filter={group.kind === "subticket" ? subticketFilter : undefined}
           />
-        );
-      })}
-      <Backlinks
-        mentions={mentions}
-        documentLinks={documentLinks}
-        select={onMention}
-        rail={rail}
-      />
-      {(["duplicate_of", "duplicates"] as const).map((kind) => {
-        const rows = duplicates.filter((row) => row.kind === kind);
-        if (rows.length === 0) return null;
-        const isDuplicateOf = kind === "duplicate_of";
-        return (
-          <section
-            aria-label={linkLabel(kind)}
-            className="linked-work-disclosure"
-            key={kind}
-          >
-            <Disclosure
-              label={linkLabel(kind)}
-              count={rows.length}
-              open={isDuplicateOf ? duplicateOfOpen : duplicatesOpen}
-              onOpenChange={
-                isDuplicateOf ? setDuplicateOfOpen : setDuplicatesOpen
-              }
+        )}
+        {groups.map((group, index) => {
+          const disclosure = disclosures[index];
+          if (
+            !disclosure ||
+            (group.total === 0 && !group.partial) ||
+            (rail && group.kind === "blocked_by") ||
+            (separateSubtickets && group.kind === "subticket")
+          )
+            return null;
+          const [open, setOpen] = disclosure;
+          return (
+            <RelationshipGroup
+              key={group.kind}
+              {...group}
+              open={open}
+              onOpenChange={setOpen}
+              renderRow={renderRow}
+              focusRestore={focusRestore?.focus}
+              note={group.kind === "subticket" ? subticketNote : undefined}
+              filter={group.kind === "subticket" ? subticketFilter : undefined}
+            />
+          );
+        })}
+        <Backlinks
+          mentions={mentions}
+          documentLinks={documentLinks}
+          select={onMention}
+          rail={rail}
+        />
+        {(["duplicate_of", "duplicates"] as const).map((kind) => {
+          const rows = duplicates.filter((row) => row.kind === kind);
+          if (rows.length === 0) return null;
+          const isDuplicateOf = kind === "duplicate_of";
+          return (
+            <section
+              aria-label={linkLabel(kind)}
+              className="linked-work-disclosure"
+              key={kind}
             >
-              <ul className="reference-rows">
-                <Presence initial={false} mode="popLayout">
-                  {rows.map((row) => renderRow(row))}
-                </Presence>
-              </ul>
-            </Disclosure>
-          </section>
-        );
-      })}
-      {external && <ExternalTarget target={external} select={select} />}
-      {!readOnly && ticket.duplicate_redirect && (
-        <p className="linked-work-note">
-          {ticket.duplicate_of} is itself a duplicate of{" "}
-          {ticket.duplicate_redirect}.{" "}
-          <Button
-            variant="link"
-            size="inline"
-            onClick={() => work.setRedirecting(true)}
-          >
-            Point this at {ticket.duplicate_redirect}
-          </Button>
-        </p>
-      )}
-      {!pagingInlineSubtickets && pagingStatus}
-      {work.error && <FailureAlert size="compact" failure={work.error} />}
+              <Disclosure
+                {...(density === "rail" && { iconSize: 12 as const })}
+                label={linkLabel(kind)}
+                count={rows.length}
+                open={isDuplicateOf ? duplicateOfOpen : duplicatesOpen}
+                onOpenChange={
+                  isDuplicateOf ? setDuplicateOfOpen : setDuplicatesOpen
+                }
+              >
+                <ul className="reference-rows">
+                  <Presence initial={false} mode="popLayout">
+                    {rows.map((row) => renderRow(row))}
+                  </Presence>
+                </ul>
+              </Disclosure>
+            </section>
+          );
+        })}
+        {external && <ExternalTarget target={external} select={select} />}
+        {!readOnly && ticket.duplicate_redirect && (
+          <p className="linked-work-note">
+            {ticket.duplicate_of} is itself a duplicate of{" "}
+            {ticket.duplicate_redirect}.{" "}
+            <Button
+              variant="link"
+              size="inline"
+              onClick={() => work.setRedirecting(true)}
+            >
+              Point this at {ticket.duplicate_redirect}
+            </Button>
+          </p>
+        )}
+        {!pagingInlineSubtickets && pagingStatus}
+        {work.error && <FailureAlert size="compact" failure={work.error} />}
+      </div>
     </section>
   );
   const showLinked =
@@ -775,7 +790,7 @@ export function LinkedWork({
                 work.openLink("subticket", event.currentTarget)
               }
             >
-              <Plus aria-hidden="true" />
+              <DesktopIcon name="Plus" size={14} />
               Add
             </Button>
           )
@@ -843,6 +858,7 @@ function RelationshipGroup({
   inlineAction?: ReactNode;
   filter?: ReturnType<typeof useLinkedGroup> | undefined;
 }) {
+  const rail = use(RailPlacement) !== "column";
   const active = (row: LinkRow) => kind === "parent" || isOpen(row);
   const openRows = rows.filter(active).sort((a, b) => {
     const rank = (status: string) => {
@@ -960,6 +976,7 @@ function RelationshipGroup({
         </>
       ) : (
         <Disclosure
+          {...(rail && { iconSize: 12 as const })}
           label={
             triggerLabel ?? (
               <>
@@ -991,6 +1008,7 @@ function RelationshipFold({
   renderRow: (row: LinkRow) => ReactNode;
   focusRestore: LinkedWorkRowFocus | undefined;
 }) {
+  const rail = use(RailPlacement) !== "column";
   if (count === 0) return null;
   const preview = rows.slice(0, 2).map((row) => row.reference);
   const name = [`${count} ${label}`, preview.join(", ")]
@@ -1003,6 +1021,7 @@ function RelationshipFold({
   return (
     <div className="linked-work-fold">
       <Disclosure
+        {...(rail && { iconSize: 12 as const })}
         key={String(restoreOpen)}
         defaultOpen={restoreOpen}
         label={`${name}${preview.length > 0 && count > preview.length ? ` +${count - preview.length}` : ""}`}

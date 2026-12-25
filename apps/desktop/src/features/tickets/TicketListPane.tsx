@@ -1,3 +1,4 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   useEffect,
   useLayoutEffect,
@@ -9,14 +10,7 @@ import {
 import { m } from "motion/react";
 import { Presence } from "@/components/ui/motion";
 import { blur, exitTransition } from "@/lib/motion-tokens";
-import {
-  ArchiveRestore,
-  Layers,
-  SearchX,
-  Ticket as TicketIcon,
-  Trash2,
-  X,
-} from "lucide-react";
+import { ArchiveRestore, Layers, Ticket as TicketIcon, X } from "@/lib/icons";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Kbd } from "@/components/ui/kbd";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
@@ -35,7 +29,7 @@ import {
   useStatusLineInset,
 } from "@/components/ui/use-status-line";
 import { emptyCopy } from "@/lib/empty-copy";
-import { noun, ofTotal } from "@/lib/format";
+import { noun } from "@/lib/format";
 import {
   usePlanAction,
   type PlanViewState,
@@ -54,7 +48,12 @@ import {
 import { SourceFilter, SourceRefresh } from "@/features/tickets/SourceFilter";
 import { TicketList } from "@/features/tickets/TicketList";
 import { TicketBoard } from "./TicketBoard";
-import { watchManualScroll } from "./reveal-after-layout";
+import { TicketLayoutAnchor } from "./TicketLayoutAnchor";
+import { BoardUnlocks } from "./BoardUnlocks";
+import {
+  markProgrammaticScroll,
+  watchManualScroll,
+} from "./reveal-after-layout";
 import { DisplayMenu } from "@/features/tickets/DisplayMenu";
 import { setPlanListDone, usePreferences } from "@/lib/preferences";
 import { TicketRowsSkeleton } from "@/features/tickets/TicketRowsSkeleton";
@@ -93,6 +92,7 @@ function TicketListBody({
   filtersMenu: sharedFiltersMenu,
   planHeader,
   selectedOverride,
+  navigator,
   hidden,
   visible = true,
   coldStartSkeleton = false,
@@ -112,6 +112,8 @@ function TicketListBody({
   planHeader?: ReactNode;
   /** Active ticket tab highlight when a Plan shows tickets in its Tabs panel. */
   selectedOverride?: string | null;
+  /** The List shares the window with the selected ticket. */
+  navigator?: boolean;
   /** The Plan's Flow is shown in its place; the list stays mounted. */
   hidden?: boolean;
   /** False when covered by another view, expanded detail, or stacked narrow detail. */
@@ -271,6 +273,50 @@ function TicketListBody({
     });
   }
   const [listScroll, setListScroll] = useState<HTMLDivElement | null>(null);
+  const planListOffset = useRef<{ view: string; top: number | null } | null>(
+    null,
+  );
+  const tabNavigator = navigator ? selectedOverride : null;
+  const { layout, rememberScroll } = workspace;
+  useLayoutEffect(() => {
+    if (!listScroll || !visible || hidden || layout !== "list") {
+      planListOffset.current = null;
+      return;
+    }
+    const offset = planListOffset.current;
+    if (!tabNavigator) {
+      planListOffset.current = null;
+      if (offset?.view === viewKey && offset.top !== null) {
+        listScroll.scrollTo?.({ top: offset.top, behavior: "instant" });
+        markProgrammaticScroll(listScroll);
+        rememberScroll(listScroll.scrollTop);
+      }
+      return;
+    }
+    // Navigator rows are taller than ledger rows. Reveal the selected ticket
+    // in the split and keep the ledger's offset for the way back.
+    if (offset?.view !== viewKey)
+      planListOffset.current = { view: viewKey, top: listScroll.scrollTop };
+    listScroll
+      .querySelector<HTMLElement>(`[data-ticket-reference="${tabNavigator}"]`)
+      ?.scrollIntoView?.({ block: "nearest" });
+    markProgrammaticScroll(listScroll);
+    return watchManualScroll(
+      [listScroll],
+      () => {
+        planListOffset.current = { view: viewKey, top: null };
+      },
+      { scrollKeys: ["PageUp", "PageDown"] },
+    );
+  }, [
+    hidden,
+    layout,
+    listScroll,
+    rememberScroll,
+    tabNavigator,
+    viewKey,
+    visible,
+  ]);
   useEffect(() => {
     if (
       !visible ||
@@ -416,13 +462,64 @@ function TicketListBody({
     !trash &&
     viewMatches &&
     (bulk.selection.length > 0 || bulk.failure || bulk.notice || bulk.pending);
-  const filterProps = { ...filterPropsOf(workspace), menu: filtersMenu };
+  const filterProps = {
+    ...filterPropsOf(workspace),
+    menu: filtersMenu,
+  };
+  const anchorReference = selected ?? selectedOverride;
+  const availabilityShortcuts = !trash &&
+    navigation.kind === "all" &&
+    !navigation.plan &&
+    !bare && (
+      <div
+        role="group"
+        aria-label="Availability"
+        className="ticket-availability"
+      >
+        {(
+          [
+            { name: "Ready", icon: "CirclePlay", count: workspace.readyCount },
+            {
+              name: "Blocked",
+              icon: "LockKeyhole",
+              count: workspace.blockedCount,
+            },
+          ] as const
+        ).map(({ name, icon, count }) => {
+          const pressed = availability === name;
+          return (
+            <Button
+              key={name}
+              variant={pressed ? "secondary" : "ghost"}
+              size="compact"
+              aria-label={
+                count === undefined
+                  ? `Filter by ${name}`
+                  : `Filter by ${name}, ${count} ${noun(count, "ticket")}`
+              }
+              aria-pressed={pressed}
+              onClick={() => {
+                workspace.setAvailability(pressed ? "" : name);
+                resetPaging();
+              }}
+            >
+              <DesktopIcon name={pressed ? "Check" : icon} />
+              {name} {count !== undefined && <Count>{count}</Count>}
+            </Button>
+          );
+        })}
+      </div>
+    );
   // What an empty list or board says (P9): one state for the whole view.
   const emptyView = trash ? (
-    <EmptyState icon={<Trash2 />} {...copyProps(emptyCopy("tickets-trash"))} />
+    <EmptyState
+      icon={<DesktopIcon name="Trash2" size="inherit" />}
+      {...copyProps(emptyCopy("tickets-trash"))}
+    />
   ) : filtered ? (
     <EmptyState
-      icon={<SearchX />}
+      icon={<DesktopIcon name="SearchX" size="inherit" />}
+      role="status"
       {...copyProps(
         emptyCopy(
           query
@@ -449,7 +546,19 @@ function TicketListBody({
               </Button>
             )}
             {filterCount > 0 && (
-              <Button variant="outline" size="sm" onClick={clearFilters}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const pane = listRef.current;
+                  (
+                    pane?.querySelector<HTMLButtonElement>(
+                      "[data-ticket-filters-trigger]",
+                    ) ?? pane
+                  )?.focus({ preventScroll: true });
+                  clearFilters();
+                }}
+              >
                 Clear filters
               </Button>
             )}
@@ -559,6 +668,8 @@ function TicketListBody({
         <PaneHeader
           title={scopeName}
           titleId="tickets-heading"
+          variant={availabilityShortcuts ? "responsive" : "default"}
+          leadingActions={availabilityShortcuts}
           count={
             // First run (S20): the title alone over an empty workspace, and while
             // switching scopes the outgoing scope's count stays hidden.
@@ -566,10 +677,8 @@ function TicketListBody({
             !bare && (
               // The noun sits outside Count so the number alone crossfades.
               <>
-                <Count>
-                  {filtered && scopeTotal != null
-                    ? ofTotal(headerTotal, scopeTotal)
-                    : headerTotal}
+                <Count of={(filtered ? scopeTotal : null) ?? undefined}>
+                  {headerTotal}
                 </Count>
                 {!(filtered && scopeTotal != null) && (
                   <span className="sr-only">
@@ -605,6 +714,24 @@ function TicketListBody({
                   tickets={tickets}
                 />
               )}
+              {!trash && (
+                <BoardUnlocks
+                  columns={
+                    workspace.layout === "board"
+                      ? workspace.board.columns
+                      : undefined
+                  }
+                  tickets={workspace.layout === "list" ? tickets : undefined}
+                  onOpen={onOpen}
+                  unknown={
+                    workspace.layout === "board"
+                      ? workspace.board.columns.some(
+                          (column) => column.total === null,
+                        )
+                      : waiting || listFailed || workspace.listKnown === false
+                  }
+                />
+              )}
               {!trash && (!bare || scopedProject) && (
                 <TicketFilters part="controls" {...filterProps} />
               )}
@@ -620,8 +747,19 @@ function TicketListBody({
           {archivedProject && <Badge size="sm">Archived</Badge>}
         </PaneHeader>
       )}
+      {scopedPlan && availabilityShortcuts}
       {!trash && !scopedPlan && projectNotice}
       {!trash && <TicketFilters part="chips" {...filterProps} />}
+      <TicketLayoutAnchor
+        pane={listRef}
+        layout={workspace.layout}
+        visible={visible && !hidden}
+        scope={listScopeKey}
+        reference={anchorReference}
+        title={
+          tickets.find((ticket) => ticket.reference === anchorReference)?.title
+        }
+      />
       {
         <>
           {!trash && (configuredSources.length > 0 || source !== "all") && (
@@ -666,7 +804,9 @@ function TicketListBody({
                 reveal={workspace.revealReady ? workspace.reveal : null}
                 onRevealed={workspace.clearReveal}
                 empty={
-                  !boardEmpty ? null : planState.view?.members.length === 0 ? (
+                  !boardEmpty ? null : scopedPlan &&
+                    !filtered &&
+                    planState.view?.members.length === 0 ? (
                     <PlanEmptyState
                       view={planState.view}
                       onAdd={() => planState.setAdding(true)}
@@ -687,9 +827,10 @@ function TicketListBody({
                 key="list"
                 ref={setListScroll}
                 className="ticket-scroll"
-                onScroll={(event) =>
-                  workspace.rememberScroll(event.currentTarget.scrollTop)
-                }
+                onScroll={(event) => {
+                  if (visible && !hidden && planListOffset.current?.top == null)
+                    workspace.rememberScroll(event.currentTarget.scrollTop);
+                }}
                 // The rows glide from where they were on screen, not from
                 // where they sat before the list scrolled.
                 layoutScroll
@@ -701,16 +842,17 @@ function TicketListBody({
               >
                 {listFailed ? (
                   <FailureState
-                    failure={
-                      listFailure ?? {
+                    failure={{
+                      ...(listFailure ?? {
                         code: "failed",
                         title: "Couldn't load tickets",
                         sentence:
-                          "ticketd couldn't read the list. Nothing changed.",
+                          "Nothing was changed. Try again, or open Details to see why.",
                         action: "retry",
                         details: "",
-                      }
-                    }
+                      }),
+                      ...(trash && { title: "Couldn’t load Trash" }),
+                    }}
                     onRetry={() =>
                       void (
                         workspace.retryList?.() ??
@@ -762,6 +904,7 @@ function TicketListBody({
                         projects,
                       }}
                       selected={selected ?? selectedOverride ?? null}
+                      {...(navigator !== undefined && { navigator })}
                       readyView={settledList.readyView}
                       trashView={settledList.trash}
                       simple={ticketRows === "simple"}
@@ -968,7 +1111,9 @@ function filterPropsOf(w: TicketWorkspace) {
 export function PlanListControls({
   workspace,
   filtersMenu,
+  onOpen,
 }: {
+  onOpen: (reference: string) => void;
   workspace: TicketWorkspace;
   /** Shared with the list's chip row, so a chip reopens this menu. */
   filtersMenu: FiltersMenuState;
@@ -980,6 +1125,9 @@ export function PlanListControls({
         {...filterPropsOf(workspace)}
         menu={filtersMenu}
       />
+      {workspace.layout === "board" && (
+        <BoardUnlocks columns={workspace.board.columns} onOpen={onOpen} />
+      )}
       <DisplayMenu onError={workspace.setError} rowsOnly />
     </>
   );

@@ -20,7 +20,7 @@
 .ui-status-line {
   display: grid;
   max-width: 100%;
-  height: 40px;
+  min-height: 40px;
   border-radius: var(--radius-panel);
   background: var(--popover);
   color: var(--popover-foreground);
@@ -34,9 +34,16 @@
 .ui-status-line-body {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
   min-width: 0;
-  padding: 0 4px 0 12px;
+  min-height: 40px;
+  padding: 6px 6px 6px 12px;
+}
+.ui-status-line-body :is(button, [role="button"]) {
+  min-height: 28px;
+  height: 28px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .ui-status-line-icon {
   display: inline-flex;
@@ -145,12 +152,16 @@
   justify-content: center;
   padding-top: 24px;
 }
+.ui-empty > .ui-icon-tile {
+  background: none;
+  box-shadow: none;
+}
 .ui-empty-title {
   margin-top: 12px;
   color: var(--foreground);
-  font-size: var(--text-ui);
+  font-size: var(--text-reading);
   font-weight: 500;
-  line-height: var(--text-ui-line);
+  line-height: var(--text-reading-line);
   text-wrap: balance;
 }
 .ui-empty-sentence {
@@ -167,6 +178,14 @@
   justify-content: center;
   gap: 8px;
   margin-top: 16px;
+}
+.ui-empty-actions > .ui-button {
+  height: 28px;
+}
+/* In a dialog or a Settings page the block sits under its own heading. */
+:where(.ui-dialog, .settings-page) .ui-empty-title {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .ui-empty-footnote {
   display: flex;
@@ -190,13 +209,12 @@
   flex: none;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 6px;
-  height: 48px;
+  gap: 8px;
+  height: var(--pane-header-height);
   min-width: 0;
-  padding: 0 10px 0 20px;
-  /* The line is inside the box, so the row below cannot paint over it
-     (DESIGN.md section 5). */
-  box-shadow: inset 0 -1px 0 0 var(--header-boundary);
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--header-boundary);
+  background: var(--surface);
 }
 .ui-pane-header[data-leading] {
   padding-inline-start: 8px;
@@ -205,11 +223,8 @@
   display: flex;
   flex: 0 1 auto;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
-}
-.ui-pane-header-title > [data-slot="count"] {
-  margin-left: 2px;
 }
 .ui-pane-header-title > h1,
 .ui-pane-header-title > h2,
@@ -217,9 +232,9 @@
   min-width: 0;
   overflow: hidden;
   color: var(--foreground);
-  font-size: var(--text-ui);
+  font-size: var(--text-row);
   font-weight: 500;
-  line-height: var(--text-ui-line);
+  line-height: var(--text-row-line);
   letter-spacing: normal;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -231,13 +246,16 @@
   min-width: 0;
   margin-inline-start: -8px;
 }
-.ui-pane-header-title > [data-control] > [data-slot="button"] {
+.ui-pane-header-title > [data-control] > .ui-button {
   min-width: 0;
-  padding-inline: 8px 6px;
+  gap: 4px;
+  padding-inline: 8px;
   color: var(--foreground);
+  font-size: var(--text-row);
   font-weight: 500;
+  line-height: var(--text-row-line);
 }
-.ui-pane-header-title > [data-control] > [data-slot="button"] > svg {
+.ui-pane-header-title > [data-control] > .ui-button > svg {
   color: var(--muted-foreground);
 }
 .ui-pane-header-title > :not(h1, h2, [data-slot="pane-heading"]) {
@@ -253,7 +271,7 @@
 }
 .ui-pane-header-icon {
   display: inline-flex;
-  color: var(--muted-foreground);
+  color: var(--icon-foreground);
 }
 .ui-pane-header-icon svg {
   width: 16px;
@@ -265,6 +283,9 @@
   align-items: center;
   gap: 2px;
   margin-inline-start: auto;
+}
+.ui-pane-header-action-row {
+  display: contents;
 }
 /* Dense Plan and workspace graph headers keep the name above their actions. */
 .ui-pane-header-responsive {
@@ -287,6 +308,20 @@
   flex-basis: 100%;
   justify-content: flex-end;
 }
+:where([data-width~="max-640"])
+  .ui-pane-header-responsive:has(> .ui-pane-header-action-row) {
+  height: auto;
+  min-height: 88px;
+}
+:where([data-width~="max-640"])
+  .ui-pane-header-responsive
+  > .ui-pane-header-action-row {
+  display: flex;
+  flex: 0 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
 /* Search expands in place: the title gives way, Filters and Display stay. */
 .ui-pane-header:not([data-title-editor]):has([data-slot="pane-search"])
   .ui-pane-header-title {
@@ -308,12 +343,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-@media (max-width: 768px) {
+@media (max-width: 600px) {
   .ui-pane-header {
-    padding-inline: 16px 8px;
-  }
-  .ui-pane-header[data-leading] {
-    padding-inline-start: 8px;
+    gap: 4px;
+    padding-inline: 8px;
   }
 }
 
@@ -351,7 +384,7 @@
   min-width: 0;
   color: var(--foreground);
   font-size: var(--text-title);
-  font-weight: 600;
+  font-weight: 500;
   line-height: var(--text-title-line);
   letter-spacing: -0.6px;
   overflow-wrap: anywhere;
@@ -395,8 +428,12 @@
 .ui-return-crumb > .ui-button:not(:last-child) {
   padding-inline-end: 6px;
 }
+.ui-return-crumb .ui-button:hover .ui-return-crumb-origin {
+  color: inherit;
+}
 .ui-return-crumb-origin {
   max-width: 18ch;
+  color: var(--muted-foreground);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -681,7 +718,7 @@
   gap: 4px;
   padding-inline: 9px 4px;
   font-size: var(--text-code);
-  line-height: var(--text-ui-line);
+  line-height: var(--text-caption-line);
 }
 .ui-badge-filter [data-slot="badge-edit"] {
   display: inline-flex;
@@ -817,27 +854,7 @@
   min-width: 0;
 }
 
-/* First-run page typography and setting-row variant of the shared Steps. */
-.ui-guide-title {
-  font-size: var(--text-section);
-  line-height: var(--text-section-line);
-  letter-spacing: var(--text-section-tracking);
-  font-weight: 600;
-}
-.ui-guide-lede {
-  font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
-  color: var(--muted-foreground);
-}
-.ui-guide-hint {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  color: var(--muted-foreground);
-}
+/* Setting-row variant of the shared Steps. */
 .ui-guide-optional {
   font-weight: 400;
   color: var(--muted-foreground);
@@ -845,16 +862,17 @@
 [data-slot="steps"][data-variant="settings"] {
   flex: none;
   border-radius: var(--radius-panel);
-  box-shadow: var(--shadow-border-base);
+  background: var(--background);
+  box-shadow: 0 0 0 1px var(--border);
   overflow: hidden;
 }
 [data-slot="steps"][data-variant="settings"] > [data-slot="step"] {
   display: grid;
   grid-template-columns: 22px minmax(0, 1fr);
   align-items: center;
-  gap: 16px;
-  min-height: 64px;
-  padding: 12px 16px;
+  gap: 12px;
+  min-height: 52px;
+  padding: 14px 16px;
   box-shadow: inset 0 -1px 0 var(--group-hairline);
 }
 [data-slot="steps"][data-variant="settings"] > [data-slot="step"]:last-child {
@@ -863,15 +881,23 @@
 [data-slot="steps"][data-variant="settings"] [data-slot="step-number"] {
   width: 22px;
   height: 22px;
-  background: var(--accent);
-  color: var(--foreground);
+  background: var(--recessed);
+  color: var(--muted-foreground);
   box-shadow: none;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 [data-slot="steps"][data-variant="settings"]
   [data-state="current"]
   [data-slot="step-number"] {
   background: var(--primary);
   color: var(--primary-foreground);
+}
+[data-slot="steps"][data-variant="settings"]
+  [data-state="done"]
+  [data-slot="step-number"] {
+  background: var(--positive-surface);
+  color: var(--icon-positive);
 }
 [data-slot="step-number"] svg {
   width: 14px;
@@ -885,8 +911,10 @@
   > span:last-child {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0 16px;
+  gap: 4px 12px;
   padding: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 [data-slot="steps"][data-variant="settings"]
   [data-slot="step"]
@@ -925,6 +953,8 @@
   [data-slot="step"]
   [data-slot="step-description"] {
   grid-column: 1;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 [data-slot="steps"][data-variant="settings"]
   [data-slot="step"]
@@ -1026,7 +1056,11 @@
     min-height: 44px;
   }
   .ui-status-line {
-    height: 48px;
+    min-height: 48px;
+  }
+  .ui-status-line-body {
+    gap: 4px;
+    min-height: 48px;
   }
 }
 
@@ -1088,4 +1122,9 @@
   white-space: nowrap;
   color: var(--muted-foreground);
   font-weight: 400;
+}
+
+/* A failure's answers read in full ink; its Details toggle stays quiet. */
+.ui-status-line [data-tone="error"] button:not([aria-expanded]) {
+  color: var(--foreground);
 }

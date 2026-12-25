@@ -4,6 +4,7 @@ import { useClosingOverlayRef } from "@/components/ui/use-closing-overlay-ref";
 import { cn } from "cn";
 import { Popover as PopoverPrimitive } from "radix-ui";
 import { useOverlayBoundary } from "@/components/ui/overlay-boundary";
+import "./popover.css";
 
 function Popover({
   ...props

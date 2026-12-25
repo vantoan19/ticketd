@@ -4,12 +4,14 @@ import { FileText } from "lucide-react";
 import { Button } from "./button";
 import { Progress, ProgressKey } from "./progress";
 import { Skeleton } from "./skeleton";
+import { LoadingRows } from "./loading-rows";
 import { StatusLabel } from "./status-label";
 import { StatusDot, type StatusDotTone } from "./status-dot";
 import { Count } from "./count";
 import { EmptyState } from "./empty-state";
 import { WaitingGate } from "./waiting";
-import type { WaitingState } from "@/lib/waiting";
+import { PaperWait } from "./paper-wait";
+import { useWaitingDelay } from "@/lib/waiting";
 
 function ReviewProgress({
   value,
@@ -62,6 +64,7 @@ const meta = {
     Progress,
     ProgressKey,
     Skeleton,
+    LoadingRows,
     StatusLabel,
     StatusDot,
     Count,
@@ -72,7 +75,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "Required — name the bar and write its count beside it. Keep status words next to dots. Default — use a still Skeleton for a pending read and announce the group once. Reserve Ready and Blocked for tickets. [Source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/progress.tsx) · [Related example](./?path=/story/components-status-line--undo)",
+          "Required — name the bar and write its count beside it. Keep status words next to dots. Default — use a still Skeleton for a pending read and announce the group once; a page or list uses LoadingRows in its real row height. Reserve Ready and Blocked for tickets. [Source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/progress.tsx) · [Related example](./?path=/story/components-status-line--undo)",
       },
     },
   },
@@ -141,36 +144,27 @@ export const Loading: Story = {
   render: () => <LoadingReport />,
 };
 
+export const PageRows: Story = {
+  tags: ["canonical", "manifest", "intent-loading-rows"],
+  render: () => (
+    <div className="w-72 max-w-full">
+      <LoadingRows kind="side" count={3} label="Loading reports" />
+    </div>
+  ),
+};
+
 function WaitingStates() {
   const [phase, setPhase] = useState<"waiting" | "ready" | "empty">("waiting");
-  const state: WaitingState<string[]> = {
-    value:
-      phase === "ready"
-        ? ["Weekly release notes"]
-        : phase === "empty"
-          ? []
-          : undefined,
-    ready: phase !== "waiting",
-    waiting: phase === "waiting",
-    placeholder: phase === "waiting",
-    empty: phase === "empty",
-    failure: null,
-    retry: async () => setPhase("ready"),
-    status: phase === "waiting" ? "loading" : "ready",
-    current: true,
-  };
+  const delayed = useWaitingDelay(phase === "waiting");
   return (
     <div className="grid w-72 max-w-full gap-3">
-      <WaitingGate when={state.placeholder} label="Loading reports">
-        <div className="flex items-center gap-3 text-sm">
-          <Skeleton shape="circle" className="size-8" />
-          <div className="grid gap-1">
-            Loading reports…
-            <Skeleton className="h-3 w-32" />
-          </div>
+      <WaitingGate when={delayed} label="Loading reports">
+        <div className="grid justify-items-center gap-2 text-sm">
+          <PaperWait />
+          <span>Loading reports…</span>
         </div>
       </WaitingGate>
-      {state.empty && (
+      {phase === "empty" && (
         <EmptyState
           role="status"
           size="inline"
@@ -178,16 +172,11 @@ function WaitingStates() {
           description="Reports appear here once published."
         />
       )}
-      {state.ready && state.value && state.value.length > 0 && (
-        <WaitingGate when>
-          <div role="status" className="text-sm">
-            {state.value.join(", ")}
-          </div>
-        </WaitingGate>
+      {phase === "ready" && (
+        <div role="status" className="text-sm">
+          Weekly release notes
+        </div>
       )}
-      <WaitingGate when={false} label="Hidden gate">
-        <span>Hidden placeholder</span>
-      </WaitingGate>
       <div className="flex flex-wrap gap-2">
         <Button
           variant="outline"
@@ -210,6 +199,6 @@ function WaitingStates() {
 }
 
 export const Waiting: Story = {
-  tags: ["canonical", "manifest", "intent-waiting"],
+  tags: ["canonical", "manifest", "intent-waiting", "intent-paper-fold"],
   render: () => <WaitingStates />,
 };

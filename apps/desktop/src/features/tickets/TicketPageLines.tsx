@@ -1,4 +1,4 @@
-import { ArrowUpRight, Check, Copy, Unlink } from "lucide-react";
+import { ArrowUpRight, Check, Copy, Unlink } from "@/lib/icons";
 import {
   ContextMenuItem,
   ContextMenuSeparator,

@@ -8,7 +8,7 @@
   font-weight: 400;
   line-height: var(--text-ui-line);
   background: var(--well);
-  border-radius: var(--radius-segment);
+  border-radius: calc(var(--radius-segment) - 1px);
 }
 
 .file-line-chip {
@@ -83,4 +83,8 @@ button.file-line-chip:focus-visible {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   color: var(--foreground);
+}
+
+.markdown-document button.fold:hover {
+  background: var(--ghost-hover);
 }

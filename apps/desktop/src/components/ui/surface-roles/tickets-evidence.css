@@ -1,27 +1,14 @@
 /* Shared visual roles. Loaded with the owning layout to preserve lazy CSS order. */
 
-.evidence-proof-tray {
-  border-radius: var(--radius-tray);
-  background: var(--well-tray);
-  box-shadow: var(--shadow-tray);
-}
-
 .evidence-freshness {
-  color: var(--disabled-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   white-space: nowrap;
 }
 
 .evidence-refresh-spinning {
   animation: var(--animate-spin);
-}
-
-.evidence-tray-subheading {
-  color: var(--disabled-foreground);
-  font-size: var(--text-caption);
-  font-weight: 500;
-  line-height: var(--text-caption-line);
 }
 
 .evidence-tray-fold {
@@ -54,19 +41,35 @@
 .evidence-item:hover {
   background: var(--hover);
 }
-.evidence-proof-tray .evidence-item:hover {
-  background: var(--sheet);
-  box-shadow: var(--shadow-sheet);
+.evidence-proof-tray {
+  border-block: 1px solid var(--border);
+}
+.evidence-proof-tray .evidence-list {
+  gap: 0;
+}
+.evidence-proof-tray .evidence-item {
+  border-radius: 0;
+  border-block-end: 1px solid var(--border);
+}
+.evidence-proof-tray .evidence-item:last-child {
+  border-block-end: 0;
+}
+.detail-document .evidence-proof-tray .evidence-item-meta {
+  color: var(--muted-foreground);
+}
+.evidence-proof-tray .evidence-kind-icon {
+  border-radius: var(--radius);
+  background: var(--recessed);
+}
+.evidence-proof-tray .evidence-kind-icon[aria-label="Verification"] {
+  background: var(--positive-surface);
+  color: var(--status-ready);
 }
 .evidence-item-name {
   font-size: var(--text-ui);
   font-weight: 500;
-  line-height: 20px;
+  line-height: var(--text-ui-line);
   white-space: nowrap;
-}
-.evidence-proof-tray .evidence-item-name {
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
 }
 .evidence-proof-tray .evidence-item-title > strong {
   font-weight: 500;
@@ -117,7 +120,9 @@
   line-height: 16px;
 }
 .evidence-item-meta {
-  color: var(--disabled-foreground);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -127,8 +132,10 @@
   line-height: 20px;
 }
 .evidence-proof-tray .evidence-item-value {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
+  color: var(--icon-positive);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .evidence-item-value[data-kind="code"] {
   font-family: var(--font-mono);
@@ -144,9 +151,7 @@
   line-height: var(--text-caption-line);
 }
 .evidence-proof-tray .evidence-item-value[data-kind="text"] {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  color: var(--icon-positive);
 }
 
 .ticket-add-row .ui-button {
@@ -162,13 +167,8 @@
   border-top: 1px solid var(--hairline);
 }
 
-.evidence-proof-tray .pull-request-row {
-  border-radius: var(--radius-sheet);
-  background: var(--sheet);
-  box-shadow: var(--shadow-sheet);
-}
 .evidence-proof-tray [data-pull-request-title] {
-  font-size: var(--text-meta);
+  font-size: var(--text-ui);
   font-weight: 500;
   line-height: 19px;
 }
@@ -191,7 +191,7 @@
   box-shadow: var(--shadow-tray);
   color: var(--muted-foreground);
   font-size: var(--text-caption);
-  font-weight: 500;
+  font-weight: 400;
   line-height: var(--text-caption-line);
 }
 
@@ -222,7 +222,7 @@
 .pull-request-outcome [data-slot="disclosure"] > .ui-disclosure-trigger {
   color: var(--muted-foreground);
   font-size: var(--text-caption);
-  font-weight: 500;
+  font-weight: 400;
   line-height: var(--text-caption-line);
   transition:
     background-color var(--dur-1) var(--ease-out),
@@ -237,7 +237,7 @@
   ) {
   border-radius: var(--radius);
   font-size: var(--text-caption);
-  font-weight: 500;
+  font-weight: 400;
   line-height: var(--text-caption-line);
 }
 .pull-request-outcome [data-slot="disclosure"] > .ui-disclosure-trigger:hover,
@@ -309,10 +309,12 @@
     .pull-request-check-header > [data-slot="button"],
     .pull-request-check-row,
     .pull-request-check-row > [data-slot="button"],
-    .pull-request-check-summary
+    .pull-request-check-status,
+    .pull-request-check-summary,
+    .pull-request-outcome-details > :is(span, time, [data-slot="button"])
   ) {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 
 .ticket-detail
@@ -332,13 +334,16 @@
 .ticket-detail
   .evidence-proof-tray
   .pull-request-check-row
-  > [data-slot="button"] {
+  > [data-slot="button"],
+.ticket-detail .evidence-proof-tray .pull-request-check-revision code {
   font-family: var(--font-mono);
+  font-size: var(--text-code);
+  line-height: var(--text-code-line);
   font-weight: 400;
 }
 
 .ticket-detail .evidence-proof-tray .pull-request-check-status {
-  font-weight: 500;
+  font-weight: 400;
   white-space: nowrap;
 }
 
@@ -354,4 +359,14 @@
 
 .pull-request-check-icon[data-check-group="running"]:not([data-stale]) {
   animation: var(--animate-spin);
+}
+
+.evidence-proof-tray .evidence-item:hover {
+  background: transparent;
+}
+.evidence-tray-subheading {
+  color: var(--disabled-foreground);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: var(--text-caption-line);
 }

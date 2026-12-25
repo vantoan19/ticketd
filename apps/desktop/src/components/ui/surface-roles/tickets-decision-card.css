@@ -2,22 +2,43 @@
 .ticket-decision-card.ui-card-well,
 .ticket-decision-card.ui-card-well[data-working],
 .ticket-decision-card.ui-card-summary {
-  border: 0;
-  border-radius: var(--radius-tray);
-  background: var(--well-tray);
-  box-shadow: var(--shadow-tray);
-}
-
-.ticket-decision-sheet {
-  border-radius: var(--radius-sheet);
-  background: var(--sheet);
-  box-shadow: var(--shadow-sheet);
-}
-
-.ticket-decision-lip,
-.ticket-decision-lip > .ui-card-footer {
-  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: color-mix(in srgb, var(--card), var(--recessed) 45%);
   box-shadow: none;
+}
+
+:is(:root[data-theme="dark"], [data-theme-preview="dark"])
+  .ticket-decision-card.ui-card {
+  background: var(--sheet);
+}
+
+.ticket-decision-card .ticket-report-byline {
+  color: var(--muted-foreground);
+}
+.ticket-decision-card .ticket-report-byline .harness-mark {
+  background: var(--recessed);
+  border-radius: var(--radius);
+}
+
+.ticket-latest-actions .ticket-report-proof .ui-button {
+  color: var(--secondary-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
+.ticket-latest-actions .ticket-report-proof .ui-button > svg:first-child {
+  color: var(--icon-positive);
+}
+.ticket-latest-actions .ticket-report-proof .ui-button .text-muted-foreground {
+  color: inherit;
+}
+
+.ticket-decision-lip:has(> .ui-card-footer) {
+  border-top: 1px solid var(--border);
+}
+
+.ticket-decision-lip {
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
@@ -27,36 +48,36 @@
   color: var(--foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .ticket-decision-byline {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 
 .ticket-report-byline {
   color: var(--disabled-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 
 .ticket-report-state {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 8px;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 500;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
   white-space: nowrap;
 }
 
 .ticket-report-review-heading {
   color: var(--foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 500;
 }
 
@@ -64,8 +85,8 @@
 .ticket-report-proof .ui-button:not(.ui-button-quiet-disclosure),
 .ticket-review-ribbon-actions .ui-button,
 .ticket-decision-lip [data-slot="button"] {
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 
 .ticket-report-meta .ui-button:not(.ui-button-attention),
@@ -76,27 +97,34 @@
 .ticket-meta-sep {
   background: var(--hairline);
 }
-.ticket-report-proof[data-review] {
-  border-top: 1px solid var(--hairline);
+.ticket-report-state:has(> svg) {
+  color: var(--foreground);
 }
 .ticket-report-proof[data-review] > .ui-button {
-  font-size: var(--text-caption);
-  line-height: var(--text-preview-line);
-  font-weight: 500;
+  color: var(--foreground);
+  border: 1px solid var(--input);
+  background: var(--surface);
+  box-shadow: none;
+  font-weight: 400;
+}
+.ticket-evidence-summary {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  overflow-wrap: anywhere;
 }
 .ticket-open-checks {
   color: var(--muted-foreground);
-  font-size: var(--text-meta);
+  font-size: var(--text-ui);
   line-height: var(--text-preview-line);
 }
 
 .ticket-review-ribbon {
   background: var(--well);
   box-shadow: inset 0 -1px 0 var(--hairline);
-  border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
   color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
 }
 
 .ticket-review-ribbon-who {
@@ -128,7 +156,11 @@
 .ticket-decision-report .markdown-document {
   font-size: var(--text-ticket-report);
   line-height: var(--text-ticket-report-line);
-  letter-spacing: -0.008em;
+}
+.ticket-decision-report .ticket-report-lead .markdown-document {
+  font-size: var(--text-reading);
+  font-weight: 500;
+  line-height: var(--text-reading-line);
 }
 
 .ticket-decision-card
@@ -136,4 +168,29 @@
 .ticket-decision-card .ticket-review-focus:focus {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
+}
+.ticket-review-ribbon-who .ticket-agent-name,
+.ticket-review-ribbon-who .ticket-agent-others {
+  /* A name inside a sentence keeps the sentence's line. */
+  min-height: 0;
+  font-weight: 500;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.ticket-decision-card .ticket-report-actions .ui-button:has(kbd):hover {
+  background: var(--accent);
+}
+.ticket-decision-card .ticket-agent-command {
+  display: block;
+  max-height: 128px;
+  overflow: auto;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  font-size: var(--text-code);
+  line-height: var(--text-code-line);
+}
+.ticket-decision-card .ticket-report-meta [data-complete] > svg {
+  color: var(--icon-positive);
 }

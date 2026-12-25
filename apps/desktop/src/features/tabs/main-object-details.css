@@ -3,7 +3,7 @@
 
    The Details shell, in Design v4 terms (style.css, "Details: column and
    popover"). Chat Details (chats.css) uses the same numbers:
-   .dt column      260px wide, 1px --border on the left
+   .dt column      280px wide, 1px --header-boundary on the left
    .hd header      48px, padding 0 12px 0 16px, 14/20 weight 500
    .rail           scroll area, padding-bottom 8px
    .rs section     padding 12px 0 8px; the next section starts with a 1px
@@ -19,18 +19,18 @@
 
 .main-details-column {
   display: flex;
-  flex: 0 0 260px;
+  flex: 0 0 var(--record-inspector-width);
   flex-direction: column;
   min-width: 0;
   min-height: 0;
   height: 100%;
   background: var(--surface);
-  border-left: 1px solid var(--border);
+  border-inline-start: 1px solid var(--header-boundary);
   overflow: hidden;
 }
 
 .main-details-header {
-  height: 48px;
+  height: var(--pane-header-height);
   flex: none;
   display: flex;
   align-items: center;
@@ -166,8 +166,8 @@
 
 .main-details-section-chevron {
   flex: none;
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
   color: var(--muted-foreground);
   transition: transform var(--dur-lift) var(--ease-out);
 }

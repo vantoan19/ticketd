@@ -1,4 +1,4 @@
-import { Link2 } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useState, type ReactNode } from "react";
 
 /**
@@ -23,7 +23,7 @@ export function TicketTabLinked({
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        <Link2 aria-hidden="true" />
+        <DesktopIcon name="Link2" size="inherit" />
         <span>
           {count} linked {count === 1 ? "ticket" : "tickets"}
         </span>

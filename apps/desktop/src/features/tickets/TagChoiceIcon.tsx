@@ -1,4 +1,4 @@
-import { Tag } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { tagGlyph } from "@/features/settings/tags/tag-glyphs";
 import type {
   TicketTagColor,
@@ -12,11 +12,14 @@ export function TagChoiceIcon({
   color = "neutral",
   icon,
   size = "choice",
+  glyphSize,
 }: {
   empty?: boolean;
   color?: TicketTagColor;
   icon?: TicketTagIcon | null;
   size?: "choice" | "picker" | "pill" | "swatch" | "tile" | "ledger" | "small";
+  /** A surface's own glyph size, when it differs from the marker's. */
+  glyphSize?: 15 | 20 | undefined;
 }) {
   if (empty) {
     return (
@@ -25,8 +28,7 @@ export function TagChoiceIcon({
       </span>
     );
   }
-  const Glyph =
-    icon?.kind === "builtin" ? (tagGlyph(icon.glyph)?.icon ?? Tag) : Tag;
+  const glyph = icon?.kind === "builtin" ? tagGlyph(icon.glyph)?.icon : null;
   return (
     <span
       aria-hidden
@@ -42,7 +44,10 @@ export function TagChoiceIcon({
           draggable={false}
         />
       ) : icon || size === "tile" ? (
-        <Glyph />
+        <DesktopIcon
+          name={glyph ?? "Tag"}
+          size={glyphSize ?? (size === "pill" || size === "small" ? 14 : 16)}
+        />
       ) : (
         <span className="ticket-tag-dot" />
       )}

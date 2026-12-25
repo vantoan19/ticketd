@@ -352,7 +352,7 @@ test("a deep approval remains visible in the L2 thread guide and marks collapsed
   ).toBeTruthy();
 });
 
-test("Agents filters keep deep parents and the finished cap applies only to completed top-level branches", async () => {
+test("Agents filters keep deep parents and finished top-level branches fold into one line", async () => {
   const chat = deepApprovalChat();
   const first = chat.chat.sub_agents[0]!;
   chat.chat.sub_agents.push(
@@ -369,12 +369,9 @@ test("Agents filters keep deep parents and the finished cap applies only to comp
     await screen.findByRole("complementary", { name: "Chat details" }),
   );
   expect(
-    sidebar.getAllByRole("button", { name: /^Finished review/ }),
-  ).toHaveLength(5);
-  expect(
-    sidebar.queryByRole("button", { name: /^Finished review 1,/ }),
+    sidebar.queryByRole("button", { name: /^Finished review/ }),
   ).toBeNull();
-  fireEvent.click(sidebar.getByRole("button", { name: "Show 2 earlier" }));
+  fireEvent.click(sidebar.getByRole("button", { name: /^\d+ finished$/ }));
   expect(
     sidebar.getAllByRole("button", { name: /^Finished review/ }),
   ).toHaveLength(7);
@@ -673,7 +670,7 @@ test("a simple Chat has only the lower dock and a manual collapse overrides new 
   const sidebar = within(
     await screen.findByRole("complementary", { name: "Chat details" }),
   );
-  expect(sidebar.queryByRole("region", { name: "Activity" })).toBeNull();
+  expect(sidebar.getByRole("region", { name: "Activity" })).toBeTruthy();
   expect(sidebar.getByRole("button", { name: "Context" })).toBeTruthy();
   expect(sidebar.queryByRole("button", { name: /Files|Plan/ })).toBeNull();
 

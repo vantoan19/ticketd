@@ -222,7 +222,11 @@ export function describeFailure(
       code === "installed_workspace_unavailable"
         ? "Couldn't load the replacement Workspace"
         : `Couldn't ${action}`,
-    sentence: plainCause(code, failure.message, readable),
+    sentence:
+      // A read commits nothing, so an unclassified one can say so.
+      code === "failed" && !readable && action.startsWith("load ")
+        ? "Nothing was changed. Try again, or open Details to see why."
+        : plainCause(code, failure.message, readable),
     action: nextStep(code),
     details: failure.message,
     ...(code === "installed_workspace_unavailable" &&

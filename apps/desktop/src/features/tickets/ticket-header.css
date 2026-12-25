@@ -3,17 +3,8 @@
 }
 @media (pointer: fine) {
   .detail-header.ui-pane-header[data-slot="pane-header"] {
-    gap: 10px;
-    padding-inline: 20px 12px;
-  }
-  /* Adjacent headers use the shared 48px lane; a standalone Ticket uses v11. */
-  .detail-header.ui-pane-header:has(> [data-ticket-standalone]),
-  :where(
-      .ticket-workspace[data-narrow].narrow-detail,
-      .chat-beside[data-beside="stacked"]
-    )
-    .detail-header.ui-pane-header {
-    height: 46px;
+    gap: 8px;
+    padding-inline: 16px 12px;
   }
   :where(.ticket-detail[data-width~="max-480"])
     .detail-header.ui-pane-header[data-slot="pane-header"] {
@@ -35,17 +26,41 @@
   height: var(--text-code);
 }
 .detail-header.ui-pane-header .list-position {
-  height: 28px;
+  height: var(--header-control-height);
   padding-inline: 9px 3px;
-  gap: 1px;
+  gap: 2px;
+}
+/* The crumb's words start on the header's edge, and its hover fill around them. */
+.detail-title-group.detail-title-group {
+  gap: 8px;
+}
+.detail-title-group .ui-return-crumb .ui-button {
+  margin-inline-start: -8px;
+  padding-inline: 8px;
+}
+.ticket-header-reference [data-ticket-reference-copy] .ui-button {
+  color: var(--muted-foreground);
+}
+.detail-header.ui-pane-header .list-position > .ui-button:disabled {
+  color: color-mix(in srgb, var(--muted-foreground) 77%, var(--surface));
 }
 .detail-header.ui-pane-header .list-position > .ui-button[data-size] {
-  width: 22px;
-  height: 22px;
+  min-width: var(--header-control-height);
+  min-height: var(--header-control-height);
 }
+/* A narrow header gives the position arrows less room. */
+:where(.ticket-detail[data-width~="max-519"])
+  .detail-header.ui-pane-header
+  .list-position
+  > .ui-button[data-size] {
+  width: 24px;
+  min-width: 24px;
+}
+/* Space between the action groups; the design draws no rule there. */
 .ticket-header-divider {
   width: 1px;
-  height: 14px;
+  height: 16px;
+  opacity: 0;
   margin-inline: 2px;
   flex: none;
 }
@@ -64,12 +79,16 @@
 :where(.ticket-detail[data-width~="max-400"]) .ticket-position-count {
   display: none;
 }
+:where(.ticket-detail[data-width~="max-480"])
+  .ticket-position-count[data-empty] {
+  display: none;
+}
 /* Keep the reference and actions in separate rows when they cannot fit. */
 :where(.ticket-detail[data-width~="max-400"])
   .detail-header.ui-pane-header[data-slot="pane-header"] {
   flex-wrap: wrap;
   height: auto;
-  min-height: 46px;
+  min-height: var(--pane-header-height);
   padding-block: 6px;
 
   & > .detail-title-group {
@@ -95,4 +114,81 @@
   :where(.ticket-detail[data-width~="max-400"]) [data-ticket-reference-copy] {
     display: none;
   }
+}
+.detail-title-group .ui-return-crumb .ui-button svg,
+.ticket-header-reference [data-ticket-reference-copy] .ui-button svg {
+  width: 14px;
+  height: 14px;
+}
+.ticket-header-reference {
+  gap: 2px;
+}
+.detail-header.ui-pane-header
+  :is([data-ticket-reference-copy], .ticket-personal-actions)
+  > .ui-button,
+.detail-title-group .ui-return-crumb > .ui-button[data-size^="icon"] {
+  width: 30px;
+}
+/* Desktop 73 draws the ticket's header actions 30px wide, 2px apart. */
+.ticket-detail .detail-header.ui-pane-header .detail-actions.detail-actions {
+  gap: 2px;
+}
+:where(.ticket-detail:not([data-width~="max-400"]))
+  .detail-header.ui-pane-header
+  :is(.detail-actions, .detail-actions > .expand-ticket)
+  > .ui-button[data-size^="icon"] {
+  width: 30px;
+}
+
+.detail-header.ui-pane-header .ticket-position-count {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+/* The preview's way into the whole ticket: a filled button, flat. */
+.detail-actions.detail-actions:has([data-open-ticket]) {
+  gap: 4px;
+  margin-inline-start: 7px;
+}
+.detail-actions:has([data-open-ticket]) .ticket-header-divider {
+  display: none;
+}
+.detail-actions [data-open-ticket][data-open-ticket] {
+  gap: 8px;
+  padding-inline: 12px;
+  box-shadow: none;
+}
+/* A narrow peek keeps Open ticket as its icon; the name stays for readers. */
+:where(.ticket-detail[data-width~="max-480"])
+  .detail-actions.detail-actions:has([data-open-ticket]) {
+  gap: 2px;
+  margin-inline-start: 0;
+}
+:where(.ticket-detail[data-width~="max-480"])
+  .detail-actions
+  [data-open-ticket][data-open-ticket] {
+  width: 30px;
+  gap: 0;
+  padding: 0;
+  background: transparent;
+  font-size: 0;
+}
+:where(.ticket-detail[data-width~="max-480"])
+  .detail-actions
+  [data-open-ticket]
+  svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* The open ticket menu says so itself; its button takes no fill. */
+.detail-header.ui-pane-header
+  .ticket-personal-actions
+  > .ui-button[data-state="open"]:not(:hover) {
+  background: transparent;
+}
+
+/* A narrow ticket header keeps its parts 4px apart. */
+.ticket-detail[data-width~="max-519"] .detail-header.ui-pane-header {
+  gap: 4px;
 }

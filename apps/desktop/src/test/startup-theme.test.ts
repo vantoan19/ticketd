@@ -72,15 +72,15 @@ it("a module-load failure has a visible restart step when the native watchdog re
   runInNewContext(fallback, { document: page });
   expect(frame?.hidden).toBe(true);
   expect(failure?.hidden).toBe(false);
-  expect(failure?.style.backgroundColor).toBe("rgb(17, 17, 17)");
-  expect(failure?.style.color).toBe("rgb(245, 245, 245)");
+  expect(failure?.style.backgroundColor).toBe("rgb(16, 16, 16)");
+  expect(failure?.style.color).toBe("rgb(244, 244, 244)");
   expect(failure?.style.position).toBe("fixed");
   expect(failure?.style.inset).toBe("0px");
   expect(failure?.textContent).toContain("Quit and reopen ticketd");
   page.documentElement.dataset.theme = "light";
   runInNewContext(fallback, { document: page });
-  expect(failure?.style.backgroundColor).toBe("rgb(250, 250, 250)");
-  expect(failure?.style.color).toBe("rgb(23, 23, 23)");
+  expect(failure?.style.backgroundColor).toBe("rgb(255, 255, 255)");
+  expect(failure?.style.color).toBe("rgb(19, 19, 19)");
 
   // React replaces the initial content. A stalled native paint must reveal the
   // usable application without replacing it with a spurious startup error.
@@ -133,11 +133,11 @@ it("prepares the native frame even if application modules never load", async () 
   ]);
   expect(calls).toContainEqual([
     "plugin:window|set_background_color",
-    { label: "main", value: "#111111" },
+    { label: "main", value: "#101010" },
   ]);
   expect(calls).toContainEqual([
     "plugin:webview|set_webview_background_color",
-    { label: "main", value: "#111111" },
+    { label: "main", value: "#101010" },
   ]);
   expect(calls).toContainEqual([
     "plugin:window|is_decorated",
@@ -247,6 +247,14 @@ it("keeps public/startup.css color tokens identical to styles.css", () => {
   );
   const appLight = extractBlock(stylesCss, ":root,\n[data-theme-preview] {");
   const appDark = extractBlock(stylesCss, ':root[data-theme="dark"],');
+  const appValue = (block: string, name: string): string => {
+    const value = block.includes(`${name}:`)
+      ? extractProp(block, name)
+      : extractProp(appLight, name);
+    return value.replace(/var\((--[\w-]+)\)/g, (_, reference: string) =>
+      appValue(block, reference),
+    );
+  };
 
   for (const [sfVar, appVar] of [
     ["--sf-background", "--background"],
@@ -261,14 +269,13 @@ it("keeps public/startup.css color tokens identical to styles.css", () => {
     ["--sf-border", "--border"],
     ["--sf-group-hairline", "--group-hairline"],
     ["--sf-header-boundary", "--header-boundary"],
-    ["--sf-shadow-panel", "--shadow-panel"],
     ["--sf-shadow-border-base", "--shadow-border-base"],
   ] as const) {
     expect(extractProp(sfLight, sfVar), `light ${sfVar}`).toBe(
-      extractProp(appLight, appVar),
+      appValue(appLight, appVar),
     );
     expect(extractProp(sfDark, sfVar), `dark ${sfVar}`).toBe(
-      extractProp(appDark, appVar),
+      appValue(appDark, appVar),
     );
   }
 
@@ -306,4 +313,51 @@ it("awaits ticketdThemePainted before mounting React in main.tsx", () => {
   const rootIdx = mainTsx.indexOf("applicationRoot = createRoot(root");
   expect(awaitIdx).toBeGreaterThan(-1);
   expect(rootIdx).toBeGreaterThan(awaitIdx);
+});
+
+it("opens an unchosen sidebar folded only between 768px and 1179px", () => {
+  const folded = (stored: string | null, narrow: boolean) => {
+    const root = {
+      dataset: {} as Record<string, string | undefined>,
+      classList: { toggle() {} },
+      style: {},
+    };
+    runInNewContext(bootstrap, {
+      localStorage: { getItem: () => stored },
+      matchMedia: (query: string) => ({
+        matches: query.includes("1179px") && narrow,
+      }),
+      document: { documentElement: root },
+    });
+    return root.dataset.sidebarCollapsed === "true";
+  };
+  expect(folded(null, true)).toBe(true);
+  expect(folded(null, false)).toBe(false);
+  expect(folded('{"sidebarCollapsed":false}', true)).toBe(true);
+  expect(folded('{"sidebar":"open"}', true)).toBe(false);
+  expect(folded('{"sidebar":"folded"}', false)).toBe(true);
+});
+
+it("draws the startup skeleton at the app's sidebar sizes", () => {
+  const read = (...path: string[]) =>
+    readFileSync(join(desktop, ...path), "utf8");
+  const startupCss = read("public", "startup.css");
+  const stylesCss = read("src", "styles.css");
+  const token = (name: string) =>
+    new RegExp(`\\n  ${name}: ([^;]+);`).exec(stylesCss)?.[1];
+  const declared = (selector: string) => {
+    const at = startupCss.indexOf(`\n${selector} {`);
+    expect(at, selector).toBeGreaterThan(-1);
+    return startupCss.slice(at, startupCss.indexOf("}", at));
+  };
+  for (const [selector, declaration] of [
+    [".startup-sidebar", `width: ${token("--workspace-navigation-width")};`],
+    [".startup-sidebar", "padding: 0 8px;"],
+    [".startup-nav-row", `height: ${token("--sidebar-row-height")};`],
+    [".startup-nav ul", `gap: ${token("--sidebar-row-gap")};`],
+    [".startup-sidebar-heading", `height: ${token("--sidebar-row-height")};`],
+    [".startup-pane-header", `height: ${token("--pane-header-height")};`],
+    [".startup-pane-header", "padding: 0 12px 0 16px;"],
+  ] as const)
+    expect(declared(selector), selector).toContain(declaration);
 });

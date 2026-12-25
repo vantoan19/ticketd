@@ -1,4 +1,4 @@
-import { Eye, EyeOff, Terminal, TriangleAlert } from "lucide-react";
+import { Eye, EyeOff, Terminal, TriangleAlert } from "@/lib/icons";
 import { useMenuParts } from "@/components/ui/menu-parts";
 
 /**

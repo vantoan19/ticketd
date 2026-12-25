@@ -1,11 +1,4 @@
-import {
-  ArrowUpRight,
-  Copy,
-  FileText,
-  Layers,
-  MoreHorizontal,
-  X,
-} from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
@@ -249,7 +242,7 @@ function TicketRecordStage({
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <IconButton label={`Actions for ${reference}`} size="icon-compact">
-              <MoreHorizontal aria-hidden="true" />
+              <DesktopIcon name="Ellipsis" size="inherit" />
             </IconButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
@@ -257,7 +250,7 @@ function TicketRecordStage({
               <DropdownMenuItem
                 onSelect={() => void copyText("Reference", reference)}
               >
-                <Copy aria-hidden="true" />
+                <DesktopIcon name="Copy" size="inherit" />
                 Copy reference
               </DropdownMenuItem>
               <DropdownMenuItem
@@ -265,7 +258,7 @@ function TicketRecordStage({
                   void copyText("Markdown", ticketExportMarkdown(reference))
                 }
               >
-                <FileText aria-hidden="true" />
+                <DesktopIcon name="FileText" size={15} />
                 Copy as Markdown
               </DropdownMenuItem>
             </DropdownMenuGroup>
@@ -274,7 +267,7 @@ function TicketRecordStage({
                 <DropdownMenuSeparator />
                 <DropdownMenuGroup>
                   <DropdownMenuItem onSelect={promoteSelf}>
-                    <ArrowUpRight aria-hidden="true" />
+                    <DesktopIcon name="ArrowUpRight" size="inherit" />
                     Open in main view
                   </DropdownMenuItem>
                 </DropdownMenuGroup>
@@ -285,7 +278,7 @@ function TicketRecordStage({
                 <DropdownMenuSeparator />
                 <DropdownMenuGroup>
                   <DropdownMenuItem onSelect={onCloseTab}>
-                    <X aria-hidden="true" />
+                    <DesktopIcon name="X" size="inherit" />
                     Close tab
                   </DropdownMenuItem>
                 </DropdownMenuGroup>
@@ -303,7 +296,7 @@ function TicketRecordStage({
           onClick={promoteSelf}
         >
           <span>Open</span>
-          <ArrowUpRight size={14} aria-hidden="true" />
+          <DesktopIcon name="ArrowUpRight" size={14} />
         </Button>
       </div>
       <div
@@ -519,7 +512,11 @@ function PlanRecordStage({
       data-record-plan-id={planId}
     >
       <div className="ui-reader-bar reader-bar" data-reader-bar="plan">
-        <Layers size={15} aria-hidden="true" className="reader-bar-icon" />
+        <span className="contents">
+          <span className="inline-flex reader-bar-icon">
+            <DesktopIcon name="Layers" size={15} />
+          </span>
+        </span>
         <span className="ui-reader-bar-title reader-bar-title">Plan</span>
         <span className="reader-bar-spacer" aria-hidden="true" />
         <DropdownMenu>
@@ -528,13 +525,13 @@ function PlanRecordStage({
               label={`Actions for ${resolvedPlan.name}`}
               size="icon-compact"
             >
-              <MoreHorizontal aria-hidden="true" />
+              <DesktopIcon name="Ellipsis" size="inherit" />
             </IconButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuGroup>
               <DropdownMenuItem onSelect={() => void copyPlanName()}>
-                <Copy aria-hidden="true" />
+                <DesktopIcon name="Copy" size="inherit" />
                 Copy Plan name
               </DropdownMenuItem>
             </DropdownMenuGroup>
@@ -543,7 +540,7 @@ function PlanRecordStage({
                 <DropdownMenuSeparator />
                 <DropdownMenuGroup>
                   <DropdownMenuItem onSelect={promoteSelf}>
-                    <ArrowUpRight aria-hidden="true" />
+                    <DesktopIcon name="ArrowUpRight" size="inherit" />
                     Open in main view
                   </DropdownMenuItem>
                 </DropdownMenuGroup>
@@ -554,7 +551,7 @@ function PlanRecordStage({
                 <DropdownMenuSeparator />
                 <DropdownMenuGroup>
                   <DropdownMenuItem onSelect={onCloseTab}>
-                    <X aria-hidden="true" />
+                    <DesktopIcon name="X" size="inherit" />
                     Close tab
                   </DropdownMenuItem>
                 </DropdownMenuGroup>
@@ -572,7 +569,7 @@ function PlanRecordStage({
           onClick={promoteSelf}
         >
           <span>Open</span>
-          <ArrowUpRight size={14} aria-hidden="true" />
+          <DesktopIcon name="ArrowUpRight" size={14} />
         </Button>
       </div>
       <div

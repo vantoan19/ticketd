@@ -10,8 +10,8 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { m, useIsPresent } from "motion/react";
-import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { Appear, Presence } from "@/components/ui/motion";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -27,7 +27,7 @@ import {
 } from "@/components/ui/use-status-line";
 import "./patterns.css";
 
-type Shown = StatusLineMessage & { id: number };
+type Shown = StatusLineMessage & { id: number; failedAction?: string };
 
 /** Shares the prompt's position with the panes in this window. */
 export function StatusLineBoundary({ children }: { children: ReactNode }) {
@@ -72,9 +72,16 @@ export function StatusLineRegion({
     [],
   );
   const show = useCallback(
-    (message: StatusLineMessage) => {
+    (message: StatusLineMessage, retry?: { id: number; action: string }) => {
       const id = ++counter.current;
-      setShown({ ...message, id });
+      const next: Shown = {
+        ...message,
+        id,
+        ...(retry && { failedAction: retry.action }),
+      };
+      setShown((current) =>
+        retry && current?.id !== retry.id ? current : next,
+      );
       return () => dismissLine(id);
     },
     [dismissLine],
@@ -119,7 +126,10 @@ type LineProps = {
   shown: Shown;
   anchor: React.RefObject<HTMLSpanElement | null>;
   host: React.RefObject<HTMLElement | null> | undefined;
-  show: (message: StatusLineMessage) => void;
+  show: (
+    message: StatusLineMessage,
+    retry: { id: number; action: string },
+  ) => void;
   dismiss: (id: number) => void;
 };
 
@@ -139,6 +149,7 @@ function LineSlot({
   const present = useIsPresent();
   const prompt = use(StatusLineClearanceContext)?.prompt;
   const slotRef = useRef<HTMLDivElement>(null);
+  const returnToRef = useRef<HTMLElement | null>(null);
   const [box, setBox] = useState<{
     left: number;
     bottom: number;
@@ -210,7 +221,7 @@ function LineSlot({
       <Appear rise="overlay">
         <div className="ui-status-line">
           <Presence initial={false}>
-            <FloatingLine key={shown.id} {...props} />
+            <FloatingLine key={shown.id} {...props} returnToRef={returnToRef} />
           </Presence>
         </div>
       </Appear>
@@ -225,7 +236,8 @@ function FloatingLine({
   host: hostRef,
   show,
   dismiss,
-}: LineProps) {
+  returnToRef,
+}: LineProps & { returnToRef: React.RefObject<HTMLElement | null> }) {
   const { id } = shown;
   const present = useIsPresent();
   const dismissSelf = useCallback(() => dismiss(id), [dismiss, id]);
@@ -240,17 +252,20 @@ function FloatingLine({
       : STATUS_LINE_TIMINGS.plain;
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  const [running, setRunning] = useState(false);
-  const paused = hovered || focused || running;
+  const [running, setRunning] = useState<"primary" | "secondary" | null>(null);
+  const paused = hovered || focused || running !== null;
   const actionRef = useRef<HTMLButtonElement>(null);
   const lineRef = useRef<HTMLDivElement>(null);
   // Where focus goes when the person closes the line from inside it.
-  const returnTo = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const active = document.activeElement;
-    if (active instanceof HTMLElement && active !== document.body)
-      returnTo.current = active;
-  }, []);
+    if (
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      !active.closest('[data-slot="status-line"]')
+    )
+      returnToRef.current = active;
+  }, [returnToRef]);
   /** Dismisses, keeping keyboard focus in the pane rather than on the page. */
   const close = useCallback(() => {
     const active = document.activeElement;
@@ -264,11 +279,11 @@ function FloatingLine({
     // Back to what had focus, if it is still in this pane; else the pane.
     const host = hostRef?.current ?? hostOf(anchor.current);
     const target =
-      returnTo.current?.isConnected && host?.contains(returnTo.current)
-        ? returnTo.current
+      returnToRef.current?.isConnected && host?.contains(returnToRef.current)
+        ? returnToRef.current
         : host?.closest<HTMLElement>("[tabindex]");
     target?.focus({ preventScroll: true });
-  }, [dismissSelf, anchor, hostRef, shown]);
+  }, [dismissSelf, anchor, hostRef, returnToRef, shown]);
 
   // Remaining time survives pauses: hovering at 3s of 4s leaves 1s after.
   const remaining = useRef<number | null>(lifetime);
@@ -298,25 +313,29 @@ function FloatingLine({
   // The line waits for the action on purpose: a failed Undo replaces it with
   // "Couldn't undo…" (and Retry), so closing it at the click would flash it away
   // and back. It fades in --dur-exit once the action has succeeded.
-  async function act(action: StatusLineAction) {
-    setRunning(true);
+  async function act(action: StatusLineAction, slot: "primary" | "secondary") {
+    setRunning(slot);
     try {
       await action.run();
       close();
     } catch (reason) {
-      // Plain words (P8): "Couldn't undo. The workspace is read-only, so
-      // nothing changed." Retry only when retrying can succeed.
-      const failure = describeFailure(reason, action.label.toLowerCase());
-      show({
-        tone: "error",
-        message: `${failure.title}. ${failure.sentence}`,
-        details: failure.details,
-        ...(failure.action === "retry" && {
-          action: { label: "Retry", run: action.run },
-        }),
-      });
+      const failedAction = shown.failedAction ?? action.label.toLowerCase();
+      const failure = describeFailure(reason, failedAction);
+      show(
+        {
+          tone: "error",
+          message: `${failure.title}. ${failure.sentence}`,
+          details: failure.details,
+          focusAction:
+            lineRef.current?.contains(document.activeElement) ?? false,
+          ...(failure.action === "retry" && {
+            action: { label: "Retry", run: action.run },
+          }),
+        },
+        { id, action: failedAction },
+      );
     } finally {
-      setRunning(false);
+      setRunning(null);
     }
   }
 
@@ -366,8 +385,9 @@ function FloatingLine({
           ref={actionRef}
           variant="ghost"
           size="sm"
-          disabled={running}
-          onClick={() => void act(action)}
+          busy={running === "primary"}
+          disabled={running === "secondary"}
+          onClick={() => void act(action, "primary")}
         >
           {action.label}
         </Button>
@@ -376,16 +396,18 @@ function FloatingLine({
         <Button
           variant="ghost"
           size="sm"
-          disabled={running}
+          busy={running === "secondary"}
+          disabled={running === "primary"}
           onClick={() => {
-            if (shown.secondaryAction) void act(shown.secondaryAction);
+            if (shown.secondaryAction)
+              void act(shown.secondaryAction, "secondary");
           }}
         >
           {shown.secondaryAction.label}
         </Button>
       )}
       <IconButton label="Dismiss" onClick={close}>
-        <X />
+        <DesktopIcon name="X" />
       </IconButton>
     </m.div>
   );

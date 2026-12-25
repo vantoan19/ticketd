@@ -27,9 +27,17 @@
 .ticket-group-meta {
   white-space: nowrap;
 }
+.ticket-group-header > .status-glyph[data-status="In progress"] {
+  color: var(--icon-progress);
+}
+.ticket-group-header > .status-glyph[data-status="In review"] {
+  color: var(--icon-review);
+}
+.ticket-group-header > .status-glyph[data-status="Done"] {
+  color: var(--icon-positive);
+}
 @media (hover: hover) and (pointer: fine) {
   .ticket-select input:not(:checked),
-  .ticket-group-add,
   .ticket-row-action {
     opacity: 0;
   }
@@ -37,8 +45,6 @@
   .ticket-rows li:focus-within .ticket-select input,
   .ticket-rows:has(input:checked) .ticket-select input,
   .ticket-rows[data-departing-selection] .ticket-select input,
-  .ticket-group-header:hover .ticket-group-add,
-  .ticket-group-add:focus-within,
   .ticket-rows li:hover .ticket-row-action,
   .ticket-rows li:focus-within .ticket-row-action {
     opacity: 1;
@@ -86,4 +92,22 @@
 }
 .ui-item-navigator .ticket-navigator-caption {
   white-space: nowrap;
+}
+.ticket-list .ui-empty-title {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+}
+/* On a selected row a tag keeps a fill that reads over the row's. */
+:is(:root[data-theme="dark"], [data-theme-preview="dark"])
+  .ticket-rows
+  li:has(.ticket-select input:checked)
+  .ui-badge-ticket-tag.ui-badge:not(
+    [data-tag-look="outline"],
+    [data-tag-look="tint"],
+    [data-tag-look="solid"]
+  ) {
+  background: var(--card);
+}
+.ticket-rows[data-loading] > li::after {
+  background: var(--hairline);
 }

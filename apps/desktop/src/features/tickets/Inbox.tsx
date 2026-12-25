@@ -3,7 +3,6 @@ import { useSources } from "@/features/settings/sources/use-sources";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { StatusLineContext } from "@/components/ui/use-status-line";
 import { useStickyGroupHeadings } from "@/components/ui/use-sticky-group-headings";
-import { Skeleton } from "@/components/ui/skeleton";
 import { WaitingGate } from "@/components/ui/waiting";
 import { useWaitingDelay } from "@/lib/waiting";
 import { onInboxAction } from "./inbox-commands";
@@ -21,6 +20,7 @@ import {
   ariaKeyShortcuts,
 } from "@/lib/shortcuts";
 import { emptyCopy } from "@/lib/empty-copy";
+import { GROUPED_CONFLICTS } from "@/features/sync/sync-status";
 import {
   useContext,
   useEffect,
@@ -29,23 +29,22 @@ import {
   useState,
 } from "react";
 import {
-  AlarmClock,
+  ArrowUpRight,
   Check,
+  CheckCheck,
   Circle,
   Clock,
-  Eye,
-  FileWarning,
-  GitCompare,
-  CheckCheck,
   Copy,
+  Eye,
+  FileExclamationPoint,
+  GitCompare,
   Link2,
   Mail,
   MailOpen,
   MessageSquare,
   Sunrise,
-  ArrowUpRight,
   Workflow,
-} from "lucide-react";
+} from "@/lib/icons";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { useCopyText } from "@/components/ui/use-copy-text";
@@ -68,9 +67,11 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { RunNavigation } from "@/features/automations/navigation";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
-import { compactAgo, formatDateTime, formatTime } from "@/lib/format";
+import { Time } from "@/components/ui/time";
+import { formatTime, plural } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { inboxClient } from "@/lib/api/inbox";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { StatusIcon } from "./StatusIcon";
 import { progressBrief } from "./progress-brief";
 import {
@@ -85,7 +86,7 @@ import {
 } from "./inboxModel";
 import "./inbox.css";
 import { EntrySlot, UnreadDot } from "./inbox-motion";
-import { useNewEntries } from "./inbox-arrivals";
+import { useHeldArrivals, useNewEntries } from "./inbox-arrivals";
 import { Reference } from "@/components/ui/reference";
 import { ChatStatus } from "@/features/chats/ChatStatus";
 import { ConflictReview } from "@/features/sync-review/ConflictReview";
@@ -95,6 +96,7 @@ import {
   type SyncEntry,
 } from "@/features/sync-review/inbox-entries";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
+import { LoadingRows } from "@/components/ui/loading-rows";
 import {
   describeFailure,
   type FailureDescription,
@@ -111,9 +113,35 @@ import { Count } from "@/components/ui/count";
 const PAGE_SIZE = 50;
 const MARK_BATCH = 100;
 
+/** Reminders and runs each ask for their own action, so they keep their row. */
+const foldable = (entry: Entry) =>
+  entry.kind !== "reminder" && entry.kind !== "automation_run";
+
+/**
+ * Updates as rows, newest first. Several updates on one Ticket in one group
+ * share a row, led by the newest, which stands for all of them.
+ */
+function foldRows(updates: readonly Entry[], now: Date): Entry[][] {
+  const rows: Entry[][] = [];
+  const shared = new Map<string, Entry[]>();
+  for (const entry of [...updates].sort((a, b) =>
+    b.timestamp.localeCompare(a.timestamp),
+  )) {
+    const key = `${attentionGroup(entry, now)} ${entry.reference}`;
+    const row = foldable(entry) ? shared.get(key) : undefined;
+    if (row) {
+      row.push(entry);
+      continue;
+    }
+    rows.push([entry]);
+    if (foldable(entry)) shared.set(key, rows.at(-1)!);
+  }
+  return rows;
+}
+
 function EntryIcon({ entry }: { entry: Entry }) {
   const editingHarness = useEditingHarness();
-  if (entry.kind === "reminder") return <AlarmClock aria-hidden="true" />;
+  if (entry.kind === "reminder") return <DesktopIcon name="AlarmClock" />;
   if (entry.kind === "activity") {
     const harness = editingHarness(entry.editing_agent);
     return harness ? (
@@ -162,7 +190,7 @@ function SnoozeButton({
         aria-keyshortcuts={ariaKeyShortcuts("inbox-remind")}
         {...props}
       >
-        <Clock aria-hidden="true" />
+        <DesktopIcon name="Clock" size={14} />
         {label}
         <ButtonKeyHint>{shortcutLabel("inbox-remind")}</ButtonKeyHint>
       </Button>
@@ -232,46 +260,6 @@ export function Snooze({
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
-  );
-}
-
-/** Neutral placeholders reserve the same group and two-line row geometry. */
-function InboxRowsSkeleton() {
-  return (
-    <div role="status" aria-label="Loading Inbox" className="inbox-loading">
-      <span className="sr-only">Loading Inbox…</span>
-      <section aria-hidden="true">
-        <h2>
-          <Skeleton shape="circle" className="size-1.5" />
-          <Skeleton className="h-3 w-20" />
-          <Skeleton className="h-3 w-4" />
-        </h2>
-        <ul className="inbox-entries">
-          {[0, 1, 2].map((row) => (
-            <li key={row} className="inbox-entry">
-              <span className="inbox-dot">
-                <Skeleton shape="circle" className="size-1.5" />
-              </span>
-              <div className="inbox-ticket">
-                <div className="inbox-title-line">
-                  <span className="inbox-icon">
-                    <Skeleton shape="circle" className="size-4" />
-                  </span>
-                  <Skeleton className="h-3 w-11" />
-                  <Skeleton className="h-3 flex-1" />
-                </div>
-                <div className="inbox-summary inbox-loading-summary">
-                  <Skeleton className="h-3 w-2/3" />
-                </div>
-              </div>
-              <span className="inbox-trailing">
-                <Skeleton className="h-3 w-6" />
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
-    </div>
   );
 }
 
@@ -383,6 +371,7 @@ function InboxRow({
   arriving = false,
   opens = true,
   wrap = false,
+  more = 0,
 }: {
   reference: string | null;
   title: React.ReactNode;
@@ -407,8 +396,9 @@ function InboxRow({
   opens?: boolean;
   /** The summary wraps instead of being cut, for one naming a file path. */
   wrap?: boolean;
+  /** Older updates on the same Ticket that this row also stands for. */
+  more?: number;
 }) {
-  const now = useNow();
   const [snoozeRequest, setSnoozeRequest] = useState(0);
   return (
     <EntrySlot arriving={arriving}>
@@ -446,8 +436,11 @@ function InboxRow({
               if (opens) onOpen();
               // Opening the detail must leave entry shortcuts on the entry, and
               // one with nothing to open still takes focus for E: WebKit does
-              // not focus a clicked button.
-              event.currentTarget.focus();
+              // not focus a clicked button. A pointer click draws no outline;
+              // Enter and Space arrive with a detail of 0 and keep it.
+              const options: FocusOptions & { focusVisible?: boolean } =
+                event.detail > 0 ? { focusVisible: false } : {};
+              event.currentTarget.focus(options);
             }}
             onKeyDown={(event) => {
               if (
@@ -493,15 +486,12 @@ function InboxRow({
               {reference && <Reference>{reference}</Reference>}
               <span className="inbox-title">{title}</span>
               {!read && <span className="sr-only">Unread</span>}
+              {more > 0 && <span className="sr-only">, {more} more</span>}
             </span>
             <span className="inbox-summary">{summary}</span>
           </button>
           <span className="inbox-trailing">
-            <Tooltip content={formatDateTime(timestamp)} side="top">
-              <time dateTime={timestamp} tabIndex={-1}>
-                {compactAgo(timestamp, now) ?? timestamp}
-              </time>
-            </Tooltip>
+            <Time value={timestamp} format="compact" focusable={false} />
             <span className="inbox-actions">
               {snooze?.(snoozeRequest)}
               <IconButton
@@ -519,6 +509,11 @@ function InboxRow({
               </IconButton>
             </span>
           </span>
+          {more > 0 && (
+            <span className="inbox-more" aria-hidden="true">
+              {more} more
+            </span>
+          )}
         </div>
       </ContextMenuTarget>
     </EntrySlot>
@@ -543,7 +538,7 @@ function SyncRow({
     entry.icon === "review"
       ? GitCompare
       : entry.icon === "file"
-        ? FileWarning
+        ? FileExclamationPoint
         : Link2;
   return (
     <InboxRow
@@ -567,6 +562,9 @@ function SyncRow({
     />
   );
 }
+
+const CONFLICT_GROUP = "Changed on two computers";
+const slug = (group: string) => group.replaceAll(" ", "-").toLowerCase();
 
 /**
  * The Inbox (DESIGN.md section 9, S08): the list half of a triage split. An
@@ -599,6 +597,7 @@ function InboxContent({
   active = true,
   revision,
   select,
+  onBrowse,
   selected = null,
 }: {
   places?: PlaceStore;
@@ -616,7 +615,18 @@ function InboxContent({
   const [held, setHeld] = useState<Attention | null>(null);
   const [heldSync, setHeldSync] = useState<SyncEntry[] | null>(null);
   const [heldTime, setHeldTime] = useState<number | null>(null);
-  const projection = held ?? attention;
+  const arrivalHold = useHeldArrivals();
+  const known = arrivalHold.held;
+  const snapshot = held ?? attention;
+  const projection = known
+    ? {
+        ...snapshot,
+        entries: snapshot.entries.filter(({ id }) => known.has(`entry:${id}`)),
+        waitingChats: snapshot.waitingChats.filter(({ id }) =>
+          known.has(`chat:${id}`),
+        ),
+      }
+    : snapshot;
   const chats = useChatClient();
   const chatFeature = useChatFeature();
   const liveNow = useNow();
@@ -629,15 +639,25 @@ function InboxContent({
   const updates = projection.entries.filter(
     (entry) => !needsYou(entry, projection, new Date(now)),
   );
-  const entries = [...urgent, ...updates.slice(0, pages * PAGE_SIZE)];
-  const hidden = updates.slice(pages * PAGE_SIZE);
+  // Folded before paged, so a page is fifty rows and a row holds every update.
+  const updateRows = foldRows(updates, new Date(now));
+  const shownRows = updateRows.slice(0, pages * PAGE_SIZE);
+  const hiddenRows = updateRows.slice(pages * PAGE_SIZE);
+  const folded = new Map(updateRows.map((row) => [row[0]!.id, row]));
+  const rowEntries = (entry: Entry) => folded.get(entry.id) ?? [entry];
+  /** Whether this selection is the row's: any of its updates counts. */
+  const inRow = (row: TriageSelection, id: string) =>
+    row.kind === "entry"
+      ? rowEntries(row.entry).some((one) => id === `entry:${one.id}`)
+      : triageId(row) === id;
+  const entries = [...urgent, ...shownRows.flatMap((row) => row)];
   // Everything is loaded; only the rows are paged. Headings count them all.
   const hiddenCounts = new Map<string, number>();
-  for (const entry of hidden) {
+  for (const entry of hiddenRows.flat()) {
     const group = attentionGroup(entry, new Date(now));
     hiddenCounts.set(group, (hiddenCounts.get(group) ?? 0) + 1);
   }
-  const more = hidden.length > 0;
+  const more = hiddenRows.length > 0;
   const [navigationError, setNavigationError] =
     useState<FailureDescription | null>(null);
   // Pausing the Inbox invalidates walks even if it resumes before they finish.
@@ -653,6 +673,11 @@ function InboxContent({
   const error = navigationError ?? attention.error ?? sync.failure;
   const loading = attention.loading;
   const waitingInbox = useWaitingDelay(loading && !entries.length && !error);
+  const retryInbox = () => {
+    setNavigationError(null);
+    reload();
+    sync.reload();
+  };
   const openRun = useContext(RunNavigation);
   const [reviewing, setReviewing] = useState<ConflictSummary | null>(null);
   const [previewFile, setPreviewFile] = useState<string | null>(null);
@@ -747,7 +772,69 @@ function InboxContent({
     }
     sync.reload();
   }
-  const syncShown = heldSync ?? sync.entries;
+  const syncShown = (heldSync ?? sync.entries).filter(
+    ({ id }) => !known || known.has(`sync:${id}`),
+  );
+  // What is waiting behind "N new": live, and not in the list as shown.
+  const listed = new Set([
+    ...projection.entries.map(({ id }) => `entry:${id}`),
+    ...projection.waitingChats.map(({ id }) => `chat:${id}`),
+    ...syncShown.map(({ id }) => `sync:${id}`),
+  ]);
+  const newEntries = attention.entries.filter(
+    ({ id }) => !listed.has(`entry:${id}`),
+  );
+  const newChats = attention.waitingChats.filter(
+    ({ id }) => !listed.has(`chat:${id}`),
+  );
+  const newCount =
+    held || known
+      ? newEntries.length +
+        newChats.length +
+        sync.entries.filter(({ id }) => !listed.has(`sync:${id}`)).length
+      : 0;
+  const newNeedsYou =
+    newChats.length +
+    newEntries.filter((entry) => needsYou(entry, attention, new Date(liveNow)))
+      .length;
+  // Holding waits for both reads: an unread list would hold nothing at all.
+  arrivalHold.settle(
+    {
+      entries: projection.entries,
+      waiting: projection.waitingChats,
+      sync: syncShown,
+    },
+    !loading && !sync.loading,
+  );
+  /** Freezes the list; `known` keeps what waits behind "N new" out of it. */
+  function hold(fresh: Attention, only: ReadonlySet<string> | null) {
+    setHeld(
+      only
+        ? {
+            ...fresh,
+            entries: fresh.entries.filter(({ id }) => only.has(`entry:${id}`)),
+            waitingChats: fresh.waitingChats.filter(({ id }) =>
+              only.has(`chat:${id}`),
+            ),
+          }
+        : fresh,
+    );
+    setHeldSync(
+      only
+        ? sync.entries.filter(({ id }) => only.has(`sync:${id}`))
+        : sync.entries,
+    );
+    setHeldTime(liveNow);
+  }
+  function showNew() {
+    arrivalHold.release();
+    if (held) {
+      setHeld(attention);
+      setHeldSync(sync.entries);
+      setHeldTime(liveNow);
+    }
+    focusFirst.current = true;
+  }
   const unreadShown = entries.filter(
     (e) =>
       !(attention.entries.find((entry) => entry.id === e.id)?.read ?? e.read),
@@ -775,20 +862,29 @@ function InboxContent({
   const unreadWaiting = projection.waitingChats.filter(chatUnseen);
   const unreadCount =
     unreadShown.length + unreadSync.length + unreadWaiting.length;
+  // Many records from one sync share a group, so they do not bury the rest.
+  const conflicts = syncShown.filter((entry) => entry.conflict);
+  const together = conflicts.length > GROUPED_CONFLICTS;
+  const [allConflicts, setAllConflicts] = useState(false);
   const grouped = new Map<string, (Entry | SyncEntry)[]>([
     ["Needs you", []],
+    [CONFLICT_GROUP, []],
     ["Updates", []],
     ["Earlier", []],
   ]);
-  for (const entry of [...entries, ...syncShown].sort((a, b) =>
-    b.timestamp.localeCompare(a.timestamp),
-  )) {
+  for (const entry of [
+    ...urgent,
+    ...shownRows.map((row) => row[0]!),
+    ...syncShown,
+  ].sort((a, b) => b.timestamp.localeCompare(a.timestamp))) {
     const group =
-      "summary" in entry
-        ? attentionGroup(entry, new Date(now))
-        : needsYou(entry, projection, new Date(now))
-          ? "Needs you"
-          : attentionGroup(entry, new Date(now));
+      together && "summary" in entry && entry.conflict
+        ? CONFLICT_GROUP
+        : "summary" in entry
+          ? attentionGroup(entry, new Date(now))
+          : needsYou(entry, projection, new Date(now))
+            ? "Needs you"
+            : attentionGroup(entry, new Date(now));
     grouped.get(group)?.push(entry);
   }
   grouped.get("Needs you")?.sort((a, b) => {
@@ -796,6 +892,8 @@ function InboxContent({
       "kind" in entry && entry.kind === "status" ? 0 : 1;
     return priority(a) - priority(b);
   });
+  const isRead = (entry: Entry) =>
+    attention.entries.find(({ id }) => id === entry.id)?.read ?? entry.read;
   const groups = [...grouped].filter(
     ([group, items]) =>
       items.length || (group === "Needs you" && projection.waitingChats.length),
@@ -861,12 +959,29 @@ function InboxContent({
       ),
     ),
   ];
-  function openSelection(selection: TriageSelection, fresh = attention) {
-    if (triage) {
-      setHeld(fresh);
-      setHeldSync(sync.entries);
-      setHeldTime(liveNow);
-    }
+  const selectionVersion = useRef(0);
+  function guardSelection() {
+    const visit = activeVisit.current;
+    const version = selectionVersion.current;
+    const getTriageVersion = triage?.getSelectionVersion;
+    const triageVersion = getTriageVersion?.();
+    return () =>
+      activeVisit.current === visit &&
+      selectionVersion.current === version &&
+      getTriageVersion?.() === triageVersion;
+  }
+  /**
+   * Without `latest` this is a pressed row, and the list stays as shown.
+   * With it, the person asked for the list as it is now.
+   */
+  function openSelection(
+    selection: TriageSelection,
+    latest?: Attention,
+    markOpened = true,
+  ) {
+    const fresh = latest ?? attention;
+    selectionVersion.current += 1;
+    if (triage) hold(fresh, latest ? null : known);
     triage?.choose(selection);
     setNavigationError(null);
     if (selection.kind === "chat") {
@@ -874,58 +989,99 @@ function InboxContent({
       select(null);
     } else {
       const entry = selection.entry;
-      if (!entry.read) void mark([entry.id], true, false);
+      const unread = rowEntries(entry)
+        .filter(
+          (one) =>
+            !(fresh.entries.find(({ id }) => id === one.id)?.read ?? one.read),
+        )
+        .map((one) => one.id);
+      if (markOpened && unread.length) void mark(unread, true, false);
       if (entry.kind === "activity") select(entry.reference, entry.from_value);
       else if (entry.kind === "automation_run" && openRun)
         openRun(entry.from_value);
       else select(entry.reference);
     }
   }
-  // The Inbox mounts on each visit with nothing selected. Once its entries have
-  // loaded it reselects the one left open, if it is still listed; until then the
-  // place is not overwritten. An entry that has gone drops out quietly.
+  const hiddenQueue: TriageSelection[] = hiddenRows.map((row) => ({
+    kind: "entry",
+    entry: row[0]!,
+  }));
+  const allQueue = [...queue, ...hiddenQueue];
+  // Recall the successor even if the previous entry was removed while away.
   const restored = useRef(false);
+  const focusSelection = useRef(false);
   useEffect(() => {
     if (!active || restored.current || loading) return;
     restored.current = true;
-    const left = places?.recall("inbox", "inbox")?.selected;
-    const entry = left && queue.find((item) => triageId(item) === left);
-    // An update paged out of the first page is still listed: show its page.
-    const paged = left
-      ? updates.findIndex((item) => `entry:${item.id}` === left)
-      : -1;
-    // After the effect: selecting changes the shell's state too.
-    if (entry) queueMicrotask(() => openSelection(entry));
-    else if (paged >= 0) {
-      queueMicrotask(() => {
+    const place = places?.recall("inbox", "inbox");
+    if (!place?.selected) return;
+    const isCurrentVisit = guardSelection();
+    async function restore(left: string, neighbors: string[]) {
+      const fresh =
+        (await attention.readLatest?.(isCurrentVisit).catch(() => attention)) ??
+        attention;
+      if (!isCurrentVisit()) return;
+      const indexed = new Map<string, TriageSelection>([
+        ...fresh.waitingChats.map(
+          (chat) => [`chat:${chat.id}`, { kind: "chat", chat }] as const,
+        ),
+        ...fresh.entries.map(
+          (entry) => [`entry:${entry.id}`, { kind: "entry", entry }] as const,
+        ),
+      ]);
+      const next = [left, ...neighbors].find((id) => indexed.has(id));
+      const entry = next ? indexed.get(next) : undefined;
+      if (!entry) {
+        places?.forget("inbox", "inbox");
+        select(null);
+        return;
+      }
+      const paged = foldRows(
+        fresh.entries.filter(
+          (item) => !needsYou(item, fresh, new Date(liveNow)),
+        ),
+        new Date(liveNow),
+      ).findIndex((row) => row.some((item) => `entry:${item.id}` === next));
+      if (paged >= pages * PAGE_SIZE)
         setPages(Math.floor(paged / PAGE_SIZE) + 1);
-        openSelection({ kind: "entry", entry: updates[paged]! });
-      });
+      focusSelection.current = true;
+      arrivalHold.release();
+      openSelection(entry, fresh, false);
     }
+    void restore(place.selected, place.neighbors ?? []);
   });
   const selectedId = triage?.selection ? triageId(triage.selection) : null;
   useEffect(() => {
-    if (active && restored.current)
-      places?.remember("inbox", "inbox", { selected: selectedId });
-  }, [active, places, selectedId]);
-  async function walk(direction: 1 | -1) {
-    const visit = activeVisit.current;
-    if (visit === null) return;
-    const isCurrentVisit = () => activeVisit.current === visit;
+    if (!active || !restored.current || !selectedId) return;
+    const ordered = allQueue.map(triageId);
+    const index = allQueue.findIndex((row) => inRow(row, selectedId));
+    if (index < 0) return;
+    places?.remember("inbox", "inbox", {
+      selected: selectedId,
+      neighbors: [
+        ...ordered.slice(index + 1),
+        ...ordered.slice(0, index).reverse(),
+      ],
+    });
+  });
+  async function walk(direction: 1 | -1, focusRow = false) {
+    if (activeVisit.current === null) return;
+    selectionVersion.current += 1;
+    const isCurrentVisit = guardSelection();
     const selected = triage?.selection;
     const index = selected
-      ? queue.findIndex((entry) => triageId(entry) === triageId(selected))
+      ? queue.findIndex((row) => inRow(row, triageId(selected)))
       : -1;
     const next = queue[index < 0 ? 0 : index + direction];
     try {
       const fresh = (await attention.readLatest?.(isCurrentVisit)) ?? attention;
       if (!isCurrentVisit()) return;
-      if (next) openSelection(next, fresh);
-      else {
-        setHeld(fresh);
-        setHeldSync(sync.entries);
-        setHeldTime(liveNow);
-      }
+      // Stepping on is the person asking for the list as it is now.
+      arrivalHold.release();
+      if (next) {
+        focusSelection.current = focusRow && next.kind === "entry";
+        openSelection(next, fresh);
+      } else hold(fresh, null);
     } catch (reason) {
       if (!isCurrentVisit()) return;
       setNavigationError(describeFailure(reason, "load the next Inbox entry"));
@@ -943,13 +1099,13 @@ function InboxContent({
     triage?.registerWalk(walk);
     const selected = triage?.selection;
     const index = selected
-      ? queue.findIndex((entry) => triageId(entry) === triageId(selected))
+      ? queue.findIndex((row) => inRow(row, triageId(selected)))
       : -1;
     triage?.setPosition(
       // Rows not paged in yet still count, as they do in the group headings.
       index < 0
         ? null
-        : { index: index + 1, total: queue.length + hidden.length },
+        : { index: index + 1, total: queue.length + hiddenRows.length },
     );
   });
   useEffect(() => {
@@ -974,7 +1130,10 @@ function InboxContent({
       if (!target.closest(".ticket-workspace,.inbox")) return;
       event.preventDefault();
       event.stopPropagation();
-      walk(matchesShortcut(event, "inbox-next") ? 1 : -1);
+      void walk(
+        matchesShortcut(event, "inbox-next") ? 1 : -1,
+        target.matches(".inbox-ticket"),
+      );
     };
     const focus = (event: FocusEvent) => {
       const target = event.target;
@@ -997,10 +1156,25 @@ function InboxContent({
     };
   });
   // "Show 50 more": the first new row takes focus when the button had it.
-  const arriving = useRef<number | null>(null);
+  const arriving = useRef<ReadonlySet<Element> | null>(null);
   const revealingRead = useRef(false);
   const body = useRef<HTMLDivElement>(null);
+  // The button leaves with its rows, so focus goes to the top of the list.
+  const focusFirst = useRef(false);
+  useEffect(() => {
+    if (!focusFirst.current) return;
+    focusFirst.current = false;
+    if (body.current) body.current.scrollTop = 0;
+    body.current?.querySelector<HTMLElement>(".inbox-ticket")?.focus();
+  });
   useStickyGroupHeadings(body);
+  useLayoutEffect(() => {
+    if (!focusSelection.current || !selectedId) return;
+    focusSelection.current = false;
+    body.current
+      ?.querySelector<HTMLElement>('[aria-current="true"] .inbox-ticket')
+      ?.focus();
+  }, [selectedId]);
   useEffect(() => {
     if (revealingRead.current) {
       body.current
@@ -1008,15 +1182,50 @@ function InboxContent({
         ?.focus();
       revealingRead.current = false;
     }
-    const from = arriving.current;
-    if (from === null || entries.length <= from) return;
+    const before = arriving.current;
+    if (!before) return;
+    const first = [
+      ...(body.current?.querySelectorAll<HTMLElement>(".inbox-ticket") ?? []),
+    ].find((row) => !before.has(row));
+    if (!first) return;
     arriving.current = null;
-    body.current?.querySelectorAll<HTMLElement>(".inbox-ticket")[from]?.focus();
-  }, [entries.length]);
+    first.focus();
+  }, [shownRows.length]);
   return (
-    <div className="inbox">
+    <div
+      className="inbox"
+      onPointerEnter={() => arrivalHold.enter("pointer")}
+      onPointerLeave={() => arrivalHold.leave("pointer")}
+      onFocus={(event) => {
+        if (body.current?.contains(event.target)) arrivalHold.enter("focus");
+      }}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget))
+          arrivalHold.leave("focus");
+      }}
+    >
       <PaneHeader
         title="Inbox"
+        leadingActions={
+          newCount > 0 && (
+            <Button
+              variant="secondary"
+              size="compact"
+              data-inbox-new=""
+              aria-label={`Show ${plural(newCount, "new item")}.${
+                newNeedsYou === 0
+                  ? ""
+                  : newNeedsYou === 1
+                    ? " One needs you."
+                    : ` ${newNeedsYou} need you.`
+              }`}
+              onClick={showNew}
+            >
+              {newNeedsYou > 0 && <StatusDot tone="attention" size={6} />}
+              {newCount} new
+            </Button>
+          )
+        }
         actions={
           // Only while something shown is unread (list I-07).
           unreadCount > 0 && (
@@ -1028,7 +1237,7 @@ function InboxContent({
                   disabled={!!blocked || pending}
                   onClick={markAll}
                 >
-                  <CheckCheck />
+                  <DesktopIcon name="CheckCheck" size={14} />
                   Mark all read
                 </Button>
               </span>
@@ -1045,46 +1254,48 @@ function InboxContent({
             !held &&
             event.target instanceof HTMLElement &&
             event.target.closest(".inbox-entry")
-          ) {
-            setHeld(attention);
-            setHeldSync(sync.entries);
-            setHeldTime(liveNow);
-          }
+          )
+            hold(attention, known);
         }}
       >
         {loading && !entries.length && !error && (
           <WaitingGate when={waitingInbox}>
-            <InboxRowsSkeleton />
+            <LoadingRows kind="inbox" label="Loading Inbox" />
           </WaitingGate>
         )}
-        {error && (
-          <FailureAlert
-            size="compact"
-            failure={error}
-            onRetry={() => {
-              setNavigationError(null);
-              reload();
-              sync.reload();
-            }}
-          />
-        )}
+        {error &&
+          (groups.length ||
+          projection.waitingChats.length ||
+          navigationError ? (
+            <FailureAlert size="compact" failure={error} onRetry={retryInbox} />
+          ) : (
+            <FailureState
+              failure={
+                error === attention.error
+                  ? { ...error, title: "Couldn’t load the Inbox" }
+                  : error
+              }
+              onRetry={retryInbox}
+            />
+          ))}
         {!loading &&
           !sync.loading &&
           !error &&
           projection.needsCount === 0 &&
-          !unreadConflicts && (
+          !unreadConflicts &&
+          (groups.length ? (
             <EmptyState
               icon={<CheckCheck />}
               title={emptyCopy("inbox-caught-up").title}
               description={emptyCopy("inbox-caught-up").sentence}
               action={
                 <Button
-                  variant="outline"
+                  variant="secondary"
                   size="sm"
                   onClick={() => {
                     const allPages = Math.max(
                       1,
-                      Math.ceil(updates.length / PAGE_SIZE),
+                      Math.ceil(updateRows.length / PAGE_SIZE),
                     );
                     if (pages < allPages) {
                       revealingRead.current = true;
@@ -1102,17 +1313,47 @@ function InboxContent({
                 </Button>
               }
             />
-          )}
+          ) : (
+            <EmptyState
+              icon={<CheckCheck />}
+              title={emptyCopy("inbox-caught-up").title}
+              description={emptyCopy("inbox-caught-up").sentence}
+              action={
+                <Button variant="secondary" size="sm" onClick={onBrowse}>
+                  Browse all tickets
+                </Button>
+              }
+            />
+          ))}
         {groups.map(([group, items]) => (
-          <section key={group} aria-labelledby={`inbox-group-${group}`}>
-            <h2 id={`inbox-group-${group}`} data-sticky-group-heading>
-              {group === "Needs you" && <StatusDot tone="attention" size={6} />}
+          <section
+            key={group}
+            className={group === CONFLICT_GROUP ? "inbox-conflicts" : undefined}
+            aria-labelledby={`inbox-group-${slug(group)}`}
+          >
+            <h2 id={`inbox-group-${slug(group)}`} data-sticky-group-heading>
+              {(group === "Needs you" || group === CONFLICT_GROUP) && (
+                <StatusDot tone="attention" size={6} />
+              )}
               {group}
               <Count>
-                {items.length +
+                {items.reduce(
+                  (total, item) =>
+                    total + ("summary" in item ? 1 : rowEntries(item).length),
+                  0,
+                ) +
                   (hiddenCounts.get(group) ?? 0) +
                   (group === "Needs you" ? projection.waitingChats.length : 0)}
               </Count>
+              {group === CONFLICT_GROUP && (
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  onClick={() => setReviewing(conflicts[0]!.conflict!)}
+                >
+                  Review all…
+                </Button>
+              )}
             </h2>
             <ul className="inbox-entries">
               {group === "Needs you" &&
@@ -1160,7 +1401,10 @@ function InboxContent({
                     }
                   />
                 ))}
-              {items.map((e) => {
+              {(group === CONFLICT_GROUP && !allConflicts
+                ? items.slice(0, GROUPED_CONFLICTS)
+                : items
+              ).map((e) => {
                 if ("summary" in e)
                   return (
                     <SyncRow
@@ -1168,6 +1412,9 @@ function InboxContent({
                       arriving={arrivals.has(String(e.id))}
                       entry={{
                         ...e,
+                        ...(group === CONFLICT_GROUP && {
+                          summary: `${e.fields} · also changed on another computer`,
+                        }),
                         read:
                           sync.entries.find((entry) => entry.id === e.id)
                             ?.read ?? e.read,
@@ -1183,6 +1430,7 @@ function InboxContent({
                         else if (e.reference) {
                           // This Ticket replaces the entry read before it:
                           // that entry's triage card and Chat do not stay.
+                          selectionVersion.current += 1;
                           triage?.choose(null);
                           select(e.reference);
                         }
@@ -1190,9 +1438,12 @@ function InboxContent({
                     />
                   );
                 const noun = entryNoun(e);
-                const currentRead =
-                  attention.entries.find((entry) => entry.id === e.id)?.read ??
-                  e.read;
+                const row = rowEntries(e);
+                const currentRead = row.every(isRead);
+                const reviewStatus =
+                  e.kind === "status" && e.to_value === "In review"
+                    ? attention.statuses.get(e.reference)
+                    : undefined;
                 return (
                   <InboxRow
                     key={e.id}
@@ -1200,8 +1451,10 @@ function InboxContent({
                     reference={e.reference}
                     title={e.title}
                     summary={
-                      needsYou(e, projection, new Date(now)) &&
-                      e.kind === "status" ? (
+                      reviewStatus && reviewStatus !== "In review" ? (
+                        <>Review resolved · {reviewStatus}</>
+                      ) : needsYou(e, projection, new Date(now)) &&
+                        e.kind === "status" ? (
                         <>
                           <span className="inbox-agent-name">
                             {e.editing_agent}
@@ -1224,24 +1477,27 @@ function InboxContent({
                     icon={
                       <EntryIcon
                         entry={
-                          e.kind === "status" && e.to_value === "In review"
-                            ? {
-                                ...e,
-                                to_value:
-                                  attention.statuses.get(e.reference) ??
-                                  e.to_value,
-                              }
-                            : e
+                          reviewStatus ? { ...e, to_value: reviewStatus } : e
                         }
                       />
                     }
                     read={currentRead}
+                    more={row.length - 1}
                     timestamp={e.timestamp}
-                    current={selected === e.reference}
+                    current={
+                      triage
+                        ? row.some((one) => selectedId === `entry:${one.id}`)
+                        : selected === e.reference
+                    }
                     markLabel={`Mark ${e.reference} ${noun} ${currentRead ? "unread" : "read"}`}
                     onOpen={() => openSelection({ kind: "entry", entry: e })}
                     disabledReason={blocked}
-                    onMark={() => void mark([e.id], !currentRead)}
+                    onMark={() =>
+                      void mark(
+                        row.map(({ id }) => id),
+                        !currentRead,
+                      )
+                    }
                     {...(e.kind === "reminder" && {
                       onSnooze: (choice: SnoozeChoice) =>
                         void snooze(e, choice),
@@ -1258,18 +1514,29 @@ function InboxContent({
                 );
               })}
             </ul>
+            {group === CONFLICT_GROUP &&
+              !allConflicts &&
+              items.length > GROUPED_CONFLICTS && (
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  onClick={() => setAllConflicts(true)}
+                >
+                  {`Show ${items.length - GROUPED_CONFLICTS} more`}
+                </Button>
+              )}
           </section>
         ))}
         {more && (
           <Pager
-            more={Math.min(PAGE_SIZE, hidden.length)}
+            more={Math.min(PAGE_SIZE, hiddenRows.length)}
             noun="Inbox entries"
             loading={loading}
             onMore={() => {
               arriving.current = document.activeElement?.closest(
                 '[data-slot="pager"]',
               )
-                ? entries.length
+                ? new Set(body.current?.querySelectorAll(".inbox-ticket"))
                 : null;
               setPages(pages + 1);
             }}
@@ -1286,7 +1553,7 @@ function InboxContent({
           <ConflictReview
             conflict={reviewing}
             onClose={() => setReviewing(null)}
-            onResolved={() => refreshReviewedConflict(reviewing)}
+            onResolved={refreshReviewedConflict}
           />
         )}
       </div>
