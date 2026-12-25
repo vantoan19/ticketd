@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
+import { Spinner } from "@/components/ui/spinner";
 import { StatusDot } from "@/components/ui/status-dot";
 import {
   askedPlace,
@@ -285,8 +286,8 @@ function RunningRow({
     );
   else if (item.group === "working")
     state = (
-      <span className="agent-spin animate-spin">
-        <DesktopIcon name="LoaderCircle" label="Working" />
+      <span className="agent-spin" role="img" aria-label="Working">
+        <Spinner size={16} />
       </span>
     );
   return (

@@ -5,6 +5,7 @@ import { FailureAlert } from "@/components/ui/failure-alert";
 import { ShellLeading } from "@/components/ui/list-header";
 import { IconButton } from "@/components/ui/icon-button";
 import { SearchInput } from "@/components/ui/search-input";
+import { Spinner } from "@/components/ui/spinner";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import {
@@ -389,8 +390,8 @@ function DirectoryRow({
     full = now.item.detail ?? now.item.title;
     line = (
       <>
-        <span className="agent-spin animate-spin">
-          <DesktopIcon name="LoaderCircle" label="Working" />
+        <span className="agent-spin" role="img" aria-label="Working">
+          <Spinner size={16} />
         </span>
         <span className="agent-cut">{full}</span>
         {now.waiting > 0 && (

@@ -371,42 +371,8 @@
   gap: 8px;
   padding: 24px 0;
 }
-/* One filled 28px box around the icon and the words, as drawn. */
 .agent-memory-tools > [data-slot="search-input"] {
   width: 232px;
-  height: 28px;
-  gap: 8px;
-  padding: 0 8px;
-  border-radius: var(--radius);
-  background: var(--recessed);
-}
-.agent-page .agent-memory-tools > [data-slot="search-input"] > svg {
-  position: static;
-  flex: none;
-  /* The field sets its icon's size inline. */
-  width: 14px !important;
-  height: 14px !important;
-  color: var(--icon-foreground);
-}
-.agent-page .agent-memory-tools [data-slot="search-input"] > input {
-  flex: 1;
-  min-width: 0;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.agent-page
-  .agent-memory-tools
-  [data-slot="search-input"]
-  > input:not(:placeholder-shown) {
-  padding-right: 28px;
-}
-.agent-memory-tools > [data-slot="search-input"]:focus-within {
-  box-shadow: inset 0 0 0 1px var(--input);
 }
 .agent-memory .agent-memory-group > h3 {
   color: var(--muted-foreground);
