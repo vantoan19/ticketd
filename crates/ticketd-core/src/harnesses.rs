@@ -409,7 +409,7 @@ pub static ANTIGRAVITY: HarnessDescriptor = HarnessDescriptor {
     editing_agent_aliases: &["antigravity", "agy"],
     mark_id: "antigravity",
     sync_status_mark_id: Some("terminal"),
-    supports_usage: false,
+    supports_usage: true,
     resume: ResumePolicy::NativeOnly,
     unattended: UnattendedSupport::Unsupported {
         reason: "Antigravity is available only for Chats you drive.",

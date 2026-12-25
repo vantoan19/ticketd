@@ -5,24 +5,27 @@ mod models;
 mod runtime;
 mod settings;
 mod steps;
+mod usage;
 
 #[cfg(test)]
 pub(crate) mod tests;
 
 use std::path::PathBuf;
-use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 use async_trait::async_trait;
 use ticketd_core::ChatAttachmentContent;
 use ticketd_core::harnesses::ANTIGRAVITY;
 
+use crate::OPTIONS_TTL;
 use crate::cli::{HarnessBinary, Locator};
 use crate::install::parse_version;
 use crate::stdio::{Serving, spawn_configured};
 use crate::{
-    Capabilities, Capability, Harness, HarnessAdapter, HarnessOptions, Inspection, LoginState,
-    OpenRequest, OpenedRuntime, Problem, ProblemKind, Refusal, Setting, SteeringBehavior,
+    Capabilities, Capability, Harness, HarnessAdapter, HarnessOptions, HarnessUsage, Inspection,
+    ModelChoice, OpenRequest, OpenedRuntime, Problem, ProblemKind, Refusal, Setting,
+    SteeringBehavior, UsageState,
 };
 
 pub(crate) use steps::read_steps;
@@ -38,18 +41,134 @@ pub(crate) fn make_adapter(
     resources: &crate::HostResources,
 ) -> Result<Arc<dyn HarnessAdapter>, Problem> {
     let locator = resources.locator.clone().unwrap_or_else(Locator::shared);
-    Ok(Arc::new(Antigravity { locator }))
+    Ok(Arc::new(Antigravity {
+        locator,
+        models_cache: Arc::default(),
+    }))
+}
+
+struct CachedModels {
+    executable: PathBuf,
+    version: String,
+    models: Vec<ModelChoice>,
+    stored_at: Instant,
 }
 
 struct Antigravity {
     locator: Arc<Locator>,
+    models_cache: Arc<Mutex<Option<CachedModels>>>,
 }
 
 impl Default for Antigravity {
     fn default() -> Self {
         Self {
             locator: Locator::shared(),
+            models_cache: Arc::default(),
         }
+    }
+}
+
+impl Antigravity {
+    fn cached_models(
+        &self,
+        executable: &PathBuf,
+        version: &str,
+        now: Instant,
+    ) -> Option<Vec<ModelChoice>> {
+        let mut guard = self
+            .models_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let entry = guard.as_ref()?;
+        if entry.executable == *executable
+            && entry.version == version
+            && now.saturating_duration_since(entry.stored_at) < OPTIONS_TTL
+        {
+            return Some(entry.models.clone());
+        }
+        *guard = None;
+        None
+    }
+
+    fn store_models(
+        &self,
+        executable: PathBuf,
+        version: String,
+        models: Vec<ModelChoice>,
+        now: Instant,
+    ) {
+        *self
+            .models_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(CachedModels {
+            executable,
+            version,
+            models,
+            stored_at: now,
+        });
+    }
+
+    fn clear_models(&self) {
+        *self
+            .models_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    async fn options_with_loader<F, Fut>(
+        &self,
+        installation: Installation,
+        now: Instant,
+        loader: F,
+    ) -> Result<HarnessOptions, String>
+    where
+        F: FnOnce(PathBuf) -> Fut,
+        Fut: std::future::Future<Output = Result<Vec<ModelChoice>, String>>,
+    {
+        let listed = match installation {
+            Installation::Compatible {
+                executable,
+                version,
+            } => {
+                if let Some(cached) = self.cached_models(&executable, &version, now) {
+                    Ok(cached)
+                } else {
+                    let result = loader(executable.clone()).await;
+                    if let Ok(ref models) = result
+                        && !models.is_empty()
+                    {
+                        self.store_models(executable, version, models.clone(), now);
+                    }
+                    result
+                }
+            }
+            Installation::NotInstalled => {
+                self.clear_models();
+                Err("Antigravity CLI (agy) was not found".to_owned())
+            }
+            Installation::Incompatible { requirement, .. } => {
+                self.clear_models();
+                Err(format!("Install {requirement} to list models"))
+            }
+            Installation::ProbeFailed { reason } => Err(reason),
+        };
+        let (models, model_list_error) = match listed {
+            Ok(models) => (models, None),
+            Err(reason) => (Vec::new(), Some(reason)),
+        };
+        Ok(HarnessOptions {
+            models,
+            model_list_error,
+            permission: self.permission_before_session(None, None),
+        })
+    }
+
+    async fn options_at(&self, now: Instant) -> Result<HarnessOptions, String> {
+        let installation = self.inspect_installation().await;
+        self.options_with_loader(installation, now, |exe| async move {
+            models::listed(&exe).await
+        })
+        .await
     }
 }
 
@@ -159,12 +278,16 @@ impl HarnessAdapter for Antigravity {
                 executable,
                 version,
             } => (executable, version),
-            Installation::NotInstalled => return Inspection::NotInstalled,
+            Installation::NotInstalled => {
+                self.clear_models();
+                return Inspection::NotInstalled;
+            }
             Installation::Incompatible {
                 executable,
                 version,
                 requirement,
             } => {
+                self.clear_models();
                 return Inspection::Incompatible {
                     executable,
                     version: Some(version),
@@ -173,21 +296,7 @@ impl HarnessAdapter for Antigravity {
             }
             Installation::ProbeFailed { reason } => return Inspection::ProbeFailed { reason },
         };
-        let login = match spawn_configured(
-            &executable,
-            &["acp"],
-            Serving::Nothing,
-            self.harness(),
-            None,
-            |command| {
-                command
-                    .stderr(Stdio::null())
-                    .env(DISABLE_AUTO_UPDATE.0, DISABLE_AUTO_UPDATE.1);
-            },
-        ) {
-            Ok(io) => runtime::probe_login(io).await,
-            Err(_) => LoginState::Unknown,
-        };
+        let login = usage::probe_login_status(&executable).await;
         Inspection::Installed {
             executable,
             version: Some(version),
@@ -196,24 +305,18 @@ impl HarnessAdapter for Antigravity {
         }
     }
 
+    async fn read_usage(&self) -> HarnessUsage {
+        match self.inspect_installation().await {
+            Installation::Compatible {
+                executable,
+                version,
+            } => usage::probe_usage(&executable, &version).await,
+            _ => HarnessUsage::empty(UsageState::Unavailable),
+        }
+    }
+
     async fn options(&self) -> Result<HarnessOptions, String> {
-        let listed = match self.inspect_installation().await {
-            Installation::Compatible { executable, .. } => models::listed(&executable).await,
-            Installation::NotInstalled => Err("Antigravity CLI (agy) was not found".to_owned()),
-            Installation::Incompatible { requirement, .. } => {
-                Err(format!("Install {requirement} to list models"))
-            }
-            Installation::ProbeFailed { reason } => Err(reason),
-        };
-        let (models, model_list_error) = match listed {
-            Ok(models) => (models, None),
-            Err(reason) => (Vec::new(), Some(reason)),
-        };
-        Ok(HarnessOptions {
-            models,
-            model_list_error,
-            permission: self.permission_before_session(None, None),
-        })
+        self.options_at(Instant::now()).await
     }
 
     fn permission_before_session(
@@ -299,5 +402,127 @@ pub(crate) fn scripted() -> crate::host_script::Runtime {
                 runtime::open(io, request, permission).await
             })
         },
+    }
+}
+
+#[cfg(test)]
+mod models_cache_tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    use super::{Antigravity, Installation};
+    use crate::{ModelChoice, OPTIONS_TTL, SettingOption};
+
+    fn model(id: &str) -> ModelChoice {
+        ModelChoice {
+            model: SettingOption {
+                id: id.to_owned(),
+                label: id.to_owned(),
+                description: None,
+                is_default: true,
+                resolved: None,
+                permission: None,
+                allowed: true,
+            },
+            efforts: Vec::new(),
+            runs_as: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn models_cache_reuses_within_ttl_invalidates_on_version_change_and_skips_errors() {
+        let adapter = Antigravity::default();
+        let exe = PathBuf::from("/fake/agy");
+        let base = Instant::now();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let compat = |version: &str| Installation::Compatible {
+            executable: exe.clone(),
+            version: version.to_owned(),
+        };
+
+        let load = |reply: Result<Vec<ModelChoice>, String>| {
+            let calls = Arc::clone(&calls);
+            move |_| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                let reply = reply.clone();
+                async move { reply }
+            }
+        };
+
+        // Failed and empty lists are never cached.
+        let err = adapter
+            .options_with_loader(compat("1.5.22"), base, load(Err("boom".into())))
+            .await
+            .unwrap();
+        assert_eq!(err.model_list_error.as_deref(), Some("boom"));
+        let empty = adapter
+            .options_with_loader(compat("1.5.22"), base, load(Ok(Vec::new())))
+            .await
+            .unwrap();
+        assert!(empty.models.is_empty());
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+        // Non-empty list caches within OPTIONS_TTL for the same (executable, version).
+        let first = adapter
+            .options_with_loader(compat("1.5.22"), base, load(Ok(vec![model("gemini-a")])))
+            .await
+            .unwrap();
+        assert_eq!(first.models.len(), 1);
+        assert!(first.models[0].model.is_default);
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+
+        let hit = adapter
+            .options_with_loader(
+                compat("1.5.22"),
+                base + Duration::from_secs(1),
+                load(Ok(vec![model("should-not-load")])),
+            )
+            .await
+            .unwrap();
+        assert_eq!(hit.models[0].model.id, "gemini-a");
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+
+        // Expiry at OPTIONS_TTL reloads.
+        let refreshed = adapter
+            .options_with_loader(
+                compat("1.5.22"),
+                base + OPTIONS_TTL,
+                load(Ok(vec![model("gemini-b")])),
+            )
+            .await
+            .unwrap();
+        assert_eq!(refreshed.models[0].model.id, "gemini-b");
+        assert_eq!(calls.load(Ordering::SeqCst), 4);
+
+        // Version change invalidates immediately even before OPTIONS_TTL.
+        let upgraded = adapter
+            .options_with_loader(
+                compat("1.6.3"),
+                base + OPTIONS_TTL + Duration::from_secs(1),
+                load(Ok(vec![model("gemini-c")])),
+            )
+            .await
+            .unwrap();
+        assert_eq!(upgraded.models[0].model.id, "gemini-c");
+        assert_eq!(calls.load(Ordering::SeqCst), 5);
+
+        // NotInstalled clears the cache.
+        let _ = adapter
+            .options_with_loader(
+                Installation::NotInstalled,
+                base + OPTIONS_TTL + Duration::from_secs(2),
+                load(Ok(vec![model("unused")])),
+            )
+            .await
+            .unwrap();
+        assert!(
+            adapter
+                .cached_models(&exe, "1.6.3", base + OPTIONS_TTL)
+                .is_none()
+        );
     }
 }
