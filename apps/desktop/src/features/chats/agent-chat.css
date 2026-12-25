@@ -698,7 +698,7 @@ form.chat-composer[data-home] .chat-composer-field textarea {
 }
 .agent-working button {
   height: 26px;
-  padding-inline: 6px;
+  padding-inline: 4px;
   color: var(--foreground);
 }
 .chat-composer[data-discussion] button:has(> .chat-stop-mark) {
@@ -850,4 +850,12 @@ form.chat-composer[data-home] .chat-composer-field textarea {
 .agent-asked-row .agent-face[data-size="20"],
 .agent-replied .agent-face[data-size="20"] {
   --agent-face-radius: var(--radius-card);
+}
+/* An answer that opens with what was asked of another Agent starts it 10px
+   under the author, and what follows stays 12px below. */
+.chat-turn-unit[data-agent]:has(> .agent-author + .agent-exchange) {
+  gap: 10px;
+}
+.chat-turn-unit[data-agent] > .agent-author + .agent-exchange ~ * {
+  margin-top: 2px;
 }
