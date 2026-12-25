@@ -1,6 +1,9 @@
 import { useState, type ReactNode } from "react";
 import { EmptyState } from "@/components/ui/empty-state";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureState } from "@/components/ui/failure-alert";
+import { ShellLeading } from "@/components/ui/list-header";
+import { LoadingRows } from "@/components/ui/loading-rows";
 import type { Agent } from "@/features/agents/client";
 import { Directory } from "@/features/agents/Directory";
 import { HomePane } from "@/features/agents/HomePane";
@@ -37,10 +40,26 @@ export function AgentsView({
   const go = onRoute ?? setOwn;
   const { value: agents, failure, retry, status } = useRead(agentsRead, null);
 
+  // The page keeps its head while the list is read, or when it can't be.
   if (!agents)
-    return failure ? (
-      <FailureState failure={failure} onRetry={() => void retry()} />
-    ) : null;
+    return (
+      <section className="agent-page" aria-label="Agents">
+        <header className="agent-bar">
+          <ShellLeading navOnly />
+          <DesktopIcon name="Bot" />
+          <strong>Agents</strong>
+        </header>
+        <div className="agent-scroll q-scroll">
+          {failure ? (
+            <FailureState failure={failure} onRetry={() => void retry()} />
+          ) : (
+            <div className="agent-ledger">
+              <LoadingRows kind="wide" count={4} />
+            </div>
+          )}
+        </div>
+      </section>
+    );
 
   const found = (id: string, show: (agent: Agent) => ReactNode) => {
     const agent = agents.find((item) => item.id === id);

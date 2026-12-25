@@ -4,6 +4,7 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { Disclosure } from "@/components/ui/disclosure";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { LoadingRows } from "@/components/ui/loading-rows";
 import { IconButton } from "@/components/ui/icon-button";
 import { SearchInput } from "@/components/ui/search-input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -248,8 +249,9 @@ export function MemoryList({
       {many && !shown.length && (
         <p className="agent-hint">No memory matches.</p>
       )}
+      {!loaded && !failure && <LoadingRows kind="side" count={3} />}
       {loaded && !kept.length && (
-        <p className="agent-hint">
+        <p className="agent-hint agent-memory-none">
           No saved memories yet. Tell {agent.name} what to remember in Chat.
         </p>
       )}

@@ -2,6 +2,7 @@ import { useId, useState, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
+import { FailureAlert } from "@/components/ui/failure-alert";
 import {
   SegmentedTab,
   SegmentedTabList,
@@ -156,6 +157,12 @@ export function ProfilePage({
         </SegmentedTabList>
       </div>
       <div id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${tab}`}>
+        {/* Without it the History button would just be missing. */}
+        {edits(tab) && history.failure && !reading && (
+          <div className="agent-unread">
+            <FailureAlert size="compact" failure={history.failure} />
+          </div>
+        )}
         {edits(tab) && (
           <ProfileForm
             agent={agent}

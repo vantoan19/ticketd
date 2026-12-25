@@ -1064,3 +1064,24 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
+
+/* A failed read of what the Agents do sits above the rows, not on them. */
+.agent-ledger > [data-slot="failure-alert"] {
+  margin-bottom: 12px;
+}
+
+/* In the sidebar the handle gives way to the name, as in the directory. */
+.sidebar-nav[aria-label="Personal Agents"] .sidebar-count {
+  flex: 0 1000 auto;
+  min-width: 0;
+}
+.sidebar-nav[aria-label="Personal Agents"] .sidebar-count > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* An Agent with no job line still keeps its button clear of its name. */
+.agent-identity + [data-slot="button"] {
+  margin-top: 16px;
+}

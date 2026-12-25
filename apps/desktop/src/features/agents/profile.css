@@ -677,3 +677,11 @@
   height: 40px;
   margin-right: 4px;
 }
+
+.agent-memory .agent-memory-none {
+  margin: 16px 0 0;
+}
+
+.agent-unread {
+  margin-bottom: 16px;
+}
