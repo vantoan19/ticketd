@@ -942,7 +942,7 @@
   visibility: hidden;
 }
 .ticket-rows [data-slot="glide"] {
-  background: var(--accent);
+  background: var(--hover);
 }
 /* The arrival fill waits for the glide to settle, then fades. */
 .ticket-rows .ui-arrival {
