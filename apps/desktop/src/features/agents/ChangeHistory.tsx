@@ -225,6 +225,14 @@ export function ChangeHistory({
   }
 
   const inUse = version?.restore === undefined;
+  // "Full text" of a profile change is the instructions it left. The first
+  // version changed nothing, so it lists everything.
+  const prose =
+    current.kind === "agent" && version?.lines.length
+      ? changeLines(version.state, names).find(
+          ({ label }) => label === "Instructions",
+        )?.text
+      : undefined;
   return (
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
       {/* Two panes with their own header and footer, which DialogShell's one
@@ -286,6 +294,8 @@ export function ChangeHistory({
                       <TextChanges before={line.was} after={line.text} />
                     </div>
                   ))
+                ) : prose ? (
+                  <p className="agent-history-prose">{prose}</p>
                 ) : (
                   <dl>
                     {changeLines(version.state, names).map(

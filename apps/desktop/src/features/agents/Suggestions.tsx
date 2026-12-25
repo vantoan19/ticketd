@@ -306,7 +306,11 @@ export function Suggestions({
         </Alert>
       )}
       {empty && proposals.length === 0 && (
-        <EmptyState size="hint" description="No suggestions to review." />
+        <EmptyState
+          size="inline"
+          plain
+          description="No suggestions to review."
+        />
       )}
       {proposals.map((proposal) => (
         <Suggestion

@@ -90,6 +90,7 @@ export function Overview({
           agents={agents}
           current={agent}
           onSwitch={(next) => go({ page: "overview", agentId: next.id })}
+          onNew={() => go({ page: "new" })}
         />
       }
       actions={
