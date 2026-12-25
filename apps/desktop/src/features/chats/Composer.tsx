@@ -562,7 +562,7 @@ export function Composer({
               })}
           />
         )}
-        {homeAgentId && homeMenu ? (
+        {homeAgentId && (homeMenu || (answeredBy && !unavailable)) ? (
           <HomeSourceMenu
             disabled={busy}
             onAttach={
@@ -612,11 +612,10 @@ export function Composer({
                 fixedInstructions
                 excluded={skipped}
                 onExclude={(ids) => draft.setSkipped(ids)}
-                {...(homeAgentId &&
-                  homeMenu && {
-                    open: contextOpen,
-                    onOpenChange: setContextOpen,
-                  })}
+                {...(homeAgentId && {
+                  open: contextOpen,
+                  onOpenChange: setContextOpen,
+                })}
               />,
             )}
           {attachments !== NO_ATTACHMENTS && (

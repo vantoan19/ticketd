@@ -634,7 +634,7 @@ export function ContextList({
       ) : (
         <PopoverTrigger asChild>
           <Button type="button" variant="ghost" size="control">
-            <DesktopIcon name="Paperclip" />
+            <DesktopIcon name="Paperclip" size="inherit" />
             {excluded.length
               ? `Context · ${excluded.length} skipped`
               : "Context"}

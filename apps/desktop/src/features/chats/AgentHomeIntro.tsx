@@ -36,7 +36,7 @@ export function AgentHomeIntro({
             size="compact"
             onClick={() => onStart(idea.prompt)}
           >
-            <DesktopIcon name={idea.icon} data-icon="inline-start" />
+            <DesktopIcon name={idea.icon} size={14} data-icon="inline-start" />
             {idea.label}
           </Button>
         ))}

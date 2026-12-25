@@ -1,4 +1,4 @@
-/** The plus of a new Home Chat: everything a person can bring into it. */
+/** The plus of an Agent's Home: everything a person can bring into the Chat. */
 import { useState, type ReactNode } from "react";
 import {
   DropdownMenu,
@@ -18,7 +18,7 @@ export function HomeSourceMenu({
   disabled: boolean;
   onAttach?: (() => void) | undefined;
   onContext?: (() => void) | undefined;
-  items: (handoff: () => void) => ReactNode;
+  items?: ((handoff: () => void) => ReactNode) | undefined;
 }) {
   // A choice that opens a popover keeps the menu from taking the focus back,
   // which would close it.
@@ -48,7 +48,7 @@ export function HomeSourceMenu({
         {onAttach && (
           <DropdownMenuItem onSelect={onAttach}>Attach files</DropdownMenuItem>
         )}
-        {items(handoff)}
+        {items?.(handoff)}
         {onContext && (
           <DropdownMenuItem
             onSelect={() => {

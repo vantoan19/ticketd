@@ -538,23 +538,30 @@
   gap: 8px;
   margin-top: 16px;
 }
-.agent-starts > button {
+.agent-intro .agent-starts > button {
   gap: 8px;
   padding: 4px 8px;
   background: var(--hover);
   color: var(--foreground);
 }
-.agent-starts > button svg {
-  width: 14px;
-  height: 14px;
+.agent-intro .agent-starts > button svg {
   color: var(--icon-foreground);
 }
-.chat-composer[data-home] textarea {
+form.chat-composer[data-home] .chat-composer-field textarea {
   min-height: 56px;
 }
-.chat-new[data-home] .chat-composer-row button,
-.detail-header:has(.agent-home-head) button {
+.chat-composer[data-home] button[aria-label="Attach a source"],
+.detail-header:has(.agent-home-head) .detail-actions button,
+.detail-header:has(.agent-home-head) .detail-title-group > button {
   color: var(--icon-foreground);
+}
+.chat-composer[data-home] .chat-send button svg {
+  width: 17px;
+  height: 17px;
+}
+.chat-composer-row button > .agent-face[data-size="20"] {
+  --agent-face-radius: var(--radius);
+  padding: 1px;
 }
 .chat-composer[data-home] .chat-composer-end button[type="submit"] {
   border-radius: calc(var(--radius) + 1px);
