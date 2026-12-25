@@ -1947,3 +1947,51 @@ test("subAgentSecondLine covers working, waiting, finished, failed, stopped, and
     subAgentSecondLine(run("lost", { run: 2 }), { ...baseRecord, runs: 2 }, {}),
   ).toEqual({ text: "3 steps · 1 file changed · across 2 runs" });
 });
+
+test("finished turn exposes summaryLabel and summarySpan without failed-step counts, and sub_agent rows stay unkept while splitting stretches", () => {
+  const parts = turns(
+    [
+      you("u1", at),
+      timing("completed", "2026-11-10T10:04:12Z"),
+      did("s1", read("a.ts")),
+      did("s2", ran("npm test", "failed")),
+      {
+        id: "sa-1",
+        at,
+        kind: "sub_agent",
+        turn_id: "t1",
+        sub_agent: "agent-1",
+        run: 1,
+        status: "completed",
+        started_at: at,
+      },
+      {
+        id: "sa-2",
+        at,
+        kind: "sub_agent",
+        turn_id: "t1",
+        sub_agent: "agent-2",
+        run: 1,
+        status: "failed",
+        started_at: at,
+      },
+      did("s3", read("b.ts")),
+      said("r1", "Done."),
+    ],
+    idle,
+  );
+  const [turn] = turnsOf(parts);
+  expect(turn?.label).toBe("Worked for 4m 12s · 1 failed");
+  expect(turn?.summaryLabel).toBe("Worked for 4m 12s");
+  expect(turn?.summarySpan).toBe("Worked for 4m 12s");
+  const subAgentRows = turn?.rows.filter((row) => row.kind === "sub_agent");
+  expect(subAgentRows).toHaveLength(2);
+  expect(subAgentRows?.every((row) => !row.kept)).toBe(true);
+  // Consecutive sub-agents remain their own blocks instead of merging into a step stretch.
+  expect(turn?.blocks.map((block) => block.kind)).toEqual([
+    "stretch",
+    "sub_agent",
+    "sub_agent",
+    "stretch",
+  ]);
+});

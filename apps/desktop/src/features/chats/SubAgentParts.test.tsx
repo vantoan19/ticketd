@@ -218,7 +218,14 @@ test("Stop in a list row stops that sub-agent alone, with no confirmation", asyn
     within(list).getByRole("button", { name: "Stop Find limiter bypasses" }),
   );
   expect(stop).toHaveBeenCalledWith("c-limiter", "sa-bypass");
-  // Its row says so, and the strip now names the one that is left.
+  // The stopped sub-agent folds into the finished turn line; unfolding reveals it,
+  // and the strip now names the one that is left running.
+  const foldBtn = await screen.findByRole("button", {
+    name: /Worked for .* · 3 sub-agents/,
+  });
+  if (foldBtn.getAttribute("aria-expanded") !== "true") {
+    fireEvent.click(foldBtn);
+  }
   expect(
     (
       await screen.findByRole("button", {
@@ -254,6 +261,13 @@ test("Stop all with no turn stops every sub-agent and leaves a row below the rep
   await open(fixtures().reply);
   fireEvent.click(screen.getByRole("button", { name: "Stop 2 sub-agents" }));
   expect(await screen.findByText("You stopped 2 sub-agents.")).toBeTruthy();
+  // Stopped sub-agents fold into the finished turn summary line; unfolding shows them.
+  const foldBtn = screen.getByRole("button", {
+    name: /Worked for .* · 3 sub-agents/,
+  });
+  if (foldBtn.getAttribute("aria-expanded") !== "true") {
+    fireEvent.click(foldBtn);
+  }
   expect(
     screen
       .getAllByRole("button", { name: /^Sub-agent .*, stopped/ })
@@ -559,6 +573,13 @@ test("after a restart the tray says what happens next, neutrally", async () => {
     notice.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
   ).not.toBeNull();
   expect(within(notice).queryByRole("button")).toBeNull();
+  // Contact-lost sub-agents fold into the finished turn summary line; unfolding shows them.
+  const foldBtn = screen.getByRole("button", {
+    name: /Worked for .* · 3 sub-agents/,
+  });
+  if (foldBtn.getAttribute("aria-expanded") !== "true") {
+    fireEvent.click(foldBtn);
+  }
   expect(
     screen.getAllByRole("button", { name: /^Sub-agent .*contact lost/ }),
   ).toHaveLength(2);
@@ -888,11 +909,25 @@ test("a sub-agent row previews the current step and its page retires the telemet
   });
   expect(within(row).getByText("Reading src/api/limit.ts")).toBeTruthy();
   expect(within(row).getByText("Claude Haiku 5.5")).toBeTruthy();
+  // Finished sub-agent folds inside the finished turn line; unfolding reveals it.
+  const foldBtn = screen.getByRole("button", {
+    name: /Worked for .* · 3 sub-agents/,
+  });
+  if (foldBtn.getAttribute("aria-expanded") !== "true") {
+    expect(
+      screen.queryByRole("button", {
+        name: /^Sub-agent Proofread the API docs/,
+      }),
+    ).toBeNull();
+    fireEvent.click(foldBtn);
+  }
   const finished = screen.getByRole("button", {
     name: /^Sub-agent Proofread the API docs/,
   });
   expect(within(finished).getByText("2 steps · 1 file changed")).toBeTruthy();
-  fireEvent.click(row);
+  fireEvent.click(
+    screen.getByRole("button", { name: /^Sub-agent Find limiter bypasses/ }),
+  );
   await screen.findByRole("heading", { name: "Find limiter bypasses" });
   expect(screen.queryByRole("list", { name: "Sub-agent details" })).toBeNull();
   expect(screen.queryByText("L1")).toBeNull();
@@ -1280,6 +1315,7 @@ test("sub-agent rows show Starting…, waiting status with an amber dot, first s
         : item,
     ),
   });
+  // In codexChat() the turn is still live (a nested child runs), so the failed parent row stays visible.
   const failedRow = screen.getByRole("button", {
     name: new RegExp(`^Sub-agent ${failedAgent.title}, failed`),
   });

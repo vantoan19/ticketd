@@ -34,9 +34,9 @@ export type Stretch = {
 /** What a turn shows, in order: its notes and kept rows as they are, its work as stretches. */
 export type TurnBlock = Exclude<TurnRow, { kind: "step" }> | Stretch;
 
-/** A note and the rows a turn keeps end a stretch; everything else is work. */
+/** A note, sub-agent, and kept row end a stretch; everything else is work. */
 const endsStretch = (row: TurnRow) =>
-  row.kind === "progress" || row.kept === true;
+  row.kind === "progress" || row.kind === "sub_agent" || row.kept === true;
 
 /**
  * Groups a turn's rows into stretches between its notes. `running` says the turn
