@@ -180,8 +180,8 @@ export function HomePane({
             <h2>Start a new Home Chat?</h2>
             <p>
               It runs with {harnessName(agent.runs_with.harness)} and carries
-              {agent.name}’s instructions and preferences. This conversation
-              stays behind, readable under Earlier Home Chats.
+              the instructions and preferences of {agent.name}. This
+              conversation stays behind, readable under Earlier Home Chats.
             </p>
             {agent.instructions && (
               <pre className="agent-carried">{agent.instructions}</pre>

@@ -445,12 +445,13 @@
   border-top: 1px solid var(--hairline);
 }
 .agent-discard {
+  margin-block: 8px 12px;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
 .agent-discard-words {
-  margin-top: 8px;
-  padding-inline-start: 8px;
+  margin-bottom: 24px;
+  padding: 1px 0 1px 12px;
   border-inline-start: 2px solid var(--border);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
@@ -783,6 +784,9 @@ form.chat-composer[data-home] .chat-composer-field textarea {
   fill-opacity: 1;
 }
 .agent-cut-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
@@ -798,4 +802,35 @@ form.chat-composer[data-home] .chat-composer-field textarea {
 }
 .agent-results > form > :not(button) {
   flex-basis: 100%;
+}
+
+/* The quoted source heads a discussion's Chat, and the first answer follows it
+   at the source's own gap. */
+.chat-col > .agent-source + .chat-turn-unit[data-agent] {
+  padding-top: 0;
+}
+/* A turn map takes room at the end; the column stays where the box is. */
+.chat-pane:has(.chat-composer:is([data-discussion], [data-home]))
+  .chat-reading:has(.chat-outline-rail)
+  .chat-scroll {
+  padding-inline-start: max(var(--chat-gutter), 32px);
+}
+.chat-pane .chat-you-box.chat-you-box:has(.agent-references[open]) {
+  width: 82%;
+}
+.agent-cut-line::after {
+  flex: 1;
+  border-top: 1px solid var(--border);
+  content: "";
+}
+/* An answer of words alone starts right under its author, as drawn; what
+   follows it keeps the turn's own spacing. */
+.chat-turn-unit[data-agent]:has(> .agent-author + div > .chat-ai) {
+  gap: 4px;
+}
+.chat-turn-unit[data-agent]:has(> .agent-author + div > .chat-ai)
+  > .agent-author
+  + div
+  ~ * {
+  margin-top: 8px;
 }

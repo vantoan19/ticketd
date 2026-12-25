@@ -1172,6 +1172,7 @@ function Conversation({
     ? {
         ...agentParts.value,
         discussion,
+        discussionId,
         paused,
         results:
           discussionId && onDiscussion && newestAnswer

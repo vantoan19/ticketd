@@ -67,8 +67,10 @@ export function useAdvice(
 }
 
 /** The record and words a discussion's Chat was asked about. */
-export function useAskedPlace(discussionId: string): AgentWork | undefined {
-  const [work] = useQuietRead(discussionId, () => agentWork.list());
+export function useAskedPlace(
+  discussionId: string | undefined,
+): AgentWork | undefined {
+  const [work] = useQuietRead(discussionId ?? null, () => agentWork.list());
   return work?.find((item) => item.request.discussion_id === discussionId);
 }
 

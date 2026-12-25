@@ -21,6 +21,8 @@ export type AgentChat = {
   cutOff?: boolean | undefined;
   /** The Chat answers a discussion on a record. */
   discussion?: boolean | undefined;
+  /** The discussion it answers, for the words its messages quote. */
+  discussionId?: string | undefined;
   /** Where the newest answer's results row reads and leads. */
   results?:
     | {
