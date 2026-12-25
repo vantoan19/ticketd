@@ -839,6 +839,7 @@
 /* A ticket in a Tab: a 12px muted chevron after the status shows it opens a
    menu, with 8px before the next property. */
 .ticket-context-line .rail-row .ticket-context-chevron {
+  display: grid;
   width: 12px;
   height: 12px;
   margin-inline-start: 1px;

@@ -86,6 +86,10 @@
   height: 26px;
   padding: 5px;
 }
+.ticket-files-list-icon > svg {
+  width: 100%;
+  height: 100%;
+}
 .ticket-files-list-badge {
   flex: none;
   min-width: 48px;

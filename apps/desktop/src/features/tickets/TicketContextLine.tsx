@@ -340,11 +340,9 @@ export function TicketContextLine({
             trailing: rail ? (
               <DesktopIcon name="ChevronDown" size={12} />
             ) : (
-              <DesktopIcon
-                name="ChevronDown"
-                size={12}
-                className="ticket-context-chevron"
-              />
+              <span className="ticket-context-chevron" aria-hidden="true">
+                <DesktopIcon name="ChevronDown" size={12} />
+              </span>
             ),
           })}
         >
