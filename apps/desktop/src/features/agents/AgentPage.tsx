@@ -71,11 +71,11 @@ export function AgentSwitch({
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
-          variant="ghost"
+          variant="ghost-foreground"
           size="sm"
           aria-label={`Switch Agent, now ${current.name}`}
         >
-          {label}
+          <span className="agent-crumb-now">{label}</span>
           <DesktopIcon name="ChevronDown" size={14} data-icon="inline-end" />
         </Button>
       </DropdownMenuTrigger>

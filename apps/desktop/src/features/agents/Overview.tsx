@@ -94,7 +94,7 @@ export function Overview({
       actions={
         <>
           <Button
-            variant="ghost"
+            variant="ghost-foreground"
             size="compact"
             onClick={() =>
               go({ page: "profile", agentId: agent.id, tab: "profile" })

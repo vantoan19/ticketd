@@ -113,7 +113,7 @@ export function Directory({
         <div className="agent-bar-actions">
           {proposals.length > 0 && (
             <Button
-              variant="ghost"
+              variant="ghost-foreground"
               size="compact"
               onClick={() => go({ page: "suggestions" })}
             >
@@ -122,7 +122,7 @@ export function Directory({
             </Button>
           )}
           <Button
-            variant="ghost"
+            variant="ghost-foreground"
             size="compact"
             onClick={() => requestChat({ kind: "new" })}
           >
@@ -130,7 +130,7 @@ export function Directory({
             <span className="agent-bar-wide">New Chat</span>
           </Button>
           <Button
-            variant="ghost"
+            variant="ghost-foreground"
             size="compact"
             onClick={() => go({ page: "requests" })}
           >
@@ -164,6 +164,7 @@ export function Directory({
               )}
               <span className="agent-find">
                 <SearchInput
+                  variant="filled"
                   aria-label="Find an Agent"
                   placeholder="Find an Agent…"
                   value={query}
@@ -241,7 +242,7 @@ export function Directory({
               <div className="agent-section-head">
                 <h2>
                   <Button
-                    variant="ghost"
+                    variant="ghost-foreground"
                     size="heading-disclosure"
                     aria-expanded={recentOpen}
                     onClick={() => setRecentOpen(!recentOpen)}

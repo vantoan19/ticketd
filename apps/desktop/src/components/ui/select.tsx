@@ -43,7 +43,8 @@ function SelectTrigger({
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Trigger> & {
   size?: "compact" | "sm" | "default";
-  variant?: "default" | "ghost";
+  /** `filled` has no outline: the fill alone marks the field. */
+  variant?: "default" | "ghost" | "filled";
   /** Shows a disabled control at full strength, for content that is viewable but locked. */
   readOnly?: boolean;
 }) {

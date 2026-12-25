@@ -117,7 +117,7 @@ export function AgentFacts({
           </p>
           {agent.instructions.length > FOLD && (
             <Button
-              variant="ghost"
+              variant="ghost-foreground"
               size="compact"
               aria-expanded={unfolded}
               onClick={() => setUnfolded(!unfolded)}
