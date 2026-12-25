@@ -57,6 +57,7 @@
   height: 100%;
 }
 .agent-page {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -384,7 +385,7 @@
   align-items: baseline;
   flex: none;
   gap: 8px;
-  width: 220px;
+  width: clamp(172px, 22cqw, 220px);
   min-width: 0;
 }
 .agent-row-identity strong {
@@ -902,9 +903,6 @@
   width: 100%;
   max-width: 640px;
   margin-inline: auto;
-}
-:where([data-width~="max-760"]) .agent-row-identity {
-  width: 172px;
 }
 :where([data-width~="max-760"]) .agent-request-list {
   flex: 1;
