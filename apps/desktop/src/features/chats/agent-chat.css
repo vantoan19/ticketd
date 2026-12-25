@@ -697,9 +697,14 @@
 .agent-intro > small {
   line-height: var(--text-ui-line);
 }
-.detail-header:has(.agent-home-head) {
+.chat-pane.chat-pane > .detail-header.detail-header:has(.agent-home-head) {
   padding-inline-start: 16px;
 }
 .chat-pane:has(.chat-composer[data-home]) .chat-turn-unit[data-agent] {
-  gap: 8px;
+  gap: 6px;
+}
+.chat-composer[data-home] .chat-controls .harness-mark,
+.chat-composer[data-home] .chat-controls .harness-mark svg {
+  width: 14px;
+  height: 14px;
 }
