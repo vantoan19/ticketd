@@ -197,6 +197,17 @@ pub(super) fn deliberate_work(
     Ok(reason)
 }
 
+/// Work on this computer that never syncs and that removing the Artifact would strand.
+pub(super) fn work_here(connection: &Connection, id: &str) -> Result<Option<String>, Error> {
+    if crate::artifacts::attempts::is_being_written(connection, id)? {
+        return Ok(Some("its next version is being written".to_owned()));
+    }
+    Ok(artifact_links::draft_pins(connection)?
+        .iter()
+        .any(|(artifact, _)| artifact == id)
+        .then(|| "a draft on this computer links to it".to_owned()))
+}
+
 /// Work that reaches a removed Artifact from outside its own record.
 fn reached(connection: &Connection, id: &str, created: &[(String, State)]) -> Result<bool, Error> {
     let linked = artifact_links::references(connection, "artifact_id=?1", [id])?
@@ -283,6 +294,7 @@ pub(super) fn reconcile(connection: &Connection, id: &str) -> Result<(), Error> 
             if confirmed
                 .iter()
                 .all(|(_, created)| changes(created, &now).is_some())
+                || work_here(connection, id)?.is_some()
             {
                 overridden = true;
             } else {

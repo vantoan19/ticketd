@@ -5,12 +5,12 @@ import { PaneHeader } from "@/components/ui/list-header";
 import type { ArtifactView } from "@/lib/api/artifacts";
 import { skip, useRead } from "@/lib/workspace-reads";
 import { ArchivedStrip } from "./organize/ArchivedStrip";
-import { fileIcon, typeIcons } from "./artifact-words";
+import { typeIcons } from "./artifact-words";
 import { PreviewDiscussionContext } from "./preview-discussion";
-import { ArtifactFilePreview } from "./ArtifactFilePreview";
 import { ArtifactStage } from "./ArtifactStage";
 import { artifactVersionsRead } from "./artifact-reads";
 import { ArtifactComparison } from "./compare/ArtifactComparison";
+import { MemberFile } from "./MemberFile";
 import { comparedFile, comparisonStart } from "./compare/compare-model";
 import type { ViewerPlace } from "./viewer-place";
 import { EarlierVersion } from "./history/EarlierVersion";
@@ -158,23 +158,7 @@ export function ArtifactViewer({
           {attempt ? (
             attempt.stage
           ) : file ? (
-            <div className="artifact-member">
-              <div className="artifact-member-bar">
-                <DesktopIcon name={fileIcon(file.filename)} />
-                <span>
-                  {file.name} · v{view.number}
-                </span>
-                <button
-                  type="button"
-                  className="artifact-bar-button"
-                  onClick={() => onMember(null)}
-                >
-                  <DesktopIcon name="ArrowLeft" />
-                  {view.artifact_type === "design" ? "Design" : "Preview"}
-                </button>
-              </div>
-              <ArtifactFilePreview file={file} />
-            </div>
+            <MemberFile view={view} file={file} onBack={() => onMember(null)} />
           ) : (
             <div className="artifact-stage">
               <ArtifactStage view={view} expanded={expanded} entry={entry} />

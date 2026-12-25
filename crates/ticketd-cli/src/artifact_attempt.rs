@@ -83,6 +83,9 @@ pub enum AttemptCommand {
         /// The alternative's title
         #[arg(long, requires = "alternative")]
         title: Option<String>,
+        /// The member name that opens first; needed for several Files when start named none
+        #[arg(long)]
+        primary: Option<String>,
         #[arg(long)]
         agent: Option<String>,
         #[arg(long)]
@@ -179,6 +182,7 @@ pub fn run(
             expect,
             alternative,
             title,
+            primary,
             agent,
             request_id,
         } => {
@@ -189,6 +193,7 @@ pub fn run(
                     expected_version_id: expect,
                     alternative,
                     title,
+                    primary,
                     agent,
                 },
             )?;

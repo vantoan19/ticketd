@@ -256,6 +256,9 @@ pub struct ArtifactAttemptFinish {
     pub alternative: bool,
     /// The alternative's title; the Artifact's when omitted.
     pub title: Option<String>,
+    /// The member that opens first, when the attempt did not name one or names another.
+    #[serde(default)]
+    pub primary: Option<String>,
     pub agent: Option<String>,
 }
 
@@ -1152,7 +1155,7 @@ impl Workspace {
         if held.is_empty() {
             return Err(invalid("nothing was handed over"));
         }
-        let primary = self.attempt_primary(&record, &held)?;
+        let primary = self.attempt_primary(&record, &held, finish.primary.as_ref())?;
         let alternative = finish.alternative;
         if alternative && attempt.artifact_id.is_none() {
             return Err(invalid(
@@ -1178,9 +1181,14 @@ impl Workspace {
         }
     }
 
-    fn attempt_primary(&self, record: &Record, held: &[ArtifactMember]) -> Result<String, Error> {
+    fn attempt_primary(
+        &self,
+        record: &Record,
+        held: &[ArtifactMember],
+        chosen: Option<&String>,
+    ) -> Result<String, Error> {
         let has = |name: &String| held.iter().any(|member| member.name == *name);
-        if let Some(primary) = &record.primary {
+        if let Some(primary) = chosen.or(record.primary.as_ref()) {
             return Some(primary.clone())
                 .filter(|primary| has(primary))
                 .ok_or_else(|| invalid(format!("no member is named '{primary}'")));
@@ -1201,7 +1209,7 @@ impl Workspace {
                 [only] => Some(only.name.clone()),
                 _ => None,
             })
-            .ok_or_else(|| invalid("name the primary member when you start the attempt"))
+            .ok_or_else(|| invalid("several Files were handed over; finish with --primary NAME"))
     }
 
     fn save_finished(

@@ -18,11 +18,8 @@ import { artifactCleanupRead } from "./history-reads";
 import { authorName, protectedBecause, savedAgo } from "./history-words";
 import "./history.css";
 
-const named = (numbers: number[]) =>
-  numbers
-    .map((number) => `v${number}`)
-    .join(", ")
-    .replace(/, ([^,]*)$/, " and $1");
+const named = (names: string[]) =>
+  names.join(", ").replace(/, ([^,]*)$/, " and $1");
 
 /**
  * Choose old versions to release, then confirm what is removed for good. The
@@ -55,7 +52,15 @@ export function CleanupDialog({
   const chosen = rows.filter(
     (row) => row.status === "eligible" && selected.includes(row.version_id),
   );
-  const numbers = chosen.map((row) => row.number).sort((a, b) => a - b);
+  /** What a draft was based on; it can carry the number of a saved version. */
+  const draftOf = (id: string) =>
+    versions.find((each) => each.id === id)?.draft_base ?? null;
+  const names = [...chosen]
+    .sort((a, b) => a.number - b.number)
+    .map((row) => {
+      const base = draftOf(row.version_id);
+      return base === null ? `v${row.number}` : `the draft based on v${base}`;
+    });
   const ids = chosen.map((row) => row.version_id);
   const key = ids.join(" ");
   useEffect(() => {
@@ -98,7 +103,7 @@ export function CleanupDialog({
       size="sm"
       title={
         confirming
-          ? `Remove ${plural(numbers.length, "version")}?`
+          ? `Remove ${plural(names.length, "version")}?`
           : "Clean up old versions"
       }
       bodyBoundary="divider"
@@ -134,9 +139,9 @@ export function CleanupDialog({
       {confirming ? (
         <div className="version-say">
           <p>
-            {named(numbers)} of {view.title} will be removed for good.{" "}
-            {numbers.length === 1 ? "It" : "They"} can’t be opened or restored
-            again.
+            {named(names).replace(/^the/, "The")} of {view.title} will be
+            removed for good. {names.length === 1 ? "It" : "They"} can’t be
+            opened or restored again.
           </p>
           <p className="version-sub" role="status">
             {size === undefined
@@ -170,7 +175,9 @@ export function CleanupDialog({
                   />
                   <span>
                     <b>
-                      v{row.number}
+                      {version && version.draft_base !== null
+                        ? `Draft based on v${version.draft_base}`
+                        : `v${row.number}`}
                       {version?.note && ` · ${version.note}`}
                     </b>
                     <span id={reason}>

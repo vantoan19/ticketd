@@ -643,9 +643,7 @@ impl Workspace {
             for (artifact_id, title) in items {
                 let (status, reason) = match states.remove(&artifact_id).flatten() {
                     Some(current) => {
-                        let writing = super::attempts::is_being_written(tx, &artifact_id)?
-                            .then(|| "its next version is being written".to_owned());
-                        let work = match writing {
+                        let work = match sync::work_here(tx, &artifact_id)? {
                             Some(reason) => Some(reason),
                             None => sync::deliberate_work(tx, &artifact_id, grouping_id, &current)?,
                         };

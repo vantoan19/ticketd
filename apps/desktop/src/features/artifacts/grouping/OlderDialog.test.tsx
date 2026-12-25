@@ -47,3 +47,62 @@ test("nothing is written before the preview is confirmed, and refusals say why",
     "a File changed since the preview",
   );
 });
+
+test("what was decided about a group is dropped when its Files change", async () => {
+  const user = userEvent.setup();
+  let files = olderFiles();
+  const confirmed: { title: string; steps: unknown[] }[][] = [];
+  mockIPC((command, args) => {
+    if (command === "artifact_older_files") return files;
+    if (command !== "group_older_files") return undefined;
+    confirmed.push(
+      (args as { choices: { title: string; steps: unknown[] }[] }).choices,
+    );
+    // Another revision arrived meanwhile, so the next read proposes it too.
+    const [group] = olderFiles().groups;
+    files = {
+      ...files,
+      groups: [
+        {
+          ...group!,
+          steps: [
+            ...group!.steps,
+            {
+              filename: "checkout-v3.html",
+              member: { ...group!.steps[1]!.member, revision_id: "newer" },
+            },
+          ],
+        },
+      ],
+    };
+    return {
+      grouping_id: null,
+      groups: [
+        {
+          proposal_id: "group-1",
+          title: "Checkout study",
+          status: "refused",
+          artifact_id: null,
+          current_version_id: null,
+          reason: "a File changed since the preview",
+        },
+      ],
+    };
+  });
+  render(<OlderDialog onClose={() => {}} onOpen={() => {}} />, {
+    wrapper: TestReads,
+  });
+  const title = (await screen.findAllByRole("textbox"))[0]!;
+  await user.clear(title);
+  await user.type(title, "Mine");
+  await user.click(screen.getByRole("button", { name: "Preview 2 files" }));
+  await user.click(screen.getByRole("button", { name: "Confirm grouping" }));
+  await user.click(await screen.findByRole("button", { name: "Review again" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Preview 3 files" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Confirm grouping" }));
+  await vi.waitFor(() => expect(confirmed).toHaveLength(2));
+  expect(confirmed[0]?.[0]?.steps).toHaveLength(2);
+  expect(confirmed[1]?.[0]?.steps).toHaveLength(3);
+});
