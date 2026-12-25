@@ -1320,7 +1320,6 @@ impl Workspace {
             };
             let artifact_id = if let Some(current) = &current {
                 insert_version(tx, &current.id, &version)?;
-                crate::chats::artifacts::saved(tx, &version.id, &[])?;
                 set_current(tx, &current.id, &version.id)?;
                 current.id.clone()
             } else {
@@ -1342,8 +1341,10 @@ impl Workspace {
                     version: version.clone(),
                 };
                 insert_artifact(tx, &artifact)?;
+                insert_version(tx, &artifact.id, &artifact.version)?;
                 artifact.id
             };
+            crate::chats::artifacts::saved(tx, &version.id, &[])?;
             finished(tx, &attempt.id, &version)?;
             tx.execute(
                 "UPDATE artifact_attempts SET artifact_id = ?2 WHERE id = ?1",

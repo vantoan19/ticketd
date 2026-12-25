@@ -339,6 +339,37 @@ fn finishing_after_current_moved_keeps_the_attempt_for_a_choice() {
 }
 
 #[test]
+fn an_overtaken_attempt_can_become_a_separate_alternative() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.start(&mut workspace, &artifact).id;
+    for screen in 1..=SCREENS {
+        desk.add(&mut workspace, &id, screen).unwrap();
+    }
+    let newer = desk.revise(&mut workspace, &artifact, "by the person");
+
+    let saved = workspace
+        .finish_artifact_attempt(
+            "alternative",
+            &id,
+            ArtifactAttemptFinish {
+                alternative: true,
+                title: Some("Second try".into()),
+                ..ArtifactAttemptFinish::default()
+            },
+        )
+        .unwrap()
+        .artifact;
+
+    assert_eq!(
+        (saved.title.as_str(), saved.version.number),
+        ("Second try", 1)
+    );
+    assert_eq!(saved.alternative_of.as_ref(), Some(&artifact.id));
+    assert_eq!(saved.version.members.len(), SCREENS + 1);
+    assert_eq!(workspace.artifact(&artifact.id, None).unwrap(), newer);
+}
+
+#[test]
 fn saving_a_failed_finish_again_says_when_current_moved_meanwhile() {
     let (desk, mut workspace, artifact) = Desk::new();
     let id = desk.start(&mut workspace, &artifact).id;
