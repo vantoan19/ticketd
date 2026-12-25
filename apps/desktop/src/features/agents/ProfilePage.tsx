@@ -107,6 +107,7 @@ export function ProfilePage({
           onSwitch={(next) =>
             leave(() => go({ page: "profile", agentId: next.id, tab }))
           }
+          onNew={() => leave(() => go({ page: "new" }))}
         />
       }
       actions={

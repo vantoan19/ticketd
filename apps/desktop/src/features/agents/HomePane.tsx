@@ -110,6 +110,7 @@ export function HomePane({
         agents={agents ?? [agent]}
         current={agent}
         onSwitch={(other) => go({ page: "home", agentId: other.id })}
+        onNew={() => go({ page: "new" })}
       />
     </div>
   );

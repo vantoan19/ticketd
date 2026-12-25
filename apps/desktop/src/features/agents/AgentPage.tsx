@@ -1,13 +1,16 @@
-import type { ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { ShellLeading } from "@/components/ui/list-header";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { IconButton } from "@/components/ui/icon-button";
 import type { Agent } from "@/features/agents/client";
 import { AgentFace } from "@/features/agents/AgentFace";
 
@@ -58,15 +61,23 @@ export function AgentSwitch({
   agents,
   current,
   onSwitch,
+  onNew,
 }: {
   label: ReactNode;
   agents: readonly Agent[];
   current: Agent;
   onSwitch: (agent: Agent) => void;
+  onNew: () => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const picked = useRef<HTMLButtonElement>(null);
+  const choose = (act: () => void) => {
+    setOpen(false);
+    act();
+  };
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
         <Button
           variant="ghost-foreground"
           size="control"
@@ -75,17 +86,60 @@ export function AgentSwitch({
           <span className="agent-crumb-now">{label}</span>
           <DesktopIcon name="ChevronDown" size={14} data-icon="inline-end" />
         </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
-        {agents.map((agent) => (
-          <DropdownMenuItem key={agent.id} onSelect={() => onSwitch(agent)}>
-            <AgentFace agent={agent} size={20} />
-            <span>{agent.name}</span>
-            <span className="agent-handle">@{agent.handle}</span>
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+      </DialogTrigger>
+      <DialogContent
+        size="sm"
+        surface="centered"
+        variant="flush"
+        showCloseButton={false}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          picked.current?.focus();
+        }}
+      >
+        <div className="dialog-shell-compact-header">
+          <DialogTitle>Choose an Agent</DialogTitle>
+          <DialogDescription className="sr-only">
+            Open another Agent or make a new one.
+          </DialogDescription>
+        </div>
+        <ul className="dialog-shell-body agent-picks">
+          {agents.map((agent) => (
+            <li key={agent.id}>
+              <button
+                type="button"
+                ref={agent.id === current.id ? picked : undefined}
+                aria-current={agent.id === current.id || undefined}
+                onClick={() => choose(() => onSwitch(agent))}
+              >
+                <AgentFace agent={agent} size={28} />
+                <span className="agent-pick-text">
+                  <span className="agent-cut">
+                    {agent.name} · @{agent.handle}
+                  </span>
+                  <small className="agent-cut">{agent.description}</small>
+                </span>
+                <DesktopIcon name="ChevronRight" size={14} />
+              </button>
+            </li>
+          ))}
+          <li>
+            <button type="button" onClick={() => choose(onNew)}>
+              <DesktopIcon name="Plus" />
+              <span className="agent-pick-text">New Agent</span>
+              <DesktopIcon name="ChevronRight" size={14} />
+            </button>
+          </li>
+        </ul>
+        <div className="dialog-shell-compact-actions">
+          <DialogClose asChild>
+            <IconButton label="Close" size="icon-control">
+              <DesktopIcon name="X" />
+            </IconButton>
+          </DialogClose>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 

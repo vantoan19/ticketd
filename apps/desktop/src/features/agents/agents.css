@@ -1023,3 +1023,44 @@
 :where([data-width~="max-580"]) .agent-ledger .agent-find {
   width: 160px;
 }
+
+/* "Choose an Agent": one row per Agent, the one on screen marked. */
+.agent-picks {
+  margin: 0;
+  list-style: none;
+}
+.agent-picks button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  text-align: left;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-picks button:hover {
+  background: var(--hover);
+}
+.agent-picks button[aria-current] {
+  background: var(--accent);
+}
+.agent-picks button > svg:last-child,
+.agent-pick-text small {
+  color: var(--muted-foreground);
+}
+.agent-pick-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding-block: 0;
+}
+.agent-pick-text small {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
