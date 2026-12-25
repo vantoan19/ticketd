@@ -60,6 +60,17 @@ export function bridgeDefault(
       return [];
     case "artifact_library":
       return { entries: [], total: 0 };
+    case "artifact_library_filters":
+      return {
+        authors: [],
+        by_person: false,
+        tags: [],
+        tickets: [],
+        plans: [],
+        projects: [],
+      };
+    case "artifact_older_count":
+      return { files: 0, grouped: 0 };
     case "artifact_card":
       return null;
     case "retry_workspace_open":
