@@ -297,8 +297,13 @@
   padding-inline: 6px;
   color: var(--muted-foreground);
 }
+.agent-memory-privacy .ui-disclosure-trigger:hover {
+  border-radius: var(--radius);
+  background: var(--hover);
+}
 .agent-memory-privacy .ui-disclosure-body {
-  padding-top: 4px;
+  max-width: 552px;
+  padding: 4px 0 0;
 }
 .agent-memory-offer,
 .agent-memory-offers {
@@ -549,6 +554,9 @@
   border-radius: var(--radius);
   box-shadow: inset 0 0 0 1px var(--input);
   text-align: left;
+}
+.agent-template:hover {
+  background: var(--well);
 }
 .agent-template[data-state="checked"] {
   background: var(--well);
