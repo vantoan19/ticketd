@@ -131,6 +131,40 @@ file is refused: download it and save the path. Types are `design`, `image`,
 `video`, `audio`, `presentation`, `spreadsheet` and `file` (default). All
 members save together or none do. Retry with the same request ID and input.
 
+A Design opens named screens, states and playable flows when the version has a
+member `ticketd-design.json`. Name a state for every empty, error and success
+view, reachable from its address alone (a `hash` or `query` the page reads on
+load), not from stored or clicked state. Keep the prototype self-contained: its
+preview has no network, and members refer to each other by member name.
+
+```json
+{
+  "screens": [
+    {
+      "id": "payment",
+      "title": "Payment",
+      "file": "index.html",
+      "hash": "payment",
+      "size": { "width": 390, "height": 844 }
+    }
+  ],
+  "states": [
+    {
+      "id": "declined",
+      "title": "Card declined",
+      "screen": "payment",
+      "hash": "declined"
+    }
+  ],
+  "flows": [
+    { "id": "failed", "title": "Failed card", "steps": ["payment", "declined"] }
+  ]
+}
+```
+
+A save whose list cannot be used still succeeds and prints `design_problem`; fix
+the list and save the next version.
+
 Give `--note` on every save and revise: one line, at most 200 characters, saying
 what this version changes. The person reads it in the version history. It cannot
 be edited, and a new note alone adds no version.

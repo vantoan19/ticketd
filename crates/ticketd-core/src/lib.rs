@@ -28,6 +28,10 @@ pub use artifacts::grouping::{
     GroupStatus, GroupedArtifact, UndoStatus, UndoneArtifact,
 };
 pub use artifacts::{
+    ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, DesignDestination, DesignFlow,
+    DesignScreen, DesignState,
+};
+pub use artifacts::{
     Artifact, ArtifactAcceptance, ArtifactAvailability, ArtifactCleanup, ArtifactCleanupStatus,
     ArtifactConflict, ArtifactEdit, ArtifactHistoryEntry, ArtifactKeptMember, ArtifactListing,
     ArtifactMember, ArtifactProtection, ArtifactProtectionCode, ArtifactRelease,
@@ -230,10 +234,10 @@ mod attachments;
 mod upload_destination;
 mod versions;
 pub use attachment_previews::{
-    AttachmentHtmlBundle, AttachmentHtmlEntry, AttachmentHtmlPreview, AttachmentHtmlSession,
-    AttachmentMedia, AttachmentPreview, HTML_PREVIEW_BYTES, HTML_PREVIEW_ENTRY, PDF_PREVIEW_BYTES,
-    PreviewStatus, PreviewUsage, PreviewUse, TEXT_EXCERPT_BYTES, TEXT_TAIL_BYTES, TEXT_WHOLE_BYTES,
-    TextExcerpt, TextScope,
+    ArtifactHtmlSession, AttachmentHtmlBundle, AttachmentHtmlEntry, AttachmentHtmlPreview,
+    AttachmentHtmlSession, AttachmentMedia, AttachmentPreview, HTML_PREVIEW_BYTES,
+    HTML_PREVIEW_ENTRY, PDF_PREVIEW_BYTES, PreviewStatus, PreviewUsage, PreviewUse,
+    TEXT_EXCERPT_BYTES, TEXT_TAIL_BYTES, TEXT_WHOLE_BYTES, TextExcerpt, TextScope,
 };
 pub use upload_destination::{AttachmentUploadDestination, GoogleSignIn};
 pub use versions::{RecordKind, Version, VersionSummary};
