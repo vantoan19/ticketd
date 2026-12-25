@@ -159,6 +159,7 @@ async fn install(
         _ = canceled.changed() => Err(CodexInstallError::Canceled),
         result = async {
             if update {
+                bridge.chats().prepare_harness_update("codex").await;
                 CodexAdapter::new()
                     .with_locator(bridge.chats().locator())
                     .update_managed(notify)

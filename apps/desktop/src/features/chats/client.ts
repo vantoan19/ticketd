@@ -1,6 +1,19 @@
 import type { Call as WireCall } from "@/lib/api/bindings/Call";
 import type { ChatStep as WireStep } from "@/lib/api/bindings/ChatStep";
 import type { FileView as WireFile } from "@/lib/api/bindings/FileView";
+import type { HarnessInfo as WireHarnessInfo } from "@/lib/api/bindings/HarnessInfo";
+import type { HarnessOptionsView as WireHarnessOptionsView } from "@/lib/api/bindings/HarnessOptionsView";
+import type { HarnessReadiness as WireHarnessReadiness } from "@/lib/api/bindings/HarnessReadiness";
+import type { HarnessSnapshotView as WireHarnessSnapshotView } from "@/lib/api/bindings/HarnessSnapshotView";
+import type { HarnessStatus as WireHarnessStatus } from "@/lib/api/bindings/HarnessStatus";
+import type { HarnessUsage as WireHarnessUsage } from "@/lib/api/bindings/HarnessUsage";
+import type { HarnessUsageUpdate as WireHarnessUsageUpdate } from "@/lib/api/bindings/HarnessUsageUpdate";
+import type { ModelChoiceView as WireModelChoiceView } from "@/lib/api/bindings/ModelChoiceView";
+import type { SettingChangeView as WireSettingChangeView } from "@/lib/api/bindings/SettingChangeView";
+import type { SettingOptionView as WireSettingOptionView } from "@/lib/api/bindings/SettingOptionView";
+import type { SettingView as WireSettingView } from "@/lib/api/bindings/SettingView";
+import type { TargetCatalogView as WireTargetCatalogView } from "@/lib/api/bindings/TargetCatalogView";
+import type { TargetUsageView as WireTargetUsageView } from "@/lib/api/bindings/TargetUsageView";
 import type { TurnOriginView as WireOrigin } from "@/lib/api/bindings/TurnOriginView";
 import type { Word as WireWord } from "@/lib/api/bindings/Word";
 import { createContext, useContext } from "react";
@@ -310,6 +323,7 @@ export const harnessInfoSchema = z.object({
   id: z.string(),
   name: z.string(),
   mark_id: z.string(),
+  supports_profiles: z.boolean().optional(),
   editing_agent_aliases: z.array(z.string()),
   unattended: z
     .object({
@@ -338,6 +352,48 @@ export const harnessInfoSchema = z.object({
   ),
 });
 export type HarnessInfo = z.infer<typeof harnessInfoSchema>;
+
+const unixSecondsSchema = z.number().int().min(0).max(253402300799);
+export const usageWindowSchema = z.object({
+  label: z.string().min(1),
+  used_percent: z.number().min(0).max(100),
+  resets_at: unixSecondsSchema.nullable(),
+  scope: z
+    .union([
+      z.literal("account"),
+      z.object({ model: z.string().min(1).nullable() }),
+    ])
+    .optional(),
+});
+
+export const harnessUsageSchema = z.object({
+  state: z.enum([
+    "reported",
+    "not_reported",
+    "unavailable",
+    "signed_out",
+    "identity_unknown",
+  ]),
+  identity: z.string().optional(),
+  account: z.string().nullable(),
+  plan: z.string().nullable(),
+  read_at: unixSecondsSchema.nullable(),
+  windows: z.array(usageWindowSchema),
+});
+
+export const harnessUsageUpdateSchema = z.object({
+  harness_id: z.string().min(1),
+  account_id: z.string().uuid().optional(),
+  generation: z.number().int().nonnegative().optional(),
+  usage: harnessUsageSchema,
+  previous: harnessUsageSchema.optional(),
+});
+
+export const targetUsageSchema = z.object({
+  generation: z.number().int().nonnegative(),
+  usage: harnessUsageSchema,
+  previous: harnessUsageSchema.optional(),
+});
 
 const stepTargetSchema = z.object({
   /** A path relative to the Chat's folder, a pattern, a query or a page. */
@@ -1038,6 +1094,96 @@ export const harnessOptionsSchema = z.object({
 });
 export type HarnessOptions = z.infer<typeof harnessOptionsSchema>;
 
+export const targetCatalogSchema = z.object({
+  options: harnessOptionsSchema.nullable(),
+  error: z.string().nullable(),
+  stale: z.boolean(),
+  version: z.string().nullable(),
+});
+
+export const harnessSnapshotSchema = z.object({
+  seq: z.number().int().nonnegative(),
+  target_seq: z.number().int().nonnegative(),
+  harness_id: z.string().min(1),
+  account_id: z.string().uuid().optional(),
+  status: harnessStatusSchema.nullable(),
+  usage: targetUsageSchema.nullable(),
+  catalog: targetCatalogSchema,
+  paused: z.boolean(),
+  removed: z.boolean(),
+});
+export type HarnessSnapshot = z.infer<typeof harnessSnapshotSchema>;
+
+type PermissionKindWire = NonNullable<SettingOption["permission"]>;
+type NarrowedSettingOption = NarrowFields<
+  WireSettingOptionView,
+  { permission: PermissionKindWire | null }
+>;
+type NarrowedSettingChange = NarrowFields<
+  WireSettingChangeView,
+  { state: SettingChange["state"] }
+>;
+type NarrowedSettingView = NarrowFields<
+  WireSettingView,
+  {
+    options: NarrowedSettingOption[];
+    applies_from: HarnessSetting["applies_from"];
+    change: NarrowedSettingChange | null;
+  }
+>;
+type NarrowedModelChoice = NarrowFields<
+  WireModelChoiceView,
+  { permission: PermissionKindWire | null; efforts: NarrowedSettingOption[] }
+>;
+type NarrowedHarnessOptionsView = NarrowFields<
+  WireHarnessOptionsView,
+  {
+    models: NarrowedModelChoice[];
+    permission: NarrowedSettingView | null;
+  }
+>;
+type NarrowedTargetCatalogView = NarrowFields<
+  WireTargetCatalogView,
+  { options: NarrowedHarnessOptionsView | null }
+>;
+type NarrowedHarnessSnapshotView = NarrowFields<
+  WireHarnessSnapshotView,
+  {
+    usage: WireTargetUsageView | null;
+    catalog: NarrowedTargetCatalogView;
+  }
+>;
+
+// Compile-time checks pairing Zod schemas with the generated ts-rs wire types.
+export type ValidatedHarnessStatusWire = ValidatedWire<
+  typeof harnessStatusSchema,
+  WireHarnessStatus
+>;
+export type ValidatedHarnessInfoWire = ValidatedWire<
+  typeof harnessInfoSchema,
+  WireHarnessInfo
+>;
+export type ValidatedHarnessReadinessWire = ValidatedWire<
+  typeof harnessReadinessSchema,
+  WireHarnessReadiness
+>;
+export type ValidatedHarnessUsageWire = ValidatedWire<
+  typeof harnessUsageSchema,
+  WireHarnessUsage
+>;
+export type ValidatedHarnessUsageUpdateWire = ValidatedWire<
+  typeof harnessUsageUpdateSchema,
+  WireHarnessUsageUpdate
+>;
+export type ValidatedHarnessOptionsWire = ValidatedWire<
+  typeof harnessOptionsSchema,
+  NarrowedHarnessOptionsView
+>;
+export type ValidatedHarnessSnapshotWire = ValidatedWire<
+  typeof harnessSnapshotSchema,
+  NarrowedHarnessSnapshotView
+>;
+
 export const harnessSkillSchema = z.object({
   name: z.string().min(1),
   description: z.string(),
@@ -1426,6 +1572,12 @@ export interface ChatClient {
   listAttentionChats(): Promise<AttentionChats>;
   /** Reads shared installation and sign-in readiness, forcing a fresh check when requested. */
   harnesses(force?: boolean, readinessOnly?: boolean): Promise<HarnessStatus[]>;
+  harnessSnapshots?(): Promise<HarnessSnapshot[]>;
+  onHarnessSnapshot?(listener: (snapshot: HarnessSnapshot) => void): Unsubscribe;
+  refreshHarnessTarget?(
+    harnessId: string,
+    options?: { accountId?: string; force?: boolean; withUsage?: boolean },
+  ): Promise<HarnessSnapshot>;
   onHarnessReadiness?(
     listener: (update: HarnessReadiness) => void,
   ): Unsubscribe;

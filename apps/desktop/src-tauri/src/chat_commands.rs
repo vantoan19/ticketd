@@ -640,14 +640,41 @@ pub async fn chat_harnesses(
 }
 
 #[tauri::command]
+pub fn chat_harness_snapshots(
+    bridge: State<'_, ChatBridge>,
+) -> Outcome<Vec<crate::chats::HarnessSnapshotView>> {
+    bridge.chats.harness_snapshots()
+}
+
+#[tauri::command]
+pub async fn chat_refresh_harness_target(
+    bridge: State<'_, ChatBridge>,
+    harness_id: String,
+    account_id: Option<uuid::Uuid>,
+    force: Option<bool>,
+    with_usage: Option<bool>,
+) -> Outcome<crate::chats::HarnessSnapshotView> {
+    bridge
+        .chats
+        .refresh_harness_target(
+            &harness_id,
+            account_id,
+            force.unwrap_or(false),
+            with_usage.unwrap_or(false),
+        )
+        .await
+}
+
+#[tauri::command]
 pub async fn chat_harness_usage(
     bridge: State<'_, ChatBridge>,
     harness_id: String,
+    account_id: Option<uuid::Uuid>,
     force: Option<bool>,
 ) -> Outcome<ticketd_chat_host::HarnessUsage> {
     bridge
         .chats
-        .read_usage(&harness_id, force.unwrap_or(false))
+        .read_usage(&harness_id, account_id, force.unwrap_or(false))
         .await
 }
 
@@ -671,10 +698,11 @@ pub async fn chat_harness_options(
     bridge: State<'_, ChatBridge>,
     harness_id: String,
     codex_account_id: Option<uuid::Uuid>,
+    force: Option<bool>,
 ) -> Outcome<crate::chat_reports::HarnessOptionsView> {
     bridge
         .chats
-        .chat_options(&harness_id, codex_account_id)
+        .chat_options_with(&harness_id, codex_account_id, force.unwrap_or(false))
         .await
 }
 
@@ -684,10 +712,16 @@ pub async fn chat_harness_skills(
     harness_id: String,
     folder: Option<String>,
     codex_account_id: Option<uuid::Uuid>,
+    force: Option<bool>,
 ) -> Outcome<Vec<ticketd_chat_host::HarnessSkill>> {
     bridge
         .chats
-        .skills(&harness_id, folder.as_deref(), codex_account_id)
+        .skills_with(
+            &harness_id,
+            folder.as_deref(),
+            codex_account_id,
+            force.unwrap_or(false),
+        )
         .await
 }
 
@@ -1722,6 +1756,8 @@ command_family![
     chat_list: blocking,
     chat_list_attention: blocking,
     chat_harnesses,
+    chat_harness_snapshots: blocking,
+    chat_refresh_harness_target,
     chat_harness_usage,
     chat_harness_usage_cached: blocking,
     chat_harness_catalog,

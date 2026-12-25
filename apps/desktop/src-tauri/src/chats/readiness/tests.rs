@@ -1,7 +1,9 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use ticketd_chat_host::{OpenRequest, OpenedRuntime, Problem};
+use ticketd_chat_host::{
+    HarnessTarget, OpenRequest, OpenedRuntime, Problem, READINESS_RETRY_DELAY, TargetState,
+};
 use ticketd_core::harnesses::{CLAUDE_CODE, CODEX};
 use ticketd_core::{Workspace, WorkspaceSession};
 use tokio::sync::mpsc;
@@ -16,26 +18,32 @@ fn running_profiles_retry_a_failed_chat_read_and_ignore_deleted_chats() {
     let new = Uuid::new_v4();
     let mut live = LiveProfiles {
         chats: HashSet::from(["current".to_owned()]),
-        profiles: HashSet::from([current]),
+        profiles: HashMap::from([("codex", HashSet::from([current]))]),
     };
     let running = HashSet::from(["current".to_owned(), "new".to_owned(), "deleted".to_owned()]);
     let refreshed = live.refresh(running.clone(), |id| match id {
-        "current" => Ok(Some(current)),
+        "current" => Ok(Some(("codex", current))),
         "new" => Err(ticketd_core::Error::NoDataDirectory),
         _ => Err(ticketd_core::Error::ChatNotFound(id.to_owned())),
     });
     assert!(!refreshed);
     assert_eq!(live.chats, HashSet::from(["current".to_owned()]));
-    assert_eq!(live.profiles, HashSet::from([current]));
+    assert_eq!(
+        live.profiles,
+        HashMap::from([("codex", HashSet::from([current]))])
+    );
 
     let refreshed = live.refresh(running.clone(), |id| match id {
-        "current" => Ok(Some(current)),
-        "new" => Ok(Some(new)),
+        "current" => Ok(Some(("codex", current))),
+        "new" => Ok(Some(("codex", new))),
         _ => Err(ticketd_core::Error::ChatNotFound(id.to_owned())),
     });
     assert!(refreshed);
     assert_eq!(live.chats, running);
-    assert_eq!(live.profiles, HashSet::from([current, new]));
+    assert_eq!(
+        live.profiles,
+        HashMap::from([("codex", HashSet::from([current, new]))])
+    );
 }
 
 struct ControlledAdapter {
@@ -122,7 +130,8 @@ async fn two_probes(
 #[tokio::test]
 async fn publishes_independent_results_and_shares_one_post_click_follow_up() {
     let (_dir, chats, mut probes) = fixture();
-    let mut updates = chats.subscribe_readiness();
+    let host = chats.host().unwrap();
+    let mut updates = host.monitor().subscribe();
     let first = check(&chats, false);
     let second = check(&chats, false);
     let (codex, claude) = two_probes(&mut probes).await;
@@ -130,8 +139,11 @@ async fn publishes_independent_results_and_shares_one_post_click_follow_up() {
     claude.send(Inspection::NotInstalled).unwrap();
     loop {
         let update = updates.recv().await.unwrap();
-        if update.harness_id == "claude-code" {
-            assert_eq!(update.status.unwrap().status, HarnessState::NotInstalled);
+        if update.target.harness_id == "claude-code" {
+            assert_eq!(
+                update.readiness,
+                TargetState::Inspected(Inspection::NotInstalled)
+            );
             break;
         }
     }
@@ -198,7 +210,8 @@ async fn settings_refocus_forces_signed_out_system_harnesses_only() {
 #[tokio::test]
 async fn invalidation_discards_an_obsolete_probe_before_it_can_publish() {
     let (_dir, chats, mut probes) = fixture();
-    let mut updates = chats.subscribe_readiness();
+    let host = chats.host().unwrap();
+    let mut updates = host.monitor().subscribe();
     let pending = check(&chats, false);
     let (old, claude) = two_probes(&mut probes).await;
     claude.send(Inspection::NotInstalled).unwrap();
@@ -206,8 +219,8 @@ async fn invalidation_discards_an_obsolete_probe_before_it_can_publish() {
     chats.invalidate_harness_readiness("codex");
     loop {
         let update = updates.recv().await.unwrap();
-        if update.harness_id == "codex" {
-            assert!(update.status.is_none());
+        if update.target.harness_id == "codex" {
+            assert_eq!(update.readiness, TargetState::Pending);
             break;
         }
     }
@@ -231,8 +244,11 @@ async fn invalidation_discards_an_obsolete_probe_before_it_can_publish() {
     );
     loop {
         let update = updates.recv().await.unwrap();
-        if update.harness_id == "codex" {
-            assert_eq!(update.status.unwrap().status, HarnessState::Unknown);
+        if update.target.harness_id == "codex" {
+            assert!(matches!(
+                update.readiness,
+                TargetState::Inspected(Inspection::ProbeFailed { .. })
+            ));
             break;
         }
     }
@@ -431,19 +447,21 @@ async fn named_profiles_refresh_independently_and_force_checks_the_idle_account(
         Vec::new(),
         None,
     );
-    let mut updated = chats.subscribe_readiness();
+    let host = chats.host().unwrap();
+    let monitor = Arc::clone(host.monitor());
+    let mut updated = monitor.subscribe();
     let tracked = chats.track_codex_accounts(HashSet::from([work])).unwrap();
     assert_eq!(tracked[0].account_id, Some(work));
     assert!(tracked[0].status.is_none());
-    chats.refresh_due_readiness();
+    let _ = monitor.tick_due(Instant::now(), false).await;
     let (id, done) = login_rx.recv().await.unwrap();
     assert_eq!(id, Some(work));
     assert!(login_rx.try_recv().is_err());
     done.send(SignedIn).unwrap();
-    assert_eq!(updated.recv().await.unwrap().account_id, Some(work));
-    let host = chats.started_usage_host().unwrap();
-    assert_eq!(chats.ready_usage_targets(&host), [UsageTarget::codex(work)]);
-    host.trigger_target_usage(UsageTarget::codex(work));
+    assert_eq!(updated.recv().await.unwrap().target.profile_id, Some(work));
+    let work_target = HarnessTarget::profile("codex", work);
+    let personal_target = HarnessTarget::profile("codex", personal);
+    monitor.trigger_usage(work_target);
     let (_, old_work) = usage_rx.recv().await.unwrap();
     // Settings can keep its local installation facts while restore blocks the shared check.
     lock(&chats.restore_state).replacing = true;
@@ -472,7 +490,7 @@ async fn named_profiles_refresh_independently_and_force_checks_the_idle_account(
         .unwrap();
     let (id, done) = usage_rx.recv().await.unwrap();
     assert_eq!(id, Some(personal));
-    let mut usage_updates = host.subscribe_usage();
+    let mut usage_updates = monitor.subscribe_usage();
     assert!(done.send(usage(25.0)).is_ok());
     let personal_update = usage_updates.recv().await.unwrap();
     assert_eq!(personal_update.account_id, Some(personal));
@@ -489,7 +507,8 @@ async fn named_profiles_refresh_independently_and_force_checks_the_idle_account(
     assert!(done.send(usage(50.0)).is_ok());
     assert_eq!(forcing.await.unwrap().len(), 3);
     assert!(
-        host.cached_usages()
+        monitor
+            .cached_usages()
             .iter()
             .all(|update| update.account_id != Some(work))
     );
@@ -499,16 +518,20 @@ async fn named_profiles_refresh_independently_and_force_checks_the_idle_account(
     chats.track_codex_accounts(HashSet::new()).unwrap();
     tokio::time::advance(Duration::from_secs(3 * 60)).await;
     assert_eq!(
-        host.due_usage_targets(&chats.ready_usage_targets(&host), Instant::now())
+        monitor
+            .due_usage_targets(
+                &[HarnessTarget::system("codex"), personal_target],
+                Instant::now()
+            )
             .len(),
         2
     );
-    assert!(chats.refresh_due_readiness().unwrap() > Instant::now());
+    assert!(monitor.tick_due(Instant::now(), false).await.unwrap() > Instant::now());
     assert!(login_rx.try_recv().is_err());
 
     // The 15-minute login clock is independent of the 3-minute usage clock.
     tokio::time::advance(Duration::from_secs(12 * 60)).await;
-    chats.refresh_due_readiness();
+    let _ = monitor.tick_due(Instant::now(), false).await;
     let mut due = HashSet::new();
     for _ in 0..2 {
         let (id, reply) = login_rx.recv().await.unwrap();
@@ -550,19 +573,16 @@ async fn named_profiles_refresh_independently_and_force_checks_the_idle_account(
             .unwrap();
         chats_by_account.insert(id, saved.id);
     }
-    // A running process can still be opening its session when we interrupt Workspace reads.
     for chat in chats_by_account.values() {
         wait_for_turn(&chats.workspace().unwrap(), chat, ChatTurnState::Active).await;
     }
     workspace_readable.store(false, Ordering::Relaxed);
-    assert_eq!(
-        chats.refresh_due_readiness(),
-        Some(Instant::now() + RETRY_DELAY)
-    );
+    assert!(chats.sync_live_profiles(&host));
     assert!(login_rx.try_recv().is_err());
     workspace_readable.store(true, Ordering::Relaxed);
-    tokio::time::advance(RETRY_DELAY).await;
-    chats.refresh_due_readiness();
+    tokio::time::advance(READINESS_RETRY_DELAY).await;
+    assert!(!chats.sync_live_profiles(&host));
+    let _ = monitor.tick_due(Instant::now(), false).await;
     let (id, reply) = login_rx.recv().await.unwrap();
     assert_eq!(
         id,
@@ -629,7 +649,7 @@ async fn named_profiles_refresh_independently_and_force_checks_the_idle_account(
             .any(|account| account.account_id == Some(replacement) && account.status.is_none())
     );
     assert!(
-        !host
+        !monitor
             .cached_usages()
             .iter()
             .any(|update| update.account_id == Some(work))
@@ -690,14 +710,23 @@ async fn catalog_errors_and_installation_changes_never_publish_obsolete_readines
         Vec::new(),
         None,
     );
-    let mut updates = chats.subscribe_readiness();
+    let host = chats.host().unwrap();
+    let monitor = Arc::clone(host.monitor());
+    let mut updates = monitor.subscribe();
     chats.track_codex_accounts(HashSet::from([work])).unwrap();
-    let host = chats.started_usage_host().unwrap();
-    chats.refresh_due_readiness();
+    let _ = monitor.tick_due(Instant::now(), false).await;
     let (id, ready) = login_rx.recv().await.unwrap();
     assert_eq!(id, Some(work));
     ready.send(ticketd_chat_host::LoginState::Unknown).unwrap();
-    let unknown = updates.recv().await.unwrap().status.unwrap();
+    let unknown_snap = loop {
+        let snap = updates.recv().await.unwrap();
+        if snap.target == HarnessTarget::profile("codex", work)
+            && snap.readiness != TargetState::Pending
+        {
+            break snap;
+        }
+    };
+    let unknown = chats.status_from_snapshot(&CODEX, &unknown_snap).unwrap();
     assert_eq!(unknown.status, HarnessState::SignInUnknown);
     assert!(!unknown.usable);
     let tracked = HashSet::from([work]);
@@ -706,33 +735,38 @@ async fn catalog_errors_and_installation_changes_never_publish_obsolete_readines
     assert!(!during_failure[0].removed);
     assert!(during_failure[0].status.is_none());
     *lock(&adapter.profiles) = Some((vec![work, personal], Some(work)));
-    chats.refresh_due_readiness();
+    let _ = monitor.tick_due(Instant::now(), false).await;
     let (id, ready) = login_rx.recv().await.unwrap();
     assert_eq!(id, Some(work));
     ready.send(SignedIn).unwrap();
-    assert!(updates.recv().await.unwrap().status.is_none());
-    assert!(updates.recv().await.unwrap().status.unwrap().usable);
+    assert_eq!(
+        updates.recv().await.unwrap().readiness,
+        TargetState::Pending
+    );
+    let ready_snap = updates.recv().await.unwrap();
     assert!(
         chats
-            .ready_usage_targets(&host)
-            .contains(&UsageTarget::codex(work))
+            .status_from_snapshot(&CODEX, &ready_snap)
+            .unwrap()
+            .usable
     );
 
+    let work_target = HarnessTarget::profile("codex", work);
     let checking = tokio::spawn({
-        let host = host.clone();
-        async move {
-            host.read_target_usage(UsageTarget::codex(work), true)
-                .await
-                .unwrap()
-        }
+        let monitor = Arc::clone(&monitor);
+        async move { monitor.read_usage(work_target, true).await }
     });
     let (id, old_reading) = usage_rx.recv().await.unwrap();
     assert_eq!(id, Some(work));
     adapter.fingerprint.fetch_add(1, Ordering::Relaxed);
-    assert!(chats.ready_usage_targets(&host).is_empty());
+    monitor.check_installation("codex").await;
+    assert_eq!(
+        monitor.snapshot(work_target).unwrap().readiness,
+        TargetState::Pending
+    );
     assert!(old_reading.send(usage(99.0)).is_ok());
     assert!(checking.await.unwrap().windows.is_empty());
-    assert!(host.cached_usages().is_empty());
+    assert!(monitor.cached_usages().is_empty());
 
     assert_eq!(adapter.installs.load(Ordering::Relaxed), 1);
     chats.quit().await;
@@ -761,41 +795,63 @@ async fn cancel_quit_rebinds_ready_codex_slots_and_named_identity_unknown_stays_
         Vec::new(),
         None,
     );
-    let mut updates = chats.subscribe_readiness();
+    let host = chats.host().unwrap();
+    let monitor = Arc::clone(host.monitor());
+    let mut updates = monitor.subscribe();
     chats.track_codex_accounts(HashSet::from([work])).unwrap();
-    let host = chats.started_usage_host().unwrap();
-    chats.refresh_due_readiness();
+    let _ = monitor.tick_due(Instant::now(), false).await;
     let (id, ready) = login_rx.recv().await.unwrap();
     assert_eq!(id, Some(work));
     ready.send(SignedIn).unwrap();
-    assert!(updates.recv().await.unwrap().status.unwrap().usable);
-
-    // SP1/ST2: invalidate_all() marks bound Codex slots Invalidated, and cancel_quit() rebinds
-    // them while advancing status.usage_generation and publishing a readiness observation.
-    let target = UsageTarget::codex(work);
-    let before_gen = host.target_usage_generation(target);
-    assert_eq!(host.due_usage_targets(&[target], Instant::now()), [target]);
-    host.invalidate_all_usage();
+    let ready_snap = loop {
+        let snap = updates.recv().await.unwrap();
+        if snap.target == HarnessTarget::profile("codex", work)
+            && snap.readiness != TargetState::Pending
+        {
+            break snap;
+        }
+    };
     assert!(
-        host.due_usage_targets(&[target], Instant::now()).is_empty(),
+        chats
+            .status_from_snapshot(&CODEX, &ready_snap)
+            .unwrap()
+            .usable
+    );
+
+    let target = HarnessTarget::profile("codex", work);
+    let before_gen = monitor.usage_generation(target);
+    assert_eq!(
+        monitor.due_usage_targets(&[target], Instant::now()),
+        [target]
+    );
+    monitor.invalidate_all_usage();
+    assert!(
+        monitor
+            .due_usage_targets(&[target], Instant::now())
+            .is_empty(),
         "Invalidated slot must be skipped while stranded"
     );
     chats.cancel_quit();
-    let after_gen = host.target_usage_generation(target);
+    let after_gen = monitor.usage_generation(target);
     assert!(after_gen > before_gen);
     assert_eq!(
-        host.due_usage_targets(&[target], Instant::now()),
+        monitor.due_usage_targets(&[target], Instant::now()),
         [target],
         "cancel_quit must rebind ready Codex slots so usage polling resumes"
     );
-    let refreshed = updates.try_recv().unwrap().status.unwrap();
-    assert_eq!(refreshed.usage_generation, after_gen);
+    let mut got_refreshed = None;
+    while let Ok(ev) = updates.try_recv() {
+        if ev.target == target {
+            got_refreshed = Some(ev);
+        }
+    }
+    assert_eq!(got_refreshed.unwrap().usage_generation, after_gen);
 
-    // SP2/ST1: named Codex account receiving IdentityUnknown stays unusable with problem/command.
+    // Named Codex account receiving IdentityUnknown stays unusable with problem/command.
     let read = tokio::spawn({
-        let host = host.clone();
+        let monitor = Arc::clone(&monitor);
         async move {
-            let _ = host.read_target_usage(target, true).await;
+            let _ = monitor.read_usage(target, true).await;
         }
     });
     let (usage_id, usage_reply) = usage_rx.recv().await.unwrap();
@@ -808,19 +864,10 @@ async fn cancel_quit_rebinds_ready_codex_slots_and_named_identity_unknown_stays_
             .is_ok()
     );
     read.await.unwrap();
-    let latest = host
-        .cached_usages()
-        .into_iter()
-        .find(|u| u.account_id == Some(work))
-        .expect("expected cached IdentityUnknown update for named account");
-    assert!(chats.accept_usage_update(&host, &latest));
-    let mut got = None;
-    while let Ok(ev) = updates.try_recv() {
-        if ev.account_id == Some(work) && ev.status.is_some() {
-            got = ev.status;
-        }
-    }
-    let status = got.expect("expected SignInUnknown status update for named account");
+    let latest_snap = monitor.snapshot(target).unwrap();
+    let status = chats
+        .status_from_snapshot(&CODEX, &latest_snap)
+        .expect("expected SignInUnknown status update for named account");
     assert_eq!(status.status, HarnessState::SignInUnknown);
     assert!(
         !status.usable,
@@ -869,7 +916,6 @@ async fn event_driven_path_refresh_runs_on_force_and_focus_only_while_not_instal
         locator,
     );
 
-    // Initial check observes Codex as NotInstalled; no PATH refresh ran yet.
     let initial = tokio::spawn({
         let chats = chats.clone();
         async move { chats.harnesses().await.unwrap() }
@@ -884,18 +930,17 @@ async fn event_driven_path_refresh_runs_on_force_and_focus_only_while_not_instal
     );
     assert_eq!(path_calls.load(Ordering::SeqCst), 0);
 
-    // Window focus while Codex is NotInstalled refreshes PATH in the background and invalidates Codex.
-    let mut updates = chats.subscribe_readiness();
+    let host = chats.host().unwrap();
+    let mut updates = host.monitor().subscribe();
     chats.set_focused(true).await;
     let invalidation = tokio::time::timeout(Duration::from_secs(2), updates.recv())
         .await
         .expect("focus PATH refresh should invalidate NotInstalled Codex")
         .unwrap();
     assert_eq!(path_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(invalidation.harness_id, "codex");
-    assert!(invalidation.status.is_none());
+    assert_eq!(invalidation.target.harness_id, "codex");
+    assert_eq!(invalidation.readiness, TargetState::Pending);
 
-    // Re-probing now finds Codex Ready.
     let recovered = tokio::spawn({
         let chats = chats.clone();
         async move { chats.harnesses().await.unwrap() }
@@ -909,12 +954,10 @@ async fn event_driven_path_refresh_runs_on_force_and_focus_only_while_not_instal
             .any(|s| s.id == "codex" && s.status == HarnessState::Ready)
     );
 
-    // Once all Harnesses are installed, window focus must NOT refresh PATH.
     chats.set_focused(true).await;
     tokio::task::yield_now().await;
     assert_eq!(path_calls.load(Ordering::SeqCst), 1);
 
-    // Force Refresh always refreshes PATH even when everything is Ready.
     let forced = tokio::spawn({
         let chats = chats.clone();
         async move { chats.force_refresh_harnesses().await.unwrap() }
@@ -969,18 +1012,18 @@ async fn focus_path_refresh_does_not_invalidate_a_harness_that_became_ready_mid_
     reply.send(Inspection::NotInstalled).unwrap();
     initial.await.unwrap();
 
-    let mut updates = chats.subscribe_readiness();
+    let host = chats.host().unwrap();
+    let monitor = Arc::clone(host.monitor());
+    let mut updates = monitor.subscribe();
     chats.set_focused(true).await;
     entered_rx.await.unwrap();
 
-    // While focus PATH refresh is blocked, a concurrent probe confirms Codex Ready.
     let became_ready = tokio::spawn({
-        let chats = chats.clone();
+        let monitor = Arc::clone(&monitor);
         async move {
-            chats
-                .read_harness_readiness(&CODEX, UsageTarget::system("codex"), true)
+            monitor
+                .probe_target(HarnessTarget::system("codex"), true, false)
                 .await
-                .unwrap()
         }
     });
     let (_, reply) = inspect_rx.recv().await.unwrap();
@@ -997,8 +1040,9 @@ async fn focus_path_refresh_does_not_invalidate_a_harness_that_became_ready_mid_
         })
         .unwrap();
     became_ready.await.unwrap();
+    let snap = updates.recv().await.unwrap();
     assert_eq!(
-        updates.recv().await.unwrap().status.unwrap().status,
+        chats.status_from_snapshot(&CODEX, &snap).unwrap().status,
         HarnessState::Ready
     );
 
@@ -1038,7 +1082,6 @@ async fn observe_installation_does_not_bump_generation_on_triggering_probe() {
     reply.send(LoginState::SignedIn).unwrap();
     first.await.unwrap();
 
-    // Change fingerprint so `observe_installation` detects a new installation during force probe.
     adapter.fingerprint.fetch_add(1, Ordering::Relaxed);
     let second = check(&chats, true);
     let (id2, reply2) = login_rx.recv().await.unwrap();
@@ -1079,12 +1122,14 @@ async fn removed_codex_account_reports_distinct_error_while_paused_reports_sign_
         Vec::new(),
         None,
     );
+    let host = chats.host().unwrap();
 
     chats.invalidate_codex_login(Some(removed_id), false, true);
-    let removed_status = chats
-        .read_harness_readiness(&CODEX, UsageTarget::codex(removed_id), true)
-        .await
-        .unwrap();
+    let removed_snap = host
+        .monitor()
+        .probe_target(HarnessTarget::profile("codex", removed_id), true, false)
+        .await;
+    let removed_status = chats.status_from_snapshot(&CODEX, &removed_snap).unwrap();
     assert_eq!(
         removed_status.message.as_deref(),
         Some(ticketd_chat_host::REMOVED_ACCOUNT_REASON)
@@ -1095,10 +1140,11 @@ async fn removed_codex_account_reports_distinct_error_while_paused_reports_sign_
     );
 
     chats.invalidate_codex_login(Some(paused_id), true, true);
-    let paused_status = chats
-        .read_harness_readiness(&CODEX, UsageTarget::codex(paused_id), true)
-        .await
-        .unwrap();
+    let paused_snap = host
+        .monitor()
+        .probe_target(HarnessTarget::profile("codex", paused_id), true, false)
+        .await;
+    let paused_status = chats.status_from_snapshot(&CODEX, &paused_snap).unwrap();
     assert_eq!(
         paused_status.message.as_deref(),
         Some(ticketd_chat_host::PAUSED_ACCOUNT_REASON)
@@ -1128,25 +1174,27 @@ async fn focus_recheck_probes_signed_out_named_codex_accounts_and_skips_ready_on
         Vec::new(),
         None,
     );
+    let host = chats.host().unwrap();
+    let monitor = Arc::clone(host.monitor());
 
-    // Seed system=Ready, ready_acct=Ready, signed_out_acct=SignedOut.
-    let s1 = chats.clone();
+    let m1 = Arc::clone(&monitor);
     let h1 = tokio::spawn(async move {
-        s1.read_harness_readiness(&CODEX, UsageTarget::system("codex"), false)
+        m1.probe_target(HarnessTarget::system("codex"), false, false)
             .await
-            .unwrap()
     });
-    let s2 = chats.clone();
+    let m2 = Arc::clone(&monitor);
     let h2 = tokio::spawn(async move {
-        s2.read_harness_readiness(&CODEX, UsageTarget::codex(ready_acct), false)
+        m2.probe_target(HarnessTarget::profile("codex", ready_acct), false, false)
             .await
-            .unwrap()
     });
-    let s3 = chats.clone();
+    let m3 = Arc::clone(&monitor);
     let h3 = tokio::spawn(async move {
-        s3.read_harness_readiness(&CODEX, UsageTarget::codex(signed_out_acct), false)
-            .await
-            .unwrap()
+        m3.probe_target(
+            HarnessTarget::profile("codex", signed_out_acct),
+            false,
+            false,
+        )
+        .await
     });
     for _ in 0..3 {
         let (id, reply) = login_rx.recv().await.unwrap();
@@ -1159,7 +1207,6 @@ async fn focus_recheck_probes_signed_out_named_codex_accounts_and_skips_ready_on
     }
     let _ = (h1.await.unwrap(), h2.await.unwrap(), h3.await.unwrap());
 
-    // Focus recheck probes ONLY signed_out_acct and skips Ready system + Ready named account.
     let refocus = tokio::spawn({
         let chats = chats.clone();
         async move { chats.recheck_signed_out_harnesses().await.unwrap() }
@@ -1169,11 +1216,20 @@ async fn focus_recheck_probes_signed_out_named_codex_accounts_and_skips_ready_on
     assert!(login_rx.try_recv().is_err());
     reply.send(LoginState::SignedIn).unwrap();
     refocus.await.unwrap();
-    let updated = chats
-        .read_harness_readiness(&CODEX, UsageTarget::codex(signed_out_acct), false)
-        .await
-        .unwrap();
-    assert_eq!(updated.status, HarnessState::Ready);
+    let updated_snap = monitor
+        .probe_target(
+            HarnessTarget::profile("codex", signed_out_acct),
+            false,
+            false,
+        )
+        .await;
+    assert_eq!(
+        chats
+            .status_from_snapshot(&CODEX, &updated_snap)
+            .unwrap()
+            .status,
+        HarnessState::Ready
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -1208,9 +1264,7 @@ async fn notify_codex_account_added_registers_profile_in_monitor_and_wakes_usage
     assert!(wake.has_changed().unwrap());
     assert!(
         host.monitor()
-            .snapshot(ticketd_chat_host::HarnessTarget::profile(
-                "codex", added_acct
-            ))
+            .snapshot(HarnessTarget::profile("codex", added_acct))
             .is_some(),
         "notify_codex_account_added must register the new profile in HarnessMonitor"
     );

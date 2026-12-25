@@ -27,6 +27,7 @@ import {
   harnessInfoSchema,
   harnessOptionsSchema,
   harnessSkillSchema,
+  harnessSnapshotSchema,
   harnessStatusSchema,
   harnessReadinessSchema,
   linkedRecordSchema,
@@ -263,6 +264,21 @@ export function createHostChatClient(
             force ? { force } : readinessOnly ? { readinessOnly } : undefined,
           ),
         ),
+    harnessSnapshots: async () =>
+      z.array(harnessSnapshotSchema).parse(await call("chat_harness_snapshots")),
+    onHarnessSnapshot: (listener) =>
+      subscribeTo("chat-harness-snapshot", harnessSnapshotSchema, listener),
+    refreshHarnessTarget: async (harnessId, options) =>
+      harnessSnapshotSchema.parse(
+        await call("chat_refresh_harness_target", {
+          harnessId,
+          ...(options?.accountId && { accountId: options.accountId }),
+          ...(options?.force !== undefined && { force: options.force }),
+          ...(options?.withUsage !== undefined && {
+            withUsage: options.withUsage,
+          }),
+        }),
+      ),
     onHarnessReadiness: (listener) =>
       subscribeTo("chat-harness-readiness", harnessReadinessSchema, listener),
     trackCodexAccounts: async (accountIds) =>

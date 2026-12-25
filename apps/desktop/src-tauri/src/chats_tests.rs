@@ -404,7 +404,7 @@ async fn options_refresh_after_ttl_or_when_harness_becomes_unusable() {
     f.fake.set_options(updated);
 
     // Within OPTIONS_TTL, the cached list is reused.
-    tokio::time::advance(OPTIONS_TTL - Duration::from_secs(1)).await;
+    tokio::time::advance(ticketd_chat_host::OPTIONS_TTL - Duration::from_secs(1)).await;
     assert_eq!(f.chats.options("codex").await.unwrap().models.len(), 2);
     assert_eq!(f.fake.options_asked(), 1);
 
@@ -480,12 +480,17 @@ async fn stale_in_flight_options_probe_cannot_restore_invalidated_or_overwrite_n
     assert_eq!(models, ["gpt-a", "gpt-b", "gpt-c"]);
     assert_eq!(f.fake.options_asked(), 2);
 
-    // Now test overlapping refreshes: an older probe finishing after a newer one
-    // cannot overwrite or evict the newer cached result.
-    tokio::time::advance(OPTIONS_TTL).await;
+    // Now test SingleFlight coalescing and overlapping forced refresh: concurrent
+    // non-forced calls share one probe, while an overlapping forced refresh runs a
+    // newer probe that cannot be overwritten by the slower earlier probe.
+    tokio::time::advance(ticketd_chat_host::OPTIONS_TTL).await;
     f.fake.set_options(codex_options());
     let (probing_older, finish_older) = f.fake.hold_next_options();
     let older_task = {
+        let chats = Arc::clone(&f.chats);
+        tokio::spawn(async move { chats.options("codex").await.unwrap() })
+    };
+    let joined_task = {
         let chats = Arc::clone(&f.chats);
         tokio::spawn(async move { chats.options("codex").await.unwrap() })
     };
@@ -498,20 +503,122 @@ async fn stale_in_flight_options_probe_cannot_restore_invalidated_or_overwrite_n
         runs_as: None,
     });
     f.fake.set_options(newest_options);
-    let newest = f.chats.options("codex").await.unwrap();
+    let newest = f
+        .chats
+        .chat_options_with("codex", None, true)
+        .await
+        .unwrap();
     let models: Vec<_> = newest.models.iter().map(|m| m.model.id.as_str()).collect();
     assert_eq!(models, ["gpt-a", "gpt-b", "gpt-d"]);
     assert_eq!(f.fake.options_asked(), 4);
 
     finish_older.send(()).unwrap();
     let older = older_task.await.unwrap();
+    let joined = joined_task.await.unwrap();
     assert_eq!(older.models.len(), 2);
+    assert_eq!(joined.models.len(), 2);
 
     // The newer cached result remains in place without another probe.
     let cached = f.chats.options("codex").await.unwrap();
     let models: Vec<_> = cached.models.iter().map(|m| m.model.id.as_str()).collect();
     assert_eq!(models, ["gpt-a", "gpt-b", "gpt-d"]);
     assert_eq!(f.fake.options_asked(), 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn named_account_options_route_through_harness_monitor_and_reject_unsupported_harnesses() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    drop(Workspace::open(&path).unwrap());
+    let account_id = uuid::Uuid::new_v4();
+    let options_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    struct ProfileOptionsAdapter {
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+    impl HarnessAdapter for ProfileOptionsAdapter {
+        fn harness(&self) -> Harness {
+            &ticketd_core::harnesses::CODEX
+        }
+        fn supports_profiles(&self) -> bool {
+            true
+        }
+        fn inspect<'a, 'async_trait>(
+            &'a self,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Inspection> + Send + 'async_trait>>
+        where
+            'a: 'async_trait,
+            Self: 'async_trait,
+        {
+            Box::pin(async { Inspection::NotInstalled })
+        }
+        fn options_target<'a, 'async_trait>(
+            &'a self,
+            target: ticketd_chat_host::HarnessTarget,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<Output = Result<ticketd_chat_host::HarnessOptions, String>>
+                    + Send
+                    + 'async_trait,
+            >,
+        >
+        where
+            'a: 'async_trait,
+            Self: 'async_trait,
+        {
+            Box::pin(async move {
+                assert!(target.profile_id.is_some());
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                Ok(codex_options())
+            })
+        }
+        fn open<'a, 'async_trait>(
+            &'a self,
+            _request: ticketd_chat_host::OpenRequest,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<
+                        Output = Result<
+                            ticketd_chat_host::OpenedRuntime,
+                            ticketd_chat_host::Problem,
+                        >,
+                    > + Send
+                    + 'async_trait,
+            >,
+        >
+        where
+            'a: 'async_trait,
+            Self: 'async_trait,
+        {
+            panic!("not used")
+        }
+    }
+    let chats = Chats::new(
+        Arc::new(move || ticketd_core::WorkspaceSession::for_file(&path)?.workspace()),
+        vec![
+            Arc::new(ProfileOptionsAdapter {
+                calls: Arc::clone(&options_calls),
+            }),
+            Arc::new(FakeAdapter::claude()),
+        ],
+        Vec::new(),
+        None,
+    );
+
+    let first = chats.chat_options("codex", Some(account_id)).await.unwrap();
+    let second = chats.chat_options("codex", Some(account_id)).await.unwrap();
+    assert_eq!(first.models.len(), 2);
+    assert_eq!(second.models.len(), 2);
+    assert_eq!(options_calls.load(Ordering::SeqCst), 1);
+
+    let rejected = chats
+        .chat_options("claude-code", Some(account_id))
+        .await
+        .unwrap_err();
+    assert!(
+        rejected
+            .message
+            .contains("Named accounts are not supported")
+    );
 }
 
 #[cfg(unix)]

@@ -13,10 +13,10 @@ use ticketd_core as core;
 use ts_rs::{Config, ExportError, TS};
 
 use crate::{
-    BridgeFailure, attachment_commands, automation_commands, browser, chat_commands, chat_view,
-    chats, drive_commands, folder_probe, quick_capture, quick_capture_prefs, restore_points,
-    review_commands, screen_capture, source_commands, sync_commands, terminal, ticket_agents,
-    upgrade_progress, worktree_storage_commands,
+    BridgeFailure, attachment_commands, automation_commands, browser, chat_commands, chat_reports,
+    chat_view, chats, drive_commands, folder_probe, quick_capture, quick_capture_prefs,
+    restore_points, review_commands, screen_capture, source_commands, sync_commands, terminal,
+    ticket_agents, upgrade_progress, worktree_storage_commands,
 };
 
 fn export_bindings(config: &Config) -> Result<(), ExportError> {
@@ -152,6 +152,17 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         chats::FolderFile,
         chats::HarnessStatus,
         chats::HarnessInfo,
+        chats::HarnessReadiness,
+        chats::HarnessSnapshotView,
+        chats::TargetUsageView,
+        chats::TargetCatalogView,
+        chat_reports::HarnessOptionsView,
+        chat_reports::ModelChoiceView,
+        ticketd_chat_host::HarnessUsage,
+        ticketd_chat_host::HarnessUsageUpdate,
+        ticketd_chat_host::UsageState,
+        ticketd_chat_host::UsageWindow,
+        ticketd_chat_host::UsageScope,
         chat_commands::ChatOverview<Vec<(String, Vec<ticket_agents::TicketAgentView>)>>,
         ticket_agents::TicketAgentView,
         review_commands::SendBackResponse,
@@ -278,10 +289,76 @@ fn export_wire_fixtures(folder: &Path) -> Result<(), Box<dyn std::error::Error>>
     let input = serde_json::from_value::<chats::NewChatInput>(new_chat.clone())?;
     assert!(input.attachments.is_empty());
 
+    let harness_snapshot = serde_json::to_value(chats::HarnessSnapshotView {
+        seq: 3,
+        target_seq: 2,
+        harness_id: "codex",
+        account_id: None,
+        status: None,
+        usage: Some(chats::TargetUsageView {
+            generation: 1,
+            usage: ticketd_chat_host::HarnessUsage {
+                state: ticketd_chat_host::UsageState::Unavailable,
+                identity: Some("opaque-id".into()),
+                account: None,
+                plan: None,
+                read_at: Some(1_700_000_000),
+                windows: Vec::new(),
+            },
+            previous: Some(ticketd_chat_host::HarnessUsage {
+                state: ticketd_chat_host::UsageState::Reported,
+                identity: Some("opaque-id".into()),
+                account: None,
+                plan: None,
+                read_at: Some(1_699_999_900),
+                windows: vec![ticketd_chat_host::UsageWindow {
+                    label: "Session".into(),
+                    used_percent: 25.0,
+                    resets_at: Some(1_700_003_600),
+                    scope: Some(ticketd_chat_host::UsageScope::Account),
+                }],
+            }),
+        }),
+        catalog: chats::TargetCatalogView {
+            options: Some(chat_reports::HarnessOptionsView {
+                harness_id: "codex".into(),
+                models: vec![chat_reports::ModelChoiceView {
+                    model: chat_reports::SettingOptionView {
+                        id: "model-default".into(),
+                        label: "Default".into(),
+                        description: None,
+                        is_default: true,
+                        resolved: None,
+                        permission: None,
+                        allowed: true,
+                    },
+                    efforts: vec![chat_reports::SettingOptionView {
+                        id: "medium".into(),
+                        label: "Medium".into(),
+                        description: None,
+                        is_default: true,
+                        resolved: None,
+                        permission: None,
+                        allowed: true,
+                    }],
+                    runs_as: None,
+                }],
+                permission: None,
+                unavailable: None,
+            }),
+            error: None,
+            stale: true,
+            version: Some("0.177.4".into()),
+        },
+        paused: false,
+        removed: false,
+    })?;
+
     let fixtures = json!({
         "ticketPatch": { "omitted": omitted, "cleared": cleared, "set": set },
         "planEvent": plan_event,
         "newChat": new_chat,
+        "harnessSnapshot": harness_snapshot,
     });
     fs::write(
         folder.join("wire-fixtures.json"),

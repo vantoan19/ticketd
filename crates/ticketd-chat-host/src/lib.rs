@@ -78,5 +78,5 @@ pub const OPTIONS_TTL: std::time::Duration = std::time::Duration::from_secs(5 * 
 pub use monitor::{
     HarnessMonitor, HarnessSnapshot, HarnessUsageUpdate, PAUSED_ACCOUNT_REASON,
     READINESS_RETRY_DELAY, READINESS_TTL, REMOVED_ACCOUNT_REASON, TargetCatalogSnapshot,
-    TargetState, TargetUsageSnapshot, USAGE_CACHE_TTL, USAGE_FAILURE_BACKOFF_MAX, UsageTarget,
+    TargetState, TargetUsageSnapshot, USAGE_CACHE_TTL, USAGE_FAILURE_BACKOFF_MAX,
 };

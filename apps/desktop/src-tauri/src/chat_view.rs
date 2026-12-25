@@ -1149,8 +1149,8 @@ impl Tracker {
                         .runs
                         .iter()
                         .any(|run| run.tool_id.as_deref() == Some(tool.id.as_str()))
-        }) || (harness == "claude-code"
-            && matches!(tool.name.as_str(), "Agent" | "Task")
+        }) || (ticketd_core::harnesses::descriptor(harness)
+            .is_some_and(|d| d.sub_agents.launch_tool_names.contains(&tool.name.as_str()))
             && tool.state == ChatToolState::Running)
     }
 

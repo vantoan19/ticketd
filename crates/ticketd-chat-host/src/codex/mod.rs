@@ -994,7 +994,7 @@ impl HarnessAdapter for CodexAdapter {
     }
 
     fn supports_profiles(&self) -> bool {
-        true
+        self.harness().supports_profiles
     }
 
     fn combines_readiness_and_usage(&self) -> bool {

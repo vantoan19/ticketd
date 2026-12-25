@@ -35,7 +35,6 @@ use usage::{
 };
 pub use usage::{
     HarnessUsageUpdate, TargetUsageSnapshot, USAGE_CACHE_TTL, USAGE_FAILURE_BACKOFF_MAX,
-    UsageTarget,
 };
 
 /// How long a settled readiness observation stays fresh before automatic recheck.
@@ -81,9 +80,26 @@ pub struct HarnessSnapshot {
     pub target_seq: u64,
     pub target: HarnessTarget,
     pub readiness: TargetState,
+    pub usage_generation: u64,
     pub usage: Option<TargetUsageSnapshot>,
     pub catalog: TargetCatalogSnapshot,
     pub removed: bool,
+}
+
+impl HarnessSnapshot {
+    /// Projects this snapshot's usage reading into the legacy [`HarnessUsageUpdate`] event payload.
+    pub fn usage_update(&self) -> Option<HarnessUsageUpdate> {
+        let entry = self.usage.as_ref()?;
+        Some(HarnessUsageUpdate {
+            harness_id: self.target.harness_id,
+            account_id: self.target.profile_id,
+            generation: entry.generation,
+            login_epoch: 0,
+            observation: entry.observation,
+            usage: entry.usage.clone(),
+            previous: entry.previous.clone(),
+        })
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -193,6 +209,7 @@ struct TargetSlot {
     last_seq: u64,
     paused: bool,
     removed: bool,
+    ever_checked: bool,
 
     // Readiness
     readiness_gen: u64,
@@ -247,8 +264,14 @@ impl TargetSlot {
             target_seq: self.target_seq,
             target,
             readiness: self.effective_readiness(),
+            usage_generation: self.usage_generation,
             usage: self.usage_cached.as_ref().map(|entry| {
-                entry.snapshot(self.usage_generation, self.retained_previous.as_ref(), now)
+                entry.snapshot(
+                    self.usage_generation,
+                    self.observation,
+                    self.retained_previous.as_ref(),
+                    now,
+                )
             }),
             catalog: self.catalog.clone(),
             removed: self.removed,
@@ -490,7 +513,9 @@ struct MonitorState {
     next_install_check_id: u64,
     force_token: Weak<()>,
     force_refresh: Weak<OnceCell<Vec<HarnessSnapshot>>>,
+    force_system_refresh: Weak<OnceCell<Vec<HarnessSnapshot>>>,
     tracked_profiles: HashMap<&'static str, HashSet<Uuid>>,
+    live_profiles: HashMap<&'static str, HashSet<Uuid>>,
 }
 
 impl Default for MonitorState {
@@ -503,7 +528,9 @@ impl Default for MonitorState {
             next_install_check_id: 1,
             force_token: Weak::new(),
             force_refresh: Weak::new(),
+            force_system_refresh: Weak::new(),
             tracked_profiles: HashMap::new(),
+            live_profiles: HashMap::new(),
         }
     }
 }
@@ -572,6 +599,70 @@ impl MonitorState {
                 }
             }
         }
+    }
+
+    fn reconcile_profiles_catalog(
+        &mut self,
+        harness_id: &'static str,
+        catalog: Option<&(Vec<Uuid>, Option<Uuid>)>,
+        snapshots: &broadcast::Sender<HarnessSnapshot>,
+        now: Instant,
+    ) -> Vec<HarnessTarget> {
+        let mut added = Vec::new();
+        let existing: Vec<HarnessTarget> = self
+            .slots
+            .keys()
+            .copied()
+            .filter(|t| t.harness_id == harness_id && t.profile_id.is_some())
+            .collect();
+        match catalog {
+            Some((profiles, _)) => {
+                let profile_set: HashSet<Uuid> = profiles.iter().copied().collect();
+                for &id in profiles {
+                    let target = HarnessTarget::profile(harness_id, id);
+                    if let std::collections::hash_map::Entry::Vacant(entry) =
+                        self.slots.entry(target)
+                    {
+                        entry.insert(TargetSlot::default());
+                        self.record_snapshot(target, snapshots, now);
+                        added.push(target);
+                    } else if let Some(slot) = self.slots.get_mut(&target)
+                        && slot.removed
+                        && !slot.paused
+                    {
+                        slot.reset_all(false, false);
+                        self.record_snapshot(target, snapshots, now);
+                        added.push(target);
+                    }
+                }
+                for target in existing {
+                    let Some(id) = target.profile_id else {
+                        continue;
+                    };
+                    let vanished = !profile_set.contains(&id);
+                    if let Some(slot) = self.slots.get_mut(&target)
+                        && !slot.paused
+                        && vanished != slot.removed
+                    {
+                        slot.reset_all(false, vanished);
+                        self.record_snapshot(target, snapshots, now);
+                    }
+                }
+            }
+            None => {
+                for target in existing {
+                    if let Some(slot) = self.slots.get_mut(&target)
+                        && !slot.paused
+                        && !slot.removed
+                        && (slot.checked_inspection.is_some() || slot.readiness_running.is_some())
+                    {
+                        slot.reset_all(false, false);
+                        self.record_snapshot(target, snapshots, now);
+                    }
+                }
+            }
+        }
+        added
     }
 }
 
@@ -692,6 +783,10 @@ impl HarnessMonitor {
         self.adapters.get(harness_id).cloned()
     }
 
+    pub fn order(&self) -> &[&'static str] {
+        &self.order
+    }
+
     /// Subscribes to monotonic per-target snapshots.
     pub fn subscribe(&self) -> broadcast::Receiver<HarnessSnapshot> {
         self.snapshots.subscribe()
@@ -776,7 +871,90 @@ impl HarnessMonitor {
         with_usage: bool,
     ) -> HarnessSnapshot {
         let token = force.then(|| self.state().force_token());
-        self.wait_for_readiness(target, token, with_usage).await
+        self.check_installation(target.harness_id).await;
+        let snapshot = self.wait_for_readiness(target, token, with_usage).await;
+        self.maybe_read_usage_after_readiness(target, snapshot, force, with_usage)
+            .await
+    }
+
+    async fn maybe_read_usage_after_readiness(
+        self: &Arc<Self>,
+        target: HarnessTarget,
+        snapshot: HarnessSnapshot,
+        force: bool,
+        with_usage: bool,
+    ) -> HarnessSnapshot {
+        if with_usage
+            && let Some(adapter) = self.adapter(target.harness_id)
+            && !adapter.combines_readiness_and_usage()
+            && adapter.harness().supports_usage
+            && matches!(
+                snapshot.readiness,
+                TargetState::Inspected(Inspection::Installed {
+                    login: LoginState::SignedIn,
+                    ..
+                })
+            )
+            && self.usage_generation(target) == snapshot.usage_generation
+            && (force || snapshot.usage.is_none())
+        {
+            let _ = self.read_usage(target, force).await;
+            return self.snapshot(target).unwrap_or(snapshot);
+        }
+        snapshot
+    }
+
+    /// Probes every registered system target in order, coalescing overlapping forced
+    /// calls and refreshing `PATH` once per forced batch.
+    pub async fn probe_system_harnesses(self: &Arc<Self>, force: bool) -> Vec<HarnessSnapshot> {
+        if !force {
+            self.check_installations().await;
+            return self.probe_system_targets(None).await;
+        }
+        let batch = {
+            let mut state = self.state();
+            state.force_system_refresh.upgrade().unwrap_or_else(|| {
+                let batch = Arc::new(OnceCell::new());
+                state.force_system_refresh = Arc::downgrade(&batch);
+                batch
+            })
+        };
+        let result = batch
+            .get_or_init(|| async {
+                let token = self.state().force_token();
+                self.locator.refresh_path_async().await;
+                self.check_installations().await;
+                self.probe_system_targets(Some(token)).await
+            })
+            .await
+            .clone();
+        drop(batch);
+        result
+    }
+
+    async fn probe_system_targets(
+        self: &Arc<Self>,
+        token: Option<Arc<()>>,
+    ) -> Vec<HarnessSnapshot> {
+        let mut set = tokio::task::JoinSet::new();
+        for (index, &id) in self.order.iter().enumerate() {
+            let monitor = Arc::clone(self);
+            let token = token.clone();
+            set.spawn(async move {
+                let snap = monitor
+                    .wait_for_readiness(HarnessTarget::system(id), token, false)
+                    .await;
+                (index, snap)
+            });
+        }
+        let mut results = Vec::new();
+        while let Some(res) = set.join_next().await {
+            if let Ok(entry) = res {
+                results.push(entry);
+            }
+        }
+        results.sort_unstable_by_key(|(index, _)| *index);
+        results.into_iter().map(|(_, snap)| snap).collect()
     }
 
     async fn wait_for_readiness(
@@ -789,6 +967,7 @@ impl HarnessMonitor {
             let mut state = self.state();
             let now = Instant::now();
             let slot = state.slots.entry(target).or_default();
+            slot.ever_checked = true;
             slot.checked_inspection = Some((
                 Inspection::ProbeFailed {
                     reason: format!(
@@ -804,6 +983,7 @@ impl HarnessMonitor {
             let mut state = self.state();
             let now = Instant::now();
             let slot = state.slots.entry(target).or_default();
+            slot.ever_checked = true;
             slot.checked_inspection = Some((
                 Inspection::ProbeFailed { reason },
                 now + READINESS_RETRY_DELAY,
@@ -816,6 +996,7 @@ impl HarnessMonitor {
                 let mut state = self.state();
                 let now = Instant::now();
                 let slot = state.slots.entry(target).or_default();
+                slot.ever_checked = true;
                 if slot.paused || slot.removed {
                     return slot.snapshot_with(target, slot.last_seq, now);
                 }
@@ -910,6 +1091,7 @@ impl HarnessMonitor {
         let mut state = self.state();
         let force_token = force.then(|| state.force_token());
         let slot = state.slots.entry(target).or_default();
+        slot.ever_checked = true;
         if slot.paused || slot.removed || slot.readiness_running.is_some() {
             return;
         }
@@ -936,12 +1118,13 @@ impl HarnessMonitor {
         adapter: Arc<dyn HarnessAdapter>,
         generation: u64,
         mut force: Option<Arc<()>>,
-        mut with_usage: bool,
+        with_usage: bool,
     ) {
+        let _ = with_usage;
         let mut drop_guard = ActivityOnDrop::new(self.probe_activity.clone(), self.wake.clone());
         loop {
             let (probe, fp_before) = self
-                .execute_readiness_probe(target, &adapter, generation, force.as_ref(), with_usage)
+                .execute_readiness_probe(target, &adapter, generation, force.as_ref())
                 .await;
             let observed_identity =
                 InstallationIdentity::observe_async(&probe.inspection, fp_before).await;
@@ -1183,11 +1366,10 @@ impl HarnessMonitor {
             }
 
             match next_queued {
-                Some((next_force, next_with_usage)) => {
+                Some((next_force, _next_with_usage)) => {
                     drop_guard =
                         ActivityOnDrop::new(self.probe_activity.clone(), self.wake.clone());
                     force = next_force;
-                    with_usage = next_with_usage;
                 }
                 None => return,
             }
@@ -1200,7 +1382,6 @@ impl HarnessMonitor {
         adapter: &Arc<dyn HarnessAdapter>,
         generation: u64,
         force: Option<&Arc<()>>,
-        with_usage: bool,
     ) -> (TargetProbe, Option<u64>) {
         if adapter.combines_readiness_and_usage() {
             let fp_check = Arc::clone(adapter);
@@ -1240,38 +1421,91 @@ impl HarnessMonitor {
             } else {
                 checks.system
             };
-            let mut usage = None;
             if let Inspection::Installed {
                 executable, login, ..
             } = &mut inspection
             {
                 *login = adapter.inspect_login(executable, target.profile_id).await;
-                if with_usage && *login == LoginState::SignedIn && adapter.harness().supports_usage
-                {
-                    usage = Some(adapter.read_usage_at(executable, target.profile_id).await);
-                }
             }
             return (
                 TargetProbe {
                     inspection,
-                    usage,
+                    usage: None,
                     options: None,
                 },
                 fp,
             );
         }
 
-        if with_usage {
-            (adapter.probe_target(target).await, None)
+        (
+            TargetProbe {
+                inspection: adapter.inspect_target(target).await,
+                usage: None,
+                options: None,
+            },
+            None,
+        )
+    }
+
+    pub async fn check_installations(&self) {
+        let tracked: Vec<(&'static str, InstallationIdentity)> = self
+            .state()
+            .last_installations
+            .iter()
+            .map(|(&id, identity)| (id, identity.clone()))
+            .collect();
+        for (id, expected) in tracked {
+            self.check_installation_expected(id, expected).await;
+        }
+    }
+
+    pub async fn check_installation(&self, harness_id: &'static str) {
+        let expected = self.state().last_installations.get(harness_id).cloned();
+        if let Some(expected) = expected {
+            self.check_installation_expected(harness_id, expected).await;
+        }
+    }
+
+    async fn check_installation_expected(
+        &self,
+        harness_id: &'static str,
+        expected: InstallationIdentity,
+    ) {
+        let Some(adapter) = self.adapter(harness_id) else {
+            return;
+        };
+        let fp_check = Arc::clone(&adapter);
+        let current_fp = tokio::task::spawn_blocking(move || fp_check.installation_fingerprint())
+            .await
+            .ok()
+            .flatten();
+        let replaced = if expected.fingerprint != current_fp {
+            true
+        } else if expected.fingerprint.is_none() {
+            let check = expected.clone();
+            tokio::task::spawn_blocking(move || {
+                check.path.as_deref().and_then(InstallationIdentity::file) != check.file
+            })
+            .await
+            .unwrap_or(false)
         } else {
-            (
-                TargetProbe {
-                    inspection: adapter.inspect_target(target).await,
-                    usage: None,
-                    options: None,
-                },
-                None,
-            )
+            false
+        };
+        if replaced {
+            let mut state = self.state();
+            if state.last_installations.get(harness_id) == Some(&expected) {
+                state.installations.remove(harness_id);
+                state.last_installations.remove(harness_id);
+                state.reset_harness_entries(
+                    harness_id,
+                    None,
+                    None,
+                    &self.snapshots,
+                    Instant::now(),
+                );
+                drop(state);
+                self.notify_wake();
+            }
         }
     }
 
@@ -1280,6 +1514,7 @@ impl HarnessMonitor {
         harness_id: &'static str,
         force: bool,
     ) -> Option<Installations> {
+        self.check_installation(harness_id).await;
         let token = force.then(|| self.state().force_token());
         self.shared_installations(harness_id, token.as_ref(), None)
             .await
@@ -1642,6 +1877,7 @@ impl HarnessMonitor {
         if adapter.validate_target(target).is_err() {
             return HarnessUsage::empty(UsageState::Unavailable);
         }
+        self.check_installation(target.harness_id).await;
 
         let plan = self.plan_usage_read(target, force, Instant::now());
         let mut rx = match plan {
@@ -2165,50 +2401,243 @@ impl HarnessMonitor {
         if !adapter.supports_profiles() {
             return Vec::new();
         }
-        let Ok((profiles, _)) = adapter.usage_profiles() else {
-            return Vec::new();
-        };
-        let profile_set: HashSet<Uuid> = profiles.iter().copied().collect();
+        let catalog = adapter.usage_profiles().ok();
         let mut state = self.state();
         let now = Instant::now();
-        let mut added = Vec::new();
-        for &id in &profiles {
-            let target = HarnessTarget::profile(harness_id, id);
-            if let std::collections::hash_map::Entry::Vacant(entry) = state.slots.entry(target) {
-                entry.insert(TargetSlot::default());
-                state.record_snapshot(target, &self.snapshots, now);
-                added.push(target);
-            } else if let Some(slot) = state.slots.get_mut(&target)
-                && slot.removed
-                && !slot.paused
-            {
-                slot.reset_all(false, false);
-                state.record_snapshot(target, &self.snapshots, now);
-                added.push(target);
-            }
-        }
-        let existing: Vec<HarnessTarget> = state
-            .slots
-            .keys()
-            .copied()
-            .filter(|t| t.harness_id == harness_id && t.profile_id.is_some())
-            .collect();
-        for target in existing {
-            let Some(id) = target.profile_id else {
-                continue;
-            };
-            let vanished = !profile_set.contains(&id);
-            if let Some(slot) = state.slots.get_mut(&target)
-                && !slot.paused
-                && vanished != slot.removed
-            {
-                slot.reset_all(false, vanished);
-                state.record_snapshot(target, &self.snapshots, now);
-            }
-        }
+        let added =
+            state.reconcile_profiles_catalog(harness_id, catalog.as_ref(), &self.snapshots, now);
         drop(state);
         self.notify_wake();
         added
+    }
+
+    /// Updates the set of named profiles kept alive by running Chats.
+    pub fn set_live_profiles(&self, profiles: HashMap<&'static str, HashSet<Uuid>>) {
+        let mut state = self.state();
+        if state.live_profiles != profiles {
+            state.live_profiles = profiles;
+            drop(state);
+            self.notify_wake();
+        }
+    }
+
+    pub fn is_force_refreshing(&self) -> bool {
+        self.state()
+            .force_refresh
+            .upgrade()
+            .is_some_and(|batch| batch.get().is_none())
+    }
+
+    pub fn has_not_installed(&self) -> bool {
+        let state = self.state();
+        self.order.iter().any(|&id| {
+            state
+                .slots
+                .get(&HarnessTarget::system(id))
+                .and_then(|slot| slot.checked_inspection.as_ref())
+                .is_some_and(|(insp, _)| matches!(insp, Inspection::NotInstalled))
+        })
+    }
+
+    pub fn has_ready_usage_targets(&self) -> bool {
+        let state = self.state();
+        state.slots.iter().any(|(&target, slot)| {
+            !slot.paused
+                && !slot.removed
+                && !matches!(slot.usage_executable, Some(UsageExecutable::Invalidated))
+                && self
+                    .adapters
+                    .get(target.harness_id)
+                    .is_some_and(|adapter| adapter.harness().supports_usage)
+                && matches!(
+                    slot.checked_inspection,
+                    Some((
+                        Inspection::Installed {
+                            login: LoginState::SignedIn,
+                            ..
+                        },
+                        _
+                    ))
+                )
+        })
+    }
+
+    /// Refreshes `PATH` in the background when any system Harness is `NotInstalled`,
+    /// invalidating only those that are still `NotInstalled` when the refresh finishes.
+    pub async fn refresh_not_installed_on_focus(self: &Arc<Self>) {
+        let missing: Vec<&'static str> = {
+            let state = self.state();
+            self.order
+                .iter()
+                .copied()
+                .filter(|&id| {
+                    state
+                        .slots
+                        .get(&HarnessTarget::system(id))
+                        .and_then(|slot| slot.checked_inspection.as_ref())
+                        .is_some_and(|(insp, _)| matches!(insp, Inspection::NotInstalled))
+                })
+                .collect()
+        };
+        if missing.is_empty() {
+            return;
+        }
+        let path_changed = self.locator.refresh_path_async().await;
+        let mut invalidated = false;
+        for id in missing {
+            if !path_changed && self.locator.find_harness_by_key_async(id).await.is_none() {
+                continue;
+            }
+            let mut state = self.state();
+            let still_missing = state
+                .slots
+                .get(&HarnessTarget::system(id))
+                .and_then(|slot| slot.checked_inspection.as_ref())
+                .is_some_and(|(insp, _)| matches!(insp, Inspection::NotInstalled));
+            if still_missing {
+                state.installations.remove(id);
+                state.last_installations.remove(id);
+                state.reset_harness_entries(id, None, None, &self.snapshots, Instant::now());
+                invalidated = true;
+            }
+        }
+        if invalidated {
+            self.notify_wake();
+        }
+    }
+
+    /// Advances due readiness checks (and usage polls when `allow_usage` is true)
+    /// and returns the next wake deadline.
+    pub async fn tick_due(self: &Arc<Self>, now: Instant, allow_usage: bool) -> Option<Instant> {
+        self.check_installations().await;
+        let mut catalogs = HashMap::new();
+        for &id in &self.order {
+            if let Some(adapter) = self.adapter(id)
+                && adapter.supports_profiles()
+            {
+                let catalog = tokio::task::spawn_blocking(move || adapter.usage_profiles().ok())
+                    .await
+                    .ok()
+                    .flatten();
+                catalogs.insert(id, catalog);
+            }
+        }
+
+        let mut next: Option<Instant> = None;
+        let mut ready_usage_targets = Vec::new();
+        {
+            let mut state = self.state();
+            let mut eligible_by_harness: HashMap<&'static str, HashSet<Uuid>> = HashMap::new();
+            for &id in &self.order {
+                if let Some(catalog) = catalogs.get(id) {
+                    state.reconcile_profiles_catalog(id, catalog.as_ref(), &self.snapshots, now);
+                    match catalog {
+                        None => {
+                            let retry_at = now + READINESS_RETRY_DELAY;
+                            next = Some(next.map_or(retry_at, |cur| cur.min(retry_at)));
+                        }
+                        Some((profiles, default)) => {
+                            let mut eligible: HashSet<Uuid> =
+                                state.tracked_profiles.get(id).cloned().unwrap_or_default();
+                            eligible.extend(*default);
+                            if let Some(live) = state.live_profiles.get(id) {
+                                eligible.extend(live.iter().copied());
+                            }
+                            eligible.retain(|pid| profiles.contains(pid));
+                            eligible_by_harness.insert(id, eligible);
+                        }
+                    }
+                }
+            }
+
+            for &id in &self.order {
+                let Some(adapter) = self.adapter(id) else {
+                    continue;
+                };
+                let mut targets = vec![HarnessTarget::system(id)];
+                if let Some(eligible) = eligible_by_harness.get(id) {
+                    targets.extend(
+                        eligible
+                            .iter()
+                            .copied()
+                            .map(|pid| HarnessTarget::profile(id, pid)),
+                    );
+                }
+                for target in targets {
+                    let is_profile = target.profile_id.is_some();
+                    if is_profile {
+                        state.slots.entry(target).or_default();
+                    }
+                    let Some(slot) = state.slots.get_mut(&target) else {
+                        continue;
+                    };
+                    if !is_profile && !slot.ever_checked {
+                        continue;
+                    }
+                    if slot.paused || slot.removed {
+                        continue;
+                    }
+                    if slot.readiness_running.is_none() {
+                        match slot
+                            .checked_inspection
+                            .as_ref()
+                            .map(|(_, deadline)| *deadline)
+                        {
+                            Some(deadline) if now < deadline => {
+                                next = Some(next.map_or(deadline, |cur| cur.min(deadline)));
+                            }
+                            _ => {
+                                slot.ever_checked = true;
+                                slot.readiness_force = None;
+                                let (sender, _) = watch::channel(None);
+                                let generation = slot.readiness_gen;
+                                slot.readiness_running = Some(RunningReadiness {
+                                    generation,
+                                    install_check_id: None,
+                                    with_usage: false,
+                                    reply: sender,
+                                });
+                                let monitor = Arc::clone(self);
+                                let adapter = Arc::clone(&adapter);
+                                tokio::spawn(async move {
+                                    monitor
+                                        .run_readiness_worker(
+                                            target, adapter, generation, None, false,
+                                        )
+                                        .await;
+                                });
+                            }
+                        }
+                    }
+                    if adapter.harness().supports_usage
+                        && !matches!(slot.usage_executable, Some(UsageExecutable::Invalidated))
+                        && matches!(
+                            slot.checked_inspection,
+                            Some((
+                                Inspection::Installed {
+                                    login: LoginState::SignedIn,
+                                    ..
+                                },
+                                _
+                            ))
+                        )
+                    {
+                        ready_usage_targets.push(target);
+                    }
+                }
+            }
+        }
+
+        if allow_usage && !ready_usage_targets.is_empty() && !self.is_force_refreshing() {
+            for target in self.due_usage_targets(&ready_usage_targets, now) {
+                self.trigger_usage(target);
+            }
+            if let Some(usage_at) = self.next_usage_refresh_at(&ready_usage_targets, now) {
+                next = Some(next.map_or(usage_at, |cur| cur.min(usage_at)));
+            }
+        }
+
+        next
     }
 
     /// Tracks profile IDs currently visible in UI and returns their current snapshots.
@@ -2222,6 +2651,7 @@ impl HarnessMonitor {
             .and_then(|adapter| adapter.usage_profiles().ok());
         let mut state = self.state();
         let now = Instant::now();
+        state.reconcile_profiles_catalog(harness_id, catalog.as_ref(), &self.snapshots, now);
         let mut snapshots = Vec::new();
         for &id in &ids {
             let target = HarnessTarget::profile(harness_id, id);
@@ -2229,8 +2659,8 @@ impl HarnessMonitor {
                 .as_ref()
                 .is_some_and(|(profiles, _)| !profiles.contains(&id));
             let slot = state.slots.entry(target).or_default();
-            if !slot.paused && catalog.is_some() && vanished != slot.removed {
-                slot.reset_all(false, vanished);
+            if vanished && !slot.paused && !slot.removed {
+                slot.reset_all(false, true);
                 snapshots.push(state.record_snapshot(target, &self.snapshots, now));
             } else {
                 snapshots.push(slot.snapshot_with(target, slot.last_seq, now));
@@ -2246,6 +2676,7 @@ impl HarnessMonitor {
     /// then rechecks signed-out / unknown / newly-discovered system targets AND
     /// named profiles while skipping `Paused`, `Removed`, and already-`Ready` targets.
     pub async fn recheck_on_focus(self: &Arc<Self>) -> Vec<HarnessSnapshot> {
+        let token = self.state().force_token();
         let missing: Vec<&'static str> = {
             let state = self.state();
             self.order
@@ -2269,6 +2700,7 @@ impl HarnessMonitor {
                 }
             }
         }
+        self.check_installations().await;
 
         let mut targets = Vec::new();
         for &id in &self.order {
@@ -2291,7 +2723,6 @@ impl HarnessMonitor {
             }
         }
 
-        let token = self.state().force_token();
         let mut set = tokio::task::JoinSet::new();
         for target in targets {
             let monitor = Arc::clone(self);
@@ -2339,7 +2770,9 @@ impl HarnessMonitor {
         };
         let result = batch
             .get_or_init(|| async {
+                let token = self.state().force_token();
                 self.locator.refresh_path_async().await;
+                self.check_installations().await;
                 let mut targets = Vec::new();
                 for &id in &self.order {
                     targets.push(HarnessTarget::system(id));
@@ -2352,7 +2785,6 @@ impl HarnessMonitor {
                         }
                     }
                 }
-                let token = self.state().force_token();
                 {
                     let mut state = self.state();
                     for &target in &targets {
@@ -2368,7 +2800,10 @@ impl HarnessMonitor {
                     let monitor = Arc::clone(self);
                     let token = Arc::clone(&token);
                     set.spawn(async move {
-                        monitor.wait_for_readiness(target, Some(token), true).await
+                        let snap = monitor.wait_for_readiness(target, Some(token), true).await;
+                        monitor
+                            .maybe_read_usage_after_readiness(target, snap, true, true)
+                            .await
                     });
                 }
                 let mut snapshots = Vec::new();

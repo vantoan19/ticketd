@@ -1,6 +1,9 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
+  harnessUsageSchema,
+  harnessUsageUpdateSchema,
+  usageWindowSchema,
   useChatClient,
   type ChatClient,
   type HarnessStatus,
@@ -13,45 +16,13 @@ import { useNow } from "@/lib/use-now";
 export const USAGE_FRESH_MS = 3 * 60_000;
 const USAGE_EXPIRY_MS = 15 * 60_000;
 
-const unixSeconds = z.number().int().min(0).max(253402300799);
-const usageWindow = z.object({
-  label: z.string().min(1),
-  used_percent: z.number().min(0).max(100),
-  resets_at: unixSeconds.nullable(),
-  scope: z
-    .union([
-      z.literal("account"),
-      z.object({ model: z.string().min(1).nullable() }),
-    ])
-    .optional(),
-});
+export { harnessUsageSchema, harnessUsageUpdateSchema, usageWindowSchema };
+const harnessUsage = harnessUsageSchema;
+const harnessUsageUpdate = harnessUsageUpdateSchema;
 
-const harnessUsage = z.object({
-  state: z.enum([
-    "reported",
-    "not_reported",
-    "unavailable",
-    "signed_out",
-    "identity_unknown",
-  ]),
-  identity: z.string().optional(),
-  account: z.string().nullable(),
-  plan: z.string().nullable(),
-  read_at: unixSeconds.nullable(),
-  windows: z.array(usageWindow),
-});
-
-const harnessUsageUpdate = z.object({
-  harness_id: z.string().min(1),
-  account_id: z.string().uuid().optional(),
-  generation: z.number().int().nonnegative().optional(),
-  usage: harnessUsage,
-  previous: harnessUsage.optional(),
-});
-
-export type HarnessUsage = z.infer<typeof harnessUsage>;
-export type HarnessUsageUpdate = z.infer<typeof harnessUsageUpdate>;
-export type UsageWindow = z.infer<typeof usageWindow>;
+export type HarnessUsage = z.infer<typeof harnessUsageSchema>;
+export type HarnessUsageUpdate = z.infer<typeof harnessUsageUpdateSchema>;
+export type UsageWindow = z.infer<typeof usageWindowSchema>;
 
 export function tightestUsage(windows: readonly UsageWindow[]) {
   return windows.reduce<UsageWindow | undefined>(

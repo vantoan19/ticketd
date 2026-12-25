@@ -14,17 +14,17 @@ use ticketd_core::{
     ChatAttachmentContent, ChatInputChange, ChatInputReceipt, ChatLink, ChatMessage, ChatQueueEdit,
     ChatSnapshot, Error, FailureKind, ManagedWorktreeUse, WorkspaceGuard,
 };
-use tokio::sync::{Mutex as AsyncMutex, broadcast, oneshot, watch};
+use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use crate::StopReason;
-use crate::monitor::{HarnessMonitor, HarnessUsageUpdate};
+use crate::monitor::HarnessMonitor;
 use crate::supervisor::{Command, CommandSender, Reply, Supervisor, bounded_close};
 use crate::unattended::{UnattendedChat, set_aside_first_message};
 use crate::{
-    ContextUsage, HarnessAdapter, HarnessCommand, HarnessOptions, HarnessRuntime, HarnessSettings,
-    HarnessUsage, Inspection, InteractionAnswer, InteractionKind, Problem, ProblemKind, SettingKey,
-    SettingOutcome, StartSettings, SteeringBehavior, Subscription,
+    ContextUsage, HarnessAdapter, HarnessCommand, HarnessRuntime, HarnessSettings,
+    InteractionAnswer, InteractionKind, Problem, ProblemKind, SettingKey, SettingOutcome,
+    StartSettings, SteeringBehavior, Subscription,
 };
 
 /// Provisional bounds, to be measured in #267.
@@ -854,236 +854,6 @@ impl ChatHost {
         self.inner.board.stop_listening(chat_id);
     }
 
-    pub async fn inspect(&self, harness: &str) -> Result<Inspection, HostError> {
-        let adapter = self
-            .inner
-            .adapters
-            .get(harness)
-            .ok_or_else(|| HostError::HarnessUnavailable(harness.to_owned()))?;
-        Ok(adapter.inspect().await)
-    }
-
-    pub fn usage_profiles(
-        &self,
-        harness: &str,
-    ) -> std::io::Result<(Vec<uuid::Uuid>, Option<uuid::Uuid>)> {
-        self.inner.adapters.get(harness).map_or_else(
-            || Ok((Vec::new(), None)),
-            |adapter| adapter.usage_profiles(),
-        )
-    }
-
-    /// Gives the desktop shared installation facts for account-specific checks.
-    pub async fn inspect_installation(&self, harness: &str) -> Option<crate::Installations> {
-        self.inner
-            .adapters
-            .get(harness)?
-            .inspect_installation()
-            .await
-    }
-
-    pub fn installation_fingerprint(&self, harness: &str) -> Option<u64> {
-        self.inner.adapters.get(harness)?.installation_fingerprint()
-    }
-
-    pub async fn installation_fingerprint_async(&self, harness: &str) -> Option<u64> {
-        let adapter = Arc::clone(self.inner.adapters.get(harness)?);
-        tokio::task::spawn_blocking(move || adapter.installation_fingerprint())
-            .await
-            .ok()
-            .flatten()
-    }
-
-    pub fn bind_usage_executable(
-        &self,
-        target: crate::UsageTarget,
-        path: std::path::PathBuf,
-        fingerprint: u64,
-    ) {
-        self.inner
-            .monitor
-            .bind_usage_executable(target.into(), path, fingerprint);
-    }
-
-    /// Closes any cached warm helper process bound to `target`.
-    pub async fn evict_target(&self, target: crate::HarnessTarget) {
-        if let Some(adapter) = self.inner.adapters.get(target.harness_id) {
-            adapter.evict_target(target).await;
-        }
-    }
-
-    pub async fn inspect_login(
-        &self,
-        target: crate::UsageTarget,
-        path: &std::path::Path,
-    ) -> crate::LoginState {
-        match self.inner.adapters.get(target.harness_id) {
-            Some(adapter) => adapter.inspect_login(path, target.account_id).await,
-            None => crate::LoginState::Unknown,
-        }
-    }
-
-    pub async fn read_usage(&self, harness: &str) -> Result<HarnessUsage, HostError> {
-        self.read_usage_with(harness, false).await
-    }
-
-    pub async fn force_read_usage(&self, harness: &str) -> Result<HarnessUsage, HostError> {
-        self.read_usage_with(harness, true).await
-    }
-
-    pub async fn read_usage_with(
-        &self,
-        harness: &str,
-        force: bool,
-    ) -> Result<HarnessUsage, HostError> {
-        let (&key, _) = self
-            .inner
-            .adapters
-            .get_key_value(harness)
-            .ok_or_else(|| HostError::HarnessUnavailable(harness.to_owned()))?;
-        self.read_target_usage(crate::UsageTarget::system(key), force)
-            .await
-    }
-
-    pub async fn read_target_usage(
-        &self,
-        target: crate::UsageTarget,
-        force: bool,
-    ) -> Result<HarnessUsage, HostError> {
-        if !self.inner.adapters.contains_key(target.harness_id) {
-            return Err(HostError::HarnessUnavailable(target.harness_id.to_owned()));
-        }
-        Ok(self.inner.monitor.read_usage(target.into(), force).await)
-    }
-
-    pub fn trigger_usage_refresh(&self, harness: &str) {
-        if let Some((&key, _)) = self.inner.adapters.get_key_value(harness) {
-            self.trigger_target_usage(crate::UsageTarget::system(key));
-        }
-    }
-
-    pub fn trigger_target_usage(&self, target: crate::UsageTarget) {
-        self.inner.monitor.trigger_usage(target.into());
-    }
-
-    pub fn cached_usage(&self, harness: &str) -> Option<HarnessUsage> {
-        let (&key, _) = self.inner.adapters.get_key_value(harness)?;
-        self.inner
-            .monitor
-            .cached_usage(crate::HarnessTarget::system(key))
-    }
-
-    pub fn usage_generation(&self, harness: &str) -> u64 {
-        self.inner
-            .adapters
-            .get_key_value(harness)
-            .map_or(0, |(&key, _)| {
-                self.target_usage_generation(crate::UsageTarget::system(key))
-            })
-    }
-
-    pub fn target_usage_generation(&self, target: crate::UsageTarget) -> u64 {
-        self.inner.monitor.usage_generation(target.into())
-    }
-
-    pub fn cached_usages(&self) -> Vec<HarnessUsageUpdate> {
-        self.inner.monitor.cached_usages()
-    }
-
-    pub fn usage_due_harnesses(&self, keys: &[&'static str], now: Instant) -> Vec<&'static str> {
-        let targets: Vec<_> = keys
-            .iter()
-            .copied()
-            .map(crate::UsageTarget::system)
-            .collect();
-        self.due_usage_targets(&targets, now)
-            .into_iter()
-            .map(|target| target.harness_id)
-            .collect()
-    }
-
-    pub fn due_usage_targets(
-        &self,
-        targets: &[crate::UsageTarget],
-        now: Instant,
-    ) -> Vec<crate::UsageTarget> {
-        let mapped: Vec<crate::HarnessTarget> = targets.iter().copied().map(Into::into).collect();
-        self.inner
-            .monitor
-            .due_usage_targets(&mapped, now)
-            .into_iter()
-            .map(Into::into)
-            .collect()
-    }
-
-    pub fn next_usage_refresh_at(&self, keys: &[&'static str], now: Instant) -> Option<Instant> {
-        let targets: Vec<_> = keys
-            .iter()
-            .copied()
-            .map(crate::UsageTarget::system)
-            .collect();
-        self.next_target_usage_at(&targets, now)
-    }
-
-    pub fn next_target_usage_at(
-        &self,
-        targets: &[crate::UsageTarget],
-        now: Instant,
-    ) -> Option<Instant> {
-        let mapped: Vec<crate::HarnessTarget> = targets.iter().copied().map(Into::into).collect();
-        self.inner.monitor.next_usage_refresh_at(&mapped, now)
-    }
-
-    pub fn invalidate_usage(&self, harness: &str) {
-        if let Some((&key, _)) = self.inner.adapters.get_key_value(harness) {
-            self.invalidate_target_usage(crate::UsageTarget::system(key));
-        }
-    }
-
-    pub fn invalidate_target_usage(&self, target: crate::UsageTarget) {
-        self.inner.monitor.invalidate_target_usage(target.into());
-    }
-
-    /// Clears all cached usage readings.
-    pub fn invalidate_all_usage(&self) {
-        self.inner.monitor.invalidate_all_usage();
-    }
-
-    /// Subscribes to settled harness usage updates published by the host monitor.
-    pub fn subscribe_usage(&self) -> broadcast::Receiver<HarnessUsageUpdate> {
-        self.inner.monitor.subscribe_usage()
-    }
-
-    /// Fires whenever a usage probe finishes without publishing a cache update so the
-    /// scheduler re-evaluates its deadline instead of parking indefinitely.
-    pub fn subscribe_usage_activity(&self) -> watch::Receiver<u64> {
-        self.inner.monitor.subscribe_usage_activity()
-    }
-
-    /// Takes a cache snapshot and subscribes only to updates following it.
-    pub fn usage_snapshot_and_updates(
-        &self,
-    ) -> (
-        Vec<HarnessUsageUpdate>,
-        broadcast::Receiver<HarnessUsageUpdate>,
-    ) {
-        self.inner.monitor.usage_snapshot_and_updates()
-    }
-
-    /// Records that a login check finished successfully without changing the executable binding.
-    pub fn confirm_usage_login(&self, target: crate::UsageTarget) {
-        self.inner.monitor.confirm_usage_login(target.into());
-    }
-
-    pub fn usage_login_is_current(&self, update: &HarnessUsageUpdate) -> bool {
-        self.inner.monitor.usage_login_is_current(update)
-    }
-
-    /// Invalidates usage only if this sign-in failure is still the latest observation.
-    pub fn invalidate_current_usage_login(&self, update: &HarnessUsageUpdate) -> Option<u64> {
-        self.inner.monitor.invalidate_current_usage_login(update)
-    }
-
     /// A snapshot and the updates that follow it. Attaching never starts a harness.
     pub async fn attach(&self, chat_id: &str) -> Result<(ChatView, Subscription), HostError> {
         self.attach_with_history(chat_id, None, false).await
@@ -1509,32 +1279,6 @@ impl ChatHost {
             reply,
         })
         .await
-    }
-
-    /// What the harness offers before any session: models, efforts, permissions.
-    pub async fn options(
-        &self,
-        harness: &str,
-    ) -> Result<Result<HarnessOptions, String>, HostError> {
-        let adapter = self
-            .inner
-            .adapters
-            .get(harness)
-            .ok_or_else(|| HostError::HarnessUnavailable(harness.to_owned()))?;
-        Ok(adapter.options().await)
-    }
-
-    pub async fn skills(
-        &self,
-        harness: &str,
-        folder: &std::path::Path,
-    ) -> Result<Result<Vec<crate::HarnessSkill>, String>, HostError> {
-        let adapter = self
-            .inner
-            .adapters
-            .get(harness)
-            .ok_or_else(|| HostError::HarnessUnavailable(harness.to_owned()))?;
-        Ok(adapter.skills(folder).await)
     }
 
     /// Sends input again although its first delivery is uncertain, because the person

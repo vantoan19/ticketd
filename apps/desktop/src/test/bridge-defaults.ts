@@ -128,6 +128,7 @@ export function bridgeDefault(
       return { active: [], archived: [] };
     case "chat_list":
     case "chat_harnesses":
+    case "chat_harness_snapshots":
     case "chat_harness_usage_cached":
     case "chat_linked_to":
     case "chat_ticket_agents":

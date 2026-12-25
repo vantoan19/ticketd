@@ -21,51 +21,12 @@ pub const USAGE_FAILURE_BACKOFF_MAX: Duration = Duration::from_secs(15 * 60);
 pub(crate) const USAGE_DISPLAY_TTL: Duration = Duration::from_secs(15 * 60);
 const USAGE_FAILURE_BACKOFF_INITIAL: Duration = Duration::from_secs(60);
 
-/// Identifies a device-local login without using its display name.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct UsageTarget {
-    pub harness_id: &'static str,
-    pub account_id: Option<uuid::Uuid>,
-}
-
-impl UsageTarget {
-    pub const fn system(harness_id: &'static str) -> Self {
-        Self {
-            harness_id,
-            account_id: None,
-        }
-    }
-
-    pub const fn codex(account_id: uuid::Uuid) -> Self {
-        Self {
-            harness_id: "codex",
-            account_id: Some(account_id),
-        }
-    }
-}
-
-impl From<UsageTarget> for crate::HarnessTarget {
-    fn from(target: UsageTarget) -> Self {
-        Self {
-            harness_id: target.harness_id,
-            profile_id: target.account_id,
-        }
-    }
-}
-
-impl From<crate::HarnessTarget> for UsageTarget {
-    fn from(target: crate::HarnessTarget) -> Self {
-        Self {
-            harness_id: target.harness_id,
-            account_id: target.profile_id,
-        }
-    }
-}
-
 /// A settled usage reading published by the host monitor.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Clone, serde::Serialize)]
 pub struct HarnessUsageUpdate {
     pub harness_id: &'static str,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account_id: Option<uuid::Uuid>,
     pub generation: u64,
@@ -75,6 +36,7 @@ pub struct HarnessUsageUpdate {
     pub(super) observation: u64,
     pub usage: HarnessUsage,
     /// Last successful reading if the latest failure confirmed the same identity.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous: Option<HarnessUsage>,
 }
@@ -92,6 +54,7 @@ impl HarnessUsageUpdate {
 #[derive(Clone)]
 pub struct TargetUsageSnapshot {
     pub generation: u64,
+    pub observation: u64,
     pub usage: HarnessUsage,
     /// Last successful reading retained for up to 15 minutes when the latest
     /// failure confirmed the same identity.
@@ -133,11 +96,13 @@ impl CachedUsageEntry {
     pub(super) fn snapshot(
         &self,
         generation: u64,
+        observation: u64,
         retained_previous: Option<&(HarnessUsage, Instant)>,
         now: Instant,
     ) -> TargetUsageSnapshot {
         TargetUsageSnapshot {
             generation,
+            observation,
             usage: self.usage.clone(),
             previous: retained_previous
                 .filter(|(_, expires)| {

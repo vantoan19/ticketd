@@ -1545,3 +1545,249 @@ async fn recheck_on_focus_rediscovers_not_installed_system_and_named_profiles_an
         })
     ));
 }
+
+#[tokio::test(start_paused = true)]
+async fn tick_due_skips_cold_paint_system_targets_and_retries_catalog_errors() {
+    let mut raw = ScriptedMonitorAdapter::new(&CODEX);
+    raw.supports_profiles = true;
+    raw.combines = false;
+    let work = Uuid::new_v4();
+    let catalog_ok = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let (login_tx, mut login_rx) = mpsc::unbounded_channel();
+    *raw.login_tx.lock().unwrap() = Some(login_tx);
+    *raw.profiles.lock().unwrap() = vec![work];
+    struct CatalogSwitchAdapter {
+        inner: ScriptedMonitorAdapter,
+        catalog_ok: Arc<std::sync::atomic::AtomicBool>,
+    }
+    #[async_trait]
+    impl HarnessAdapter for CatalogSwitchAdapter {
+        fn harness(&self) -> Harness {
+            self.inner.harness()
+        }
+        fn supports_profiles(&self) -> bool {
+            true
+        }
+        fn combines_readiness_and_usage(&self) -> bool {
+            false
+        }
+        fn usage_profiles(&self) -> std::io::Result<(Vec<Uuid>, Option<Uuid>)> {
+            if self.catalog_ok.load(Ordering::SeqCst) {
+                self.inner.usage_profiles()
+            } else {
+                Err(std::io::ErrorKind::PermissionDenied.into())
+            }
+        }
+        async fn inspect_installation(&self) -> Option<Installations> {
+            let insp = installed("0.177.4", LoginState::Unknown);
+            Some(Installations {
+                system: insp.clone(),
+                named: insp,
+            })
+        }
+        async fn inspect_login(&self, path: &Path, id: Option<Uuid>) -> LoginState {
+            self.inner.inspect_login(path, id).await
+        }
+        async fn inspect(&self) -> Inspection {
+            self.inner.inspect().await
+        }
+        async fn open(&self, request: OpenRequest) -> Result<OpenedRuntime, Problem> {
+            self.inner.open(request).await
+        }
+    }
+
+    let locator = Arc::new(Locator::in_memory());
+    let adapter = Arc::new(CatalogSwitchAdapter {
+        inner: raw,
+        catalog_ok: catalog_ok.clone(),
+    });
+    let monitor = Arc::new(HarnessMonitor::new(vec![adapter], locator));
+    let sys = HarnessTarget::system("codex");
+    let named = HarnessTarget::profile("codex", work);
+
+    // Without ever probing `sys`, tick_due must NOT auto-probe `sys` (only default `work`).
+    assert!(monitor.tick_due(Instant::now(), false).await.is_none());
+    let (id, reply) = login_rx.recv().await.unwrap();
+    assert_eq!(id, Some(work));
+    assert!(login_rx.try_recv().is_err());
+    reply.send(LoginState::SignedIn).unwrap();
+    tokio::task::yield_now().await;
+
+    // A catalog read error resets checked non-removed profiles to Pending and schedules retry.
+    catalog_ok.store(false, Ordering::SeqCst);
+    let retry_at = monitor.tick_due(Instant::now(), false).await;
+    assert_eq!(retry_at, Some(Instant::now() + READINESS_RETRY_DELAY));
+    assert_eq!(
+        monitor.snapshot(named).unwrap().readiness,
+        TargetState::Pending
+    );
+    assert_eq!(
+        monitor.snapshot(sys).unwrap().readiness,
+        TargetState::Pending
+    );
+    assert!(login_rx.try_recv().is_err());
+
+    // Tracking a previously unseen profile ID that is absent from the live catalog marks it Removed.
+    catalog_ok.store(true, Ordering::SeqCst);
+    let unknown_removed_id = Uuid::new_v4();
+    let tracked = monitor.track_profiles("codex", HashSet::from([unknown_removed_id]));
+    assert_eq!(tracked.len(), 1);
+    assert!(tracked[0].removed);
+    assert_eq!(tracked[0].readiness, TargetState::Removed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn probe_system_harnesses_coalesces_forced_calls_and_refreshes_path_once() {
+    let raw = ScriptedMonitorAdapter::new(&CODEX);
+    let (probe_tx, mut probe_rx) = mpsc::unbounded_channel();
+    *raw.probe_tx.lock().unwrap() = Some(probe_tx);
+    let path_calls = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&path_calls);
+    let locator = Arc::new(Locator::with_path_refresher(Arc::new(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+        Some("/fresh/bin".to_owned())
+    })));
+    let monitor = Arc::new(HarnessMonitor::new(vec![Arc::new(raw)], locator));
+
+    let f1 = tokio::spawn({
+        let m = monitor.clone();
+        async move { m.probe_system_harnesses(true).await }
+    });
+    let f2 = tokio::spawn({
+        let m = monitor.clone();
+        async move { m.probe_system_harnesses(true).await }
+    });
+    let (_target, reply) = probe_rx.recv().await.unwrap();
+    assert!(
+        reply
+            .send(TargetProbe {
+                inspection: installed("0.177.4", LoginState::SignedIn),
+                usage: None,
+                options: None,
+            })
+            .is_ok()
+    );
+    assert!(probe_rx.try_recv().is_err());
+    let (r1, r2) = (f1.await.unwrap(), f2.await.unwrap());
+    assert_eq!(r1.len(), 1);
+    assert_eq!(r2.len(), 1);
+    assert_eq!(path_calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn force_refresh_all_non_combined_queues_usage_behind_in_flight_auto_probe() {
+    let mut raw = ScriptedMonitorAdapter::new(&CODEX);
+    raw.combines = false;
+    let (usage_tx, mut usage_rx) = mpsc::unbounded_channel();
+    *raw.usage_tx.lock().unwrap() = Some(usage_tx);
+    let adapter = Arc::new(raw);
+    let monitor = Arc::new(HarnessMonitor::new(
+        vec![adapter.clone()],
+        Arc::new(Locator::in_memory()),
+    ));
+    let sys = HarnessTarget::system("codex");
+    let _ = monitor.probe_target(sys, true, false).await;
+
+    let auto = tokio::spawn({
+        let m = monitor.clone();
+        async move { m.read_usage(sys, false).await }
+    });
+    let (_t1, auto_reply) = usage_rx.recv().await.unwrap();
+
+    let forced = tokio::spawn({
+        let m = monitor.clone();
+        async move { m.force_refresh_all().await }
+    });
+    tokio::task::yield_now().await;
+    assert!(usage_rx.try_recv().is_err());
+
+    assert!(
+        auto_reply
+            .send(reported_usage("id", "Session", 10.0, 10, None))
+            .is_ok()
+    );
+    assert_eq!(auto.await.unwrap().read_at, Some(10));
+
+    let (_t2, forced_reply) = usage_rx.recv().await.unwrap();
+    assert!(
+        forced_reply
+            .send(reported_usage("id", "Session", 20.0, 20, None))
+            .is_ok()
+    );
+    let snaps = forced.await.unwrap();
+    assert_eq!(snaps[0].usage.as_ref().unwrap().usage.read_at, Some(20));
+    assert_eq!(adapter.usage_calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn check_installations_invalidates_replaced_fingerprint_and_focus_refresh_keeps_ready() {
+    let raw = ScriptedMonitorAdapter::new(&CODEX);
+    let fp = Arc::clone(&raw.fingerprint);
+    let (probe_tx, mut probe_rx) = mpsc::unbounded_channel();
+    *raw.probe_tx.lock().unwrap() = Some(probe_tx);
+    let (entered_tx, entered_rx) = oneshot::channel();
+    let entered = Arc::new(Mutex::new(Some(entered_tx)));
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let release = Arc::new(Mutex::new(release_rx));
+    let locator = Arc::new(Locator::with_path_refresher(Arc::new(move || {
+        if let Some(tx) = entered.lock().unwrap().take() {
+            let _ = tx.send(());
+        }
+        let _ = release.lock().unwrap().recv();
+        Some("/new/bin".to_owned())
+    })));
+    let monitor = Arc::new(HarnessMonitor::new(vec![Arc::new(raw)], locator));
+    let sys = HarnessTarget::system("codex");
+
+    // Seed NotInstalled, start focus refresh, turn Ready mid-await -> must stay Ready.
+    let seed = tokio::spawn({
+        let m = monitor.clone();
+        async move { m.probe_target(sys, true, false).await }
+    });
+    let (_, r1) = probe_rx.recv().await.unwrap();
+    assert!(
+        r1.send(TargetProbe {
+            inspection: Inspection::NotInstalled,
+            usage: None,
+            options: None,
+        })
+        .is_ok()
+    );
+    let _ = seed.await.unwrap();
+
+    let focus = tokio::spawn({
+        let m = monitor.clone();
+        async move { m.refresh_not_installed_on_focus().await }
+    });
+    entered_rx.await.unwrap();
+
+    let ready = tokio::spawn({
+        let m = monitor.clone();
+        async move { m.probe_target(sys, true, false).await }
+    });
+    let (_, r2) = probe_rx.recv().await.unwrap();
+    assert!(
+        r2.send(TargetProbe {
+            inspection: installed("0.177.4", LoginState::SignedIn),
+            usage: None,
+            options: None,
+        })
+        .is_ok()
+    );
+    let _ = ready.await.unwrap();
+
+    release_tx.send(()).unwrap();
+    focus.await.unwrap();
+    assert!(matches!(
+        monitor.snapshot(sys).unwrap().readiness,
+        TargetState::Inspected(Inspection::Installed { .. })
+    ));
+
+    // Replacing installation fingerprint invalidates back to Pending.
+    fp.store(2, Ordering::SeqCst);
+    monitor.check_installations().await;
+    assert_eq!(
+        monitor.snapshot(sys).unwrap().readiness,
+        TargetState::Pending
+    );
+}

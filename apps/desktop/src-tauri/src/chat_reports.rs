@@ -333,6 +333,7 @@ fn option_view(option: &ticketd_chat_host::SettingOption) -> SettingOptionView {
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ModelChoiceView {
     #[serde(flatten)]
@@ -345,6 +346,7 @@ pub struct ModelChoiceView {
 
 /// What New Chat's picker offers for one harness before any session: what the
 /// installed harness itself reported.
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HarnessOptionsView {
     pub harness_id: String,

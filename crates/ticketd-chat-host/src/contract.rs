@@ -183,10 +183,12 @@ pub struct LiveRateLimitUpdate {
 }
 
 /// A device-local account observation from the harness, independent of any Chat.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Clone, serde::Serialize)]
 pub struct HarnessUsage {
     pub state: UsageState,
     /// An opaque, process-local key to distinguish accounts with the same display name.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub identity: Option<String>,
     pub account: Option<String>,
@@ -209,6 +211,7 @@ impl HarnessUsage {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UsageState {
@@ -219,6 +222,7 @@ pub enum UsageState {
     IdentityUnknown,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Clone, serde::Serialize)]
 pub struct UsageWindow {
     pub label: String,
@@ -226,10 +230,12 @@ pub struct UsageWindow {
     /// Unix seconds, when the harness supplies a reset.
     pub resets_at: Option<u64>,
     /// Scope backed by provider identifiers. An absent scope makes no applicability claim.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scope: Option<UsageScope>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UsageScope {

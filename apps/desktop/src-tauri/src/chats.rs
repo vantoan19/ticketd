@@ -42,8 +42,9 @@ use crate::folder_probe;
 
 mod readiness;
 use crate::ticket_agents::{self, TicketAgentView};
-pub(crate) use readiness::HarnessReadiness;
-use readiness::Readiness;
+pub(crate) use readiness::{HarnessReadiness, HarnessSnapshotView, LiveProfiles};
+#[cfg(test)]
+pub(crate) use readiness::{TargetCatalogView, TargetUsageView};
 use ticketd_chat_host::attention::Rank;
 use ticketd_chat_host::conditions::{ChatProblemKind, HarnessState, HarnessWord};
 
@@ -86,7 +87,6 @@ pub(crate) fn live_requests_outside(
 const MAX_TEXT_BYTES: usize = 1024 * 1024;
 const MAX_LAST_MESSAGES: usize = 200;
 const HISTORY_ITEMS: usize = 10_000;
-use ticketd_chat_host::OPTIONS_TTL;
 const RESTORING_WORKSPACE: &str =
     "The workspace is being restored from a backup. Try again when it has finished.";
 
@@ -118,20 +118,6 @@ impl ChatFailure {
         });
         self
     }
-}
-
-fn codex_profile_adapter(
-    harness_id: &str,
-    id: uuid::Uuid,
-    locator: &Arc<ticketd_chat_host::cli::Locator>,
-) -> Outcome<ticketd_chat_host::CodexAdapter> {
-    if harness_id != "codex" {
-        return Err(failed("A Codex account can only be used with Codex."));
-    }
-    ticketd_chat_host::CodexAdapter::new()
-        .with_locator(Arc::clone(locator))
-        .for_account(id)
-        .ok_or_else(|| failed("This Codex account is unavailable. Check Accounts in Settings."))
 }
 
 fn failed(message: impl Into<String>) -> ChatFailure {
@@ -532,6 +518,7 @@ pub struct HarnessInfo {
     id: &'static str,
     name: &'static str,
     mark_id: &'static str,
+    supports_profiles: bool,
     editing_agent_aliases: &'static [&'static str],
     unattended: Option<ticketd_core::harnesses::UnattendedCapabilities>,
     permissions: &'static [ticketd_core::harnesses::PermissionChoice],
@@ -548,6 +535,7 @@ impl From<Harness> for HarnessInfo {
             id: descriptor.key.as_str(),
             name: descriptor.name,
             mark_id: descriptor.mark_id,
+            supports_profiles: descriptor.supports_profiles,
             editing_agent_aliases: descriptor.editing_agent_aliases,
             unattended,
             permissions: descriptor.permissions,
@@ -1292,26 +1280,6 @@ impl ReviewDelivery {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
-struct UsageBinding {
-    version: Option<String>,
-    path: Option<String>,
-}
-
-#[derive(Default)]
-struct OptionsCache {
-    /// Incremented whenever options are invalidated or a refresh begins, so an older
-    /// in-flight probe cannot restore invalidated options or overwrite a newer probe.
-    generation: u64,
-    cached: Option<CachedOptions>,
-}
-
-struct CachedOptions {
-    version: Option<String>,
-    asked_at: Instant,
-    view: HarnessOptionsView,
-}
-
 pub struct Chats {
     open_workspace: WorkspaceOpener,
     adapters: Vec<Arc<dyn HarnessAdapter>>,
@@ -1337,19 +1305,11 @@ pub struct Chats {
     focused: AtomicBool,
     /// Settings > Attention > Chat notifications. The interface keeps the choice.
     notify: AtomicBool,
-    /// What each harness offered when last asked, with the version and time it was
-    /// asked at: probing starts a harness process, so it is reused for `OPTIONS_TTL`
-    /// while the version stays the same.
-    options: Mutex<HashMap<&'static str, OptionsCache>>,
-    /// The version each harness reported at its last check.
-    versions: Mutex<HashMap<&'static str, Option<String>>>,
     /// Shared CLI discovery, fingerprinting, version cache, and picker metadata store.
     locator: Arc<ticketd_chat_host::cli::Locator>,
-    /// Usage-capable harnesses' last observed ready binding.
-    /// `Some(Some(_))` means ready; `Some(None)` means checked and not ready.
-    readiness: Readiness,
-    usage_bindings: Mutex<HashMap<ticketd_chat_host::UsageTarget, Option<UsageBinding>>>,
-    /// Signals the desktop harness usage scheduler when focus, readiness, or host state moves.
+    /// Named profiles kept alive by running Chats, synced into `HarnessMonitor`.
+    live_profiles: Mutex<LiveProfiles>,
+    /// Signals the desktop harness usage scheduler when focus or host state moves.
     usage_wake: watch::Sender<u64>,
     built_rows: Mutex<BuiltRows>,
     projects: watch::Sender<Arc<Vec<Project>>>,
@@ -1373,14 +1333,14 @@ impl Drop for RestoreAdmission<'_> {
             let mut restore = lock(&self.0.restore_state);
             let host = self.0.started_host();
             if let Some(host) = &host {
-                host.invalidate_all_usage();
+                host.monitor().invalidate_all_usage();
                 host.finish_restore();
             }
             restore.replacing = false;
             host
         };
         if let Some(host) = host {
-            self.0.resume_usage_after_invalidation(&host);
+            host.monitor().resume_usage_after_invalidation();
         }
         self.0.wake_usage();
     }
@@ -1427,11 +1387,8 @@ impl Chats {
             focused: AtomicBool::new(true),
             // Wait for the page to report the saved notification preference.
             notify: AtomicBool::new(false),
-            options: Mutex::new(HashMap::new()),
-            versions: Mutex::new(HashMap::new()),
-            readiness: Readiness::default(),
             locator,
-            usage_bindings: Mutex::new(HashMap::new()),
+            live_profiles: Mutex::default(),
             usage_wake: watch::channel(0).0,
             built_rows: Mutex::default(),
             projects: watch::channel(Arc::new(Vec::new())).0,
@@ -1689,7 +1646,7 @@ impl Chats {
     pub async fn quit(&self) -> Vec<UnconfirmedCleanup> {
         let unconfirmed = match self.started_host() {
             Some(host) => {
-                host.invalidate_all_usage();
+                host.monitor().invalidate_all_usage();
                 host.quit().await
             }
             None => Vec::new(),
@@ -1701,7 +1658,7 @@ impl Chats {
     pub fn cancel_quit(&self) {
         if let Some(host) = self.started_host() {
             host.cancel_quit();
-            self.resume_usage_after_invalidation(&host);
+            host.monitor().resume_usage_after_invalidation();
         }
         self.wake_usage();
     }
@@ -1762,12 +1719,13 @@ impl Chats {
             visible
         };
         self.wake_usage();
-        if focused && self.has_not_installed_harnesses() {
-            let chats = Arc::clone(self);
+        if focused
+            && let Some(host) = self.started_host()
+            && host.monitor().has_not_installed()
+        {
+            let monitor = Arc::clone(host.monitor());
             tokio::spawn(async move {
-                for id in chats.refresh_not_installed_harnesses().await {
-                    chats.invalidate_if_not_installed(id);
-                }
+                monitor.refresh_not_installed_on_focus().await;
             });
         }
         for (chat_id, id) in visible {
@@ -2171,23 +2129,21 @@ impl Chats {
     pub async fn read_usage(
         &self,
         harness_id: &str,
+        account_id: Option<uuid::Uuid>,
         force: bool,
     ) -> Outcome<ticketd_chat_host::HarnessUsage> {
-        let host = self.host()?;
-        if harness_id == "codex" {
-            self.check_codex_installation_async(&host).await;
+        let (_, host, target) = self.resolve_harness_target(harness_id, account_id, || {
+            "Could not read agent usage.".to_owned()
+        })?;
+        if host.monitor().adapter(target.harness_id).is_none() {
+            return Err(failed("Could not read agent usage."));
         }
-        host.read_usage_with(harness_id, force)
-            .await
-            .map_err(|_| failed("Could not read agent usage."))
+        Ok(host.monitor().read_usage(target, force).await)
     }
 
     pub fn cached_usages(&self) -> Vec<ticketd_chat_host::HarnessUsageUpdate> {
         self.started_host()
-            .map(|host| {
-                self.check_codex_installation(&host);
-                host.cached_usages()
-            })
+            .map(|host| host.monitor().cached_usages())
             .unwrap_or_default()
     }
 
@@ -2225,93 +2181,53 @@ impl Chats {
         self.catalog().into_iter().map(HarnessInfo::from).collect()
     }
 
-    fn invalidate_options(&self, id: &'static str) {
-        let mut options = lock(&self.options);
-        let entry = options.entry(id).or_default();
-        entry.generation = entry.generation.wrapping_add(1);
-        entry.cached = None;
-    }
-
     /// What the installed harness offers before a session: its models with their
-    /// efforts and its permission modes, as it reported them. Reused for
-    /// `OPTIONS_TTL` while the version stays the same; nothing is sent to a model.
+    /// efforts and its permission modes, as it reported them. Cached and coalesced
+    /// per target in `HarnessMonitor`; nothing is sent to a model.
     pub async fn chat_options(
         &self,
         harness_id: &str,
         account: Option<uuid::Uuid>,
     ) -> Outcome<HarnessOptionsView> {
-        let Some(id) = account else {
-            return self.options(harness_id).await;
-        };
-        let options = codex_profile_adapter(harness_id, id, &self.locator)?
-            .options()
-            .await;
-        Ok(chat_reports::options_view("codex", "Codex", options))
+        self.chat_options_with(harness_id, account, false).await
     }
 
-    pub async fn options(&self, harness_id: &str) -> Outcome<HarnessOptionsView> {
-        let host = self.host()?;
-        let descriptor = self
-            .catalog()
-            .into_iter()
-            .find(|descriptor| descriptor.key.as_str() == harness_id)
-            .ok_or_else(|| failed(self.unavailable(harness_id)))?;
-        let id = descriptor.key.as_str();
-        let name = descriptor.name;
-        let version = lock(&self.versions).get(id).cloned().flatten();
-        let generation = {
-            let mut options = lock(&self.options);
-            let entry = options.entry(id).or_default();
-            if let Some(cached) = &entry.cached
-                && cached.version == version
-                && cached.asked_at.elapsed() < OPTIONS_TTL
-            {
-                return Ok(cached.view.clone());
-            }
-            entry.generation = entry.generation.wrapping_add(1);
-            entry.generation
-        };
-        let reported = host.options(id).await.map_err(ChatFailure::from)?;
-        let snapshot_to_save = reported.as_ref().ok().cloned();
-        let view = chat_reports::options_view(id, name, reported);
-        let should_persist = {
-            let mut options = lock(&self.options);
-            let entry = options.entry(id).or_default();
-            if entry.generation == generation {
-                // A failed probe is asked again next time rather than remembered.
-                if view.unavailable.is_none() {
-                    entry.cached = Some(CachedOptions {
-                        version: version.clone(),
-                        asked_at: Instant::now(),
-                        view: view.clone(),
-                    });
-                    true
-                } else {
-                    entry.cached = None;
-                    false
-                }
-            } else {
-                false
-            }
-        };
-        if should_persist
-            && let Some(opts) = snapshot_to_save
-            && !opts.models.is_empty()
-        {
-            self.locator
-                .save_picker_metadata_async(id, version, opts)
-                .await;
+    pub async fn chat_options_with(
+        &self,
+        harness_id: &str,
+        account: Option<uuid::Uuid>,
+        force: bool,
+    ) -> Outcome<HarnessOptionsView> {
+        let (descriptor, host, target) =
+            self.resolve_harness_target(harness_id, account, || self.unavailable(harness_id))?;
+        if host.monitor().adapter(target.harness_id).is_none() {
+            return Err(failed(self.unavailable(harness_id)));
         }
-        Ok(view)
+        let reported = host.monitor().options(target, force).await;
+        Ok(chat_reports::options_view(
+            descriptor.key.as_str(),
+            descriptor.name,
+            reported,
+        ))
     }
 
-    pub async fn skills(
+    #[cfg(test)]
+    pub async fn options(&self, harness_id: &str) -> Outcome<HarnessOptionsView> {
+        self.chat_options_with(harness_id, None, false).await
+    }
+
+    pub async fn skills_with(
         &self,
         harness_id: &str,
         folder: Option<&str>,
-        codex_account: Option<uuid::Uuid>,
+        account_id: Option<uuid::Uuid>,
+        force: bool,
     ) -> Outcome<Vec<ticketd_chat_host::HarnessSkill>> {
-        let host = self.host()?;
+        let (_, host, target) =
+            self.resolve_harness_target(harness_id, account_id, || self.unavailable(harness_id))?;
+        if host.monitor().adapter(target.harness_id).is_none() {
+            return Err(failed(self.unavailable(harness_id)));
+        }
         let folder = if let Some(folder) = folder {
             PathBuf::from(folder_argument(folder)?)
         } else {
@@ -2322,13 +2238,10 @@ impl Chats {
             })?;
             folder
         };
-        if let Some(id) = codex_account {
-            return codex_profile_adapter(harness_id, id, &self.locator)?
-                .skills(&folder)
-                .await
-                .map_err(failed);
-        }
-        host.skills(harness_id, &folder).await?.map_err(failed)
+        host.monitor()
+            .skills(target, &folder, force)
+            .await
+            .map_err(failed)
     }
 
     /// The Project whose checkout holds `path`, for New Chat's folder button.
@@ -2385,8 +2298,13 @@ impl Chats {
             permission: input.permission,
             ..StartSettings::default()
         };
-        if input.codex_account_id.is_some() && input.harness_id != "codex" {
-            return Err(failed("A Codex account can only be used with Codex."));
+        if input.codex_account_id.is_some()
+            && !self
+                .catalog()
+                .into_iter()
+                .any(|d| d.key.as_str() == input.harness_id && d.supports_profiles)
+        {
+            return Err(failed("Named accounts are not supported by this Harness."));
         }
         let saved_account = self.workspace()?.chat_creation_account(&create)?;
         let has_receipt = saved_account.is_some();
@@ -4098,12 +4016,34 @@ impl Chats {
             .find(|descriptor| descriptor.key.as_str() == chat.harness)
             .ok_or_else(|| failed(format!("unknown harness '{}'", chat.harness)))?;
         let target = chat.codex_account.as_ref().map_or_else(
-            || ticketd_chat_host::UsageTarget::system(descriptor.key.as_str()),
-            |account| ticketd_chat_host::UsageTarget::codex(account.id),
+            || ticketd_chat_host::HarnessTarget::system(descriptor.key.as_str()),
+            |account| {
+                ticketd_chat_host::HarnessTarget::profile(descriptor.key.as_str(), account.id)
+            },
         );
-        let status = self
-            .read_harness_readiness(descriptor, target, true)
-            .await?;
+        let mut tracker = Tracker::from_items(&items);
+        if let Some(turn) = latest_turn {
+            tracker.note(&ChatItem::Turn(turn));
+        }
+        let quota_failed = tracker.failed_turn().is_some_and(|turn| {
+            matches!(
+                TurnEnding::of(turn),
+                Some(TurnEnding::Failed {
+                    kind: ProblemKind::QuotaExhausted,
+                    ..
+                })
+            )
+        });
+        let status = if host.monitor().adapter(target.harness_id).is_none() {
+            self.unavailable_status(descriptor)
+        } else {
+            let snapshot = host
+                .monitor()
+                .probe_target(target, true, quota_failed)
+                .await;
+            self.status_from_snapshot(descriptor, &snapshot)
+                .unwrap_or_else(|| self.unavailable_status(descriptor))
+        };
         if !status.usable || (chat.codex_account.is_some() && status.status != HarnessState::Ready)
         {
             let message = match (&chat.codex_account, status.status) {
@@ -4128,23 +4068,7 @@ impl Chats {
                 result => result?,
             }
         }
-        let mut tracker = Tracker::from_items(&items);
-        if let Some(turn) = latest_turn {
-            tracker.note(&ChatItem::Turn(turn));
-        }
         if let Some(turn) = tracker.failed_turn() {
-            if status.supports_usage
-                && status.status == HarnessState::Ready
-                && matches!(
-                    TurnEnding::of(turn),
-                    Some(TurnEnding::Failed {
-                        kind: ProblemKind::QuotaExhausted,
-                        ..
-                    })
-                )
-            {
-                let _ = host.read_target_usage(target, true).await;
-            }
             // A sign-in the probe cannot see is not shown to be in order by it.
             let signed_out = matches!(
                 TurnEnding::of(turn),
