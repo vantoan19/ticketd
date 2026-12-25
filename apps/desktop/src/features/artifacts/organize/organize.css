@@ -80,20 +80,6 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.artifact-choices {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.artifact-choices legend {
-  margin-block-end: 8px;
-}
-.artifact-choices label,
 .artifact-link-pin {
   display: flex;
   align-items: center;
