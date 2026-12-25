@@ -12,6 +12,7 @@ mod artifact_design;
 mod artifact_discovery;
 mod artifact_grouping;
 mod artifact_grouping_sync;
+mod artifact_library;
 mod artifact_links;
 mod artifact_review;
 mod artifact_revisions;
