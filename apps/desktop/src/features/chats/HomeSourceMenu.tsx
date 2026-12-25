@@ -1,5 +1,5 @@
 /** The plus of a new Home Chat: everything a person can bring into it. */
-import { useRef, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -22,10 +22,8 @@ export function HomeSourceMenu({
 }) {
   // A choice that opens a popover keeps the menu from taking the focus back,
   // which would close it.
-  const handedOff = useRef(false);
-  const handoff = () => {
-    handedOff.current = true;
-  };
+  const [handedOff, setHandedOff] = useState(false);
+  const handoff = () => setHandedOff(true);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -42,8 +40,8 @@ export function HomeSourceMenu({
       <DropdownMenuContent
         align="start"
         onCloseAutoFocus={(event) => {
-          if (!handedOff.current) return;
-          handedOff.current = false;
+          if (!handedOff) return;
+          setHandedOff(false);
           event.preventDefault();
         }}
       >
