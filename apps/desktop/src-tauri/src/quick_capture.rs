@@ -557,8 +557,11 @@ pub fn apply_shortcut(app: &AppHandle, shortcut: Option<&str>) -> ShortcutStatus
 pub fn start(app: &AppHandle) {
     app.manage(QuickCaptureState::default());
     crate::quick_capture_uploads::start(app);
-    let prefs = crate::quick_capture_prefs::current(app);
-    let _ = apply_shortcut(app, prefs.shortcut.as_deref());
+    #[cfg(not(feature = "perf-lab"))]
+    {
+        let prefs = crate::quick_capture_prefs::current(app);
+        let _ = apply_shortcut(app, prefs.shortcut.as_deref());
+    }
 }
 
 /// Handles blur-to-hide and close-to-hide events for the `"quick-capture"` window.

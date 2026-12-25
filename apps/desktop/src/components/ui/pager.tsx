@@ -1,5 +1,5 @@
-import { LoaderCircle } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import "./patterns.css";
 
 /**
@@ -37,7 +37,9 @@ export function Pager({
         {/* The label keeps the button's width while the spinner stands in. */}
         <span className={loading ? "invisible" : undefined}>{label}</span>
         {loading && (
-          <LoaderCircle className="absolute animate-spin" aria-hidden="true" />
+          <span className="absolute inline-flex">
+            <Spinner aria-hidden="true" />
+          </span>
         )}
       </Button>
     </div>

@@ -54,11 +54,22 @@ export function widthTokens(width: number): string {
   ].join(" ");
 }
 
+/** A hidden pane keeps its breakpoints: without them, showing it again would style and
+    lay out its whole subtree twice. */
 function write(element: Element, width: number) {
   const tokens = widthTokens(width);
-  if (element.getAttribute("data-width") === tokens) return;
-  if (tokens) element.setAttribute("data-width", tokens);
-  else element.removeAttribute("data-width");
+  if (tokens && element.getAttribute("data-width") !== tokens)
+    element.setAttribute("data-width", tokens);
+}
+
+/** The content-box width, as the observer reports it. */
+function contentWidth(pane: Element): number {
+  const { paddingLeft, paddingRight } = getComputedStyle(pane);
+  return (
+    pane.clientWidth -
+    (parseFloat(paddingLeft) || 0) -
+    (parseFloat(paddingRight) || 0)
+  );
 }
 
 /**
@@ -76,16 +87,29 @@ export function installWidthQueries(root: ParentNode = document): () => void {
   const sizes = new ResizeObserver((entries) => {
     for (const entry of entries) write(entry.target, entry.contentRect.width);
   });
+  const mounted = new Set<Element>();
   const add = (element: Element) => {
-    if (observed.has(element)) return;
-    observed.add(element);
-    sizes.observe(element);
+    if (!observed.has(element)) mounted.add(element);
   };
   const scan = (node: ParentNode) => {
     if (node instanceof Element && node.matches(WIDTH_PANES)) add(node);
     for (const pane of node.querySelectorAll(WIDTH_PANES)) add(pane);
   };
+  // Measured here too, before the first paint styles what the panes hold: the
+  // observer reports after it, and new breakpoints would style it all again.
+  const start = () => {
+    const widths = [...mounted].map(
+      (pane) => [pane, contentWidth(pane)] as const,
+    );
+    mounted.clear();
+    for (const [pane, width] of widths) {
+      observed.add(pane);
+      write(pane, width);
+      sizes.observe(pane);
+    }
+  };
   scan(root);
+  start();
   const mounts = new MutationObserver((records) => {
     let removed = false;
     for (const record of records) {
@@ -100,6 +124,7 @@ export function installWidthQueries(root: ParentNode = document): () => void {
       )
         add(record.target);
     }
+    start();
     if (!removed) return;
     for (const element of observed)
       if (!element.isConnected) {

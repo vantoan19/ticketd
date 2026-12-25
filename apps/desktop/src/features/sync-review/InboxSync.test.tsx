@@ -5,11 +5,11 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
+import { renderWithReads as render } from "@/test/render-with-reads";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { hostFailure, syncStatus } from "@/features/sync/sync-fixtures";

@@ -6,6 +6,7 @@ import { expect, test, vi } from "vitest";
 import { coldTokenCache } from "@/test/motion-tokens";
 import { MotionProvider } from "@/components/ui/motion";
 import type { StatusCounts, Ticket } from "@/lib/api/client";
+import { Visibility } from "@/lib/workspace-reads";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { frames } from "@/test/motion-clock";
 import {
@@ -70,6 +71,7 @@ function List({
   cascade = false,
   onCascaded,
   grouped = false,
+  hidden = false,
 }: {
   tickets: Ticket[];
   selected?: string | null;
@@ -77,23 +79,26 @@ function List({
   cascade?: boolean;
   onCascaded?: () => void;
   grouped?: boolean;
+  hidden?: boolean;
 }) {
   return (
     <MotionProvider>
       <TestReads>
-        <TicketList
-          tickets={tickets}
-          selected={selected}
-          onOpen={vi.fn()}
-          bulkSelection={[]}
-          onToggle={vi.fn()}
-          selectable
-          scope={scope}
-          cascade={cascade}
-          {...(onCascaded && { onCascaded })}
-          {...(grouped && { grouping: { counts: noCounts } })}
-          {...(empty && { empty: <p>{empty}</p> })}
-        />
+        <Visibility hidden={hidden}>
+          <TicketList
+            tickets={tickets}
+            selected={selected}
+            onOpen={vi.fn()}
+            bulkSelection={[]}
+            onToggle={vi.fn()}
+            selectable
+            scope={scope}
+            cascade={cascade}
+            {...(onCascaded && { onCascaded })}
+            {...(grouped && { grouping: { counts: noCounts } })}
+            {...(empty && { empty: <p>{empty}</p> })}
+          />
+        </Visibility>
       </TestReads>
     </MotionProvider>
   );
@@ -148,6 +153,14 @@ test("a trashed row stays while it fades and its space closes", async () => {
   await testbed.advance(EXIT_MS - 10);
   expect(screen.queryByText("Ticket 2")).not.toBeNull();
   await testbed.advance(SETTLED_MS);
+  expect(screen.queryByText("Ticket 2")).toBeNull();
+});
+
+test("a row that left while the list was hidden is gone once the list is back", async () => {
+  const { rerender } = render(<List tickets={tickets(3)} />);
+  rerender(<List tickets={tickets(3)} hidden />);
+  rerender(<List tickets={[ticket(1), ticket(3)]} />);
+  await frames();
   expect(screen.queryByText("Ticket 2")).toBeNull();
 });
 
@@ -278,7 +291,7 @@ test.each([false, true])(
   },
 );
 
-test("the stylesheet closes the list's padding on the smooth spring", () => {
+test("the stylesheet closes an emptied list's padding on the smooth spring, and moves it at once otherwise", () => {
   const css = readFileSync(join(__dirname, "ticket-list.css"), "utf8").replace(
     /\/\*[\s\S]*?\*\//g,
     "",
@@ -286,9 +299,11 @@ test("the stylesheet closes the list's padding on the smooth spring", () => {
   const rule = (selector: string) =>
     css.split("}").find((block) => block.trim().startsWith(selector + " {")) ??
     "";
-  expect(rule(".ticket-rows")).toContain(
+  expect(rule(".ticket-list .ticket-rows[data-empty]")).toContain(
     "transition: padding var(--spring-smooth-t) var(--spring-smooth)",
   );
+  // An eased padding lays the whole list out again on every frame.
+  expect(rule(".ticket-rows")).not.toContain("transition");
 });
 
 test("an empty list shows its empty state at once, without fading in", () => {

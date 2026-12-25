@@ -74,7 +74,7 @@ function Button({
   size = "default",
   asChild = false,
   readOnly = false,
-  busy = false,
+  busy,
   onClick,
   ref,
   ...props
@@ -95,7 +95,8 @@ function Button({
   const idleWidth = React.useRef(0);
   React.useLayoutEffect(() => {
     const node = own.current;
-    if (!node) return;
+    // Reading the width lays out the page: only a button that can become busy does.
+    if (!node || busy === undefined) return;
     if (busy) {
       if (idleWidth.current) node.style.minWidth = `${idleWidth.current}px`;
     } else {

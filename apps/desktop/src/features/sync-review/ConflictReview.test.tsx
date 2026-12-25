@@ -2,9 +2,9 @@ import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
 
 import {
+  act,
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
 } from "@testing-library/react";
@@ -15,7 +15,9 @@ import {
   type Conflict,
   type ConflictSummary,
 } from "@/lib/sync-review-api";
-import { WorkspaceChangeProvider } from "@/lib/workspace-change";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { TestReads } from "@/lib/workspace-reads/testing";
+import { renderWithReads as render } from "@/test/render-with-reads";
 import { ConflictReview } from "./ConflictReview";
 import { dayTime } from "./labels";
 
@@ -516,15 +518,15 @@ test("the keyboard starts on the first choice, and reaches Save before Later", a
 });
 
 test("a review that a newer change settles while open says so and stays open", async () => {
-  const view = (change: number) => (
-    <WorkspaceChangeProvider value={change}>
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
       <ConflictReview conflict={summary} onClose={onClose} />
-    </WorkspaceChangeProvider>
+    </TestReads>,
   );
-  const { rerender } = render(view(0));
   await screen.findByRole("radio", { name: /Status from this desktop/ });
   vi.mocked(syncReview.conflicts).mockResolvedValue([]);
-  rerender(view(1));
+  await act(async () => signal.change());
   expect((await screen.findByRole("status")).textContent).toContain(
     "A newer change settled this while it was open",
   );

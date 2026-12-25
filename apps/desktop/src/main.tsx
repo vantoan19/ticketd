@@ -130,6 +130,7 @@ if (isQuickCaptureWindow) {
     { createHostChatClient },
     { DraftRecoveryProvider },
     { AppWebLinkProvider },
+    { showAnswersByFrame },
   ] = await Promise.all([
     import("@/app/App"),
     import("@/components/ui/motion"),
@@ -137,12 +138,14 @@ if (isQuickCaptureWindow) {
     import("@/features/chats/host-client"),
     import("@/lib/draft-recovery"),
     import("@/features/tabs/browser/AppWebLinkProvider"),
+    import("@/lib/workspace-reads"),
     Promise.resolve(window.ticketdThemePainted).catch(() => undefined),
   ]).catch((error: unknown) => {
     showStartupFailure();
     throw error;
   });
   void windowClient.booted();
+  showAnswersByFrame();
   // The large panes' breakpoints, measured instead of container-queried (dialogs
   // portal outside the root, so the whole body).
   installWidthQueries(document.body);

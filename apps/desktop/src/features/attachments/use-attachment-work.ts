@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { LibraryTagFilter } from "@/lib/api/library-tag-filter";
 import { useGroupFolds } from "@/components/ui/use-grouped-list";
 import type { AttachmentBrowseType } from "@/lib/api/attachments";
@@ -87,32 +87,31 @@ export function useAttachmentWork(
     ...unusedPage,
     rows: applyAttachmentOpens(unusedPage.rows, openedHere),
   };
+  const filtered = Boolean(tagFilter || fileType !== "all");
   /** Groups the person has asked to see in full. */
   const [whole, setWhole] = useState<ReadonlySet<string>>(() => new Set());
-  const groups = (work?.groups ?? []).map((group) => {
-    const id = group.plan ? `plan:${group.plan.id}` : "open-tickets";
-    const files = applyAttachmentOpens(group.files, openedHere);
-    const entries = attachmentListEntries(
-      files,
-      id,
-      group.stacks.map((stack) => ({
-        ...stack,
-        filtered: Boolean(tagFilter || fileType !== "all"),
-        unread: stack.members.some(
-          ({ id, unread }) => unread && !openedHere.has(id),
-        ),
-      })),
-    );
-    // One row left over is shown: "Show 1 more" would take the same line.
-    const long = entries.length > FIRST + 1;
-    const all = whole.has(id);
-    return {
-      ...group,
-      shown: long && !all ? entries.slice(0, FIRST) : entries,
-      more: long
-        ? {
-            all,
-            left: entries
+  // The same objects until the work changes, so rows can skip a redraw.
+  const contents = useMemo(
+    () =>
+      (work?.groups ?? []).map((group) => {
+        const id = group.plan ? `plan:${group.plan.id}` : "open-tickets";
+        const files = applyAttachmentOpens(group.files, openedHere);
+        const entries = attachmentListEntries(
+          files,
+          id,
+          group.stacks.map((stack) => ({
+            ...stack,
+            filtered,
+            unread: stack.members.some(
+              ({ id, unread }) => unread && !openedHere.has(id),
+            ),
+          })),
+        );
+        // One row left over is shown: "Show 1 more" would take the same line.
+        const long = entries.length > FIRST + 1;
+        const shortEntries = long ? entries.slice(0, FIRST) : entries;
+        const moreLeft = long
+          ? entries
               .slice(FIRST)
               .reduce(
                 (sum, entry) =>
@@ -123,25 +122,39 @@ export function useAttachmentWork(
                       : entry.files.length
                     : 1),
                 0,
-              ),
-          }
-        : null,
-      files,
-      id,
-      open: folds.isOpen(id),
-      count:
-        group.folded_count ??
-        entries.reduce(
-          (count, entry) =>
-            count +
-            ("id" in entry
-              ? entry.compact
-                ? entry.compact.members.length
-                : entry.files.length
-              : 1),
-          0,
-        ),
-      entries,
+              )
+          : 0;
+        return {
+          ...group,
+          files,
+          id,
+          count:
+            group.folded_count ??
+            entries.reduce(
+              (count, entry) =>
+                count +
+                ("id" in entry
+                  ? entry.compact
+                    ? entry.compact.members.length
+                    : entry.files.length
+                  : 1),
+              0,
+            ),
+          entries,
+          long,
+          shortEntries,
+          moreLeft,
+        };
+      }),
+    [work, openedHere, filtered],
+  );
+  const groups = contents.map((group) => {
+    const all = whole.has(group.id);
+    return {
+      ...group,
+      shown: group.long && !all ? group.shortEntries : group.entries,
+      more: group.long ? { all, left: group.moreLeft } : null,
+      open: folds.isOpen(group.id),
     };
   });
   const visibleFiles = [

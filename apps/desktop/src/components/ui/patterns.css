@@ -65,32 +65,42 @@
 }
 
 /* Skeleton: in the final geometry, and only after 300ms so a fast read never
-   flashes placeholders. A soft sheen of --hover then travels across it. */
+   flashes placeholders. A soft sheen of --hover slides across via transform. */
 .ui-skeleton {
+  position: relative;
+  overflow: hidden;
   border-radius: var(--radius);
+  background: var(--accent);
+  animation: skeleton-appear var(--dur-instant) linear var(--dur-loading-delay)
+    both;
+}
+.ui-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
   background: linear-gradient(
     90deg,
-    var(--accent) 0%,
-    var(--accent) 35%,
+    transparent 15%,
     var(--hover) 50%,
-    var(--accent) 65%,
-    var(--accent) 100%
+    transparent 85%
   );
-  background-size: 300% 100%;
-  animation:
-    skeleton-appear var(--dur-instant) linear var(--dur-loading-delay) both,
-    skeleton-sheen var(--dur-sheen) var(--ease-in-out) var(--dur-loading-delay)
-      infinite;
+  will-change: transform;
+  transform: translateX(-100%);
+  animation: skeleton-sheen var(--dur-sheen) var(--ease-in-out)
+    var(--dur-loading-delay) infinite;
 }
 .ui-skeleton[data-immediate] {
+  animation: none;
+}
+.ui-skeleton[data-immediate]::after {
   animation: skeleton-sheen var(--dur-sheen) var(--ease-in-out) infinite;
 }
 @keyframes skeleton-sheen {
   from {
-    background-position: 100% 0;
+    transform: translateX(-100%);
   }
   to {
-    background-position: 0 0;
+    transform: translateX(100%);
   }
 }
 @keyframes skeleton-appear {

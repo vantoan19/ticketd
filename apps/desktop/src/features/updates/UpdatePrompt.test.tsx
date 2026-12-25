@@ -309,7 +309,7 @@ it("renders manual download progress percentage, indeterminate spinner when unkn
     name: "Downloading update",
   });
   expect(within(indeterminate).getByText("v0.3.0")).toBeTruthy();
-  expect(indeterminate.querySelector(".animate-spin")).toBeTruthy();
+  expect(indeterminate.querySelector(".ui-spin")).toBeTruthy();
   expect(within(indeterminate).queryByRole("progressbar")).toBeNull();
 
   setSnapshot({

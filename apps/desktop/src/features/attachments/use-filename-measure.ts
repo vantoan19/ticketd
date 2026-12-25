@@ -1,4 +1,8 @@
 import { useLayoutEffect, useState, type RefObject } from "react";
+import {
+  isContentVisibilityHidden,
+  observeMeasuredLine,
+} from "@/lib/line-resize-observer";
 
 /** Measures text in the font the element draws with; null where there is no canvas (a test). */
 function measureIn(element: Element): ((text: string) => number) | null {
@@ -31,30 +35,36 @@ export function useFilenameMeasure(
   useLayoutEffect(() => {
     const element = host.current;
     if (!element) return;
-    const update = () => setWidth(element.clientWidth);
-    update();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(update);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [host]);
-  useLayoutEffect(() => {
-    const element = host.current;
-    if (!element) return;
     let active = true;
+    let measured = false;
     const apply = () => {
-      if (active)
+      if (active && measured)
         setMeasure(() =>
           measureIn(
             useChildFont ? (element.firstElementChild ?? element) : element,
           ),
         );
     };
-    apply();
+    const update = () => {
+      // Hidden with its page, a name keeps its fit for the next visit.
+      if (measured && !element.clientWidth) return;
+      setWidth(element.clientWidth);
+      if (measured) return;
+      measured = true;
+      apply();
+    };
+    // A skipped row is measured when it comes near the view.
+    if (!isContentVisibilityHidden(element)) update();
     // Geist may arrive after the first measure.
-    void document.fonts?.ready.then(apply);
+    if (document.fonts?.status !== "loaded")
+      void document.fonts?.ready.then(apply);
+    const release =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : observeMeasuredLine(element, update);
     return () => {
       active = false;
+      release?.();
     };
   }, [host, useChildFont]);
   return { width, measure };

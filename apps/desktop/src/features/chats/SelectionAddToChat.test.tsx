@@ -202,9 +202,9 @@ test("REG-01: a working Chat's menu row keeps its spinner", async () => {
   await screen.findAllByRole("menuitem");
   const row = (name: RegExp) => screen.getByRole("menuitem", { name });
   await waitFor(() =>
-    expect(row(/^Busy/).querySelector(".chat-spin")).not.toBeNull(),
+    expect(row(/^Busy/).querySelector(".ui-spin")).not.toBeNull(),
   );
-  expect(row(/^Quiet/).querySelector(".chat-spin")).toBeNull();
+  expect(row(/^Quiet/).querySelector(".ui-spin")).toBeNull();
 });
 
 test("the floating selection bar renders a compact button with a subtle mono shortcut hint", async () => {

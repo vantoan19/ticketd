@@ -1,4 +1,3 @@
-import { instructionModeCopy } from "@/features/instructions/mode-copy";
 import { emptyCopy } from "@/lib/empty-copy";
 import { PaneHeader, ReturnCrumb } from "@/components/ui/list-header";
 import { Count } from "@/components/ui/count";
@@ -9,7 +8,7 @@ import {
   useGroupedListFocus,
 } from "@/components/ui/use-grouped-list";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { DocumentRowMenu } from "./DocumentRowMenu";
+import { DocumentRow } from "./DocumentRow";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -26,11 +25,9 @@ import { setPreference, usePreferences } from "@/lib/preferences";
 import { Pager } from "@/components/ui/pager";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
-import { StatusDot } from "@/components/ui/status-dot";
-import { documentRowContext, groupRowContext } from "./row-context";
-import { highlight, matchesTitle } from "./search-match";
-import { Item } from "@/components/ui/item";
-import { formatCount, formatDateTime, listTime } from "@/lib/format";
+import { matchesTitle } from "./search-match";
+import { formatCount, startOfLocalDay } from "@/lib/format";
+import { useSteady } from "@/lib/steady";
 import {
   ariaKeyShortcuts,
   matchesShortcut,
@@ -47,11 +44,9 @@ import {
 } from "@/features/tags/library-tag-sections";
 import type { LibraryTagFilter } from "@/lib/api/library-tag-filter";
 import {
-  handleLibraryRowTagNavigation,
   isLibraryRowTagEscape,
   useLibraryTagDisplay,
 } from "@/features/tags/library-tags";
-import { LibraryRowTags } from "@/features/tags/LibraryRowTags";
 import { ContextGraphNavigation } from "./navigation";
 import {
   useCallback,
@@ -93,12 +88,6 @@ import type { PlaceStore } from "@/app/navigation";
 import { DOCUMENTS_PLACE_KEY } from "./documents-place";
 import { WorkflowGuideReader } from "@/features/instructions/WorkflowGuideDocument";
 
-/** A one-line thought is its own heading and snippet; show it once. */
-function sameText(a: string, b: string) {
-  const norm = (text: string) =>
-    text.replace(/\s+/g, " ").replace(/…$/, "").trim().toLowerCase();
-  return norm(a) === norm(b);
-}
 export type DocumentCommands = {
   search: () => void;
   pin: (() => void) | null;
@@ -550,7 +539,8 @@ export function Documents({
     setFilter(next);
     setActionError(null);
   };
-  const filterByTag = (name: string) => {
+  // What a row calls stays the same function: a row draws again only when it changes.
+  const filterByTag = useSteady((name: string) => {
     const tag = tagDisplay.vocabulary?.tags.find((tag) => tag.name === name);
     const groupId = tag?.group_id;
     if (groupId && tag) {
@@ -580,7 +570,7 @@ export function Documents({
     } else if (!filter?.tags?.includes(name)) {
       chooseFilter({ ...filter, tags: [...(filter?.tags ?? []), name] });
     }
-  };
+  });
   useEffect(() => {
     openGeneration.current++;
     setOpening(null);
@@ -622,12 +612,12 @@ export function Documents({
     ].find((button) => button.dataset.documentRow === closedId);
     (row ?? searchTrigger.current)?.focus();
   }, [selected]);
-  const open = (id: string) => {
+  const open = useSteady((id: string) => {
     void loadReader(id).then((opened) => {
       if (opened && view === "recent" && sort === "opened" && !holdLiveChanges)
         void recentRead.refresh();
     });
-  };
+  });
   const followLink = (openLinkedRecord: () => void) => {
     const focused = page.current?.ownerDocument.activeElement;
     followedLink.current = focused instanceof HTMLElement ? focused : null;
@@ -653,16 +643,17 @@ export function Documents({
       }),
     );
   };
-  const restore = (doc: DocumentSummary, index: number, occurrence: string) => {
+  const restore = useSteady((doc: DocumentSummary, occurrence: string) => {
     const origin = document.activeElement;
     // A grouped Document can occur earlier under another tag. Those copies
     // disappear too, so only surviving rows count before the activated one.
-    if (tagRows) {
-      const position = tagRows.findIndex(({ id }) => id === occurrence);
-      index = tagRows
-        .slice(0, position)
-        .filter(({ doc: row }) => row.id !== doc.id).length;
-    }
+    const rows = tagRows ?? trash.map((row) => ({ doc: row, id: row.id }));
+    const index = rows
+      .slice(
+        0,
+        rows.findIndex(({ id }) => id === occurrence),
+      )
+      .filter(({ doc: row }) => row.id !== doc.id).length;
     listAction(`restore ${doc.heading}`, () =>
       documents.setTrashed(doc.id, false, crypto.randomUUID()).then(() => {
         setRestored(doc);
@@ -676,7 +667,12 @@ export function Documents({
         void wrote();
       }),
     );
-  };
+  });
+  const openTicket = useSteady(onOpenTicket);
+  const actionFailed = useSteady(
+    (action: string, retry: () => void, reason: unknown) =>
+      setActionError({ failure: describeFailure(reason, action), retry }),
+  );
   // Results always start at the top ("Titles"), wherever the list had been scrolled to.
   useLayoutEffect(() => {
     if (searching && listBody.current) listBody.current.scrollTop = 0;
@@ -867,6 +863,11 @@ export function Documents({
     },
     [wrote],
   );
+  const pinRow = useSteady((doc: DocumentSummary, pinned: boolean) =>
+    listAction(`${pinned ? "pin" : "unpin"} ${doc.heading}`, () =>
+      setPin(doc.id, pinned),
+    ),
+  );
   const searchCommand = useCallback(() => {
     setSearchOpen(true);
     setShowTrash(false);
@@ -916,8 +917,7 @@ export function Documents({
     onCommandsChange?.(active ? commands : null);
     return () => onCommandsChange?.(null);
   }, [active, commands, onCommandsChange]);
-  /** The dot between the parts of a row's meta line. */
-  const separator = <span aria-hidden="true">·</span>;
+  const today = startOfLocalDay(new Date());
   const renderedDocumentIds = new Set<string>();
   /** `grouped` rows sit under a header that names their Plan, so they do not repeat it. */
   const list = (
@@ -939,222 +939,47 @@ export function Documents({
     } = {},
   ) => (
     <ul className="document-list">
-      {items.map((doc, index) => {
-        const pinned = pins.some((p) => p.id === doc.id);
-        const date = doc.updated_at ? listTime(doc.updated_at) : "";
-        const activeGuide =
-          !inTrash &&
-          (currentGuideId === undefined
-            ? doc.active_workflow_guide
-            : currentGuideId === doc.id);
-        const context =
-          doc.role?.kind === "workflow_guide"
-            ? activeGuide
-              ? "Active workflow guide"
-              : "Workflow guide"
-            : doc.role?.kind === "instructions"
-              ? doc.instruction_project
-                ? `${doc.instruction_project.name}${doc.instruction_project.archived ? " (archived)" : ""} · ${instructionModeCopy(doc.instruction_mode ?? "append").state}`
-                : "Workspace"
-              : grouped
-                ? groupRowContext(doc)
-                : documentRowContext(doc);
+      {items.map((doc) => {
         const occurrence = sectionKey
           ? tagOccurrence(sectionKey, doc.id)
           : doc.id;
         const duplicate = renderedDocumentIds.has(occurrence);
         renderedDocumentIds.add(occurrence);
-        const row = roving.item(occurrence, duplicate);
-        const snippet =
-          (passages ||
-            (sectionKey &&
-              searching &&
-              !matchesTitle(doc.heading, markQuery))) &&
-          doc.snippet &&
-          !sameText(doc.snippet, doc.heading)
-            ? doc.snippet
-            : "";
-        const unread = doc.opened === false && !openedHere.has(doc.id);
-        // A row with a passage hides its meta line; the button describes itself with it instead,
-        // and the unread dot moves in front of the passage.
-        const metaId = snippet
-          ? `document-meta-${encodeURIComponent(occurrence)}`
-          : undefined;
-        const tags = tagDisplay
-          .tagsFor(doc.tags ?? [])
-          .filter(({ name }) => name !== sectionTag);
-        const archivedInstruction = Boolean(doc.instruction_project?.archived);
-        const dot = unread && (
-          <span role="img" aria-label="Not opened yet">
-            <StatusDot tone="unread" size={6} />
-          </span>
-        );
         return (
-          // A row at ticket density (DL-06): the title, then one meta line
-          // (origin, tags, date); the snippet only in search results.
-          <DocumentRowMenu
+          <DocumentRow
             key={doc.id}
-            id={doc.id}
-            heading={doc.heading}
-            trashed={inTrash}
-            pinned={pinned}
-            canTrash={
-              doc.role?.kind !== "workflow_guide" && !archivedInstruction
-            }
-            canPin={!archivedInstruction}
+            doc={doc}
+            occurrence={occurrence}
+            roving={roving.item(occurrence, duplicate)}
+            today={today}
             selected={selected?.id === doc.id}
-            onOpen={() => open(doc.id)}
-            onOpenGraph={openGraph ? () => openGraph(doc.id) : undefined}
-            onTogglePin={() =>
-              listAction(`${pinned ? "unpin" : "pin"} ${doc.heading}`, () =>
-                setPin(doc.id, !pinned),
-              )
+            pinned={pins.some((p) => p.id === doc.id)}
+            unread={doc.opened === false && !openedHere.has(doc.id)}
+            activeGuide={
+              !inTrash &&
+              (currentGuideId === undefined
+                ? doc.active_workflow_guide === true
+                : currentGuideId === doc.id)
             }
-            onOpenTicket={onOpenTicket}
-            onChanged={() => {
-              void wrote();
-            }}
-            onFailure={(action, retry, reason) =>
-              setActionError({
-                failure: describeFailure(reason, action),
-                retry,
-              })
+            inTrash={inTrash}
+            grouped={grouped}
+            passage={
+              passages ||
+              (sectionKey !== undefined &&
+                searching &&
+                !matchesTitle(doc.heading, markQuery))
             }
-          >
-            <Item asChild variant="navigator">
-              <li
-                data-open={selected?.id === doc.id || undefined}
-                data-pinned={pinned || undefined}
-                data-library-tag-row
-                data-has-tag-preview={
-                  (tags.length > 0 && !snippet) || undefined
-                }
-                onKeyDown={handleLibraryRowTagNavigation}
-              >
-                <div className="document-list-content">
-                  <button
-                    type="button"
-                    className="document-list-open"
-                    aria-current={selected?.id === doc.id || undefined}
-                    aria-describedby={metaId}
-                    data-document-row={doc.id}
-                    data-library-row-start
-                    {...row}
-                    aria-keyshortcuts={
-                      row["aria-keyshortcuts"] +
-                      (snippet ? " Enter" : " ArrowRight Enter")
-                    }
-                    onKeyDown={(event) => {
-                      row.onKeyDown(event);
-                      if (event.defaultPrevented) return;
-                      if (
-                        matchesShortcut(event, "documents-pin") &&
-                        !inTrash &&
-                        !archivedInstruction
-                      ) {
-                        event.preventDefault();
-                        listAction(
-                          `${pinned ? "unpin" : "pin"} ${doc.heading}`,
-                          () => setPin(doc.id, !pinned),
-                        );
-                      } else if (event.key === "Enter") {
-                        event.preventDefault();
-                        open(doc.id);
-                      }
-                    }}
-                    onClick={() => open(doc.id)}
-                  >
-                    <span className="document-list-title">
-                      {highlight(doc.heading, mark)}
-                    </span>
-                  </button>
-                  <p className="document-list-meta" id={metaId}>
-                    <span className="document-list-context">
-                      {!snippet && dot}
-                      {date && doc.updated_at && (
-                        <Tooltip content={formatDateTime(doc.updated_at)}>
-                          <time
-                            className="document-list-date"
-                            dateTime={doc.updated_at}
-                            {...(!snippet && {
-                              tabIndex: -1,
-                              "data-library-row-time": "",
-                            })}
-                          >
-                            {date}
-                          </time>
-                        </Tooltip>
-                      )}
-                      {date && context && separator}
-                      {context && <span className="truncate">{context}</span>}
-                      {doc.origin_ticket && (
-                        <>
-                          {(date || context) && separator}
-                          <span className="document-origin">
-                            Update details
-                          </span>
-                          {separator}
-                          <span className="document-origin">
-                            {doc.origin_ticket}
-                          </span>
-                        </>
-                      )}
-                    </span>
-                    {snippet ? (
-                      tags.length > 0 && (
-                        <span>{tags.map((tag) => tag.name).join(", ")}</span>
-                      )
-                    ) : (
-                      <LibraryRowTags
-                        tags={tags}
-                        tagActionLabel={(name) =>
-                          `Show Documents tagged ${name}`
-                        }
-                        onTagClick={filterByTag}
-                      />
-                    )}
-                  </p>
-                  {snippet && (
-                    <p className="document-snippet">
-                      {dot}
-                      {highlight(snippet, mark)}
-                    </p>
-                  )}
-                </div>
-                {inTrash ? (
-                  <Button
-                    variant="outline"
-                    size="compact"
-                    data-restore
-                    tabIndex={-1}
-                    disabled={archivedInstruction}
-                    aria-label={`Restore ${doc.heading}`}
-                    onClick={() => restore(doc, index, occurrence)}
-                  >
-                    Restore
-                  </Button>
-                ) : (
-                  <span className="document-list-pin">
-                    <IconButton
-                      tabIndex={-1}
-                      disabled={archivedInstruction}
-                      label={`${pinned ? "Unpin" : "Pin"} ${doc.heading}`}
-                      shortcut={shortcutLabel("documents-pin")}
-                      aria-pressed={pinned}
-                      onClick={() =>
-                        listAction(
-                          `${pinned ? "unpin" : "pin"} ${doc.heading}`,
-                          () => setPin(doc.id, !pinned),
-                        )
-                      }
-                    >
-                      <DesktopIcon name="Pin" size={14} />
-                    </IconButton>
-                  </span>
-                )}
-              </li>
-            </Item>
-          </DocumentRowMenu>
+            mark={mark}
+            sectionTag={sectionTag}
+            tagsFor={tagDisplay.tagsFor}
+            onOpen={open}
+            onOpenGraph={openGraph}
+            onOpenTicket={openTicket}
+            onPin={pinRow}
+            onRestore={restore}
+            onTagClick={filterByTag}
+            onFailure={actionFailed}
+          />
         );
       })}
     </ul>
