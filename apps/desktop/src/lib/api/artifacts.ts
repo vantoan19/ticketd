@@ -15,6 +15,7 @@ import type { ArtifactLibraryPage as WireArtifactLibraryPage } from "./bindings/
 import type { ArtifactLibraryQuery as WireArtifactLibraryQuery } from "./bindings/ArtifactLibraryQuery";
 import type { ArtifactCard as WireArtifactCard } from "./bindings/ArtifactCard";
 import type { ChatArtifact as WireChatArtifact } from "./bindings/ChatArtifact";
+import type { ChatArtifactFile as WireChatArtifactFile } from "./bindings/ChatArtifactFile";
 import type { ValidatedWire } from "./validated-wire";
 
 export const artifactTypes = [
@@ -202,6 +203,7 @@ const artifactCardSchema = lazySchema(() =>
     released: z.boolean(),
     incomplete: z.boolean(),
     primary: z.string(),
+    primary_filename: z.string(),
     thumbnail: z
       .object({
         attachment_id: z.string(),
@@ -228,6 +230,7 @@ export type ChatArtifact = ValidatedWire<
 >;
 
 export type ArtifactSource = WireArtifactSourceInput;
+export type ChatArtifactFile = WireChatArtifactFile;
 export type ArtifactSaveInput = WireArtifactSaveInput;
 export type ArtifactEditInput = WireArtifactEditInput;
 
@@ -260,6 +263,7 @@ export const libraryEntrySchema = lazySchema(() =>
     unresolved: z.boolean(),
     incomplete: z.boolean(),
     member_count: z.number().int(),
+    primary: z.string(),
     primary_filename: z.string(),
     thumbnail: z
       .object({

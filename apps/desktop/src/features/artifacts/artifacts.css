@@ -331,8 +331,25 @@
   background: var(--tooltip);
   color: var(--tooltip-foreground);
 }
+.artifact-cover.is-video {
+  display: grid;
+  grid-template: 100% / 100%;
+  place-items: center;
+}
+.artifact-cover.is-video > * {
+  grid-area: 1 / 1;
+}
+.artifact-cover.is-video > :is(img, video) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
 .artifact-cover.is-slide {
   align-items: flex-start;
+  justify-content: flex-start;
+}
+.artifact-cover.is-slide[data-drawn] {
+  justify-content: center;
   gap: 8%;
   padding-inline: 12%;
   background: color-mix(in srgb, var(--violet) 25%, var(--tooltip));
@@ -671,4 +688,12 @@
   width: 16px;
   height: 16px;
   margin: 0;
+}
+
+.artifact-save-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
+import { useChatFeature } from "@/features/chats/use-chats";
 import { artifactOrganize } from "@/lib/api/artifact-organize";
 import type { ArtifactView } from "@/lib/api/artifacts";
 import type { ArtifactLinkTargets } from "../ArtifactDetails";
@@ -24,9 +25,30 @@ export function LinkedWork({
   links: ArtifactLinkTargets;
 }) {
   const [linking, setLinking] = useState(false);
+  const { requestChat } = useChatFeature();
+  const origin = view.chat;
   const { write, failure, retry } = useArtifactWrite();
   return (
     <>
+      {origin && (
+        <div className="artifact-link">
+          <button
+            type="button"
+            className="artifact-row"
+            onClick={() =>
+              requestChat({
+                kind: "open",
+                chatId: origin.chat_id,
+                retention: "active",
+              })
+            }
+          >
+            <DesktopIcon name="MessagesSquare" />
+            <span className="artifact-row-name">{origin.title ?? "Chat"}</span>
+            <span className="artifact-row-end">Origin</span>
+          </button>
+        </div>
+      )}
       {view.links.map((link) => (
         <div
           key={`${link.kind} ${link.record} ${link.pinned?.version_id ?? ""}`}
@@ -64,7 +86,7 @@ export function LinkedWork({
           )}
         </div>
       ))}
-      {view.links.length === 0 && (
+      {view.links.length === 0 && !origin && (
         <p className="artifact-none">No ticket or Plan linked</p>
       )}
       {failure && (

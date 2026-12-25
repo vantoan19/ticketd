@@ -3,7 +3,9 @@ import type { ArtifactFile } from "@/lib/api/artifacts";
 /** A place inside one exact version, as a link names it. */
 export type ViewerPlace =
   | { kind: "range"; sheet: string; range: string }
-  | { kind: "slide"; number: number; id: number };
+  | { kind: "slide"; number: number; id: number }
+  /** A Design screen. */
+  | { kind: "screen"; id: string };
 
 /** What the page hands a viewer of one member. */
 export interface MemberViewerProps {

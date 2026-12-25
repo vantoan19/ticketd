@@ -416,9 +416,20 @@ export function ArtifactLibrary({
                   }
                 >
                   <ArtifactThumb
+<<<<<<< HEAD
                     type={type}
                     thumbnail={entry?.thumbnail ?? null}
                     primary={entry?.primary_filename}
+=======
+                    type={entry.artifact_type}
+                    thumbnail={entry.thumbnail}
+                    primary={entry.primary_filename}
+                    deck={{
+                      artifactId: entry.id,
+                      versionId: entry.current_version_id,
+                      member: entry.primary,
+                    }}
+>>>>>>> feat/artifacts-desktop
                   />
                   <span className="artifact-entry-text">
                     <span className="artifact-entry-head">

@@ -15,6 +15,7 @@ import { OverlayBoundary } from "@/components/ui/overlay-boundary";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { useCopy } from "@/components/ui/use-copy";
 import { useStatusLine } from "@/components/ui/use-status-line";
+import { ArtifactTabStage } from "@/features/artifacts/chat/ArtifactTabStage";
 import { PlanNavigation } from "@/features/documents/navigation";
 import { PlanOverview } from "@/features/plans/PlanOverview";
 import { overviewWork as projectOverviewWork } from "@/features/plans/plan-overview-work";
@@ -55,6 +56,9 @@ export type RecordTabStageProps = {
   onPromoteRecord?: ((target: RecordTabTarget) => void) | undefined;
   onUpdateTitle?: ((title: string) => void) | undefined;
   onCloseTab?: (() => void) | undefined;
+  /** The Artifact version an Artifact tab shows. */
+  version?: string | undefined;
+  onVersion?: ((version: string | null) => void) | undefined;
 };
 
 type TicketMutationFingerprint = {
@@ -624,6 +628,8 @@ export function RecordTabStage({
   onPromoteRecord,
   onUpdateTitle,
   onCloseTab,
+  version,
+  onVersion,
 }: RecordTabStageProps) {
   return (
     <StatusLineRegion>
@@ -652,6 +658,15 @@ export function RecordTabStage({
           onPromoteRecord={onPromoteRecord}
           onUpdateTitle={onUpdateTitle}
           onCloseTab={onCloseTab}
+        />
+      ) : recordKind === "artifact" && onVersion ? (
+        <ArtifactTabStage
+          key={id}
+          id={id}
+          version={version}
+          title={title}
+          onVersion={onVersion}
+          onUpdateTitle={onUpdateTitle}
         />
       ) : (
         <div

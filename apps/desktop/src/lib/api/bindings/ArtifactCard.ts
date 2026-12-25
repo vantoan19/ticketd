@@ -15,6 +15,6 @@ released: boolean,
  */
 incomplete: boolean,
 /**
- * The filename that opens first.
+ * The name of the member that opens first.
  */
-primary: string, thumbnail: ArtifactThumbnail | null, };
+primary: string, primary_filename: string, thumbnail: ArtifactThumbnail | null, };

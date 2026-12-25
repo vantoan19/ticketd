@@ -74,6 +74,29 @@ fn list(workspace: &Workspace, query: ArtifactLibraryQuery) -> Vec<ArtifactLibra
     workspace.artifact_library(&query).unwrap().entries
 }
 
+#[test]
+fn a_video_stands_for_itself_unless_a_picture_was_saved_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = open(dir.path());
+    let film = |name: &str| member(dir.path(), name, "film");
+    let poster = member(dir.path(), "poster.png", "poster");
+    workspace
+        .save_artifact("alone", new("Alone", vec![film("alone.mp4")]))
+        .unwrap();
+    workspace
+        .save_artifact("both", new("Both", vec![film("both.mp4"), poster]))
+        .unwrap();
+
+    let covers: Vec<_> = list(&workspace, query())
+        .into_iter()
+        .map(|entry| (entry.title, entry.thumbnail.unwrap().locator))
+        .collect();
+
+    let cover = |title: &str| &covers.iter().find(|(name, _)| name == title).unwrap().1;
+    assert!(cover("Alone").ends_with("alone.mp4"));
+    assert!(cover("Both").ends_with("poster.png"));
+}
+
 fn titles(workspace: &Workspace, query: ArtifactLibraryQuery) -> Vec<String> {
     let mut titles: Vec<_> = list(workspace, query)
         .into_iter()

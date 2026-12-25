@@ -123,7 +123,8 @@ pub struct ArtifactTicketLink {
     pub reference: String,
 }
 
-/// The picture that stands for an Artifact: its primary member, or else its first one.
+/// The File whose picture stands for an Artifact: its primary member, else its first
+/// picture, else the primary video itself.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ArtifactThumbnail {
@@ -198,42 +199,28 @@ pub struct ArtifactLibraryFilters {
     pub projects: Vec<ArtifactProject>,
 }
 
-pub(crate) fn pictures(filename: &str) -> bool {
+const PICTURES: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif", "pdf",
+];
+const VIDEOS: &[&str] = &["mp4", "m4v", "mov", "webm"];
+
+fn is_one_of(filename: &str, extensions: &[&str]) -> bool {
     Path::new(filename)
         .extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {
-            [
-                "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif", "pdf",
-            ]
-            .iter()
-            .any(|picture| extension.eq_ignore_ascii_case(picture))
+            extensions
+                .iter()
+                .any(|known| extension.eq_ignore_ascii_case(known))
         })
 }
 
-/// What a new Artifact's attempt has for the library to match: no work links or tags.
-fn unsaved_entry(attempt: &ArtifactAttempt) -> ArtifactLibraryEntry {
-    ArtifactLibraryEntry {
-        id: attempt.id.clone(),
-        title: attempt.title.clone(),
-        summary: None,
-        artifact_type: attempt.artifact_type,
-        current_version_id: String::new(),
-        number: attempt.number,
-        changed_at: String::new(),
-        author: None,
-        projects: Vec::new(),
-        plans: Vec::new(),
-        tickets: Vec::new(),
-        tags: Vec::new(),
-        favorite: false,
-        archived: false,
-        unresolved: false,
-        incomplete: false,
-        member_count: 0,
-        primary: String::new(),
-        primary_filename: String::new(),
-        thumbnail: None,
+/// Whether this member stands for the Artifact better than the one found before it.
+pub(crate) fn stands_for(filename: &str, primary: bool, found: Option<&ArtifactThumbnail>) -> bool {
+    if is_one_of(filename, PICTURES) {
+        primary || found.is_none_or(|found| is_one_of(&found.locator, VIDEOS))
+    } else {
+        primary && found.is_none() && is_one_of(filename, VIDEOS)
     }
 }
 
@@ -328,7 +315,7 @@ fn entries(tx: &Connection, files: &Path) -> Result<Vec<ArtifactLibraryEntry>, E
             entry.primary = row.get(6)?;
             entry.primary_filename.clone_from(&filename);
         }
-        if here && pictures(&filename) && (primary || entry.thumbnail.is_none()) {
+        if here && stands_for(&filename, primary, entry.thumbnail.as_ref()) {
             entry.thumbnail = Some(ArtifactThumbnail {
                 target: artifacts::view::member_target(tx, &attachment_id, &payload_id, "")?,
                 attachment_id,
@@ -491,6 +478,32 @@ impl ArtifactLibraryQuery {
                 let text = searchable(entry);
                 words.iter().all(|word| text.contains(word))
             })
+    }
+}
+
+/// What a new Artifact's attempt has for the library to match: no work links or tags.
+fn unsaved_entry(attempt: &ArtifactAttempt) -> ArtifactLibraryEntry {
+    ArtifactLibraryEntry {
+        id: attempt.id.clone(),
+        title: attempt.title.clone(),
+        summary: None,
+        artifact_type: attempt.artifact_type,
+        current_version_id: String::new(),
+        number: attempt.number,
+        changed_at: String::new(),
+        author: None,
+        projects: Vec::new(),
+        plans: Vec::new(),
+        tickets: Vec::new(),
+        tags: Vec::new(),
+        favorite: false,
+        archived: false,
+        unresolved: false,
+        incomplete: false,
+        member_count: 0,
+        primary: String::new(),
+        primary_filename: String::new(),
+        thumbnail: None,
     }
 }
 

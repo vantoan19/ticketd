@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useEffect,
   useMemo,
   useReducer,
   useRef,
@@ -44,6 +45,10 @@ export type DesignViewerProps = {
   outline?: boolean;
   /** A File of this version is missing, so it cannot be played. */
   incomplete?: boolean;
+  /** The screen to open at; absent for the first. */
+  screen?: string | undefined;
+  /** The screen the person is at now. */
+  onScreen?: ((id: string) => void) | undefined;
 };
 
 /** A Design's screens, states and flows over the preview of one version. */
@@ -54,6 +59,8 @@ export function DesignViewer({
   frameStateOf,
   outline = true,
   incomplete = false,
+  screen,
+  onScreen,
 }: DesignViewerProps) {
   const { preview, retry } = useDesignPreview(artifactId, versionId);
   if (preview.state === "loading")
@@ -78,6 +85,8 @@ export function DesignViewer({
       frameStateOf={frameStateOf}
       outline={outline}
       incomplete={incomplete}
+      screen={screen}
+      onScreen={onScreen}
     />
   );
 }
@@ -90,10 +99,15 @@ export function DesignBoard({
   frameKeyOf,
   outline,
   incomplete,
+<<<<<<< HEAD
   playHint,
   places = false,
   focused = false,
   strip,
+=======
+  screen,
+  onScreen,
+>>>>>>> feat/artifacts-desktop
 }: {
   design: ArtifactDesign;
   /** Absent while no screen has arrived to preview. */
@@ -103,6 +117,7 @@ export function DesignBoard({
   frameKeyOf?: ((id: string) => string) | undefined;
   outline: boolean;
   incomplete: boolean;
+<<<<<<< HEAD
   /** Why Play is off, when the reason is not a missing File. */
   playHint?: string | undefined;
   /** Give every screen its place in a grid, as while it is written. */
@@ -118,6 +133,24 @@ export function DesignBoard({
     ...initialSelection(of),
     focus: focused,
   }));
+=======
+  screen: string | undefined;
+  onScreen: ((id: string) => void) | undefined;
+}) {
+  const destinations = useMemo(() => destinationsOf(design), [design]);
+  const reducer = useMemo(() => selectionReducer(design), [design]);
+  const [selection, dispatch] = useReducer(reducer, design, (of) => {
+    const start = initialSelection(of);
+    return screen && of.screens.some((each) => each.id === screen)
+      ? reducer(start, { type: "choose", id: screen })
+      : start;
+  });
+  const report = useRef(onScreen);
+  useEffect(() => {
+    report.current = onScreen;
+  });
+  useEffect(() => report.current?.(selection.selected), [selection.selected]);
+>>>>>>> feat/artifacts-desktop
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const { width } = useElementSize(root);
   const drawer = width > 0 && width < DRAWER_WIDTH;

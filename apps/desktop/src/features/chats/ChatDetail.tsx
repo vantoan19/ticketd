@@ -1,3 +1,6 @@
+import type { ArtifactTabRequest } from "@/features/artifacts/chat/artifact-open";
+import { ArtifactTabLinks } from "@/features/artifacts/chat/ArtifactTabLinks";
+import { openArtifactTab } from "@/features/artifacts/chat/open-artifact-tab";
 import {
   Fragment,
   useCallback,
@@ -2442,6 +2445,14 @@ export function ChatDetail({
       tabs,
     ],
   );
+  const openArtifactFromChat = useCallback(
+    (request: ArtifactTabRequest) => {
+      rememberRecordOpener();
+      openArtifactTab(tabs, request);
+      mainTabs?.registry.setPanelOpen(true);
+    },
+    [mainTabs, rememberRecordOpener, tabs],
+  );
   const openPlanFromChat = useCallback(
     (planId: string, options?: RecordClickOptions) => {
       const planTitle =
@@ -3556,7 +3567,12 @@ export function ChatDetail({
             <WebLinkNavigationProvider
               onOpenInApp={!beside ? openBrowserTabForChat : null}
             >
-              {body}
+              <ArtifactTabLinks
+                onOpen={chatRecordTabsEnabled ? openArtifactFromChat : null}
+                chatId={id}
+              >
+                {body}
+              </ArtifactTabLinks>
             </WebLinkNavigationProvider>
           </BackgroundTasksContext>
         </PlanNavigation.Provider>

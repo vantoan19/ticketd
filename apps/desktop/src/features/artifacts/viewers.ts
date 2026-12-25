@@ -11,6 +11,8 @@ export interface ArtifactViewerProps {
   entry?: ViewerPlace | undefined;
   /** The library is out of the way. */
   expanded: boolean;
+  /** The place the person is at now. */
+  onPlace?: ((place: ViewerPlace) => void) | undefined;
 }
 
 /** The viewer of each type. A type without one shows its primary File's preview. */

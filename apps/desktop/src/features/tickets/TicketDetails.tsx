@@ -1,3 +1,4 @@
+import { MainObjectOpeners } from "@/features/artifacts/chat/MainObjectOpeners";
 import { useInboxTriage } from "./inbox-triage-context";
 import { InboxTriageCard } from "./InboxTriageCard";
 import { TicketAgentSession } from "./TicketAgent";
@@ -17,7 +18,6 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Kbd } from "@/components/ui/kbd";
 import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
 import {
-  MainObjectAttachmentOpenerContext,
   MainObjectDocumentNavigationProvider,
   MainObjectOwnerKeyContext,
   MainObjectTabsPanel,
@@ -425,8 +425,10 @@ export function TicketDetails({
     expand: () => latest.current.onExpand(),
   }));
   const workspaceContent = (
-    <MainObjectAttachmentOpenerContext.Provider
+    <MainObjectOpeners
       value={ticketMainActive ? openAttachmentInTabs : null}
+      tabs={ticketMainActive ? ticketTabStore : null}
+      onOpenPanel={() => mainTabs.registry.setPanelOpen(true)}
     >
       <AttachmentOpenInPane.Provider
         value={ticketMainActive ? openAttachmentUriInTabs : null}
@@ -587,7 +589,7 @@ export function TicketDetails({
           />
         )}
       </AttachmentOpenInPane.Provider>
-    </MainObjectAttachmentOpenerContext.Provider>
+    </MainObjectOpeners>
   );
 
   return (
