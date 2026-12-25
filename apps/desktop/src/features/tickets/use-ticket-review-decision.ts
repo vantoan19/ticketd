@@ -12,6 +12,7 @@ import {
   useDraftRecovery,
 } from "@/lib/draft-recovery-context";
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
+import { keepUnchanged } from "@/lib/workspace-reads";
 import { plural } from "@/lib/format";
 import { useKnownTicket, useOpenTicket } from "./open-ticket";
 import { AgentContext } from "./ticket-agent-context";
@@ -172,7 +173,7 @@ export function useTicketReviewDecision(
         if (current)
           setDecision((prior) =>
             prior?.kind === "sent back" && prior.requestId === requestId
-              ? { ...prior, delivery }
+              ? keepUnchanged(prior, { ...prior, delivery })
               : prior,
           );
       } catch {

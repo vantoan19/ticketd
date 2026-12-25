@@ -4,18 +4,18 @@ import { arrival, departure, rowTokens } from "@/components/ui/row-motion";
 import { ArrivingGroup } from "./ArrivingGroup";
 import { FoldingGroup } from "./FoldingGroup";
 import { useFoldedRows, useMoreBelow, useRecentFirst } from "./use-folded-rows";
-import { useInboxAttention } from "@/features/tickets/use-inbox-attention";
+import { useInboxBadge } from "@/features/tickets/use-inbox-attention";
 import { useSyncStatus } from "@/features/sync/sync-status";
 import {
   DesktopIcon,
   type DesktopIconName,
 } from "@/components/ui/desktop-icon";
-import { plansClient, type PlanCounts } from "@/lib/api/plans";
+import { plansClient } from "@/lib/api/plans";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { PlanRing } from "@/features/plans/PlanProgress";
 import { PlanRowMenu } from "@/features/plans/PlanRowMenu";
 import { ProjectSidebarMenu } from "@/features/projects/ProjectSidebarMenu";
-import { useWorkspaceChange } from "@/lib/workspace-change";
+import { read, useReadMany } from "@/lib/workspace-reads";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import {
   Sidebar,
@@ -51,9 +51,7 @@ import {
   isValidElement,
   memo,
   useContext,
-  useEffect,
   useId,
-  useState,
   type ReactElement,
   type ReactNode,
   type RefObject,
@@ -72,6 +70,12 @@ import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 
 const ProjectSidebarItem = m.create(SidebarMenuItem);
+
+const planCountsRead = read({
+  key: "plan-counts",
+  call: async (id: string) => (await plansClient.show(id, 0, 0, false)).counts,
+  failure: "load Plan progress",
+});
 
 /** The content pane, where the status line posts for the whole window. */
 const mainPane = {
@@ -385,41 +389,11 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   // The sheet below 768px is never collapsed to icons.
   const collapsed = !isMobile && sidebarFolded;
   const openGraph = useContext(ContextGraphNavigation);
-  const change = useWorkspaceChange();
-  const [planProgress, setPlanProgress] = useState<Record<string, PlanCounts>>(
-    {},
+  const planProgress = useReadMany(
+    planCountsRead,
+    plans.filter((plan) => !plan.archived).map((plan) => plan.id),
   );
-  useEffect(() => {
-    let live = true;
-    void Promise.all(
-      plans
-        .filter((plan) => !plan.archived)
-        .map(async (plan) => {
-          try {
-            return [
-              plan.id,
-              (await plansClient.show(plan.id, 0, 0, false)).counts,
-            ] as const;
-          } catch {
-            return [plan.id, null] as const;
-          }
-        }),
-    ).then((results) => {
-      if (live)
-        setPlanProgress((previous) =>
-          Object.fromEntries(
-            results.flatMap(([id, result]) => {
-              const counts = result ?? previous[id];
-              return counts ? [[id, counts]] : [];
-            }),
-          ),
-        );
-    });
-    return () => {
-      live = false;
-    };
-  }, [plans, change]);
-  const attention = useInboxAttention();
+  const attention = useInboxBadge();
   const { perform: performInbox } = useInboxAction(
     () => attention?.reload(),
     undefined,
@@ -507,7 +481,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   const planEntries: GroupEntry[] = recentFirst(plans)
     .filter((plan) => !plan.archived)
     .map((plan) => {
-      const progress = planProgress[plan.id];
+      const progress = planProgress.value(plan.id);
       return {
         key: plan.id,
         label: plan.name,
