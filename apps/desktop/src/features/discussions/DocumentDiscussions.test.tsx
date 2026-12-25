@@ -241,7 +241,10 @@ describe("Document discussions", () => {
   });
 
   it("files a quote under its heading only where there is more than one", async () => {
-    vi.mocked(discussions.list).mockResolvedValue(page(discussion()));
+    // Each read answers with its own list, as the bridge does.
+    vi.mocked(discussions.list).mockImplementation(async () =>
+      page(discussion()),
+    );
     const { rerender } = render(<Harness headings={["Retries"]} />);
     await open();
     expect(await screen.findByText("Payment retries")).toBeTruthy();

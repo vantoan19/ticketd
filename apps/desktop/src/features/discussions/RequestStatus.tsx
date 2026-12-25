@@ -1,9 +1,11 @@
 /** Where each question to an Agent stands, and the way into the Chat that answers. */
+import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { StatusDot } from "@/components/ui/status-dot";
 import { AgentFace } from "@/features/agents/AgentFace";
 import type { Agent } from "@/features/agents/client";
+import { useChatList } from "@/features/chats/use-chats";
 import type { AgentRequest } from "@/lib/api/agent-requests";
 
 const PROBLEM: Partial<Record<AgentRequest["state"], string>> = {
@@ -45,18 +47,12 @@ export function RequestStatus({
         return (
           <li key={request.id} data-state={request.state}>
             {running && (
-              <>
-                <AgentFace
-                  agent={agent ?? { id: request.agent_id, avatar: "" }}
-                  size={20}
-                />
-                <span role="status">
-                  {request.state === "working"
-                    ? `${request.agent_name} is working`
-                    : `${request.agent_name} · Waiting to send`}
-                </span>
-                {stop}
-              </>
+              <Running
+                request={request}
+                agent={agent}
+                stop={stop}
+                onReview={onReview}
+              />
             )}
             {problem && (
               <>
@@ -84,5 +80,53 @@ export function RequestStatus({
         );
       })}
     </ul>
+  );
+}
+
+function Running({
+  request,
+  agent,
+  stop,
+  onReview,
+}: {
+  request: AgentRequest;
+  agent: Agent | undefined;
+  stop: ReactNode;
+  onReview: (chatId: string) => void;
+}) {
+  const { chats = [] } = useChatList("active", true) ?? {};
+  const chat = chats.find((item) => item.id === request.chat_id);
+  // The Chat asks for approval or an answer there; here it would look like work.
+  if (request.state === "working" && chat?.needs_you)
+    return (
+      <>
+        <StatusDot tone="attention" />
+        <span role="status">
+          {request.agent_name} · {chat.status.word}
+        </span>
+        <Button
+          type="button"
+          variant="paper"
+          size="compact"
+          onClick={() => onReview(request.chat_id)}
+        >
+          Review in Chat
+        </Button>
+        {stop}
+      </>
+    );
+  return (
+    <>
+      <AgentFace
+        agent={agent ?? { id: request.agent_id, avatar: "" }}
+        size={20}
+      />
+      <span role="status">
+        {request.state === "working"
+          ? `${request.agent_name} is working`
+          : `${request.agent_name} · Waiting to send`}
+      </span>
+      {stop}
+    </>
   );
 }
