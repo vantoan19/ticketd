@@ -28,3 +28,8 @@
 .ticket-detail-rail[hidden] {
   display: none;
 }
+
+/* "Play from here" and "Show place" belong to the quote above, not to the first message. */
+.discussion-location:not(:empty) {
+  margin-bottom: 12px;
+}
