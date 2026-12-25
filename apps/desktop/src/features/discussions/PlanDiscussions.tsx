@@ -22,6 +22,7 @@ import { askOn } from "./surface";
 import { Thread } from "./Thread";
 import { useDiscussionList } from "./use-discussion-list";
 import "./discussions.css";
+import "./hosts.css";
 
 const listPlan = (id: string, includeResolved: boolean, offset?: number) =>
   discussions.list({ kind: "plan", id }, includeResolved, offset);
@@ -246,11 +247,10 @@ export function PlanDiscussions({
 
   return (
     <div className="plan-discussions">
-      <Button
+      <button
         ref={toggle}
         type="button"
-        variant="ghost"
-        size="control"
+        className="discussion-row"
         aria-expanded={open}
         aria-label={unresolved ? `Discussion (${count})` : "Discussion"}
         onClick={() => {
@@ -258,9 +258,17 @@ export function PlanDiscussions({
           setOpen((value) => !value);
         }}
       >
-        <DesktopIcon name="MessagesSquare" />
-        Discussion{unresolved > 0 && ` ${count}`}
-      </Button>
+        <DesktopIcon name="MessageSquare" />
+        <span className="discussion-row-words">
+          <strong>Discuss the Plan</strong>
+          <small>
+            {unresolved > 1 || more
+              ? `${count} discussions`
+              : `${name} · Whole Plan`}
+          </small>
+        </span>
+        <DesktopIcon name="ChevronRight" size={14} />
+      </button>
       {panel && host ? createPortal(panel, host) : panel}
     </div>
   );

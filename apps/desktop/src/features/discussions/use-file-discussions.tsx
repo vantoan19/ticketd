@@ -269,6 +269,7 @@ export function useFileDiscussions({
       aria-pressed={picking}
       onClick={() => setPicking(!picking)}
     >
+      <DesktopIcon name="MapPin" />
       {region ? "Pick another region" : "Pick a region"}
     </Button>
   );

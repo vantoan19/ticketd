@@ -2,6 +2,7 @@
 import { createPortal } from "react-dom";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import type { Chip } from "./marks";
+import "./hosts.css";
 
 export function PassageChips({
   root,
