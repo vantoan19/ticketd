@@ -25,8 +25,13 @@ use crate::{
     tags, write_scope,
 };
 
+pub(crate) mod design;
 pub(crate) mod release;
 mod review;
+pub use design::{
+    ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, DesignDestination, DesignFlow,
+    DesignScreen, DesignState,
+};
 pub use release::{
     ArtifactCleanup, ArtifactCleanupStatus, ArtifactKeptMember, ArtifactProtection,
     ArtifactProtectionCode, ArtifactRelease, ArtifactReleaseOutcome, ArtifactReleaseStatus,
@@ -1105,7 +1110,7 @@ impl Workspace {
     }
 
     /// The exact stored bytes of a member, checked against its digest.
-    fn open_member(&self, member: &ArtifactMember) -> Result<File, Error> {
+    pub(crate) fn open_member(&self, member: &ArtifactMember) -> Result<File, Error> {
         let missing =
             |reason: String| invalid(format!("member '{}' is unavailable: {reason}", member.name));
         let mut file = attachments::read_attachment(&self.connection, &member.file_id)?;

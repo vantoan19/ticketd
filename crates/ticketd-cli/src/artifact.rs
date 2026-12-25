@@ -3,9 +3,9 @@ use std::{io::Write, path::PathBuf};
 use clap::{Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 use ticketd_core::{
-    ArtifactEdit, ArtifactGroupingPlan, ArtifactLookup, ArtifactProposal, ArtifactReference,
-    ArtifactReview, ArtifactRevision, ArtifactSave, ArtifactSaveStatus, ArtifactSource,
-    ArtifactStart, ArtifactSuggestionScope, ArtifactType, GroupStatus, NewArtifact,
+    Artifact, ArtifactEdit, ArtifactGroupingPlan, ArtifactLookup, ArtifactProposal,
+    ArtifactReference, ArtifactReview, ArtifactRevision, ArtifactSave, ArtifactSaveStatus,
+    ArtifactSource, ArtifactStart, ArtifactSuggestionScope, ArtifactType, GroupStatus, NewArtifact,
     NewArtifactMember, Workspace,
 };
 
@@ -422,9 +422,27 @@ fn changed_set(
     Ok(members)
 }
 
+/// A saved version's JSON. A Design whose list of destinations cannot be used says why.
+fn saved(
+    workspace: &Workspace,
+    artifact: &Artifact,
+    value: &impl Serialize,
+) -> Result<String, Failure> {
+    let Some(problem) = workspace.artifact_design_problem(artifact) else {
+        return Ok(serde_json::to_string(value)?);
+    };
+    let mut value = serde_json::to_value(value)?;
+    value["design_problem"] = problem.into();
+    Ok(value.to_string())
+}
+
 /// Print the outcome; a kept but non-current save also fails the command.
-fn report(outcome: &ArtifactSave, output: &mut impl Write) -> Result<String, Failure> {
-    let text = serde_json::to_string(outcome)?;
+fn report(
+    workspace: &Workspace,
+    outcome: &ArtifactSave,
+    output: &mut impl Write,
+) -> Result<String, Failure> {
+    let text = saved(workspace, &outcome.artifact, outcome)?;
     if outcome.status != ArtifactSaveStatus::Conflict {
         return Ok(text);
     }
@@ -485,7 +503,7 @@ pub fn run(
                 .iter()
                 .map(|text| member(workspace, text))
                 .collect::<Result<_, _>>()?;
-            serde_json::to_string(&workspace.save_artifact(
+            let artifact = workspace.save_artifact(
                 &request_or_new(request_id),
                 NewArtifact {
                     title,
@@ -501,7 +519,8 @@ pub fn run(
                         },
                     ),
                 },
-            )?)?
+            )?;
+            saved(workspace, &artifact, &artifact)?
         }
         ArtifactCommand::Revise {
             id,
@@ -539,7 +558,7 @@ pub fn run(
                     agent,
                 },
             )?;
-            report(&outcome, output)?
+            report(workspace, &outcome, output)?
         }
         ArtifactCommand::Restore {
             id,
@@ -547,16 +566,16 @@ pub fn run(
             expect,
             agent,
             request_id,
-        } => report(
-            &workspace.restore_artifact(
+        } => {
+            let outcome = workspace.restore_artifact(
                 &request_or_new(request_id),
                 &id,
                 &version,
                 &expect,
                 agent.as_deref(),
-            )?,
-            output,
-        )?,
+            )?;
+            report(workspace, &outcome, output)?
+        }
         ArtifactCommand::Accept {
             id,
             version,
