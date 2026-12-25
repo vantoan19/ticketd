@@ -53,6 +53,7 @@ import {
 import { setPreference, usePreferences } from "@/lib/preferences";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { ariaKeyShortcuts, matchesShortcut } from "@/lib/shortcuts";
+import { useFileDiscussions } from "@/features/discussions/use-file-discussions";
 import { AttachmentContactSheet } from "./AttachmentContactSheet";
 import { AttachmentHistory, HistoryTabs } from "./AttachmentHistory";
 import { AttachmentPicker } from "./AttachmentPicker";
@@ -122,6 +123,25 @@ function PreviewFailure({ preview }: { preview: Preview }) {
       <FailureAlert size="compact" failure={preview.error} />
     </div>
   );
+}
+
+/** Whether the stage draws the File as a picture, which can hold a pinned region. */
+function showsPicture({ info, file }: Preview) {
+  return (
+    info?.status === "available" &&
+    (info.media_type?.startsWith("image/") === true ||
+      (!!info.text && /\.svg$/i.test(file?.original_filename ?? "")))
+  );
+}
+
+/** What kind of places the stage's preview can hold, beyond a picture's regions. */
+function previewPlaces({ info }: Preview) {
+  if (info?.status !== "available") return null;
+  if (info.pdf) return "pdf";
+  if (/^(audio|video)\//.test(info.media_type ?? "")) return "media";
+  return info.html || info.html_bundle || info.html_bundle_pending
+    ? "html"
+    : null;
 }
 
 function usePreviewDetails(showOnOpen = false) {
@@ -651,6 +671,20 @@ export function AttachmentPreview({
     shownPreview.info.media_type?.startsWith("image/"),
   );
   const comparing = canCompare && compare;
+  const comments = useFileDiscussions({
+    fileId: file && !preview.gone ? file.id : null,
+    revisionId: historical?.id,
+    shownLocator: shownPreview.info?.attachment.locator ?? null,
+    picture: showsPicture(shownPreview),
+    places: previewPlaces(shownPreview),
+    onLeave: onClose,
+    onViewRevision: (revisionId) =>
+      void preview.action("open the reviewed version", async () => {
+        const revisions = await attachments.history(file!.id);
+        const revision = revisions.find((entry) => entry.id === revisionId);
+        if (revision) chooseRevision(revision);
+      }),
+  });
   const compareButton = managed && (
     <Button
       variant="ghost"
@@ -766,6 +800,11 @@ export function AttachmentPreview({
     if (!details.shown) details.toggle();
   }
   function toggleDetails() {
+    if (comments.open) {
+      comments.hide();
+      showDetails();
+      return;
+    }
     if (historyShown || !detailsShown) showDetails();
     else details.toggle();
   }
@@ -999,6 +1038,14 @@ export function AttachmentPreview({
           origin.focus?.isConnected ? origin.focus : (fallbackFocus?.() ?? null)
         }
         onEscapeKeyDown={(event) => {
+          // Comments handle their own Esc: leaving a region or closing the panel.
+          if (
+            event.target instanceof HTMLElement &&
+            event.target.closest(".file-discussions, .file-regions")
+          ) {
+            event.preventDefault();
+            return;
+          }
           if (sheet) {
             event.preventDefault();
             returnToFile();
@@ -1131,12 +1178,16 @@ export function AttachmentPreview({
                 onKeepContent={
                   versionsAvailable && !historical ? showKeepPrompt : undefined
                 }
+                tools={comments.button}
                 history={
                   managed
                     ? {
-                        shown: historyShown,
+                        shown: historyShown && !comments.open,
                         toggle: () => {
-                          if (historyShown) setHistoryShown(false);
+                          if (comments.open) {
+                            comments.hide();
+                            showHistory();
+                          } else if (historyShown) setHistoryShown(false);
                           else showHistory();
                         },
                       }
@@ -1156,7 +1207,7 @@ export function AttachmentPreview({
                 renaming={renaming}
                 onRenamingChange={setRenaming}
                 details={{
-                  shown: !historyShown && detailsShown,
+                  shown: !comments.open && !historyShown && detailsShown,
                   toggle: toggleDetails,
                 }}
                 compact={compact}
@@ -1233,8 +1284,13 @@ export function AttachmentPreview({
                 )}
                 <PreviewBody
                   preview={shownPreview}
+                  pictureOverlay={comments.overlay}
+                  pdfPlacing={comments.pdf}
+                  htmlPlacing={comments.html}
+                  mediaPlacing={comments.media}
                   sidePanel={
-                    historyShown && managed ? (
+                    comments.panel ||
+                    (historyShown && managed ? (
                       <AttachmentHistory
                         key={file.id}
                         id={file.id}
@@ -1282,7 +1338,7 @@ export function AttachmentPreview({
                           ) : undefined
                         }
                       />
-                    ) : null
+                    ) : null)
                   }
                   versionBanner={
                     historical &&
@@ -1497,6 +1553,12 @@ export function AttachmentPreviewPane({
   const heading = useRef<HTMLHeadingElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const htmlStageCommands = useRef<HtmlStageCommands>(null);
+  const comments = useFileDiscussions({
+    fileId: file && !preview.gone ? file.id : null,
+    shownLocator: info?.attachment.locator ?? null,
+    picture: showsPicture(preview),
+    places: previewPlaces(preview),
+  });
   const at = browse?.files.findIndex((file) => file.id === initial.id) ?? -1;
   const position: Position | undefined =
     browse && at >= 0
@@ -1593,7 +1655,17 @@ export function AttachmentPreviewPane({
         paneWidth={paneWidth}
         position={position}
         preview={preview}
-        details={details}
+        details={{
+          shown: !comments.open && details.shown,
+          toggle: () => {
+            if (!comments.open) details.toggle();
+            else {
+              comments.hide();
+              if (!details.shown) details.toggle();
+            }
+          },
+        }}
+        tools={comments.button}
         compact={compact}
         title={(name, visuallyHidden) => (
           <h2
@@ -1620,8 +1692,13 @@ export function AttachmentPreviewPane({
       </div>
       <PreviewBody
         preview={preview}
+        pictureOverlay={comments.overlay}
+        pdfPlacing={comments.pdf}
+        htmlPlacing={comments.html}
+        mediaPlacing={comments.media}
         sidePanel={
-          details.shown ? (
+          comments.panel ||
+          (details.shown ? (
             <PreviewDetails
               preview={preview}
               onClose={() => {
@@ -1633,7 +1710,7 @@ export function AttachmentPreviewPane({
                 details.toggle();
               }}
             />
-          ) : null
+          ) : null)
         }
         renaming={renaming}
         stageRef={stage}

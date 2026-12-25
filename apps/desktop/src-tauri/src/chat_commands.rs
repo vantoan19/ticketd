@@ -267,6 +267,8 @@ pub fn watch_overview(app: &AppHandle) {
             .retry_due()
             .then(|| Instant::now() + OVERVIEW_INTERVAL);
         loop {
+            // Answers settle as Chats change; this also recovers ones left by a quit.
+            chats.publish_agent_answers();
             // A quiet window that ends is a reason to read again, like a change.
             let quiet = notifier.deadline();
             let refresh_projects = tokio::select! {
@@ -755,6 +757,7 @@ pub fn chat_close(bridge: State<'_, ChatBridge>, subscription: u64) {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // Named IPC fields and the injected state handle.
 pub async fn chat_send(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -763,6 +766,8 @@ pub async fn chat_send(
     links: Option<Vec<LinkRef>>,
     attachments: Option<Vec<AttachmentInput>>,
     queue_edit: Option<QueueEditSave>,
+    recipient: Option<String>,
+    excluded: Option<Vec<String>>,
 ) -> Outcome<()> {
     let mode = if queue {
         SendMode::Queue
@@ -772,13 +777,15 @@ pub async fn chat_send(
     let links = links.unwrap_or_default();
     bridge
         .chats
-        .send_linking(
+        .send_linking_to(
             &chat_id,
             &text,
             mode,
             &links,
             attachments.unwrap_or_default(),
             queue_edit,
+            recipient.as_deref(),
+            &excluded.unwrap_or_default(),
         )
         .await
 }

@@ -1,6 +1,6 @@
 # Sync file format
 
-Workspace sync writes every ticket, Document, Plan, project, Automation and Automation agent as one Markdown file. A Workspace with tag groups or customized tags also writes its group layout and individual tag appearance files. A managed Attachment with tags has a separate assignment record. The Workspace's workflow guide choice and recorded creation origins have their own files. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
+Workspace sync writes every ticket, Document, Plan, project, Automation, Automation agent and saved Agent memory as one Markdown file. A Workspace with tag groups or customized tags also writes its group layout and individual tag appearance files. A managed Attachment with tags has a separate assignment record. The Workspace's workflow guide choice and recorded creation origins have their own files. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
 
 ## Files
 
@@ -13,11 +13,13 @@ Workspace sync writes every ticket, Document, Plan, project, Automation and Auto
 | Project                 | `projects/`               | The name                                              |
 | Automation              | `automations/`            | The name, or `Untitled.md`                            |
 | Automation agent        | `automation_agents/`      | The name, or `Untitled.md`                            |
+| Agent memory            | `agent_memories/`         | `Agent memory <GUID>.md`                              |
 | Ticket tag layout       | `ticket_tag_layouts/`     | `Ticket tag groups.md`                                |
 | Ticket tag appearance   | `ticket_tag_appearances/` | The stored tag name                                   |
 | Managed Attachment tags | `attachment_tags/`        | The Attachment GUID with a `.md` extension            |
 | Record origin           | `record_origins/`         | The record kind and origin GUID                       |
 | Artifact                | `artifacts/`              | The title                                             |
+| Discussion              | `discussions/`            | `Discussion` and its GUID                             |
 
 The file name is a readable label. Characters a file system or a Drive listing would not show as typed (`/ \ : * ? " < > |` and control characters) are dropped, each run of them and of spaces becomes one space, and a name longer than 80 characters is cut at a word and ends with `…`. It changes when the title does, may repeat, and is never used to find a record. A record's identity is its GUID, which never changes: it is the `id` field of the header, and ticketd also sets it as a property on the Drive file, which is how a file is found. A file that has no such property, such as one created by hand in the folder, is not a record.
 
@@ -59,7 +61,7 @@ Reproduced with an expired session cookie.
 
 The same record always produces the same bytes, so a file changes only when its record does.
 
-- `kind` comes first, then `format`, then `id`. A ticket with an external source uses format 3. A Project that follows the Workspace default uses format 4. A Document with only a summary uses format 5. A Document with a role and the Workspace Workflow guide choice use format 6. Grouped Ticket selections use format 7. A tag appearance uses format 9 when its icon is a built-in glyph other than `bug`, `pen_tool`, `sparkles`, `flask_conical` and `wrench`, and format 1 for an image, no icon or one of those five. Explicit group scope in the layout, grouped Document selections, and Tickets whose assignments use a change to Tickets scope use format 8. A Plan that has any Plan update, Implementation evidence, event section or file, and a Document whose Details belong to a Plan update, use format 10; a Plan with none of these stays format 1. A Project topic Document uses format 11 whenever it carries `project`, and a Project uses format 11 whenever it carries `workflow_guide`. A ticketd that does not know the format leaves the file alone. Other records use their earlier encoding or format 1.
+- `kind` comes first, then `format`, then `id`. A ticket with an external source uses format 3. A Project that follows the Workspace default uses format 4. A Document with only a summary uses format 5. A Document with a role and the Workspace Workflow guide choice use format 6. Grouped Ticket selections use format 7. A tag appearance uses format 9 when its icon is a built-in glyph other than `bug`, `pen_tool`, `sparkles`, `flask_conical` and `wrench`, and format 1 for an image, no icon or one of those five. Explicit group scope in the layout, grouped Document selections, and Tickets whose assignments use a change to Tickets scope use format 8. A Plan that has any Plan update, Implementation evidence, event section or file, and a Document whose Details belong to a Plan update, use format 10; a Plan with none of these stays format 1. A Project topic Document uses format 11 whenever it carries `project`, and a Project uses format 11 whenever it carries `workflow_guide`. A ticketd that does not know the format leaves the file alone. An Agent memory file uses format 15. A Discussion file uses format 17. Other records use their earlier encoding or format 1.
 - Fields appear in the order of the tables below. A field with no value is left out, except that a true-or-false field is always written and a file that carries grouped tags writes `group_values: []` when none are assigned.
 - Every text value is a double-quoted YAML string on one line. A whole number is written bare. Lists are written one item per line, sorted.
 - Times are RFC 3339 instants.
@@ -398,6 +400,29 @@ When both desktops edit the command policy and disagree about the harness or com
 Workspace sync keeps the local policy and offers each desktop's whole policy in review.
 With the same harness and switches, allowlist edits merge as a set.
 
+### Discussion
+
+A comment thread on another record (format 17). The file has no text of its own; each comment and each outcome is a section. Folders are skipped by a ticketd that does not know them, so such a desktop never reads or replaces these files.
+
+| Field          | Value                                                                                                                                                                                         |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `source_kind`  | Required: `document`, `ticket`, `ticket_update`, `attachment` or `plan`. A new kind of source in a released format needs a new `format`.                                                      |
+| `source`       | Required: the GUID of the record discussed; for `ticket_update`, `<ticket GUID>/<Activity GUID>`. A discussion that arrives before its source is kept and shows once the source does.         |
+| `anchor`       | The passage, as one JSON text: `quote`, `original_quote`, `prefix`, `suffix`, `position` and `revision`. Left out for the whole record. It merges as one field.                               |
+| `pinned`       | For a File: the location the discussion is on now, as one JSON object carried as stored. It names the reviewed revision, its bytes, the filename and the place in it. It merges as one field. |
+| `original_pin` | The location first pinned, written with `pinned`.                                                                                                                                             |
+| `resolved_at`  | When it was resolved. Left out while open. Resolved on two desktops keeps the earlier time.                                                                                                   |
+| `created_at`   | Required.                                                                                                                                                                                     |
+| `updated_at`   | Required. The later time wins.                                                                                                                                                                |
+
+A comment or reply starts with the line `<!-- ticketd:comment -->`, then a header and the comment's Markdown: `id`, `parent` (the GUID of the comment in this file that it answers), `kind` (left out for a comment), `created_at`, `updated_at` and `agent`.
+
+An outcome, what the conclusion became, starts with `<!-- ticketd:outcome -->`, then a header and, when there was one, the passage it was drawn from: `id` (a GUID made from `action`), `action` (what the outcome is recorded under), `kind` (`ticket`, `document` or `implementation`), `target` (the ticket or Document GUID, or the name of the folder an implementation was seen in, never its path), `created_at`, `agent`, `revision` and `partial`. A target that has not arrived is shown as not here yet.
+
+Comments and outcomes added on different desktops are all kept, oldest first, and no file removes one by leaving it out. Two different values under one `id` go to Needs review.
+
+A Discussion file holds only the shared thread. Chats, transcripts, tool activity, queued input, approvals, Agent requests, change requests, sessions and their resets, delivery receipts, context selections and saved memories are never written to it, and applying it starts nothing.
+
 ### Automation
 
 | Field     | Value                               |
@@ -441,9 +466,25 @@ The block is one field. A change to it on one desktop replaces it on the others,
 
 Deleting an Automation or an agent sets `trashed`; the file stays, as sync deletes none. An agent can be deleted on one desktop while another desktop adds a step that runs it. Both changes are kept: the step then has no agent, and the Automation cannot be switched on until the step is given one.
 
+### Agent memory
+
+One file per saved memory, in format 15. The text after the header is what the Agent remembers.
+
+| Field          | Value                                                                                  |
+| -------------- | -------------------------------------------------------------------------------------- |
+| `agent`        | Required. The Agent's GUID.                                                            |
+| `project`      | GUID of the Project the memory applies to.                                             |
+| `all_projects` | Whether it applies to all of this Agent's Projects. Never set with `project`.          |
+| `source`       | A `ticketd://` link to where it was taught. It may not open elsewhere.                 |
+| `created_at`   | Required.                                                                              |
+| `forgotten`    | The person forgot it or deleted its Agent. The file then has no text, scope or source. |
+| `alternatives` | The competing versions of a memory changed differently on two desktops.                |
+
+A memory with neither `project` nor `all_projects`, or whose Agent or Project is not on the desktop, is kept and never recalled. Forgetting wins over every other change to the same GUID, and an older copy of the file is replaced again. A change to the text or scope on two desktops is not sent to Needs review: both versions are kept in `alternatives`, every desktop holds the memory back from recall, and editing it on any desktop settles it.
+
 ## What stays on the device
 
-These are never written to a sync file: Project checkout folders and remotes, Attention inbox entries and their read state, recently opened Documents, credentials, source connection settings, the conversation and refresh state fetched from an external source, publication attempts, automatic history entries, the time a ticket or Document last changed, whether an Automation is on, how far it has read the Workspace event log, Workspace events, and Automation runs.
+These are never written to a sync file: Project checkout folders and remotes, Attention inbox entries and their read state, recently opened Documents, credentials, source connection settings, the conversation and refresh state fetched from an external source, publication attempts, automatic history entries, the time a ticket or Document last changed, whether an Automation is on, how far it has read the Workspace event log, Workspace events, Automation runs, and memory suggestions the person has not accepted.
 
 Ordinary tags with no assignments and no appearance record stay on the device. Group membership and customized appearances travel even when no ticket uses the tag.
 

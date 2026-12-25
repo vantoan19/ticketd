@@ -1,0 +1,1772 @@
+//! Participation: the optional, device-local association between a discussion, a saved
+//! Agent and the local Chat that answers. It owns addressed requests, the one Chat a
+//! discussion has here, the context approved with each request and the right to publish
+//! an answer back. Chats know nothing about Agents; reading a discussion starts nothing.
+//!
+//! A discussion can carry replies whose history this desktop does not hold: they arrived
+//! through sync, or the Workspace was restored from a backup. See
+//! [`Workspace::discussion_history`]. The next send then starts a fresh Chat and supplies
+//! the visible thread.
+//!
+//! Only [`Workspace::request_agent`], called for a person's explicit send, creates
+//! work. The host is told about a saved input through
+//! [`Workspace::address_chat_input`] and publication is decided from committed Chat
+//! facts by [`Workspace::publish_agent_answers`].
+
+use crate::chats::addressing::quoted;
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::{Deserialize, Serialize};
+
+pub(crate) mod chat;
+pub(crate) mod follow_up;
+mod work;
+pub use chat::{ChatAgentChoice, ChatAgentElsewhere, ChatAgentInput, ChatAgents, ChatInputSkips};
+pub use follow_up::ChatFollowUp;
+pub use work::{AgentWork, MessageReference, MessageReferences};
+
+use crate::format::{
+    ChangeToken::Unchanged, Storage, Table, add_column_if_missing, named::Migration,
+};
+use crate::{
+    AddressedInput, Addressing, Agent, AnchorState, ChatLink, ChatLinkKind, ChatSettledResult,
+    ChatTurnState, ContextSection, ContextSectionKind, Discussion, DiscussionSource,
+    DiscussionSourceKind, Error, FileLocator, FileRevisionRef, MemoryRecall, NewChat, NewSelection,
+    REGION_SCALE, SessionModel, Workspace,
+};
+
+pub(crate) const STORAGE: Storage = Storage {
+    baseline: &[],
+    migrations: &[
+        Migration {
+            id: "participation.create",
+            requires: &["discussions.create", "chats.addressed_input"],
+            apply: |tx| {
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS discussion_chats (
+                   discussion_id TEXT NOT NULL, harness TEXT NOT NULL,
+                   chat_id TEXT NOT NULL UNIQUE, PRIMARY KEY (discussion_id, harness));
+                 CREATE TABLE IF NOT EXISTS agent_requests (
+                   id TEXT NOT NULL PRIMARY KEY, discussion_id TEXT NOT NULL,
+                   agent_id TEXT NOT NULL, agent_name TEXT NOT NULL, chat_id TEXT NOT NULL,
+                   question TEXT NOT NULL, excluded TEXT NOT NULL, approved TEXT NOT NULL,
+                   question_entry_id TEXT NOT NULL, answer_entry_id TEXT, turn_id TEXT,
+                   stopped INTEGER NOT NULL DEFAULT 0, generation TEXT NOT NULL,
+                   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')));
+                 CREATE INDEX IF NOT EXISTS agent_requests_discussion
+                   ON agent_requests(discussion_id);
+                 CREATE INDEX IF NOT EXISTS agent_requests_chat ON agent_requests(chat_id);",
+                )?;
+                Ok(())
+            },
+            tables: &[
+                Table::omitted(
+                    "discussion_chats",
+                    "device-local Chats for a discussion, one for each Chat app",
+                    Unchanged,
+                ),
+                Table::omitted(
+                    "agent_requests",
+                    "device-local requests and the authority to publish their answers",
+                    Unchanged,
+                ),
+            ],
+        },
+        RESUME,
+    ],
+};
+
+/// A request the person resumes is answered by a new Chat input, saved under this ID
+/// instead of the request's own.
+pub(crate) const RESUME: Migration = Migration {
+    id: "participation.resume",
+    requires: &["participation.create"],
+    apply: |tx| add_column_if_missing(tx, "agent_requests", "resume_command", "TEXT"),
+    tables: &[],
+};
+
+/// Longer answers are cut in the discussion; the Chat keeps all of it.
+const PUBLISHED_CHARS: usize = 19_000;
+const EXCERPT_CHARS: usize = 2_000;
+/// How much of a thread goes along to a fresh Chat; the newest comments are kept.
+const THREAD_CHARS: usize = 8_000;
+/// Stands for the discussion in section IDs previewed before it exists.
+const NEW_DISCUSSION: &str = "new";
+const MEMORY_SECTION: &str = "memory:";
+/// Stands for saved facts left out because the Harness cannot keep them private.
+const WITHHELD_MEMORY: &str = "memory:withheld";
+
+/// An explicit send to a saved Agent from a discussion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewAgentRequest {
+    /// Stable for one press of Send; also the command ID of the Chat input.
+    pub request_id: String,
+    pub discussion_id: String,
+    pub agent_id: String,
+    /// The person's words, kept exactly.
+    pub question: String,
+    /// Section IDs the person left out of this one message.
+    pub excluded: Vec<String>,
+    /// The Chat to create when this discussion has none on this desktop.
+    pub chat: NewChat,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+/// What is known about one request, derived from Chat facts when it is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentRequestState {
+    /// Saved; nothing has been handed to the Harness.
+    Waiting,
+    /// Handed over, or its Turn is running.
+    Working,
+    /// It may or may not have arrived. Never sent again by itself.
+    Unconfirmed,
+    Answered,
+    /// The Turn ended without an answer that could be published; see the Chat.
+    Unanswered,
+    Stopped,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentRequest {
+    pub id: String,
+    pub discussion_id: String,
+    pub agent_id: String,
+    /// The Agent's name when the request was made.
+    pub agent_name: String,
+    pub chat_id: String,
+    pub question_entry_id: String,
+    pub answer_entry_id: Option<String>,
+    pub message_id: Option<String>,
+    pub state: AgentRequestState,
+    /// Its Turn was cut off; resuming the Chat sends it again.
+    pub resumable: bool,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+/// Whether this desktop holds the history behind a discussion's Agent replies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscussionHistory {
+    /// No Agent has replied and none was asked here.
+    NoAgent,
+    /// The discussion's Chat is on this desktop.
+    Here,
+    /// Agents replied, but no Chat for it is on this desktop.
+    NotOnThisComputer,
+    /// The Chat came back from a backup, so what its session holds now is unknown.
+    Restored,
+}
+
+/// One send as the context is chosen for it.
+#[derive(Clone, Copy)]
+struct Asked<'a> {
+    /// The person's words.
+    question: &'a str,
+    /// The Chat's app; `None` before there is one, for the Agent's own.
+    harness: Option<&'a str>,
+    /// Sections left out of this message.
+    excluded: &'a [String],
+    /// Set when the send asks for a change: where it belongs.
+    change: Option<&'a str>,
+    /// What a Chat that does not hold the history is told of it.
+    thread: Option<&'a str>,
+}
+
+/// Where a question was asked, and what saved facts are looked up for it.
+struct Place {
+    /// The source itself and how to read it.
+    about: String,
+    /// The words of it that were selected.
+    quote: Option<String>,
+    excerpt: Option<String>,
+    /// Words of the source that a fact may match besides the question.
+    topic: String,
+    project_id: Option<String>,
+    link: String,
+}
+
+struct Stored {
+    id: String,
+    discussion_id: String,
+    agent_id: String,
+    agent_name: String,
+    chat_id: String,
+    question: String,
+    excluded: String,
+    approved: String,
+    question_entry_id: String,
+    answer_entry_id: Option<String>,
+    stopped: bool,
+    generation: String,
+}
+
+const COLUMNS: &str = "id, discussion_id, agent_id, agent_name, chat_id, question, excluded, \
+    approved, question_entry_id, answer_entry_id, stopped, generation";
+
+fn stored_row(row: &Row<'_>) -> rusqlite::Result<Stored> {
+    Ok(Stored {
+        id: row.get(0)?,
+        discussion_id: row.get(1)?,
+        agent_id: row.get(2)?,
+        agent_name: row.get(3)?,
+        chat_id: row.get(4)?,
+        question: row.get(5)?,
+        excluded: row.get(6)?,
+        approved: row.get(7)?,
+        question_entry_id: row.get(8)?,
+        answer_entry_id: row.get(9)?,
+        stopped: row.get(10)?,
+        generation: row.get(11)?,
+    })
+}
+
+fn stored(connection: &Connection, filter: &str, value: &str) -> Result<Vec<Stored>, Error> {
+    let mut statement = connection.prepare(&format!(
+        "SELECT {COLUMNS} FROM agent_requests WHERE {filter} ORDER BY rowid"
+    ))?;
+    Ok(statement
+        .query_map([value], stored_row)?
+        .collect::<Result<_, _>>()?)
+}
+
+fn one(connection: &Connection, id: &str) -> Result<Option<Stored>, Error> {
+    Ok(stored(connection, "id = ?1", id)?.pop())
+}
+
+/// The saved Chat input of a request: the host records it under the request's ID, or
+/// under the ID of the latest resume.
+fn input_of(connection: &Connection, request_id: &str) -> Result<Option<String>, Error> {
+    let command: Option<String> = connection
+        .query_row(
+            "SELECT resume_command FROM agent_requests WHERE id = ?1",
+            [request_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    saved_input(connection, command.as_deref().unwrap_or(request_id))
+}
+
+/// The Chat input the host saved under a command ID, if it has.
+pub(crate) fn saved_input(
+    connection: &Connection,
+    command_id: &str,
+) -> Result<Option<String>, Error> {
+    Ok(crate::write_scope::request_outcome(connection, command_id)?
+        .and_then(|(_, outcome)| serde_json::from_str::<String>(&outcome).ok()))
+}
+
+/// Section IDs chosen before the discussion existed, under its own ID.
+fn in_discussion(sections: &[String], discussion_id: &str) -> Vec<String> {
+    let new = format!("discussion:{NEW_DISCUSSION}:");
+    let real = format!("discussion:{discussion_id}:");
+    sections
+        .iter()
+        .map(|id| id.replacen(&new, &real, 1))
+        .collect()
+}
+
+/// Who the Agent is, sent with every Turn addressed to it.
+fn defaults_section(agent: &Agent) -> ContextSection {
+    profile_section(agent, format!("You are {}.", agent.name))
+}
+
+/// An Agent's defaults: `opening`, then its instructions and preferences.
+pub(crate) fn profile_section(agent: &Agent, opening: String) -> ContextSection {
+    let mut defaults = opening;
+    for part in [&agent.instructions, &agent.preferences] {
+        if !part.trim().is_empty() {
+            defaults.push_str("\n\n");
+            defaults.push_str(part.trim());
+        }
+    }
+    ContextSection::new(
+        format!("agent:{}:defaults", agent.id),
+        ContextSectionKind::AgentDefaults,
+        defaults,
+    )
+}
+
+/// The versions of the source material a person approved. Defaults and memories are
+/// left out: an edit to them applies to the next Turn without asking again.
+fn approved(sections: &[ContextSection]) -> Result<String, Error> {
+    let task: Vec<(&str, &str)> = sections
+        .iter()
+        .filter(|section| section.kind == ContextSectionKind::TaskContext)
+        .map(|section| (section.id.as_str(), section.version.as_str()))
+        .collect();
+    Ok(serde_json::to_string(&task)?)
+}
+
+impl Workspace {
+    /// Exactly what sending `question` to `agent_id` from this discussion would supply
+    /// now, in order. Sections named in `excluded` are left out. Reads only.
+    pub fn preview_agent_context(
+        &self,
+        discussion_id: &str,
+        agent_id: &str,
+        question: &str,
+        excluded: &[String],
+    ) -> Result<Vec<ContextSection>, Error> {
+        self.read(|workspace| {
+            let harness = workspace.agent(agent_id)?.runs_with.harness;
+            let chat = workspace.usable_discussion_chat(discussion_id, harness.as_str())?;
+            let thread = workspace.unseen_thread(discussion_id, agent_id, chat.as_deref(), None)?;
+            let asked = Asked {
+                question,
+                harness: None,
+                excluded,
+                change: None,
+                thread: thread.as_deref(),
+            };
+            workspace.agent_context(discussion_id, agent_id, asked)
+        })
+    }
+
+    /// The discussion's Chat on one Chat app, unless it came back from a backup: what
+    /// its session holds then is unknown, so the discussion moves to a fresh one.
+    fn usable_discussion_chat(
+        &self,
+        discussion_id: &str,
+        harness: &str,
+    ) -> Result<Option<String>, Error> {
+        let Some(chat_id) = self.discussion_chat_on(discussion_id, harness)? else {
+            return Ok(None);
+        };
+        Ok(self.asked_since_restore(&chat_id)?.then_some(chat_id))
+    }
+
+    fn asked_since_restore(&self, chat_id: &str) -> Result<bool, Error> {
+        let generation = crate::chats::journal::workspace_generation(&self.connection)?;
+        Ok(self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_requests
+             WHERE chat_id = ?1 AND generation = ?2)",
+            [chat_id, &generation],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn discussion_history(&self, discussion_id: &str) -> Result<DiscussionHistory, Error> {
+        self.read(|workspace| {
+            if let Some(chat_id) = workspace.discussion_chat(discussion_id)? {
+                return Ok(if workspace.asked_since_restore(&chat_id)? {
+                    DiscussionHistory::Here
+                } else {
+                    DiscussionHistory::Restored
+                });
+            }
+            let replied: bool = workspace.connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM discussion_entries
+                 WHERE discussion_id = ?1 AND editing_agent IS NOT NULL)",
+                [discussion_id],
+                |row| row.get(0),
+            )?;
+            Ok(if replied {
+                DiscussionHistory::NotOnThisComputer
+            } else {
+                DiscussionHistory::NoAgent
+            })
+        })
+    }
+
+    /// What was written in the discussion before the entry `before` that the Agent has
+    /// not been given in `chat_id`, the Chat it answers in: everything when it was never
+    /// asked there, and otherwise what came after its latest question. `None` when it
+    /// has missed nothing.
+    fn unseen_thread(
+        &self,
+        discussion_id: &str,
+        agent_id: &str,
+        chat_id: Option<&str>,
+        before: Option<&str>,
+    ) -> Result<Option<String>, Error> {
+        let asked: Vec<_> = match chat_id {
+            Some(chat_id) => stored(&self.connection, "chat_id = ?1", chat_id)?
+                .into_iter()
+                .filter(|request| request.discussion_id == discussion_id)
+                .take_while(|request| Some(request.question_entry_id.as_str()) != before)
+                .filter(|request| request.agent_id == agent_id)
+                .collect(),
+            None => Vec::new(),
+        };
+        let mut statement = self.connection.prepare(
+            "SELECT id, editing_agent, body FROM discussion_entries
+             WHERE discussion_id = ?1 ORDER BY created_at, id",
+        )?;
+        let entries = statement
+            .query_map([discussion_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut earlier: Vec<_> = entries
+            .into_iter()
+            .take_while(|(id, ..)| Some(id.as_str()) != before)
+            .collect();
+        let last = asked.last().and_then(|request| {
+            earlier
+                .iter()
+                .rposition(|(id, ..)| *id == request.question_entry_id)
+        });
+        if let Some(last) = last {
+            earlier.drain(..=last);
+        }
+        // Its own answers are in its session already.
+        earlier.retain(|(id, ..)| {
+            !asked
+                .iter()
+                .any(|request| request.answer_entry_id.as_deref() == Some(id))
+        });
+        if earlier.is_empty() {
+            return Ok(None);
+        }
+        let mut kept = Vec::new();
+        let mut room = THREAD_CHARS;
+        for (_, agent, body) in earlier.iter().rev() {
+            let text: String = body.chars().take(room).collect();
+            room -= text.chars().count();
+            kept.push(format!(
+                "{}:\n{}",
+                agent.as_deref().unwrap_or("The person"),
+                quoted(&text)
+            ));
+            if room == 0 {
+                break;
+            }
+        }
+        kept.reverse();
+        Ok(Some(format!(
+            "{}{}:\n\n{}",
+            if last.is_some() {
+                "Added to this discussion since you were last asked"
+            } else {
+                "Earlier comments and replies in this discussion. You have not seen them before"
+            },
+            if room == 0 {
+                ", and older text is left out"
+            } else {
+                ""
+            },
+            kept.join("\n\n")
+        )))
+    }
+
+    fn agent_context(
+        &self,
+        discussion_id: &str,
+        agent_id: &str,
+        asked: Asked<'_>,
+    ) -> Result<Vec<ContextSection>, Error> {
+        let discussion: Discussion = self.discussion(discussion_id, 1, 0)?.discussion;
+        let source = &discussion.source.id;
+        // A location that moved or went away is refused rather than guessed.
+        let place = match (discussion.source.kind, &discussion.anchor_state) {
+            (DiscussionSourceKind::Document, AnchorState::Missing | AnchorState::Ambiguous) => {
+                return Err(Error::SelectionNotFound);
+            }
+            (DiscussionSourceKind::Document, _) => self.document_place(
+                source,
+                discussion
+                    .anchor
+                    .as_ref()
+                    .map(|anchor| anchor.quote.as_str()),
+            )?,
+            (
+                DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate,
+                AnchorState::Missing | AnchorState::Ambiguous,
+            ) => return Err(Error::SelectionNotFound),
+            (DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate, _) => self
+                .ticket_place(
+                    &discussion.source,
+                    discussion
+                        .anchor
+                        .as_ref()
+                        .map(|anchor| anchor.quote.as_str()),
+                )?,
+            (DiscussionSourceKind::Attachment, AnchorState::Changed | AnchorState::Unavailable) => {
+                return Err(Error::FileLocation(
+                    "the File changed or cannot be read; move the pin first",
+                ));
+            }
+            (DiscussionSourceKind::Attachment, _) => {
+                let file = discussion
+                    .file
+                    .as_ref()
+                    .ok_or(Error::FileLocation("the discussion has no location"))?;
+                self.file_place(source, &file.pinned)?
+            }
+            (DiscussionSourceKind::Plan, _) => self.plan_place(source)?,
+        };
+        self.context_sections(discussion_id, place, agent_id, asked)
+    }
+
+    /// [`Workspace::preview_agent_context`] for a comment not yet written: its sections
+    /// name the discussion `new`. Reads only.
+    pub fn preview_new_discussion_context(
+        &self,
+        source: &DiscussionSource,
+        selection: Option<&NewSelection>,
+        agent_id: &str,
+        question: &str,
+        excluded: &[String],
+    ) -> Result<Vec<ContextSection>, Error> {
+        self.read(|workspace| {
+            let anchor =
+                crate::discussions::preview_anchor(&workspace.connection, source, selection)?;
+            let quote = anchor.as_ref().map(|anchor| anchor.quote.as_str());
+            let place = match source.kind {
+                DiscussionSourceKind::Document => workspace.document_place(&source.id, quote)?,
+                DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate => {
+                    workspace.ticket_place(source, quote)?
+                }
+                DiscussionSourceKind::Attachment => {
+                    return Err(Error::FileLocation("a File has no text selection"));
+                }
+                DiscussionSourceKind::Plan => workspace.plan_place(&source.id)?,
+            };
+            let asked = Asked {
+                question,
+                harness: None,
+                excluded,
+                change: None,
+                thread: None,
+            };
+            workspace.context_sections(NEW_DISCUSSION, place, agent_id, asked)
+        })
+    }
+
+    /// [`Workspace::preview_new_discussion_context`] for a location in the current
+    /// revision of a File. Reads only.
+    #[allow(clippy::too_many_arguments)] // The location's parts, then the question's.
+    pub fn preview_new_file_discussion_context(
+        &self,
+        attachment_id: &str,
+        revision_id: Option<&str>,
+        locator: &FileLocator,
+        expected_locator: Option<&str>,
+        agent_id: &str,
+        question: &str,
+        excluded: &[String],
+    ) -> Result<Vec<ContextSection>, Error> {
+        self.read(|workspace| {
+            let pinned = crate::discussions::pin_file(
+                &workspace.connection,
+                attachment_id,
+                revision_id,
+                locator,
+                expected_locator,
+            )?;
+            let asked = Asked {
+                question,
+                harness: None,
+                excluded,
+                change: None,
+                thread: None,
+            };
+            workspace.context_sections(
+                NEW_DISCUSSION,
+                workspace.file_place(attachment_id, &pinned)?,
+                agent_id,
+                asked,
+            )
+        })
+    }
+
+    /// What the send adds to a previewed context: the change it asks for and the
+    /// Agent's advisers. `discussion_id` is `None` for a comment not yet written. Reads
+    /// only.
+    pub fn complete_context_preview(
+        &self,
+        sections: Vec<ContextSection>,
+        discussion_id: Option<&str>,
+        agent_id: &str,
+        change: Option<&crate::ChangeTarget>,
+    ) -> Result<Vec<ContextSection>, Error> {
+        let mut sections = sections;
+        let id = discussion_id.unwrap_or(NEW_DISCUSSION);
+        if let Some(target) = change {
+            // Where `context_sections` puts it: before the quoted words.
+            let at = sections
+                .iter()
+                .position(|section| section.kind == ContextSectionKind::TaskContext)
+                .unwrap_or(sections.len());
+            sections.insert(
+                at,
+                ContextSection::new(
+                    format!("discussion:{id}:change"),
+                    ContextSectionKind::TaskContext,
+                    crate::change_requests::instruction(target),
+                ),
+            );
+        }
+        // A Chat not created yet has no ID to name.
+        let chat = match discussion_id {
+            Some(discussion_id) => {
+                let harness = self.agent(agent_id)?.runs_with.harness;
+                self.discussion_chat_on(discussion_id, harness.as_str())?
+            }
+            None => None,
+        };
+        let chat = chat.as_deref().unwrap_or(NEW_DISCUSSION);
+        let addressing = Addressing::Addressed(AddressedInput {
+            participant: agent_id.to_owned(),
+            sections,
+            retire_session: false,
+            model: SessionModel::Chat,
+        });
+        match self.extend_lead_addressing(chat, addressing)? {
+            Addressing::Addressed(input) => Ok(input.sections),
+            Addressing::Ordinary | Addressing::Held { .. } => {
+                Err(Error::Chat("the context could not be previewed".to_owned()))
+            }
+        }
+    }
+
+    /// A question on a whole Plan. A requirement is asked about on the spec Document, so
+    /// only its reference is given here.
+    fn plan_place(&self, plan_id: &str) -> Result<Place, Error> {
+        let plan = crate::plans::ensure_active(&self.connection, plan_id)?;
+        let mut about = format!("Plan {:?}.", plan.name);
+        let purpose = plan.purpose.trim();
+        if !purpose.is_empty() {
+            let cut: String = purpose.chars().take(EXCERPT_CHARS).collect();
+            about.push_str(&format!(" Its purpose:\n{}\n\n", quoted(&cut)));
+        } else {
+            about.push(' ');
+        }
+        about.push_str(&format!("Read it with `ticketd plan show {}`.", plan.id));
+        if let Some(spec) = &plan.spec_document_id {
+            about.push_str(&format!(
+                " Read its spec with `ticketd document show {spec}`."
+            ));
+        }
+        Ok(Place {
+            topic: format!("{}\n{purpose}", plan.name),
+            link: format!("ticketd://plan/{}", plan.id),
+            project_id: self.plan_project(&plan)?,
+            about,
+            quote: None,
+            excerpt: None,
+        })
+    }
+
+    /// A Plan is filed under no Project of its own; its spec's is the one it is about.
+    fn plan_project(&self, plan: &crate::plans::Plan) -> Result<Option<String>, Error> {
+        match &plan.spec_document_id {
+            Some(spec) => Ok(self.show_document(spec)?.project_id),
+            None => Ok(None),
+        }
+    }
+
+    fn document_place(&self, document_id: &str, quote: Option<&str>) -> Result<Place, Error> {
+        let document = self.show_document(document_id)?;
+        if document.trashed {
+            return Err(Error::DocumentTrashed(document.id));
+        }
+        let title = document.title.as_deref().unwrap_or(&document.heading);
+        let about = format!(
+            "Document {title:?}. Read it with `ticketd document show {}`.",
+            document.id
+        );
+        let excerpt = quote
+            .and_then(|quote| crate::discussions::paragraph_around(&document.body, quote))
+            .map(|text| text.chars().take(EXCERPT_CHARS).collect::<String>());
+        Ok(Place {
+            topic: format!("{title}\n{}", quote.unwrap_or_default()),
+            link: format!("ticketd://document/{}", document.id),
+            project_id: document.project_id,
+            about,
+            quote: quote.map(str::to_owned),
+            excerpt,
+        })
+    }
+
+    /// A Ticket's description or one of its updates.
+    fn ticket_place(&self, source: &DiscussionSource, quote: Option<&str>) -> Result<Place, Error> {
+        let ticket_id = source.ticket_id().unwrap_or(&source.id);
+        let reference: String = self
+            .connection
+            .query_row(
+                "SELECT reference FROM tickets WHERE id = ?1",
+                [ticket_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| Error::NotFound(ticket_id.to_owned()))?;
+        let ticket = self.show_ticket(&reference)?;
+        if ticket.trashed {
+            return Err(Error::Trashed(reference));
+        }
+        let (what, body) = match source.update_ids() {
+            None => ("Ticket", ticket.body),
+            Some((_, activity_id)) => (
+                "An update on Ticket",
+                self.connection
+                    .query_row(
+                        "SELECT brief FROM activities WHERE ticket_id = ?1 AND id = ?2",
+                        [ticket_id, activity_id],
+                        |row| row.get(0),
+                    )
+                    .optional()?
+                    .ok_or_else(|| Error::ActivityNotFound(activity_id.to_owned()))?,
+            ),
+        };
+        let excerpt = quote
+            .and_then(|quote| crate::discussions::paragraph_around(&body, quote))
+            .map(|text| text.chars().take(EXCERPT_CHARS).collect::<String>());
+        Ok(Place {
+            about: format!(
+                "{what} {reference} {:?}. Read it with `ticketd show {reference}`.",
+                ticket.title
+            ),
+            topic: format!("{}\n{}", ticket.title, quote.unwrap_or_default()),
+            link: format!("ticketd://ticket/{reference}"),
+            project_id: ticket.project_id,
+            quote: quote.map(str::to_owned),
+            excerpt,
+        })
+    }
+
+    fn file_place(&self, attachment_id: &str, pinned: &FileRevisionRef) -> Result<Place, Error> {
+        // Words taken from the File stay apart from instructions, and match memories.
+        let (quote, excerpt) = file_words(pinned);
+        let topic = match &quote {
+            Some(quote) => format!("{}\n{quote}", pinned.filename),
+            None => pinned.filename.clone(),
+        };
+        Ok(Place {
+            about: file_passage(attachment_id, pinned),
+            quote,
+            excerpt,
+            topic,
+            project_id: None,
+            link: self.attachment_uri(attachment_id)?,
+        })
+    }
+
+    /// The Project whose facts belong in a discussion. A File is in no one Project.
+    pub(crate) fn discussion_project(&self, discussion_id: &str) -> Result<Option<String>, Error> {
+        let source = self.discussion(discussion_id, 1, 0)?.discussion.source;
+        match source.kind {
+            DiscussionSourceKind::Document => Ok(self.show_document(&source.id)?.project_id),
+            DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate => {
+                let ticket_id = source.ticket_id().unwrap_or(&source.id);
+                Ok(self.connection.query_row(
+                    "SELECT project_id FROM tickets WHERE id = ?1",
+                    [ticket_id],
+                    |row| row.get(0),
+                )?)
+            }
+            DiscussionSourceKind::Attachment => Ok(None),
+            DiscussionSourceKind::Plan => {
+                self.plan_project(&crate::plans::get(&self.connection, &source.id)?)
+            }
+        }
+    }
+
+    /// [`Workspace::discussion_project`], or none when its source cannot be read.
+    fn readable_discussion_project(&self, discussion_id: &str) -> Result<Option<String>, Error> {
+        match self.discussion_project(discussion_id) {
+            Err(error) if unreadable_source(&error).is_some() => Ok(None),
+            project => project,
+        }
+    }
+
+    /// The context of words typed in a discussion's Chat. Only a send from the
+    /// discussion is about its source, so these go on without one that cannot be read.
+    fn context_for_words(
+        &self,
+        discussion_id: &str,
+        agent_id: &str,
+        asked: Asked<'_>,
+    ) -> Result<Vec<ContextSection>, Error> {
+        match self.agent_context(discussion_id, agent_id, asked) {
+            Err(error) if unreadable_source(&error).is_some() => {
+                self.context_without_source(discussion_id, agent_id, asked)
+            }
+            sections => sections,
+        }
+    }
+
+    /// What goes with words typed in a discussion's Chat once its source changed or went
+    /// away: the Agent's own sections, and that the earlier excerpt may be out of date.
+    fn context_without_source(
+        &self,
+        discussion_id: &str,
+        agent_id: &str,
+        asked: Asked<'_>,
+    ) -> Result<Vec<ContextSection>, Error> {
+        let agent = self.agent(agent_id)?;
+        let mut sections = vec![defaults_section(&agent)];
+        sections.extend(self.memory_sections(
+            &agent.id,
+            self.readable_discussion_project(discussion_id)?.as_deref(),
+            asked.harness.unwrap_or(agent.runs_with.harness.as_str()),
+            asked.question,
+            None,
+        )?);
+        sections.retain(|section| !asked.excluded.contains(&section.id));
+        sections.push(ContextSection::new(
+            format!("discussion:{discussion_id}:source-changed"),
+            ContextSectionKind::TaskContext,
+            "The source this discussion is about has changed or is gone. An excerpt of it \
+             given earlier in this conversation may be out of date."
+                .to_owned(),
+        ));
+        Ok(sections)
+    }
+
+    /// The Agent's own sections, then where the question was asked.
+    fn context_sections(
+        &self,
+        discussion_id: &str,
+        place: Place,
+        agent_id: &str,
+        asked: Asked<'_>,
+    ) -> Result<Vec<ContextSection>, Error> {
+        let agent: Agent = self.agent(agent_id)?;
+        let Place {
+            about: mut passage,
+            quote,
+            excerpt,
+            topic,
+            project_id,
+            link,
+        } = place;
+        // An outcome is the person's to confirm, so the reply only proposes one.
+        passage.push_str(
+            " If this should become a ticket, propose a title and description in your reply. \
+             The person creates it from the discussion; do not create it yourself.",
+        );
+        if let Some(quote) = &quote {
+            passage.push_str("\n\nSelected passage:\n");
+            passage.push_str(&quoted(quote));
+        }
+        let mut sections = vec![defaults_section(&agent)];
+        sections.extend(self.memory_sections(
+            &agent.id,
+            project_id.as_deref(),
+            asked.harness.unwrap_or(agent.runs_with.harness.as_str()),
+            &format!("{}\n{topic}", asked.question),
+            Some(&link),
+        )?);
+        // Before the quoted words, and never left out: it is what was asked for.
+        sections.retain(|section| !asked.excluded.contains(&section.id));
+        if let Some(change) = asked.change {
+            sections.push(ContextSection::new(
+                format!("discussion:{discussion_id}:change"),
+                ContextSectionKind::TaskContext,
+                change.to_owned(),
+            ));
+        }
+        let kept = sections.len();
+        sections.push(ContextSection::new(
+            format!("discussion:{discussion_id}:passage"),
+            ContextSectionKind::TaskContext,
+            passage,
+        ));
+        if let Some(excerpt) = excerpt {
+            sections.push(ContextSection::new(
+                format!("discussion:{discussion_id}:surrounding"),
+                ContextSectionKind::TaskContext,
+                format!("Surrounding paragraph:\n{}", quoted(&excerpt)),
+            ));
+        }
+        if let Some(thread) = asked.thread {
+            sections.push(ContextSection::new(
+                format!("discussion:{discussion_id}:thread"),
+                ContextSectionKind::TaskContext,
+                thread.to_owned(),
+            ));
+        }
+        let quoted_sections = sections.split_off(kept);
+        sections.extend(
+            quoted_sections
+                .into_iter()
+                .filter(|section| !asked.excluded.contains(&section.id)),
+        );
+        Ok(sections)
+    }
+
+    /// Record a person's explicit send: the question in the discussion, the request and,
+    /// the first time, the discussion's Chat, all in one write. Nothing is sent here;
+    /// the caller then saves `question` as that Chat's input under `request_id`.
+    /// Repeating the same request returns it; changed contents are refused.
+    pub fn request_agent(&mut self, request: NewAgentRequest) -> Result<AgentRequest, Error> {
+        self.in_immediate_write(|workspace| workspace.request_agent_in(&request))
+    }
+
+    /// [`Workspace::request_agent`] inside a write the caller already holds.
+    pub(crate) fn request_agent_in(
+        &mut self,
+        request: &NewAgentRequest,
+    ) -> Result<AgentRequest, Error> {
+        if request.question.trim().is_empty() {
+            return Err(Error::EmptyComment);
+        }
+        if let Some(known) = one(&self.connection, &request.request_id)? {
+            return self.repeated(known, request);
+        }
+        let entry =
+            self.reply_to_discussion(&request.discussion_id, None, &request.question, None)?;
+        self.save_request(request, entry.id)
+    }
+
+    /// [`Workspace::request_agent`] as the first words of a new discussion, in the same
+    /// write. `request.discussion_id` is ignored.
+    pub fn request_agent_in_new_discussion(
+        &mut self,
+        source: &DiscussionSource,
+        selection: Option<&NewSelection>,
+        mut request: NewAgentRequest,
+    ) -> Result<AgentRequest, Error> {
+        self.in_immediate_write(|workspace| {
+            if let Some(known) = one(&workspace.connection, &request.request_id)? {
+                request.discussion_id = known.discussion_id.clone();
+                request.excluded = in_discussion(&request.excluded, &known.discussion_id);
+                return workspace.repeated(known, &request);
+            }
+            let discussion =
+                workspace.start_discussion(source, selection, &request.question, None)?;
+            let entry = discussion
+                .first_entry
+                .ok_or_else(|| Error::Chat("the comment was not saved".to_owned()))?;
+            request.excluded = in_discussion(&request.excluded, &discussion.id);
+            request.discussion_id = discussion.id;
+            workspace.save_request(&request, entry.id)
+        })
+    }
+
+    /// [`Workspace::request_agent_in_new_discussion`] on a location in the current
+    /// revision of a File. An earlier `revision_id` is refused, and nothing is saved.
+    pub fn request_agent_in_new_file_discussion(
+        &mut self,
+        attachment_id: &str,
+        revision_id: Option<&str>,
+        locator: &FileLocator,
+        expected_locator: Option<&str>,
+        mut request: NewAgentRequest,
+    ) -> Result<AgentRequest, Error> {
+        self.in_immediate_write(|workspace| {
+            if let Some(known) = one(&workspace.connection, &request.request_id)? {
+                request.discussion_id = known.discussion_id.clone();
+                request.excluded = in_discussion(&request.excluded, &known.discussion_id);
+                return workspace.repeated(known, &request);
+            }
+            let discussion = workspace.start_file_discussion(
+                attachment_id,
+                revision_id,
+                locator,
+                expected_locator,
+                &request.question,
+                None,
+            )?;
+            let entry = discussion
+                .first_entry
+                .ok_or_else(|| Error::Chat("the comment was not saved".to_owned()))?;
+            request.excluded = in_discussion(&request.excluded, &discussion.id);
+            request.discussion_id = discussion.id;
+            workspace.save_request(&request, entry.id)
+        })
+    }
+
+    fn repeated(&self, known: Stored, request: &NewAgentRequest) -> Result<AgentRequest, Error> {
+        if known.discussion_id != request.discussion_id
+            || known.agent_id != request.agent_id
+            || known.question != request.question
+            || known.excluded != serde_json::to_string(&request.excluded)?
+        {
+            return Err(Error::RequestConflict(request.request_id.clone()));
+        }
+        self.view(known)
+    }
+
+    fn save_request(
+        &mut self,
+        request: &NewAgentRequest,
+        question_entry_id: String,
+    ) -> Result<AgentRequest, Error> {
+        let change = self.change_instruction(&request.request_id)?;
+        let agent = self.agent(&request.agent_id)?;
+        let harness = agent.runs_with.harness.as_str();
+        let thread = self.unseen_thread(
+            &request.discussion_id,
+            &request.agent_id,
+            self.usable_discussion_chat(&request.discussion_id, harness)?
+                .as_deref(),
+            Some(&question_entry_id),
+        )?;
+        let sections = self.agent_context(
+            &request.discussion_id,
+            &request.agent_id,
+            Asked {
+                question: &request.question,
+                harness: None,
+                excluded: &request.excluded,
+                change: change.as_deref(),
+                thread: thread.as_deref(),
+            },
+        )?;
+        let chat_id = self.bind_discussion_chat(request, harness)?;
+        let generation = crate::chats::journal::workspace_generation(&self.connection)?;
+        self.connection.execute(
+            "INSERT INTO agent_requests (id, discussion_id, agent_id, agent_name, chat_id,
+               question, excluded, approved, question_entry_id, generation)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                request.request_id,
+                request.discussion_id,
+                request.agent_id,
+                agent.name,
+                chat_id,
+                request.question,
+                serde_json::to_string(&request.excluded)?,
+                approved(&sections)?,
+                question_entry_id,
+                generation,
+            ],
+        )?;
+        let known = one(&self.connection, &request.request_id)?
+            .ok_or_else(|| Error::Chat("the request was not saved".to_owned()))?;
+        self.view(known)
+    }
+
+    /// The discussion's Chat on the Agent's own Chat app, made when there is none: an
+    /// Agent is never answered by a different app than the one it is set to.
+    fn bind_discussion_chat(
+        &mut self,
+        request: &NewAgentRequest,
+        harness: &str,
+    ) -> Result<String, Error> {
+        if let Some(chat_id) = self.usable_discussion_chat(&request.discussion_id, harness)? {
+            if self.chat(&chat_id)?.trashed {
+                return Err(Error::ChatTrashed(chat_id));
+            }
+            return Ok(chat_id);
+        }
+        let mut chat = request.chat.clone();
+        chat.harness = harness.to_owned();
+        let discussion = self.discussion(&request.discussion_id, 1, 0)?.discussion;
+        // Chats have no File link; the discussion itself leads back to the location.
+        let link = match discussion.source.kind {
+            DiscussionSourceKind::Document => Some(ChatLink {
+                kind: ChatLinkKind::Document,
+                id: discussion.source.id,
+            }),
+            DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate => {
+                discussion.source.ticket_id().map(|id| ChatLink {
+                    kind: ChatLinkKind::Ticket,
+                    id: id.to_owned(),
+                })
+            }
+            DiscussionSourceKind::Attachment => None,
+            DiscussionSourceKind::Plan => Some(ChatLink {
+                kind: ChatLinkKind::Plan,
+                id: discussion.source.id,
+            }),
+        };
+        if let Some(link) = link
+            && !chat.links.contains(&link)
+        {
+            chat.links.push(link);
+        }
+        let chat = crate::chats::create_chat_in(&self.connection, None, chat)?;
+        self.connection.execute(
+            "INSERT OR REPLACE INTO discussion_chats (discussion_id, harness, chat_id)
+             VALUES (?1, ?2, ?3)",
+            params![request.discussion_id, harness, chat.id],
+        )?;
+        Ok(chat.id)
+    }
+
+    /// The discussion's Chat that was asked last on this desktop, if a request ever
+    /// made one. There is one for each Chat app its Agents run with.
+    pub fn discussion_chat(&self, discussion_id: &str) -> Result<Option<String>, Error> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT d.chat_id FROM discussion_chats d
+                 LEFT JOIN agent_requests r ON r.chat_id = d.chat_id
+                 WHERE d.discussion_id = ?1 ORDER BY r.rowid DESC LIMIT 1",
+                [discussion_id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    fn discussion_chat_on(
+        &self,
+        discussion_id: &str,
+        harness: &str,
+    ) -> Result<Option<String>, Error> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT chat_id FROM discussion_chats WHERE discussion_id = ?1 AND harness = ?2",
+                [discussion_id, harness],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// The discussion a Chat answers, so the Chat view can lead back to the passage.
+    pub fn chat_discussion(&self, chat_id: &str) -> Result<Option<String>, Error> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT discussion_id FROM discussion_chats WHERE chat_id = ?1",
+                [chat_id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// The discussion's Chats whose latest ended Turn is published in it: reading the
+    /// discussion then reads that outcome. A Turn it never received stays for the Chat.
+    pub fn chats_shown_by_discussion(&self, discussion_id: &str) -> Result<Vec<String>, Error> {
+        Ok(self
+            .connection
+            .prepare(
+                "SELECT d.chat_id FROM discussion_chats d
+                 JOIN agent_requests r
+                   ON r.discussion_id = d.discussion_id AND r.chat_id = d.chat_id
+                 WHERE d.discussion_id = ?1 AND r.answer_entry_id IS NOT NULL
+                   AND r.turn_id = (SELECT id FROM chat_turns
+                                    WHERE chat_id = d.chat_id AND state <> 'active'
+                                    ORDER BY position DESC LIMIT 1)",
+            )?
+            .query_map([discussion_id], |row| row.get(0))?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Every request made from a discussion on this desktop, oldest first.
+    pub fn agent_requests(&self, discussion_id: &str) -> Result<Vec<AgentRequest>, Error> {
+        self.read(|workspace| {
+            stored(&workspace.connection, "discussion_id = ?1", discussion_id)?
+                .into_iter()
+                .map(|request| workspace.view(request))
+                .collect()
+        })
+    }
+
+    fn view(&self, request: Stored) -> Result<AgentRequest, Error> {
+        let message_id = input_of(&self.connection, &request.id)?;
+        let restored =
+            request.generation != crate::chats::journal::workspace_generation(&self.connection)?;
+        let state = if request.answer_entry_id.is_some() {
+            AgentRequestState::Answered
+        } else if request.stopped || restored {
+            AgentRequestState::Stopped
+        } else {
+            match &message_id {
+                None => AgentRequestState::Waiting,
+                Some(message) => match self.chat_settled_result(&request.chat_id, message) {
+                    Ok(ChatSettledResult::Waiting) => {
+                        if self.input_was_handed_over(message)? {
+                            AgentRequestState::Working
+                        } else {
+                            AgentRequestState::Waiting
+                        }
+                    }
+                    Ok(ChatSettledResult::Unconfirmed) => AgentRequestState::Unconfirmed,
+                    // Settled but not yet written to the discussion.
+                    Ok(ChatSettledResult::Answered { .. }) => AgentRequestState::Working,
+                    Ok(ChatSettledResult::Unanswered { .. }) => AgentRequestState::Unanswered,
+                    Ok(ChatSettledResult::SetAside) | Err(Error::Chat(_)) => {
+                        AgentRequestState::Stopped
+                    }
+                    Err(error) => return Err(error),
+                },
+            }
+        };
+        let resumable = self.interrupted_input(&request)?.is_some();
+        Ok(AgentRequest {
+            id: request.id,
+            discussion_id: request.discussion_id,
+            agent_id: request.agent_id,
+            agent_name: request.agent_name,
+            chat_id: request.chat_id,
+            question_entry_id: request.question_entry_id,
+            answer_entry_id: request.answer_entry_id,
+            resumable,
+            message_id,
+            state,
+        })
+    }
+
+    fn input_was_handed_over(&self, message_id: &str) -> Result<bool, Error> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM chat_submission_attempts
+             WHERE message_id = ?1 AND delivery IN ('possible', 'acknowledged', 'uncertain'))",
+            [message_id],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// The saved facts for one question, each its own section so that it can be left
+    /// out and so that receipts say which were supplied.
+    pub(crate) fn memory_sections(
+        &self,
+        agent_id: &str,
+        project_id: Option<&str>,
+        harness: &str,
+        query: &str,
+        source: Option<&str>,
+    ) -> Result<Vec<ContextSection>, Error> {
+        let memories = self.recall_agent_memories(&MemoryRecall {
+            agent_id,
+            project_id,
+            query,
+            source,
+            excluded: &[],
+        })?;
+        if !memories.is_empty() && !crate::memory_recall_isolated(harness) {
+            return Ok(vec![ContextSection::new(
+                WITHHELD_MEMORY.to_owned(),
+                ContextSectionKind::Memory,
+                String::new(),
+            )]);
+        }
+        Ok(memories
+            .into_iter()
+            .map(|memory| ContextSection {
+                id: format!("{MEMORY_SECTION}{}", memory.id),
+                version: memory.revision,
+                kind: ContextSectionKind::Memory,
+                body: memory.text,
+            })
+            .collect())
+    }
+
+    /// Whether the participant's session was given a fact that is now forgotten,
+    /// corrected, out of scope or left out of this message.
+    pub(crate) fn session_holds_withdrawn_memory(
+        &self,
+        chat_id: &str,
+        participant: &str,
+        project_id: Option<&str>,
+        excluded: &[String],
+    ) -> Result<bool, Error> {
+        for (section_id, version) in self.chat_session_memories(chat_id, participant)? {
+            let Some(memory_id) = section_id.strip_prefix(MEMORY_SECTION) else {
+                continue;
+            };
+            if section_id != WITHHELD_MEMORY
+                && (excluded.contains(&section_id)
+                    || self.memory_withdrawn(memory_id, &version, project_id)?)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// An Agent's Home Chat is addressed to it for its saved facts; its defaults are
+    /// sent by the host with every Turn.
+    fn address_home_input(&self, chat_id: &str, message_id: &str) -> Result<Addressing, Error> {
+        let Some(agent_id) = self.home_chat_agent(chat_id)? else {
+            return Ok(Addressing::Ordinary);
+        };
+        if let Err(Error::AutomationAgentNotFound(_)) = self.agent(&agent_id) {
+            return Ok(held("the Agent is no longer available"));
+        }
+        let project = self
+            .resolve_chat_project(chat_id)?
+            .map(|project| project.id);
+        let excluded = self.left_out(chat_id, message_id)?;
+        let sections = self.home_memory_sections(
+            &agent_id,
+            project.as_deref(),
+            &self.chat(chat_id)?.harness,
+            &self.chat_input_text(message_id)?,
+            &excluded,
+        )?;
+        let retire_session =
+            self.session_holds_withdrawn_memory(chat_id, &agent_id, project.as_deref(), &excluded)?;
+        Ok(Addressing::Addressed(AddressedInput {
+            participant: agent_id,
+            sections,
+            retire_session,
+            model: SessionModel::Chat,
+        }))
+    }
+
+    /// The host's question about a saved input just before sending it. An input with no
+    /// recipient, in a Chat that is no discussion's, no Agent's Home and continues no
+    /// other with an Agent, is [`Addressing::Ordinary`] and reads no Agent.
+    /// Approved source material is checked again: if it changed or went away, the
+    /// input is held for the person to review.
+    pub fn address_chat_input(&self, chat_id: &str, message_id: &str) -> Result<Addressing, Error> {
+        self.read(|workspace| {
+            if let Some(addressing) = workspace.chat_guest_addressing(chat_id, message_id)? {
+                return Ok(addressing);
+            }
+            let Some(discussion_id) = workspace.chat_discussion(chat_id)? else {
+                return match workspace.chat_followed(chat_id)? {
+                    Some(followed) => {
+                        workspace.guest_addressing(chat_id, message_id, followed.to, None)
+                    }
+                    None => workspace.address_home_input(chat_id, message_id),
+                };
+            };
+            let requests = stored(&workspace.connection, "chat_id = ?1", chat_id)?;
+            let mut own = None;
+            for request in &requests {
+                if input_of(&workspace.connection, &request.id)?.as_deref() == Some(message_id) {
+                    own = Some(request);
+                }
+            }
+            // Words typed in the Chat go to whoever was asked last. They publish
+            // nothing: only a send from the discussion carries that right.
+            let Some(request) = own.or_else(|| requests.last()) else {
+                return Ok(Addressing::Ordinary);
+            };
+            if own.is_some() && request.stopped {
+                return Ok(held("you stopped this request"));
+            }
+            if request.generation
+                != crate::chats::journal::workspace_generation(&workspace.connection)?
+            {
+                return Ok(held(
+                    "this Chat was restored from a backup; ask again from the Document",
+                ));
+            }
+            let mut excluded: Vec<String> = serde_json::from_str(&request.excluded)?;
+            // A fact is left out of the one message the person removed it from.
+            if own.is_none() {
+                excluded = follow_up_exclusions(excluded, workspace.left_out(chat_id, message_id)?);
+            }
+            let question = workspace.chat_input_text(message_id)?;
+            let harness = workspace.chat(chat_id)?.harness;
+            let change = match own {
+                Some(request) => workspace.change_instruction(&request.id)?,
+                None => None,
+            };
+            let thread = match own {
+                Some(own) => workspace.unseen_thread(
+                    &own.discussion_id,
+                    &own.agent_id,
+                    Some(chat_id),
+                    Some(&own.question_entry_id),
+                )?,
+                None => None,
+            };
+            let asked = Asked {
+                question: &question,
+                harness: Some(&harness),
+                excluded: &excluded,
+                change: change.as_deref(),
+                thread: thread.as_deref(),
+            };
+            let sections = match own {
+                None => workspace.context_for_words(&discussion_id, &request.agent_id, asked),
+                Some(_) => {
+                    match workspace.agent_context(&discussion_id, &request.agent_id, asked) {
+                        Err(error) => match unreadable_source(&error) {
+                            Some(reason) => return Ok(held(reason)),
+                            None => Err(error),
+                        },
+                        sections => sections,
+                    }
+                }
+            };
+            let sections = match sections {
+                Ok(sections) => sections,
+                Err(Error::AutomationAgentNotFound(_)) => {
+                    return Ok(held("the Agent is no longer available"));
+                }
+                Err(error) => return Err(error),
+            };
+            if own.is_some() && approved(&sections)? != request.approved {
+                return Ok(held(
+                    "what you asked about changed since you sent this; review it and send again",
+                ));
+            }
+            let project = workspace.readable_discussion_project(&discussion_id)?;
+            let retire_session = workspace.session_holds_withdrawn_memory(
+                chat_id,
+                &request.agent_id,
+                project.as_deref(),
+                &excluded,
+            )?;
+            Ok(Addressing::Addressed(AddressedInput {
+                participant: request.agent_id.clone(),
+                sections,
+                retire_session,
+                model: SessionModel::Own(workspace.agent(&request.agent_id)?.runs_with.model),
+            }))
+        })
+    }
+
+    /// Whether this input was sent by a request made from a discussion.
+    pub fn is_agent_request_input(&self, chat_id: &str, message_id: &str) -> Result<bool, Error> {
+        Ok(self.request_of_input(chat_id, message_id)?.is_some())
+    }
+
+    /// The request whose current input is `message_id`.
+    fn request_of_input(&self, chat_id: &str, message_id: &str) -> Result<Option<Stored>, Error> {
+        for request in stored(&self.connection, "chat_id = ?1", chat_id)? {
+            if input_of(&self.connection, &request.id)?.as_deref() == Some(message_id) {
+                return Ok(Some(request));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The source material the person approved for the lead's input, which is all an
+    /// adviser is shown of it, with that request's ID. `None` and empty for words that
+    /// came from no request.
+    pub(crate) fn approved_excerpts(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<(Option<String>, Vec<ContextSection>), Error> {
+        let Some(discussion_id) = self.chat_discussion(chat_id)? else {
+            return Ok((None, Vec::new()));
+        };
+        let Some(request) = self.request_of_input(chat_id, message_id)? else {
+            return Ok((None, Vec::new()));
+        };
+        let excluded: Vec<String> = serde_json::from_str(&request.excluded)?;
+        let thread = self.unseen_thread(
+            &request.discussion_id,
+            &request.agent_id,
+            Some(chat_id),
+            Some(&request.question_entry_id),
+        )?;
+        let asked = Asked {
+            question: &request.question,
+            harness: None,
+            excluded: &excluded,
+            change: None,
+            thread: thread.as_deref(),
+        };
+        let mut sections = self.agent_context(&discussion_id, &request.agent_id, asked)?;
+        sections.retain(|section| section.kind == ContextSectionKind::TaskContext);
+        Ok((Some(request.id), sections))
+    }
+
+    /// For a request the person resumes: the command ID to save its question under
+    /// again, so the same responder's new answer can be published. `None` when the input
+    /// came from no open request.
+    pub(crate) fn rearm_agent_request(
+        &mut self,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<Option<(String, String)>, Error> {
+        let Some(request) = self
+            .request_of_input(chat_id, message_id)?
+            .filter(|request| !request.stopped && request.answer_entry_id.is_none())
+        else {
+            return Ok(None);
+        };
+        let command = uuid::Uuid::new_v4().to_string();
+        self.connection.execute(
+            "UPDATE agent_requests SET resume_command = ?2 WHERE id = ?1",
+            params![request.id, command],
+        )?;
+        Ok(Some((command, request.question)))
+    }
+
+    /// The input of an open request whose Turn was cut off, by a quit or a lost
+    /// connection, with nothing said in the Chat since. Only a manual resume sends it
+    /// again.
+    fn interrupted_input(&self, request: &Stored) -> Result<Option<String>, Error> {
+        if request.stopped
+            || request.answer_entry_id.is_some()
+            || request.generation != crate::chats::journal::workspace_generation(&self.connection)?
+        {
+            return Ok(None);
+        }
+        let Some(message) = input_of(&self.connection, &request.id)? else {
+            return Ok(None);
+        };
+        let cut_off = match self.chat_settled_result(&request.chat_id, &message) {
+            Ok(ChatSettledResult::Unanswered {
+                turn_id,
+                state: ChatTurnState::Interrupted | ChatTurnState::Unknown,
+            }) => self.connection.query_row(
+                "SELECT id = ?2 FROM chat_turns WHERE chat_id = ?1
+                 ORDER BY position DESC LIMIT 1",
+                [&request.chat_id, &turn_id],
+                |row| row.get::<_, bool>(0),
+            )?,
+            Ok(_) | Err(Error::Chat(_)) => false,
+            Err(error) => return Err(error),
+        };
+        Ok(cut_off.then_some(message))
+    }
+
+    /// [`Workspace::interrupted_input`] for each request of a Chat.
+    pub(crate) fn interrupted_request_inputs(&self, chat_id: &str) -> Result<Vec<String>, Error> {
+        let mut inputs = Vec::new();
+        for request in stored(&self.connection, "chat_id = ?1", chat_id)? {
+            inputs.extend(self.interrupted_input(&request)?);
+        }
+        Ok(inputs)
+    }
+
+    /// Withdraw the right to publish before anything is cancelled. A published answer
+    /// stays. Returns the request so the caller can stop or withdraw its input.
+    pub fn stop_agent_request(&mut self, request_id: &str) -> Result<AgentRequest, Error> {
+        self.in_immediate_write(|workspace| {
+            workspace.connection.execute(
+                "UPDATE agent_requests SET stopped = 1
+                 WHERE id = ?1 AND answer_entry_id IS NULL",
+                [request_id],
+            )?;
+            let request = one(&workspace.connection, request_id)?
+                .ok_or_else(|| Error::Chat("the request is unknown".to_owned()))?;
+            if request.stopped
+                && let Some(message) = input_of(&workspace.connection, &request.id)?
+            {
+                workspace.withdraw_advice(&request.chat_id, Some(&message))?;
+            }
+            workspace.view(request)
+        })
+    }
+
+    /// Stop every open request of a Chat, as the person's Stop in the Chat does.
+    pub fn stop_chat_agent_requests(&mut self, chat_id: &str) -> Result<(), Error> {
+        // Most Chats have none; their Stop must not wait for the write lock.
+        let open: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_requests
+             WHERE chat_id = ?1 AND answer_entry_id IS NULL AND stopped = 0)",
+            [chat_id],
+            |row| row.get(0),
+        )?;
+        if !open {
+            return Ok(());
+        }
+        self.in_immediate_write(|workspace| {
+            workspace.connection.execute(
+                "UPDATE agent_requests SET stopped = 1
+                 WHERE chat_id = ?1 AND answer_entry_id IS NULL",
+                [chat_id],
+            )?;
+            workspace.withdraw_advice(chat_id, None)
+        })
+    }
+
+    /// Write each settled answer to its discussion once. It is decided and recorded in
+    /// one write from committed Chat records, so it is safe to call after any change,
+    /// restart or missed notification; it never runs a Harness. Returns the requests
+    /// it answered.
+    pub fn publish_agent_answers(&mut self) -> Result<Vec<AgentRequest>, Error> {
+        let open: Vec<String> = {
+            let mut statement = self.connection.prepare(
+                "SELECT id FROM agent_requests
+                 WHERE answer_entry_id IS NULL AND stopped = 0 ORDER BY rowid",
+            )?;
+            statement
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?
+        };
+        let mut published = Vec::new();
+        for id in open {
+            match self.publish_answer(&id) {
+                Ok(Some(request)) => published.push(request),
+                Ok(None) => {}
+                // A source in Trash or an archived Plan is read-only: the request stays open.
+                Err(
+                    Error::DocumentTrashed(_)
+                    | Error::DocumentNotFound(_)
+                    | Error::Trashed(_)
+                    | Error::NotFound(_)
+                    | Error::PlanArchived
+                    | Error::PlanNotFound(_),
+                ) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(published)
+    }
+
+    fn publish_answer(&mut self, request_id: &str) -> Result<Option<AgentRequest>, Error> {
+        self.in_immediate_write(|workspace| {
+            // Read again inside the write: a Stop that committed first wins.
+            let Some(request) = one(&workspace.connection, request_id)?
+                .filter(|request| !request.stopped && request.answer_entry_id.is_none())
+            else {
+                return Ok(None);
+            };
+            // A restore leaves requests behind without the authority to publish.
+            if request.generation
+                != crate::chats::journal::workspace_generation(&workspace.connection)?
+            {
+                return Ok(None);
+            }
+            let Some(message) = input_of(&workspace.connection, &request.id)? else {
+                return Ok(None);
+            };
+            if !workspace.input_was_handed_over(&message)? {
+                return Ok(None);
+            }
+            let ChatSettledResult::Answered { turn_id, text, .. } =
+                workspace.chat_settled_result(&request.chat_id, &message)?
+            else {
+                return Ok(None);
+            };
+            // Only the invited Agent's own session can answer for it.
+            let answered_by_it: bool = workspace.connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM chat_context_receipts r
+                 JOIN chat_submission_attempts a ON a.id = r.attempt_id
+                 WHERE a.turn_id = ?1 AND r.participant = ?2)",
+                [&turn_id, &request.agent_id],
+                |row| row.get(0),
+            )?;
+            if !answered_by_it {
+                return Ok(None);
+            }
+            let existing: Option<String> = workspace
+                .connection
+                .query_row(
+                    "SELECT answer_entry_id FROM agent_requests
+                     WHERE turn_id = ?1 AND discussion_id = ?2 AND answer_entry_id IS NOT NULL",
+                    [&turn_id, &request.discussion_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let entry_id = match existing {
+                Some(entry) => entry,
+                None => {
+                    let mut body: String = text.chars().take(PUBLISHED_CHARS).collect();
+                    if text.chars().count() > PUBLISHED_CHARS {
+                        body.push_str("\n\n(Cut here. Open the Chat for the full answer.)");
+                    }
+                    workspace
+                        .reply_to_discussion(
+                            &request.discussion_id,
+                            Some(&request.question_entry_id),
+                            &body,
+                            Some(&request.agent_name),
+                        )?
+                        .id
+                }
+            };
+            workspace.connection.execute(
+                "UPDATE agent_requests SET answer_entry_id = ?2, turn_id = ?3 WHERE id = ?1",
+                params![request.id, entry_id, turn_id],
+            )?;
+            let request = one(&workspace.connection, request_id)?
+                .ok_or_else(|| Error::Chat("the request is unknown".to_owned()))?;
+            workspace.view(request).map(Some)
+        })
+    }
+}
+
+fn file_passage(attachment_id: &str, pinned: &FileRevisionRef) -> String {
+    let mut location = format!(
+        "File {:?} (Attachment {attachment_id}). Look it up with `ticketd attachment inspect {attachment_id}`.",
+        pinned.filename
+    );
+    if let Some(revision) = &pinned.revision_id {
+        location.push_str(&format!("\nReviewed revision: {revision}."));
+    }
+    match &pinned.locator {
+        FileLocator::Whole => location.push_str("\nThe question is about the whole File."),
+        FileLocator::ImageRegion {
+            x,
+            y,
+            width,
+            height,
+        } => location.push_str(&format!(
+            "\nImage region, in parts of {REGION_SCALE} from the top left: x {x}, y {y}, width {width}, height {height}."
+        )),
+        FileLocator::PdfRegion {
+            page,
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => location.push_str(&format!(
+            "\nPDF page {page}, region in parts of {REGION_SCALE} from the top left: x {x}, y {y}, width {width}, height {height}."
+        )),
+        FileLocator::HtmlPassage {
+            page,
+            selector,
+            heading,
+            ..
+        } => location.push_str(&format!(
+            "\nHTML report page {page:?}, element {selector:?}, under the heading {heading:?}."
+        )),
+        &FileLocator::Time { start_ms, end_ms } => {
+            let time = |ms: u32| format!("{} ({ms} ms)", clock(ms));
+            location.push_str(&match end_ms {
+                Some(end) => format!(
+                    "\nThe question is about the recording from {} to {}.",
+                    time(start_ms),
+                    time(end)
+                ),
+                None => format!("\nThe question is about the recording at {}.", time(start_ms)),
+            });
+        }
+    }
+    location
+}
+
+/// A position in a recording as a player shows it, with milliseconds when there are any.
+fn clock(ms: u32) -> String {
+    let (seconds, ms) = (ms / 1000, ms % 1000);
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    let mut clock = if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    };
+    if ms > 0 {
+        clock.push_str(&format!(".{ms:03}"));
+    }
+    clock
+}
+
+/// The words kept with a location: those picked, and the text around them when that
+/// is kept apart.
+fn file_words(pinned: &FileRevisionRef) -> (Option<String>, Option<String>) {
+    let kept = |words: &str| (!words.is_empty()).then(|| words.to_owned());
+    match &pinned.locator {
+        FileLocator::Whole | FileLocator::ImageRegion { .. } | FileLocator::Time { .. } => {
+            (None, None)
+        }
+        FileLocator::PdfRegion { excerpt, .. } => (kept(excerpt), None),
+        FileLocator::HtmlPassage { quote, excerpt, .. } => (kept(quote), kept(excerpt)),
+    }
+}
+
+/// What words typed in a discussion's Chat leave out: what its last request left out
+/// of the source, and the saved facts this one message skips.
+fn follow_up_exclusions(mut request: Vec<String>, message: Vec<String>) -> Vec<String> {
+    request.retain(|id| !id.starts_with(MEMORY_SECTION));
+    request.extend(message);
+    request
+}
+
+/// Why a discussion's source cannot be quoted now, or `None` for any other failure.
+fn unreadable_source(error: &Error) -> Option<&'static str> {
+    match error {
+        Error::DocumentTrashed(_) | Error::DocumentNotFound(_) => {
+            Some("the Document is in Trash or gone")
+        }
+        Error::PlanArchived => Some("the Plan is archived"),
+        Error::PlanNotFound(_) => Some("the Plan is gone"),
+        Error::Trashed(_) | Error::NotFound(_) => Some("the Ticket is in Trash or gone"),
+        Error::ActivityNotFound(_) => Some("the update it asked about is gone"),
+        Error::SelectionNotFound | Error::SelectionAmbiguous => {
+            Some("the passage it asked about can no longer be found")
+        }
+        Error::FileLocation(_) => Some("the File it asked about changed or cannot be read"),
+        _ => None,
+    }
+}
+
+fn held(reason: &str) -> Addressing {
+    Addressing::Held {
+        reason: reason.to_owned(),
+    }
+}

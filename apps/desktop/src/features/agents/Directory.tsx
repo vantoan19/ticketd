@@ -1,0 +1,402 @@
+import { useState, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { EmptyState } from "@/components/ui/empty-state";
+import { FailureAlert } from "@/components/ui/failure-alert";
+import { IconButton } from "@/components/ui/icon-button";
+import { SearchInput } from "@/components/ui/search-input";
+import { StatusDot } from "@/components/ui/status-dot";
+import { Tooltip } from "@/components/ui/tooltip";
+import {
+  askedPlace,
+  elapsed,
+  type AgentActivity,
+  type AgentItem,
+  type AgentNow,
+} from "@/features/agents/activity";
+import { AgentFace } from "@/features/agents/AgentFace";
+import type { Agent } from "@/features/agents/client";
+import { proposalsRead } from "@/features/agents/reads";
+import { RecentRow } from "@/features/agents/RecentRow";
+import type { OpenAgents } from "@/features/agents/route";
+import { useAgentActivity } from "@/features/agents/use-activity";
+import { useOpenItem } from "@/features/agents/use-open-item";
+import { useChatClient } from "@/features/chats/client";
+import { hasDraft } from "@/features/chats/drafts";
+import { useChatFeature } from "@/features/chats/use-chats";
+import { useNow } from "@/features/chats/use-now";
+import { compactAgo, plural } from "@/lib/format";
+import { useRead } from "@/lib/workspace-reads";
+
+const RECENT = 3;
+
+type Group = { label: string; agents: Agent[] };
+
+/** Agents by what they are doing; one unlabelled group while all are free. */
+function grouped(
+  agents: readonly Agent[],
+  activity: ReadonlyMap<string, AgentActivity>,
+): Group[] {
+  const of = (kind: AgentNow["kind"]) =>
+    agents.filter(
+      (agent) => (activity.get(agent.id)?.now.kind ?? "available") === kind,
+    );
+  const groups = [
+    { label: "Needs you", agents: of("needs") },
+    { label: "Working", agents: of("working") },
+    { label: "Available", agents: of("available") },
+    { label: "Unavailable", agents: of("unavailable") },
+  ].filter((group) => group.agents.length > 0);
+  return groups.length === 1 && groups[0]?.label === "Available"
+    ? [{ label: "", agents: groups[0].agents }]
+    : groups;
+}
+
+/** Every saved Agent with what it is doing, each a press away from its Chat. */
+export function Directory({
+  agents,
+  go,
+  onOpenChats,
+}: {
+  agents: readonly Agent[];
+  go: OpenAgents;
+  onOpenChats?: (() => void) | undefined;
+}) {
+  const [query, setQuery] = useState("");
+  const [onlyDrafts, setOnlyDrafts] = useState(false);
+  const [recentOpen, setRecentOpen] = useState(true);
+  const { activity, agentChats, known, failure, retry } = useAgentActivity();
+  const proposals = useRead(proposalsRead, null).value ?? [];
+  const { requestChat } = useChatFeature();
+  const client = useChatClient();
+  const openItem = useOpenItem(go);
+
+  const drafted = new Set(
+    agents
+      .filter(
+        (agent) =>
+          hasDraft(client, `agent:${agent.id}`) ||
+          agentChats?.some(
+            (entry) =>
+              entry.agent_id === agent.id &&
+              entry.chat_ids.some((id) => hasDraft(client, id)),
+          ),
+      )
+      .map((agent) => agent.id),
+  );
+  const filtering = onlyDrafts && drafted.size > 0;
+  const words = query.trim().toLowerCase().replace(/^@/, "");
+  const shown = agents.filter(
+    (agent) =>
+      (!filtering || drafted.has(agent.id)) &&
+      `${agent.name} ${agent.handle} ${agent.description}`
+        .toLowerCase()
+        .includes(words),
+  );
+  const groups = known
+    ? grouped(shown, activity)
+    : [{ label: "", agents: shown }];
+  const busy = groups.some((group) => group.label !== "");
+  const now = useNow(busy);
+  const byName = new Map(agents.map((agent) => [agent.id, agent]));
+  const recent = [...activity.values()]
+    .flatMap((entry) => entry.items)
+    .filter((item) => item.group !== "waiting")
+    .sort((left, right) => right.at.localeCompare(left.at))
+    .slice(0, RECENT);
+
+  return (
+    <section className="agent-page" aria-label="Agents">
+      <header className="agent-bar">
+        <DesktopIcon name="Bot" />
+        <strong>Agents</strong>
+        <div className="agent-bar-actions">
+          {proposals.length > 0 && (
+            <Button
+              variant="ghost-foreground"
+              size="compact"
+              onClick={() => go({ page: "suggestions" })}
+            >
+              <DesktopIcon name="History" data-icon="inline-start" />
+              {plural(proposals.length, "suggestion")}
+            </Button>
+          )}
+          <Button
+            variant="ghost-foreground"
+            size="compact"
+            onClick={() => requestChat({ kind: "new" })}
+          >
+            <DesktopIcon name="SquarePen" data-icon="inline-start" />
+            <span className="agent-bar-wide">New Chat</span>
+          </Button>
+          <Button
+            variant="ghost-foreground"
+            size="compact"
+            onClick={() => go({ page: "requests" })}
+          >
+            <DesktopIcon name="Inbox" data-icon="inline-start" />
+            Requests
+          </Button>
+          <Button size="compact" onClick={() => go({ page: "new" })}>
+            <DesktopIcon name="Plus" data-icon="inline-start" />
+            New Agent
+          </Button>
+        </div>
+      </header>
+      <div className="agent-scroll">
+        <div className="agent-ledger">
+          <div className="agent-tools">
+            <h1>Personal Agents</h1>
+            <span className="agent-count" aria-live="polite">
+              {shown.length}
+            </span>
+            <div className="agent-tools-end">
+              {drafted.size > 0 && (
+                <Button
+                  variant={filtering ? "secondary" : "ghost"}
+                  size="compact"
+                  aria-pressed={filtering}
+                  onClick={() => setOnlyDrafts(!filtering)}
+                >
+                  <DesktopIcon name="Pencil" data-icon="inline-start" />
+                  Drafts {drafted.size}
+                </Button>
+              )}
+              <span className="agent-find">
+                <SearchInput
+                  variant="filled"
+                  aria-label="Find an Agent"
+                  placeholder="Find an Agent…"
+                  value={query}
+                  onValueChange={setQuery}
+                />
+              </span>
+            </div>
+          </div>
+          {failure && (
+            <FailureAlert size="compact" failure={failure} onRetry={retry} />
+          )}
+          {agents.length === 0 ? (
+            <EmptyState
+              icon={<DesktopIcon name="Bot" />}
+              title="No Agents yet"
+              description="An Agent keeps a name, instructions and memory for the Chats you give it."
+            />
+          ) : shown.length === 0 ? (
+            <EmptyState
+              icon={<DesktopIcon name="SearchX" />}
+              title="No matching Agents"
+              description="Try a name, handle or part of the Agent’s job."
+              action={
+                <Button
+                  variant="outline"
+                  size="compact"
+                  onClick={() => {
+                    setQuery("");
+                    setOnlyDrafts(false);
+                  }}
+                >
+                  Show all
+                </Button>
+              }
+            />
+          ) : (
+            <div className="agent-groups">
+              {groups.map((group) => (
+                <section key={group.label || "all"}>
+                  {group.label && (
+                    <h2 className="agent-group-head">
+                      {group.label} <span>{group.agents.length}</span>
+                    </h2>
+                  )}
+                  <ul
+                    className="agent-rows"
+                    data-grouped={busy || undefined}
+                    aria-label={group.label || "Personal Agents"}
+                  >
+                    {group.agents.map((agent) => (
+                      <DirectoryRow
+                        key={agent.id}
+                        agent={agent}
+                        now={known ? activity.get(agent.id)?.now : undefined}
+                        clock={now}
+                        grouped={busy}
+                        drafted={drafted.has(agent.id)}
+                        onChat={(item) =>
+                          item
+                            ? openItem(item)
+                            : go({ page: "home", agentId: agent.id })
+                        }
+                        onProfile={() =>
+                          go({ page: "overview", agentId: agent.id })
+                        }
+                      />
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </div>
+          )}
+          {!query && !filtering && recent.length > 0 && (
+            <>
+              <div className="agent-section-head">
+                <h2>
+                  <Button
+                    variant="ghost-foreground"
+                    size="heading-disclosure"
+                    aria-expanded={recentOpen}
+                    onClick={() => setRecentOpen(!recentOpen)}
+                  >
+                    <DesktopIcon
+                      name={recentOpen ? "ChevronDown" : "ChevronRight"}
+                    />
+                    Recent work
+                  </Button>
+                </h2>
+                {onOpenChats && (
+                  <Button variant="ghost" size="compact" onClick={onOpenChats}>
+                    All Chats
+                    <DesktopIcon name="ArrowRight" data-icon="inline-end" />
+                  </Button>
+                )}
+              </div>
+              {recentOpen && (
+                <ul className="agent-recents" aria-label="Recent work">
+                  {recent.map((item) => {
+                    const agent = byName.get(item.agentId);
+                    return (
+                      agent && (
+                        <RecentRow
+                          key={`${item.agentId}/${item.chatId}`}
+                          lead={<AgentFace agent={agent} />}
+                          title={item.title}
+                          line={recentLine(agent, item)}
+                          item={item}
+                          onOpen={() => openItem(item)}
+                        />
+                      )
+                    );
+                  })}
+                </ul>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function recentLine(agent: Agent, item: AgentItem) {
+  const { work } = item;
+  const about = work
+    ? [askedPlace(work).split(" · ").at(-1), work.passage ?? work.question]
+    : [item.detail];
+  return [`@${agent.handle}`, ...about].filter(Boolean).join(" · ");
+}
+
+function DirectoryRow({
+  agent,
+  now,
+  clock,
+  grouped,
+  drafted,
+  onChat,
+  onProfile,
+}: {
+  agent: Agent;
+  now: AgentNow | undefined;
+  clock: number;
+  grouped: boolean;
+  drafted: boolean;
+  onChat: (item: AgentItem | null) => void;
+  onProfile: () => void;
+}) {
+  const item =
+    now?.kind === "needs" || now?.kind === "working" ? now.item : null;
+  const launch = item ? "Open" : drafted ? "Resume" : "Chat";
+  let line: ReactNode = agent.description;
+  let full = agent.description;
+  let time = "";
+  if (now?.kind === "needs") {
+    full = now.item.detail ?? now.item.title;
+    line = (
+      <>
+        <StatusDot tone="attention" />
+        <strong>{now.item.state}</strong>
+        <span className="agent-cut">{full}</span>
+      </>
+    );
+    time = compactAgo(now.item.at) ?? "";
+  } else if (now?.kind === "working") {
+    full = now.item.detail ?? now.item.title;
+    line = (
+      <>
+        <span className="agent-spin animate-spin">
+          <DesktopIcon name="LoaderCircle" label="Working" />
+        </span>
+        <span className="agent-cut">{full}</span>
+        {now.waiting > 0 && (
+          <span className="agent-more">{now.waiting} more waiting</span>
+        )}
+      </>
+    );
+    time = elapsed(now.item.at, clock);
+  } else if (now?.kind === "unavailable") {
+    full = now.why;
+    line = <span className="agent-cut">{now.why}</span>;
+  } else if (now?.kind === "available") {
+    time = (now.lastUsed && compactAgo(now.lastUsed)) || "";
+  }
+  return (
+    <li className="agent-row">
+      <button
+        type="button"
+        className="agent-row-open"
+        aria-label={`${launch === "Chat" ? "Chat with" : launch} ${agent.name} @${agent.handle}`}
+        aria-describedby={`agent-line-${agent.id}`}
+        onClick={() => onChat(item)}
+      >
+        <AgentFace agent={agent} />
+        <span className="agent-row-identity">
+          <Tooltip content={agent.name} overflowOnly>
+            <strong>{agent.name}</strong>
+          </Tooltip>
+          <small>@{agent.handle}</small>
+        </span>
+        <span
+          className="agent-row-line"
+          data-live={item ? "" : undefined}
+          id={`agent-line-${agent.id}`}
+        >
+          {typeof line === "string" ? (
+            <Tooltip content={full} overflowOnly>
+              <span className="agent-cut">{line}</span>
+            </Tooltip>
+          ) : (
+            line
+          )}
+        </span>
+        {drafted && (
+          <span className="agent-row-draft">
+            <DesktopIcon name="Pencil" size={14} />
+            Draft
+          </span>
+        )}
+        {grouped && <span className="agent-row-time">{time}</span>}
+        <span className="agent-row-launch">
+          <DesktopIcon name="MessageCircle" />
+          {launch}
+        </span>
+      </button>
+      <IconButton
+        label={`View profile for @${agent.handle}`}
+        tooltipLabel="View profile"
+        size="icon-compact"
+        onClick={onProfile}
+      >
+        <DesktopIcon name="SlidersHorizontal" />
+      </IconButton>
+    </li>
+  );
+}

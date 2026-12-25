@@ -48,6 +48,7 @@ const KINDS: Record<SyncPendingItem["kind"], string> = {
   plan: "Plan",
   project: "Project",
   automation_agent: "Agent",
+  agent_memory: "Agent memory",
   automation: "Automation",
   ticket_tag_layout: "Tag layout",
   ticket_tag_appearance: "Tag appearance",
@@ -55,6 +56,7 @@ const KINDS: Record<SyncPendingItem["kind"], string> = {
   attachment_tags: "File tags",
   record_origin: "Record origin",
   artifact: "Artifact",
+  discussion: "Discussion",
 };
 
 type WorkspaceDetails = {

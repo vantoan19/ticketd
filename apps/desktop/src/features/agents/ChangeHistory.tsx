@@ -1,0 +1,309 @@
+import { Tooltip } from "@/components/ui/tooltip";
+import { useState } from "react";
+import { DialogShell } from "@/components/ui/dialog-shell";
+import { FailureAlert } from "@/components/ui/failure-alert";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { AgentFace } from "@/features/agents/AgentFace";
+import {
+  changeLines,
+  type Line,
+  type Names,
+} from "@/features/agents/change-lines";
+import {
+  proposalsClient,
+  type AppliedChange,
+  type ProfileChanges,
+  type ProposedChange,
+  type Revision,
+} from "@/features/agents/proposals-client";
+import { TextChanges } from "@/features/agents/TextChanges";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
+import { dayLabel, formatTime } from "@/lib/format";
+import type { useRevisions } from "@/features/agents/revisions";
+import "@/features/agents/proposals.css";
+
+const WHO: Record<Revision["cause"], string> = {
+  edit: "You",
+  automation_editor: "In Automations",
+  proposal: "Accepted suggestion",
+  restore: "Restore",
+};
+
+/** What `after` sets differently from `before`. */
+function changed(
+  before: ProposedChange | undefined,
+  after: ProposedChange,
+  names: Names,
+): (Line & { was: string })[] {
+  const old = before ? changeLines(before, names) : [];
+  return changeLines(after, names).flatMap((line) => {
+    const was = old.find((other) => other.label === line.label)?.text ?? "";
+    return was === line.text ? [] : [{ ...line, was }];
+  });
+}
+
+const listed = (words: string[]) =>
+  words.length > 1
+    ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`
+    : words.join("");
+
+/** One setting of the profile, from the change that replaced the one before. */
+function versionsOf(
+  current: ProposedChange,
+  revisions: readonly Revision[],
+  names: Names,
+) {
+  const states = [current, ...revisions.map((item) => item.configuration)];
+  return states.map((state, index) => {
+    const replaced = revisions[index];
+    const lines = replaced ? changed(states[index + 1], state, names) : [];
+    const first = lines[0];
+    return {
+      state,
+      lines,
+      at: replaced?.replaced_at,
+      // What restoring this setting asks for.
+      restore: revisions[index - 1]?.id,
+      who: replaced ? WHO[replaced.cause] : "",
+      fields: listed(lines.map((line) => line.label)),
+      title: !replaced
+        ? "Earliest kept version"
+        : lines.length === 1 && first?.label === "Name"
+          ? `${first.was} to ${first.text}`
+          : lines.length
+            ? `Changed ${listed(lines.map((line) => line.label.toLowerCase()))}`
+            : "Saved",
+    };
+  });
+}
+type Version = ReturnType<typeof versionsOf>[number];
+
+const stamp = (at: string) => `${dayLabel(at)}, ${formatTime(new Date(at))}`;
+
+/**
+ * The way back to earlier settings: every kept version with what it changed.
+ * An Agent with a single earlier version compares the two and puts the earlier
+ * one into the form, where nothing is saved until the person saves.
+ */
+export function ChangeHistory({
+  open,
+  onOpenChange,
+  targetId,
+  history,
+  current,
+  names,
+  onRestored,
+  onReview,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  targetId: string;
+  history: ReturnType<typeof useRevisions>;
+  current: ProposedChange;
+  names: Names;
+  onRestored?: (applied: AppliedChange) => void;
+  onReview?: (changes: ProfileChanges) => void;
+}) {
+  const { revisions, failure, load } = history;
+  const [picked, setPicked] = useState(0);
+  const [view, setView] = useState<"changes" | "full">("changes");
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<FailureDescription | null>(null);
+  const versions = versionsOf(current, revisions, names);
+  const version = versions[picked] ?? versions[0];
+  const earlier =
+    onReview && revisions.length === 1 && current.kind === "agent"
+      ? revisions[0]?.configuration
+      : undefined;
+
+  const restore = (id: string) => {
+    setBusy(true);
+    setRefused(null);
+    proposalsClient.restore(id).then(
+      (applied) => {
+        setBusy(false);
+        setPicked(0);
+        load();
+        onOpenChange(false);
+        onRestored?.(applied);
+      },
+      (error: unknown) => {
+        setBusy(false);
+        setRefused(describeFailure(error, "restore that version"));
+      },
+    );
+  };
+
+  const shown = refused ?? failure;
+  const error = shown && <FailureAlert size="compact" failure={shown} />;
+  const frame = {
+    open,
+    onOpenChange,
+    title: current.kind === "agent" ? "Profile history" : "Automation history",
+    busy,
+    ...(error && { error }),
+  };
+
+  if (earlier?.kind === "agent" && current.kind === "agent")
+    return (
+      <DialogShell
+        {...frame}
+        size="sm"
+        primaryLabel="Review previous version"
+        blockedReason={null}
+        footerNote={null}
+        onSubmit={() => {
+          onOpenChange(false);
+          onReview?.(earlier.changes);
+        }}
+      >
+        <Card label="Current" id={targetId} changes={current.changes} />
+        <Card
+          label="Previous version"
+          id={targetId}
+          changes={earlier.changes}
+        />
+        <p className="agent-hint">
+          You can check the previous version before saving.
+        </p>
+      </DialogShell>
+    );
+
+  const inUse = version?.restore === undefined;
+  return (
+    <DialogShell
+      {...frame}
+      size="lg"
+      bodyBoundary="divider"
+      primaryLabel={inUse ? "In use" : "Restore this version"}
+      cancelLabel="Close"
+      blockedReason={inUse ? "This is the version in use." : null}
+      onSubmit={() => version?.restore && restore(version.restore)}
+    >
+      <div className="agent-history">
+        <VersionList versions={versions} picked={picked} onPick={setPicked} />
+        {version && (
+          <section className="agent-history-version" aria-label={version.title}>
+            <header>
+              <div>
+                <h3>{version.title}</h3>
+                <p className="agent-hint">
+                  {[version.who, version.at && stamp(version.at)]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
+              </div>
+              <SegmentedControl
+                aria-label="Show"
+                variant="section"
+                value={version.lines.length ? view : "full"}
+                onValueChange={setView}
+                options={[
+                  {
+                    value: "changes",
+                    label: "Changes",
+                    disabled: !version.lines.length,
+                  },
+                  { value: "full", label: "Full text" },
+                ]}
+              />
+            </header>
+            <div className="agent-history-text">
+              {view === "changes" && version.lines.length ? (
+                version.lines.map((line) => (
+                  <div key={line.label}>
+                    {version.lines.length > 1 && <h4>{line.label}</h4>}
+                    <TextChanges before={line.was} after={line.text} />
+                  </div>
+                ))
+              ) : (
+                <dl>
+                  {changeLines(version.state, names).map(({ label, text }) => (
+                    <div key={label}>
+                      <dt>{label}</dt>
+                      <dd>{text || "Empty"}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+            </div>
+          </section>
+        )}
+      </div>
+    </DialogShell>
+  );
+}
+
+function VersionList({
+  versions,
+  picked,
+  onPick,
+}: {
+  versions: Version[];
+  picked: number;
+  onPick: (index: number) => void;
+}) {
+  const days: { day: string; items: (Version & { index: number })[] }[] = [];
+  versions.forEach((version, index) => {
+    const day = version.at ? dayLabel(version.at) : "Before that";
+    const last = days.at(-1);
+    if (last?.day === day) last.items.push({ ...version, index });
+    else days.push({ day, items: [{ ...version, index }] });
+  });
+  return (
+    <nav className="agent-history-list" aria-label="Versions">
+      {days.map(({ day, items }) => (
+        <section key={day} aria-label={day}>
+          <h3>
+            {day} <span>{items.length}</span>
+          </h3>
+          {items.map((item) => (
+            <button
+              key={item.index}
+              type="button"
+              aria-current={item.index === picked || undefined}
+              onClick={() => onPick(item.index)}
+            >
+              <span>
+                <Tooltip content={item.title} overflowOnly>
+                  <strong>{item.title}</strong>
+                </Tooltip>
+                <small>
+                  {[item.fields, item.who].filter(Boolean).join(" · ")}
+                </small>
+              </span>
+              {item.at && (
+                <time dateTime={item.at}>{formatTime(new Date(item.at))}</time>
+              )}
+            </button>
+          ))}
+        </section>
+      ))}
+    </nav>
+  );
+}
+
+function Card({
+  label,
+  id,
+  changes,
+}: {
+  label: string;
+  id: string;
+  changes: ProfileChanges;
+}) {
+  return (
+    <div className="agent-history-card">
+      <small>{label}</small>
+      <p>
+        <AgentFace agent={{ id, avatar: changes.avatar ?? "" }} size={28} />
+        <strong>{changes.name}</strong>
+        <small>@{changes.handle}</small>
+      </p>
+      <pre>{changes.instructions || "No instructions."}</pre>
+    </div>
+  );
+}

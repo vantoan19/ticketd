@@ -419,6 +419,9 @@ impl Connection {
             "cwd": request.working_directory.to_string_lossy(),
             "claude_executable": claude.to_string_lossy(),
         });
+        if request.isolate_memory {
+            open["isolate_memory"] = json!(true);
+        }
         if let Some(unattended) = &request.unattended {
             open["unattended"] = super::unattended_options(unattended);
             self.state().session.mark_unattended();
@@ -1335,6 +1338,9 @@ impl HarnessRuntime for ClaudeRuntime {
                         "submission_id": submission.submission.0,
                         "text": submission.text,
                     });
+                    if !submission.context.is_empty() {
+                        command["context"] = json!(submission.context);
+                    }
                     if !attachments.is_empty() {
                         command["attachments"] = Value::Array(attachments);
                     }

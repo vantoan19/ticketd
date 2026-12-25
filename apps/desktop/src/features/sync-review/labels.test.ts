@@ -26,3 +26,20 @@ test("a field inside an Artifact version is labelled as one", () => {
     ),
   ).toBe("Artifact version: primary");
 });
+
+test("a discussion's passage and comments are named in review", () => {
+  const now = new Date();
+  expect(
+    conflictLabel("discussion", { field: "anchor", section: null }, now),
+  ).toBe("Passage");
+  expect(
+    conflictLabel(
+      "discussion",
+      {
+        field: "comment-1:body",
+        section: { kind: "comment", reported_at: null, name: null },
+      },
+      now,
+    ),
+  ).toBe("Comment: text");
+});

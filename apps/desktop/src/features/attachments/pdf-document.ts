@@ -1,4 +1,5 @@
 import type { PDFPageProxy } from "pdfjs-dist";
+import type { PdfText } from "./pdf-excerpt";
 import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 
 /** A page's size in CSS pixels at 100%. */
@@ -15,6 +16,8 @@ export interface PdfDocument {
   readonly pages: readonly PdfPageSize[];
   /** Paints one page into `canvas`, whose pixel size becomes `scale` times its 100% size. */
   render(index: number, canvas: HTMLCanvasElement, scale: number): PdfRender;
+  /** The page's words and where they sit, for the context kept with a region. */
+  text(index: number): Promise<PdfText[]>;
   destroy(): void;
 }
 
@@ -155,6 +158,29 @@ export async function openPdf(bytes: Uint8Array): Promise<PdfDocument> {
             running?.cancel();
           },
         };
+      },
+      async text(index) {
+        const page = await document.getPage(index + 1);
+        try {
+          const viewport = page.getViewport({ scale: 1 });
+          const { items } = await page.getTextContent();
+          return items.flatMap((item) => {
+            if (!("str" in item) || !item.str.trim()) return [];
+            const [, , , , x, y] = item.transform as number[];
+            const [, baseline] = viewport.convertToViewportPoint(x!, y!);
+            const part = (value: number) =>
+              Math.round((value / viewport.height) * 10_000);
+            return [
+              {
+                text: item.str,
+                top: part(baseline! - item.height),
+                bottom: part(baseline!),
+              },
+            ];
+          });
+        } finally {
+          page.cleanup();
+        }
       },
       destroy() {
         void task.destroy();

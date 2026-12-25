@@ -74,6 +74,10 @@
   /* Text people read in a Chat, a report or a comment. */
   --text-body: 14px;
   --text-body-line: 23px;
+  /* An Agent's name at the head of its own pages. */
+  --text-agent-name: 20px;
+  --text-agent-name-line: 28px;
+  --text-agent-name-tracking: -0.02em;
   /* The quiet opening line of a Document, a new Chat and the welcome pages. */
   --text-hero: 28px;
   --text-hero-line: 36px;
@@ -1070,6 +1074,10 @@
   font-size: var(--text-ui);
   font-weight: 400;
   line-height: 20px;
+}
+.ui-select[data-variant="filled"] {
+  background: var(--hover);
+  box-shadow: none;
 }
 .ui-select > svg:last-child {
   opacity: 0.5;

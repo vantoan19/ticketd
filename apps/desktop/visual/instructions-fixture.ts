@@ -750,6 +750,9 @@ mockIPC(
         return false;
       case "draft_retentions":
       case "document_tags":
+      case "agent_list":
+      case "agent_chats":
+      case "agent_work":
         return [];
       case "find_ticket_rows":
         return seededPlan

@@ -2,6 +2,9 @@
 #[macro_use]
 mod command_dispatch;
 
+mod advice_commands;
+mod agent_commands;
+mod agent_memory_commands;
 mod agent_skills;
 mod artifact_commands;
 mod artifact_organize_commands;
@@ -28,6 +31,7 @@ mod codex_sign_in_commands;
 #[cfg(test)]
 mod desktop_bindings;
 mod diagnostics_commands;
+mod discussion_commands;
 mod document_commands;
 mod drive_commands;
 mod folder_probe;
@@ -37,9 +41,11 @@ mod html_preview;
 mod inbox_commands;
 mod instruction_commands;
 mod notification_permission;
+mod participation_commands;
 mod plan_commands;
 mod plan_record_commands;
 mod project_commands;
+mod proposal_commands;
 mod pull_request_refresh;
 mod quick_capture;
 mod quick_capture_prefs;
@@ -735,6 +741,7 @@ pub fn run() -> Result<(), tauri::Error> {
                 automation_runner::notifier(app.handle().clone()),
             );
             automation_runner::start(runner.clone(), app.handle().clone());
+            tauri::async_runtime::spawn(chats::tend_advice(chat.chats()));
             tauri::Manager::manage(app, runner);
             tauri::Manager::manage(app, chat);
             tauri::Manager::manage(app, chat_drop::DroppedFiles::default());

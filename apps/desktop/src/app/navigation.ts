@@ -46,6 +46,7 @@ const DESTINATION_NAMES = {
   artifacts: "Artifacts",
   attachments: "Files",
   chats: "Chats",
+  agents: "Agents",
   automations: "Automations",
 } as const satisfies Record<View, string>;
 

@@ -65,6 +65,7 @@ import { DocumentRail } from "./DocumentRail";
 import { useSectionFolds } from "./section-folds";
 import { headingElement, useCurrentHeading } from "./use-current-heading";
 import { chatSource } from "@/features/chats/quotes";
+import { useDocumentDiscussions } from "@/features/discussions/use-document-discussions";
 import { LazyMarkdownEditor } from "@/features/markdown/LazyMarkdownEditor";
 import { useMarkdownExport } from "@/features/attachments/use-markdown-export";
 import { Kbd } from "@/components/ui/kbd";
@@ -1165,6 +1166,20 @@ function RecoveredDocumentEditor({
   const locked =
     trashed || transitioning || instructionLocked || !!readOnlyReason;
   const role = row ? row.role : reader?.role;
+  const [bodyElement, setBodyElement] = useState<HTMLDivElement | null>(null);
+  const discussions = useDocumentDiscussions({
+    active,
+    documentId: reader?.id ?? null,
+    title: title.trim() || savedDocument?.heading || "Document",
+    reloadKey: savedDocument?.updated_at ?? "",
+    body: bodyElement,
+    readOnly: locked,
+    beforeWrite: () => saveRef.current(),
+    compact,
+    onOpenTicket: onOpenTicket
+      ? (reference) => navigate(() => onOpenTicket(reference))
+      : undefined,
+  });
   const roleMetadata =
     role?.kind === "instructions" ? (
       instructionProject ? (
@@ -2132,6 +2147,7 @@ function RecoveredDocumentEditor({
           </span>
           <div className="document-reader-bar-actions">
             {compactStatus}
+            {discussions.button}
             {actionsMenu}
             {!instructionLocked &&
               (writing ? (
@@ -2302,6 +2318,7 @@ function RecoveredDocumentEditor({
                 <DesktopIcon name="Pin" />
               </IconButton>
             )}
+            {discussions.button}
             <IconButton
               ref={detailsButton}
               label="Document details"
@@ -2365,6 +2382,7 @@ function RecoveredDocumentEditor({
         scroller &&
         !railShown &&
         !sideDetails &&
+        !discussions.panel &&
         showsOutline(outline) && (
           <DocumentOutline
             headings={outline}
@@ -2382,45 +2400,50 @@ function RecoveredDocumentEditor({
             }}
           />
         )}
-      {!compact && railShown && !sideDetails && scroller && (
-        <DocumentRail
-          headings={outline}
-          current={currentAnchor}
-          scroller={scroller}
-          folds={{
-            folded: folds.folded.size + folds.introFolded.size,
-            allFolded: folds.allFolded,
-            foldAll: () => keepPlace(folds.foldAll),
-            unfoldAll: () => keepPlace(folds.unfoldAll),
-          }}
-          onChoose={(heading) => {
-            // A folded section has nothing to scroll to until it is open.
-            flushSync(() => folds.reveal(heading.id));
-            goTo(heading.id);
-          }}
-        >
-          {(linkedPlans.length > 0 || linkedTickets.length > 0) && (
-            <section
-              aria-label="Linked"
-              className="document-rail-linked q-scroll"
-            >
-              <h2>Linked</h2>
-              <LinkedItems
-                limited
-                plans={linkedPlans}
-                tickets={linkedTickets}
-                onOpenPlan={(id) => navigate(() => onOpenPlan?.(id))}
-                onOpenTicket={(reference) =>
-                  navigate(() => onOpenTicket?.(reference))
-                }
-              />
-            </section>
-          )}
-          {row && (
-            <LinkedArtifacts owner={{ kind: "document", record: row.id }} />
-          )}
-        </DocumentRail>
-      )}
+      {/* The Discussion panel takes the margin the rail stands in. */}
+      {!compact &&
+        railShown &&
+        !sideDetails &&
+        !discussions.panel &&
+        scroller && (
+          <DocumentRail
+            headings={outline}
+            current={currentAnchor}
+            scroller={scroller}
+            folds={{
+              folded: folds.folded.size + folds.introFolded.size,
+              allFolded: folds.allFolded,
+              foldAll: () => keepPlace(folds.foldAll),
+              unfoldAll: () => keepPlace(folds.unfoldAll),
+            }}
+            onChoose={(heading) => {
+              // A folded section has nothing to scroll to until it is open.
+              flushSync(() => folds.reveal(heading.id));
+              goTo(heading.id);
+            }}
+          >
+            {(linkedPlans.length > 0 || linkedTickets.length > 0) && (
+              <section
+                aria-label="Linked"
+                className="document-rail-linked q-scroll"
+              >
+                <h2>Linked</h2>
+                <LinkedItems
+                  limited
+                  plans={linkedPlans}
+                  tickets={linkedTickets}
+                  onOpenPlan={(id) => navigate(() => onOpenPlan?.(id))}
+                  onOpenTicket={(reference) =>
+                    navigate(() => onOpenTicket?.(reference))
+                  }
+                />
+              </section>
+            )}
+            {row && (
+              <LinkedArtifacts owner={{ kind: "document", record: row.id }} />
+            )}
+          </DocumentRail>
+        )}
       {since && !writing && !external && (
         <div className="floating-edit-position">
           <div className="floating-edit-bar document-live" role="status">
@@ -2449,7 +2472,12 @@ function RecoveredDocumentEditor({
         className="document-main q-scroll"
         ref={setScroller}
         data-rail={
-          (!compact && railRoom && !sideDetails && scroller) || undefined
+          (!compact &&
+            railRoom &&
+            !sideDetails &&
+            !discussions.panel &&
+            scroller) ||
+          undefined
         }
         data-details={sideDetails || undefined}
         data-writing={writing || undefined}
@@ -2686,7 +2714,8 @@ function RecoveredDocumentEditor({
         <div
           className="document-body"
           data-wrap-placeholder={modalCapture?.placeholder ? "" : undefined}
-          {...(modalCapture && { ref: initialEditorFocus, tabIndex: -1 })}
+          ref={modalCapture ? initialEditorFocus : setBodyElement}
+          {...(modalCapture && { tabIndex: -1 })}
           {...(reader &&
             !writing &&
             chatSource(
@@ -2868,9 +2897,12 @@ function RecoveredDocumentEditor({
               </section>
             )}
             {typeof children === "function" ? children({ trashed }) : children}
+            {discussions.index}
           </aside>
         )}
       </div>
+      {discussions.panel}
+      {discussions.marks}
     </DocumentSurface>
   );
 }

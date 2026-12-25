@@ -3,6 +3,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useContext,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -15,12 +16,15 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { WaitingGate } from "@/components/ui/waiting";
+import { PlanDiscussions } from "@/features/discussions/PlanDiscussions";
+import { useReturnedDiscussion } from "@/features/discussions/return-to";
+import { DocumentNavigation } from "@/features/documents/navigation";
 import type { Project } from "@/lib/api/client";
 import type { RecordClickOptions } from "@/features/tabs/record-tab-navigation";
 import { plansClient, type Plan } from "@/lib/api/plans";
 import { matchesShortcut } from "@/lib/shortcuts";
 import { useWaitingDelay } from "@/lib/waiting";
-import { useVisible } from "@/lib/workspace-reads";
+import { useVisible, Visibility } from "@/lib/workspace-reads";
 import { PlanRing } from "./PlanProgress";
 import { PlanOverviewWrapUp } from "./PlanOverviewWrapUp";
 import { PlanTicketsRail } from "./PlanTicketsRail";
@@ -87,6 +91,9 @@ export function PlanOverview({
   const layout = beside ? "navigator" : "single";
   const [pane, setPane] = useState<NarrowPane>(narrow ? "plan" : "tickets");
   const [unread, setUnread] = useState(false);
+  // Coming back from an Agent's Chat lands on the pane that holds the comments.
+  const back = useReturnedDiscussion(plan.id);
+  if (back && pane !== "plan") setPane("plan");
   const shown = useVisible() && activityVisible;
   const planShown = !beside && pane === "plan";
   const ticketsShown = beside || pane === "tickets";
@@ -121,6 +128,28 @@ export function PlanOverview({
     return () => observer.disconnect();
   }, [beside]);
   const current = view?.plan.id === plan.id ? view.plan : plan;
+  const openDocument = useContext(DocumentNavigation);
+  const spec =
+    view?.plan.id === plan.id
+      ? (view.documents.find((doc) => doc.id === view.plan.spec_document_id) ??
+        null)
+      : null;
+  const discussions = (
+    // Comments out of view read nothing as seen.
+    <Visibility hidden={!activityVisible || !planShown}>
+      <PlanDiscussions
+        key={plan.id}
+        planId={plan.id}
+        name={current.name}
+        spec={spec}
+        readOnly={current.archived}
+        onOpenTicket={onOpen}
+        onOpenSpec={() => {
+          if (spec) openDocument?.(spec.id, `Back to ${current.name}`);
+        }}
+      />
+    </Visibility>
+  );
   // The title leads both panes; only the first carries the page's heading id.
   const doneCount = view?.counts.done ?? 0;
   const totalCount = view
@@ -227,7 +256,14 @@ export function PlanOverview({
                   <PlanRecordColumn
                     view={view}
                     state={state}
-                    head={planShown ? head(titleId) : null}
+                    head={
+                      planShown ? (
+                        <>
+                          {head(titleId)}
+                          {discussions}
+                        </>
+                      ) : null
+                    }
                     wrapUp={narrow ? wrapUp : null}
                     start={planShown && !ticketsShown}
                     visible={shown && planShown}

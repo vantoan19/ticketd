@@ -175,7 +175,13 @@ test("the nav lists the decided groups and pages in order, with no entry per con
     ["Workspace", ["Workspace sync", "Storage", "Backups & export", "Tags"]],
     [
       "AI",
-      ["Command line", "Agent skills", "Agents", "Instructions", "Automations"],
+      [
+        "Command line",
+        "Agent skills",
+        "Chat apps",
+        "Instructions",
+        "Automations",
+      ],
     ],
     ["Connections", ["Ticket sources", "Source Control"]],
     ["Help", ["Keyboard shortcuts", "Diagnostics", "About"]],
@@ -184,14 +190,14 @@ test("the nav lists the decided groups and pages in order, with no entry per con
   expect(
     screen.getByRole("searchbox", { name: "Search settings" }),
   ).toBeTruthy();
-  fireEvent.click(navItem("Agents"));
+  fireEvent.click(navItem("Chat apps"));
   expect(
-    screen.getByRole("heading", { level: 1, name: "Agents" }),
+    screen.getByRole("heading", { level: 1, name: "Chat apps" }),
   ).toBeTruthy();
-  expect(navItem("Agents").getAttribute("aria-current")).toBe("page");
+  expect(navItem("Chat apps").getAttribute("aria-current")).toBe("page");
   expect(
     screen.getByRole("navigation", { name: "Breadcrumb" }).textContent,
-  ).toBe("AIAgents");
+  ).toBe("AIChat apps");
 });
 
 test("every page opens with its title and one job line, and no page says changes apply right away", async () => {
@@ -279,7 +285,7 @@ test("the old page names land on the page that replaced them", async () => {
     ["location", "Backups & export"],
     ["backups", "Backups & export"],
     ["export", "Backups & export"],
-    ["chat", "Agents"],
+    ["chat", "Chat apps"],
     ["sources", "Ticket sources"],
   ];
   for (const [old, page] of landings) {

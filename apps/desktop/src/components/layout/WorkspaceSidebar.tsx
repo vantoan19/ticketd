@@ -61,6 +61,8 @@ import { setPreference, useSidebarFolded } from "@/lib/preferences";
 import { SidebarSettingsButton } from "@/components/layout/SidebarSettingsButton";
 import { SidebarSyncStatus } from "@/features/sync-status/SidebarSyncStatus";
 import { useChatFeature } from "@/features/chats/use-chats";
+import { SidebarAgents } from "@/features/agents/SidebarAgents";
+import type { AgentRoute } from "@/features/agents/route";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
@@ -332,6 +334,7 @@ export type View =
   | "artifacts"
   | "attachments"
   | "chats"
+  | "agents"
   | "automations";
 export function WorkspaceSidebar({
   view: viewName,
@@ -350,7 +353,12 @@ export function WorkspaceSidebar({
   onError,
   onProjectChange,
   onProjectCommitted,
+  agentRoute = null,
+  onOpenAgents,
 }: {
+  /** The Agents page on screen, if Agents is. */
+  agentRoute?: AgentRoute | null;
+  onOpenAgents?: ((route: AgentRoute) => void) | undefined;
   navigation: {
     kind: "all" | "ready" | "progress" | "trash";
     project: string;
@@ -788,6 +796,16 @@ export function WorkspaceSidebar({
               </SidebarMenuItem>
               <SidebarMenuItem>
                 <SidebarMenuButton
+                  isActive={view === "agents"}
+                  tooltip="Agents"
+                  onClick={() => setView("agents")}
+                >
+                  <DesktopIcon name="Bot" />{" "}
+                  <span className="sidebar-label">Agents</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton
                   isActive={view === "automations"}
                   tooltip={automationsLabel}
                   aria-label={automationsLabel}
@@ -817,6 +835,13 @@ export function WorkspaceSidebar({
               : ""}
           </span>
           <div className="sidebar-scroll">
+            {!collapsed && onOpenAgents && (
+              <SidebarAgents
+                current={agentRoute}
+                onOpen={onOpenAgents}
+                onOpenDirectory={() => setView("agents")}
+              />
+            )}
             <ArrivingGroup present={projects.length > 0 || hasTickets}>
               <SidebarGroup
                 className="sidebar-group"

@@ -32,6 +32,9 @@ import {
   BesideTicket,
   TicketNavigation,
 } from "@/features/tickets/navigation";
+import { DiscussionCrumb } from "@/features/discussions/DiscussionCrumb";
+import { AgentSourceQuote } from "@/features/chats/AgentSourceQuote";
+import { useDiscussionSource } from "@/features/discussions/use-discussion-source";
 import { ChatTicketPane } from "@/features/chats/ChatTicketPane";
 import type { Plan } from "@/lib/api/plans";
 import type { Project } from "@/lib/api/client";
@@ -87,6 +90,7 @@ import {
   rowStatus,
 } from "@/features/chats/model";
 import { NewChat } from "@/features/chats/NewChat";
+import { useAgentFilter } from "@/features/agents/use-agent-filter";
 import { useChatFeature, useChatList } from "@/features/chats/use-chats";
 
 /** The title names the scope once and is its menu's trigger (CH-04). */
@@ -444,6 +448,7 @@ export function ChatsView({
     };
   }, [onOpenChatChange]);
   const takenOver = useTakenOverLine(openChatId);
+  const discussionSource = useDiscussionSource(openChatId);
   const [expanded, setExpanded] = useState(false);
   // A ticket opened from a Chat's chip opens beside it; the Chat takes the
   // list's place until the ticket closes. The shell's own navigation is still
@@ -527,6 +532,7 @@ export function ChatsView({
     setNewFocus((count) => count + 1);
   }
   const list = useChatList(scope, active);
+  const agent = useAgentFilter(list?.chats);
   const rootChats = (list?.chats ?? []).filter((chat) => !chat.sub_agent);
   const term = query.trim().toLowerCase();
   // The open Chat keeps its row and place after it is answered or read, until
@@ -549,8 +555,13 @@ export function ChatsView({
     });
   else if (held && !holds) setHeld(null);
   const placed = rootChats
-    .filter((chat) =>
-      matchesChat(chat, term, holds && chat.id === held.id ? "all" : filter),
+    .filter(
+      (chat) =>
+        matchesChat(
+          chat,
+          term,
+          holds && chat.id === held.id ? "all" : filter,
+        ) && agent.matches(chat),
     )
     .map((chat) => {
       const kept = holds && chat.id === held.id ? held : null;
@@ -823,6 +834,7 @@ export function ChatsView({
                 onValueChange={(next) => {
                   setScope(next as Retention);
                   setFilter("all");
+                  agent.reset();
                   show(null);
                 }}
               >
@@ -914,6 +926,7 @@ export function ChatsView({
             value={filter}
             onValueChange={setFilter}
           />
+          {agent.control}
         </div>
       )}
       {failure && (
@@ -1047,6 +1060,20 @@ export function ChatsView({
         onInspectingChange={setInspecting}
         onNewChat={startNew}
         {...paneProps}
+        {...(discussionSource && {
+          crumb: (
+            <DiscussionCrumb
+              source={discussionSource}
+              openTicket={openInShell}
+            />
+          ),
+          quote: (
+            <AgentSourceQuote
+              discussionId={discussionSource.discussion_id}
+              openTicket={openInShell}
+            />
+          ),
+        })}
         {...(open.from && {
           crumb: <TicketCrumb reference={open.from} openTicket={openInShell} />,
         })}

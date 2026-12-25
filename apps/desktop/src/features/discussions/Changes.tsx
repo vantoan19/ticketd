@@ -1,0 +1,171 @@
+/**
+ * Changes asked for from a discussion: what the target shows now, and the person's
+ * record of it. Nothing here reads a reply to decide whether the work was done.
+ */
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { FailureAlert } from "@/components/ui/failure-alert";
+import { changes, type ChangeRequest } from "@/lib/api/discussion-changes";
+import type { DiscussionOutcome } from "@/lib/api/discussions";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
+
+const FILES_SHOWN = 8;
+
+const count = (items: unknown[], one: string) =>
+  `${items.length} ${one}${items.length === 1 ? "" : "s"}`;
+
+const folderName = (path: string) =>
+  path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+
+const ended = (state: ChangeRequest["request"]["state"]) =>
+  state === "answered" || state === "unanswered" || state === "stopped";
+
+function summary({ request, target, check }: ChangeRequest) {
+  const place = target.kind === "document" ? "The Document" : "The folder";
+  switch (check.state) {
+    case "unchanged":
+      return ended(request.state)
+        ? `${place} reads as it did before. Open the Chat to see why, then ask again.`
+        : `${request.agent_name} has not changed anything yet.`;
+    case "document_changed":
+      return "The Document changed. Read it before you record the result.";
+    case "folder_changed":
+      return `${[
+        check.commits.length && count(check.commits, "commit"),
+        check.uncommitted.length &&
+          count(check.uncommitted, "uncommitted file"),
+      ]
+        .filter(Boolean)
+        .join(
+          ", ",
+        )} in ${folderName(target.kind === "folder" ? target.path : "")}`;
+    case "unverifiable":
+      return `ticketd cannot confirm this: ${check.reason}. Review it yourself; nothing is recorded.`;
+  }
+}
+
+export function Changes({
+  discussionId,
+  outcomes,
+  reloadKey,
+  readOnly,
+  onRecorded,
+}: {
+  discussionId: string;
+  outcomes: DiscussionOutcome[];
+  reloadKey: string;
+  readOnly: boolean;
+  onRecorded: () => void;
+}) {
+  const [items, setItems] = useState<ChangeRequest[]>([]);
+  const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [version, setVersion] = useState(0);
+
+  useEffect(() => {
+    let stale = false;
+    changes.list(discussionId).then(
+      (found) => {
+        if (!stale) setItems(found);
+      },
+      (reason: unknown) => {
+        if (!stale)
+          setFailure(describeFailure(reason, "check the requested change"));
+      },
+    );
+    return () => {
+      stale = true;
+    };
+  }, [discussionId, reloadKey, version]);
+
+  const record = async (id: string, revision: string, partial: boolean) => {
+    setBusy(true);
+    setFailure(null);
+    try {
+      await changes.record(id, revision, partial);
+      onRecorded();
+    } catch (reason) {
+      setFailure(
+        describeFailure(reason, "record the result", { readable: true }),
+      );
+    }
+    // What the person was shown may be out of date either way.
+    setVersion((value) => value + 1);
+    setBusy(false);
+  };
+
+  // A recorded result is shown with the discussion's other outcomes.
+  const open = items.filter(
+    ({ request, check }) =>
+      !outcomes.some(
+        (outcome) =>
+          "revision" in check &&
+          outcome.id === `${request.id}:${check.revision}`,
+      ),
+  );
+  if (!open.length && !failure) return null;
+
+  return (
+    <div className="document-discussion-changes">
+      {failure && <FailureAlert size="compact" failure={failure} />}
+      <ul>
+        {open.map((change) => {
+          const { request, check } = change;
+          const files =
+            check.state === "folder_changed"
+              ? [...new Set([...check.committed, ...check.uncommitted])]
+              : [];
+          return (
+            <li key={request.id}>
+              <h3>
+                <DesktopIcon name="FilePenLine" />
+                Requested change
+              </h3>
+              <p>{summary(change)}</p>
+              {files.length > 0 && (
+                <ul>
+                  {files.slice(0, FILES_SHOWN).map((file) => (
+                    <li key={file}>{file}</li>
+                  ))}
+                  {files.length > FILES_SHOWN && (
+                    <li>{files.length - FILES_SHOWN} more</li>
+                  )}
+                </ul>
+              )}
+              {!readOnly && "revision" in check && (
+                <div className="document-discussion-actions">
+                  <Button
+                    type="button"
+                    size="compact"
+                    disabled={busy}
+                    onClick={() =>
+                      void record(request.id, check.revision, false)
+                    }
+                  >
+                    <DesktopIcon name="Check" />
+                    Record as done
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="compact"
+                    disabled={busy}
+                    onClick={() =>
+                      void record(request.id, check.revision, true)
+                    }
+                  >
+                    Record as partly done
+                  </Button>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}

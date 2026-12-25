@@ -29,11 +29,12 @@ use ticketd_chat_host::{
     SettingOption, SettingOutcome, StartSettings,
 };
 use ticketd_core::{
-    AgentHarness, AutomationAgentSettings, AutomationAgentTools, AutomationDefinition,
-    CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAttachmentContent, ChatDelivery, ChatDeliveryDecision,
-    ChatInteractionState, ChatItem, ChatLink, ChatLinkKind, ChatMessage, ChatQueueEdit, ChatRecord,
-    ChatRole, ChatSessionOrigin, ChatSubmissionIntent, ChatToolState, ChatTurn, ChatTurnState,
-    Error, NewChat, RunAction, Step, StepAction, Trigger, Workspace, WorkspaceSession,
+    AgentChanges, AgentHarness, AutomationAgentSettings, AutomationAgentTools,
+    AutomationDefinition, CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAttachmentContent, ChatDelivery,
+    ChatDeliveryDecision, ChatInteractionState, ChatItem, ChatLink, ChatLinkKind, ChatMessage,
+    ChatQueueEdit, ChatRecord, ChatRole, ChatSessionOrigin, ChatSubmissionIntent, ChatToolState,
+    ChatTurn, ChatTurnState, Error, NewChat, RunAction, Step, StepAction, Trigger, Workspace,
+    WorkspaceSession,
 };
 use ticketd_test_support::chat::{
     FakeAdapter, SubmitReply, Written, chat_host_before_journal_cleanup,
@@ -4378,7 +4379,17 @@ async fn a_refused_resend_returns_the_message_to_the_person_and_keeps_the_uncert
 
     f.host.resend(&f.chat.id, &input.id).await.unwrap();
     settle().await;
-    f.host.resume_queue(&f.chat.id).await.unwrap();
+    // The resend is saved on a thread that paused time does not wait for.
+    let mut resumed = f.host.resume_queue(&f.chat.id).await;
+    for _ in 0..1_000 {
+        if !matches!(resumed, Err(HostError::Working)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        settle().await;
+        resumed = f.host.resume_queue(&f.chat.id).await;
+    }
+    resumed.unwrap();
     tokio::time::sleep(Duration::from_secs(3_600)).await;
 
     let after = f.message(&input.id);
@@ -10765,4 +10776,64 @@ async fn a_late_loss_result_settles_the_steer_once_even_after_a_stop() {
         .filter(|n| n.contains("pending follow-up"))
         .count();
     assert_eq!(named, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_home_turn_sends_the_current_profile_with_the_persons_words_once() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let mut core = f.core();
+    let agent = core
+        .create_agent(AgentChanges {
+            name: Some("Reviewer".into()),
+            instructions: Some("Look for duplicate charges.".into()),
+            preferences: Some("Answer in bullets.".into()),
+            ..AgentChanges::default()
+        })
+        .unwrap()
+        .agent;
+    core.set_agent_home(&agent.id, &f.chat.id, None).unwrap();
+
+    let first = f.send("Can a retry charge twice?").await;
+
+    let text = f.wait_for_submissions(1).await[0].text.clone();
+    assert!(
+        text.contains("Agent instructions:\nLook for duplicate charges."),
+        "{text}"
+    );
+    assert!(
+        text.contains("Saved preferences:\nAnswer in bullets."),
+        "{text}"
+    );
+    assert!(text.ends_with("\n\nCan a retry charge twice?"), "{text}");
+    // The saved message stays the person's own words.
+    assert_eq!(f.message(&first.id).text, "Can a retry charge twice?");
+
+    core.update_agent(
+        &agent.id,
+        AgentChanges {
+            preferences: Some("Answer in one sentence.".into()),
+            ..AgentChanges::default()
+        },
+    )
+    .unwrap();
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    settle().await;
+    f.send("And a refund?").await;
+
+    let text = f.wait_for_submissions(2).await[1].text.clone();
+    assert!(text.contains("Answer in one sentence."), "{text}");
+    assert!(!text.contains("bullets"), "{text}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_ordinary_chat_sends_without_reading_any_agent() {
+    let f = Fixture::new(FakeAdapter::codex());
+    rusqlite::Connection::open(&f.path)
+        .unwrap()
+        .execute_batch("ALTER TABLE automation_agents RENAME TO unavailable")
+        .unwrap();
+
+    f.send("hello").await;
+
+    assert_eq!(f.wait_for_submissions(1).await[0].text, "hello");
 }

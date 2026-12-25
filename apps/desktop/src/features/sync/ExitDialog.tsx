@@ -20,6 +20,7 @@ const ICONS: Record<SyncPendingItem["kind"], DesktopIconName> = {
   plan: "Layers",
   project: "Folder",
   automation_agent: "Bot",
+  agent_memory: "Bot",
   ticket_tag_layout: "Tags",
   ticket_tag_appearance: "Tags",
   automation: "Workflow",
@@ -27,6 +28,7 @@ const ICONS: Record<SyncPendingItem["kind"], DesktopIconName> = {
   attachment_tags: "Tags",
   record_origin: "FileText",
   artifact: "Box",
+  discussion: "MessageSquare",
 };
 
 /** `count` is how many uploads wait; `pending` may list only the first of them. */

@@ -1,0 +1,88 @@
+/** Where each question to an Agent stands, and the way into the Chat that answers. */
+import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { StatusDot } from "@/components/ui/status-dot";
+import { AgentFace } from "@/features/agents/AgentFace";
+import type { Agent } from "@/features/agents/client";
+import type { AgentRequest } from "@/lib/api/agent-requests";
+
+const PROBLEM: Partial<Record<AgentRequest["state"], string>> = {
+  unconfirmed: "Delivery not confirmed",
+  unanswered: "No reply",
+};
+
+export function RequestStatus({
+  requests,
+  agents,
+  onStop,
+  onReview,
+}: {
+  requests: AgentRequest[];
+  agents: Agent[];
+  onStop: (requestId: string) => void;
+  onReview: (chatId: string) => void;
+}) {
+  const open = requests.filter((request) => request.state !== "answered");
+  if (!open.length) return null;
+  return (
+    <ul className="discussion-requests" aria-label="Agent requests">
+      {open.map((request) => {
+        const agent = agents.find((item) => item.id === request.agent_id);
+        const problem = PROBLEM[request.state];
+        const running =
+          request.state === "waiting" || request.state === "working";
+        const stop = (
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            onClick={() => onStop(request.id)}
+          >
+            <DesktopIcon name="Square" />
+            Stop
+          </Button>
+        );
+        return (
+          <li key={request.id} data-state={request.state}>
+            {running && (
+              <>
+                <AgentFace
+                  agent={agent ?? { id: request.agent_id, avatar: "" }}
+                  size={20}
+                />
+                <span role="status">
+                  {request.state === "working"
+                    ? `${request.agent_name} is working`
+                    : `${request.agent_name} · Waiting to send`}
+                </span>
+                {stop}
+              </>
+            )}
+            {problem && (
+              <>
+                <StatusDot tone="blocked" />
+                <span role="status">
+                  {request.agent_name} · {problem}
+                </span>
+                <Button
+                  type="button"
+                  variant="paper"
+                  size="compact"
+                  onClick={() => onReview(request.chat_id)}
+                >
+                  Review in Chat
+                </Button>
+                {request.state === "unconfirmed" && stop}
+              </>
+            )}
+            {request.state === "stopped" && (
+              <span role="status" className="discussion-muted">
+                {request.agent_name} · Stopped
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
