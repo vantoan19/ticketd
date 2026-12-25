@@ -190,17 +190,17 @@ export function TicketDetails({
         : null,
     [mainTabs.registry, selected],
   );
-  const tabsPanelOpen = ticketMainActive && panelState.open;
   const panelWidth = clampTabsPanelWidth(panelState.width, layoutWidth);
   const ticketOwnerKey = selected ? mainObjectKey("ticket", selected) : null;
   const tabsLayout = useRecordTabsLayout({
-    store: ticketTabStore,
-    open: tabsPanelOpen,
+    store: ticketMainActive ? ticketTabStore : null,
+    open: ticketMainActive && panelState.open,
     canvasWidth: layoutWidth,
     panelWidth,
     mainRef: pane,
-    closePanel: () => mainTabs.registry.setPanelOpen(false),
+    setPanelOpen: mainTabs.registry.setPanelOpen,
   });
+  const tabsPanelOpen = tabsLayout.open;
   const tabsExpanded = tabsLayout.expanded;
   useBackLayer(tabsExpanded, tabsLayout.restore);
   const openAttachmentInTabs = useCallback<MainObjectAttachmentOpener>(
@@ -475,7 +475,7 @@ export function TicketDetails({
                   {...(ticketMainActive && {
                     tabsOpen: tabsPanelOpen,
                     tabsRunningTerminal,
-                    onToggleTabs: () => mainTabs.registry.togglePanel(),
+                    onToggleTabs: tabsLayout.togglePanel,
                   })}
                 />
                 <div
@@ -583,7 +583,7 @@ export function TicketDetails({
             }
             onToggleExpand={tabsLayout.toggle}
             onRestoreExpanded={tabsLayout.restore}
-            onOpenPanel={() => mainTabs.registry.setPanelOpen(true)}
+            onOpenPanel={tabsLayout.openPanel}
           />
         )}
       </AttachmentOpenInPane.Provider>
