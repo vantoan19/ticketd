@@ -609,20 +609,14 @@ it("announces scoped named usage from monotonic snapshots and skips invalidated 
     pushSnapshot = listener;
     return () => {};
   };
+  const inflight = new Map<string, ReturnType<typeof deferred<HarnessSnapshot>>>();
   const refreshTarget = vi
     .spyOn(client, "refreshHarnessTarget")
     .mockImplementation(async (_harness_id, options) => {
-      const accountId = options?.accountId;
-      if (accountId === early.id || accountId === unchecked.id) {
-        return snap(accountId, 2, agent, usage10, 20);
-      }
-      if (accountId === changed.id) {
-        return snap(accountId, 3, signedOut(6), null, 21);
-      }
-      if (accountId === invalidated.id) {
-        return snap(accountId, 3, null, null, 22);
-      }
-      return snap(undefined, 2, null, null, 19);
+      const key = options?.accountId ?? "system";
+      const d = deferred<HarnessSnapshot>();
+      inflight.set(key, d);
+      return d.promise;
     });
   function Comparison() {
     useTrackedCodexAccounts([unchecked.id]);
@@ -647,14 +641,25 @@ it("announces scoped named usage from monotonic snapshots and skips invalidated 
   });
   fireEvent.click(screen.getByRole("button", { name: "Force refresh" }));
   await waitFor(() => expect(refreshTarget).toHaveBeenCalledTimes(5));
+
+  // Push sign-out and invalidations while the Force refresh requests are still in flight.
+  act(() => {
+    pushSnapshot?.(snap(changed.id, 3, signedOut(6), null, 21));
+    pushSnapshot?.(snap(invalidated.id, 3, null, null, 22));
+    pushSnapshot?.(snap(undefined, 2, null, null, 19));
+  });
+  await act(async () => {
+    inflight.get(early.id)?.resolve(snap(early.id, 2, agent, usage10, 20));
+    inflight.get(unchecked.id)?.resolve(snap(unchecked.id, 2, agent, usage10, 20));
+    // Stale lower target_seq replies must not override the newer pushed sign-out/invalidation.
+    inflight.get(changed.id)?.resolve(snap(changed.id, 2, agent, usage10, 10));
+    inflight.get(invalidated.id)?.resolve(snap(invalidated.id, 2, agent, usage10, 11));
+    inflight.get("system")?.resolve(snap(undefined, 1, agent, usage10, 12));
+  });
   const status = await waitFor(() => {
     const el = screen.getByRole("status");
     expect(el.textContent).toContain("Usage refresh complete.");
     return el;
-  });
-  // Stale push with lower target_seq must not overwrite the refreshed snapshot.
-  act(() => {
-    pushSnapshot?.(snap(early.id, 1, signedOut(4), null, 1));
   });
   expect(status.textContent).toContain("Early, 10% left.");
   expect(status.textContent).toContain("Unchecked, 10% left.");

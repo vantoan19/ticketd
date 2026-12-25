@@ -670,11 +670,57 @@ test("pushed host usage updates the sidebar attention state before opening and u
   expect(screen.queryByText("Reading usage…")).toBeNull();
 });
 
+test("hydrates already-cached backend usage even when cached() resolves before harness checks finish", async () => {
+  const ctrl = mockAgents();
+  let resolveHarnesses!: (statuses: HarnessStatus[]) => void;
+  const baseHarnesses = ctrl.client.harnesses;
+  ctrl.client.harnesses = vi.fn(
+    () =>
+      new Promise<HarnessStatus[]>((resolve) => {
+        resolveHarnesses = resolve;
+      }),
+  );
+  ctrl.cached.mockImplementation(async () => [
+    ctrl.snap("codex", { ...readUsage(88), identity: "workspace-a" }),
+  ]);
+  render(
+    <ChatClientContext value={ctrl.client}>
+      <SettingsNavigation value={openSettings}>
+        <SettingsStateContext.Provider
+          value={{
+            query: "",
+            setQuery: () => {},
+            openPage: openSettings,
+            needsSetup: {},
+            refreshIndicators,
+            agentSkills: [],
+          }}
+        >
+          <SidebarSyncStatus />
+        </SettingsStateContext.Provider>
+      </SettingsNavigation>
+    </ChatClientContext>,
+    { wrapper: RestorePointsProvider },
+  );
+  fireEvent.click(screen.getByRole("button", { name: /Sync status/ }));
+  expect(await screen.findByText("88% used")).toBeTruthy();
+  await act(async () => resolveHarnesses(await baseHarnesses()));
+  expect(screen.getByText("88% used")).toBeTruthy();
+  expect(ctrl.read).not.toHaveBeenCalled();
+});
+
 test("keeps a live usage push when an older cached snapshot resolves afterward", async () => {
   const ctrl = mockAgents();
   const statuses = await ctrl.client.harnesses();
   const codex = statuses.find((item) => item.id === "codex");
   if (!codex) throw new Error("missing codex");
+  let resolveHarnesses!: (next: HarnessStatus[]) => void;
+  ctrl.client.harnesses = vi.fn(
+    () =>
+      new Promise<HarnessStatus[]>((resolve) => {
+        resolveHarnesses = resolve;
+      }),
+  );
   let resolveCached!: (snapshots: HarnessSnapshot[]) => void;
   ctrl.cached.mockReturnValueOnce(
     new Promise((resolve) => {
@@ -719,10 +765,12 @@ test("keeps a live usage push when an older cached snapshot resolves afterward",
         { seq: 2, target_seq: 1, statusOverride: codex },
       ),
     ]);
+    resolveHarnesses(statuses);
   });
 
   fireEvent.click(screen.getByRole("button", { name: /Sync status/ }));
   expect(await screen.findByText("91% used")).toBeTruthy();
+  expect(ctrl.read).not.toHaveBeenCalled();
 });
 
 test("a different known identity clears its predecessor's usage even if the reread fails", async () => {
@@ -817,13 +865,10 @@ test("keeps the reading state active if a background push settles before a manua
   fireEvent.click(row, { detail: 1 });
   const card = within(screen.getByRole("region", { name: "Codex details" }));
 
-  const refresh = harnessStore(ctrl.client).refreshTarget("codex", undefined, {
-    force: true,
-    withUsage: true,
-  });
+  fireEvent.click(screen.getByRole("button", { name: "Force refresh" }));
   expect(await card.findByText(/reading usage/i)).toBeTruthy();
 
-  // An in-flight background snapshot settles first while the manual refresh is still pending.
+  // An in-flight background snapshot settles first while the manual Force refresh is still pending.
   await act(async () => {
     ctrl.emitSnapshot(
       ctrl.snap("codex", { ...readUsage(65), identity: "workspace-a" }),
@@ -834,40 +879,87 @@ test("keeps the reading state active if a background push settles before a manua
 
   await act(async () => {
     resolveForced({ ...readUsage(70), identity: "workspace-a" });
-    await refresh;
   });
   expect(await screen.findByText("70% used")).toBeTruthy();
   expect(card.queryByText(/reading usage/i)).toBeNull();
 });
 
 test("rehydrates a retained reading on reconnect and prefers a live push during hydration", async () => {
-  const ctrl1 = mockAgents();
-  ctrl1.cached.mockImplementation(async () => [
-    ctrl1.snap("codex", { ...readUsage(20), identity: "workspace-a" }),
-  ]);
-  await openPopup("installed", ctrl1);
+  const ctrl = mockAgents();
+  const update = (percent: number, seq: number, target_seq: number) =>
+    ctrl.snap(
+      "codex",
+      { ...readUsage(percent), identity: "workspace-a" },
+      { seq, target_seq },
+    );
+  ctrl.cached.mockImplementationOnce(async () => [update(20, 1, 1)]);
+  await openPopup("installed", ctrl);
   await screen.findByText("20% used");
   cleanup();
 
-  const ctrl2 = mockAgents();
+  ctrl.cached.mockImplementationOnce(async () => [update(50, 2, 2)]);
+  await openPopup("installed", ctrl);
+  await screen.findByText("50% used");
+  cleanup();
+
   let finish!: (snapshots: HarnessSnapshot[]) => void;
-  ctrl2.cached.mockReturnValueOnce(
+  ctrl.cached.mockReturnValueOnce(
     new Promise((resolve) => {
       finish = resolve;
     }),
   );
-  await openPopup("installed", ctrl2);
+  await openPopup("installed", ctrl);
   await act(async () => {
-    ctrl2.emitSnapshot(
-      ctrl2.snap("codex", { ...readUsage(90), identity: "workspace-a" }, { seq: 5, target_seq: 2 }),
-    );
+    ctrl.emitSnapshot(update(90, 5, 4));
   });
   await screen.findByText("90% used");
-  await act(async () =>
-    finish([
-      ctrl2.snap("codex", { ...readUsage(60), identity: "workspace-a" }, { seq: 2, target_seq: 1 }),
-    ]),
-  );
+  await act(async () => finish([update(60, 3, 3)]));
   expect(screen.queryByText("60% used")).toBeNull();
   expect(screen.getByText("90% used")).toBeTruthy();
+});
+
+test("drops an in-flight refresh reading that settles after a newer sign-out snapshot", async () => {
+  const ctrl = mockAgents();
+  const statuses = await ctrl.client.harnesses();
+  const codex = statuses.find((item) => item.id === "codex");
+  if (!codex) throw new Error("missing codex");
+  let resolveSlow!: (snapshot: HarnessSnapshot) => void;
+  ctrl.client.refreshHarnessTarget = vi.fn(
+    () =>
+      new Promise<HarnessSnapshot>((resolve) => {
+        resolveSlow = resolve;
+      }),
+  );
+  const row = await openPopup("installed", ctrl);
+  const pending = harnessStore(ctrl.client).refreshTarget("codex", undefined, {
+    force: true,
+    withUsage: true,
+  });
+  await waitFor(() => expect(resolveSlow).toBeDefined());
+
+  // Newer sign-out snapshot arrives while the earlier read is still in flight.
+  await act(async () => {
+    ctrl.emitSnapshot(
+      ctrl.snap("codex", null, {
+        seq: 10,
+        target_seq: 5,
+        statusOverride: { ...codex, status: "not_signed_in", usable: false },
+      }),
+    );
+  });
+  expect(await screen.findByText("Signed out")).toBeTruthy();
+
+  await act(async () => {
+    resolveSlow(
+      ctrl.snap("codex", readUsage(100), {
+        seq: 3,
+        target_seq: 2,
+        statusOverride: codex,
+      }),
+    );
+    await pending;
+  });
+  expect(screen.queryByText("Limit reached")).toBeNull();
+  fireEvent.click(row, { detail: 1 });
+  expect(screen.queryByText("sam@example.com")).toBeNull();
 });

@@ -4,6 +4,9 @@ import {
   harnessUsageUpdateSchema,
   usageWindowSchema,
   type HarnessStatus,
+  type HarnessUsage,
+  type HarnessUsageUpdate,
+  type UsageWindow,
 } from "@/features/chats/client";
 import {
   USAGE_EXPIRY_MS,
@@ -13,7 +16,6 @@ import {
   useUsageNow,
   type UsageReading,
 } from "@/features/chats/harness-store";
-import { z } from "zod";
 
 export {
   USAGE_EXPIRY_MS,
@@ -23,12 +25,11 @@ export {
   harnessUsageUpdateSchema,
   usageWindowSchema,
   useUsageNow,
+  type HarnessUsage,
+  type HarnessUsageUpdate,
   type UsageReading,
+  type UsageWindow,
 };
-
-export type HarnessUsage = z.infer<typeof harnessUsageSchema>;
-export type HarnessUsageUpdate = z.infer<typeof harnessUsageUpdateSchema>;
-export type UsageWindow = z.infer<typeof usageWindowSchema>;
 
 export function tightestUsage(windows: readonly UsageWindow[]) {
   return windows.reduce<UsageWindow | undefined>(

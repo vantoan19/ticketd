@@ -130,8 +130,48 @@ const idleCatalog = (version: string | null = null): TargetCatalog => ({
   phase: "idle",
 });
 
+const unavailableOptions = (
+  harnessId: string,
+  message: string,
+): HarnessOptions => ({
+  harness_id: harnessId,
+  models: [],
+  unavailable: message,
+});
+
 const needsSignIn = ({ harnesses }: AgentChecks) =>
   harnesses.some(({ status }) => status === "not_signed_in");
+
+function shouldClearUsage(
+  prevStatus: HarnessStatus | null,
+  nextStatus: HarnessStatus | null,
+): boolean {
+  return (
+    !nextStatus ||
+    nextStatus.status !== "ready" ||
+    !nextStatus.supports_usage ||
+    (prevStatus !== null &&
+      (nextStatus.usage_generation ?? 0) !== (prevStatus.usage_generation ?? 0))
+  );
+}
+
+function sameArray<T>(a: readonly T[], b: readonly T[]): boolean {
+  return a.length === b.length && a.every((item, index) => item === b[index]);
+}
+
+function sameMap<K, V>(
+  a: ReadonlyMap<K, V>,
+  b: ReadonlyMap<K, V>,
+  equal: (left: V, right: V) => boolean,
+): boolean {
+  if (a.size !== b.size) return false;
+  for (const [key, value] of a) {
+    if (!b.has(key)) return false;
+    const other = b.get(key);
+    if (other === undefined || !equal(value, other)) return false;
+  }
+  return true;
+}
 
 type TargetEntry = {
   harnessId: string;
@@ -144,7 +184,8 @@ type TargetEntry = {
   catalogFromSnapshot: boolean;
   paused: boolean;
   removed: boolean;
-  refreshing: boolean;
+  refreshCount: number;
+  usageRefreshCount: number;
   optionsVersion: number;
   optionsPromise: Promise<HarnessOptions> | null;
 };
@@ -164,7 +205,8 @@ function createEntry(
     catalogFromSnapshot: false,
     paused: false,
     removed: false,
-    refreshing: false,
+    refreshCount: 0,
+    usageRefreshCount: 0,
     optionsVersion: 0,
     optionsPromise: null,
   };
@@ -181,7 +223,7 @@ function projectTarget(entry: TargetEntry): HarnessTargetSnapshot {
     catalog: entry.catalog,
     paused: entry.paused,
     removed: entry.removed,
-    refreshing: entry.refreshing,
+    refreshing: entry.refreshCount > 0,
   };
 }
 
@@ -201,7 +243,7 @@ function createHarnessStore(client: ChatClient) {
   let forcing: Promise<boolean> | undefined;
   let signInRecheck: Promise<boolean> | undefined;
   let unsubscribePush: (() => void) | undefined;
-  let hydrationActive = false;
+  let hydrationEpoch = 0;
 
   let tracking = false;
   let sent = "";
@@ -228,26 +270,38 @@ function createHarnessStore(client: ChatClient) {
   }
 
   function rebuildSnapshots() {
-    const harnesses: HarnessStatus[] = [];
+    const nextHarnesses: HarnessStatus[] = [];
     for (const id of systemOrder) {
       const status = entries.get(id)?.status;
-      if (status) harnesses.push(status);
+      if (status) nextHarnesses.push(status);
     }
-    checksSnapshot =
-      phase === "failed" && failure
-        ? {
-            phase: "failed",
-            failure,
-            harnesses,
-            forcing: Boolean(forcing),
-            complete,
-          }
-        : {
-            phase: phase === "failed" ? "done" : phase,
-            harnesses,
-            forcing: Boolean(forcing),
-            complete,
-          };
+    const nextForcing = Boolean(forcing);
+    const nextPhase = phase === "failed" && !failure ? "done" : phase;
+    const sameChecks =
+      checksSnapshot.phase === nextPhase &&
+      checksSnapshot.forcing === nextForcing &&
+      checksSnapshot.complete === complete &&
+      sameArray(checksSnapshot.harnesses, nextHarnesses) &&
+      (nextPhase !== "failed" ||
+        (checksSnapshot.phase === "failed" &&
+          checksSnapshot.failure === failure));
+    if (!sameChecks) {
+      checksSnapshot =
+        nextPhase === "failed" && failure
+          ? {
+              phase: "failed",
+              failure,
+              harnesses: nextHarnesses,
+              forcing: nextForcing,
+              complete,
+            }
+          : {
+              phase: nextPhase === "failed" ? "done" : nextPhase,
+              harnesses: nextHarnesses,
+              forcing: nextForcing,
+              complete,
+            };
+    }
 
     const nextAccounts = new Map<string, HarnessReadiness>();
     const nextTargets = new Map<string, HarnessTargetSnapshot>();
@@ -264,9 +318,23 @@ function createHarnessStore(client: ChatClient) {
         });
       }
     }
-    accountsSnapshot = nextAccounts;
+    if (
+      !sameMap(
+        accountsSnapshot,
+        nextAccounts,
+        (left, right) =>
+          left.harness_id === right.harness_id &&
+          left.account_id === right.account_id &&
+          left.status === right.status &&
+          left.removed === right.removed,
+      )
+    ) {
+      accountsSnapshot = nextAccounts;
+    }
+    if (!sameMap(usagesSnapshot, nextUsages, (left, right) => left === right)) {
+      usagesSnapshot = nextUsages;
+    }
     targetsSnapshot = nextTargets;
-    usagesSnapshot = nextUsages;
   }
 
   function publish() {
@@ -274,7 +342,7 @@ function createHarnessStore(client: ChatClient) {
     listeners.forEach((notify) => notify());
   }
 
-  function applyBinaryChange(
+  function invalidateOptionsIfBinaryChanged(
     entry: TargetEntry,
     prevStatus: HarnessStatus | null,
     nextStatus: HarnessStatus | null,
@@ -295,9 +363,19 @@ function createHarnessStore(client: ChatClient) {
     return changed;
   }
 
+  function finishRefresh(entry: TargetEntry, withUsage: boolean) {
+    entry.refreshCount = Math.max(0, entry.refreshCount - 1);
+    if (withUsage) {
+      entry.usageRefreshCount = Math.max(0, entry.usageRefreshCount - 1);
+      if (entry.usageRefreshCount === 0 && entry.usage?.phase === "reading") {
+        entry.usage = { ...entry.usage, phase: "done" };
+      }
+    }
+  }
+
   function applySnapshot(
     incoming: HarnessSnapshot,
-    { live = false }: { live?: boolean } = {},
+    { recordInActiveBatch = false }: { recordInActiveBatch?: boolean } = {},
   ): HarnessTargetSnapshot {
     const key = harnessTargetKey(incoming.harness_id, incoming.account_id);
     const entry = entryFor(incoming.harness_id, incoming.account_id);
@@ -325,10 +403,14 @@ function createHarnessStore(client: ChatClient) {
     entry.removed = incoming.removed;
     entry.status = incoming.status;
 
-    const binaryChanged = applyBinaryChange(entry, prevStatus, incoming.status);
+    const binaryChanged = invalidateOptionsIfBinaryChanged(
+      entry,
+      prevStatus,
+      incoming.status,
+    );
 
     if (incoming.usage !== null) {
-      const nextPhase = entry.refreshing ? "reading" : "done";
+      const nextPhase = entry.usageRefreshCount > 0 ? "reading" : "done";
       const baseObservation =
         incoming.usage.previous ?? entry.usage?.observation ?? null;
       entry.usage = completeUsage(
@@ -360,7 +442,7 @@ function createHarnessStore(client: ChatClient) {
       entry.optionsPromise = null;
       entry.catalogFromSnapshot = true;
       entry.catalog = {
-        options: null,
+        options: unavailableOptions(incoming.harness_id, incoming.catalog.error),
         error: incoming.catalog.error,
         stale: incoming.catalog.stale,
         version: incoming.catalog.version,
@@ -385,13 +467,13 @@ function createHarnessStore(client: ChatClient) {
       };
     }
 
-    if (live) {
+    if (recordInActiveBatch && !incoming.account_id) {
       for (const batch of activeBatches) {
         batch.add(key);
       }
     }
 
-    if (!reading && !forcing) {
+    if (!incoming.account_id && recordInActiveBatch && !reading && !forcing) {
       phase = "done";
       failure = null;
     }
@@ -399,29 +481,23 @@ function createHarnessStore(client: ChatClient) {
     return projectTarget(entry);
   }
 
-  function applyReadinessUpdate(update: HarnessReadiness) {
+  function applyReadinessUpdate(update: HarnessReadiness): boolean {
     const accountId = update.account_id;
-    if (!accountId) return;
+    if (!accountId) return false;
     const entry = entryFor(update.harness_id, accountId);
     // Do not overwrite an authoritative HarnessSnapshot when push streaming is active.
-    if (client.onHarnessSnapshot && entry.targetSeq >= 0) return;
+    if (client.onHarnessSnapshot && entry.targetSeq >= 0) return false;
     const prevStatus = entry.status;
     entry.status = update.status;
     entry.removed = Boolean(update.removed);
-    if (applyBinaryChange(entry, prevStatus, update.status)) {
+    if (invalidateOptionsIfBinaryChanged(entry, prevStatus, update.status)) {
       entry.catalog = idleCatalog(update.status?.version ?? null);
       entry.catalogFromSnapshot = false;
     }
-    if (
-      !update.status ||
-      update.status.status !== "ready" ||
-      !update.status.supports_usage ||
-      (prevStatus !== null &&
-        (update.status.usage_generation ?? 0) !==
-          (prevStatus.usage_generation ?? 0))
-    ) {
+    if (shouldClearUsage(prevStatus, update.status)) {
       entry.usage = null;
     }
+    return true;
   }
 
   function clearRetryableCatalogs() {
@@ -455,7 +531,10 @@ function createHarnessStore(client: ChatClient) {
         const before = new Map(
           ids.map((id) => {
             const entry = entries.get(harnessTargetKey("codex", id));
-            return [id, { status: entry?.status, targetSeq: entry?.targetSeq ?? -1 }];
+            return [
+              id,
+              { status: entry?.status, targetSeq: entry?.targetSeq ?? -1 },
+            ];
           }),
         );
         try {
@@ -476,8 +555,7 @@ function createHarnessStore(client: ChatClient) {
             ) {
               continue;
             }
-            applyReadinessUpdate(update);
-            changed = true;
+            if (applyReadinessUpdate(update)) changed = true;
           }
           if (changed) publish();
         } catch {
@@ -513,6 +591,10 @@ function createHarnessStore(client: ChatClient) {
 
     const started = ++request;
     const pushedDuringBatch = new Set<string>();
+    const startTargetSeq = new Map<string, number>();
+    for (const [key, entry] of entries) {
+      if (!entry.accountId) startTargetSeq.set(key, entry.targetSeq);
+    }
     activeBatches.add(pushedDuringBatch);
     const batch = readinessOnly
       ? client.harnesses(false, true)
@@ -539,19 +621,25 @@ function createHarnessStore(client: ChatClient) {
           for (const status of harnesses) {
             if (pushedDuringBatch.has(status.id)) continue;
             const entry = entryFor(status.id);
+            // A real hydrated snapshot (target_seq > 0) that arrived mid-batch wins over the batch reply.
+            if (entry.targetSeq > Math.max(0, startTargetSeq.get(status.id) ?? -1)) {
+              continue;
+            }
             const prevStatus = entry.status;
-            const binaryChanged = applyBinaryChange(entry, prevStatus, status);
-            if (binaryChanged) {
+            const binaryChanged = invalidateOptionsIfBinaryChanged(
+              entry,
+              prevStatus,
+              status,
+            );
+            if (binaryChanged || !status.usable) {
+              if (!status.usable) {
+                entry.optionsVersion++;
+                entry.optionsPromise = null;
+              }
               entry.catalogFromSnapshot = false;
               entry.catalog = idleCatalog(status.version ?? null);
             }
-            if (
-              status.status !== "ready" ||
-              !status.supports_usage ||
-              (prevStatus !== null &&
-                (status.usage_generation ?? 0) !==
-                  (prevStatus.usage_generation ?? 0))
-            ) {
+            if (shouldClearUsage(prevStatus, status)) {
               entry.usage = null;
             }
             entry.status = status;
@@ -589,13 +677,18 @@ function createHarnessStore(client: ChatClient) {
     accountId?: string,
     options?: { force?: boolean; withUsage?: boolean },
   ): Promise<HarnessTargetSnapshot> {
+    const withUsage = options?.withUsage ?? false;
     const entry = entryFor(harnessId, accountId);
-    entry.refreshing = true;
-    if (entry.usage) {
-      entry.usage = { ...entry.usage, phase: "reading" };
+    entry.refreshCount++;
+    if (withUsage) {
+      entry.usageRefreshCount++;
+      if (entry.usage) {
+        entry.usage = { ...entry.usage, phase: "reading" };
+      }
     }
     publish();
 
+    let settled = false;
     try {
       if (client.refreshHarnessTarget) {
         const snapshot = await client.refreshHarnessTarget(harnessId, {
@@ -605,13 +698,11 @@ function createHarnessStore(client: ChatClient) {
             withUsage: options.withUsage,
           }),
         });
-        entry.refreshing = false;
-        if (entry.usage?.phase === "reading") {
-          entry.usage = { ...entry.usage, phase: "done" };
-        }
-        const applied = applySnapshot(snapshot, { live: true });
+        settled = true;
+        finishRefresh(entry, withUsage);
+        const applied = applySnapshot(snapshot, { recordInActiveBatch: true });
         if (
-          options?.withUsage &&
+          withUsage &&
           !client.onHarnessSnapshot &&
           applied.usage === null &&
           applied.status?.supports_usage &&
@@ -632,19 +723,26 @@ function createHarnessStore(client: ChatClient) {
           failure?.sentence ?? "Could not refresh harness status.",
         );
       }
-      entry.refreshing = false;
-      if (entry.usage?.phase === "reading") {
-        entry.usage = { ...entry.usage, phase: "done" };
-      }
+      settled = true;
+      finishRefresh(entry, withUsage);
       publish();
       return projectTarget(entry);
-    } catch (reason) {
-      entry.refreshing = false;
-      if (entry.usage?.phase === "reading") {
-        entry.usage = { ...entry.usage, phase: "done" };
+    } finally {
+      if (!settled) {
+        finishRefresh(entry, withUsage);
+        if (
+          withUsage &&
+          !client.onHarnessSnapshot &&
+          entry.usageRefreshCount === 0
+        ) {
+          entry.usage = completeUsage(
+            entry.usage?.observation ?? null,
+            null,
+            "done",
+          );
+        }
+        publish();
       }
-      publish();
-      throw reason;
     }
   }
 
@@ -692,11 +790,7 @@ function createHarnessStore(client: ChatClient) {
       },
       (reason: unknown) => {
         const message = describeFailure(reason, "list models").sentence;
-        const fallback: HarnessOptions = {
-          harness_id: harnessId,
-          models: [],
-          unavailable: message,
-        };
+        const fallback = unavailableOptions(harnessId, message);
         if (entry.optionsVersion === token) {
           entry.catalogFromSnapshot = false;
           entry.catalog = {
@@ -717,17 +811,16 @@ function createHarnessStore(client: ChatClient) {
   }
 
   function startHydration() {
-    if (hydrationActive) return;
-    hydrationActive = true;
+    const epoch = ++hydrationEpoch;
     unsubscribePush = client.onHarnessSnapshot?.((snapshot) => {
-      applySnapshot(snapshot, { live: true });
+      applySnapshot(snapshot, { recordInActiveBatch: true });
       publish();
     });
     void client.harnessSnapshots?.().then(
       (snapshots) => {
-        if (!hydrationActive) return;
+        if (epoch !== hydrationEpoch) return;
         for (const snapshot of snapshots) {
-          applySnapshot(snapshot);
+          applySnapshot(snapshot, { recordInActiveBatch: false });
         }
         if (snapshots.length > 0) publish();
       },
@@ -736,7 +829,7 @@ function createHarnessStore(client: ChatClient) {
   }
 
   function stopHydration() {
-    hydrationActive = false;
+    hydrationEpoch++;
     unsubscribePush?.();
     unsubscribePush = undefined;
   }
@@ -864,7 +957,15 @@ export function useHarnessOptions(
   useEffect(() => {
     if (!enabled || !harnessId) return;
     void store.ensureOptions(harnessId, accountId ?? undefined);
-  }, [store, harnessId, accountId, enabled, statusPath, statusVersion, focusKey]);
+  }, [
+    store,
+    harnessId,
+    accountId,
+    enabled,
+    statusPath,
+    statusVersion,
+    focusKey,
+  ]);
   return target?.catalog;
 }
 
@@ -896,7 +997,10 @@ export function useHarnessUsage(
   return {
     now,
     reading(agent: HarnessStatus) {
-      return targets.get(harnessTargetKey(agent.id, agent.account_id))?.usage ?? undefined;
+      return (
+        targets.get(harnessTargetKey(agent.id, agent.account_id))?.usage ??
+        undefined
+      );
     },
   };
 }

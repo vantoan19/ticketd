@@ -565,7 +565,8 @@ export function NewChat({
     focusKey: seenFocus,
   });
   const offered = catalog?.options ?? undefined;
-  const optionsReady = !usableHarness || offered !== undefined;
+  const optionsReady =
+    !usableHarness || offered !== undefined || catalog?.phase === "done";
   const recheckHarnesses = () => {
     void checkAgain().then(() => {
       if (usableHarness)

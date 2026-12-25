@@ -1,4 +1,11 @@
-import { useId, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from "react";
 import { ChevronRight, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -32,6 +39,20 @@ type RefreshAnnouncement =
   | "pending"
   | "failed"
   | null;
+
+type DialogRefreshState = {
+  view: string;
+  busy: boolean;
+  failure: FailureDescription | null;
+  announcement: RefreshAnnouncement;
+};
+
+const idleRefreshState = (view: string): DialogRefreshState => ({
+  view,
+  busy: false,
+  failure: null,
+  announcement: null,
+});
 
 export function UsageButton({
   agent,
@@ -102,17 +123,26 @@ export function UsageDialog({
   const store = useHarnessStore();
   const targets = useSyncExternalStore(store.subscribe, store.getTargets);
   const profiles = useTrackedCodexAccounts([]);
-  const refreshRequest = useRef(0);
-  const [state, setState] = useState<{
-    view: string;
-    busy: boolean;
-    failure: FailureDescription | null;
-    announcement: RefreshAnnouncement;
-  }>({ view, busy: false, failure: null, announcement: null });
-  const active =
-    state.view === view
-      ? state
-      : { view, busy: false, failure: null, announcement: null };
+  const refreshRequest = useRef({ id: 0 });
+  const [prevView, setPrevView] = useState(view);
+  const [refreshState, setRefreshState] = useState<DialogRefreshState>(() =>
+    idleRefreshState(view),
+  );
+  if (prevView !== view) {
+    setPrevView(view);
+    setRefreshState(idleRefreshState(view));
+  }
+  useEffect(() => {
+    const request = refreshRequest.current;
+    return () => {
+      request.id++;
+    };
+  }, [view]);
+  const changeView = (next: string | null) => {
+    refreshRequest.current.id++;
+    setRefreshState(idleRefreshState(next ?? view));
+    onView(next);
+  };
   const systemHarnessId = system?.id ?? "codex";
   const liveSystemTarget = targets.get(harnessTargetKey(systemHarnessId));
   const systemAgent = liveSystemTarget
@@ -137,31 +167,29 @@ export function UsageDialog({
   const current = rows.find((row) => row.id === view);
   const liveUsage: Usage = {
     now: usage.now,
-    reading: (agent) =>
-      targets.get(harnessTargetKey(agent.id, agent.account_id))?.usage ??
-      usage.reading(agent),
+    reading: (agent) => {
+      const target = targets.get(harnessTargetKey(agent.id, agent.account_id));
+      return target ? (target.usage ?? undefined) : usage.reading(agent);
+    },
   };
   return (
     <DialogShell
       size="sm"
       open
       onOpenChange={(open) => {
-        if (!open) {
-          refreshRequest.current++;
-          onView(null);
-        }
+        if (!open) changeView(null);
       }}
       title={current ? `${current.name} usage` : "Codex usage"}
-      primaryLabel={active.busy ? "Refreshing…" : "Force refresh"}
+      primaryLabel={refreshState.busy ? "Refreshing…" : "Force refresh"}
       primaryIcon={<RefreshCw aria-hidden />}
       blockedReason={null}
-      busy={active.busy}
+      busy={refreshState.busy}
       onSubmit={() => {
-        if (active.busy) return;
-        const mine = ++refreshRequest.current;
-        const refreshView = view;
-        setState({
-          view: refreshView,
+        if (refreshState.busy) return;
+        const mine = ++refreshRequest.current.id;
+        const startedView = view;
+        setRefreshState({
+          view: startedView,
           busy: true,
           failure: null,
           announcement: "pending",
@@ -178,29 +206,35 @@ export function UsageDialog({
           })),
         ).then(
           (results) => {
-            if (refreshRequest.current !== mine) return;
-            setState({
-              view: refreshView,
-              busy: false,
-              failure: null,
-              announcement: { now: Date.now(), results },
-            });
+            setRefreshState((cur) =>
+              cur.view === startedView && refreshRequest.current.id === mine
+                ? {
+                    view: startedView,
+                    busy: false,
+                    failure: null,
+                    announcement: { now: Date.now(), results },
+                  }
+                : cur,
+            );
           },
           (reason: unknown) => {
-            if (refreshRequest.current !== mine) return;
-            setState({
-              view: refreshView,
-              busy: false,
-              failure: describeFailure(reason, "refresh usage"),
-              announcement: "failed",
-            });
+            setRefreshState((cur) =>
+              cur.view === startedView && refreshRequest.current.id === mine
+                ? {
+                    view: startedView,
+                    busy: false,
+                    failure: describeFailure(reason, "refresh usage"),
+                    announcement: "failed",
+                  }
+                : cur,
+            );
           },
         );
       }}
       cancelLabel="Close"
       error={
-        active.failure && (
-          <FailureAlert failure={active.failure} size="compact" />
+        refreshState.failure && (
+          <FailureAlert failure={refreshState.failure} size="compact" />
         )
       }
       {...(resolveReturnFocus && { resolveReturnFocus })}
@@ -212,10 +246,7 @@ export function UsageDialog({
             type="button"
             variant="ghost"
             size="compact"
-            onClick={() => {
-              refreshRequest.current++;
-              onView("all");
-            }}
+            onClick={() => changeView("all")}
           >
             All accounts
           </Button>
@@ -224,7 +255,7 @@ export function UsageDialog({
     >
       <div role="status" className="sr-only">
         {(() => {
-          const announcement = active.announcement;
+          const announcement = refreshState.announcement;
           if (!announcement || announcement === "pending") return null;
           if (announcement === "failed") return "Usage refresh failed.";
           return (
@@ -282,10 +313,7 @@ export function UsageDialog({
               variant="ghost"
               size="compact-wrap"
               className="w-full justify-start text-left"
-              onClick={() => {
-                refreshRequest.current++;
-                onView(id);
-              }}
+              onClick={() => changeView(id)}
             >
               <span className="mr-auto min-w-0 wrap-anywhere">{name}</span>
               <CodexAccountUsage
