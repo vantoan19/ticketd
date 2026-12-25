@@ -6,8 +6,10 @@ import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
 import {
   namedAccountAgent,
   useAgentChecks,
+  useHarnessOptions,
+  useHarnessStore,
   useTrackedCodexAccounts,
-} from "@/features/settings/agent-checks";
+} from "@/features/chats/harness-store";
 import {
   AgentUsageSummary,
   CodexAccountUsage,
@@ -57,7 +59,6 @@ import {
   ChatError,
   useChatClient,
   type CodexAccount,
-  type HarnessOptions,
   type LinkedRecord,
   type NewWorktree,
   type WorktreeBranchChoices,
@@ -273,7 +274,6 @@ export function NewChat({
     start ? [chatStartRecord(start)] : (pendingCreate?.links ?? []),
   );
   const [failure, setFailure] = useState<ChatFailureNotice | null>(null);
-  const [probe, setProbe] = useState(0);
   // Suggestions show only while the box is empty. Choosing one refills the box
   // (remounting the composer with the prompt) and links its records; both are
   // one undo step, kept in `before`.
@@ -342,12 +342,10 @@ export function NewChat({
     setLinkedNote("");
     return true;
   };
+  const store = useHarnessStore();
   useEffect(() => {
     void refresh();
   }, [refresh, seenFocus]);
-  const recheckHarnesses = () => {
-    void checkAgain().then(() => setProbe((count) => count + 1));
-  };
   const workspaceChange = useWorkspaceChange();
   const [worktreeFolders, setWorktreeFolders] = useState<WorktreeFolder[]>([]);
   const [folderMenuOpenings, setFolderMenuOpenings] = useState(0);
@@ -561,42 +559,21 @@ export function NewChat({
       current = false;
     };
   }, [client, hasCodex, seenFocus, accountCatalogRequest]);
-  // What each usable harness offers, asked once per harness version by the host.
-  const [options, setOptions] = useState<Record<string, HarnessOptions>>({});
   const usableHarness = ready ? harness?.id : undefined;
-  const harnessKey = accountId ?? pickedHarness;
-  useEffect(() => {
-    if (!harnessKey || !usableHarness) return;
-    let current = true;
-    client.harnessOptions(usableHarness, accountId ?? undefined).then(
-      (found) =>
-        current && setOptions((known) => ({ ...known, [harnessKey]: found })),
-      (reason: unknown) =>
-        current &&
-        setOptions((known) => ({
-          ...known,
-          [harnessKey]: {
-            harness_id: usableHarness,
-            models: [],
-            unavailable: describeFailure(reason, "list models").sentence,
-          },
-        })),
-    );
-    return () => {
-      current = false;
-    };
-  }, [
-    client,
-    harnessKey,
-    usableHarness,
-    accountId,
-    harness?.path,
-    harness?.version,
-    seenFocus,
-    probe,
-  ]);
-  const offered = harnessKey ? options[harnessKey] : undefined;
+  const catalog = useHarnessOptions(usableHarness, accountId ?? undefined, {
+    enabled: Boolean(usableHarness),
+    focusKey: seenFocus,
+  });
+  const offered = catalog?.options ?? undefined;
   const optionsReady = !usableHarness || offered !== undefined;
+  const recheckHarnesses = () => {
+    void checkAgain().then(() => {
+      if (usableHarness)
+        void store.ensureOptions(usableHarness, accountId ?? undefined, {
+          force: true,
+        });
+    });
+  };
   // The last pick for this harness while the harness still offers it, else
   // its listed defaults: what the picker shows is what the first turn runs on.
   const [picks, setPicks] = useState<Record<string, Pick>>({});

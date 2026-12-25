@@ -335,11 +335,12 @@ export function createHostChatClient(
     },
     harnessCatalog: async () =>
       z.array(harnessInfoSchema).parse(await call("chat_harness_catalog")),
-    harnessOptions: async (harnessId, codexAccountId) =>
+    harnessOptions: async (harnessId, codexAccountId, force) =>
       harnessOptionsSchema.parse(
         await call("chat_harness_options", {
           harnessId,
           ...(codexAccountId && { codexAccountId }),
+          ...(force && { force }),
         }),
       ),
     harnessSkills: async (harnessId, folder, codexAccountId) =>

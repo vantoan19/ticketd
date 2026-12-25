@@ -59,7 +59,7 @@ import { useChatGitStatus } from "@/features/chats/chat-git";
 import {
   useAgentChecks,
   useTrackedCodexAccounts,
-} from "@/features/settings/agent-checks";
+} from "@/features/chats/harness-store";
 import "./chat-git.css";
 import { chatFailure, type ChatFailureNotice } from "./failure";
 import {

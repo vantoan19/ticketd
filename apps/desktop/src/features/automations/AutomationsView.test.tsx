@@ -19,7 +19,7 @@ import type {
 import { RunNavigation } from "@/features/automations/navigation";
 import {
   ChatClientContext,
-  type HarnessReadiness,
+  type HarnessSnapshot,
 } from "@/features/chats/client";
 import { createMockChatClient } from "@/features/chats/mock-client";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
@@ -1219,8 +1219,8 @@ test("a partial readiness push after a failed check leaves unreported agents unk
   );
   if (!claude) throw new Error("Expected a Claude Code fixture");
   client.harnesses = () => Promise.reject(new Error("Probe failed"));
-  let push: (update: HarnessReadiness) => void = () => {};
-  client.onHarnessReadiness = (receive) => {
+  let push: (update: HarnessSnapshot) => void = () => {};
+  client.onHarnessSnapshot = (receive) => {
     push = receive;
     return () => {};
   };
@@ -1230,7 +1230,23 @@ test("a partial readiness push after a failed check leaves unreported agents unk
   fireEvent.click(screen.getByRole("button", { name: /Triage/ }));
   const codex = () => screen.getByRole("radio", { name: /Codex/ });
   await waitFor(() => expect(codex().textContent).toContain("Could not check"));
-  act(() => push({ harness_id: claude.id, status: claude }));
+  act(() =>
+    push({
+      seq: 1,
+      target_seq: 1,
+      harness_id: claude.id,
+      status: claude,
+      usage: null,
+      catalog: {
+        options: null,
+        error: null,
+        stale: false,
+        version: claude.version ?? null,
+      },
+      paused: false,
+      removed: false,
+    }),
+  );
   expect(
     screen.getByRole("radio", { name: /Claude Code/ }).textContent,
   ).toContain("Ready");

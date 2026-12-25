@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useState, useSyncExternalStore } from "react";
 import { Badge } from "@/components/ui/badge";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import {
@@ -7,10 +7,12 @@ import {
   type HarnessStatus,
 } from "@/features/chats/client";
 import {
+  harnessTargetKey,
   namedAccountAgent,
   useAgentChecks,
+  useHarnessStore,
   useTrackedCodexAccounts,
-} from "@/features/settings/agent-checks";
+} from "@/features/chats/harness-store";
 import { CodexAccountUsage } from "./AgentUsageSummary";
 import { agentLine, signInCommand } from "@/features/settings/agents";
 import { agentPageId } from "@/features/settings/settings-sections";
@@ -90,6 +92,8 @@ function setupFix(agent: HarnessStatus, signedOut: boolean) {
 
 export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
   const { checks, checkAgain } = useAgentChecks({ readOnShow: false });
+  const store = useHarnessStore();
+  const targets = useSyncExternalStore(store.subscribe, store.getTargets);
   const client = useChatClient();
   const [profiles, setProfiles] = useState<CodexAccount[]>([]);
   useEffect(() => {
@@ -179,11 +183,13 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
         ? readiness.description
         : undefined;
     const needsSkill = ready && !!skillStatus?.fix;
+    const target = targets.get(harnessTargetKey(agent.id));
     const isReading =
       reportsUsage &&
       agent.status === "ready" &&
       visible &&
       (checks.forcing ||
+        Boolean(target?.refreshing) ||
         !reading ||
         reading.phase === "idle" ||
         reading.phase === "reading");

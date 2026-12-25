@@ -45,7 +45,6 @@ import {
   ProjectNavigation,
 } from "@/features/documents/navigation";
 import { SettingsNavigation } from "@/lib/settings-navigation";
-import { agentUsageClient } from "@/features/sync-status/agent-usage";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { deferred } from "@/lib/workspace-reads/test-support";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -1568,7 +1567,8 @@ test("New Chat can disable worktree creation after branch refresh fails", async 
 
 test("an edited New Chat uses current harness picks after reopening the draft", async () => {
   const client = await open(one({ id: "c1", title: "Limiter" }));
-  const harness = (await client.harnesses()).find((item) => item.usable);
+  const allHarnesses = await client.harnesses();
+  const harness = allHarnesses.find((item) => item.usable);
   if (!harness) throw new Error("Missing a usable harness.");
   const initialOptions = client.harnessOptions;
   const { models } = await initialOptions(harness.id);
@@ -1599,6 +1599,15 @@ test("an edited New Chat uses current harness picks after reopening the draft", 
   expect(create.mock.calls[0]?.[0].model).toBe(firstModel.id);
 
   modelChanged = true;
+  client.setHarnesses(
+    allHarnesses.map((item) => ({
+      id: item.id,
+      name: item.name,
+      status: item.status,
+      version:
+        item.id === harness.id ? "2.0.0-updated" : (item.version ?? null),
+    })),
+  );
   fireEvent.click(button(/^Limiter/));
   await screen.findByRole("heading", { name: "Limiter" });
   fireEvent.click(button("New Chat"));
@@ -5859,14 +5868,21 @@ test("New Chat picks a named Codex account while System login is signed out", as
     id: "1b108625-037a-4124-9c68-20d3eb109bd0",
     name: "Personal",
   };
-  let pushReadiness:
-    Parameters<NonNullable<ChatClient["onHarnessReadiness"]>>[0] | undefined;
+  let snapSeq = 0;
+  let pushSnapshot:
+    Parameters<NonNullable<ChatClient["onHarnessSnapshot"]>>[0] | undefined;
+  const emptyCatalog = {
+    options: null,
+    error: null,
+    stale: false,
+    version: null,
+  };
   const client = await open([], undefined, {
     wrapClient: (client) => ({
       ...client,
       codexAccounts: async () => [work, personal],
-      onHarnessReadiness: (listener) => {
-        pushReadiness = listener;
+      onHarnessSnapshot: (listener) => {
+        pushSnapshot = listener;
         return () => {};
       },
     }),
@@ -5901,7 +5917,9 @@ test("New Chat picks a named Codex account while System login is signed out", as
   expect(button("Force refresh")).toBeTruthy();
   type("Use the Work profile", "Describe a task or ask a question");
   act(() => {
-    pushReadiness?.({
+    pushSnapshot?.({
+      seq: ++snapSeq,
+      target_seq: snapSeq,
       harness_id: "claude-code",
       status: {
         id: "claude-code",
@@ -5909,15 +5927,30 @@ test("New Chat picks a named Codex account while System login is signed out", as
         status: "ready",
         usable: true,
       },
+      usage: null,
+      catalog: emptyCatalog,
+      paused: false,
+      removed: false,
     });
-    pushReadiness?.({ harness_id: "codex", status: null });
+    pushSnapshot?.({
+      seq: ++snapSeq,
+      target_seq: snapSeq,
+      harness_id: "codex",
+      status: null,
+      usage: null,
+      catalog: emptyCatalog,
+      paused: false,
+      removed: false,
+    });
   });
   expect(screen.getByRole("button", { name: "Account: Work" })).toBeTruthy();
   expect((button("Start Chat") as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(button("Start Chat"));
   expect(client.created).toHaveLength(0);
   act(() =>
-    pushReadiness?.({
+    pushSnapshot?.({
+      seq: ++snapSeq,
+      target_seq: snapSeq,
       harness_id: "codex",
       status: {
         id: "codex",
@@ -5925,6 +5958,10 @@ test("New Chat picks a named Codex account while System login is signed out", as
         status: "not_signed_in",
         usable: false,
       },
+      usage: null,
+      catalog: emptyCatalog,
+      paused: false,
+      removed: false,
     }),
   );
   fireEvent.click(button("Start Chat"));
@@ -6145,8 +6182,9 @@ test("a saved Chat recovers its original account and refocuses its draft", async
 test("saved Chat keeps account recovery and the draft blocked while readiness is invalidated for sign-in", async () => {
   const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
   const outcome = deferred<"canceled">();
-  let pushReadiness:
-    Parameters<NonNullable<ChatClient["onHarnessReadiness"]>>[0] | undefined;
+  let snapSeq = 0;
+  let pushSnapshot:
+    Parameters<NonNullable<ChatClient["onHarnessSnapshot"]>>[0] | undefined;
   const signedOut = {
     id: "codex",
     name: "Codex",
@@ -6160,8 +6198,8 @@ test("saved Chat keeps account recovery and the draft blocked while readiness is
     {
       wrapClient: (client) => ({
         ...client,
-        onHarnessReadiness: (listener) => {
-          pushReadiness = listener;
+        onHarnessSnapshot: (listener) => {
+          pushSnapshot = listener;
           return () => {};
         },
         trackCodexAccounts: async (ids) =>
@@ -6171,10 +6209,21 @@ test("saved Chat keeps account recovery and the draft blocked while readiness is
             status: signedOut,
           })),
         signInToCodex: (_attempt, progress) => {
-          pushReadiness?.({
+          pushSnapshot?.({
+            seq: ++snapSeq,
+            target_seq: snapSeq,
             harness_id: "codex",
             account_id: work.id,
             status: null,
+            usage: null,
+            catalog: {
+              options: null,
+              error: null,
+              stale: false,
+              version: null,
+            },
+            paused: false,
+            removed: false,
           });
           progress("browser_opened");
           return outcome.promise;
@@ -6199,9 +6248,16 @@ test("a restored Chat recovers its original Codex account and keeps the draft af
     name: "Work",
     can_restore: true,
   };
-  let pushReadiness:
-    Parameters<NonNullable<ChatClient["onHarnessReadiness"]>>[0] | undefined;
+  let snapSeq = 0;
+  let pushSnapshot:
+    Parameters<NonNullable<ChatClient["onHarnessSnapshot"]>>[0] | undefined;
   const pending = deferred<"different_account">();
+  const emptyCatalog = {
+    options: null,
+    error: null,
+    stale: false,
+    version: null,
+  };
   const removed = {
     harness_id: "codex",
     account_id: work.id,
@@ -6211,16 +6267,29 @@ test("a restored Chat recovers its original Codex account and keeps the draft af
   const signIn = vi
     .fn<ChatClient["signInToCodex"]>()
     .mockImplementationOnce((_attempt, progress) => {
-      pushReadiness?.({ ...removed, removed: false });
+      pushSnapshot?.({
+        seq: ++snapSeq,
+        target_seq: snapSeq,
+        ...removed,
+        removed: false,
+        usage: null,
+        catalog: emptyCatalog,
+        paused: false,
+      });
       progress("browser_opened");
       return pending.promise;
     })
     .mockResolvedValueOnce("signed_in");
   const checkAgain = vi.fn(async () => {
-    pushReadiness?.({
+    pushSnapshot?.({
+      seq: ++snapSeq,
+      target_seq: snapSeq,
       ...removed,
       removed: false,
       status: { id: "codex", name: "Codex", status: "ready", usable: true },
+      usage: null,
+      catalog: emptyCatalog,
+      paused: false,
     });
   });
   await open(
@@ -6229,8 +6298,8 @@ test("a restored Chat recovers its original Codex account and keeps the draft af
     {
       wrapClient: (client) => ({
         ...client,
-        onHarnessReadiness: (listener) => {
-          pushReadiness = listener;
+        onHarnessSnapshot: (listener) => {
+          pushSnapshot = listener;
           return () => {};
         },
         trackCodexAccounts: async () => [removed],
@@ -6263,7 +6332,14 @@ test("a restored Chat recovers its original Codex account and keeps the draft af
   expect(button("Cancel sign-in")).toHaveProperty("disabled", false);
   expect(button("Send")).toHaveProperty("disabled", true);
   await act(async () => {
-    pushReadiness?.(removed);
+    pushSnapshot?.({
+      seq: ++snapSeq,
+      target_seq: snapSeq,
+      ...removed,
+      usage: null,
+      catalog: emptyCatalog,
+      paused: false,
+    });
     pending.resolve("different_account");
   });
   expect(
@@ -6289,32 +6365,6 @@ test.each(["New Chat", "saved Chat"])(
       is_default: true,
       allowed: true,
     };
-    vi.spyOn(agentUsageClient, "cached").mockResolvedValue([
-      {
-        harness_id: harness.id,
-        usage: {
-          state: "reported",
-          identity: "system-account",
-          account: null,
-          plan: null,
-          read_at: Math.floor(Date.now() / 1000),
-          windows: [
-            {
-              label: "Weekly",
-              scope: "account",
-              used_percent: 25,
-              resets_at: null,
-            },
-            {
-              label: "Sonnet",
-              scope: { model: sonnet.resolved },
-              used_percent: 100,
-              resets_at: null,
-            },
-          ],
-        },
-      },
-    ]);
     const saved = one({
       id: "model-limit",
       title: "Review the changes",
@@ -6328,11 +6378,59 @@ test.each(["New Chat", "saved Chat"])(
         },
       },
     });
+    const claudeStatus = {
+      ...harness,
+      status: "ready" as const,
+      usable: true,
+      supports_usage: true,
+    };
     await open(view === "saved Chat" ? saved : [], undefined, {
       wrapClient: (client) => ({
         ...client,
-        harnesses: async () => [
-          { ...harness, status: "ready", usable: true, supports_usage: true },
+        harnesses: async () => [claudeStatus],
+        onHarnessSnapshot: () => () => {},
+        harnessSnapshots: async () => [
+          {
+            seq: 1,
+            target_seq: 1,
+            harness_id: harness.id,
+            status: claudeStatus,
+            usage: {
+              generation: 0,
+              usage: {
+                state: "reported",
+                identity: "system-account",
+                account: null,
+                plan: null,
+                read_at: Math.floor(Date.now() / 1000),
+                windows: [
+                  {
+                    label: "Weekly",
+                    scope: "account",
+                    used_percent: 25,
+                    resets_at: null,
+                  },
+                  {
+                    label: "Sonnet",
+                    scope: { model: sonnet.resolved },
+                    used_percent: 100,
+                    resets_at: null,
+                  },
+                ],
+              },
+            },
+            catalog: {
+              options: {
+                harness_id: harness.id,
+                models: [{ ...sonnet, efforts: [] }],
+              },
+              error: null,
+              stale: false,
+              version: null,
+            },
+            paused: false,
+            removed: false,
+          },
         ],
         harnessOptions: async () => ({
           harness_id: harness.id,

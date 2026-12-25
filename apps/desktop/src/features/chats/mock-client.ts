@@ -8,6 +8,7 @@ import {
   chatStateSchema,
   chatSummarySchema,
   harnessOptionsSchema,
+  harnessSnapshotSchema,
   type BackgroundTask,
   type BackgroundTaskKind,
   rankSchema,
@@ -626,6 +627,8 @@ export function createMockChatClient(
   const now = seed.now ?? "2026-11-10T10:00:00Z";
   const logLimit = seed.logLimit ?? 1000;
   let harnesses = (seed.harnesses ?? READY).map(harnessStatus);
+  let snapshotSeq = 0;
+  const snapshotTargetSeq = new Map<string, number>();
   let created = 0;
   const requests = new Map<
     string,
@@ -1374,6 +1377,29 @@ export function createMockChatClient(
       };
     },
     harnesses: async () => harnesses,
+    async refreshHarnessTarget(harnessId, options) {
+      const status = harnesses.find((item) => item.id === harnessId) ?? null;
+      const accountId = options?.accountId;
+      const key = accountId ? `${harnessId}:${accountId}` : harnessId;
+      const target_seq = (snapshotTargetSeq.get(key) ?? 0) + 1;
+      snapshotTargetSeq.set(key, target_seq);
+      return harnessSnapshotSchema.parse({
+        seq: ++snapshotSeq,
+        target_seq,
+        harness_id: harnessId,
+        ...(accountId && { account_id: accountId }),
+        status,
+        usage: null,
+        catalog: {
+          options: null,
+          error: null,
+          stale: false,
+          version: status?.version ?? null,
+        },
+        paused: false,
+        removed: false,
+      });
+    },
     codexAccounts: async () => [],
     codexDefaultAccount: async () => null,
     setCodexDefaultAccount: async () => {},

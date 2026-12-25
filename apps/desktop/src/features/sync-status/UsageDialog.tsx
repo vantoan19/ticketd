@@ -1,18 +1,37 @@
-import { useId, useRef, useState, type RefObject } from "react";
+import { useId, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { ChevronRight, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { DialogShell } from "@/components/ui/dialog-shell";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
 import type { CodexAccount, HarnessStatus } from "@/features/chats/client";
 import {
+  harnessTargetKey,
   namedAccountAgent,
-  useAgentChecks,
+  useHarnessStore,
   useTrackedCodexAccounts,
-} from "@/features/settings/agent-checks";
+  type HarnessTargetSnapshot,
+} from "@/features/chats/harness-store";
 import { AgentUsageSummary, CodexAccountUsage } from "./AgentUsageSummary";
-import { readUsageSnapshot, type useAgentUsage } from "./agent-usage";
+import type { useAgentUsage } from "./agent-usage";
 
 type Usage = ReturnType<typeof useAgentUsage>;
+
+type RefreshAnnouncement =
+  | {
+      now: number;
+      results: {
+        key: string;
+        name: string | undefined;
+        snapshot: HarnessTargetSnapshot;
+      }[];
+    }
+  | "pending"
+  | "failed"
+  | null;
 
 export function UsageButton({
   agent,
@@ -80,52 +99,108 @@ export function UsageDialog({
   returnFocus?: RefObject<HTMLElement | null>;
   resolveReturnFocus?: () => HTMLElement | null;
 }) {
-  const { checks, refresh, isInvalidated } = useAgentChecks({
-    readOnShow: false,
-  });
-  const [announcement, setAnnouncement] = useState<
-    Awaited<ReturnType<typeof readUsageSnapshot>> | "pending" | "failed" | null
-  >(null);
-  const busy = checks.forcing || announcement === "pending";
+  const store = useHarnessStore();
+  const targets = useSyncExternalStore(store.subscribe, store.getTargets);
   const profiles = useTrackedCodexAccounts([]);
+  const refreshRequest = useRef(0);
+  const [state, setState] = useState<{
+    view: string;
+    busy: boolean;
+    failure: FailureDescription | null;
+    announcement: RefreshAnnouncement;
+  }>({ view, busy: false, failure: null, announcement: null });
+  const active =
+    state.view === view
+      ? state
+      : { view, busy: false, failure: null, announcement: null };
+  const systemHarnessId = system?.id ?? "codex";
+  const liveSystemTarget = targets.get(harnessTargetKey(systemHarnessId));
+  const systemAgent = liveSystemTarget
+    ? (liveSystemTarget.status ?? undefined)
+    : system;
   const rows = [
     {
       id: "system",
+      harnessId: systemHarnessId,
+      accountId: undefined as string | undefined,
       name: system?.id === "codex" || accounts ? "System login" : system?.name,
-      agent: system,
+      agent: systemAgent,
     },
     ...(accounts ?? []).map(({ id, name }) => ({
       id,
+      harnessId: systemHarnessId,
+      accountId: id,
       name,
       agent: namedAccountAgent(id, profiles),
     })),
   ];
   const current = rows.find((row) => row.id === view);
+  const liveUsage: Usage = {
+    now: usage.now,
+    reading: (agent) =>
+      targets.get(harnessTargetKey(agent.id, agent.account_id))?.usage ??
+      usage.reading(agent),
+  };
   return (
     <DialogShell
       size="sm"
       open
       onOpenChange={(open) => {
-        if (!open) onView(null);
+        if (!open) {
+          refreshRequest.current++;
+          onView(null);
+        }
       }}
       title={current ? `${current.name} usage` : "Codex usage"}
-      primaryLabel={busy ? "Refreshing…" : "Force refresh"}
+      primaryLabel={active.busy ? "Refreshing…" : "Force refresh"}
       primaryIcon={<RefreshCw aria-hidden />}
       blockedReason={null}
-      busy={busy}
+      busy={active.busy}
       onSubmit={() => {
-        if (busy) return;
-        setAnnouncement("pending");
-        void refresh(true)
-          .then(async (ok) =>
-            setAnnouncement(ok ? await readUsageSnapshot() : "failed"),
-          )
-          .catch(() => setAnnouncement("failed"));
+        if (active.busy) return;
+        const mine = ++refreshRequest.current;
+        const refreshView = view;
+        setState({
+          view: refreshView,
+          busy: true,
+          failure: null,
+          announcement: "pending",
+        });
+        const targetsToRefresh = current ? [current] : rows;
+        void Promise.all(
+          targetsToRefresh.map(async (row) => ({
+            key: row.id,
+            name: row.name,
+            snapshot: await store.refreshTarget(row.harnessId, row.accountId, {
+              force: true,
+              withUsage: true,
+            }),
+          })),
+        ).then(
+          (results) => {
+            if (refreshRequest.current !== mine) return;
+            setState({
+              view: refreshView,
+              busy: false,
+              failure: null,
+              announcement: { now: Date.now(), results },
+            });
+          },
+          (reason: unknown) => {
+            if (refreshRequest.current !== mine) return;
+            setState({
+              view: refreshView,
+              busy: false,
+              failure: describeFailure(reason, "refresh usage"),
+              announcement: "failed",
+            });
+          },
+        );
       }}
       cancelLabel="Close"
       error={
-        checks.phase === "failed" && (
-          <FailureAlert failure={checks.failure} size="compact" />
+        active.failure && (
+          <FailureAlert failure={active.failure} size="compact" />
         )
       }
       {...(resolveReturnFocus && { resolveReturnFocus })}
@@ -137,7 +212,10 @@ export function UsageDialog({
             type="button"
             variant="ghost"
             size="compact"
-            onClick={() => onView("all")}
+            onClick={() => {
+              refreshRequest.current++;
+              onView("all");
+            }}
           >
             All accounts
           </Button>
@@ -145,39 +223,26 @@ export function UsageDialog({
       }
     >
       <div role="status" className="sr-only">
-        {announcement &&
-          announcement !== "pending" &&
-          (announcement === "failed" ? (
-            "Usage refresh failed."
-          ) : (
+        {(() => {
+          const announcement = active.announcement;
+          if (!announcement || announcement === "pending") return null;
+          if (announcement === "failed") return "Usage refresh failed.";
+          return (
             <>
               Usage refresh complete.{" "}
-              {(current ? [current] : rows).map(({ id, name, agent }) => {
-                const accountId = id === "system" ? undefined : id;
-                const harnessId = agent?.id ?? "codex";
-                const checked = accountId
-                  ? agent
-                  : checks.harnesses.find(({ id }) => id === harnessId);
-                const invalidated =
-                  !checked && isInvalidated(harnessId, accountId);
-                const latest = invalidated ? undefined : (checked ?? agent);
-                const reading =
-                  invalidated || (accountId && profiles.get(accountId)?.removed)
+              {announcement.results.map(({ key, name, snapshot }) => {
+                const latest =
+                  snapshot.removed || !snapshot.status
                     ? undefined
-                    : announcement.reading(
-                        harnessId,
-                        accountId,
-                        Math.max(
-                          agent?.usage_generation ?? 0,
-                          latest?.usage_generation ?? 0,
-                        ),
-                      );
+                    : snapshot.accountId
+                      ? { ...snapshot.status, account_id: snapshot.accountId }
+                      : snapshot.status;
                 return (
-                  <span key={id}>
+                  <span key={key}>
                     {name && `${name}, `}
-                    {reading ? (
+                    {latest && snapshot.usage && latest.status === "ready" ? (
                       <AgentUsageSummary
-                        reading={reading}
+                        reading={snapshot.usage}
                         now={announcement.now}
                         model={model}
                         meter="announcement"
@@ -198,12 +263,13 @@ export function UsageDialog({
                 );
               })}
             </>
-          ))}
+          );
+        })()}
       </div>
       {current ? (
         <CodexAccountUsage
           agent={current.agent}
-          usage={usage}
+          usage={liveUsage}
           model={model}
           meter="detail"
         />
@@ -216,12 +282,15 @@ export function UsageDialog({
               variant="ghost"
               size="compact-wrap"
               className="w-full justify-start text-left"
-              onClick={() => onView(id)}
+              onClick={() => {
+                refreshRequest.current++;
+                onView(id);
+              }}
             >
               <span className="mr-auto min-w-0 wrap-anywhere">{name}</span>
               <CodexAccountUsage
                 agent={agent}
-                usage={usage}
+                usage={liveUsage}
                 model={model}
                 meter="comparison"
               />

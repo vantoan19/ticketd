@@ -11,7 +11,7 @@ import type { HarnessStatus } from "@/features/chats/client";
 import {
   useAgentChecks,
   type AgentChecks,
-} from "@/features/settings/agent-checks";
+} from "@/features/chats/harness-store";
 import { CopyCommand } from "@/features/settings/CopyCommand";
 import { agentLine } from "@/features/settings/agents";
 import { SettingsLink } from "@/features/settings/layout/SettingsLink";

@@ -365,6 +365,7 @@ export const usageWindowSchema = z.object({
     ])
     .optional(),
 });
+export type UsageWindow = z.infer<typeof usageWindowSchema>;
 
 export const harnessUsageSchema = z.object({
   state: z.enum([
@@ -380,6 +381,7 @@ export const harnessUsageSchema = z.object({
   read_at: unixSecondsSchema.nullable(),
   windows: z.array(usageWindowSchema),
 });
+export type HarnessUsage = z.infer<typeof harnessUsageSchema>;
 
 export const harnessUsageUpdateSchema = z.object({
   harness_id: z.string().min(1),
@@ -388,6 +390,7 @@ export const harnessUsageUpdateSchema = z.object({
   usage: harnessUsageSchema,
   previous: harnessUsageSchema.optional(),
 });
+export type HarnessUsageUpdate = z.infer<typeof harnessUsageUpdateSchema>;
 
 export const targetUsageSchema = z.object({
   generation: z.number().int().nonnegative(),
@@ -1603,6 +1606,7 @@ export interface ChatClient {
   harnessOptions(
     harnessId: string,
     codexAccountId?: string,
+    force?: boolean,
   ): Promise<HarnessOptions>;
   harnessSkills(
     harnessId: string,

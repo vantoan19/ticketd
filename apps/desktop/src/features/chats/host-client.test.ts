@@ -824,4 +824,29 @@ describe("the desktop Chat client", () => {
     expect(typeof stopUnavailable).toBe("function");
     stopUnavailable?.();
   });
+
+  it("forwards force on harnessOptions only when requested", async () => {
+    const stub = stubBridge({
+      chat_harness_options: {
+        harness_id: "codex",
+        models: [],
+        permission: null,
+        unavailable: null,
+      },
+    });
+    const client = createHostChatClient(stub.bridge);
+    await client.harnessOptions("codex");
+    expect(stub.invoke).toHaveBeenLastCalledWith("chat_harness_options", {
+      harnessId: "codex",
+    });
+    await client.harnessOptions("codex", undefined, false);
+    expect(stub.invoke).toHaveBeenLastCalledWith("chat_harness_options", {
+      harnessId: "codex",
+    });
+    await client.harnessOptions("codex", undefined, true);
+    expect(stub.invoke).toHaveBeenLastCalledWith("chat_harness_options", {
+      harnessId: "codex",
+      force: true,
+    });
+  });
 });

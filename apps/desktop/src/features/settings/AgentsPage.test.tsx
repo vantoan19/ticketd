@@ -25,7 +25,7 @@ import { rememberPick } from "@/features/chats/harness-pick";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { SettingsNav } from "@/features/settings/SettingsNav";
-import { agentChecksStore } from "@/features/settings/agent-checks";
+import { harnessStore } from "@/features/chats/harness-store";
 import { SettingsView } from "@/features/settings/SettingsView";
 import { SettingsStateProvider } from "@/features/settings/settings-state";
 import type { SettingsPageId } from "@/features/settings/settings-sections";
@@ -44,7 +44,7 @@ test("Codex tracking recovers on refocus and registers changes during a failed r
     .mockRejectedValueOnce(new Error("unavailable"))
     .mockRejectedValueOnce(new Error("unavailable"))
     .mockResolvedValue([]);
-  const store = agentChecksStore({
+  const store = harnessStore({
     ...createMockChatClient(),
     trackCodexAccounts: track,
   });
@@ -206,9 +206,9 @@ test("publishes a settled agent during a slow check and starts a forced read aft
   if (!claude) throw new Error("missing Claude fixture");
 
   let deliver:
-    | Parameters<NonNullable<MockChatClient["onHarnessReadiness"]>>[0]
+    | Parameters<NonNullable<MockChatClient["onHarnessSnapshot"]>>[0]
     | undefined;
-  client.onHarnessReadiness = (listener) => {
+  client.onHarnessSnapshot = (listener) => {
     deliver = listener;
     return () => {
       deliver = undefined;
@@ -229,7 +229,23 @@ test("publishes a settled agent during a slow check and starts a forced read aft
 
   render(<Settings client={client} />);
   await waitFor(() => expect(client.harnesses).toHaveBeenCalledTimes(1));
-  act(() => deliver?.({ harness_id: claude.id, status: claude }));
+  act(() =>
+    deliver?.({
+      seq: 1,
+      target_seq: 1,
+      harness_id: claude.id,
+      status: claude,
+      usage: null,
+      catalog: {
+        options: null,
+        error: null,
+        stale: false,
+        version: claude.version ?? null,
+      },
+      paused: false,
+      removed: false,
+    }),
+  );
   expect(screen.getByRole("list", { name: "Agents" }).textContent).toContain(
     "Claude Code",
   );
@@ -368,7 +384,7 @@ test("checks run again when the window regains focus, and Check again runs them 
 
 test("Settings refocus rechecks a signed-out agent without forcing usage", async () => {
   const client = spied();
-  client.onHarnessReadiness = () => () => {};
+  client.onHarnessSnapshot = () => () => {};
   const statuses = await client.harnesses();
   const ready = statuses.map((agent) =>
     agent.id === "codex"
@@ -398,7 +414,7 @@ test.each([false, true])(
   "Settings queues one sign-in recheck when refocused during Force refresh (already ready: %s)",
   async (alreadyReady) => {
     const client = spied();
-    client.onHarnessReadiness = () => () => {};
+    client.onHarnessSnapshot = () => () => {};
     const signedOut = await client.harnesses();
     const signedIn = signedOut.map((agent) =>
       agent.id === "codex"

@@ -41,7 +41,7 @@ import {
   namedAccountAgent,
   useAgentChecks,
   useTrackedCodexAccounts,
-} from "./agent-checks";
+} from "@/features/chats/harness-store";
 import { agentLine } from "./agents";
 import {
   SettingsList,

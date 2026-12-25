@@ -11,14 +11,15 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { createMockChatClient } from "@/features/chats/mock-client";
-import { ChatClientContext, type ChatClient } from "@/features/chats/client";
-import { deferred } from "@/lib/workspace-reads/test-support";
 import {
-  agentUsageClient,
-  type HarnessUsageUpdate,
-} from "@/features/sync-status/agent-usage";
+  ChatClientContext,
+  type ChatClient,
+  type HarnessSnapshot,
+  type HarnessUsage,
+} from "@/features/chats/client";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { UsageDialog } from "@/features/sync-status/UsageDialog";
-import { useTrackedCodexAccounts } from "./agent-checks";
+import { useTrackedCodexAccounts } from "@/features/chats/harness-store";
 import { CodexSystemLogin } from "./CodexSystemLogin";
 
 afterEach(() => {
@@ -429,22 +430,41 @@ it("opens System login readings from the remaining column and lets me refresh", 
     ],
   });
   const [agent] = await client.harnesses();
-  const update = (used_percent: number): HarnessUsageUpdate => ({
+  if (!agent) throw new Error("missing Codex fixture");
+  const snapshot = (seq: number, used_percent: number): HarnessSnapshot => ({
+    seq,
+    target_seq: seq,
     harness_id: "codex",
+    status: agent,
     usage: {
-      state: "reported",
-      account: null,
-      plan: null,
-      read_at: Math.floor(Date.now() / 1000),
-      windows: [
-        { label: "Weekly", scope: "account", resets_at: null, used_percent },
-      ],
+      generation: 1,
+      usage: {
+        state: "reported",
+        account: null,
+        plan: null,
+        read_at: Math.floor(Date.now() / 1000),
+        windows: [
+          { label: "Weekly", scope: "account", resets_at: null, used_percent },
+        ],
+      },
     },
+    catalog: {
+      options: null,
+      error: null,
+      stale: false,
+      version: agent.version ?? null,
+    },
+    paused: false,
+    removed: false,
   });
-  const freshSnapshot = deferred<HarnessUsageUpdate[]>();
-  const cached = vi
-    .spyOn(agentUsageClient, "cached")
-    .mockResolvedValue([update(20)]);
+  const freshSnapshot = deferred<HarnessSnapshot>();
+  client.harnessSnapshots = async () => [snapshot(1, 20)];
+  client.onHarnessSnapshot = () => () => {};
+  const harnessesSpy = vi.spyOn(client, "harnesses");
+  const refreshTarget = vi
+    .spyOn(client, "refreshHarnessTarget")
+    .mockRejectedValueOnce(new Error("Temporary failure"))
+    .mockReturnValueOnce(freshSnapshot.promise);
   render(
     <ChatClientContext.Provider value={client}>
       <CodexSystemLogin agent={agent} checkAgain={vi.fn()} />
@@ -459,14 +479,14 @@ it("opens System login readings from the remaining column and lets me refresh", 
   });
   const refresh = within(dialog).getByRole("button", { name: "Force refresh" });
   expect(await within(dialog).findByText("80% left")).toBeTruthy();
-  const read = vi
-    .spyOn(client, "harnesses")
-    .mockRejectedValueOnce(new Error("Temporary failure"))
-    .mockResolvedValueOnce(agent ? [agent] : []);
+  harnessesSpy.mockClear();
   fireEvent.click(refresh);
   expect(await within(dialog).findByRole("alert")).toBeTruthy();
-  expect(read).toHaveBeenCalledWith(true);
-  cached.mockReturnValueOnce(freshSnapshot.promise);
+  expect(refreshTarget).toHaveBeenCalledWith("codex", {
+    force: true,
+    withUsage: true,
+  });
+  expect(harnessesSpy).not.toHaveBeenCalled();
   fireEvent.click(
     within(dialog).getByRole("button", { name: "Force refresh" }),
   );
@@ -478,8 +498,8 @@ it("opens System login readings from the remaining column and lets me refresh", 
   });
   expect(refreshing.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(refreshing);
-  expect(read).toHaveBeenCalledTimes(2);
-  await act(async () => freshSnapshot.resolve([update(90)]));
+  expect(refreshTarget).toHaveBeenCalledTimes(2);
+  await act(async () => freshSnapshot.resolve(snapshot(2, 90)));
   expect(status.textContent).toContain(
     "Usage refresh complete. System login, 10% left.",
   );
@@ -506,7 +526,7 @@ it("announces the reading on a Settings usage control", async () => {
   ).toBeTruthy();
 });
 
-it("announces early named usage but skips older generations and invalidated accounts", async () => {
+it("announces scoped named usage from monotonic snapshots and skips invalidated accounts", async () => {
   const early = { id: "4d01a561-e1b2-4599-b6cb-e0afe93e260d", name: "Early" };
   const unchecked = {
     id: "965d1d41-d384-4841-bc7a-25ed040c9aef",
@@ -532,6 +552,50 @@ it("announces early named usage but skips older generations and invalidated acco
     ],
   });
   const [agent] = await client.harnesses();
+  if (!agent) throw new Error("missing Codex fixture");
+  const usage10: HarnessUsage = {
+    state: "reported",
+    account: null,
+    plan: null,
+    read_at: Math.floor(Date.now() / 1000),
+    windows: [
+      {
+        label: "Weekly",
+        scope: "account",
+        resets_at: null,
+        used_percent: 90,
+      },
+    ],
+  };
+  const emptyCatalog = {
+    options: null,
+    error: null,
+    stale: false,
+    version: null,
+  };
+  const snap = (
+    account_id: string | undefined,
+    target_seq: number,
+    status: typeof agent | null,
+    usage: HarnessUsage | null,
+    seq = target_seq,
+  ): HarnessSnapshot => ({
+    seq,
+    target_seq,
+    harness_id: "codex",
+    ...(account_id && { account_id }),
+    status,
+    usage: usage ? { generation: 5, usage } : null,
+    catalog: emptyCatalog,
+    paused: false,
+    removed: false,
+  });
+  const signedOut = (usage_generation: number) => ({
+    ...agent,
+    status: "not_signed_in" as const,
+    usable: false,
+    usage_generation,
+  });
   client.trackCodexAccounts = async (ids) =>
     ids.map((account_id) => ({
       harness_id: "codex",
@@ -539,16 +603,27 @@ it("announces early named usage but skips older generations and invalidated acco
       status: null,
       removed: false,
     }));
-  let pushReadiness:
-    Parameters<NonNullable<ChatClient["onHarnessReadiness"]>>[0] | undefined;
-  client.onHarnessReadiness = (listener) => {
-    pushReadiness = listener;
+  let pushSnapshot:
+    Parameters<NonNullable<ChatClient["onHarnessSnapshot"]>>[0] | undefined;
+  client.onHarnessSnapshot = (listener) => {
+    pushSnapshot = listener;
     return () => {};
   };
-  const cached = deferred<HarnessUsageUpdate[]>();
-  const snapshot = vi
-    .spyOn(agentUsageClient, "cached")
-    .mockReturnValue(cached.promise);
+  const refreshTarget = vi
+    .spyOn(client, "refreshHarnessTarget")
+    .mockImplementation(async (_harness_id, options) => {
+      const accountId = options?.accountId;
+      if (accountId === early.id || accountId === unchecked.id) {
+        return snap(accountId, 2, agent, usage10, 20);
+      }
+      if (accountId === changed.id) {
+        return snap(accountId, 3, signedOut(6), null, 21);
+      }
+      if (accountId === invalidated.id) {
+        return snap(accountId, 3, null, null, 22);
+      }
+      return snap(undefined, 2, null, null, 19);
+    });
   function Comparison() {
     useTrackedCodexAccounts([unchecked.id]);
     return (
@@ -566,63 +641,21 @@ it("announces early named usage but skips older generations and invalidated acco
       <Comparison />
     </ChatClientContext.Provider>,
   );
-  const signedOut = (account_id: string, usage_generation: number) => ({
-    harness_id: "codex",
-    account_id,
-    status: {
-      id: "codex",
-      name: "Codex",
-      status: "not_signed_in" as const,
-      usable: false,
-      usage_generation,
-    },
-  });
   act(() => {
-    pushReadiness?.(signedOut(early.id, 4));
-    pushReadiness?.({
-      harness_id: "codex",
-      account_id: invalidated.id,
-      status: agent ?? null,
-    });
+    pushSnapshot?.(snap(early.id, 1, signedOut(4), null, 1));
+    pushSnapshot?.(snap(invalidated.id, 1, agent, usage10, 2));
   });
   fireEvent.click(screen.getByRole("button", { name: "Force refresh" }));
-  await waitFor(() => expect(snapshot).toHaveBeenCalledTimes(1));
-  act(() => {
-    pushReadiness?.(signedOut(changed.id, 6));
-    pushReadiness?.({
-      harness_id: "codex",
-      account_id: invalidated.id,
-      status: null,
-      removed: false,
-    });
-    pushReadiness?.({ harness_id: "codex", status: null, removed: false });
+  await waitFor(() => expect(refreshTarget).toHaveBeenCalledTimes(5));
+  const status = await waitFor(() => {
+    const el = screen.getByRole("status");
+    expect(el.textContent).toContain("Usage refresh complete.");
+    return el;
   });
-  await act(async () =>
-    cached.resolve(
-      [undefined, early.id, unchecked.id, changed.id, invalidated.id].map(
-        (id) => ({
-          harness_id: "codex",
-          ...(id && { account_id: id }),
-          generation: 5,
-          usage: {
-            state: "reported",
-            account: null,
-            plan: null,
-            read_at: Math.floor(Date.now() / 1000),
-            windows: [
-              {
-                label: "Weekly",
-                scope: "account",
-                resets_at: null,
-                used_percent: 90,
-              },
-            ],
-          },
-        }),
-      ),
-    ),
-  );
-  const status = screen.getByRole("status");
+  // Stale push with lower target_seq must not overwrite the refreshed snapshot.
+  act(() => {
+    pushSnapshot?.(snap(early.id, 1, signedOut(4), null, 1));
+  });
   expect(status.textContent).toContain("Early, 10% left.");
   expect(status.textContent).toContain("Unchecked, 10% left.");
   expect(status.textContent).toContain("Changed, Not signed in.");

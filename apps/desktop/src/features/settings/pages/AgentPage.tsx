@@ -7,7 +7,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { StatusLabel } from "@/components/ui/status-label";
 import { WaitingGate } from "@/components/ui/waiting";
 import {
-  useChatClient,
   type CodexAccount,
   type HarnessOptions,
   type HarnessStatus,
@@ -21,7 +20,10 @@ import {
 } from "@/features/chats/harness-pick";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useChatFeature } from "@/features/chats/use-chats";
-import { useAgentChecks } from "@/features/settings/agent-checks";
+import {
+  useAgentChecks,
+  useHarnessOptions,
+} from "@/features/chats/harness-store";
 import { UsageButton } from "@/features/sync-status/UsageDialog";
 import { useAgentUsage } from "@/features/sync-status/agent-usage";
 import {
@@ -368,24 +370,15 @@ function NotFound({ agent }: { agent: HarnessStatus }) {
  * a remembered pick, named as New Chat names it. It is not a second picker.
  */
 function useNewChatStart(
-  { id, path, version }: HarnessStatus,
+  { id }: HarnessStatus,
   accountId?: string,
 ) {
-  const client = useChatClient();
-  const [options, setOptions] = useState<HarnessOptions | null | undefined>(
-    undefined,
-  );
-  useEffect(() => {
-    let current = true;
-    client.harnessOptions(id, accountId).then(
-      (offered) => current && setOptions(offered),
-      () => current && setOptions(null),
-    );
-    return () => {
-      current = false;
-    };
-  }, [client, id, accountId, path, version]);
-  return options;
+  const catalog = useHarnessOptions(id, accountId, { enabled: true });
+  if (!catalog) return undefined;
+  if (catalog.phase === "done") {
+    return catalog.error ? null : catalog.options;
+  }
+  return catalog.options ?? undefined;
 }
 
 function CodexChatStart({

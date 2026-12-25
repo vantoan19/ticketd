@@ -34,7 +34,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { ChatUsageProblem } from "@/features/sync-status/AgentUsageSummary";
-import { useTrackedCodexAccounts } from "@/features/settings/agent-checks";
+import { useTrackedCodexAccounts } from "@/features/chats/harness-store";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Appear, Presence } from "@/components/ui/motion";
