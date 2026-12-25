@@ -40,6 +40,7 @@ import {
 } from "@/features/chats/composer-attachments";
 import { ComposerDraft, type SaveResult } from "@/features/chats/drafts";
 import { useAgentChat } from "@/features/chats/agent-chat-context";
+import { ContinuesNotice } from "@/features/chats/ContinuesNotice";
 import { AgentRecipientPicker } from "@/features/chats/AgentRecipientPicker";
 import {
   linuxClipboardPickerType,
@@ -193,6 +194,7 @@ export function Composer({
     transfer,
     recipient: chosen,
     skipped,
+    queueEdits,
   } = useSyncExternalStore(draft.subscribe, draft.snapshot);
   const { questions } = draft;
   const answers = useSyncExternalStore(questions.subscribe, questions.snapshot);
@@ -200,8 +202,16 @@ export function Composer({
   // An answer goes to whoever asked, never to the draft's recipient.
   const recipient = answeringQuestion ? null : chosen;
   const agents = mentions?.agents;
+  // An Agent on another Chat app takes a new message, never a queued one.
+  const elsewhere = recipient
+    ? mentions?.elsewhere?.find((agent) => agent.id === recipient.id)
+    : undefined;
+  const continuing = queueEdits.length === 0 ? elsewhere : undefined;
   const unavailable = Boolean(
-    recipient && agents && !agents.some((agent) => agent.id === recipient.id),
+    recipient &&
+    agents &&
+    !continuing &&
+    !agents.some((agent) => agent.id === recipient.id),
   );
   const text = answeringQuestion ? (answer?.text ?? "") : draftText;
   const tokens = answeringQuestion
@@ -216,8 +226,13 @@ export function Composer({
   const load = context?.load;
   const loadContext = useCallback(
     async () =>
-      (await load?.(recipient?.id, text.trim(), linksOf(tokens))) ?? [],
-    [load, recipient?.id, text, tokens],
+      (await load?.(
+        recipient?.id,
+        text.trim(),
+        linksOf(tokens),
+        Boolean(continuing),
+      )) ?? [],
+    [load, recipient?.id, text, tokens, continuing],
   );
   const busy = saving || transfer !== null;
   const filePicker = useRef<HTMLInputElement>(null);
@@ -252,12 +267,16 @@ export function Composer({
     item.state === "ready" ? [item.content] : [],
   );
   const waiting = receivingClipboardFiles || items.length !== files.length;
-  const available = addressedControls(
-    controls(text, items.length > 0),
-    recipient?.id ?? null,
-    answeringQuestion ? undefined : turnRecipient,
-    !unavailable,
-  );
+  const own = controls(text, items.length > 0);
+  // A new Chat does not wait for this one's turn: Send only, never Queue or Steer.
+  const available: ComposerControls = continuing
+    ? { send: "send", enabled: text.trim() !== "" || items.length > 0 }
+    : addressedControls(
+        own,
+        recipient?.id ?? null,
+        answeringQuestion ? undefined : turnRecipient,
+        !unavailable,
+      );
   const state =
     waiting || transfer !== null
       ? {
@@ -401,7 +420,9 @@ export function Composer({
       {above}
       {recipient && unavailable && (
         <p className="px-3 pt-2 text-xs" role="alert">
-          {recipient.name} is no longer available. Your draft is kept.
+          {elsewhere
+            ? `${recipient.name} answers in a new Chat, and a queued message can’t move there.`
+            : `${recipient.name} is no longer available. Your draft is kept.`}
         </p>
       )}
       {items.length > 0 && (
@@ -473,6 +494,7 @@ export function Composer({
           ))}
         </ul>
       )}
+      {continuing && <ContinuesNotice agent={continuing} />}
       <ComposerField
         inputRef={inputRef}
         placeholder={
@@ -481,6 +503,7 @@ export function Composer({
         text={text}
         tokens={tokens}
         mentions={mentions}
+        elsewhereRefused={queueEdits.length > 0}
         onAgent={
           answeringQuestion ? undefined : (agent) => draft.setRecipient(agent)
         }
@@ -521,6 +544,7 @@ export function Composer({
             chosen={Boolean(recipient)}
             choices={agents}
             elsewhere={mentions?.elsewhere}
+            elsewhereRefused={queueEdits.length > 0}
             disabled={busy}
             onPick={(agent) => draft.setRecipient(agent)}
           />

@@ -1,3 +1,4 @@
+import type { ContinueChatInput } from "@/lib/api/bindings/ContinueChatInput";
 import type { ChatAgents, ContextAsk } from "@/features/chats/recipient";
 import type { ContextSection } from "@/lib/api/agent-requests";
 import type { Call as WireCall } from "@/lib/api/bindings/Call";
@@ -1519,6 +1520,11 @@ export interface ChatClient {
     effort?: string;
     permission?: string;
   }): Promise<CreatedChat>;
+  /**
+   * Asks an Agent on another Chat app, in a new Chat that continues `chat_id`.
+   * `command_id` works as it does for {@link ChatClient.createChat}.
+   */
+  continueChat?(input: ContinueChatInput): Promise<CreatedChat>;
   /** Give each open request its own signal to cancel and claim its feed. */
   openChat(
     id: string,

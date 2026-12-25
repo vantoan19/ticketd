@@ -316,3 +316,17 @@
 .agent-advice-open:not(:empty) {
   margin-top: 12px;
 }
+
+/* Said once, above the box, while Send would start a new Chat. */
+.agent-continues {
+  padding: 8px 12px 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-followed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin-top: 12px;
+}

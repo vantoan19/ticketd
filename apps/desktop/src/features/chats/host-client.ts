@@ -101,7 +101,15 @@ const agentChoiceSchema = z.object({
   handle: z.string(),
 });
 
+const followedChatSchema = z.object({
+  chat_id: z.string(),
+  title: z.string(),
+  agent_name: z.string(),
+});
+
 const chatAgentsSchema = z.object({
+  follows: followedChatSchema.nullish(),
+  followed_by: z.array(followedChatSchema).optional(),
   choices: z.array(agentChoiceSchema),
   elsewhere: z
     .array(agentChoiceSchema.extend({ reason: z.string() }))
@@ -475,12 +483,22 @@ export function createHostChatClient(
       }),
     agents: async (chatId) =>
       chatAgentsSchema.parse(await call("chat_agents", { chatId })),
-    previewContext: async ({ chatId, home, recipient, text, links }) =>
+    continueChat: async (input) =>
+      createdChatSchema.parse(await call("chat_continue", { input })),
+    previewContext: async ({
+      chatId,
+      home,
+      recipient,
+      continues,
+      text,
+      links,
+    }) =>
       z.array(sectionSchema).parse(
         await call("chat_context_preview", {
           ...(chatId && { chatId }),
           ...(home && { home }),
           ...(recipient && { recipient }),
+          ...(continues && { continues }),
           text,
           links,
         }),

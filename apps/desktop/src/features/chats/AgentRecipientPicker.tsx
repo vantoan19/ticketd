@@ -18,6 +18,7 @@ export function AgentRecipientPicker({
   chosen,
   choices,
   elsewhere,
+  elsewhereRefused,
   disabled,
   onPick,
 }: {
@@ -26,6 +27,8 @@ export function AgentRecipientPicker({
   chosen: boolean;
   choices: readonly AgentChoice[] | undefined;
   elsewhere?: readonly (AgentChoice & { reason: string })[] | undefined;
+  /** A queued message is being edited, which cannot move to a new Chat. */
+  elsewhereRefused: boolean;
   disabled: boolean;
   onPick: (agent: AgentChoice | null) => void;
 }) {
@@ -50,16 +53,22 @@ export function AgentRecipientPicker({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
-        {elsewhere?.map((agent) => (
-          <DropdownMenuItem key={agent.id} disabled>
-            {agent.name}
-            <span className="text-muted-foreground">{agent.reason}</span>
-          </DropdownMenuItem>
-        ))}
         {choices?.map((agent) => (
           <DropdownMenuItem key={agent.id} onSelect={() => onPick(agent)}>
             {agent.name}
             <span className="text-muted-foreground">@{agent.handle}</span>
+          </DropdownMenuItem>
+        ))}
+        {elsewhere?.map((agent) => (
+          <DropdownMenuItem
+            key={agent.id}
+            disabled={elsewhereRefused}
+            onSelect={() => onPick(agent)}
+          >
+            {agent.name}
+            <span className="text-muted-foreground">
+              {elsewhereRefused ? agent.reason : "New Chat"}
+            </span>
           </DropdownMenuItem>
         ))}
         {chosen && (

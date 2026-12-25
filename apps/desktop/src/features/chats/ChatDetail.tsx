@@ -169,6 +169,7 @@ import {
 } from "@/features/chats/recipient";
 import { useChatAgents } from "@/features/chats/use-chat-agents";
 import { AgentChatContext } from "@/features/chats/agent-chat-context";
+import { ContinuedLink } from "@/features/chats/ContinuedLink";
 import { useAgentChatParts } from "@/features/chats/agent-chat-parts";
 import type { ComposerMentions } from "@/features/chats/ComposerField";
 import { ComposerQuotes } from "@/features/chats/ComposerQuote";
@@ -218,6 +219,7 @@ import {
   type NoticeAction,
   type PendingRequest,
   type TranscriptPart,
+  sentence,
 } from "@/features/chats/model";
 import {
   JumpToLatest,
@@ -783,6 +785,7 @@ function Conversation({
   const { chat: reported, items: all } = snapshot;
   const id = reported.id;
   const harness = reported.harness.name;
+  const { requestChat } = useChatFeature();
   // Why text was carried into this Chat: a written sentence, said once.
   const [arrival, setArrival] = useState(() => arrivals.get(id) ?? "");
   const [failure, setFailure] = useState<ChatFailureNotice | null>(null);
@@ -1108,11 +1111,12 @@ function Conversation({
     () =>
       client.previewContext && {
         answering: answeringAgent,
-        load: (recipient, text, mentioned) =>
+        load: (recipient, text, mentioned, continues) =>
           // The words and links a send would save.
           client.previewContext?.({
             chatId: id,
             ...(recipient && { recipient }),
+            ...(continues && { continues }),
             text: quotedMessage(quotes, text),
             links: [...mentioned, ...quoteLinks(quotes)],
           }) ?? Promise.resolve([]),
@@ -1593,6 +1597,62 @@ function Conversation({
       });
     return save();
   };
+  /** An Agent on another Chat app answers in a new Chat that continues this one. */
+  const continueInNewChat = async (
+    agentId: string,
+    text: string,
+    links: LinkRef[],
+    attachments: ChatAttachmentInput[] = [],
+    excluded: string[] = [],
+  ): Promise<SaveResult> => {
+    const input = {
+      chat_id: id,
+      agent_id: agentId,
+      message: quotedMessage(quotes, text),
+      links: [...links, ...quoteLinks(quotes)],
+      attachments,
+      excluded,
+    };
+    // A retry of the same message finds the same new Chat.
+    const command_id = draft.requestId(
+      JSON.stringify([
+        "continue",
+        {
+          ...input,
+          attachments: draft.snapshot().items.map((item) => item.id),
+        },
+      ]),
+    );
+    const created = await run(
+      (async () => {
+        if (!client.continueChat)
+          throw new ChatError("failed", "This Chat can’t be continued here.");
+        return client.continueChat({ command_id, ...input });
+      })(),
+      "start the new Chat",
+      () => retrySend.current?.(),
+    );
+    if (!draft.belongsToWorkspace()) return "keep_draft";
+    // The Chat exists but holds no message: the words wait in its composer.
+    if (created.send_error) {
+      await draftOf(client, created.chat_id).recover({
+        text: input.message,
+        attachments,
+        excluded,
+      });
+      arrivals.set(
+        created.chat_id,
+        `Your message wasn’t sent. ${sentence(created.send_error)} It’s in the box below.`,
+      );
+    }
+    clearQuotes(id, quotes);
+    requestChat({
+      kind: "open",
+      chatId: created.chat_id,
+      retention: "active",
+    });
+    return "continued";
+  };
   const sendFromComposer = async (
     text: string,
     linksToSend: LinkRef[],
@@ -1601,6 +1661,14 @@ function Conversation({
     excluded?: string[],
   ) => {
     if (recoverAccount) return "keep_draft" as const;
+    if (chatAgents?.elsewhere?.some((agent) => agent.id === recipient))
+      return continueInNewChat(
+        recipient ?? "",
+        text,
+        linksToSend,
+        attachmentsToSend,
+        excluded,
+      );
     if (!answering || !question || attachmentsToSend?.length)
       return submitMessage(
         "send",
@@ -1782,7 +1850,20 @@ function Conversation({
                           historyControl
                         )
                       }
-                      trail={agentParts.trail}
+                      trail={
+                        chatAgents?.followed_by?.length ? (
+                          <>
+                            {agentParts.trail}
+                            <div className="agent-followed">
+                              {chatAgents.followed_by.map((next) => (
+                                <ContinuedLink key={next.chat_id} chat={next} />
+                              ))}
+                            </div>
+                          </>
+                        ) : (
+                          agentParts.trail
+                        )
+                      }
                       picked={picked ?? undefined}
                       pickDisabled={submittingPick}
                       onPick={(itemId, include) => {
@@ -3286,6 +3367,9 @@ export function ChatDetail({
           ) : (
             <>
               {crumb}
+              {chatAgents?.follows && (
+                <ContinuedLink chat={chatAgents.follows} back />
+              )}
               {!crumb && single && !expanded && !beside && (
                 <ReturnCrumb
                   origin={returnLabel}

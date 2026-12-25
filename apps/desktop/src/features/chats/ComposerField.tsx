@@ -53,7 +53,7 @@ export type ComposerMentions = {
   commands?: ComposerCommand[] | undefined;
   /** Saved Agents this composer can address; absent or empty offers none. */
   agents?: AgentChoice[] | undefined;
-  /** Agents that cannot be asked here: listed with why, never chosen. */
+  /** Agents on another Chat app: choosing one sends to a new Chat. */
   elsewhere?: (AgentChoice & { reason: string })[] | undefined;
   skills?: ReturnType<typeof codexSkillSearch> | undefined;
   harness: string;
@@ -67,6 +67,8 @@ type Option = {
   agent?: AgentChoice;
   /** Why this one cannot be chosen. */
   unavailable?: string;
+  /** An Agent asked in a new Chat, because of this. */
+  newChat?: string;
 };
 /** A search's answer, for the trigger `key` it was asked for. */
 type Answer = {
@@ -201,6 +203,7 @@ export function ComposerField({
   onKeyDown,
   mentions,
   onAgent,
+  elsewhereRefused = false,
   placeholder,
   autoFocus,
   readOnly,
@@ -214,6 +217,8 @@ export function ComposerField({
   mentions?: ComposerMentions | undefined;
   /** An Agent was picked from `@`; it becomes the recipient, not text. */
   onAgent?: ((agent: AgentChoice) => void) | undefined;
+  /** A queued message is being edited, which cannot move to a new Chat. */
+  elsewhereRefused?: boolean;
   placeholder: string;
   autoFocus: boolean;
   readOnly: boolean;
@@ -431,7 +436,9 @@ export function ComposerField({
           group: "agent",
           agent,
           insert: { kind: "command", text: "" },
-          unavailable: agent.reason,
+          ...(elsewhereRefused
+            ? { unavailable: agent.reason }
+            : { newChat: agent.reason, run: () => onAgent(agent) }),
         }))
       : [];
   const shown =
@@ -620,9 +627,11 @@ export function ComposerField({
   else if (shown) {
     const items = options.map((option, index) => ({ option, index }));
     const agents = items.filter(
-      ({ option }) => option.agent && !option.unavailable,
+      ({ option }) => option.agent && !option.unavailable && !option.newChat,
     );
-    const elsewhere = items.filter(({ option }) => option.unavailable);
+    const elsewhere = items.filter(
+      ({ option }) => option.unavailable || option.newChat,
+    );
     const others = items.filter(({ option }) => !option.agent);
     if (agents.length) groups.push({ name: "Agents", items: agents });
     if (others.length || !(agents.length + elsewhere.length))
@@ -634,7 +643,10 @@ export function ComposerField({
         items: others,
       });
     if (elsewhere.length)
-      groups.push({ name: "Unavailable Agents", items: elsewhere });
+      groups.push({
+        name: elsewhereRefused ? "Unavailable Agents" : "Agents in a new Chat",
+        items: elsewhere,
+      });
   }
   const empty =
     shown && shown.state !== "searching" && options.length === 0
@@ -700,9 +712,9 @@ export function ComposerField({
                       onMouseEnter={() => setActive(index)}
                     >
                       <OptionLabel option={option} />
-                      {option.unavailable && (
+                      {(option.unavailable || option.newChat) && (
                         <span className="chat-menu-detail">
-                          {option.unavailable}
+                          {option.unavailable ?? "New Chat"}
                         </span>
                       )}
                       {(option.insert.kind === "command" ||

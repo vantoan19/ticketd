@@ -9,7 +9,11 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { ChatsView } from "@/features/chats/ChatsView";
 import { ChatProvider } from "@/features/chats/ChatProvider";
-import { ChatClientContext } from "@/features/chats/client";
+import {
+  ChatClientContext,
+  ChatError,
+  type ChatClient,
+} from "@/features/chats/client";
 import {
   chatState,
   createMockChatClient,
@@ -60,8 +64,12 @@ async function open(
   chat: MockChat,
   inputs: ChatAgents["inputs"] = [],
   more: Partial<ChatAgents> = {},
+  {
+    others = [],
+    continueChat,
+  }: { others?: MockChat[]; continueChat?: ChatClient["continueChat"] } = {},
 ) {
-  const mock = createMockChatClient({ chats: [chat] });
+  const mock = createMockChatClient({ chats: [chat, ...others] });
   const send = vi.fn(async () => {});
   const queue = vi.fn(async () => {});
   const removeQueued = vi.fn(async () => {});
@@ -75,6 +83,7 @@ async function open(
           queue,
           removeQueued,
           previewContext,
+          ...(continueChat && { continueChat }),
           agents: async () => ({ choices: [reviewer], inputs, ...more }),
         }}
       >
@@ -304,25 +313,47 @@ test("editing a queued message keeps what it left out", async () => {
   expect(send).not.toHaveBeenCalled();
 });
 
-test("lists an Agent on another app with why, and never chooses them", async () => {
-  await open({ chat: chatState({ id: "c1", title: "Checkout" }) }, [], {
-    elsewhere: [
-      {
-        id: "agent-writer",
-        name: "Writer",
-        handle: "writer",
-        reason: "Writer runs with claude",
-      },
-    ],
-  });
+test("asks an Agent on another app in a new Chat, and a retry asks the same one", async () => {
+  const continueChat = vi
+    .fn<NonNullable<ChatClient["continueChat"]>>()
+    .mockRejectedValueOnce(new ChatError("failed", "Claude is not ready."))
+    .mockResolvedValue({ chat_id: "c2" });
+  const writer = {
+    id: "agent-writer",
+    name: "Writer",
+    handle: "writer",
+    reason: "this Chat runs on codex, and Writer runs with claude-code",
+  };
+  const { send } = await open(
+    { chat: chatState({ id: "c1", title: "Checkout" }) },
+    [],
+    { elsewhere: [writer] },
+    {
+      others: [{ chat: chatState({ id: "c2", title: "Release notes" }) }],
+      continueChat,
+    },
+  );
   const box = await screen.findByLabelText("Message Codex");
-  await screen.findByRole("button", { name: "Ask an Agent" });
   fireEvent.change(box, { target: { value: "@wri", selectionStart: 4 } });
-  const option = await screen.findByRole("option", { name: /Writer/ });
-  expect(option.textContent).toContain("Writer runs with claude");
-  expect(option.getAttribute("aria-disabled")).toBe("true");
-  fireEvent.mouseDown(option);
+  fireEvent.mouseDown(await screen.findByRole("option", { name: /Writer/ }));
   expect(
-    screen.queryByRole("button", { name: "Stop asking Writer" }),
-  ).toBeNull();
+    screen.getByText(/Sending starts a new Chat that continues this one/),
+  ).toBeTruthy();
+
+  sendWords("Write it up");
+  await waitFor(() => expect(continueChat).toHaveBeenCalledTimes(1));
+  // The failed send keeps the words; pressing again repeats the same request.
+  await waitFor(() => expect(box).toHaveProperty("readOnly", false));
+  sendWords("Write it up");
+  await screen.findByRole("heading", { name: "Release notes" });
+
+  expect(continueChat).toHaveBeenCalledTimes(2);
+  const [first, second] = continueChat.mock.calls.map(([input]) => input);
+  expect(second).toEqual(first);
+  expect(first).toMatchObject({
+    chat_id: "c1",
+    agent_id: writer.id,
+    message: "Write it up",
+  });
+  expect(send).not.toHaveBeenCalled();
 });
