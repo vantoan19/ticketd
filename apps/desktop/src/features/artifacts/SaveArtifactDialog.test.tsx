@@ -38,7 +38,7 @@ test("the suggested type can be corrected before the File is saved", async () =>
     { wrapper: TestReads },
   );
   await user.click(
-    await screen.findByRole("button", { name: /Artifact type: Image/ }),
+    await screen.findByRole("button", { name: /Artifact type:\s*Image/ }),
   );
   await user.click(screen.getByRole("menuitemradio", { name: "Design" }));
   await user.type(
