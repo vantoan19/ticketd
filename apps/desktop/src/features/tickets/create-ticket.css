@@ -98,7 +98,6 @@
   border-radius: var(--radius-segment);
   background: transparent;
   box-shadow: none;
-  scrollbar-width: thin;
   font-size: var(--text-ticket-title-compact);
   line-height: var(--text-ticket-title-compact-line);
   font-weight: 500;
@@ -148,7 +147,6 @@
   max-height: 240px;
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
 }
 
 @media (max-width: 560px) {
@@ -177,7 +175,7 @@
   background: var(--hover);
 }
 .create-description :is(.slate-editor, textarea):focus-visible {
-  outline: 2px solid var(--ring);
+  outline: var(--focus-outline-width) solid var(--ring);
   outline-offset: 4px;
 }
 .create-description :is(.slate-editor, textarea):focus-visible {

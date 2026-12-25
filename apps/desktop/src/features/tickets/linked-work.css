@@ -169,7 +169,7 @@
 }
 
 .link-ticket-dialog [data-slot="command-input-wrapper"]:focus-within {
-  outline: 1px solid var(--ring);
+  outline: var(--focus-outline-width) solid var(--ring);
   outline-offset: -1px;
 }
 
