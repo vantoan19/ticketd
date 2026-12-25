@@ -1076,16 +1076,9 @@ impl Workspace {
                 return WorkspaceUpgradeCheck::Waiting;
             }
         }
-        // Fast path: when no uncheckpointed WAL or hot rollback journal exists,
-        // bytes 60..64 of SQLite's 100-byte database header hold `user_version`
-        // directly, avoiding opening SQLite or parsing `sqlite_master` on normal launches.
-        if let Some(header_version) = read_clean_sqlite_user_version(&resolved)
-            && (header_version <= 0
-                || header_version >= FORMAT_VERSION
-                || guard.check(&resolved, header_version).is_err())
-        {
-            return WorkspaceUpgradeCheck::None;
-        }
+        // Only SQLite may open the file. A plain handle closed here would drop every
+        // POSIX lock this process holds on it, and another process closing the
+        // Workspace would then delete the WAL a warm session is still writing to.
         let read_flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let rw_flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let read_state = |flags| -> rusqlite::Result<(i64, bool)> {
@@ -1814,31 +1807,6 @@ pub(crate) fn path_error(role: &str, path: &std::path::Path, error: std::io::Err
             io_reason(&error)
         )),
     }
-}
-
-/// Reads `PRAGMA user_version` straight from bytes 60..64 of SQLite's 100-byte
-/// database header when neither a non-empty `-wal` nor a non-empty `-journal`
-/// sidecar exists, keeping the normal-launch startup probe well under 1 ms.
-fn read_clean_sqlite_user_version(path: &Path) -> Option<i64> {
-    use std::io::Read;
-
-    for suffix in ["-wal", "-journal"] {
-        let mut sidecar = path.as_os_str().to_os_string();
-        sidecar.push(suffix);
-        if let Ok(meta) = std::fs::metadata(sidecar)
-            && meta.len() > 0
-        {
-            return None;
-        }
-    }
-    let mut file = std::fs::File::open(path).ok()?;
-    let mut header = [0u8; 100];
-    file.read_exact(&mut header).ok()?;
-    if &header[0..16] != b"SQLite format 3\0" {
-        return None;
-    }
-    let version = i32::from_be_bytes([header[60], header[61], header[62], header[63]]);
-    Some(i64::from(version))
 }
 
 /// The cause of an I/O error in plain words, without the operating system's code or
