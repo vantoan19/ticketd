@@ -291,6 +291,8 @@ export type BridgeCommand =
   | "export_attachment"
   | "export_markdown_with_files"
   | "export_workspace"
+  | "artifact_discussion_relocate"
+  | "artifact_discussion_start"
   | "file_discussion_relocate"
   | "file_discussion_start"
   | "file_discussions"

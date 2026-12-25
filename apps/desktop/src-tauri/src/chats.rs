@@ -45,7 +45,7 @@ pub(crate) use advice::tend_advice;
 mod participation;
 mod readiness;
 use crate::ticket_agents::{self, TicketAgentView};
-pub use participation::{AgentSend, ContinueChatInput, FileAsk, asked_on};
+pub use participation::{AgentSend, ArtifactAsk, ContinueChatInput, FileAsk, asked_on};
 pub(crate) use readiness::HarnessReadiness;
 use readiness::Readiness;
 use ticketd_chat_host::attention::Rank;

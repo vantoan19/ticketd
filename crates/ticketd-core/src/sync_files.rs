@@ -654,7 +654,14 @@ const PLAN_EVENT: &[Field] = &[
 const DISCUSSION: &[Field] = &[
     (
         "source_kind",
-        Type::Choice(&["document", "ticket", "ticket_update", "attachment", "plan"]),
+        Type::Choice(&[
+            "document",
+            "ticket",
+            "ticket_update",
+            "attachment",
+            "plan",
+            "artifact",
+        ]),
         true,
     ),
     // A GUID, or `<ticket GUID>/<Activity GUID>` for one update.
@@ -3910,7 +3917,8 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             | crate::DiscussionSourceKind::Ticket
             | crate::DiscussionSourceKind::TicketUpdate
             | crate::DiscussionSourceKind::Attachment
-            | crate::DiscussionSourceKind::Plan => {}
+            | crate::DiscussionSourceKind::Plan
+            | crate::DiscussionSourceKind::Artifact => {}
         }
         let format_3 = FORMAT_1.replace(
             "source_state source_closure_reason source_updated_at",

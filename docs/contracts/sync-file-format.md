@@ -376,7 +376,7 @@ An `artifact_grouping` section is one fact about a grouping of older Files that 
 
 An undone Artifact keeps its file. Removal is never written: a desktop removes the Artifact from its library when every `item` has an `undo` that no `kept` names and nothing differs from what a confirmation created, counting links written in other records' text and alternatives. So an older copy cannot bring it back, while work saved, linked, pinned, accepted or released apart from the undo does. An undo names only the confirmations its desktop knew. No File or payload is removed. The Artifact and version GUIDs a grouping makes are derived from the grouped contents, so two desktops confirming the same grouping make one Artifact; its `origin` is the earlier of the two.
 
-An `artifact_release` section records that cleanup gave up a version's contents: `version`, `created_at` and `origin`. The version's section stays, and release sections are only ever added, so a desktop that has not read one cannot undo it. A release takes effect while the version is not current, competing, accepted or pinned; a pin or acceptance made apart from the release holds the version again. Releasing removes nothing from `attachments/`.
+An `artifact_release` section records that cleanup gave up a version's contents: `version`, `created_at` and `origin`. The version's section stays, and release sections are only ever added, so a desktop that has not read one cannot undo it. A release takes effect while the version is not current, competing, accepted, pinned or discussed; a pin, discussion or acceptance made apart from the release holds the version again. Releasing removes nothing from `attachments/`.
 
 A version, a choice, an acceptance, a release and a grouping fact never change, so two desktops combine their sections by ID and none is removed. Which version is current is not stored: each desktop derives it from the sections. Versions saved apart from the same base leave it unresolved until a choice names them all.
 
@@ -406,7 +406,7 @@ A comment thread on another record (format 17). The file has no text of its own;
 
 | Field          | Value                                                                                                                                                                                         |
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `source_kind`  | Required: `document`, `ticket`, `ticket_update`, `attachment` or `plan`. A new kind of source in a released format needs a new `format`.                                                      |
+| `source_kind`  | Required: `document`, `ticket`, `ticket_update`, `attachment`, `plan` or `artifact`. A new kind of source in a released format needs a new `format`.                                                      |
 | `source`       | Required: the GUID of the record discussed; for `ticket_update`, `<ticket GUID>/<Activity GUID>`. A discussion that arrives before its source is kept and shows once the source does.         |
 | `anchor`       | The passage, as one JSON text: `quote`, `original_quote`, `prefix`, `suffix`, `position` and `revision`. Left out for the whole record. It merges as one field.                               |
 | `pinned`       | For a File: the location the discussion is on now, as one JSON object carried as stored. It names the reviewed revision, its bytes, the filename and the place in it. It merges as one field. |
@@ -414,6 +414,8 @@ A comment thread on another record (format 17). The file has no text of its own;
 | `resolved_at`  | When it was resolved. Left out while open. Resolved on two desktops keeps the earlier time.                                                                                                   |
 | `created_at`   | Required.                                                                                                                                                                                     |
 | `updated_at`   | Required. The later time wins.                                                                                                                                                                |
+
+On an `artifact`, `source` is the Artifact's GUID and both locations also carry `artifact`: `version_id` and `member`, the name of the File in that version. A discussion that arrives before its Artifact or version is kept and reads as unavailable until they do. A version a discussion is pinned to, or was first pinned to, is protected from cleanup, resolved or not.
 
 A comment or reply starts with the line `<!-- ticketd:comment -->`, then a header and the comment's Markdown: `id`, `parent` (the GUID of the comment in this file that it answers), `kind` (left out for a comment), `created_at`, `updated_at` and `agent`.
 

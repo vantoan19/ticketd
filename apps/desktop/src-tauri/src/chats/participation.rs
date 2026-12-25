@@ -25,6 +25,15 @@ pub struct FileAsk {
     pub expected_locator: Option<String>,
 }
 
+/// The place in one Artifact version a first question is about.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct ArtifactAsk {
+    pub artifact_id: String,
+    pub version_id: String,
+    pub member: String,
+    pub locator: FileLocator,
+}
+
 /// What the discussion composer sends.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct AgentSend {
@@ -39,6 +48,8 @@ pub struct AgentSend {
     pub selection: Option<NewSelection>,
     #[serde(default)]
     pub file: Option<FileAsk>,
+    #[serde(default)]
+    pub artifact: Option<ArtifactAsk>,
     pub agent_id: String,
     pub question: String,
     pub excluded: Vec<String>,
@@ -150,7 +161,10 @@ impl Chats {
             let source = match (&send.discussion_id, &send.file) {
                 (Some(id), _) => workspace.discussion(id, 1, 0)?.discussion.source,
                 (None, Some(file)) => DiscussionSource::attachment(&file.attachment_id),
-                (None, None) => asked_on(send.document_id.as_deref(), send.source.as_ref()),
+                (None, None) => match &send.artifact {
+                    Some(artifact) => DiscussionSource::artifact(&artifact.artifact_id),
+                    None => asked_on(send.document_id.as_deref(), send.source.as_ref()),
+                },
             };
             let ticket = workspace
                 .discussion_ticket_reference(&source)?
@@ -164,6 +178,7 @@ impl Chats {
                 DiscussionSourceKind::TicketUpdate => format!("an update on {ticket}"),
                 DiscussionSourceKind::Attachment => workspace.attachment(&source.id)?.display_name,
                 DiscussionSourceKind::Plan => workspace.show_plan(&source.id)?.plan.name,
+                DiscussionSourceKind::Artifact => workspace.artifact(&source.id, None)?.title,
             };
             let title = format!("{} on {subject}", agent.name);
             let draft = NewAgentRequest {
@@ -193,6 +208,18 @@ impl Chats {
                     file.expected_locator.as_deref(),
                     draft,
                 )?,
+                (None, None, None) if send.artifact.is_some() => {
+                    let Some(at) = &send.artifact else {
+                        return Err(failed("name the Artifact version"));
+                    };
+                    workspace.request_agent_in_new_artifact_discussion(
+                        &at.artifact_id,
+                        &at.version_id,
+                        &at.member,
+                        &at.locator,
+                        draft,
+                    )?
+                }
                 (None, None, None) => workspace.request_agent_in_new_discussion(
                     &source,
                     send.selection.as_ref(),

@@ -98,7 +98,7 @@ mod change_requests;
 pub use change_requests::ChangeRequest;
 pub use current_work::{CurrentWork, CurrentWorkGroup, CurrentWorkPlan};
 pub use discussions::{
-    AnchorState, Discussion, DiscussionAnchor, DiscussionEntry, DiscussionOutcome,
+    AnchorState, ArtifactSpot, Discussion, DiscussionAnchor, DiscussionEntry, DiscussionOutcome,
     DiscussionOutcomeKind, DiscussionPage, DiscussionSource, DiscussionSourceKind,
     DiscussionThread, FileAnchor, FileLocator, FileRevisionRef, NewSelection, OutcomeTarget,
     OutcomeTicket, REGION_SCALE, TicketDiscussionOrigin,

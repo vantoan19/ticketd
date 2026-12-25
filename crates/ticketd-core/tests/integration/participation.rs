@@ -1159,6 +1159,52 @@ fn asking_about_a_replaced_revision_is_refused_and_saves_no_comment() {
     assert_eq!(count(&f), before);
 }
 
+#[test]
+fn asking_twice_about_an_artifact_version_makes_one_chat() {
+    let mut f = fixture();
+    let path = f._dir.path().join("pay.png");
+    std::fs::write(&path, b"picture").unwrap();
+    let artifact = f
+        .workspace
+        .save_artifact(
+            "save",
+            ticketd_core::NewArtifact {
+                title: "Checkout".into(),
+                summary: None,
+                artifact_type: ticketd_core::ArtifactType::Image,
+                members: vec![ticketd_core::NewArtifactMember {
+                    name: Some("pay.png".into()),
+                    role: "screen".into(),
+                    source: ticketd_core::ArtifactSource::Path(path),
+                }],
+                primary: None,
+                agent: None,
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap();
+    let draft = f.draft("request-artifact", "Is this safe?");
+    let ask = |f: &mut Fixture, draft| {
+        f.workspace
+            .request_agent_in_new_artifact_discussion(
+                &artifact.id,
+                &artifact.version.id,
+                "pay.png",
+                &FileLocator::Whole,
+                draft,
+            )
+            .unwrap()
+    };
+    let chats = f.chats();
+
+    let first = ask(&mut f, draft.clone());
+    let again = ask(&mut f, draft);
+
+    assert_eq!(again, first);
+    assert_eq!(f.chats(), chats + 1);
+}
+
 const QUESTION: &str = "Which currency should the payment examples use?";
 
 impl Fixture {

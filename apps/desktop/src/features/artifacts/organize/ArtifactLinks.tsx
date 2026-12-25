@@ -1,7 +1,10 @@
 import { useState, type ReactNode } from "react";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
-import { ArtifactNavigation } from "@/features/documents/navigation";
+import {
+  ArtifactNavigation,
+  ArtifactOpener,
+} from "@/features/documents/navigation";
 import {
   artifactOrganize,
   type ArtifactLinkTarget,
@@ -135,7 +138,9 @@ export function ArtifactLinks({
   }
   return (
     <ArtifactNavigation.Provider value={(uri) => void follow(uri)}>
-      {children}
+      <ArtifactOpener.Provider value={(id) => onOpen({ id, version: null })}>
+        {children}
+      </ArtifactOpener.Provider>
       {stopped && (
         <LinkStop
           stopped={stopped}

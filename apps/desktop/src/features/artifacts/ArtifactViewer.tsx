@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader } from "@/components/ui/list-header";
@@ -15,6 +16,7 @@ export function ArtifactViewer({
   view,
   member,
   entry,
+  discussionButton,
   details,
   expanded,
   narrow,
@@ -34,6 +36,7 @@ export function ArtifactViewer({
   member: string | null;
   /** The slide or range to open at, from a link. */
   entry?: ViewerPlace | undefined;
+  discussionButton: ReactNode;
   details: boolean;
   expanded: boolean;
   narrow: boolean;
@@ -72,6 +75,7 @@ export function ArtifactViewer({
             >
               <DesktopIcon name="Star" />
             </IconButton>
+            {discussionButton}
             <IconButton
               label="Artifact details"
               aria-pressed={details}

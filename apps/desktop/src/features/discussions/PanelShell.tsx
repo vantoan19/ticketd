@@ -102,7 +102,7 @@ export function Issue({
   text,
   children,
 }: {
-  icon?: "TriangleAlert" | "Monitor";
+  icon?: "TriangleAlert" | "Monitor" | "Info";
   title: string;
   text: string;
   children?: ReactNode;

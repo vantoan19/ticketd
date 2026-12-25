@@ -14,6 +14,8 @@ import {
   type ArtifactsPlace,
 } from "./artifacts-place";
 import { ArtifactViewer } from "./ArtifactViewer";
+import { useArtifactDiscussions } from "./discussion/use-artifact-discussions";
+import { PreviewDiscussionContext } from "./preview-discussion";
 import type { ArtifactTarget } from "./organize/artifact-record";
 import { useArtifactArrival } from "./organize/use-artifact-arrival";
 import { HistoryDialogs, type HistoryDialog } from "./history/HistoryDialogs";
@@ -68,7 +70,10 @@ export function ArtifactsPage({
     target,
     open: place.open,
     onOpen: (open, choose) =>
-      change({ open, ...(choose && { history: true, details: false }) }),
+      change({
+        open,
+        ...(choose && { history: true, details: false, discussion: false }),
+      }),
     onRecord,
   });
 
@@ -108,9 +113,37 @@ export function ArtifactsPage({
     setMember(null);
     change({
       open: id ? { id, version } : null,
-      ...(id === null && { details: false, history: false, expanded: false }),
+      ...(id === null && {
+        details: false,
+        history: false,
+        discussion: false,
+        expanded: false,
+      }),
     });
   };
+  const discussion = useArtifactDiscussions({
+    view: view.value ?? null,
+    member,
+    open: Boolean(place.discussion),
+    onOpenChange: (open) =>
+      change({
+        discussion: open,
+        ...(open && { details: false, history: false }),
+      }),
+    onShowPlace: (spot) => {
+      const shown = view.value;
+      if (!shown) return;
+      const primary = shown.files.find((file) => file.primary)?.name;
+      change({
+        open: {
+          id: shown.id,
+          version:
+            spot.versionId === shown.current_version_id ? null : spot.versionId,
+        },
+      });
+      setMember(spot.member === primary ? null : spot.member);
+    },
+  });
   const showLibrary = narrow ? !place.open : !place.expanded;
   const showViewer = narrow ? Boolean(place.open) : true;
   const stale =
@@ -151,52 +184,61 @@ export function ArtifactsPage({
         <div
           ref={main}
           className="artifacts-main"
-          inert={narrow && (place.details || place.history)}
+          inert={narrow && (place.details || place.history || place.discussion)}
         >
           {failure && <FailureAlert size="compact" failure={failure} />}
           {view.value ? (
-            <ArtifactViewer
-              view={view.value}
-              member={member}
-              entry={entry}
-              details={place.details}
-              expanded={place.expanded}
-              narrow={narrow}
-              history={place.history}
-              onHistory={() =>
-                change({ history: !place.history, details: false })
-              }
-              onDialog={setDialog}
-              onBack={() => show(null)}
-              onVersion={(version) => show(view.value!.id, version)}
-              onMember={setMember}
-              onFavorite={() =>
-                void write(() =>
-                  artifacts.setFavorite(view.value!.id, !view.value!.favorite),
-                )
-              }
-              onRestored={() =>
-                change({
-                  filters: { ...place.filters, view: "all" },
-                  open: { id: view.value!.id, version: null },
-                })
-              }
-              onDetails={() =>
-                change({ details: !place.details, history: false })
-              }
-              onExpanded={() =>
-                change({
-                  expanded: !place.expanded,
-                  ...(place.expanded && { details: false, history: false }),
-                  ...(openId && { open: { id: openId, version: null } }),
-                })
-              }
-            />
+            <PreviewDiscussionContext.Provider value={discussion.preview}>
+              <ArtifactViewer
+                discussionButton={discussion.button}
+                view={view.value}
+                member={member}
+                entry={entry}
+                details={place.details}
+                expanded={place.expanded}
+                narrow={narrow}
+                history={place.history}
+                onHistory={() => {
+                  discussion.hide();
+                  change({ history: !place.history, details: false });
+                }}
+                onDialog={setDialog}
+                onBack={() => show(null)}
+                onVersion={(version) => show(view.value!.id, version)}
+                onMember={setMember}
+                onFavorite={() =>
+                  void write(() =>
+                    artifacts.setFavorite(
+                      view.value!.id,
+                      !view.value!.favorite,
+                    ),
+                  )
+                }
+                onRestored={() =>
+                  change({
+                    filters: { ...place.filters, view: "all" },
+                    open: { id: view.value!.id, version: null },
+                  })
+                }
+                onDetails={() => {
+                  discussion.hide();
+                  change({ details: !place.details, history: false });
+                }}
+                onExpanded={() =>
+                  change({
+                    expanded: !place.expanded,
+                    ...(place.expanded && { details: false, history: false }),
+                    ...(openId && { open: { id: openId, version: null } }),
+                  })
+                }
+              />
+            </PreviewDiscussionContext.Provider>
           ) : view.failure ? (
             <FailureState failure={view.failure} onRetry={view.retry} />
           ) : null}
         </div>
       )}
+      {showViewer && discussion.panel}
       {place.details && view.value && showViewer && (
         <ArtifactDetails
           view={view.value}
@@ -220,7 +262,9 @@ export function ArtifactsPage({
           }
           onMember={setMember}
           onVersion={(version) => show(view.value!.id, version)}
-          onHistory={() => change({ history: true, details: false })}
+          onHistory={() =>
+            change({ history: true, details: false, discussion: false })
+          }
           onRetry={() => {
             setRetrying(true);
             void view.retry().finally(() => setRetrying(false));

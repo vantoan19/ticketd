@@ -37,7 +37,12 @@ macro_rules! released_versions {
              AND NOT EXISTS(SELECT 1 FROM artifact_acceptances x
                  WHERE x.version_id = r.version_id)
              AND NOT EXISTS(SELECT 1 FROM artifact_references p
-                 WHERE p.artifact_id = r.artifact_id AND p.version_id = r.version_id)"
+                 WHERE p.artifact_id = r.artifact_id AND p.version_id = r.version_id)
+             AND NOT EXISTS(SELECT 1 FROM discussions d
+                 JOIN discussion_file_anchors f ON f.discussion_id = d.id
+                 WHERE d.source_kind = 'artifact' AND d.source_id = r.artifact_id
+                     AND r.version_id IN (json_extract(f.pinned, '$.artifact.version_id'),
+                         json_extract(f.original, '$.artifact.version_id')))"
     };
 }
 pub(crate) use released_versions;
@@ -86,6 +91,8 @@ pub enum ArtifactProtectionCode {
     SharedBase,
     Accepted,
     Pinned,
+    /// A discussion is pinned to it, resolved or not.
+    Discussed,
     /// Linked from recoverable text on this desktop.
     Draft,
     /// Already released.
@@ -100,6 +107,7 @@ impl ArtifactProtectionCode {
             Self::SharedBase => "shared_base",
             Self::Accepted => "accepted",
             Self::Pinned => "pinned",
+            Self::Discussed => "discussed",
             Self::Draft => "draft",
             Self::Released => "released",
         }
@@ -267,6 +275,18 @@ fn held_by(
             Code::Pinned,
             format!("is pinned by {}", owners.join(", ")),
         ));
+    }
+    let discussed: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM discussions d
+             JOIN discussion_file_anchors f ON f.discussion_id = d.id
+             WHERE d.source_kind = 'artifact' AND d.source_id = ?1
+                 AND ?2 IN (json_extract(f.pinned, '$.artifact.version_id'),
+                     json_extract(f.original, '$.artifact.version_id')))",
+        [artifact_id, version_id],
+        |row| row.get(0),
+    )?;
+    if discussed {
+        reasons.push(reason(Code::Discussed, "has a discussion"));
     }
     if drafts.contains(&(artifact_id.to_owned(), version_id.to_owned())) {
         reasons.push(reason(

@@ -277,6 +277,11 @@ export function usePreviewPlaces({
     status,
     reference,
     show,
+    picking,
     stopPicking: () => setPicking(false),
+    startPicking: () => {
+      setNote(null);
+      setPicking(true);
+    },
   };
 }

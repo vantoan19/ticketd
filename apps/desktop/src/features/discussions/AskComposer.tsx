@@ -461,6 +461,7 @@ function Context({
   const sourceId = target.source?.id;
   const passage = JSON.stringify(selection);
   const file = JSON.stringify(target.file ?? null);
+  const artifact = JSON.stringify(target.artifact ?? null);
   const asked = JSON.stringify(change);
   const load = useCallback(
     () =>
@@ -472,6 +473,11 @@ function Context({
           selection: JSON.parse(passage) as AskTarget["selection"],
           ...(file !== "null" && {
             file: JSON.parse(file) as NonNullable<AskTarget["file"]>,
+          }),
+          ...(artifact !== "null" && {
+            artifact: JSON.parse(artifact) as NonNullable<
+              AskTarget["artifact"]
+            >,
           }),
         },
         agentId,
@@ -488,6 +494,7 @@ function Context({
       sourceId,
       passage,
       file,
+      artifact,
       asked,
     ],
   );

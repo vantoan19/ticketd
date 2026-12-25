@@ -134,6 +134,7 @@ export function protectedBecause(version: ArtifactVersionCleanup): string {
   const words = version.reasons.map(({ code, message }) => {
     if (code === "current") return "Current version";
     if (code === "accepted") return "Approved";
+    if (code === "discussed") return "Has a discussion";
     if (code === "pinned") return message.replace(/^is pinned/, "Pinned");
     if (code === "contender" || code === "shared_base")
       return "Waiting for a choice";

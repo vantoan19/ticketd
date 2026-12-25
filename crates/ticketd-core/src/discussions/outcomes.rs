@@ -415,6 +415,16 @@ impl Workspace {
                         DiscussionSourceKind::Plan => {
                             crate::plans::get(conn, &discussion.source.id)?.name
                         }
+                        // The reviewed File's name while the Artifact is not here.
+                        DiscussionSourceKind::Artifact => conn
+                            .query_row(
+                                "SELECT title FROM artifacts WHERE id = ?1",
+                                [&discussion.source.id],
+                                |row| row.get(0),
+                            )
+                            .optional()?
+                            .or_else(|| discussion.file.as_ref().map(|f| f.pinned.filename.clone()))
+                            .unwrap_or_default(),
                     };
                     let source_ticket_reference =
                         self.discussion_ticket_reference(&discussion.source)?;

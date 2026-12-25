@@ -55,7 +55,13 @@ export type Write = (
 ) => Promise<boolean>;
 
 /** A File's words for the discussion it pins, which no other source has. */
-export type PinnedIssue = { title: string; text: string; actions: ReactNode };
+export type PinnedIssue = {
+  /** A warning unless the pin is only somewhere else. */
+  icon?: "Info" | undefined;
+  title: string;
+  text: string;
+  actions: ReactNode;
+};
 
 export function Thread({
   discussion,
@@ -273,6 +279,7 @@ export function Thread({
       contextSlot={slot}
       {...(kind === "attachment" && { quotedFrom: "About this File" })}
       {...(kind === "plan" && { quotedFrom: "About this Plan" })}
+      {...(kind === "artifact" && { quotedFrom: "About this Artifact" })}
     />
   );
 
@@ -281,7 +288,7 @@ export function Thread({
       chrome={chrome}
       actions={
         <>
-          {!readOnly && (
+          {!readOnly && kind !== "artifact" && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <IconButton label="More actions" size="icon-compact">
@@ -358,7 +365,11 @@ export function Thread({
       />
       {location}
       {issue && (
-        <Issue title={issue.title} text={issue.text}>
+        <Issue
+          {...(issue.icon && { icon: issue.icon })}
+          title={issue.title}
+          text={issue.text}
+        >
           {issue.actions}
         </Issue>
       )}

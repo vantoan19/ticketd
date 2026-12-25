@@ -122,6 +122,47 @@ fn file_discussion_relocate(
 }
 
 #[tauri::command]
+fn artifact_discussion_start(
+    artifact_id: String,
+    version_id: String,
+    member: String,
+    locator: FileLocator,
+    body: String,
+    request_id: String,
+) -> Result<Discussion, BridgeFailure> {
+    discussion_of(write(
+        &request_id,
+        WriteRequest::StartArtifactDiscussion {
+            artifact_id,
+            version_id,
+            member,
+            locator,
+            body,
+            agent: None,
+        },
+    )?)
+}
+
+#[tauri::command]
+fn artifact_discussion_relocate(
+    id: String,
+    version_id: String,
+    member: String,
+    locator: FileLocator,
+    request_id: String,
+) -> Result<Discussion, BridgeFailure> {
+    discussion_of(write(
+        &request_id,
+        WriteRequest::RelocateArtifactDiscussion {
+            id,
+            version_id,
+            member,
+            locator,
+        },
+    )?)
+}
+
+#[tauri::command]
 fn discussion_reply(
     id: String,
     parent_id: Option<String>,
@@ -212,6 +253,8 @@ command_family![
     file_discussions: blocking,
     file_discussion_start: blocking,
     file_discussion_relocate: blocking,
+    artifact_discussion_start: blocking,
+    artifact_discussion_relocate: blocking,
     discussion_create_ticket: blocking,
     discussion_outcome: blocking,
     ticket_discussion_origins: blocking,

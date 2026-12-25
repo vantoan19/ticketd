@@ -11,6 +11,8 @@ export interface ArtifactsPlace {
   details: boolean;
   /** Version history takes the details' place; only one is ever open. */
   history: boolean;
+  /** The discussion takes their place too. */
+  discussion?: boolean;
   expanded: boolean;
   /** A save from another page that a newer version overtook. */
   draft?: string | undefined;

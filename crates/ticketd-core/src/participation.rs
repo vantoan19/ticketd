@@ -13,6 +13,7 @@
 //! [`Workspace::address_chat_input`] and publication is decided from committed Chat
 //! facts by [`Workspace::publish_agent_answers`].
 
+use crate::ArtifactPin;
 use crate::chats::addressing::quoted;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -501,6 +502,20 @@ impl Workspace {
                 self.file_place(source, &file.pinned)?
             }
             (DiscussionSourceKind::Plan, _) => self.plan_place(source)?,
+            // A pin on an Artifact is on one kept version, so a later version does not
+            // make it stale.
+            (DiscussionSourceKind::Artifact, AnchorState::Unavailable) => {
+                return Err(Error::FileLocation(
+                    "the reviewed File is not available on this computer",
+                ));
+            }
+            (DiscussionSourceKind::Artifact, _) => {
+                let file = discussion
+                    .file
+                    .as_ref()
+                    .ok_or(Error::FileLocation("the discussion has no location"))?;
+                self.artifact_place(source, &file.pinned)?
+            }
         };
         self.context_sections(discussion_id, place, agent_id, asked)
     }
@@ -528,6 +543,9 @@ impl Workspace {
                     return Err(Error::FileLocation("a File has no text selection"));
                 }
                 DiscussionSourceKind::Plan => workspace.plan_place(&source.id)?,
+                DiscussionSourceKind::Artifact => {
+                    return Err(Error::FileLocation("an Artifact has no text selection"));
+                }
             };
             let asked = Asked {
                 question,
@@ -571,6 +589,43 @@ impl Workspace {
             workspace.context_sections(
                 NEW_DISCUSSION,
                 workspace.file_place(attachment_id, &pinned)?,
+                agent_id,
+                asked,
+            )
+        })
+    }
+
+    /// [`Workspace::preview_new_discussion_context`] for a place in one version of an
+    /// Artifact. Reads only.
+    #[allow(clippy::too_many_arguments)] // The place's parts, then the question's.
+    pub fn preview_new_artifact_discussion_context(
+        &self,
+        artifact_id: &str,
+        version_id: &str,
+        member: &str,
+        locator: &FileLocator,
+        agent_id: &str,
+        question: &str,
+        excluded: &[String],
+    ) -> Result<Vec<ContextSection>, Error> {
+        self.read(|workspace| {
+            let pinned = crate::discussions::artifacts::pin(
+                &workspace.connection,
+                artifact_id,
+                version_id,
+                member,
+                locator,
+            )?;
+            let asked = Asked {
+                question,
+                harness: None,
+                excluded,
+                change: None,
+                thread: None,
+            };
+            workspace.context_sections(
+                NEW_DISCUSSION,
+                workspace.artifact_place(artifact_id, &pinned)?,
                 agent_id,
                 asked,
             )
@@ -749,6 +804,37 @@ impl Workspace {
         })
     }
 
+    fn artifact_place(&self, artifact_id: &str, pinned: &FileRevisionRef) -> Result<Place, Error> {
+        let spot = pinned
+            .artifact
+            .as_ref()
+            .ok_or(Error::FileLocation("the discussion names no version"))?;
+        let artifact = self.artifact(artifact_id, Some(&spot.version_id))?;
+        let member = artifact
+            .version
+            .members
+            .iter()
+            .find(|member| member.name == spot.member)
+            .ok_or(Error::FileLocation("the version has no such File"))?;
+        let (quote, excerpt) = file_words(pinned);
+        let mut about = format!(
+            "Artifact {:?} version v{} ({artifact_id}, version {}), File {:?}.\n",
+            artifact.title, artifact.version.number, spot.version_id, spot.member
+        );
+        about.push_str(&file_passage(&member.file_id, pinned));
+        Ok(Place {
+            about,
+            topic: match &quote {
+                Some(quote) => format!("{}\n{quote}", artifact.title),
+                None => artifact.title.clone(),
+            },
+            quote,
+            excerpt,
+            project_id: None,
+            link: self.artifact_uri(artifact_id, &ArtifactPin::Version(spot.version_id.clone()))?,
+        })
+    }
+
     /// The Project whose facts belong in a discussion. A File is in no one Project.
     pub(crate) fn discussion_project(&self, discussion_id: &str) -> Result<Option<String>, Error> {
         let source = self.discussion(discussion_id, 1, 0)?.discussion.source;
@@ -762,7 +848,7 @@ impl Workspace {
                     |row| row.get(0),
                 )?)
             }
-            DiscussionSourceKind::Attachment => Ok(None),
+            DiscussionSourceKind::Attachment | DiscussionSourceKind::Artifact => Ok(None),
             DiscussionSourceKind::Plan => {
                 self.plan_project(&crate::plans::get(&self.connection, &source.id)?)
             }
@@ -975,6 +1061,39 @@ impl Workspace {
         })
     }
 
+    /// [`Workspace::request_agent_in_new_discussion`] on a place in one version of an
+    /// Artifact.
+    pub fn request_agent_in_new_artifact_discussion(
+        &mut self,
+        artifact_id: &str,
+        version_id: &str,
+        member: &str,
+        locator: &FileLocator,
+        mut request: NewAgentRequest,
+    ) -> Result<AgentRequest, Error> {
+        self.in_immediate_write(|workspace| {
+            if let Some(known) = one(&workspace.connection, &request.request_id)? {
+                request.discussion_id = known.discussion_id.clone();
+                request.excluded = in_discussion(&request.excluded, &known.discussion_id);
+                return workspace.repeated(known, &request);
+            }
+            let discussion = workspace.start_artifact_discussion(
+                artifact_id,
+                version_id,
+                member,
+                locator,
+                &request.question,
+                None,
+            )?;
+            let entry = discussion
+                .first_entry
+                .ok_or_else(|| Error::Chat("the comment was not saved".to_owned()))?;
+            request.excluded = in_discussion(&request.excluded, &discussion.id);
+            request.discussion_id = discussion.id;
+            workspace.save_request(&request, entry.id)
+        })
+    }
+
     fn repeated(&self, known: Stored, request: &NewAgentRequest) -> Result<AgentRequest, Error> {
         if known.discussion_id != request.discussion_id
             || known.agent_id != request.agent_id
@@ -1064,7 +1183,7 @@ impl Workspace {
                     id: id.to_owned(),
                 })
             }
-            DiscussionSourceKind::Attachment => None,
+            DiscussionSourceKind::Attachment | DiscussionSourceKind::Artifact => None,
             DiscussionSourceKind::Plan => Some(ChatLink {
                 kind: ChatLinkKind::Plan,
                 id: discussion.source.id,

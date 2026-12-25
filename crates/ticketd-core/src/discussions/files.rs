@@ -64,6 +64,17 @@ pub struct FileRevisionRef {
     pub payload_id: Option<String>,
     pub filename: String,
     pub locator: FileLocator,
+    /// Set for a discussion on an Artifact: the exact version and member reviewed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact: Option<ArtifactSpot>,
+}
+
+/// The one Artifact version a place is in, and the member there.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactSpot {
+    pub version_id: String,
+    pub member: String,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -75,6 +86,12 @@ pub struct FileAnchor {
     pub original: FileRevisionRef,
     /// Whether the pinned bytes can still be opened.
     pub reviewed_available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The display number of the pinned Artifact version, when it is here.
+    pub version_number: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The same for the version it was first pinned to.
+    pub original_version_number: Option<u32>,
 }
 
 /// The File as it is now, read once for every discussion on it.
@@ -157,6 +174,8 @@ impl FileView {
                 pinned,
                 original,
                 reviewed_available,
+                version_number: None,
+                original_version_number: None,
             });
         }
         Ok(())
@@ -225,12 +244,29 @@ pub(crate) fn pin(
         } else {
             (None, None, file.original_filename.clone(), None)
         };
+    check_place(conn, locator, &filename, snapshot)?;
+    Ok(FileRevisionRef {
+        revision_id,
+        payload_id,
+        filename,
+        locator: locator.clone(),
+        artifact: None,
+    })
+}
+
+/// Refuse a place that does not fit the File, or one in bytes that cannot be read.
+pub(super) fn check_place(
+    conn: &Connection,
+    locator: &FileLocator,
+    filename: &str,
+    snapshot: Option<Attachment>,
+) -> Result<(), Error> {
     let readable = || {
         snapshot.is_some_and(|snapshot| {
             crate::attachment_previews::open_snapshot(conn, &snapshot).is_ok()
         })
     };
-    let extension = crate::attachments::attachment_extension(&filename);
+    let extension = crate::attachments::attachment_extension(filename);
     match locator {
         FileLocator::Whole => {}
         &FileLocator::ImageRegion {
@@ -307,12 +343,7 @@ pub(crate) fn pin(
             }
         }
     }
-    Ok(FileRevisionRef {
-        revision_id,
-        payload_id,
-        filename,
-        locator: locator.clone(),
-    })
+    Ok(())
 }
 
 pub(super) fn start(

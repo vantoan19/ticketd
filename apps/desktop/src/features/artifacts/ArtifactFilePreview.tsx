@@ -1,9 +1,15 @@
+import { useContext, useEffect } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import {
+  previewPlaces,
+  showsPicture,
+} from "@/features/attachments/preview-places";
 import { PreviewStage } from "@/features/attachments/PreviewStage";
 import { usePreview } from "@/features/attachments/use-attachment-preview";
 import { useHistoricalPreview } from "@/features/attachments/use-historical-preview";
 import type { ArtifactFile } from "@/lib/api/artifacts";
 import { fileIcon } from "./artifact-words";
+import { PreviewDiscussionContext } from "./preview-discussion";
 
 /** One exact File of a version, in the Files preview stages. */
 export function ArtifactFilePreview({ file }: { file: ArtifactFile }) {
@@ -21,6 +27,7 @@ export function ArtifactFilePreview({ file }: { file: ArtifactFile }) {
       fileId={fileId}
       revision={revision}
       filename={file.filename}
+      member={file.name}
     />
   );
 }
@@ -29,16 +36,25 @@ function ExactPreview({
   fileId,
   revision,
   filename,
+  member,
 }: {
   fileId: string;
   revision: string;
   filename: string;
+  member: string;
 }) {
   const base = usePreview({ id: fileId });
   const preview = useHistoricalPreview(base, {
     id: revision,
     filename,
   });
+  const discussion = useContext(PreviewDiscussionContext);
+  const picture = showsPicture(preview);
+  const places = previewPlaces(preview);
+  const onFacts = discussion?.onFacts;
+  useEffect(() => {
+    onFacts?.({ member, picture, places });
+  }, [onFacts, member, picture, places]);
   return (
     <div className="artifact-preview">
       <PreviewStage
@@ -47,6 +63,10 @@ function ExactPreview({
         onReplace={undefined}
         onRestoreBackup={undefined}
         onChanged={undefined}
+        pictureOverlay={discussion?.overlay}
+        pdfPlacing={discussion?.pdf}
+        htmlPlacing={discussion?.html}
+        mediaPlacing={discussion?.media}
       />
     </div>
   );

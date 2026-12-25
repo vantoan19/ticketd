@@ -5,6 +5,7 @@
 import { useContext, useState, type ReactNode } from "react";
 import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
 import {
+  ArtifactOpener,
   DocumentNavigation,
   PlanNavigation,
 } from "@/features/documents/navigation";
@@ -20,6 +21,7 @@ export const SOURCE_WORDS: Record<Kind, { name: string; back: string }> = {
   ticket_update: { name: "Ticket", back: "Back to the passage" },
   attachment: { name: "File", back: "Back to the File" },
   plan: { name: "Plan", back: "Back to the Plan" },
+  artifact: { name: "Artifact", back: "Back to the Artifact" },
 };
 
 export function useOpenSource(
@@ -38,6 +40,7 @@ export function useOpenSource(
 } {
   const openDocument = useContext(DocumentNavigation);
   const openPlan = useContext(PlanNavigation);
+  const openArtifact = useContext(ArtifactOpener);
   const [viewing, setViewing] = useState<string | null>(null);
   const opener = (kind: Kind, ticket: string | null) => {
     switch (kind) {
@@ -47,6 +50,8 @@ export function useOpenSource(
         return openPlan && ((id: string) => openPlan(id));
       case "attachment":
         return setViewing;
+      case "artifact":
+        return openArtifact;
       case "ticket":
       case "ticket_update":
         return ticket && openTicket ? () => openTicket(ticket) : null;

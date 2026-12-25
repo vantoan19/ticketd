@@ -5,6 +5,7 @@
 //! this storage. A passage keeps the words the person selected; where it is now is worked
 //! out on every read, so an edit can never move a discussion to different content.
 
+pub(crate) mod artifacts;
 pub(crate) mod outcomes;
 
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
@@ -15,7 +16,7 @@ use uuid::Uuid;
 
 mod files;
 pub(crate) use files::pin as pin_file;
-pub use files::{FileAnchor, FileLocator, FileRevisionRef, REGION_SCALE};
+pub use files::{ArtifactSpot, FileAnchor, FileLocator, FileRevisionRef, REGION_SCALE};
 
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 use crate::{Error, Workspace, read_scope};
@@ -126,6 +127,8 @@ pub enum DiscussionSourceKind {
     Attachment,
     /// The whole Plan. A requirement in its spec belongs to the spec Document.
     Plan,
+    /// An Artifact. Each discussion on it names one exact version, member and place.
+    Artifact,
 }
 
 impl DiscussionSourceKind {
@@ -136,6 +139,7 @@ impl DiscussionSourceKind {
             Self::TicketUpdate => "ticket_update",
             Self::Attachment => "attachment",
             Self::Plan => "plan",
+            Self::Artifact => "artifact",
         }
     }
 
@@ -146,6 +150,7 @@ impl DiscussionSourceKind {
             Self::TicketUpdate,
             Self::Attachment,
             Self::Plan,
+            Self::Artifact,
         ]
         .into_iter()
         .find(|kind| kind.as_str() == value)
@@ -196,7 +201,8 @@ impl DiscussionSource {
             DiscussionSourceKind::TicketUpdate => self.update_ids().map(|ids| ids.0),
             DiscussionSourceKind::Document
             | DiscussionSourceKind::Attachment
-            | DiscussionSourceKind::Plan => None,
+            | DiscussionSourceKind::Plan
+            | DiscussionSourceKind::Artifact => None,
         }
     }
 
@@ -207,7 +213,15 @@ impl DiscussionSource {
             DiscussionSourceKind::Document
             | DiscussionSourceKind::Ticket
             | DiscussionSourceKind::Attachment
-            | DiscussionSourceKind::Plan => None,
+            | DiscussionSourceKind::Plan
+            | DiscussionSourceKind::Artifact => None,
+        }
+    }
+
+    pub fn artifact(id: impl Into<String>) -> Self {
+        Self {
+            kind: DiscussionSourceKind::Artifact,
+            id: id.into(),
         }
     }
 
@@ -540,6 +554,7 @@ fn entries(
 enum SourceView {
     Document(SourceText),
     File(files::FileView),
+    Artifact(artifacts::ArtifactView),
     /// A Plan has no passages to check.
     Plan,
 }
@@ -562,6 +577,9 @@ fn view(conn: &Connection, source: &DiscussionSource) -> Result<SourceView, Erro
             crate::plans::get(conn, &source.id)?;
             Ok(SourceView::Plan)
         }
+        DiscussionSourceKind::Artifact => {
+            artifacts::ArtifactView::read(conn, &source.id).map(SourceView::Artifact)
+        }
     }
 }
 
@@ -578,6 +596,7 @@ fn complete(
             }
         }
         SourceView::File(file) => file.complete(conn, discussion)?,
+        SourceView::Artifact(artifact) => artifact.complete(conn, discussion)?,
         SourceView::Plan => {}
     }
     discussion.first_entry = entries(conn, &discussion.id, 1, 0)?.pop();
@@ -651,6 +670,7 @@ fn source_record(conn: &Connection, source: &DiscussionSource) -> Result<SourceR
             })
         }
         DiscussionSourceKind::Attachment => Err(Error::FileLocation("a File has no text")),
+        DiscussionSourceKind::Artifact => Err(Error::FileLocation("an Artifact has no text")),
         // Only a whole Plan is discussed, so no passage is ever found in one.
         DiscussionSourceKind::Plan => Ok(SourceRecord {
             body: None,
@@ -666,6 +686,7 @@ fn writable_source(conn: &Connection, source: &DiscussionSource) -> Result<Sourc
         return Err(match source.kind {
             DiscussionSourceKind::Document => Error::DocumentTrashed(source.id.clone()),
             DiscussionSourceKind::Attachment => Error::FileLocation("a File has no text"),
+            DiscussionSourceKind::Artifact => Error::FileLocation("an Artifact has no text"),
             DiscussionSourceKind::Plan => Error::PlanArchived,
             DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate => {
                 let ticket = source.update_ids().map_or(source.id.as_str(), |ids| ids.0);
@@ -719,7 +740,7 @@ fn anchor_for(
 /// an archived Plan is read-only.
 fn ensure_writable(conn: &Connection, source: &DiscussionSource) -> Result<(), Error> {
     match source.kind {
-        DiscussionSourceKind::Attachment => Ok(()),
+        DiscussionSourceKind::Attachment | DiscussionSourceKind::Artifact => Ok(()),
         DiscussionSourceKind::Document
         | DiscussionSourceKind::Ticket
         | DiscussionSourceKind::TicketUpdate
@@ -849,6 +870,12 @@ impl Workspace {
                 let whole = FileLocator::Whole;
                 return files::start(conn, &source.id, None, &whole, None, body, agent);
             }
+            if source.kind == DiscussionSourceKind::Artifact {
+                if selection.is_some() {
+                    return Err(Error::FileLocation("an Artifact has no text selection"));
+                }
+                return artifacts::start_on_current(conn, &source.id, body, agent);
+            }
             let record = writable_source(conn, source)?;
             let anchor = anchor_for(source, &record, selection)?;
             let id = Uuid::new_v4().to_string();
@@ -940,6 +967,11 @@ impl Workspace {
                 }
                 return files::relocate(conn, &discussion, None, &FileLocator::Whole, None);
             }
+            if discussion.source.kind == DiscussionSourceKind::Artifact {
+                return Err(Error::FileLocation(
+                    "name the Artifact version and member to move the pin to",
+                ));
+            }
             let record = writable_source(conn, &discussion.source)?;
             let anchor = anchor_for(&discussion.source, &record, selection)?;
             let original = discussion.anchor.map(|a| a.original_quote);
@@ -1002,6 +1034,12 @@ impl Workspace {
                 && discussions.is_empty()
             {
                 return Err(Error::NotFound(source.id.clone()));
+            }
+            if let SourceView::Artifact(artifact) = &view
+                && !artifact.exists()
+                && discussions.is_empty()
+            {
+                return Err(Error::Artifact(format!("no Artifact '{}'", source.id)));
             }
             for discussion in &mut discussions {
                 if discussion.source == *source {

@@ -13,4 +13,12 @@ original: FileRevisionRef,
 /**
  * Whether the pinned bytes can still be opened.
  */
-reviewed_available: boolean, };
+reviewed_available: boolean,
+/**
+ * The display number of the pinned Artifact version, when it is here.
+ */
+version_number?: number | null,
+/**
+ * The same for the version it was first pinned to.
+ */
+original_version_number?: number | null, };

@@ -1,0 +1,279 @@
+// @vitest-environment jsdom
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useEffect, useState } from "react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { agentsClient } from "@/features/agents/client";
+import { forgetKept } from "@/features/discussions/kept";
+import { returned, returnToDiscussion } from "@/features/discussions/return-to";
+import { agentRequests } from "@/lib/api/agent-requests";
+import type { ArtifactView } from "@/lib/api/artifacts";
+import { discussions, type Discussion } from "@/lib/api/discussions";
+import { artifactView } from "../organize/test-fixtures";
+import { useArtifactDiscussions } from "./use-artifact-discussions";
+
+vi.mock("@/lib/api/discussions", () => ({
+  discussions: {
+    seen: vi.fn(async () => {}),
+    list: vi.fn(),
+    startArtifact: vi.fn(),
+    relocateArtifact: vi.fn(),
+    thread: vi.fn(),
+    reply: vi.fn(),
+    setResolved: vi.fn(),
+  },
+}));
+vi.mock("@/lib/api/agent-requests", () => ({
+  agentRequests: {
+    list: vi.fn(),
+    preview: vi.fn(),
+    send: vi.fn(),
+    stop: vi.fn(),
+  },
+}));
+vi.mock("@/lib/api/advice", () => ({
+  adviceClient: { asked: vi.fn(async () => []) },
+}));
+vi.mock("@/features/agents/client", () => ({
+  agentsClient: { list: vi.fn() },
+}));
+vi.mock("@/lib/api/agent-work", () => ({
+  agentWork: { list: vi.fn(async () => []) },
+}));
+
+const region = {
+  kind: "image_region" as const,
+  x: 1000,
+  y: 2000,
+  width: 500,
+  height: 250,
+};
+
+function discussion(
+  id: string,
+  body: string,
+  patch: Partial<Discussion> = {},
+  locator: NonNullable<Discussion["file"]>["pinned"]["locator"] = region,
+): Discussion {
+  const reviewed = {
+    revision_id: null,
+    payload_id: "p1",
+    filename: "cover.png",
+    locator,
+    artifact: { version_id: "version-1", member: "cover.png" },
+  };
+  return {
+    id,
+    source: { kind: "artifact", id: "artifact-1" },
+    anchor: null,
+    file: {
+      pinned: reviewed,
+      original: reviewed,
+      reviewed_available: true,
+      version_number: 1,
+      original_version_number: 1,
+    },
+    anchor_state: { state: "attached", occurrence: 0 },
+    resolved_at: null,
+    created_at: "2026-12-22T10:00:00.000Z",
+    updated_at: "2026-12-22T10:00:00.000Z",
+    entry_count: 1,
+    first_entry: {
+      id: `${id}-entry`,
+      discussion_id: id,
+      parent_id: null,
+      body,
+      editing_agent: null,
+      created_at: "2026-12-22T10:00:00.000Z",
+      updated_at: "2026-12-22T10:00:00.000Z",
+    },
+    outcomes: [],
+    ...patch,
+  };
+}
+
+const view = (version: number): ArtifactView => ({
+  ...artifactView,
+  version_id: `version-${version}`,
+  number: version,
+  current_version_id: `version-${version}`,
+  current_number: version,
+  files: [
+    { name: "cover.png", filename: "cover.png", primary: true },
+  ] as ArtifactView["files"],
+});
+
+const onShowPlace = vi.fn();
+
+function Harness({ version }: { version: number }) {
+  const [open, setOpen] = useState(false);
+  const { button, panel, preview } = useArtifactDiscussions({
+    view: view(version),
+    member: null,
+    open,
+    onOpenChange: setOpen,
+    onShowPlace,
+  });
+  const { onFacts } = preview;
+  useEffect(() => {
+    onFacts({ member: "cover.png", picture: true, places: null });
+  }, [onFacts]);
+  return (
+    <>
+      {button}
+      <div>{preview.overlay}</div>
+      {panel}
+    </>
+  );
+}
+
+function listed(...items: Discussion[]) {
+  vi.mocked(discussions.list).mockResolvedValue({
+    discussions: items,
+    next_offset: null,
+  });
+  vi.mocked(discussions.thread).mockImplementation(async (id) => {
+    const found = items.find((item) => item.id === id)!;
+    return {
+      discussion: found,
+      entries: [found.first_entry!],
+      next_offset: null,
+    };
+  });
+}
+
+async function openPanel(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: /^Discussion/ }));
+}
+
+// The recipient list measures itself.
+Element.prototype.scrollIntoView = () => {};
+window.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  forgetKept();
+  returned();
+  listed();
+  vi.mocked(agentsClient.list).mockResolvedValue([]);
+  vi.mocked(agentRequests.list).mockResolvedValue([]);
+});
+
+describe("Artifact discussions", () => {
+  afterEach(cleanup);
+
+  test("every discussion is listed by place, open and resolved apart", async () => {
+    const user = userEvent.setup();
+    listed(
+      discussion("d1", "Too dark"),
+      discussion("d2", "Still dark"),
+      discussion("d3", "Fixed", { resolved_at: "2026-12-23T10:00:00.000Z" }),
+      discussion("d4", "Which season?", {}, { kind: "whole" }),
+    );
+    render(<Harness version={2} />);
+    await openPanel(user);
+
+    const place = await screen.findByRole("region", { name: "Region" });
+    within(place).getByText("Too dark");
+    within(place).getByText("Still dark");
+    within(place).getByText("v1");
+    within(place).getByRole("button", { name: /1 resolved here/ });
+    screen.getByRole("region", { name: "Whole File" });
+    expect(screen.queryByText("Fixed")).toBeNull();
+    screen.getByRole("radio", { name: /Open\s*3/ });
+    await user.click(screen.getByRole("radio", { name: /Resolved\s*1/ }));
+    screen.getByText("Fixed");
+  });
+
+  test("another version shows no pin and offers the original or a move", async () => {
+    const user = userEvent.setup();
+    listed(discussion("d1", "Too dark", {}, { kind: "whole" }));
+    vi.mocked(discussions.relocateArtifact).mockResolvedValue(
+      discussion("d1", "Too dark"),
+    );
+    render(<Harness version={2} />);
+    await openPanel(user);
+
+    await screen.findByText("Pinned to v1");
+    await user.click(screen.getByRole("button", { name: "Open original" }));
+    expect(onShowPlace).toHaveBeenCalledWith({
+      versionId: "version-1",
+      member: "cover.png",
+    });
+    expect(discussions.relocateArtifact).not.toHaveBeenCalled();
+  });
+
+  test("a region is moved only to the spot picked on this version", async () => {
+    const user = userEvent.setup();
+    listed(discussion("d1", "Too dark"));
+    vi.mocked(discussions.relocateArtifact).mockResolvedValue(
+      discussion("d1", "Too dark"),
+    );
+    render(<Harness version={2} />);
+    await openPanel(user);
+    expect(screen.queryByRole("button", { name: "Pin 1" })).toBeNull();
+
+    await user.click(await screen.findByRole("button", { name: "Relocate…" }));
+    await user.keyboard("{Enter}");
+
+    expect(discussions.relocateArtifact).toHaveBeenCalledWith(
+      "d1",
+      {
+        versionId: "version-2",
+        member: "cover.png",
+        locator: expect.objectContaining({ kind: "image_region" }),
+      },
+      expect.any(String),
+    );
+    expect(discussions.startArtifact).not.toHaveBeenCalled();
+  });
+
+  test("a comment on a region starts no Chat", async () => {
+    const user = userEvent.setup();
+    vi.mocked(discussions.startArtifact).mockResolvedValue(
+      discussion("d1", "Here"),
+    );
+    render(<Harness version={1} />);
+    await openPanel(user);
+    await user.click(screen.getByRole("button", { name: "Pick a region" }));
+    await user.keyboard("{Enter}");
+    await user.type(screen.getByLabelText("New comment"), "Here");
+    await user.click(screen.getByRole("button", { name: "Comment" }));
+
+    expect(discussions.startArtifact).toHaveBeenCalledWith(
+      "artifact-1",
+      {
+        versionId: "version-1",
+        member: "cover.png",
+        locator: expect.objectContaining({ kind: "image_region" }),
+      },
+      "Here",
+      expect.any(String),
+    );
+    expect(agentRequests.send).not.toHaveBeenCalled();
+  });
+
+  test("coming back from the Chat shows the pinned version and region", async () => {
+    listed(discussion("d1", "Too dark"));
+    returnToDiscussion({ sourceId: "artifact-1", discussionId: "d1" });
+    render(<Harness version={2} />);
+
+    await screen.findByText("Too dark");
+    await waitFor(() =>
+      expect(onShowPlace).toHaveBeenCalledWith({
+        versionId: "version-1",
+        member: "cover.png",
+      }),
+    );
+  });
+});

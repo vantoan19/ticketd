@@ -15,6 +15,7 @@ mod artifact_cleanup;
 mod artifact_conflicts;
 mod artifact_design;
 mod artifact_discovery;
+mod artifact_discussions;
 mod artifact_grouping;
 mod artifact_grouping_sync;
 mod artifact_history_view;

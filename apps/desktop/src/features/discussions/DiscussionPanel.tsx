@@ -42,6 +42,7 @@ export function DiscussionPanel({
   onClose,
   fresh,
   thread,
+  ownList,
   active = true,
   takesFocus = false,
 }: {
@@ -66,6 +67,8 @@ export function DiscussionPanel({
   /** The box for a new comment; null where the source takes none. */
   fresh: ((chrome: PanelChrome) => ReactNode) | null;
   thread: (item: Discussion, chrome: PanelChrome) => ReactNode;
+  /** A surface that lists its discussions its own way, with what stands below. */
+  ownList?: { body: ReactNode; footer: ReactNode } | undefined;
 }) {
   const items = groups.flatMap((group) => group.items);
   const chosen = items.find((item) => item.id === view);
@@ -123,6 +126,10 @@ export function DiscussionPanel({
         <div className="discussion-view" key={shown.id}>
           {thread(shown, chrome)}
         </div>
+      ) : list && ownList ? (
+        <PanelShell chrome={{ ...chrome, back: false }} footer={ownList.footer}>
+          {ownList.body}
+        </PanelShell>
       ) : list || !fresh ? (
         <PanelShell
           chrome={{ ...chrome, back: false }}

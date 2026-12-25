@@ -33,7 +33,14 @@ export const discussionEntrySchema = lazySchema(() =>
 
 export const discussionSourceSchema = lazySchema(() =>
   z.object({
-    kind: z.enum(["document", "ticket", "ticket_update", "attachment", "plan"]),
+    kind: z.enum([
+      "document",
+      "ticket",
+      "ticket_update",
+      "attachment",
+      "plan",
+      "artifact",
+    ]),
     id: z.string(),
   }),
 );
@@ -79,6 +86,9 @@ const fileRevisionSchema = lazySchema(() =>
     payload_id: z.string().nullable(),
     filename: z.string(),
     locator: fileLocatorSchema,
+    artifact: z
+      .object({ version_id: z.string(), member: z.string() })
+      .nullish(),
   }),
 );
 
@@ -121,6 +131,8 @@ export const discussionSchema = lazySchema(() =>
         pinned: fileRevisionSchema,
         original: fileRevisionSchema,
         reviewed_available: z.boolean(),
+        version_number: z.number().int().positive().nullish(),
+        original_version_number: z.number().int().positive().nullish(),
       })
       .nullable(),
     anchor_state: z.discriminatedUnion("state", [
@@ -256,6 +268,32 @@ export const discussions = {
     discussionSchema.parse(
       await invoke("discussion_relocate", { id, selection, requestId }),
     ),
+  startArtifact: async (
+    artifactId: string,
+    target: ArtifactPlaceTarget,
+    body: string,
+    requestId: string,
+  ) =>
+    discussionSchema.parse(
+      await invoke("artifact_discussion_start", {
+        artifactId,
+        ...target,
+        body,
+        requestId,
+      }),
+    ),
+  relocateArtifact: async (
+    id: string,
+    target: ArtifactPlaceTarget,
+    requestId: string,
+  ) =>
+    discussionSchema.parse(
+      await invoke("artifact_discussion_relocate", {
+        id,
+        ...target,
+        requestId,
+      }),
+    ),
   listFile: async (
     attachmentId: string,
     includeResolved: boolean,
@@ -293,4 +331,11 @@ export type FileTarget = {
   revisionId: string | null;
   locator: FileLocator;
   expectedLocator: string | null;
+};
+
+/** A place in one member of one exact Artifact version. */
+export type ArtifactPlaceTarget = {
+  versionId: string;
+  member: string;
+  locator: FileLocator;
 };

@@ -68,6 +68,14 @@ export type FileAsk = {
   expectedLocator: string | null;
 };
 
+/** The place in one Artifact version a first question is about. */
+export type ArtifactAsk = {
+  artifactId: string;
+  versionId: string;
+  member: string;
+  locator: FileLocator;
+};
+
 /** Where a question goes: an existing discussion, or a new one on a record. */
 export type AskTarget = {
   discussionId: string | null;
@@ -76,8 +84,15 @@ export type AskTarget = {
   source?: DiscussionSource;
   selection: NewSelection | null;
   file?: FileAsk;
+  artifact?: ArtifactAsk;
 };
 
+const wireArtifact = (at: ArtifactAsk) => ({
+  artifact_id: at.artifactId,
+  version_id: at.versionId,
+  member: at.member,
+  locator: at.locator,
+});
 const wireFile = (file: FileAsk) => ({
   attachment_id: file.attachmentId,
   revision_id: file.revisionId,
@@ -104,6 +119,7 @@ export const agentRequests = {
         selection: target.selection,
         ...(target.source && { source: target.source }),
         ...(target.file && { file: wireFile(target.file) }),
+        ...(target.artifact && { artifact: wireArtifact(target.artifact) }),
         agentId,
         question,
         excluded,
@@ -130,6 +146,7 @@ export const agentRequests = {
           ...(target.source && { source: target.source }),
           selection: target.selection,
           ...(target.file && { file: wireFile(target.file) }),
+          ...(target.artifact && { artifact: wireArtifact(target.artifact) }),
           agent_id: send.agentId,
           question: send.question,
           excluded: send.excluded,
