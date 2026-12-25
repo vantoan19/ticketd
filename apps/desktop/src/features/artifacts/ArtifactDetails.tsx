@@ -12,20 +12,12 @@ import { FailureAlert } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { PaneHeader } from "@/components/ui/list-header";
-import {
-  artifacts,
-  type ArtifactEditInput,
-  type ArtifactView,
-} from "@/lib/api/artifacts";
-import {
-  describeFailure,
-  type FailureDescription,
-} from "@/lib/api/describe-failure";
+import { artifacts, type ArtifactView } from "@/lib/api/artifacts";
 import { compactAgo } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
-import { useWrote } from "@/lib/workspace-reads";
 import { fileIcon, roleLabel, typeNames } from "./artifact-words";
 import { ArtifactThumb } from "./ArtifactThumb";
+import { useArtifactWrite } from "./use-artifact-write";
 
 function Section({ name, children }: { name: string; children: ReactNode }) {
   const [open, setOpen] = useState(true);
@@ -58,24 +50,6 @@ export interface ArtifactLinkTargets {
   document: (id: string) => void;
 }
 
-/** A change that adds no version, then the reads that show it. */
-function useEdit(id: string) {
-  const wrote = useWrote();
-  const [failure, setFailure] = useState<FailureDescription | null>(null);
-  async function edit(change: ArtifactEditInput) {
-    setFailure(null);
-    try {
-      await artifacts.edit(id, change);
-      await wrote();
-      return true;
-    } catch (reason) {
-      setFailure(describeFailure(reason, "save this change"));
-      return false;
-    }
-  }
-  return { edit, failure, clear: () => setFailure(null) };
-}
-
 function Rename({
   view,
   onClose,
@@ -84,7 +58,7 @@ function Rename({
   onClose: () => void;
 }) {
   const [title, setTitle] = useState(view.title);
-  const { edit, failure } = useEdit(view.id);
+  const { write, failure } = useArtifactWrite();
   const [busy, setBusy] = useState(false);
   return (
     <DialogShell
@@ -98,12 +72,14 @@ function Rename({
       error={failure && <FailureAlert size="compact" failure={failure} />}
       onSubmit={() => {
         setBusy(true);
-        void edit({
-          title: title.trim(),
-          summary: null,
-          add_tags: [],
-          remove_tags: [],
-        }).then((saved) => {
+        void write(() =>
+          artifacts.edit(view.id, {
+            title: title.trim(),
+            summary: null,
+            add_tags: [],
+            remove_tags: [],
+          }),
+        ).then((saved) => {
           setBusy(false);
           if (saved) onClose();
         });
@@ -145,7 +121,7 @@ export function ArtifactDetails({
 }) {
   const now = useNow();
   const [renaming, setRenaming] = useState(false);
-  const { edit, failure } = useEdit(view.id);
+  const { write, failure } = useArtifactWrite();
   const age = compactAgo(view.updated_at, now);
   const missing = view.files.filter((file) => file.missing !== null);
   const picture =
@@ -210,12 +186,14 @@ export function ArtifactDetails({
                       key={tag}
                       checked={view.tags.includes(tag)}
                       onCheckedChange={(checked) =>
-                        void edit({
-                          title: null,
-                          summary: null,
-                          add_tags: checked ? [tag] : [],
-                          remove_tags: checked ? [] : [tag],
-                        })
+                        void write(() =>
+                          artifacts.edit(view.id, {
+                            title: null,
+                            summary: null,
+                            add_tags: checked ? [tag] : [],
+                            remove_tags: checked ? [] : [tag],
+                          }),
+                        )
                       }
                     >
                       {tag}
@@ -319,6 +297,30 @@ export function ArtifactDetails({
           <button type="button" className="artifact-row" onClick={onHistory}>
             <DesktopIcon name="History" />
             <span className="artifact-row-name">Version history</span>
+          </button>
+          <button
+            type="button"
+            className="artifact-row"
+            onClick={() =>
+              void write(() => artifacts.setFavorite(view.id, !view.favorite))
+            }
+          >
+            <DesktopIcon name="Star" />
+            <span className="artifact-row-name">
+              {view.favorite ? "Remove from favorites" : "Add to favorites"}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="artifact-row"
+            onClick={() =>
+              void write(() => artifacts.setArchived(view.id, !view.archived))
+            }
+          >
+            <DesktopIcon name="Archive" />
+            <span className="artifact-row-name">
+              {view.archived ? "Restore from archive" : "Archive"}
+            </span>
           </button>
         </Section>
       </div>

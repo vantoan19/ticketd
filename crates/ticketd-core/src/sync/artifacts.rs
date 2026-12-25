@@ -353,11 +353,9 @@ pub(crate) fn read_rows(connection: &Connection, id: &str) -> Result<Option<Sync
     if let Some(alternative_of) = alternative_of {
         field(&mut fields, "alternative_of", alternative_of);
     }
-    // Written only when set, so a file without them reads as neither.
+    // Always present: a file read back has both, and a missing one would look like an edit.
     for (name, set) in [("archived", archived), ("favorite", favorite)] {
-        if set {
-            fields.insert(name.into(), SyncValue::Flag(true));
-        }
+        fields.insert(name.into(), SyncValue::Flag(set));
     }
     let tags: BTreeSet<String> = strings(
         connection,

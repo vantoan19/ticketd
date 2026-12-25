@@ -1,9 +1,9 @@
 import { open as chooseFile } from "@tauri-apps/plugin-dialog";
 import { useDeferredValue, useEffect, useState } from "react";
 import type { Places } from "@/app/navigation";
-import { FailureState } from "@/components/ui/failure-alert";
+import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { useContainerWidth } from "@/features/tabs/use-container-width";
-import type { ArtifactSource } from "@/lib/api/artifacts";
+import { artifacts, type ArtifactSource } from "@/lib/api/artifacts";
 import { skip, usePagedRead, useRead } from "@/lib/workspace-reads";
 import { ArtifactDetails, type ArtifactLinkTargets } from "./ArtifactDetails";
 import { ArtifactLibrary } from "./ArtifactLibrary";
@@ -16,6 +16,7 @@ import {
 import { ArtifactViewer } from "./ArtifactViewer";
 import { RefreshFailed } from "./RefreshFailed";
 import { SaveArtifactDialog } from "./SaveArtifactDialog";
+import { useArtifactWrite } from "./use-artifact-write";
 import "./artifacts.css";
 
 /** Below this width the library and the open Artifact take turns. */
@@ -58,6 +59,7 @@ export function ArtifactsPage({
   const [saving, setSaving] = useState<ArtifactSource | null>(null);
   const [retrying, setRetrying] = useState(false);
 
+  const { write, failure } = useArtifactWrite();
   const filters = useDeferredValue(place.filters);
   const list = usePagedRead(artifactLibraryRead, filters, {
     keepPreviousData: true,
@@ -114,6 +116,7 @@ export function ArtifactsPage({
       {showViewer && (
         <div className="artifacts-main">
           {stale && <RefreshFailed onRetry={stale} />}
+          {failure && <FailureAlert size="compact" failure={failure} />}
           {view.value ? (
             <ArtifactViewer
               view={view.value}
@@ -126,6 +129,11 @@ export function ArtifactsPage({
               onBack={() => show(null)}
               onVersion={(version) => show(view.value!.id, version)}
               onMember={setMember}
+              onFavorite={() =>
+                void write(() =>
+                  artifacts.setFavorite(view.value!.id, !view.value!.favorite),
+                )
+              }
               onDetails={() => change({ details: !place.details })}
               onExpanded={() =>
                 change({

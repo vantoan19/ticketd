@@ -76,6 +76,8 @@ pub struct ArtifactView {
     pub approved: Option<ArtifactViewApproval>,
     /// Offline saves compete for current.
     pub unresolved: bool,
+    pub favorite: bool,
+    pub archived: bool,
     pub files: Vec<ArtifactViewFile>,
     pub links: Vec<ArtifactViewLink>,
 }
@@ -168,6 +170,8 @@ impl Workspace {
             current_version_id,
             tags,
             unresolved,
+            favorite,
+            archived,
             version,
             ..
         } = review.artifact;
@@ -239,6 +243,8 @@ impl Workspace {
                 number: accepted.version_number,
             }),
             unresolved: unresolved.is_some(),
+            favorite,
+            archived,
             files,
             links,
         })

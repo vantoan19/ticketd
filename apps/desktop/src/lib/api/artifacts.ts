@@ -58,6 +58,8 @@ const artifactViewSchema = lazySchema(() =>
       .object({ version_id: z.string(), number: z.number().int() })
       .nullable(),
     unresolved: z.boolean(),
+    favorite: z.boolean(),
+    archived: z.boolean(),
     files: z.array(artifactFileSchema),
     links: z.array(
       z.object({
@@ -236,6 +238,16 @@ export const artifacts = {
         expectedVersionId,
         source,
       }),
+    );
+  },
+  async setFavorite(id: string, favorite: boolean): Promise<ArtifactView> {
+    return artifactViewSchema.parse(
+      await invoke("set_artifact_favorite", { id, favorite }),
+    );
+  },
+  async setArchived(id: string, archived: boolean): Promise<ArtifactView> {
+    return artifactViewSchema.parse(
+      await invoke("set_artifact_archived", { id, archived }),
     );
   },
   async edit(id: string, edit: ArtifactEditInput): Promise<ArtifactView> {
