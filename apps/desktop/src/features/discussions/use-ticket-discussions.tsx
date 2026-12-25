@@ -1,5 +1,7 @@
 /** Discussions on a Ticket, its description and its updates. */
 import { useCallback, useMemo } from "react";
+import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import type { DiscussionSource } from "@/lib/api/discussions";
 import { ticketSurface } from "./surface";
 import { useDiscussions } from "./use-document-discussions";
@@ -33,7 +35,7 @@ export function useTicketDiscussions({
     () => ticketSurface(ticketId ?? "", column),
     [ticketId, column],
   );
-  const { button, panel, comment } = useDiscussions({
+  const { button, panel, marks, comment, openWhole } = useDiscussions({
     source,
     title,
     reloadKey,
@@ -50,5 +52,11 @@ export function useTicketDiscussions({
       comment({ kind: "ticket_update", id: `${ticketId}/${activityId}` }),
     [comment, ticketId],
   );
-  return { button, panel, comment: commentOnUpdate };
+  const whole = openWhole && (
+    <Button type="button" variant="edge" size="control" onClick={openWhole}>
+      <DesktopIcon name="MessageSquare" />
+      Discuss whole Ticket
+    </Button>
+  );
+  return { button, panel, marks, whole, comment: commentOnUpdate };
 }

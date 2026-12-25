@@ -22,19 +22,22 @@ import {
 } from "@/features/chats/use-request-answer";
 import { useChat } from "@/features/chats/use-chats";
 import { compactAgo, formatTime } from "@/lib/format";
+import "@/features/agents/requests.css";
 
 /**
- * One request where it stands: what was asked and what the Agent waits for. A
- * plain approval is answered here; everything else in the Chat.
+ * One request where it stands: what was asked and what the Agent waits for. It
+ * is answered in the Chat; a long list also answers a plain approval here.
  */
 export function RequestDetail({
   agent,
   item,
+  busy,
   go,
   onBack,
 }: {
   agent: Agent;
   item: AgentItem;
+  busy: boolean;
   go: OpenAgents;
   onBack: () => void;
 }) {
@@ -51,7 +54,8 @@ export function RequestDetail({
             entry.kind === "request" && entry.state === "pending",
         )
       : undefined;
-  const approval = pending && answerableHere(pending) ? pending : undefined;
+  const approval =
+    busy && pending && answerableHere(pending) ? pending : undefined;
   // A reply in a Chat on another Agent's question answers that one.
   const reply = item.shared
     ? undefined
@@ -59,6 +63,7 @@ export function RequestDetail({
   const heading = useRef<HTMLHeadingElement>(null);
   const quote = item.work?.passage ?? item.work?.title;
   const question = item.work?.question ?? asked?.text;
+  const askedAt = item.work?.asked_at ?? asked?.at;
 
   return (
     <section
@@ -78,7 +83,7 @@ export function RequestDetail({
         >
           <AgentFace agent={agent} size={20} />
           <strong className="agent-request-who">{agent.name}</strong>
-          <span className="agent-handle">@{agent.handle}</span>
+          <span className="agent-request-handle">@{agent.handle}</span>
         </Button>
         <div className="agent-bar-actions">
           <Button
@@ -87,15 +92,16 @@ export function RequestDetail({
             onClick={() => openItem(item)}
           >
             <DesktopIcon name="MessageCircle" data-icon="inline-start" />
-            Open Chat
+            {busy ? "Open Chat" : "Chat"}
           </Button>
         </div>
       </header>
-      <div className="agent-scroll">
-        <div className="agent-column">
+      <div className="agent-request-scroll">
+        <div className="agent-request-preview">
           <p className="agent-request-state">
-            {item.group === "needs" && <StatusDot tone="attention" />}
-            {item.unseen && item.group === "recent" && (
+            {item.group === "needs" ? (
+              <StatusDot tone="attention" />
+            ) : (
               <StatusDot tone="unread" />
             )}
             {approval
@@ -120,7 +126,7 @@ export function RequestDetail({
               {quote && (
                 <p className="agent-request-quote">
                   <DesktopIcon name="Quote" />
-                  {quote}
+                  <span>{quote}</span>
                 </p>
               )}
               {error && (
@@ -128,19 +134,29 @@ export function RequestDetail({
               )}
               {question && (
                 <div className="agent-request-message">
-                  <span className="agent-row-you" aria-hidden="true">
+                  <span className="agent-request-you" aria-hidden="true">
                     <DesktopIcon name="UserRound" />
                   </span>
                   <strong>You</strong>
-                  {item.work && (
-                    <time dateTime={item.work.asked_at}>
-                      {formatTime(new Date(item.work.asked_at))}
+                  {askedAt && (
+                    <time dateTime={askedAt}>
+                      {formatTime(new Date(askedAt))}
                     </time>
                   )}
                   <p>{question}</p>
                 </div>
               )}
-              {pending ? (
+              {!pending && reply && (
+                <div className="agent-request-message">
+                  <AgentFace agent={agent} />
+                  <strong>{agent.name}</strong>
+                  <time dateTime={reply.at}>
+                    {formatTime(new Date(reply.at))}
+                  </time>
+                  <p>{reply.text}</p>
+                </div>
+              )}
+              {pending && (
                 <section className="agent-request-card">
                   <h2>
                     <DesktopIcon
@@ -157,19 +173,15 @@ export function RequestDetail({
                   )}
                   {pending.reason && <p>{pending.reason}</p>}
                 </section>
-              ) : (
-                reply && (
-                  <div className="agent-request-message">
-                    <AgentFace agent={agent} />
-                    <strong>{agent.name}</strong>
-                    <p>{reply.text}</p>
-                  </div>
-                )
               )}
-              <Button size="control" onClick={() => openItem(item)}>
-                {item.group === "needs" ? "Review in Chat" : "Continue in Chat"}
-                <DesktopIcon name="ArrowRight" data-icon="inline-end" />
-              </Button>
+              <div className="agent-request-go">
+                <Button size="control" onClick={() => openItem(item)}>
+                  {item.group === "needs"
+                    ? "Review in Chat"
+                    : "Continue in Chat"}
+                  <DesktopIcon name="ArrowRight" data-icon="inline-end" />
+                </Button>
+              </div>
             </>
           )}
         </div>
@@ -288,8 +300,8 @@ function Approval({
         {request.options.map((option) => (
           <Button
             key={option.id}
-            variant={option === primary ? "default" : "outline"}
-            size="control"
+            variant={option === primary ? "default" : "edge"}
+            size="sm"
             busy={sending !== null}
             onClick={() => submit({ option_id: option.id })}
           >

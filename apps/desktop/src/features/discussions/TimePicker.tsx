@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { X } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { formatTime, type TimeSpan } from "./media-time";
 
@@ -36,7 +37,8 @@ export function TimePicker({
   };
   return (
     <div className="document-discussions-target">
-      <Button type="button" variant="outline" size="control" onClick={pick}>
+      <Button type="button" variant="edge" size="control" onClick={pick}>
+        <DesktopIcon name="MapPin" />
         Use current time
       </Button>
       {value && (
@@ -44,7 +46,7 @@ export function TimePicker({
           <span className="document-discussion-author">
             At {formatTime(value)}
           </span>
-          <Button type="button" variant="outline" size="control" onClick={end}>
+          <Button type="button" variant="edge" size="control" onClick={end}>
             End range here
           </Button>
           <IconButton

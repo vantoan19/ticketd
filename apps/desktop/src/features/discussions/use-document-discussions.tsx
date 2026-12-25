@@ -247,7 +247,7 @@ export function useDiscussions({
     [items, starting],
   );
   useMarks(root, marked, surface.elementOf);
-  const chips = useChips(root, marked, surface.elementOf);
+  const chips = useChips(root, marked, surface.elementOf, surface.inlineCounts);
 
   // Coming back from the Chat: the panel opens at the passage it is about.
   if (back && back !== focus) {
@@ -334,8 +334,8 @@ export function useDiscussions({
     <Button
       ref={toggle}
       type="button"
-      variant="ghost"
-      size={compact ? "compact" : "sm"}
+      variant="ghost-foreground"
+      size={compact ? "compact" : "control"}
       aria-pressed={open}
       aria-label={unresolved ? `Discussion (${count})` : "Discussion"}
       onClick={() => {
@@ -506,6 +506,7 @@ export function useDiscussions({
     <PassageChips
       root={root}
       chips={chips}
+      inline={surface.inlineCounts ?? false}
       onOpen={(id) => {
         const item = items.find((candidate) => candidate.id === id);
         if (item) openItem(item);
@@ -513,5 +514,27 @@ export function useDiscussions({
     />
   );
 
-  return { button, panel, index, marks, comment };
+  /** The discussion on the whole record, or the box that starts it. */
+  const onWhole = items.find(
+    (item) =>
+      !item.anchor &&
+      !item.resolved_at &&
+      !!source &&
+      sameSource(item.source, source),
+  );
+  const openWhole = () => {
+    if (onWhole) return openItem(onWhole);
+    setTarget(null);
+    setView("new");
+    setOpen(true);
+  };
+
+  return {
+    button,
+    panel,
+    index,
+    marks,
+    comment,
+    openWhole: source && (!readOnly || onWhole) ? openWhole : null,
+  };
 }

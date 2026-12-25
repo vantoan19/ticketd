@@ -38,6 +38,8 @@ export type Chip = { id: string; count: number; top: number; left: number };
 
 const BLOCKS = "p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, td";
 const CHIP_WIDTH = 37;
+const CHIP_HEIGHT = 26;
+const CHIP_GAP = 4;
 
 /** The block a chip sits at the end of, unless the person is editing it. */
 function blockOf(range: Range) {
@@ -70,10 +72,12 @@ export function useChips(
   root: HTMLElement | null,
   items: Marked[],
   elementOf: Surface["elementOf"],
+  inline = false,
 ) {
   const [chips, setChips] = useState<Chip[]>([]);
   useEffect(() => {
-    const parent = root?.parentElement;
+    // Inline counts live in the column, so they move when the column does.
+    const parent = inline ? root : root?.parentElement;
     if (!root || !parent) return;
     let blocks: HTMLElement[] = [];
     const clear = () => {
@@ -89,26 +93,41 @@ export function useChips(
           const range = body && passageOf(body, item);
           const block = range && blockOf(range);
           if (!range || !block) return [];
-          block.setAttribute("data-discussed", "");
+          // Set before measuring: it decides how the text wraps.
+          block.setAttribute("data-discussed", inline ? "inline" : "");
           blocks.push(block);
           return [{ item, range, block }];
         });
       const origin = parent.getBoundingClientRect();
       const next: Chip[] = [];
       for (const { item, range, block } of found) {
-        const line = range.getClientRects?.()[0];
+        const lines = range.getClientRects?.();
+        const line = lines?.[inline ? lines.length - 1 : 0];
         if (!line) continue;
-        const top = line.top - origin.top + parent.scrollTop;
-        const shared = next.filter((chip) => Math.abs(chip.top - top) < 8);
-        next.push({
-          id: item.id,
-          count: item.entry_count,
-          top,
-          left:
-            block.getBoundingClientRect().right -
-            origin.left -
-            CHIP_WIDTH * (shared.length + 1),
-        });
+        const count = { id: item.id, count: item.entry_count };
+        const box = block.getBoundingClientRect();
+        let top = line.top - origin.top + parent.scrollTop;
+        let left: number;
+        if (inline) {
+          // After the last word; on a line of its own when that one is full.
+          const before = next.filter((chip) => chip.id !== item.id);
+          let at = line.right + CHIP_GAP;
+          let middle = line.top + line.height / 2;
+          const below = at + CHIP_WIDTH > box.right;
+          if (below) block.setAttribute("data-discussed", "below");
+          if (below) {
+            at = box.left + CHIP_GAP;
+            middle = block.getBoundingClientRect().bottom - CHIP_HEIGHT / 2;
+          }
+          top = middle - CHIP_HEIGHT / 2 - origin.top + parent.scrollTop;
+          left = at - origin.left;
+          const shared = before.filter((chip) => Math.abs(chip.top - top) < 8);
+          left += (CHIP_WIDTH + CHIP_GAP) * shared.length;
+        } else {
+          const shared = next.filter((chip) => Math.abs(chip.top - top) < 8);
+          left = box.right - origin.left - CHIP_WIDTH * (shared.length + 1);
+        }
+        next.push({ ...count, top, left });
       }
       setChips((current) =>
         JSON.stringify(current) === JSON.stringify(next) ? current : next,
@@ -130,7 +149,7 @@ export function useChips(
       clear();
       setChips([]);
     };
-  }, [root, items, elementOf]);
+  }, [root, items, elementOf, inline]);
   return chips;
 }
 

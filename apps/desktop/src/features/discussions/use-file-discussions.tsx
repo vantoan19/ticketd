@@ -268,11 +268,12 @@ export function useFileDiscussions({
   const pickRegion = picture && (
     <Button
       type="button"
-      variant="paper"
+      variant="edge"
       size="control"
       aria-pressed={picking}
       onClick={() => setPicking(!picking)}
     >
+      <DesktopIcon name="MapPin" />
       {region ? "Pick another region" : "Pick a region"}
     </Button>
   );
@@ -296,7 +297,7 @@ export function useFileDiscussions({
             onViewRevision && (
               <Button
                 type="button"
-                variant="paper"
+                variant="edge"
                 size="control"
                 onClick={() => {
                   if (pinned.revision_id) onViewRevision(pinned.revision_id);
@@ -311,7 +312,7 @@ export function useFileDiscussions({
               {preview.controls}
               <Button
                 type="button"
-                variant="paper"
+                variant="edge"
                 size="control"
                 disabled={!to}
                 title={

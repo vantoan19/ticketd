@@ -1,0 +1,14 @@
+/* On a Ticket a passage's count follows its words, so the text keeps no margin. */
+.detail-document [data-discussed][data-discussed="inline"] {
+  padding-right: 0;
+}
+.detail-document [data-discussed][data-discussed="below"] {
+  padding-right: 0;
+  padding-bottom: 28px;
+}
+
+/* A Plan's row is one of its Overview's rows: the title in row type. */
+.plan-discussions > .discussion-row strong {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
