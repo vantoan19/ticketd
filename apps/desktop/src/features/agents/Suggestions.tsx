@@ -198,7 +198,7 @@ function Suggestion({
             {startsItself ? (
               <>
                 <Button
-                  variant="paper"
+                  variant="edge"
                   size="control"
                   disabled={busy}
                   onClick={() => setEnabling(true)}
@@ -243,6 +243,7 @@ function Suggestion({
             </Button>
           </div>
           <DialogShell
+            variant="centered"
             size="sm"
             open={enabling}
             onOpenChange={setEnabling}
@@ -265,7 +266,7 @@ function Suggestion({
               );
             }}
           >
-            <p className="agent-drawn-dialog">
+            <p className="agent-enable-note">
               {runner} will run {starts?.replace(/^Every/, "every")} on this
               desktop. This gives it permission to start without a message from
               you.

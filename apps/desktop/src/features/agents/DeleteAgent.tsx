@@ -95,6 +95,7 @@ export function DeleteAgent({
         </DropdownMenuContent>
       </DropdownMenu>
       <DialogShell
+        variant="centered"
         size="sm"
         open={liked !== null}
         onOpenChange={(open) => !open && setLiked(null)}
@@ -114,6 +115,7 @@ export function DeleteAgent({
         />
       </DialogShell>
       <DialogShell
+        variant="centered"
         size="sm"
         open={asking}
         onOpenChange={setAsking}

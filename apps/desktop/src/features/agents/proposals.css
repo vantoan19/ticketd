@@ -158,47 +158,15 @@
   text-decoration: line-through;
 }
 
-/* The two short dialogs these screens draw: centred, under a 48px header. */
-.ui-dialog:has(.agent-drawn-dialog) {
-  top: 50%;
-  translate: -50% -50%;
-}
-.ui-dialog:has(.agent-drawn-dialog) .dialog-shell-header {
-  justify-content: center;
-  height: 48px;
-  padding: 0 48px 0 16px;
-  border-bottom: 1px solid var(--border);
-}
-.ui-dialog:has(.agent-drawn-dialog) .dialog-shell-form > .absolute {
-  top: 10px;
-}
-.ui-dialog:has(.agent-drawn-dialog) .dialog-shell-form > .absolute button {
-  width: 28px;
-  height: 28px;
-  color: var(--icon-foreground);
-}
-.ui-dialog:has(.agent-drawn-dialog)
-  .dialog-shell-footer
-  [data-slot="dialog-close"] {
-  color: var(--foreground);
-}
-.ui-dialog:has(.agent-drawn-dialog) .dialog-shell-body {
-  gap: 0;
-}
-.ui-dialog:has(.agent-drawn-dialog) .dialog-shell-footer {
-  padding: 12px 16px;
-  border-top: 1px solid var(--hairline);
-}
-p.agent-drawn-dialog {
+.agent-enable-note {
   margin: 8px 0 12px;
 }
-.agent-history-card ~ p.agent-drawn-dialog {
-  margin-top: 0;
+.agent-history-note {
+  margin: 8px 0 12px;
 }
 
 /* History: a list of versions beside the one picked, centred as drawn. */
-.ui-dialog:has(.agent-history) {
-  --dialog-top: max(16px, calc((100dvh - 668px) / 2));
+.ui-dialog[data-agent-history] {
   display: flex;
   flex-direction: column;
   width: min(960px, calc(100vw - 32px));

@@ -148,7 +148,7 @@ export function MemoryList({
           Memory
           {many && <span>{kept.length}</span>}
         </h2>
-        <Button variant="paper" size="control" onClick={() => setEditing(null)}>
+        <Button variant="edge" size="control" onClick={() => setEditing(null)}>
           <DesktopIcon name="Plus" data-icon="inline-start" />
           Add memory
         </Button>
@@ -390,7 +390,7 @@ function SuggestedMemories({
         <p>{only.text}</p>
         <div className="agent-home-actions">
           <Button
-            variant="paper"
+            variant="edge"
             size="control"
             onClick={() => void accept(change, only.id)}
           >
@@ -476,6 +476,7 @@ function MemoryDialog({
   const draft = useMemoryDraft(memory ?? undefined);
   return (
     <DialogShell
+      variant="centered"
       open
       size="sm"
       onOpenChange={(open) => !open && onClose()}

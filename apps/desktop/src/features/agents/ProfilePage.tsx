@@ -193,6 +193,7 @@ export function ProfilePage({
         />
       )}
       <DialogShell
+        variant="centered"
         size="sm"
         open={leaving !== null}
         onOpenChange={(next) => !next && setLeaving(null)}

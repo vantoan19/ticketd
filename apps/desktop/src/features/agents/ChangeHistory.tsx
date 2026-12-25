@@ -192,6 +192,7 @@ export function ChangeHistory({
     return (
       <DialogShell
         {...frame}
+        variant="centered"
         size="sm"
         primaryLabel="Review previous version"
         blockedReason={null}
@@ -201,21 +202,24 @@ export function ChangeHistory({
           onReview?.(earlier.changes);
         }}
       >
-        <Card
-          label="Current"
-          id={targetId}
-          changes={current.changes}
-          others={others}
-        />
-        <Card
-          label="Previous version"
-          id={targetId}
-          changes={earlier.changes}
-          others={others.map(({ label, was }) => ({ label, text: was }))}
-        />
-        <p className="agent-hint agent-drawn-dialog">
-          You can check the previous version before saving.
-        </p>
+        {/* One block, so the cards' margins meet as drawn. */}
+        <div>
+          <Card
+            label="Current"
+            id={targetId}
+            changes={current.changes}
+            others={others}
+          />
+          <Card
+            label="Previous version"
+            id={targetId}
+            changes={earlier.changes}
+            others={others.map(({ label, was }) => ({ label, text: was }))}
+          />
+          <p className="agent-hint agent-history-note">
+            You can check the previous version before saving.
+          </p>
+        </div>
       </DialogShell>
     );
   }
@@ -225,7 +229,13 @@ export function ChangeHistory({
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
       {/* Two panes with their own header and footer, which DialogShell's one
           footer cannot draw. */}
-      <DialogContent size="lg" variant="flush" showCloseButton={false}>
+      <DialogContent
+        size="lg"
+        variant="flush"
+        showCloseButton={false}
+        surface="centered"
+        data-agent-history=""
+      >
         <header className="agent-history-head">
           <DialogTitle>{frame.title}</DialogTitle>
           <DialogDescription className="sr-only">
@@ -297,7 +307,7 @@ export function ChangeHistory({
                     : `${plural(picked, "newer change")} will be kept in the history.`}
                 </span>
                 <Button
-                  variant="paper"
+                  variant="edge"
                   size="control"
                   disabled={inUse}
                   busy={busy}
