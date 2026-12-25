@@ -27,6 +27,12 @@ import { useWrote } from "@/lib/workspace-reads";
 import { fileIcon, kindLabel, typeNames } from "./artifact-words";
 import "./artifacts.css";
 
+/** "Spreadsheet" when every related Artifact is one, else "Artifact". */
+const relatedKind = (related: ArtifactSaveOptions["continuations"]) =>
+  new Set(related.map((each) => each.artifact_type)).size === 1
+    ? typeNames[related[0]!.artifact_type]
+    : "Artifact";
+
 /** Save one File as a new Artifact, or as the next version of a related one. */
 export function SaveArtifactDialog({
   source,
@@ -164,7 +170,7 @@ export function SaveArtifactDialog({
               ? `This Chat is linked to ${options.owner}.`
               : `This File is on ${options.owner}.`}{" "}
             {options.continuations.length > 0
-              ? `Continue a related ${typeNames[options.continuations[0]!.artifact_type]} or save it as a separate Artifact.`
+              ? `Continue a related ${relatedKind(options.continuations)} or save it as a separate Artifact.`
               : "Save it as an Artifact."}
           </p>
         )}
