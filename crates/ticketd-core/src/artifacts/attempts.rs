@@ -64,6 +64,8 @@ pub(super) const ATTEMPTS: Migration = Migration {
                 state TEXT NOT NULL,
                 reason TEXT,
                 error TEXT,
+                -- The failure kind of `error`, so interfaces choose their own words.
+                error_code TEXT,
                 pending TEXT,
                 version_id TEXT
             );
@@ -163,6 +165,10 @@ pub struct ArtifactAttempt {
     pub state: ArtifactAttemptState,
     pub reason: Option<ArtifactAttemptReason>,
     pub error: Option<String>,
+    /// The failure kind of a failed save, such as `disk_full`.
+    pub error_code: Option<String>,
+    /// The one line its version will keep.
+    pub note: Option<String>,
     /// Who is writing; absent when nobody said.
     pub agent: Option<String>,
     pub chat_id: Option<String>,
@@ -200,6 +206,8 @@ pub struct ArtifactAttemptDetail {
     pub files: Vec<ArtifactViewFile>,
     /// The declared list of a Design, including screens that have not arrived.
     pub design: Option<ArtifactDesign>,
+    /// The Chat writing it, while that Chat still exists.
+    pub chat: Option<crate::ArtifactOriginChat>,
 }
 
 /// What an attempt writes.
@@ -265,7 +273,6 @@ struct Record {
     design: Option<ArtifactDesign>,
     total: Option<u32>,
     primary: Option<String>,
-    note: Option<String>,
 }
 
 /// New contents on their way into an attempt.
@@ -286,7 +293,7 @@ const RECORDS: &str = "SELECT a.id, a.artifact_id, COALESCE(x.title, a.title), a
                 AND a.last_activity_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-10 minutes')
             THEN 'quiet' ELSE a.reason END,
         a.error, a.origin, a.chat_id, a.last_activity_at, a.done, a.unit, a.version_id,
-        a.summary, a.design, a.total, a.primary_member, a.note
+        a.summary, a.design, a.total, a.primary_member, a.note, a.error_code
      FROM artifact_attempts a LEFT JOIN artifacts x ON x.id = a.artifact_id";
 
 fn text_enum<T: serde::de::DeserializeOwned>(
@@ -323,7 +330,9 @@ fn record_row(row: &Row<'_>) -> rusqlite::Result<Record> {
             state: text_enum(row, 6)?.unwrap_or(ArtifactAttemptState::Unfinished),
             reason: text_enum(row, 7)?,
             error: row.get(8)?,
-            agent: origin.actor,
+            error_code: row.get(20)?,
+            note: row.get(19)?,
+            agent: origin.agent(),
             started_at: origin.created_at,
             chat_id: row.get(10)?,
             last_activity_at: row.get(11)?,
@@ -337,7 +346,6 @@ fn record_row(row: &Row<'_>) -> rusqlite::Result<Record> {
         design,
         total,
         primary: row.get(18)?,
-        note: row.get(19)?,
     })
 }
 
@@ -587,7 +595,7 @@ impl Workspace {
         };
         let base_members = base.map_or(&[][..], |version| &version.members);
         Ok(match &member.source {
-            ArtifactSource::Path(path) => {
+            ArtifactSource::Path(path) | ArtifactSource::ChatCopy { path, .. } => {
                 let filename = path.file_name().and_then(|name| name.to_str());
                 let digest = path_digest(path);
                 if let Some(found) = held.iter().chain(base_members).find(|kept| {
@@ -894,7 +902,7 @@ impl Workspace {
             require_writing(&record.attempt)?;
         }
         if !add.members.is_empty() {
-            name_members(&mut add.members)?;
+            name_members(&self.connection, &mut add.members)?;
         }
         let part = match (&record.design, &add.screen) {
             (Some(design), Some(screen)) => {
@@ -928,7 +936,9 @@ impl Workspace {
         // Everything that could be wrong with the input is refused before the save starts.
         for member in &add.members {
             match &member.source {
-                ArtifactSource::Path(path) => check_source(path)?,
+                ArtifactSource::Path(path) | ArtifactSource::ChatCopy { path, .. } => {
+                    check_source(path)?
+                }
                 ArtifactSource::File { id, revision } => {
                     attachment_revisions::pinnable_revision(
                         &self.connection,
@@ -992,14 +1002,8 @@ impl Workspace {
     ) -> Result<ArtifactAttempt, Error> {
         let root = self.attachment_directory()?;
         let mut incoming: Vec<Incoming> = Vec::with_capacity(add.members.len());
-        let mut known = held.to_vec();
         for member in &add.members {
-            let next = self.hold(&root, member, &known, base)?;
-            // Equal contents within one call are stored once too.
-            if next.folder.is_none() {
-                known.push(next.member.clone());
-            }
-            incoming.push(next);
+            incoming.push(self.hold(&root, member, held, base)?);
         }
         let mut published = Vec::new();
         let saved = write_scope::run(&self.connection, |tx| {
@@ -1043,7 +1047,7 @@ impl Workspace {
             dropped.extend(held.iter().map(|member| member.file_id.clone()));
             tx.execute(
                 "UPDATE artifact_attempts SET done = COALESCE(?2, done), state = 'writing',
-                     reason = NULL, error = NULL, pending = NULL,
+                     reason = NULL, error = NULL, error_code = NULL, pending = NULL,
                      last_activity_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                  WHERE id = ?1",
                 params![id, add.done],
@@ -1075,9 +1079,9 @@ impl Workspace {
         let pending = serde_json::to_string(pending)?;
         let written = self.connection.execute(
             "UPDATE artifact_attempts SET state = 'unfinished', reason = 'save_failed',
-                 error = ?2, pending = ?3
+                 error = ?2, pending = ?3, error_code = ?4
              WHERE id = ?1 AND state <> 'finished'",
-            params![id, error.to_string(), pending],
+            params![id, error.to_string(), pending, error.kind().code()],
         );
         if let Err(error) = written {
             // The caller still gets the first error; a full disk can refuse this too.
@@ -1317,7 +1321,7 @@ impl Workspace {
                 starting_version_id: predecessor
                     .or_else(|| start.as_ref().map(|start| start.version_id.clone())),
                 restored_from_id: None,
-                note: record.note.clone(),
+                note: record.attempt.note.clone(),
                 origin: origin.clone(),
                 primary: primary.to_owned(),
                 members,
@@ -1345,8 +1349,10 @@ impl Workspace {
                     version: version.clone(),
                 };
                 insert_artifact(tx, &artifact)?;
+                insert_version(tx, &artifact.id, &artifact.version)?;
                 artifact.id
             };
+            crate::chats::artifacts::saved(tx, &version.id, &[])?;
             finished(tx, &attempt.id, &version)?;
             tx.execute(
                 "UPDATE artifact_attempts SET artifact_id = ?2 WHERE id = ?1",
@@ -1390,7 +1396,7 @@ impl Workspace {
         write_scope::run(&self.connection, |tx| {
             require_open(&read_record(tx, id)?.attempt)?;
             tx.execute(
-                "UPDATE artifact_attempts SET state = 'writing', reason = NULL, error = NULL,
+                "UPDATE artifact_attempts SET state = 'writing', reason = NULL, error = NULL, error_code = NULL,
                      pending = NULL, chat_id = COALESCE(?2, chat_id),
                      last_activity_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                  WHERE id = ?1",
@@ -1417,10 +1423,37 @@ impl Workspace {
         match serde_json::from_str(&pending)? {
             Pending::Add(add) => self.add_part(id, add, true),
             Pending::Finish(finish) => {
-                self.finish(&Uuid::new_v4().to_string(), id, finish, true)?;
+                let saved = self.finish(&Uuid::new_v4().to_string(), id, finish, true)?;
+                if saved.status == ArtifactSaveStatus::Conflict {
+                    return Err(invalid(format!(
+                        "conflict: current is version {}, not the expected {}; nothing was saved and the attempt is kept",
+                        saved.artifact.current_version_id, saved.expected_version_id
+                    )));
+                }
                 Ok(read_record(&self.connection, id)?.attempt)
             }
         }
+    }
+
+    /// Finish a save that failed and then met a newer version, as the person chose.
+    pub fn save_failed_artifact_attempt_as(
+        &mut self,
+        request_id: &str,
+        id: &str,
+        finish: ArtifactAttemptFinish,
+    ) -> Result<ArtifactSave, Error> {
+        let _files = self.attachment_backup_lock()?;
+        let record = read_record(&self.connection, id)?;
+        if record.attempt.reason != Some(ArtifactAttemptReason::SaveFailed) {
+            return Err(invalid(format!(
+                "attempt {id} has no failed save to finish"
+            )));
+        }
+        let finish = ArtifactAttemptFinish {
+            agent: record.attempt.agent,
+            ..finish
+        };
+        self.finish(request_id, id, finish, true)
     }
 
     /// Remove an unfinished attempt and the contents only it holds.
@@ -1466,6 +1499,22 @@ impl Workspace {
                 })
                 .collect()
         })
+    }
+
+    fn attempt_chat(&self, chat_id: &str) -> Result<Option<crate::ArtifactOriginChat>, Error> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT id, title FROM chats WHERE id = ?1 AND trashed = 0",
+                [chat_id],
+                |row| {
+                    Ok(crate::ArtifactOriginChat {
+                        chat_id: row.get(0)?,
+                        title: row.get(1)?,
+                    })
+                },
+            )
+            .optional()?)
     }
 
     /// One attempt with its screens and Files.
@@ -1527,11 +1576,19 @@ impl Workspace {
                 })
             })
             .collect::<Result<_, Error>>()?;
+        let chat = record
+            .attempt
+            .chat_id
+            .as_deref()
+            .map(|chat_id| self.attempt_chat(chat_id))
+            .transpose()?
+            .flatten();
         Ok(ArtifactAttemptDetail {
             attempt: record.attempt,
             parts,
             files,
             design: record.design,
+            chat,
         })
     }
 
@@ -1557,7 +1614,7 @@ fn finished(tx: &Connection, id: &str, version: &ArtifactVersion) -> Result<(), 
         tx.execute(&format!("DELETE FROM {table} WHERE attempt_id = ?1"), [id])?;
     }
     tx.execute(
-        "UPDATE artifact_attempts SET state = 'finished', reason = NULL, error = NULL,
+        "UPDATE artifact_attempts SET state = 'finished', reason = NULL, error = NULL, error_code = NULL,
              pending = NULL, number = ?2, version_id = ?3,
              last_activity_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = ?1",

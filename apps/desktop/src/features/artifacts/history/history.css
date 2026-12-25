@@ -93,6 +93,9 @@
   align-items: center;
   gap: 4px;
 }
+.version-mark.is-unfinished > svg {
+  color: var(--icon-foreground);
+}
 .version-mark.is-approved {
   color: var(--icon-positive);
 }

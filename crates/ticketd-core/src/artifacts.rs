@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use crate::{
     ArtifactLibraryQuery, Attachment, AttachmentKind, AttachmentPurgeState, Error, RecordOrigin,
-    Workspace, artifact_heads, attachment_revisions, attachments, backup, backup_archive,
+    Workspace, artifact_heads, attachment_revisions, attachments, backup, backup_archive, chats,
     format::{ChangeToken::Moves, Storage, Table, named::Migration},
     provenance::{self, Kind},
     tags, write_scope,
@@ -48,8 +48,8 @@ pub use release::{
 };
 pub use review::{ArtifactAcceptance, ArtifactAvailability, ArtifactReview, MissingArtifactMember};
 pub use view::{
-    ArtifactContinuation, ArtifactSaveOptions, ArtifactView, ArtifactViewApproval,
-    ArtifactViewFile, ArtifactViewLink, ArtifactViewPin,
+    ArtifactContinuation, ArtifactSaveLink, ArtifactSaveOptions, ArtifactView,
+    ArtifactViewApproval, ArtifactViewFile, ArtifactViewLink, ArtifactViewPin,
 };
 pub use view_history::{ArtifactViewAcceptance, ArtifactViewVersion};
 
@@ -192,6 +192,13 @@ pub enum ArtifactSource {
     },
     /// The member with this name in the starting version, with its exact contents.
     Member(String),
+    /// A copy of a private Chat file, made by `Workspace::chat_file_copy`.
+    ChatCopy {
+        chat_id: String,
+        /// Names the file for retries; the copy's own path differs every time.
+        from: String,
+        path: PathBuf,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -559,11 +566,12 @@ fn normalize_summary(summary: Option<String>) -> Result<Option<String>, Error> {
 /// Name and check every member, and resolve which one opens first. `base_primary` is the
 /// starting version's primary, used when none is named.
 fn normalize_members(
+    connection: &Connection,
     members: &mut [NewArtifactMember],
     primary: Option<&str>,
     base_primary: Option<&str>,
 ) -> Result<String, Error> {
-    name_members(members)?;
+    name_members(connection, members)?;
     let named = |wanted: &str| {
         members
             .iter()
@@ -585,8 +593,9 @@ fn normalize_members(
     }
 }
 
-/// Name and check every member. Names are unique, whatever their case.
-fn name_members(members: &mut [NewArtifactMember]) -> Result<(), Error> {
+/// Name and check every member; one without a name takes its file's. Names are unique,
+/// whatever their case.
+fn name_members(connection: &Connection, members: &mut [NewArtifactMember]) -> Result<(), Error> {
     if members.is_empty() {
         return Err(invalid("add at least one member"));
     }
@@ -604,17 +613,20 @@ fn name_members(members: &mut [NewArtifactMember]) -> Result<(), Error> {
     for member in &mut *members {
         if member.name.is_none() {
             member.name = Some(match &member.source {
-                ArtifactSource::Path(path) => path
+                ArtifactSource::Path(path) | ArtifactSource::ChatCopy { path, .. } => path
                     .file_name()
                     .and_then(|name| name.to_str())
                     .ok_or_else(|| invalid("a member path must name a file"))?
                     .to_owned(),
                 ArtifactSource::Member(name) => name.clone(),
-                ArtifactSource::File { id, .. } => {
-                    return Err(invalid(format!(
-                        "give the member that uses File {id} a name"
-                    )));
-                }
+                ArtifactSource::File { id, .. } => connection
+                    .query_row(
+                        "SELECT original_filename FROM attachments WHERE id = ?1",
+                        [id],
+                        |row| row.get(0),
+                    )
+                    .optional()?
+                    .ok_or_else(|| invalid(format!("there is no File {id}")))?,
             });
         }
         let name = member.name.as_deref().unwrap_or_default();
@@ -639,6 +651,7 @@ fn source_text(source: &ArtifactSource) -> Result<String, Error> {
             None => format!("file:{id}"),
         },
         ArtifactSource::Member(name) => format!("member:{name}"),
+        ArtifactSource::ChatCopy { from, .. } => from.clone(),
     })
 }
 
@@ -695,7 +708,12 @@ impl Workspace {
         new.title = one_line(&new.title, "the title", TITLE_LIMIT)?;
         new.summary = normalize_summary(new.summary)?;
         new.note = normalize_note(new.note)?;
-        let primary = normalize_members(&mut new.members, new.primary.as_deref(), None)?;
+        let primary = normalize_members(
+            &self.connection,
+            &mut new.members,
+            new.primary.as_deref(),
+            None,
+        )?;
         let start = new.alternative_of.as_ref();
         let mut request = SaveRequest {
             operation: "save_artifact".into(),
@@ -755,6 +773,7 @@ impl Workspace {
             };
             insert_artifact(tx, &artifact)?;
             insert_version(tx, &artifact.id, &artifact.version)?;
+            chats::artifacts::saved(tx, &artifact.version.id, &new.members)?;
             Ok(artifact)
         })
     }
@@ -776,6 +795,7 @@ impl Workspace {
         let expected = revision.expected_version_id.clone();
         let base = self.artifact(artifact_id, Some(&expected))?.version;
         let primary = normalize_members(
+            &self.connection,
             &mut revision.members,
             revision.primary.as_deref(),
             Some(&base.primary),
@@ -859,6 +879,7 @@ impl Workspace {
                 members,
             };
             insert_version(tx, artifact_id, &version)?;
+            chats::artifacts::saved(tx, &version.id, &revision.members)?;
             if stale {
                 tx.execute(
                     "INSERT INTO artifact_kept_aside(version_id, artifact_id) VALUES (?1, ?2)",
@@ -943,6 +964,7 @@ impl Workspace {
                 members: source.members.clone(),
             };
             insert_version(tx, artifact_id, &version)?;
+            chats::artifacts::saved(tx, &version.id, &[])?;
             set_current(tx, artifact_id, &version.id)?;
             Ok(outcome(
                 ArtifactSaveStatus::Saved,
@@ -1111,7 +1133,9 @@ impl Workspace {
         let conflict = || Error::RequestConflict(request_id.to_owned());
         let stored: SaveRequest = serde_json::from_str(&previous).map_err(|_| conflict())?;
         for (index, (member, requested)) in members.iter().zip(&mut request.members).enumerate() {
-            if let ArtifactSource::Path(path) = &member.source {
+            if let ArtifactSource::Path(path) | ArtifactSource::ChatCopy { path, .. } =
+                &member.source
+            {
                 requested.sha256 = path_digest(path).or_else(|| {
                     stored
                         .members
@@ -1143,7 +1167,7 @@ impl Workspace {
         for (member, requested) in members.iter().zip(&mut request.members) {
             let name = member.name.as_deref().unwrap_or_default();
             let prepared = match &member.source {
-                ArtifactSource::Path(path) => {
+                ArtifactSource::Path(path) | ArtifactSource::ChatCopy { path, .. } => {
                     let new = self.stage_member(root, path)?;
                     requested.sha256 = Some(new.sha256().to_owned());
                     match base_member(name) {

@@ -203,7 +203,7 @@ pub enum ArtifactCommand {
         /// One member as ROLE=SOURCE or ROLE:NAME=SOURCE (repeatable). SOURCE is a path,
         /// which is copied into a new File, or an existing File as file:<ID>,
         /// file:<ID>~<REVISION> or its ticketd://attachment/ link. NAME defaults to the
-        /// path's filename and is required for an existing File
+        /// file's own name
         #[arg(long = "member", required = true, value_name = "ROLE[:NAME]=SOURCE")]
         members: Vec<String>,
         /// The member name that opens first; required with more than one member

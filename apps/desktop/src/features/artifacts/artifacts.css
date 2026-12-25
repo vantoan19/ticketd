@@ -169,6 +169,8 @@
   min-height: 0;
   overflow: auto;
   padding: 8px 8px 16px;
+  /* A row reached with the keyboard stops below the heading that stays. */
+  scroll-padding-top: 30px;
 }
 .artifacts-ledger[data-gallery] {
   display: grid;
@@ -181,18 +183,31 @@
   display: contents;
 }
 .artifacts-day {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
   grid-column: 1 / -1;
   align-items: center;
   min-height: 30px;
-  margin: 0 8px;
+  padding: 0 8px;
+  background: var(--background);
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   font-weight: 400;
   line-height: var(--text-ui-line);
 }
+.artifacts-day .artifacts-count {
+  margin-inline-start: 8px;
+}
 .artifacts-group + .artifacts-group > .artifacts-day {
   margin-top: 32px;
+}
+.artifacts-ledger[data-long]
+  .artifacts-group
+  + .artifacts-group
+  > .artifacts-day {
+  margin-top: 16px;
 }
 .artifact-entry {
   display: flex;
@@ -328,8 +343,25 @@
   background: var(--tooltip);
   color: var(--tooltip-foreground);
 }
+.artifact-cover.is-video {
+  display: grid;
+  grid-template: 100% / 100%;
+  place-items: center;
+}
+.artifact-cover.is-video > * {
+  grid-area: 1 / 1;
+}
+.artifact-cover.is-video > :is(img, video) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
 .artifact-cover.is-slide {
   align-items: flex-start;
+  justify-content: flex-start;
+}
+.artifact-cover.is-slide[data-drawn] {
+  justify-content: center;
   gap: 8%;
   padding-inline: 12%;
   background: color-mix(in srgb, var(--violet) 25%, var(--tooltip));
@@ -668,4 +700,12 @@
   width: 16px;
   height: 16px;
   margin: 0;
+}
+
+.artifact-save-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }

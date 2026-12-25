@@ -120,6 +120,7 @@ pub(crate) mod attachments;
 pub use attachments::{
     ChatAttachment, ChatAttachmentContent, ChatAttachmentPreview, SelectedChatFile,
 };
+pub(crate) mod artifacts;
 pub(crate) mod auto_link;
 pub(crate) use credit::migrate as migrate_credit;
 pub(crate) mod credit;
@@ -3526,6 +3527,7 @@ pub(crate) fn delete_where(
         "chat_link_suppressions",
         "chat_sub_agent_links",
         "chat_record_writes",
+        "chat_artifact_versions",
         "chat_changes",
         "chat_context_receipts",
         "chat_agent_requests",

@@ -50,6 +50,7 @@ const RECORDS: &[Storage] = &[
     crate::change_token::STORAGE,
     crate::chats::STORAGE,
     crate::chats::addressing::STORAGE,
+    crate::chats::artifacts::STORAGE,
     crate::chats::attachments::STORAGE,
     crate::chats::background_tasks::STORAGE,
     crate::chats::credit::STORAGE,

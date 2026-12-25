@@ -19,4 +19,5 @@ export const artifactView: ArtifactView = {
   archived: true,
   files: [],
   links: [],
+  chat: null,
 };

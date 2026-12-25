@@ -31,6 +31,7 @@ const entry = (id: string): ArtifactLibraryEntry => ({
   unresolved: false,
   incomplete: false,
   member_count: 1,
+  primary: "file.txt",
   primary_filename: "notes.bin",
   thumbnail: null,
 });
@@ -58,6 +59,7 @@ test("a newly saved Artifact leaves the one being read on screen", async () => {
     <TestReads signal={signal}>
       <ArtifactsPage
         places={{ recall: () => undefined, remember: () => {} }}
+        onOpenChat={() => {}}
         links={{ ticket: () => {}, plan: () => {}, document: () => {} }}
       />
     </TestReads>,

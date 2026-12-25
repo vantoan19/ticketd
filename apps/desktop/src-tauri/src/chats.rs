@@ -1315,6 +1315,9 @@ fn join_response_text(first: &str, next: &str) -> String {
 struct View {
     id: u64,
     chat: Chat,
+    /// Active turn shown from a live preview before its row drains to SQLite, so an
+    /// intervening `ChatRecord::Chat` cannot clobber `chat.active_turn` back to `None`.
+    preview_active_turn: Option<ticketd_core::ChatTurn>,
     seen_retry: watch::Receiver<bool>,
     live: ChatLive,
     tracker: Tracker,
@@ -2947,6 +2950,7 @@ impl Chats {
         let view = View {
             id,
             chat,
+            preview_active_turn: None,
             seen_retry: seen_pending,
             live: attached.live,
             tracker,
@@ -3255,7 +3259,12 @@ impl Chats {
                                 }
                                 view.tracker.note_background_task(&record);
                             }
-                            ChatRecord::Chat(chat) => {
+                            ChatRecord::Chat(mut chat) => {
+                                if chat.active_turn.is_none()
+                                    && let Some(preview) = &view.preview_active_turn
+                                {
+                                    chat.active_turn = Some(preview.clone());
+                                }
                                 view.chat = chat;
                                 view.around_stale = true;
                                 refresh_while_saving = true;
@@ -3264,6 +3273,13 @@ impl Chats {
                                 // A turn starting or ending changes no Chat record, so the
                                 // Chat's active turn is followed from the turn itself.
                                 if let ChatItem::Turn(turn) = &item {
+                                    if view
+                                        .preview_active_turn
+                                        .as_ref()
+                                        .is_some_and(|preview| preview.id == turn.id)
+                                    {
+                                        view.preview_active_turn = None;
+                                    }
                                     ended |= turn.state != ChatTurnState::Active;
                                     let ends_active = view.chat.active_turn.as_ref().map(|t| &t.id)
                                         == Some(&turn.id);
@@ -3307,7 +3323,15 @@ impl Chats {
                             }
                         }
                         if let ChatItem::Turn(turn) = item {
-                            view.chat.active_turn = Some(turn.clone());
+                            if turn.state == ChatTurnState::Active {
+                                view.preview_active_turn = Some(turn.clone());
+                                view.chat.active_turn = Some(turn.clone());
+                            } else if view.chat.active_turn.as_ref().map(|t| &t.id)
+                                == Some(&turn.id)
+                            {
+                                view.preview_active_turn = None;
+                                view.chat.active_turn = None;
+                            }
                         }
                         view.tracker.note_for_feed(item);
                         view.records.insert(item.id().to_owned(), item.clone());

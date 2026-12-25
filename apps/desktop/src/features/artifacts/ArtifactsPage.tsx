@@ -8,6 +8,7 @@ import { skip, usePagedRead, useRead } from "@/lib/workspace-reads";
 import { ArtifactDetails, type ArtifactLinkTargets } from "./ArtifactDetails";
 import { ArtifactLibrary } from "./ArtifactLibrary";
 import { artifactLibraryRead, artifactRead } from "./artifact-reads";
+import { ArtifactStage } from "./ArtifactStage";
 import {
   ARTIFACTS_PLACE_KEY,
   freshArtifactsPlace,
@@ -23,6 +24,14 @@ import { VersionHistory } from "./history/VersionHistory";
 import { RefreshFailed } from "./RefreshFailed";
 import { SaveArtifactDialog } from "./SaveArtifactDialog";
 import { useArtifactWrite } from "./use-artifact-write";
+import { AttemptStage, type AttemptActions } from "./writing/AttemptStage";
+import { NewAttemptViewer } from "./writing/NewAttemptViewer";
+import {
+  artifactAttemptRead,
+  artifactAttemptsRead,
+  artifactLibraryAttemptsRead,
+  useReadWhileWriting,
+} from "./writing/writing-reads";
 import "./artifacts.css";
 
 /** Below this width the library and the open Artifact take turns. */
@@ -43,12 +52,15 @@ export interface ArtifactsStore {
 export function ArtifactsPage({
   places,
   links,
+  onOpenChat,
   record = null,
   target = null,
   onRecord,
 }: {
   places: ArtifactsStore;
   links: ArtifactLinkTargets;
+  /** Open the Chat that was writing an attempt. */
+  onOpenChat: (chatId: string) => void;
   /** The Artifact that Back, Forward or a link names for this step. */
   record?: string | null;
   target?: ArtifactTarget | null;
@@ -69,9 +81,10 @@ export function ArtifactsPage({
     record,
     target,
     open: place.open,
-    onOpen: (open, choose) =>
+    onOpen: (open, choose, expand) =>
       change({
         open,
+        ...(expand && { expanded: true }),
         ...(choose && { history: true, details: false, discussion: false }),
       }),
     onRecord,
@@ -103,16 +116,43 @@ export function ArtifactsPage({
     ? suggested
     : entries?.[0]?.id;
   if (first !== suggested) setSuggested(first);
-  const openId = place.open?.id ?? (narrow ? undefined : first);
+  const openId = place.open ? place.open.id : narrow ? undefined : first;
+  const libraryAttempts = useRead(artifactLibraryAttemptsRead, filters, {
+    keepPreviousData: true,
+  });
+  const attempts = useRead(artifactAttemptsRead, openId || skip);
+  // An Artifact that is followed shows what is being written or was not saved.
+  const writing = place.open?.attempt
+    ? attempts.value?.find((each) => each.id === place.open?.attempt)
+    : place.open?.version
+      ? undefined
+      : (attempts.value?.find((each) => each.state === "writing") ??
+        attempts.value?.find((each) => each.reason === "save_failed"));
+  const created = useRead(
+    artifactAttemptRead,
+    place.open?.attempt && !place.open.id ? place.open.attempt : skip,
+  );
+  const listed = libraryAttempts.value ?? [];
+  useReadWhileWriting(
+    listed.some((each) => each.attempt.state === "writing") ||
+      writing?.state === "writing",
+    async () => {
+      await Promise.all([libraryAttempts.retry(), attempts.retry()]);
+    },
+  );
   const view = useRead(
     artifactRead,
     openId ? { id: openId, version: place.open?.version ?? null } : skip,
   );
 
-  const show = (id: string | null, version: string | null = null) => {
+  const show = (
+    id: string | null,
+    version: string | null = null,
+    attempt?: string,
+  ) => {
     setMember(null);
     change({
-      open: id ? { id, version } : null,
+      open: id !== null ? { id, version, ...(attempt && { attempt }) } : null,
       ...(id === null && {
         details: false,
         history: false,
@@ -146,6 +186,10 @@ export function ArtifactsPage({
   });
   const showLibrary = narrow ? !place.open : !place.expanded;
   const showViewer = narrow ? Boolean(place.open) : true;
+  // A new Artifact's attempt that was saved gives way to the Artifact.
+  const savedId =
+    created.value?.state === "finished" ? created.value.artifact_id : null;
+  if (savedId) show(savedId);
   const stale =
     (list.failure && list.value) || (view.failure && view.value)
       ? () => {
@@ -153,6 +197,18 @@ export function ArtifactsPage({
           void view.retry();
         }
       : null;
+
+  const attemptActions: AttemptActions = {
+    onOpenCurrent: () => {
+      if (view.value) show(view.value.id, view.value.current_version_id);
+    },
+    onKeep: () => {
+      if (writing) show(openId!, null, writing.id);
+    },
+    onSaved: (artifactId, versionId) => show(artifactId, versionId),
+    onDiscarded: () => show(openId || null),
+    onOpenChat,
+  };
 
   async function add() {
     const path = await chooseFile({ multiple: false, directory: false });
@@ -169,6 +225,11 @@ export function ArtifactsPage({
       {showLibrary && (
         <ArtifactLibrary
           list={list}
+          attempts={listed}
+          selectedAttempt={
+            place.open && !place.open.id ? (place.open.attempt ?? null) : null
+          }
+          onOpenAttempt={(id) => show("", null, id)}
           filters={place.filters}
           byProject={byProject}
           gallery={place.gallery}
@@ -187,10 +248,41 @@ export function ArtifactsPage({
           inert={narrow && (place.details || place.history || place.discussion)}
         >
           {failure && <FailureAlert size="compact" failure={failure} />}
-          {view.value ? (
+          {place.open && !place.open.id && place.open.attempt ? (
+            <NewAttemptViewer
+              detail={created}
+              narrow={narrow}
+              onBack={() => show(null)}
+              actions={attemptActions}
+            />
+          ) : view.value ? (
             <PreviewDiscussionContext.Provider value={discussion.preview}>
               <ArtifactViewer
                 discussionButton={discussion.button}
+                attempt={
+                  writing && {
+                    // While it is written or waits, the header names current.
+                    number:
+                      writing.state === "unfinished" &&
+                      writing.reason !== "save_failed"
+                        ? writing.number
+                        : undefined,
+                    stage: (
+                      <AttemptStage
+                        attempt={writing}
+                        view={view.value}
+                        outline={false}
+                        {...attemptActions}
+                      >
+                        <ArtifactStage
+                          view={view.value}
+                          expanded={place.expanded}
+                          entry={entry}
+                        />
+                      </AttemptStage>
+                    ),
+                  }
+                }
                 view={view.value}
                 member={member}
                 entry={entry}
@@ -284,6 +376,9 @@ export function ArtifactsPage({
       {place.history && view.value && showViewer && (
         <VersionHistory
           view={view.value}
+          attempts={attempts.value ?? []}
+          shownAttempt={writing?.id ?? null}
+          onAttempt={(id) => show(view.value!.id, null, id)}
           retrying={retrying}
           onVersion={(version) => show(view.value!.id, version)}
           onDialog={setDialog}

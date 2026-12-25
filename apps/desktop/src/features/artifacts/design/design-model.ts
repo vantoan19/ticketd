@@ -12,8 +12,12 @@ export type Destination = {
   location: DesignDestination;
 };
 
-/** Whether the version holds a destination's page yet. */
-export type FrameState = "ready" | "writing" | "missing";
+/**
+ * Whether there is a destination's page to draw: there, there but not in the
+ * open preview yet, being written, still to be written, or never written.
+ */
+export type FrameState =
+  "ready" | "loading" | "writing" | "planned" | "missing";
 
 /** Beyond this many destinations the overview draws one lane per flow. */
 const LARGE_DESIGN = 12;
@@ -279,3 +283,38 @@ export function fitScale({
 /** The scale of a lane thumbnail: seven frames across, within readable limits. */
 export const laneScale = (width: number, screenWidth: number) =>
   clamp(0.2, 0.3, (width - 48 - 120) / 7 / screenWidth);
+
+/**
+ * The grid that gives every screen of a Design being written its place: the
+ * largest scale at which all fit without scrolling, and small windows scroll.
+ */
+export function placesFit({
+  width,
+  height,
+  screen,
+  count,
+}: {
+  width: number;
+  height: number;
+  screen: { width: number; height: number };
+  count: number;
+}) {
+  const [best, columns] = [6, 4, 3, 2]
+    .map((columns) => {
+      const rows = Math.ceil(count / columns);
+      return [
+        Math.min(
+          (width - 48 - (columns - 1) * 24) / columns / screen.width,
+          (height - 120 - rows * 52) / rows / screen.height,
+        ),
+        columns,
+      ] as const;
+    })
+    .sort((a, b) => b[0] - a[0])[0]!;
+  if (best >= 0.2) return { columns, scale: Math.min(0.42, best) };
+  const narrow = width > 620 ? 4 : width > 400 ? 3 : 2;
+  return {
+    columns: narrow,
+    scale: (width - 48 - (narrow - 1) * 24) / narrow / screen.width,
+  };
+}

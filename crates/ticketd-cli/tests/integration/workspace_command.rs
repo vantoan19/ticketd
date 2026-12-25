@@ -1044,6 +1044,44 @@ fn restore_takes_the_workspace_from_a_warm_session_in_another_process() {
     assert_eq!(titles, ["Before"]);
 }
 
+/// The desktop checks at launch, beside its warm session, whether the format needs an
+/// upgrade. That check must keep the session's SQLite locks: without them a CLI command
+/// takes itself for the last user, deletes the WAL, and the session's next writes are lost.
+#[test]
+fn a_command_beside_a_warm_session_keeps_what_the_session_writes_next() {
+    let dir = tempfile::tempdir().unwrap();
+    run(dir.path(), &["create", "Before"]);
+    let path = dir.path().join("workspace.sqlite3");
+    let session = ticketd_core::WorkspaceSession::for_file(&path).unwrap();
+    drop(session.workspace().unwrap());
+    assert_eq!(
+        ticketd_core::Workspace::check_upgrade_needed(&path),
+        ticketd_core::WorkspaceUpgradeCheck::None
+    );
+
+    session
+        .write(|workspace| workspace.create_ticket("Before the command").map(drop))
+        .unwrap();
+    run(dir.path(), &["list"]);
+    assert!(dir.path().join("workspace.sqlite3-wal").exists());
+    session
+        .write(|workspace| workspace.create_ticket("After the command").map(drop))
+        .unwrap();
+
+    let listed: serde_json::Value = serde_json::from_str(&run(dir.path(), &["list"])).unwrap();
+    let mut titles: Vec<_> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|ticket| ticket["title"].as_str().unwrap())
+        .collect();
+    titles.sort_unstable();
+    assert_eq!(
+        titles,
+        ["After the command", "Before", "Before the command"]
+    );
+}
+
 #[test]
 fn document_lists_carry_each_rows_plans_tickets_and_unopened_state() {
     let dir = tempfile::tempdir().unwrap();

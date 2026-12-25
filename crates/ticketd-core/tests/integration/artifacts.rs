@@ -249,6 +249,30 @@ fn pinned_file(desk: &Desk, workspace: &mut Workspace) -> (String, Artifact) {
 const PINNED: &[(&str, &str, &str)] = &[("cover.png", "cover", "cover two")];
 
 #[test]
+fn a_file_saved_without_a_member_name_keeps_its_own() {
+    let (desk, mut workspace) = Desk::new();
+    let file = workspace
+        .import_attachment("import", desk.file("guide.pdf", "guide"), None)
+        .unwrap();
+    let member = NewArtifactMember {
+        name: None,
+        role: "primary".into(),
+        source: ArtifactSource::File {
+            id: file.id,
+            revision: None,
+        },
+    };
+    let saved = workspace
+        .save_artifact("save-1", design(vec![member], None))
+        .unwrap();
+    assert_eq!(saved.version.primary, "guide.pdf");
+    assert_eq!(
+        contents(&workspace, &saved),
+        expected(&[("guide.pdf", "primary", "guide")])
+    );
+}
+
+#[test]
 fn a_quick_repeat_save_and_history_expiry_keep_the_pinned_payload() {
     let (desk, mut workspace) = Desk::new();
     let (file, saved) = pinned_file(&desk, &mut workspace);

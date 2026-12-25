@@ -134,8 +134,9 @@ export function CleanupDialog({
       {confirming ? (
         <div className="version-say">
           <p>
-            {named(numbers)} of {view.title} will be removed for good. They
-            can’t be opened or restored again.
+            {named(numbers)} of {view.title} will be removed for good.{" "}
+            {numbers.length === 1 ? "It" : "They"} can’t be opened or restored
+            again.
           </p>
           <p className="version-sub" role="status">
             {size === undefined

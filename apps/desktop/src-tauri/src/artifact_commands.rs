@@ -1,29 +1,47 @@
 //! Artifacts: deliverables saved as complete versions of exact Files.
 
+use crate::artifact_organize_commands::ArtifactOwnerInput;
 use crate::{BridgeFailure, open_workspace};
 use serde::{Deserialize, Serialize};
 use ticketd_core::{
-    ArtifactCleanup, ArtifactEdit, ArtifactLibraryFilters, ArtifactLibraryPage,
-    ArtifactLibraryQuery, ArtifactReleaseOutcome, ArtifactSaveOptions, ArtifactSaveStatus,
-    ArtifactSource, ArtifactType, ArtifactView, ArtifactViewVersion, NewArtifact,
-    NewArtifactMember,
+    ArtifactCard, ArtifactCleanup, ArtifactEdit, ArtifactLibraryFilters, ArtifactLibraryPage,
+    ArtifactLibraryQuery, ArtifactPin, ArtifactReleaseOutcome, ArtifactSaveOptions,
+    ArtifactSaveStatus, ArtifactSource, ArtifactType, ArtifactView, ArtifactViewVersion,
+    ChatArtifact, ChatArtifactFile, ChatFileCopy, NewArtifact, NewArtifactMember, Workspace,
 };
 
-/// Where a saved File comes from: one the Workspace already manages, or one chosen on disk.
+/// Where a saved File comes from: one the Workspace already manages, one chosen on disk,
+/// or a private file of a Chat, which this save copies in.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum ArtifactSourceInput {
-    File { id: String },
-    Path { path: String },
+    File {
+        id: String,
+    },
+    Path {
+        path: String,
+    },
+    ChatFile {
+        chat_id: String,
+        file: ChatArtifactFile,
+    },
 }
 
-impl From<ArtifactSourceInput> for ArtifactSource {
-    fn from(source: ArtifactSourceInput) -> Self {
-        match source {
-            ArtifactSourceInput::File { id } => Self::File { id, revision: None },
-            ArtifactSourceInput::Path { path } => Self::Path(path.into()),
-        }
+impl ArtifactSourceInput {
+    /// The member source, with the copy that holds a Chat file's bytes until saved.
+    fn resolve(
+        self,
+        workspace: &Workspace,
+    ) -> Result<(ArtifactSource, Option<ChatFileCopy>), ticketd_core::Error> {
+        Ok(match self {
+            Self::File { id } => (ArtifactSource::File { id, revision: None }, None),
+            Self::Path { path } => (ArtifactSource::Path(path.into()), None),
+            Self::ChatFile { chat_id, file } => {
+                let copy = workspace.chat_file_copy(&chat_id, &file)?;
+                (copy.source.clone(), Some(copy))
+            }
+        })
     }
 }
 
@@ -34,6 +52,8 @@ pub(crate) struct ArtifactSaveInput {
     title: String,
     artifact_type: ArtifactType,
     source: ArtifactSourceInput,
+    /// A record to link the new Artifact to.
+    link: Option<ArtifactOwnerInput>,
 }
 
 /// A change to an Artifact that adds no version.
@@ -81,6 +101,20 @@ fn artifact_open(id: String, version_id: Option<String>) -> Result<ArtifactView,
 }
 
 #[tauri::command]
+fn chat_artifacts(chat_id: String) -> Result<Vec<ChatArtifact>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.chat_artifacts(&chat_id))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn artifact_card(id: String, version_id: String) -> Result<Option<ArtifactCard>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.artifact_card(&id, &version_id))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
 fn artifact_versions(id: String) -> Result<Vec<ArtifactViewVersion>, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.artifact_view_versions(&id))
@@ -95,6 +129,9 @@ fn artifact_save_options(
         ArtifactSourceInput::File { id } => open_workspace()
             .and_then(|w| w.artifact_save_options(&id))
             .map_err(BridgeFailure::from),
+        ArtifactSourceInput::ChatFile { chat_id, file } => open_workspace()
+            .and_then(|w| w.chat_artifact_save_options(&chat_id, &file))
+            .map_err(BridgeFailure::from),
         ArtifactSourceInput::Path { path } => {
             let filename = std::path::Path::new(&path)
                 .file_name()
@@ -105,6 +142,7 @@ fn artifact_save_options(
                 filename,
                 owner: None,
                 continuations: Vec::new(),
+                links: Vec::new(),
             })
         }
     }
@@ -117,6 +155,7 @@ fn save_artifact(
 ) -> Result<ArtifactView, BridgeFailure> {
     open_workspace()
         .and_then(|mut w| {
+            let (source, _copy) = input.source.resolve(&w)?;
             let saved = w.save_artifact(
                 &request_id,
                 NewArtifact {
@@ -126,7 +165,7 @@ fn save_artifact(
                     members: vec![NewArtifactMember {
                         name: None,
                         role: "primary".into(),
-                        source: input.source.into(),
+                        source,
                     }],
                     primary: None,
                     agent: None,
@@ -134,6 +173,10 @@ fn save_artifact(
                     note: None,
                 },
             )?;
+            // A retry replays the save above and then makes the same link.
+            if let Some(owner) = input.link {
+                w.link_artifact(&saved.id, &owner.into(), &ArtifactPin::Default, None)?;
+            }
             w.artifact_view(&saved.id, None)
         })
         .map_err(BridgeFailure::from)
@@ -148,13 +191,9 @@ fn add_artifact_version(
 ) -> Result<ArtifactVersionSave, BridgeFailure> {
     open_workspace()
         .and_then(|mut w| {
-            let save = w.replace_artifact_primary(
-                &request_id,
-                &id,
-                &expected_version_id,
-                source.into(),
-                None,
-            )?;
+            let (source, _copy) = source.resolve(&w)?;
+            let save =
+                w.replace_artifact_primary(&request_id, &id, &expected_version_id, source, None)?;
             Ok(ArtifactVersionSave {
                 status: save.status,
                 draft_version_id: (save.status == ArtifactSaveStatus::Conflict)
@@ -292,6 +331,8 @@ command_family![
     artifact_library: blocking,
     artifact_library_filters: blocking,
     artifact_open: blocking,
+    chat_artifacts: blocking,
+    artifact_card: blocking,
     artifact_versions: blocking,
     artifact_save_options: blocking,
     save_artifact: blocking,

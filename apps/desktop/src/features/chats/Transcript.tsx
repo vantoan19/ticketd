@@ -9,6 +9,7 @@ import {
   MessageRecipient,
   MessageReferenceList,
 } from "@/features/chats/AgentParts";
+import { TurnArtifactCards } from "@/features/artifacts/chat/TurnArtifactCards";
 import { renderedLines } from "@/components/ui/rendered-lines";
 import { failureText } from "@/lib/api/describe-failure";
 import {
@@ -579,11 +580,13 @@ const Response = memo(function Response({
   item,
   harness,
   save,
+  artifactCards,
 }: {
   item: ItemOf<"response">;
   harness: string;
   /** Set on a turn's final response: its menu offers Save as Document. */
   save?: () => void;
+  artifactCards?: boolean;
 }) {
   // Streamed text fades in chunk by chunk as it arrives; no typewriter.
   const visible = useContext(ChatPresentationVisible);
@@ -597,7 +600,11 @@ const Response = memo(function Response({
       <Arrives id={item.id} className="flex flex-col">
         <ResponseMenu item={item} save={save}>
           <span className="chat-reply-author">{harness}</span>
-          <TranscriptMarkdown source={item.text} chunkStarts={chunkStarts} />
+          <TranscriptMarkdown
+            source={item.text}
+            chunkStarts={chunkStarts}
+            artifactCards={artifactCards}
+          />
         </ResponseMenu>
         {item.state === "partial" && (
           <p className="chat-fine">
@@ -2077,6 +2084,7 @@ const TurnView = memo(function TurnView({
         <div data-anchor={turn.final.id}>
           <Response
             item={turn.final}
+            artifactCards
             harness={harness}
             {...(!readOnly && {
               save: () => actions.saveAsDocument(turn.final!),
@@ -2084,6 +2092,11 @@ const TurnView = memo(function TurnView({
           />
         </div>
       )}
+      <TurnArtifactCards
+        chatId={chatId}
+        saves={turn.saves}
+        response={turn.final?.text}
+      />
       {/* Below the response, in order: the stop marker, then #367's changed
           files row, then #364's records row. */}
       {turn.marker && (

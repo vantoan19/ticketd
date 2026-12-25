@@ -8,8 +8,9 @@ use std::{
 use rusqlite::Connection;
 use ticketd_core::{
     Artifact, ArtifactAttempt, ArtifactAttemptAdd, ArtifactAttemptFinish, ArtifactAttemptReason,
-    ArtifactAttemptState, ArtifactAttemptTarget, ArtifactRevision, ArtifactSaveStatus,
-    ArtifactSource, ArtifactType, NewArtifact, NewArtifactAttempt, NewArtifactMember, Workspace,
+    ArtifactAttemptState, ArtifactAttemptTarget, ArtifactLibraryQuery, ArtifactRevision,
+    ArtifactSaveStatus, ArtifactSource, ArtifactType, NewArtifact, NewArtifactAttempt,
+    NewArtifactMember, Workspace,
 };
 
 const SCREENS: usize = 12;
@@ -253,6 +254,7 @@ fn a_failed_save_is_recorded_and_save_again_stores_only_what_is_missing() {
         Some(ArtifactAttemptReason::SaveFailed)
     );
     assert!(detail.attempt.error.unwrap().contains("disk is full"));
+    assert!(detail.attempt.error_code.is_some());
     assert_eq!(detail.attempt.done, 8);
     assert!(detail.files.iter().all(|file| file.missing.is_none()));
     assert_eq!(desk.folders(), folders);
@@ -339,6 +341,62 @@ fn finishing_after_current_moved_keeps_the_attempt_for_a_choice() {
 }
 
 #[test]
+fn an_overtaken_attempt_can_become_a_separate_alternative() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.start(&mut workspace, &artifact).id;
+    for screen in 1..=SCREENS {
+        desk.add(&mut workspace, &id, screen).unwrap();
+    }
+    let newer = desk.revise(&mut workspace, &artifact, "by the person");
+
+    let saved = workspace
+        .finish_artifact_attempt(
+            "alternative",
+            &id,
+            ArtifactAttemptFinish {
+                alternative: true,
+                title: Some("Second try".into()),
+                ..ArtifactAttemptFinish::default()
+            },
+        )
+        .unwrap()
+        .artifact;
+
+    assert_eq!(
+        (saved.title.as_str(), saved.version.number),
+        ("Second try", 1)
+    );
+    assert_eq!(saved.alternative_of.as_ref(), Some(&artifact.id));
+    assert_eq!(saved.version.members.len(), SCREENS + 1);
+    assert_eq!(workspace.artifact(&artifact.id, None).unwrap(), newer);
+}
+
+#[test]
+fn saving_a_failed_finish_again_says_when_current_moved_meanwhile() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.start(&mut workspace, &artifact).id;
+    for screen in 1..=SCREENS {
+        desk.add(&mut workspace, &id, screen).unwrap();
+    }
+    let database = Connection::open(desk.database()).unwrap();
+    database
+        .execute_batch(
+            "CREATE TRIGGER disk_full BEFORE INSERT ON artifact_versions
+             BEGIN SELECT RAISE(ABORT, 'disk is full'); END;",
+        )
+        .unwrap();
+    assert!(finish(&mut workspace, &id).is_err());
+    database.execute_batch("DROP TRIGGER disk_full").unwrap();
+    let newer = desk.revise(&mut workspace, &artifact, "by the person");
+
+    let error = workspace.retry_artifact_attempt(&id).unwrap_err();
+
+    assert!(error.to_string().contains("conflict"), "{error}");
+    assert_eq!(read(&workspace, &id).done, SCREENS as u32);
+    assert_eq!(workspace.artifact(&artifact.id, None).unwrap(), newer);
+}
+
+#[test]
 fn a_restored_workspace_keeps_the_screens_and_calls_the_attempt_unfinished() {
     let (desk, mut workspace, artifact) = Desk::new();
     let id = desk.eight(&mut workspace, &artifact);
@@ -361,4 +419,25 @@ fn a_restored_workspace_keeps_the_screens_and_calls_the_attempt_unfinished() {
         b"<p>screen 1</p>"
     );
     assert!(session.read(&copy, "s9.html").is_err());
+}
+
+#[test]
+fn the_library_lists_an_attempt_by_the_query_its_artifact_matches() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.eight(&mut workspace, &artifact);
+    let listed = |workspace: &Workspace, text: &str, author: Option<&str>| {
+        workspace
+            .artifact_library_attempts(&ArtifactLibraryQuery {
+                text: text.into(),
+                author: author.map(str::to_owned),
+                ..ArtifactLibraryQuery::default()
+            })
+            .unwrap()
+    };
+
+    let found = listed(&workspace, "checkout", Some("designer"));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].attempt.id, id);
+    assert_eq!(found[0].entry.as_ref().unwrap().id, artifact.id);
+    assert!(listed(&workspace, "lookbook", None).is_empty());
 }

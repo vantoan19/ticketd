@@ -13,6 +13,7 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
+import { ArtifactPageNavigation } from "../chat/artifact-open";
 import type { ViewerPlace } from "../viewer-place";
 import "./organize.css";
 
@@ -24,6 +25,8 @@ export interface ArtifactDestination {
   entry?: ViewerPlace | undefined;
   /** Saves compete to be current: the version history asks which one to continue. */
   choose?: boolean;
+  /** Arrive with the library out of the way. */
+  expanded?: boolean;
 }
 
 type Stopped =
@@ -139,7 +142,9 @@ export function ArtifactLinks({
   return (
     <ArtifactNavigation.Provider value={(uri) => void follow(uri)}>
       <ArtifactOpener.Provider value={(id) => onOpen({ id, version: null })}>
-        {children}
+        <ArtifactPageNavigation value={onOpen}>
+          {children}
+        </ArtifactPageNavigation>
       </ArtifactOpener.Provider>
       {stopped && (
         <LinkStop

@@ -1,4 +1,6 @@
-import type { CSSProperties, ReactNode } from "react";
+import { use, type CSSProperties, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { DockedViewBar } from "./docked-view-bar";
 import "./view-bar.css";
 
 /**
@@ -21,6 +23,21 @@ export function ViewBar({
   stageWidth?: number;
   children: ReactNode;
 }) {
+  const docked = use(DockedViewBar);
+  if (docked)
+    return (
+      docked.host &&
+      createPortal(
+        <div
+          role="group"
+          aria-label={`${label} of ${docked.label}`}
+          className="view-bar-docked"
+        >
+          {children}
+        </div>,
+        docked.host,
+      )
+    );
   return (
     <div
       className="view-bar-dock"

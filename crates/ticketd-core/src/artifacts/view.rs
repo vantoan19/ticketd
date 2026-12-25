@@ -6,7 +6,8 @@ use serde::Serialize;
 
 use crate::{
     Artifact, ArtifactLookup, ArtifactMatchKind, ArtifactRevision, ArtifactSave, ArtifactSource,
-    ArtifactType, AttachmentHome, Error, NewArtifactMember, Workspace,
+    ArtifactType, AttachmentHome, ChatArtifactFile, ChatLinkKind, Error, NewArtifactMember,
+    Workspace,
     artifact_links::{ArtifactReference, ArtifactTarget},
 };
 
@@ -95,6 +96,8 @@ pub struct ArtifactView {
     pub archived: bool,
     pub files: Vec<ArtifactViewFile>,
     pub links: Vec<ArtifactViewLink>,
+    /// The Chat on this computer the shown version came from.
+    pub chat: Option<crate::ArtifactOriginChat>,
 }
 
 /// A related Artifact that a File could continue.
@@ -116,6 +119,19 @@ pub struct ArtifactSaveOptions {
     /// The ticket reference or Document title that holds the File.
     pub owner: Option<String>,
     pub continuations: Vec<ArtifactContinuation>,
+    /// Records the new Artifact can be linked to: the Chat's tickets and Plans.
+    pub links: Vec<ArtifactSaveLink>,
+}
+
+/// A record offered as the place to link a newly saved Artifact.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ArtifactSaveLink {
+    #[cfg_attr(feature = "desktop-bindings", ts(type = "\"ticket\" | \"plan\""))]
+    pub kind: String,
+    /// The ticket reference or Plan ID.
+    pub record: String,
+    pub label: String,
 }
 
 impl ArtifactType {
@@ -252,14 +268,16 @@ impl Workspace {
                 });
             }
         }
+        let chat = self.artifact_origin_chat(&version.id)?;
         Ok(ArtifactView {
+            chat,
             next_number: super::next_number(&self.connection, &id, current.number)?,
             id,
             title,
             summary,
             artifact_type,
             tags,
-            created_by: origin.actor,
+            created_by: origin.agent(),
             updated_at: current.origin.created_at,
             current_number: current.number,
             current_version_id,
@@ -302,19 +320,7 @@ impl Workspace {
             None => None,
         };
         let continuations = if owner.is_some() {
-            self.find_artifact(&lookup)?
-                .candidates
-                .into_iter()
-                .filter(|candidate| candidate.kind == ArtifactMatchKind::Direct)
-                .filter_map(|candidate| {
-                    Some(ArtifactContinuation {
-                        artifact_id: candidate.artifact_id,
-                        title: candidate.title,
-                        artifact_type: candidate.artifact_type,
-                        current_version_id: candidate.current_version_id?,
-                    })
-                })
-                .collect()
+            self.direct_continuations(&lookup)?
         } else {
             Vec::new()
         };
@@ -323,7 +329,86 @@ impl Workspace {
             filename,
             owner,
             continuations,
+            links: Vec::new(),
         })
+    }
+
+    /// The same choices for a private Chat file: related Artifacts are the ones directly
+    /// linked to the Chat's ticket or Plan, and those records can take the new one.
+    pub fn chat_artifact_save_options(
+        &self,
+        chat_id: &str,
+        file: &ChatArtifactFile,
+    ) -> Result<ArtifactSaveOptions, Error> {
+        let copy = self.chat_file_copy(chat_id, file)?;
+        let mut links = Vec::new();
+        for record in self.chat_linked_records(chat_id)? {
+            if record.trashed {
+                continue;
+            }
+            let (kind, key) = match (record.kind, record.reference) {
+                (ChatLinkKind::Ticket, Some(reference)) => ("ticket", reference),
+                (ChatLinkKind::Plan, _) => ("plan", record.id),
+                _ => continue,
+            };
+            links.push(ArtifactSaveLink {
+                kind: kind.to_owned(),
+                label: if kind == "ticket" {
+                    key.clone()
+                } else {
+                    record.title
+                },
+                record: key,
+            });
+        }
+        let mut owner = None;
+        let mut continuations = Vec::new();
+        for link in &links {
+            let mut lookup = ArtifactLookup {
+                targets: Vec::new(),
+                ticket: None,
+                plan: None,
+                document: None,
+                query: None,
+                artifact_type: None,
+            };
+            match link.kind.as_str() {
+                "ticket" => lookup.ticket = Some(link.record.clone()),
+                _ => lookup.plan = Some(link.record.clone()),
+            }
+            continuations = self.direct_continuations(&lookup)?;
+            if !continuations.is_empty() {
+                owner = Some(link.label.clone());
+                break;
+            }
+        }
+        Ok(ArtifactSaveOptions {
+            suggested_type: ArtifactType::suggest(&copy.filename),
+            filename: copy.filename,
+            owner,
+            continuations,
+            links,
+        })
+    }
+
+    fn direct_continuations(
+        &self,
+        lookup: &ArtifactLookup,
+    ) -> Result<Vec<ArtifactContinuation>, Error> {
+        Ok(self
+            .find_artifact(lookup)?
+            .candidates
+            .into_iter()
+            .filter(|candidate| candidate.kind == ArtifactMatchKind::Direct)
+            .filter_map(|candidate| {
+                Some(ArtifactContinuation {
+                    artifact_id: candidate.artifact_id,
+                    title: candidate.title,
+                    artifact_type: candidate.artifact_type,
+                    current_version_id: candidate.current_version_id?,
+                })
+            })
+            .collect())
     }
 
     /// Save the next version with `source` as the primary File and every other File kept.

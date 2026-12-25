@@ -48,6 +48,8 @@ import {
 import { ReadsContext } from "@/lib/workspace-reads/reads-context";
 import { TabsPanel, type TabsPanelItem } from "@/features/tabs/TabsPanel";
 import { RecordTabStage } from "@/features/tabs/RecordTabStage";
+import { ArtifactTabIcon } from "@/features/artifacts/chat/ArtifactTabIcon";
+import { pinned } from "@/features/artifacts/chat/pinned-tab";
 import { isEditablePanelTarget } from "@/features/tabs/tab-targets";
 import { useOptionalMainObjectTabs } from "@/features/tabs/main-object-tabs-context";
 import type { RecordTabTarget } from "@/features/tabs/record-tab-navigation";
@@ -92,6 +94,7 @@ function tabIcon(
     case "background-task":
       return <DesktopIcon name="Terminal" size={15} />;
     case "record":
+      if (tab.recordKind === "artifact") return <ArtifactTabIcon id={tab.id} />;
       if (tab.recordKind === "ticket") {
         const ref = tab.reference ?? tab.id;
         return (
@@ -616,6 +619,10 @@ export function ChatTabsPanel({
                         store.update(tab.key, retitled(title))
                       }
                       onCloseTab={() => store.close(tab.key)}
+                      version={tab.version}
+                      onVersion={(version) =>
+                        store.update(tab.key, pinned(version))
+                      }
                     />
                   ) : (
                     <ChatFileStage

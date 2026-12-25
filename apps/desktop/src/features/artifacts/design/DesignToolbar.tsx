@@ -20,6 +20,7 @@ export function DesignToolbar({
   selection,
   canGoBack,
   incomplete,
+  playHint = "Retry the missing File to play.",
   outlineOpen,
   outlineToggle,
   onToggleOutline,
@@ -36,6 +37,8 @@ export function DesignToolbar({
   selection: Selection;
   canGoBack: boolean;
   incomplete: boolean;
+  /** Why Play is off. */
+  playHint?: string | undefined;
   outlineOpen: boolean;
   outlineToggle: Ref<HTMLButtonElement>;
   onToggleOutline: () => void;
@@ -87,24 +90,8 @@ export function DesignToolbar({
               value={focus ? "focus" : "overview"}
               onValueChange={onMode}
               options={[
-                {
-                  value: "overview",
-                  label: "Overview",
-                  icon: (
-                    <span className="design-mode-icon">
-                      <DesktopIcon name="Layers" />
-                    </span>
-                  ),
-                },
-                {
-                  value: "focus",
-                  label: "Focus",
-                  icon: (
-                    <span className="design-mode-icon">
-                      <DesktopIcon name="Frame" />
-                    </span>
-                  ),
-                },
+                { value: "overview", label: "Overview" },
+                { value: "focus", label: "Focus" },
               ]}
             />
           </span>
@@ -176,7 +163,7 @@ export function DesignToolbar({
           <Button
             size="compact"
             disabled={incomplete}
-            title={incomplete ? "Retry the missing File to play." : undefined}
+            title={incomplete ? playHint : undefined}
             onClick={onPlay}
           >
             <DesktopIcon name="Play" size={13} />

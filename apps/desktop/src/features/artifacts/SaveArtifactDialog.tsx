@@ -27,6 +27,12 @@ import { useWrote } from "@/lib/workspace-reads";
 import { fileIcon, kindLabel, typeNames } from "./artifact-words";
 import "./artifacts.css";
 
+/** "Spreadsheet" when every related Artifact is one, else "Artifact". */
+const relatedKind = (related: ArtifactSaveOptions["continuations"]) =>
+  new Set(related.map((each) => each.artifact_type)).size === 1
+    ? typeNames[related[0]!.artifact_type]
+    : "Artifact";
+
 /** Save one File as a new Artifact, or as the next version of a related one. */
 export function SaveArtifactDialog({
   source,
@@ -44,6 +50,8 @@ export function SaveArtifactDialog({
   const [options, setOptions] = useState<ArtifactSaveOptions>();
   const [type, setType] = useState<ArtifactType>();
   const [title, setTitle] = useState("");
+  // The record a Chat's File is also linked to; none unless chosen.
+  const [linked, setLinked] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -80,6 +88,7 @@ export function SaveArtifactDialog({
     }
   }
   const chosen = type ?? options?.suggested_type ?? "file";
+  const link = options?.links.find((each) => each.record === linked);
   return (
     <DialogShell
       open
@@ -114,10 +123,11 @@ export function SaveArtifactDialog({
       }
       onSubmit={() =>
         void run(() =>
-          artifacts.save(requestFor(`new ${chosen} ${title}`), {
+          artifacts.save(requestFor(`new ${chosen} ${title} ${linked}`), {
             title: title.trim(),
             artifact_type: chosen,
             source,
+            link: link ? { kind: link.kind, record: link.record } : null,
           }),
         )
       }
@@ -156,9 +166,11 @@ export function SaveArtifactDialog({
         )}
         {options?.owner && (
           <p className="artifact-save-note">
-            This File is on {options.owner}.{" "}
+            {source.kind === "chat_file"
+              ? `This Chat is linked to ${options.owner}.`
+              : `This File is on ${options.owner}.`}{" "}
             {options.continuations.length > 0
-              ? `Continue a related ${typeNames[options.continuations[0]!.artifact_type]} or save it as a separate Artifact.`
+              ? `Continue a related ${relatedKind(options.continuations)} or save it as a separate Artifact.`
               : "Save it as an Artifact."}
           </p>
         )}
@@ -205,6 +217,18 @@ export function SaveArtifactDialog({
             onChange={(event) => setTitle(event.target.value)}
           />
         </label>
+        {options?.links.map((each) => (
+          <label key={each.record} className="artifact-save-link">
+            <input
+              type="checkbox"
+              checked={linked === each.record}
+              onChange={(event) =>
+                setLinked(event.target.checked ? each.record : undefined)
+              }
+            />
+            Link to {each.label}
+          </label>
+        ))}
       </div>
     </DialogShell>
   );

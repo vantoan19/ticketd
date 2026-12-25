@@ -1,12 +1,16 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader } from "@/components/ui/list-header";
 import type { ArtifactView } from "@/lib/api/artifacts";
+import { skip, useRead } from "@/lib/workspace-reads";
 import { ArchivedStrip } from "./organize/ArchivedStrip";
 import { fileIcon, typeIcons } from "./artifact-words";
 import { ArtifactFilePreview } from "./ArtifactFilePreview";
 import { ArtifactStage } from "./ArtifactStage";
+import { artifactVersionsRead } from "./artifact-reads";
+import { ArtifactComparison } from "./compare/ArtifactComparison";
+import { comparedFile, comparisonStart } from "./compare/compare-model";
 import type { ViewerPlace } from "./viewer-place";
 import { EarlierVersion } from "./history/EarlierVersion";
 import type { HistoryDialog } from "./history/HistoryDialogs";
@@ -30,6 +34,7 @@ export function ArtifactViewer({
   onExpanded,
   onFavorite,
   onRestored,
+  attempt,
 }: {
   view: ArtifactView;
   /** The File shown instead of the viewer, by name. */
@@ -50,8 +55,19 @@ export function ArtifactViewer({
   onExpanded: () => void;
   onFavorite: () => void;
   onRestored: () => void;
+  /**
+   * An attempt shown in the version's place. `number` is given when the header
+   * names the attempt, not current.
+   */
+  attempt?: { number?: number | undefined; stage: ReactNode } | undefined;
 }) {
   const file = view.files.find((each) => each.name === member && !each.primary);
+  const versions = useRead(artifactVersionsRead, view.id || skip);
+  const shown = comparedFile(view, file);
+  const start = comparisonStart(view, shown, versions.value ?? []);
+  const [comparing, setComparing] = useState<string>();
+  const place = `${view.id}~${shown?.name}`;
+  const compared = comparing === place ? start : null;
   return (
     <section className="artifacts-viewer" aria-label={view.title}>
       <PaneHeader
@@ -75,6 +91,18 @@ export function ArtifactViewer({
             >
               <DesktopIcon name="Star" />
             </IconButton>
+            {start && !attempt && (
+              <button
+                type="button"
+                className="artifact-bar-button artifact-compare-toggle"
+                aria-pressed={compared !== null}
+                aria-label={compared ? "Close comparison" : "Compare"}
+                onClick={() => setComparing(compared ? undefined : place)}
+              >
+                <DesktopIcon name="Columns2" />
+                {!narrow && (compared ? "Close comparison" : "Compare")}
+              </button>
+            )}
             {discussionButton}
             <IconButton
               label="Artifact details"
@@ -94,39 +122,67 @@ export function ArtifactViewer({
           </>
         }
       >
-        <VersionButton view={view} open={history} onToggle={onHistory} />
+        <VersionButton
+          view={view}
+          open={history}
+          onToggle={onHistory}
+          writing={attempt?.number}
+        />
       </PaneHeader>
-      {view.archived && <ArchivedStrip view={view} onRestored={onRestored} />}
-      <EarlierVersion
-        view={view}
-        narrow={narrow}
-        historyOpen={history}
-        onVersion={onVersion}
-        onDialog={onDialog}
-      />
-      {file ? (
-        <div className="artifact-member">
-          <div className="artifact-member-bar">
-            <DesktopIcon name={fileIcon(file.filename)} />
-            <span>
-              {file.name} · v{view.number}
-            </span>
-            <button
-              type="button"
-              className="artifact-bar-button"
-              onClick={() => onMember(null)}
-            >
-              <DesktopIcon name="ArrowLeft" />
-              {view.artifact_type === "design" ? "Design" : "Preview"}
-            </button>
-          </div>
-          <ArtifactFilePreview file={file} />
+      <div className="artifact-compare-host">
+        {/* The single view stays laid out underneath, so closing returns to the same place. */}
+        <div
+          className="artifact-compare-under"
+          inert={compared !== null}
+          data-covered={compared !== null || undefined}
+        >
+          {view.archived && (
+            <ArchivedStrip view={view} onRestored={onRestored} />
+          )}
+          {!attempt && (
+            <EarlierVersion
+              view={view}
+              narrow={narrow}
+              historyOpen={history}
+              onVersion={onVersion}
+              onDialog={onDialog}
+            />
+          )}
+          {attempt ? (
+            attempt.stage
+          ) : file ? (
+            <div className="artifact-member">
+              <div className="artifact-member-bar">
+                <DesktopIcon name={fileIcon(file.filename)} />
+                <span>
+                  {file.name} · v{view.number}
+                </span>
+                <button
+                  type="button"
+                  className="artifact-bar-button"
+                  onClick={() => onMember(null)}
+                >
+                  <DesktopIcon name="ArrowLeft" />
+                  {view.artifact_type === "design" ? "Design" : "Preview"}
+                </button>
+              </div>
+              <ArtifactFilePreview file={file} />
+            </div>
+          ) : (
+            <div className="artifact-stage">
+              <ArtifactStage view={view} expanded={expanded} entry={entry} />
+            </div>
+          )}
         </div>
-      ) : (
-        <div className="artifact-stage">
-          <ArtifactStage view={view} expanded={expanded} entry={entry} />
-        </div>
-      )}
+        {compared && (
+          <ArtifactComparison
+            key={view.version_id}
+            view={view}
+            start={compared}
+            versions={versions.value ?? []}
+          />
+        )}
+      </div>
     </section>
   );
 }

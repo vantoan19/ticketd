@@ -14,7 +14,7 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Artifact, ArtifactType, Error, RecordOrigin, Workspace, artifacts,
+    Artifact, ArtifactAttempt, ArtifactType, Error, RecordOrigin, Workspace, artifacts,
     format::{ChangeToken::Moves, Storage, Table, named::Migration},
     read_scope,
     sync::{RecordKind, capture},
@@ -123,7 +123,8 @@ pub struct ArtifactTicketLink {
     pub reference: String,
 }
 
-/// The picture that stands for an Artifact: its primary member, or else its first one.
+/// The File whose picture stands for an Artifact: its primary member, else its first
+/// picture, else the primary video itself.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ArtifactThumbnail {
@@ -175,6 +176,15 @@ pub struct ArtifactLibraryPage {
     pub total: u32,
 }
 
+/// An open or unfinished attempt as the library lists it.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ArtifactLibraryAttempt {
+    pub attempt: ArtifactAttempt,
+    /// The Artifact it writes; absent while the attempt would create one.
+    pub entry: Option<ArtifactLibraryEntry>,
+}
+
 /// What the filter menus offer: the values in use outside the archive.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -189,17 +199,29 @@ pub struct ArtifactLibraryFilters {
     pub projects: Vec<ArtifactProject>,
 }
 
-fn pictures(filename: &str) -> bool {
+const PICTURES: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif", "pdf",
+];
+const VIDEOS: &[&str] = &["mp4", "m4v", "mov", "webm"];
+
+fn is_one_of(filename: &str, extensions: &[&str]) -> bool {
     Path::new(filename)
         .extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {
-            [
-                "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif", "pdf",
-            ]
-            .iter()
-            .any(|picture| extension.eq_ignore_ascii_case(picture))
+            extensions
+                .iter()
+                .any(|known| extension.eq_ignore_ascii_case(known))
         })
+}
+
+/// Whether this member stands for the Artifact better than the one found before it.
+pub(crate) fn stands_for(filename: &str, primary: bool, found: Option<&ArtifactThumbnail>) -> bool {
+    if is_one_of(filename, PICTURES) {
+        primary || found.is_none_or(|found| is_one_of(&found.locator, VIDEOS))
+    } else {
+        primary && found.is_none() && is_one_of(filename, VIDEOS)
+    }
 }
 
 /// Every Artifact, newest change first.
@@ -243,8 +265,8 @@ fn entries(tx: &Connection, files: &Path) -> Result<Vec<ArtifactLibraryEntry>, E
         .into_iter()
         .map(|(mut entry, origin)| {
             let origin: RecordOrigin = serde_json::from_str(&origin)?;
+            entry.author = origin.agent();
             entry.changed_at = origin.created_at;
-            entry.author = origin.actor;
             Ok((entry.id.clone(), entry))
         })
         .collect::<Result<HashMap<_, _>, Error>>()?;
@@ -261,8 +283,8 @@ fn entries(tx: &Connection, files: &Path) -> Result<Vec<ArtifactLibraryEntry>, E
         entry.unresolved = true;
         let origin: RecordOrigin = serde_json::from_str(&row.get::<_, String>(1)?)?;
         if origin.created_at > entry.changed_at {
+            entry.author = origin.agent();
             entry.changed_at = origin.created_at;
-            entry.author = origin.actor;
         }
     }
 
@@ -293,7 +315,7 @@ fn entries(tx: &Connection, files: &Path) -> Result<Vec<ArtifactLibraryEntry>, E
             entry.primary = row.get(6)?;
             entry.primary_filename.clone_from(&filename);
         }
-        if here && pictures(&filename) && (primary || entry.thumbnail.is_none()) {
+        if here && stands_for(&filename, primary, entry.thumbnail.as_ref()) {
             entry.thumbnail = Some(ArtifactThumbnail {
                 target: artifacts::view::member_target(tx, &attachment_id, &payload_id, "")?,
                 attachment_id,
@@ -459,6 +481,32 @@ impl ArtifactLibraryQuery {
     }
 }
 
+/// What a new Artifact's attempt has for the library to match: no work links or tags.
+fn unsaved_entry(attempt: &ArtifactAttempt) -> ArtifactLibraryEntry {
+    ArtifactLibraryEntry {
+        id: attempt.id.clone(),
+        title: attempt.title.clone(),
+        summary: None,
+        artifact_type: attempt.artifact_type,
+        current_version_id: String::new(),
+        number: attempt.number,
+        changed_at: String::new(),
+        author: None,
+        projects: Vec::new(),
+        plans: Vec::new(),
+        tickets: Vec::new(),
+        tags: Vec::new(),
+        favorite: false,
+        archived: false,
+        unresolved: false,
+        incomplete: false,
+        member_count: 0,
+        primary: String::new(),
+        primary_filename: String::new(),
+        thumbnail: None,
+    }
+}
+
 /// Everything about an entry that typed words can find, lowercase.
 fn searchable(entry: &ArtifactLibraryEntry) -> String {
     let mut parts = vec![entry.title.as_str(), entry.artifact_type.as_str()];
@@ -524,6 +572,46 @@ impl Workspace {
                 total,
             })
         })
+    }
+
+    /// The open and unfinished attempts that match the library's query, newest first and
+    /// unpaged. An attempt is matched as its Artifact is, but by who is writing it and when
+    /// it last did. One for a new Artifact has only its title, type and author.
+    pub fn artifact_library_attempts(
+        &self,
+        query: &ArtifactLibraryQuery,
+    ) -> Result<Vec<ArtifactLibraryAttempt>, Error> {
+        let files = self.attachment_directory()?;
+        let words: Vec<String> = query
+            .text
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .collect();
+        let attempts = self.artifact_attempts(None)?;
+        if attempts.is_empty() {
+            return Ok(Vec::new());
+        }
+        let entries: HashMap<String, ArtifactLibraryEntry> =
+            read_scope::run(&self.connection, |tx| entries(tx, &files))?
+                .into_iter()
+                .map(|entry| (entry.id.clone(), entry))
+                .collect();
+        Ok(attempts
+            .into_iter()
+            .filter_map(|attempt| {
+                let entry = attempt
+                    .artifact_id
+                    .as_ref()
+                    .and_then(|id| entries.get(id))
+                    .cloned();
+                let mut matched = entry.clone().unwrap_or_else(|| unsaved_entry(&attempt));
+                matched.author.clone_from(&attempt.agent);
+                matched.changed_at.clone_from(&attempt.last_activity_at);
+                query
+                    .matches(&matched, &words)
+                    .then_some(ArtifactLibraryAttempt { attempt, entry })
+            })
+            .collect())
     }
 
     /// The values the library's filter menus offer.

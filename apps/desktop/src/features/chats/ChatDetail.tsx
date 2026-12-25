@@ -1,3 +1,6 @@
+import type { ArtifactTabRequest } from "@/features/artifacts/chat/artifact-open";
+import { ArtifactTabLinks } from "@/features/artifacts/chat/ArtifactTabLinks";
+import { openArtifactTab } from "@/features/artifacts/chat/open-artifact-tab";
 import {
   Fragment,
   useCallback,
@@ -64,6 +67,7 @@ import {
   terminalShortcuts,
 } from "@/features/tabs/owner-tabs-runtime";
 import { useOwnerTerminals } from "@/features/tabs/terminal";
+import { useTabsPanelShown } from "@/features/tabs/use-record-tabs-layout";
 import { useTabsShortcuts } from "@/features/tabs/use-tabs-shortcuts";
 import { WebLinkNavigationProvider } from "@/features/tabs/web-link-routing";
 import type { MainObjectOwner } from "@/lib/api/terminal";
@@ -2476,10 +2480,33 @@ export function ChatDetail({
   const mainTabs = useOptionalMainObjectTabs();
   const sharedPanel = useMainObjectPanelState(mainTabs);
   const previewActive = tabsSnapshot.active !== null;
-  const tabsPanelOpen =
-    visible &&
-    ((mainTabs ? sharedPanel.open : tabsSnapshot.panelOpen) ||
-      Boolean(besideTicket?.reference));
+  const [layoutWidth, setLayoutWidth] = useState(0);
+  const [localPanelWidth, setLocalPanelWidth] =
+    useState<number>(readTabsPanelWidth);
+  const preferredPanelWidth = mainTabs ? sharedPanel.width : localPanelWidth;
+  const panelWidth = clampTabsPanelWidth(preferredPanelWidth, layoutWidth);
+  const pendingRestoreRef = useRef<
+    "back" | "close" | "return-from-tabs" | "review-draft" | null
+  >(null);
+  const ticketBeside = Boolean(besideTicket?.reference);
+  const ownTabs = useTabsPanelShown({
+    store: visible ? tabs : null,
+    open: visible && (mainTabs ? sharedPanel.open : tabsSnapshot.panelOpen),
+    canvasWidth: layoutWidth,
+    panelWidth,
+    // The Chats list folds as Tabs opens, so the width on arrival isn't final.
+    arriveOnTabs: true,
+    onHide: () => {
+      if (!ticketBeside && document.activeElement === document.body)
+        pendingRestoreRef.current = "return-from-tabs";
+    },
+  });
+  const setTabsPanelOpen = (open: boolean) => {
+    if (open) ownTabs.showHere();
+    tabs.setPanelOpen(open);
+    mainTabs?.registry.setPanelOpen(open);
+  };
+  const tabsPanelOpen = visible && (ticketBeside || ownTabs.shown);
   const inspecting = tabsPanelOpen;
   useLayoutEffect(() => {
     onInspectingChange?.(inspecting);
@@ -2551,10 +2578,6 @@ export function ChatDetail({
   const [layoutElement, setLayoutElement] = useState<HTMLDivElement | null>(
     null,
   );
-  const [layoutWidth, setLayoutWidth] = useState(0);
-  const [localPanelWidth, setLocalPanelWidth] =
-    useState<number>(readTabsPanelWidth);
-  const preferredPanelWidth = mainTabs ? sharedPanel.width : localPanelWidth;
   const setPreferredPanelWidth = useCallback(
     (nextWidth: number) => {
       if (mainTabs) mainTabs.registry.setPanelWidth(nextWidth);
@@ -2679,7 +2702,6 @@ export function ChatDetail({
       }),
     };
   }, [id]);
-  const panelWidth = clampTabsPanelWidth(preferredPanelWidth, layoutWidth);
   const detailsDocked = isDetailsDockedPopover(
     layoutWidth,
     tabsPanelOpen,
@@ -2762,6 +2784,14 @@ export function ChatDetail({
       rememberRecordOpener,
       tabs,
     ],
+  );
+  const openArtifactFromChat = useCallback(
+    (request: ArtifactTabRequest) => {
+      rememberRecordOpener();
+      openArtifactTab(tabs, request);
+      mainTabs?.registry.setPanelOpen(true);
+    },
+    [mainTabs, rememberRecordOpener, tabs],
   );
   const openPlanFromChat = useCallback(
     (planId: string, options?: RecordClickOptions) => {
@@ -2943,16 +2973,12 @@ export function ChatDetail({
     tabsPanelOpen &&
     remainingMainWidth(layoutWidth, true, panelWidth, 0) < MIN_MAIN_WIDTH;
   const maximized = tabsPanelOpen && (singlePaneTabs || inspectorMaximized);
-  const pendingRestoreRef = useRef<
-    "back" | "close" | "return-from-tabs" | "review-draft" | null
-  >(null);
   function returnFromTabs(
     destination: "return-from-tabs" | "review-draft" = "return-from-tabs",
   ) {
     pendingRestoreRef.current =
       besideTicket && destination === "return-from-tabs" ? null : destination;
-    tabs.setPanelOpen(false);
-    mainTabs?.registry.setPanelOpen(false);
+    setTabsPanelOpen(false);
     besideTicket?.onClose("dismiss");
   }
   function toggleTabsLayout() {
@@ -3613,8 +3639,7 @@ export function ChatDetail({
                   if (besideTicket && tabsPanelOpen) {
                     besideTicket.onClose("dismiss");
                   }
-                  tabs.setPanelOpen(nextOpen);
-                  mainTabs?.registry.setPanelOpen(nextOpen);
+                  setTabsPanelOpen(nextOpen);
                 }}
               >
                 <DesktopIcon name="PanelRight" />
@@ -3838,10 +3863,7 @@ export function ChatDetail({
               id,
               ...(chat?.title && { label: chat.title }),
             },
-            openPanel: () => {
-              tabs.setPanelOpen(true);
-              mainTabs.registry.setPanelOpen(true);
-            },
+            openPanel: () => setTabsPanelOpen(true),
           })}
           emptyState={mainTabs?.extensions.emptyState}
         />
@@ -3897,7 +3919,12 @@ export function ChatDetail({
             <WebLinkNavigationProvider
               onOpenInApp={!beside ? openBrowserTabForChat : null}
             >
-              {body}
+              <ArtifactTabLinks
+                onOpen={chatRecordTabsEnabled ? openArtifactFromChat : null}
+                chatId={id}
+              >
+                {body}
+              </ArtifactTabLinks>
             </WebLinkNavigationProvider>
           </BackgroundTasksContext>
         </PlanNavigation.Provider>

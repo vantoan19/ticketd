@@ -210,20 +210,6 @@ enum Work {
     Favorite,
 }
 
-const WORK: [Work; 11] = [
-    Work::Revise,
-    Work::Link,
-    Work::Pin,
-    Work::TextLink,
-    Work::Accept,
-    Work::Edit,
-    Work::Tag,
-    Work::Alternative,
-    Work::Release,
-    Work::Archive,
-    Work::Favorite,
-];
-
 fn work(world: &mut World<'_>, desk: usize, artifact: &str, kind: Work) {
     let ticket = world.ticket.clone();
     let owner = ArtifactOwner::Ticket(ticket.clone());
@@ -441,13 +427,37 @@ fn a_grouping_and_its_undo_reach_every_desktop_through_s3() {
     s3(group_and_undo_travel);
 }
 
-#[test]
-fn offline_work_wins_over_an_undo_in_either_order() {
-    for kind in WORK {
-        for undo_first in [false, true] {
-            fake(|remote, connect| undo_against_offline_work(remote, connect, kind, undo_first));
+/// One test for each kind of work: together they take minutes on a slow computer.
+macro_rules! offline_work_wins_over_an_undo_in_either_order {
+    ($($name:ident: $kind:ident,)*) => {
+        mod offline_work_wins_over_an_undo_in_either_order {
+            use super::*;
+            $(
+                #[test]
+                fn $name() {
+                    for undo_first in [false, true] {
+                        fake(|remote, connect| {
+                            undo_against_offline_work(remote, connect, Work::$kind, undo_first);
+                        });
+                    }
+                }
+            )*
         }
-    }
+    };
+}
+
+offline_work_wins_over_an_undo_in_either_order! {
+    revise: Revise,
+    link: Link,
+    pin: Pin,
+    text_link: TextLink,
+    accept: Accept,
+    edit: Edit,
+    tag: Tag,
+    alternative: Alternative,
+    release: Release,
+    archive: Archive,
+    favorite: Favorite,
 }
 
 #[test]

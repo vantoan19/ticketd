@@ -114,7 +114,7 @@ impl Workspace {
                 .map(|entry| entry.number)
         };
         let versions = entries.iter().rev().map(|entry| {
-            let saved_by = entry.origin.actor.clone();
+            let saved_by = entry.origin.agent();
             let draft = saved_by.is_none()
                 && kept_aside.contains(&entry.id)
                 && !followed.contains(&entry.id);

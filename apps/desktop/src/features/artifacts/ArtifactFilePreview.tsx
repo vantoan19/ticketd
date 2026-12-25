@@ -1,4 +1,4 @@
-import { useContext, useEffect } from "react";
+import { useContext, useEffect, useRef } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   previewPlaces,
@@ -12,7 +12,14 @@ import { fileIcon } from "./artifact-words";
 import { PreviewDiscussionContext } from "./preview-discussion";
 
 /** One exact File of a version, in the Files preview stages. */
-export function ArtifactFilePreview({ file }: { file: ArtifactFile }) {
+export function ArtifactFilePreview({
+  file,
+  focusable = false,
+}: {
+  file: ArtifactFile;
+  /** The stage is a tab stop with its own zoom keys. */
+  focusable?: boolean;
+}) {
   const [fileId, revision] = file.target?.split("~") ?? [];
   if (!fileId || !revision || file.missing !== null)
     return (
@@ -28,6 +35,7 @@ export function ArtifactFilePreview({ file }: { file: ArtifactFile }) {
       revision={revision}
       filename={file.filename}
       member={file.name}
+      focusable={focusable}
     />
   );
 }
@@ -37,12 +45,15 @@ function ExactPreview({
   revision,
   filename,
   member,
+  focusable,
 }: {
   fileId: string;
   revision: string;
   filename: string;
   member: string;
+  focusable: boolean;
 }) {
+  const stage = useRef<HTMLDivElement>(null);
   const base = usePreview({ id: fileId });
   const preview = useHistoricalPreview(base, {
     id: revision,
@@ -59,6 +70,7 @@ function ExactPreview({
     <div className="artifact-preview">
       <PreviewStage
         preview={preview}
+        {...(focusable && { stageRef: stage, stageTabIndex: 0 })}
         renaming={false}
         onReplace={undefined}
         onRestoreBackup={undefined}

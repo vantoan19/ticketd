@@ -10,10 +10,13 @@ export function VersionButton({
   view,
   open,
   onToggle,
+  writing,
 }: {
   view: ArtifactView;
   open: boolean;
   onToggle: () => void;
+  /** The number of the attempt on screen instead of the version. */
+  writing?: number | undefined;
 }) {
   // Only a number that offline saves can share needs the history to be told apart.
   const versions = useRead(artifactVersionsRead, view.id || skip);
@@ -22,14 +25,22 @@ export function VersionButton({
   const waiting = all.filter((version) => version.contender).length;
   const apart = shown && tellApart(shown, all);
   const label =
-    view.unresolved && waiting
-      ? `${waiting} handoffs`
-      : `v${view.number}${apart ? ` · ${apart}` : ""}`;
+    writing !== undefined
+      ? `v${writing}`
+      : view.unresolved && waiting
+        ? `${waiting} handoffs`
+        : `v${view.number}${apart ? ` · ${apart}` : ""}`;
   return (
     <button
       type="button"
       className="artifact-bar-button is-version"
-      aria-label={view.unresolved ? label : `Version ${view.number}`}
+      aria-label={
+        writing !== undefined
+          ? `Version ${writing}`
+          : view.unresolved
+            ? label
+            : `Version ${view.number}`
+      }
       aria-expanded={open}
       onClick={onToggle}
     >

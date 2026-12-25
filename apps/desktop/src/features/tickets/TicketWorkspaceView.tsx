@@ -1,3 +1,4 @@
+import { MainObjectOpeners } from "@/features/artifacts/chat/MainObjectOpeners";
 import { useInboxTriage, triageId } from "./inbox-triage-context";
 import { ChatDetail } from "@/features/chats/ChatDetail";
 import {
@@ -46,7 +47,6 @@ import { PlanOverview } from "@/features/plans/PlanOverview";
 import { usePlanLastLook } from "@/features/plans/plan-last-look";
 import { overviewWork as projectOverviewWork } from "@/features/plans/plan-overview-work";
 import {
-  MainObjectAttachmentOpenerContext,
   MainObjectDetailsPopover,
   MainObjectDocumentNavigationProvider,
   DETAILS_COLUMN_WIDTH,
@@ -837,11 +837,21 @@ export function TicketWorkspaceView({
         : null,
     [mainTabs.registry, scopedPlan],
   );
-  const planTabsPanelOpen = planMainObjectActive && sharedPanel.open;
   const planPanelWidth = clampTabsPanelWidth(
     sharedPanel.width,
     planLayoutWidth,
   );
+  const planTabsLayout = useRecordTabsLayout({
+    store: planMainObjectActive ? planTabStore : null,
+    open: planMainObjectActive && sharedPanel.open,
+    canvasWidth: planLayoutWidth,
+    panelWidth: planPanelWidth,
+    mainRef: planMainRef,
+    setPanelOpen: mainTabs.registry.setPanelOpen,
+    preserveOpenerOnReopen: true,
+  });
+  const planTabsPanelOpen = planTabsLayout.open;
+  const planTabsExpanded = planTabsLayout.expanded;
   const planOwnerKey = scopedPlan ? mainObjectKey("plan", scopedPlan.id) : null;
   const {
     detailsDocked: planDetailsDocked,
@@ -963,16 +973,6 @@ export function TicketWorkspaceView({
       workspace.plans,
     ],
   );
-  const planTabsLayout = useRecordTabsLayout({
-    store: planTabStore,
-    open: planTabsPanelOpen,
-    canvasWidth: planLayoutWidth,
-    panelWidth: planPanelWidth,
-    mainRef: planMainRef,
-    closePanel: () => mainTabs.registry.setPanelOpen(false),
-    preserveOpenerOnReopen: true,
-  });
-  const planTabsExpanded = planTabsLayout.expanded;
   useBackLayer(
     planMainObjectActive &&
       (planTabsExpanded || (planDetailsOpen && planDetailsDocked)),
@@ -1117,7 +1117,7 @@ export function TicketWorkspaceView({
         },
         tabsOpen: planTabsPanelOpen,
         tabsRunningTerminal: planTabsRunningTerminal,
-        onToggleTabs: () => mainTabs.registry.togglePanel(),
+        onToggleTabs: planTabsLayout.togglePanel,
       })}
     />
   );
@@ -1226,8 +1226,10 @@ export function TicketWorkspaceView({
               planRecordTabsEnabled ? openPlanFromPlan : outerPlanNavigation
             }
           >
-            <MainObjectAttachmentOpenerContext.Provider
+            <MainObjectOpeners
               value={planMainObjectActive ? openPlanAttachmentInTabs : null}
+              tabs={planMainObjectActive ? planTabStore : null}
+              onOpenPanel={() => mainTabs.registry.setPanelOpen(true)}
             >
               <AttachmentOpenInPane.Provider
                 value={
@@ -1537,7 +1539,7 @@ export function TicketWorkspaceView({
                   )}
                 </ResizablePanelGroup>
               </AttachmentOpenInPane.Provider>
-            </MainObjectAttachmentOpenerContext.Provider>
+            </MainObjectOpeners>
           </PlanNavigation.Provider>
         </TicketNavigation.Provider>
         {planMainObjectActive &&
@@ -1609,7 +1611,7 @@ export function TicketWorkspaceView({
           returnTo={planTabsLayout.singlePane ? "Plan" : undefined}
           onToggleExpand={planTabsLayout.toggle}
           onRestoreExpanded={planTabsLayout.restore}
-          onOpenPanel={() => mainTabs.registry.setPanelOpen(true)}
+          onOpenPanel={planTabsLayout.openPanel}
         />
       )}
     </div>

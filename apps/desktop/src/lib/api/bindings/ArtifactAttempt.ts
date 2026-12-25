@@ -16,6 +16,14 @@ artifact_id: string | null, title: string, artifact_type: ArtifactType,
  */
 number: number, starting_version_id: string | null, state: ArtifactAttemptState, reason: ArtifactAttemptReason | null, error: string | null,
 /**
+ * The failure kind of a failed save, such as `disk_full`.
+ */
+error_code: string | null,
+/**
+ * The one line its version will keep.
+ */
+note: string | null,
+/**
  * Who is writing; absent when nobody said.
  */
 agent: string | null, chat_id: string | null, started_at: string, last_activity_at: string,

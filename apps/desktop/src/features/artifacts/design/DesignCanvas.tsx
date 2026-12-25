@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { Spin } from "../writing/Spin";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import { PlayFrame, StillFrame } from "./DesignFrame";
@@ -16,6 +17,7 @@ import {
   isLargeDesign,
   laneScale,
   lanesOf,
+  placesFit,
   shownSteps,
   type Destination,
   type FrameState,
@@ -26,8 +28,11 @@ import { useElementSize, useNearMat } from "./use-design";
 type CanvasProps = {
   design: ArtifactDesign;
   destinations: Map<string, Destination>;
-  session: HtmlPreviewSession;
+  session: HtmlPreviewSession | null;
   selection: Selection;
+  /** Give every screen its place in a grid, as while it is written. */
+  places?: boolean;
+  frameKeyOf?: ((id: string) => string) | undefined;
   zoom: number;
   hand: boolean;
   /** Whether each destination's page can be drawn; every one is by default. */
@@ -75,23 +80,30 @@ export function DesignCanvas(props: CanvasProps) {
   const { selected, flow, focus, play } = selection;
   const current = destinations.get(selected);
   const map = !focus && !play;
-  const lanes = map && isLargeDesign(design);
+  const grid = map && props.places === true;
+  const lanes = map && !grid && isLargeDesign(design);
   const steps = map ? shownSteps(design, flow, selected) : [selected];
   const shown = steps.flatMap((id) => destinations.get(id) ?? []);
   const screen = (current ?? shown[0])?.screen;
+  const fitted =
+    grid && screen && size.width
+      ? placesFit({ ...size, screen, count: design.screens.length })
+      : null;
   const scale =
     !screen || !size.width
       ? 0
-      : lanes
-        ? laneScale(size.width, screen.width) * zoom
-        : fitScale({
-            width: size.width,
-            height: size.height,
-            screen,
-            count: shown.length,
-            map,
-            play,
-          }) * zoom;
+      : fitted
+        ? fitted.scale * zoom
+        : lanes
+          ? laneScale(size.width, screen.width) * zoom
+          : fitScale({
+              width: size.width,
+              height: size.height,
+              screen,
+              count: shown.length,
+              map,
+              play,
+            }) * zoom;
   useEffect(() => {
     if (scale) onScale(scale);
   }, [onScale, scale]);
@@ -120,7 +132,33 @@ export function DesignCanvas(props: CanvasProps) {
   }, [selected, flow, scale, lanes]);
 
   let content: ReactNode = null;
-  if (scale && play && current)
+  if (fitted && screen)
+    content = (
+      <ul
+        className="design-places"
+        style={{
+          gridTemplateColumns: `repeat(${fitted.columns}, ${screen.width * scale}px)`,
+        }}
+      >
+        {design.screens.map((each) => {
+          const item = destinations.get(each.id)!;
+          return (
+            <Card
+              key={each.id}
+              {...props}
+              mat={mat}
+              item={item}
+              scale={scale}
+              selected={false}
+              place
+              onPick={() => props.onFocusOn(each.id)}
+              thumbnail
+            />
+          );
+        })}
+      </ul>
+    );
+  else if (scale && play && current && props.session)
     content = (
       <div className="design-row-of-frames" data-single="" data-play="">
         <span className="design-stage">
@@ -210,7 +248,9 @@ function Card({
   number,
   selected,
   thumbnail = false,
+  place = false,
   frameStateOf = allReady,
+  frameKeyOf,
   onPick,
   onFocusOn,
 }: CanvasProps & {
@@ -220,6 +260,8 @@ function Card({
   number?: number | undefined;
   selected: boolean;
   thumbnail?: boolean;
+  /** A place in the grid of a Design being written. */
+  place?: boolean;
   onPick: () => void;
 }) {
   const card = useRef<HTMLLIElement>(null);
@@ -227,7 +269,12 @@ function Card({
   const state = frameStateOf(item.id);
   const width = item.screen.width * scale;
   return (
-    <li ref={card} className="design-card" style={{ width }}>
+    <li
+      ref={card}
+      className="design-card"
+      data-frame={place ? state : undefined}
+      style={{ width }}
+    >
       {number !== undefined && (
         <span
           className="design-name"
@@ -241,8 +288,9 @@ function Card({
         </span>
       )}
       <span className="design-stage" data-selected={selected || undefined}>
-        {state === "ready" ? (
+        {state === "ready" && session ? (
           <StillFrame
+            key={frameKeyOf?.(item.id) ?? session.token}
             session={session}
             destination={item}
             scale={scale}
@@ -253,20 +301,45 @@ function Card({
             className="design-frame design-frame-pending"
             style={{ width, height: item.screen.height * scale }}
           >
-            {state === "writing" ? "Being written" : "Not in this version"}
+            {state === "ready" || state === "loading" ? null : place &&
+              state === "writing" ? (
+              <>
+                <Spin />
+                <i />
+                <i />
+                <i />
+                <span className="sr-only">Being written</span>
+              </>
+            ) : place && state === "planned" ? (
+              <>
+                <DesktopIcon name="Frame" />
+                <span className="sr-only">Not written yet</span>
+              </>
+            ) : state === "writing" ? (
+              "Being written"
+            ) : state === "planned" ? (
+              "Not written yet"
+            ) : (
+              "Not written"
+            )}
           </span>
         )}
-        <button
-          type="button"
-          className="design-pick"
-          aria-label={item.title}
-          aria-current={selected || undefined}
-          onClick={onPick}
-          onDoubleClick={() => onFocusOn(item.id)}
-        />
+        {(!place || state === "ready") && (
+          <button
+            type="button"
+            className="design-pick"
+            aria-label={item.title}
+            aria-current={selected || undefined}
+            onClick={onPick}
+            onDoubleClick={() => onFocusOn(item.id)}
+          />
+        )}
       </span>
       {thumbnail && (
-        <span className="design-thumb-name" aria-hidden="true">
+        <span
+          className="design-thumb-name"
+          aria-hidden={!place || state === "ready" || undefined}
+        >
           {item.title}
         </span>
       )}

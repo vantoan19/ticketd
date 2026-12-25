@@ -6,6 +6,7 @@ mod advice_commands;
 mod agent_commands;
 mod agent_memory_commands;
 mod agent_skills;
+mod artifact_attempt_commands;
 mod artifact_commands;
 mod artifact_organize_commands;
 mod artifact_view_commands;
