@@ -2,6 +2,13 @@ import {
   useAskedAgent,
   useCanSendQueued,
 } from "@/features/chats/recipient-context";
+import { useAgentChat } from "@/features/chats/agent-chat-context";
+import { AdviceFold } from "@/features/chats/AdviceFold";
+import {
+  AgentAuthor,
+  MessageRecipient,
+  MessageReferenceList,
+} from "@/features/chats/AgentParts";
 import { renderedLines } from "@/components/ui/rendered-lines";
 import { failureText } from "@/lib/api/describe-failure";
 import {
@@ -217,6 +224,8 @@ export type TranscriptActions = {
   editAgain?: (queuedId: string) => void;
 };
 
+const noop = () => {};
+
 const DELIVERY_CAPTION = {
   // Saved here is not the same as received there.
   sending: "Sending…",
@@ -424,6 +433,8 @@ function UserMessage({
   const { opening, waiting, harness, interruptsTools, chat } =
     useContext(UserMessageContext);
   const asked = useAskedAgent(item.id);
+  const { homeAgentId } = useAgentChat();
+  const named = asked && asked.id !== homeAgentId ? asked : undefined;
   const canSendNow = useCanSendQueued(chat);
   // An unsent message is still in the queue: its actions act on it there, so
   // nothing is ever sent twice.
@@ -481,10 +492,11 @@ function UserMessage({
           ) : (
             <ImageTiles images={item.images} />
           ))}
-        {asked && <span className="chat-asked">To {asked.name}</span>}
+        {named && !item.text && <MessageRecipient agent={named} />}
         {item.text && (
           <div className="chat-you-box">
             <div className="chat-you">
+              {named && <MessageRecipient agent={named} />}
               <div
                 ref={text}
                 data-chat-search={item.id}
@@ -493,6 +505,7 @@ function UserMessage({
                 <span className="sr-only">You: </span>
                 <SentText text={item.text} />
               </div>
+              {asked && <MessageReferenceList messageId={item.id} />}
             </div>
             <div className="chat-you-actions">
               {/* One copy confirmation everywhere: the shared CopyButton (CH-51). */}
@@ -1817,6 +1830,10 @@ const TurnView = memo(function TurnView({
 }) {
   const density = useTranscriptDetail();
   const answering = useAskedAgent(...turn.ids);
+  const { adviceByTurn, onAdviceChange = noop } = useAgentChat();
+  const asked = turn.ids
+    .map((id) => adviceByTurn?.get(id))
+    .find((found) => found !== undefined);
   const key = `${chatId}:${turn.key}`;
   const [toggled, setToggled] = useState(() =>
     savedToggle(`${chatId}:`, turn.ids),
@@ -1956,9 +1973,16 @@ const TurnView = memo(function TurnView({
     // One unit includes work, the response, changes, and its action row.
     <div
       className="chat-turn-unit"
+      data-agent={answering ? "" : undefined}
       data-chat-jump={turn.key}
       data-seen={turn.ids.at(-1)}
     >
+      {answering && (
+        <AgentAuthor agent={answering} time={<TurnTime turn={turn} />} />
+      )}
+      {answering && asked && (
+        <AdviceFold advice={asked} lead={answering} onChange={onAdviceChange} />
+      )}
       {work && (
         <div
           ref={part}
@@ -2050,7 +2074,6 @@ const TurnView = memo(function TurnView({
       )}
       {turn.final && (
         <div data-anchor={turn.final.id}>
-          {answering && <p className="chat-asked">{answering.name}</p>}
           <Response
             item={turn.final}
             harness={harness}

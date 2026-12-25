@@ -65,6 +65,10 @@ import {
 } from "@/features/chats/client";
 import { ProblemNotice } from "@/features/chats/ChatDetail";
 import {
+  AgentHomeIntro,
+  type HomeProfile,
+} from "@/features/chats/AgentHomeIntro";
+import {
   ChatFolderChoices,
   SCRATCH_FOLDER,
 } from "@/features/chats/ChatFolderChoices";
@@ -157,7 +161,10 @@ export function NewChat({
 }: {
   projects?: readonly Project[] | undefined;
   /** This first message starts a saved Agent's Home Chat, with its "Runs with". */
-  home?: {
+  home?: HomeProfile & {
+    /** The header's Agent name and its controls. */
+    heading?: ReactNode;
+    actions?: ReactNode;
     agentId: string;
     name: string;
     replaces: string | null;
@@ -817,6 +824,7 @@ export function NewChat({
             </IconButton>
           )}
           {crumb}
+          {home?.heading}
           {!home && (
             <h2 id="chat-heading" className="chat-head-title" tabIndex={-1}>
               New Chat
@@ -824,7 +832,9 @@ export function NewChat({
           )}
         </div>
         <div className="detail-actions">
+          {home?.actions}
           {!beside &&
+            !home &&
             (expanded ? (
               <IconButton label="Show beside the list" onClick={onReturn}>
                 <DesktopIcon name="Minimize2" />
@@ -836,7 +846,7 @@ export function NewChat({
                 </IconButton>
               )
             ))}
-          {!resting && !beside && (
+          {!resting && !beside && !home && (
             <IconButton label="Close New Chat" onClick={onClose}>
               <DesktopIcon name="X" />
             </IconButton>
@@ -844,10 +854,20 @@ export function NewChat({
         </div>
       </div>
       <OverlayBoundary element={body}>
-        <div ref={setBody} className="chat-new">
+        <div
+          ref={setBody}
+          className="chat-new"
+          data-home={home ? "" : undefined}
+        >
           <div>
             {home ? (
-              <h2 id="chat-heading">Message {home.name}</h2>
+              <AgentHomeIntro
+                home={home}
+                onStart={(prompt) => {
+                  draft.setText(prompt, []);
+                  input.current?.focus();
+                }}
+              />
             ) : (
               <h2>{compose?.heading ?? "What should we work on?"}</h2>
             )}
@@ -871,7 +891,11 @@ export function NewChat({
                 key={composerKey}
                 autoFocus={!resting}
                 inputRef={input}
-                placeholder="Describe a task or ask a question"
+                placeholder={
+                  home
+                    ? `Message ${home.name}…`
+                    : "Describe a task or ask a question"
+                }
                 draft={draft}
                 onText={(text) => {
                   if (before && text !== before.prompt) setBefore(null);

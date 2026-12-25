@@ -1,26 +1,26 @@
+import { Tooltip } from "@/components/ui/tooltip";
 import { useCallback, useEffect, useState } from "react";
-import {
-  ArrowLeft,
-  Brain,
-  History,
-  SlidersHorizontal,
-  SquarePen,
-} from "@/lib/icons";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   Popover,
+  PopoverAnchor,
   PopoverContent,
-  PopoverTrigger,
 } from "@/components/ui/popover";
 import { AgentFace } from "@/features/agents/AgentFace";
+import { AgentSwitch } from "@/features/agents/AgentPage";
+import { agentsRead } from "@/features/agents/reads";
+import { useRead } from "@/lib/workspace-reads";
 import {
   agentsClient,
   type Agent,
@@ -67,6 +67,7 @@ export function HomePane({
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [over, setOver] = useState<Over | null>(null);
   const catalog = useHarnessCatalog();
+  const { value: agents } = useRead(agentsRead, null);
   const harnessName = (id: string) =>
     catalog.find((entry) => entry.id === id)?.name ?? id;
 
@@ -87,47 +88,56 @@ export function HomePane({
   if (!home) return null;
 
   const head = (
+    <IconButton label="Back to Agents" onClick={onBack}>
+      <DesktopIcon name="ArrowLeft" />
+    </IconButton>
+  );
+  const heading = (
     <div className="agent-home-head">
-      <IconButton label="Back to Agents" onClick={onBack}>
-        <ArrowLeft aria-hidden />
-      </IconButton>
-      <AgentFace agent={agent} size={20} />
-      <span className="agent-home-name">{agent.name}</span>
-      <IconButton label={`${agent.name} profile`} onClick={onProfile}>
-        <SlidersHorizontal aria-hidden />
-      </IconButton>
-      <Remember agentId={agent.id} projects={projects} />
-      {home.chat_id && (
-        <IconButton
-          label="New Home Chat"
-          onClick={() => setOver({ kind: "review" })}
-        >
-          <SquarePen aria-hidden />
-        </IconButton>
-      )}
-      {home.earlier_chat_ids.length > 0 && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <IconButton label="Earlier Home Chats">
-              <History aria-hidden />
-            </IconButton>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start">
-            {home.earlier_chat_ids.map((chatId, index) => (
-              <DropdownMenuItem
-                key={chatId}
-                onSelect={() => setOver({ kind: "earlier", chatId })}
-              >
-                {index === 0
-                  ? "Previous Home Chat"
-                  : `Home Chat ${home.earlier_chat_ids.length - index}`}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
+      <h2 id="chat-heading" className="sr-only">
+        {agent.name}
+      </h2>
+      <AgentSwitch
+        label={
+          <>
+            <AgentFace agent={agent} size={20} />
+            <Tooltip content={agent.name} overflowOnly>
+              <span className="agent-home-name">{agent.name}</span>
+            </Tooltip>
+            <span className="agent-handle">@{agent.handle}</span>
+          </>
+        }
+        agents={agents ?? [agent]}
+        current={agent}
+        onSwitch={(other) => go({ page: "home", agentId: other.id })}
+      />
     </div>
   );
+  const actions = (
+    <>
+      <IconButton
+        label="View Agent profile"
+        variant="ghost"
+        size="icon-compact"
+        onClick={onProfile}
+      >
+        <DesktopIcon name="SlidersHorizontal" />
+      </IconButton>
+      <HomeMenu
+        agentId={agent.id}
+        projects={projects}
+        earlier={home.earlier_chat_ids}
+        onNew={home.chat_id ? () => setOver({ kind: "review" }) : undefined}
+        onEarlier={(chatId) => setOver({ kind: "earlier", chatId })}
+      />
+    </>
+  );
+  const chrome = {
+    crumb: head,
+    heading,
+    headerActions: actions,
+    homeAgentId: agent.id,
+  };
   const pane = {
     expanded: false,
     single: false,
@@ -142,7 +152,7 @@ export function HomePane({
         key={over.chatId}
         id={over.chatId}
         {...pane}
-        crumb={head}
+        {...chrome}
         notice={
           <>
             An earlier Home Chat.{" "}
@@ -157,7 +167,13 @@ export function HomePane({
   if (over?.kind === "review")
     return (
       <section className="ticket-detail chat-pane" aria-label="New Home Chat">
-        <div className="detail-header">{head}</div>
+        <div className="detail-header">
+          <div className="detail-title-group">
+            {head}
+            {heading}
+          </div>
+          <div className="detail-actions">{actions}</div>
+        </div>
         <div className="agent-form">
           <div className="agent-column">
             <h2>Start a new Home Chat?</h2>
@@ -191,9 +207,14 @@ export function HomePane({
         key={`${agent.id}:${home.chat_id ?? ""}`}
         projects={projects}
         {...pane}
-        resting={false}
+        resting
         crumb={head}
         home={{
+          heading,
+          actions,
+          handle: agent.handle,
+          avatar: agent.avatar,
+          description: agent.description,
           agentId: agent.id,
           name: agent.name,
           replaces: home.chat_id,
@@ -214,7 +235,7 @@ export function HomePane({
       key={home.chat_id}
       id={home.chat_id}
       {...pane}
-      crumb={head}
+      {...chrome}
       focusRequest={false}
       notice={
         <>
@@ -242,33 +263,75 @@ export function HomePane({
   );
 }
 
-/** The person's own "remember this", saved at once. */
-function Remember({
+/** What the design's header leaves out: successors, earlier Chats, memory. */
+function HomeMenu({
   agentId,
   projects,
+  earlier,
+  onNew,
+  onEarlier,
 }: {
   agentId: string;
   projects?: readonly Project[] | undefined;
+  earlier: readonly string[];
+  onNew: (() => void) | undefined;
+  onEarlier: (chatId: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [remembering, setRemembering] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <IconButton label="Remember something" title="Remember something">
-          <Brain aria-hidden />
-        </IconButton>
-      </PopoverTrigger>
-      <PopoverContent align="start">
+    <Popover open={remembering} onOpenChange={setRemembering}>
+      <DropdownMenu>
+        <PopoverAnchor asChild>
+          <DropdownMenuTrigger asChild>
+            <IconButton
+              label="Home Chat history and memory"
+              variant="ghost"
+              size="icon-compact"
+            >
+              <DesktopIcon name="History" />
+            </IconButton>
+          </DropdownMenuTrigger>
+        </PopoverAnchor>
+        <DropdownMenuContent align="end">
+          {onNew && (
+            <DropdownMenuItem onSelect={onNew}>New Home Chat</DropdownMenuItem>
+          )}
+          <DropdownMenuItem onSelect={() => setRemembering(true)}>
+            Remember something
+          </DropdownMenuItem>
+          {earlier.length > 0 && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>Earlier Home Chats</DropdownMenuLabel>
+              {earlier.map((chatId, index) => (
+                <DropdownMenuItem
+                  key={chatId}
+                  onSelect={() => onEarlier(chatId)}
+                >
+                  {index === 0
+                    ? "Previous Home Chat"
+                    : `Home Chat ${earlier.length - index}`}
+                </DropdownMenuItem>
+              ))}
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <PopoverContent
+        align="end"
+        // The menu gives focus back to its trigger; the form takes it after.
+        onFocusOutside={(event) => event.preventDefault()}
+      >
         {failure && <FailureAlert size="compact" failure={failure} />}
         <MemoryForm
           projects={projects}
-          onCancel={() => setOpen(false)}
+          onCancel={() => setRemembering(false)}
           onSave={(text, scope) =>
             void memoryClient.save(agentId, { text, scope, source: null }).then(
               () => {
                 setFailure(null);
-                setOpen(false);
+                setRemembering(false);
               },
               (error: unknown) =>
                 setFailure(describeFailure(error, "save the memory")),

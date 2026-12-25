@@ -9,13 +9,6 @@ import {
   type Ref,
 } from "react";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
-  AtSign,
   TriangleAlert,
   File,
   LoaderCircle,
@@ -46,6 +39,8 @@ import {
   type ComposerAttachments,
 } from "@/features/chats/composer-attachments";
 import { ComposerDraft, type SaveResult } from "@/features/chats/drafts";
+import { useAgentChat } from "@/features/chats/agent-chat-context";
+import { AgentRecipientPicker } from "@/features/chats/AgentRecipientPicker";
 import {
   linuxClipboardPickerType,
   readLinuxClipboardImage,
@@ -97,6 +92,7 @@ function fileFacts({ name, dataUrl }: ChatAttachmentInput, size?: number) {
  */
 export function Composer({
   placeholder,
+  placeholderFor,
   controls,
   initialText = "",
   initialTokens = [],
@@ -132,6 +128,8 @@ export function Composer({
   /** Repeats the refused action with the current draft, including Queue. */
   retryRef?: Ref<() => void>;
   placeholder: string;
+  /** What the box says while a saved Agent will answer. */
+  placeholderFor?: ((agent: string) => string | undefined) | undefined;
   /** Computed from the text the composer reports through `onText`. */
   controls: (text: string, hasAttachments: boolean) => ComposerControls;
   initialText?: string;
@@ -178,6 +176,7 @@ export function Composer({
   inputRef?: Ref<HTMLTextAreaElement>;
   autoFocus?: boolean;
 }) {
+  const { homeAgentId } = useAgentChat();
   const [localDraft] = useState(
     () =>
       sharedDraft ??
@@ -211,6 +210,9 @@ export function Composer({
   const answeredBy = answeringQuestion
     ? null
     : (recipient ?? context?.answering ?? null);
+  // A Home Chat's own Agent needs no naming.
+  const shownRecipient =
+    answeredBy && answeredBy.id !== homeAgentId ? answeredBy : null;
   const load = context?.load;
   const loadContext = useCallback(
     async () =>
@@ -397,27 +399,10 @@ export function Composer({
     >
       {queue}
       {above}
-      {recipient && (
-        <div className="flex flex-wrap items-center gap-2 px-3 pt-2 text-xs">
-          <span className="flex min-w-0 items-center gap-1 rounded-md border pl-2">
-            <span className="truncate">To {recipient.name}</span>
-            <IconButton
-              type="button"
-              variant="ghost"
-              size="icon-compact"
-              label={`Stop asking ${recipient.name}`}
-              disabled={busy}
-              onClick={() => draft.setRecipient(null)}
-            >
-              <X aria-hidden />
-            </IconButton>
-          </span>
-          {unavailable && (
-            <span role="alert">
-              {recipient.name} is no longer available. Your draft is kept.
-            </span>
-          )}
-        </div>
+      {recipient && unavailable && (
+        <p className="px-3 pt-2 text-xs" role="alert">
+          {recipient.name} is no longer available. Your draft is kept.
+        </p>
       )}
       {items.length > 0 && (
         <ul className="chat-attachments" aria-label="Message attachments">
@@ -490,7 +475,9 @@ export function Composer({
       )}
       <ComposerField
         inputRef={inputRef}
-        placeholder={placeholder}
+        placeholder={
+          (answeredBy && placeholderFor?.(answeredBy.name)) || placeholder
+        }
         text={text}
         tokens={tokens}
         mentions={mentions}
@@ -528,6 +515,16 @@ export function Composer({
           never wraps, so the composer keeps one height as a turn starts and
           ends (STATIC-6). */}
       <div className="chat-composer-row">
+        {shownRecipient && (
+          <AgentRecipientPicker
+            recipient={shownRecipient}
+            chosen={Boolean(recipient)}
+            choices={agents}
+            elsewhere={mentions?.elsewhere}
+            disabled={busy}
+            onPick={(agent) => draft.setRecipient(agent)}
+          />
+        )}
         {leading}
         <div className="chat-composer-end">
           {items.length > files.length && (
@@ -548,43 +545,6 @@ export function Composer({
               onExclude={(ids) => draft.setSkipped(ids)}
             />
           )}
-          {!answeringQuestion &&
-            Boolean(agents?.length || mentions?.elsewhere?.length) && (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <IconButton
-                    type="button"
-                    variant="ghost"
-                    size="icon-compact"
-                    label="Ask an Agent"
-                    disabled={busy}
-                  >
-                    <AtSign aria-hidden />
-                  </IconButton>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  {mentions?.elsewhere?.map((agent) => (
-                    <DropdownMenuItem key={agent.id} disabled>
-                      {agent.name}
-                      <span className="text-muted-foreground">
-                        {agent.reason}
-                      </span>
-                    </DropdownMenuItem>
-                  ))}
-                  {agents?.map((agent) => (
-                    <DropdownMenuItem
-                      key={agent.id}
-                      onSelect={() => draft.setRecipient(agent)}
-                    >
-                      {agent.name}
-                      <span className="text-muted-foreground">
-                        @{agent.handle}
-                      </span>
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
           {attachments !== NO_ATTACHMENTS && (
             <>
               <input
