@@ -175,3 +175,11 @@ test("a card says what it waits for, or what it unlocks", () => {
     }),
   ).toBe("Needs T-X1 +1");
 });
+
+test("a Todo ticket its source holds is not Ready and cannot start", () => {
+  // Neither Ready nor Blocked.
+  const item = map([["T-A1"], [], []], []).byReference.get("T-A1")!;
+
+  expect(item.group).toBe("Held by source");
+  expect(flowWhy(item)).toBe("No open blockers");
+});
