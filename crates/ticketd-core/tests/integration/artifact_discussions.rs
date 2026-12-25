@@ -1,7 +1,10 @@
 //! Discussions on an Artifact: pinned to one exact version, member and place.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Setup that fails must fail the test.
 
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use ticketd_core::{
     AnchorState, Artifact, ArtifactCleanupStatus, ArtifactProtectionCode, ArtifactRevision,
@@ -18,15 +21,32 @@ const REGION: FileLocator = FileLocator::ImageRegion {
     height: 250,
 };
 
-fn written(directory: &Path, contents: &str) -> NewArtifactMember {
+fn path(directory: &Path, contents: &str) -> PathBuf {
     let folder = directory.join(contents);
     fs::create_dir_all(&folder).unwrap();
     let path = folder.join("pay.png");
     fs::write(&path, contents).unwrap();
+    path
+}
+
+fn written(directory: &Path, contents: &str) -> NewArtifactMember {
     NewArtifactMember {
         name: Some("pay.png".into()),
         role: "screen".into(),
-        source: ArtifactSource::Path(path),
+        source: ArtifactSource::Path(path(directory, contents)),
+    }
+}
+
+fn new_artifact(member: NewArtifactMember) -> NewArtifact {
+    NewArtifact {
+        title: "Checkout".into(),
+        summary: None,
+        artifact_type: ArtifactType::Image,
+        members: vec![member],
+        primary: None,
+        agent: None,
+        alternative_of: None,
+        note: None,
     }
 }
 
@@ -34,16 +54,7 @@ fn save(workspace: &mut Workspace, dir: &Path) -> Artifact {
     workspace
         .save_artifact(
             "save",
-            NewArtifact {
-                title: "Checkout".into(),
-                summary: None,
-                artifact_type: ArtifactType::Image,
-                members: vec![written(dir, "first")],
-                primary: None,
-                agent: None,
-                alternative_of: None,
-                note: None,
-            },
+            new_artifact(written(dir, "first")),
         )
         .unwrap()
 }
@@ -87,6 +98,50 @@ fn a_pin_stays_on_its_version_after_a_revision() {
     assert_eq!(file.version_number, Some(1));
     assert_eq!(file.pinned.locator, REGION);
     assert_eq!(file.pinned.artifact.unwrap().version_id, v1.version.id);
+}
+
+#[test]
+fn a_persons_region_on_a_kept_file_stays_on_the_contents_reviewed() {
+    let (dir, mut workspace) = desk();
+    // The desktop writes as the person, never as an Agent.
+    workspace.act_as_local_person().unwrap();
+    let file = workspace
+        .import_attachment("import", path(dir.path(), "first"), None)
+        .unwrap();
+    let artifact = workspace
+        .save_artifact(
+            "save",
+            new_artifact(NewArtifactMember {
+                name: Some("pay.png".into()),
+                role: "screen".into(),
+                source: ArtifactSource::File {
+                    id: file.id.clone(),
+                    revision: None,
+                },
+            }),
+        )
+        .unwrap();
+    workspace
+        .update_attachment_content(&file.id, &path(dir.path(), "replaced"), Some("lead"))
+        .unwrap();
+
+    let started = workspace
+        .start_artifact_discussion(
+            &artifact.id,
+            &artifact.version.id,
+            "pay.png",
+            &REGION,
+            "Here",
+            None,
+        )
+        .unwrap();
+
+    assert_eq!(started.anchor_state, AnchorState::Attached { occurrence: 0 });
+    assert_eq!(started.first_entry.unwrap().editing_agent, None);
+    assert_eq!(
+        started.file.unwrap().pinned.payload_id.as_deref(),
+        Some(artifact.version.members[0].payload_id.as_str())
+    );
 }
 
 #[test]

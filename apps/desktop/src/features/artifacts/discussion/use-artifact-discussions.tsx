@@ -197,7 +197,12 @@ export function useArtifactDiscussions({
     const spot = file?.pinned.artifact;
     if (!view || !file || !spot) return null;
     const moving = relocating === item.id;
-    if (onScreen(item) && !moving) return null;
+    // A comment on a whole File of this version has no pin to miss.
+    const whole =
+      file.reviewed_available &&
+      spot.version_id === versionId &&
+      file.pinned.locator.kind === "whole";
+    if ((onScreen(item) || whole) && !moving) return null;
     const number = file.version_number;
     const available = file.reviewed_available;
     const elsewhere = spot.version_id !== versionId;

@@ -1197,12 +1197,35 @@ fn asking_twice_about_an_artifact_version_makes_one_chat() {
             .unwrap()
     };
     let chats = f.chats();
+    let previewed = f
+        .workspace
+        .preview_new_artifact_discussion_context(
+            &artifact.id,
+            &artifact.version.id,
+            "pay.png",
+            &FileLocator::Whole,
+            &f.agent,
+            "Is this safe?",
+            &[],
+        )
+        .unwrap();
 
     let first = ask(&mut f, draft.clone());
     let again = ask(&mut f, draft);
 
     assert_eq!(again, first);
     assert_eq!(f.chats(), chats + 1);
+    assert!(!previewed.is_empty());
+    // The hand-off to the Chat reads the pinned version again.
+    let message = f
+        .workspace
+        .save_chat_input(Some("request-artifact"), &first.chat_id, "Is this safe?")
+        .unwrap();
+    let handed = f
+        .workspace
+        .address_chat_input(&first.chat_id, &message.id)
+        .unwrap();
+    assert!(matches!(handed, Addressing::Addressed(_)));
 }
 
 const QUESTION: &str = "Which currency should the payment examples use?";

@@ -213,6 +213,16 @@ describe("Artifact discussions", () => {
     expect(discussions.relocateArtifact).not.toHaveBeenCalled();
   });
 
+  test("a comment on the whole File of this version has nothing to open", async () => {
+    const user = userEvent.setup();
+    listed(discussion("d1", "Too dark", {}, { kind: "whole" }));
+    render(<Harness version={1} />);
+    await openPanel(user);
+
+    await screen.findByText("Too dark");
+    expect(screen.queryByRole("button", { name: "Open original" })).toBeNull();
+  });
+
   test("a region is moved only to the spot picked on this version", async () => {
     const user = userEvent.setup();
     listed(discussion("d1", "Too dark"));
