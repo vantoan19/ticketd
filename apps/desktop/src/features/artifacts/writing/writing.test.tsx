@@ -119,16 +119,14 @@ describe("a Design while it is written", () => {
       />
     );
     const places = () =>
-      [...document.querySelectorAll(".design-places > li")].map(
-        (place) => place.textContent,
+      [...document.querySelectorAll(".design-places > li")].map((place) =>
+        place.textContent.replace(/Being written|Not written/g, ""),
       );
     const { rerender } = renderWithReads(board({ Bag: "writing" }));
     const before = places();
-    expect(before).toHaveLength(3);
+    expect(before).toEqual(["Bag", "Payment", "Receipt"]);
     rerender(board({ Bag: "missing", Payment: "writing" }));
-    expect(places().map((text) => text?.replace("Not written", ""))).toEqual(
-      before,
-    );
+    expect(places()).toEqual(before);
   });
 });
 
