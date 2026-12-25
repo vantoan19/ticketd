@@ -308,10 +308,12 @@
     .pull-request-check-header > [data-slot="button"],
     .pull-request-check-row,
     .pull-request-check-row > [data-slot="button"],
-    .pull-request-check-summary
+    .pull-request-check-status,
+    .pull-request-check-summary,
+    .pull-request-outcome-details > :is(span, time, [data-slot="button"])
   ) {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 
 .ticket-detail
@@ -331,13 +333,16 @@
 .ticket-detail
   .evidence-proof-tray
   .pull-request-check-row
-  > [data-slot="button"] {
+  > [data-slot="button"],
+.ticket-detail .evidence-proof-tray .pull-request-check-revision code {
   font-family: var(--font-mono);
+  font-size: var(--text-code);
+  line-height: var(--text-code-line);
   font-weight: 400;
 }
 
 .ticket-detail .evidence-proof-tray .pull-request-check-status {
-  font-weight: 500;
+  font-weight: 400;
   white-space: nowrap;
 }
 

@@ -125,7 +125,8 @@
 }
 .detail-header.ui-pane-header
   :is([data-ticket-reference-copy], .ticket-personal-actions)
-  > .ui-button {
+  > .ui-button,
+.detail-title-group .ui-return-crumb > .ui-button[data-size^="icon"] {
   width: 30px;
 }
 /* Desktop 73 draws the ticket's header actions 30px wide, 2px apart. */
