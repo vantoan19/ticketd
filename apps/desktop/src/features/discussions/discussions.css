@@ -21,7 +21,7 @@
 .document-bar .ui-button[aria-pressed][aria-label^="Discussion"] {
   width: auto;
 }
-::where([data-width~="max-599"]) .document-workspace > .document-discussions {
+:where([data-width~="max-760"]) .document-workspace > .document-discussions {
   grid-column: 1 / -1;
   z-index: 2;
 }
@@ -78,6 +78,8 @@
   display: flex;
   flex-direction: column;
   max-width: 680px;
+  width: 100%;
+  margin-inline: auto;
   padding: 24px 16px 16px;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
@@ -397,6 +399,8 @@
 .discussion-foot {
   flex: none;
   max-width: 680px;
+  width: 100%;
+  margin-inline: auto;
   padding: 8px 16px 16px;
 }
 .discussion-composer {
