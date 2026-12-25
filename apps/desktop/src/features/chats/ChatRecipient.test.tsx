@@ -177,6 +177,58 @@ test("says who was asked and who answered, and who a queued message is for", asy
   expect(screen.getByText("Reviewer", { selector: "strong" })).toBeTruthy();
 });
 
+test("offers to resume only the advice of the answer that was cut off", async () => {
+  const turn = (id: string, text: string) => [
+    {
+      id: `u${id}`,
+      at,
+      kind: "user" as const,
+      text,
+      delivery: "delivered" as const,
+      turn_id: `t${id}`,
+    },
+    {
+      id: `r${id}`,
+      at,
+      kind: "response" as const,
+      text: `Answer ${id}.`,
+      state: "complete" as const,
+      turn_id: `t${id}`,
+    },
+  ];
+  const advice = (id: string) => ({
+    id: `a${id}`,
+    lead_chat_id: "c1",
+    lead_message_id: `u${id}`,
+    discussion_request_id: null,
+    lead_agent_id: reviewer.id,
+    adviser_id: "agent-payments",
+    adviser_name: "Payments",
+    question: "Is it idempotent?",
+    chat_id: `advice-${id}`,
+    attempt: 1,
+    state: "answered",
+    answer: "Yes.",
+    stop_unconfirmed: false,
+    with_next_message: false,
+  });
+  reads.set("chat_advice", [advice("1"), advice("2")]);
+  await open(
+    {
+      chat: chatState({
+        id: "c1",
+        title: "Checkout",
+        activity: "interrupted",
+      }),
+      items: [...turn("1", "Is it safe?"), ...turn("2", "And twice?")],
+    },
+    [input("u1"), input("u2")],
+  );
+  expect(
+    await screen.findAllByRole("button", { name: "Resume with reply" }),
+  ).toHaveLength(1);
+});
+
 test("editing a queued message keeps who it was for", async () => {
   await open(
     {

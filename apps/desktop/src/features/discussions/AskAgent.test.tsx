@@ -366,6 +366,19 @@ describe("asking a saved Agent from a discussion", () => {
     await waitFor(() => expect(agentRequests.stop).toHaveBeenCalledWith("r1"));
   });
 
+  it("says an answer was interrupted when it can be resumed", async () => {
+    vi.mocked(discussions.list).mockResolvedValue(page(discussion));
+    vi.mocked(agentRequests.list).mockResolvedValue([
+      request({ state: "unanswered", resumable: true }),
+    ]);
+    render(<Wrapped />);
+    await openPanel();
+    expect(
+      await screen.findByText("Payment Reviewer · Interrupted"),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+  });
+
   it("says when the Agent waits on the person, and leads to its Chat", async () => {
     vi.mocked(discussions.list).mockResolvedValue(page(discussion));
     vi.mocked(agentRequests.list).mockResolvedValue([request()]);

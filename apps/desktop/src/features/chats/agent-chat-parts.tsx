@@ -102,7 +102,7 @@ export function useAgentChatParts(
         <AdviceCard
           advice={group}
           lead={lead(first)}
-          interrupted={cutOff}
+          interrupted={cutOff && first.lead_message_id === lastInput?.id}
           quit={stopped === "quit"}
           onChange={reload}
         />

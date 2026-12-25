@@ -30,9 +30,12 @@ export function RequestStatus({
     <ul className="discussion-requests" aria-label="Agent requests">
       {open.map((request) => {
         const agent = agents.find((item) => item.id === request.agent_id);
-        const problem = PROBLEM[request.state];
         const running =
           request.state === "waiting" || request.state === "working";
+        const problem =
+          !running && request.resumable
+            ? "Interrupted"
+            : PROBLEM[request.state];
         const stop = (
           <Button
             type="button"
