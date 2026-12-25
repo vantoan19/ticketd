@@ -37,6 +37,10 @@ vi.mock("@tauri-apps/api/core", () => {
       if (command === "agent_home") return bridge.home;
       if (command === "proposal_list") return bridge.proposals;
       if (command === "agent_chats") return bridge.agentChats;
+      if (command === "automation_agent_delete") {
+        bridge.agents = [];
+        return null;
+      }
       if (command === "agent_update") {
         const agent = bridge.agents[0] as Agent;
         return {
@@ -224,6 +228,27 @@ test("the profile shows Runs with and names the Automations a save reaches", asy
       "agent_update",
       { id: "a1", changes: { instructions: "Be briefer." } },
     ]),
+  );
+});
+
+test("a deleted Agent leaves the directory without waiting for the change poll", async () => {
+  show();
+  await editScout();
+  fireEvent.keyDown(
+    await screen.findByRole("button", { name: "Agent actions" }),
+    { key: "Enter" },
+  );
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Delete Agent…" }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Delete Agent" }));
+
+  // Back in the directory, then gone from it.
+  await screen.findByRole("button", { name: "New Agent" });
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Chat with Scout @scout" }),
+    ).toBeNull(),
   );
 });
 

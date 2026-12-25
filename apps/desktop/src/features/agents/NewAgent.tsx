@@ -31,7 +31,7 @@ import { NewChat } from "@/features/chats/NewChat";
 import { useChat } from "@/features/chats/use-chats";
 import { useKept } from "@/features/discussions/kept";
 import type { Project } from "@/lib/api/client";
-import { useRead } from "@/lib/workspace-reads";
+import { useRead, useWrote } from "@/lib/workspace-reads";
 import "@/features/agents/profile.css";
 
 const ignore = () => {};
@@ -172,6 +172,7 @@ function Start({
   onDiscard: () => void;
 }) {
   const catalog = useHarnessCatalog();
+  const wrote = useWrote();
   const proposals = useRead(proposalsRead, null);
   const suggested = (proposals.value ?? []).filter(
     ({ change }) => change.kind === "agent" && !change.agent_id,
@@ -301,7 +302,7 @@ function Start({
               harness: (id) =>
                 catalog.find((entry) => entry.id === id)?.name ?? id,
             }}
-            onDecided={() => void proposals.retry()}
+            onDecided={() => void wrote()}
             empty={false}
           />
         </section>

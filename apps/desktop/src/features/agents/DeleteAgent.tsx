@@ -11,6 +11,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import type { Agent } from "@/features/agents/client";
 import { automationsClient } from "@/features/automations/client";
 import { describeFailure } from "@/lib/api/describe-failure";
+import { useWrote } from "@/lib/workspace-reads";
 
 /** The page's More menu. Deleting is its one action, asked first. */
 export function DeleteAgent({
@@ -20,6 +21,7 @@ export function DeleteAgent({
   agent: Agent;
   onDeleted: () => void;
 }) {
+  const wrote = useWrote();
   const more = useRef<HTMLButtonElement>(null);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -31,6 +33,7 @@ export function DeleteAgent({
       () => {
         setAsking(false);
         onDeleted();
+        void wrote();
       },
       (reason: unknown) => {
         setBusy(false);

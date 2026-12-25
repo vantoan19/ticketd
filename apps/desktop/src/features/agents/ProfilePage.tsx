@@ -27,6 +27,7 @@ import {
 import { AgentSuggestions } from "@/features/agents/Suggestions";
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import type { Project } from "@/lib/api/client";
+import { useWrote } from "@/lib/workspace-reads";
 
 const TAB_NAMES: Record<ProfileTab, string> = {
   profile: "Profile",
@@ -53,6 +54,7 @@ export function ProfilePage({
   projects?: readonly Project[] | undefined;
   go: OpenAgents;
 }) {
+  const wrote = useWrote();
   const panelId = useId();
   const catalog = useHarnessCatalog();
   const form = useProfileDraft(agent);
@@ -186,6 +188,7 @@ export function ProfilePage({
           }}
           names={names}
           onReview={(changes) => form.set(patchOf(changes))}
+          onRestored={() => void wrote()}
         />
       )}
       <DialogShell

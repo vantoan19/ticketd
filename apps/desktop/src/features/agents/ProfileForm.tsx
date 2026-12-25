@@ -31,6 +31,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { plural } from "@/lib/format";
+import { useWrote } from "@/lib/workspace-reads";
 import "@/features/agents/profile.css";
 
 const DEFAULT_MODEL = "default";
@@ -288,6 +289,7 @@ export function ProfileForm({
   /** Told what differs from the saved profile after each edit. */
   onEdit?: ((changes: AgentChanges) => void) | undefined;
 }) {
+  const wrote = useWrote();
   const apps = useHarnessCatalog();
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
@@ -341,6 +343,7 @@ export function ProfileForm({
     sent.then(
       (result) => {
         setSaving(false);
+        void wrote();
         form.done(result.agent);
         setKept(result.automations.length ? result.unattended_kept : null);
         onSaved?.(result);

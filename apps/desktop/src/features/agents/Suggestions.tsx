@@ -27,7 +27,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { useOnWorkspaceChange } from "@/lib/workspace-change";
-import { useRead } from "@/lib/workspace-reads";
+import { useRead, useWrote } from "@/lib/workspace-reads";
 import "@/features/agents/proposals.css";
 
 function title({ change }: Proposal, lines: Line[]): string {
@@ -343,11 +343,13 @@ export function AgentSuggestions({
   agentId: string;
   names: Names;
 }) {
+  const wrote = useWrote();
   const proposals = useRead(proposalsRead, null);
   const all = proposals.value ?? [];
   const own = all.filter((item) => agentsOf(item).includes(agentId));
   const loose = all.filter((item) => agentsOf(item).length === 0);
-  const decided = () => void proposals.retry();
+  // An accepted one changes an Agent or an Automation too.
+  const decided = () => void wrote();
   if (!proposals.value)
     return proposals.failure ? (
       <FailureAlert size="compact" failure={proposals.failure} />

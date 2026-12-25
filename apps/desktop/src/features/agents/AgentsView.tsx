@@ -13,7 +13,7 @@ import { Requests } from "@/features/agents/Requests";
 import type { AgentRoute, OpenAgents } from "@/features/agents/route";
 import { Suggestions } from "@/features/agents/Suggestions";
 import type { Project } from "@/lib/api/client";
-import { useRead } from "@/lib/workspace-reads";
+import { useRead, useWrote } from "@/lib/workspace-reads";
 import "@/features/chats/chats.css";
 import "@/features/agents/agents.css";
 
@@ -96,6 +96,7 @@ function AllSuggestions({
   agents: readonly Agent[];
   go: OpenAgents;
 }) {
+  const wrote = useWrote();
   const proposals = useRead(proposalsRead, null);
   return (
     <AgentPage
@@ -108,7 +109,7 @@ function AllSuggestions({
         names={{
           agent: (id) => agents.find((item) => item.id === id)?.name ?? id,
         }}
-        onDecided={() => void proposals.retry()}
+        onDecided={() => void wrote()}
       />
     </AgentPage>
   );
