@@ -533,13 +533,13 @@
   kbd {
   color: var(--primary-foreground);
 }
-/* A footer that also counts what is left keeps its buttons at one weight. */
-.ticket-decision-card
-  .ticket-decision-lip:has(.ticket-report-meta)
+/* While an agent still works, Move to Done does not stand out by weight. */
+.ticket-decision-card:has(.ticket-review-ribbon)
+  .ticket-decision-lip
   .ui-button[data-variant="default"] {
   font-weight: 400;
 }
-.ticket-decision-card .ticket-report-meta .ui-button > svg {
+.ticket-decision-card .ticket-report-meta .ui-button:not([data-complete]) > svg {
   color: var(--muted-foreground);
 }
 .ticket-decision-card .ticket-review-ribbon-actions .ui-button kbd {
