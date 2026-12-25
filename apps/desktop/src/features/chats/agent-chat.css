@@ -193,7 +193,7 @@
   gap: 8px;
   min-height: 41px;
   padding: 6px 12px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--hairline);
   list-style: none;
 }
 .agent-asked-row strong,
@@ -211,7 +211,7 @@
 }
 .agent-replied > summary {
   padding: 8px 12px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--hairline);
   color: var(--muted-foreground);
 }
 .agent-asked-reply .agent-exchange-log {
@@ -411,7 +411,7 @@
   color: var(--icon-caution);
 }
 .agent-issue[data-tone="failed"] .agent-issue-title svg {
-  color: var(--destructive);
+  color: var(--error-foreground);
 }
 .agent-issue-title strong {
   font-weight: 500;
@@ -452,7 +452,7 @@
 .agent-discard-words {
   margin-bottom: 24px;
   padding: 1px 0 1px 12px;
-  border-inline-start: 2px solid var(--border);
+  border-inline-start: 2px solid var(--input);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   overflow-wrap: anywhere;
@@ -494,7 +494,7 @@
 
 /* An Agent's Home Chat before its first message. */
 .chat-new[data-home] {
-  padding-block: 32px 16px;
+  padding-block: 0 16px;
 }
 .chat-new[data-home] > div:first-child {
   flex: 1;
@@ -697,6 +697,8 @@ form.chat-composer[data-home] .chat-composer-field textarea {
   text-overflow: ellipsis;
 }
 .agent-working button {
+  height: 26px;
+  padding-inline: 6px;
   color: var(--foreground);
 }
 .chat-composer[data-discussion] button:has(> .chat-stop-mark) {
@@ -843,4 +845,9 @@ form.chat-composer[data-home] .chat-composer-field textarea {
 /* Opened from the plus, the record picker starts where the box does. */
 .agent-link-anchor {
   width: 20rem;
+}
+.agent-working .agent-face[data-size="20"],
+.agent-asked-row .agent-face[data-size="20"],
+.agent-replied .agent-face[data-size="20"] {
+  --agent-face-radius: var(--radius-card);
 }
