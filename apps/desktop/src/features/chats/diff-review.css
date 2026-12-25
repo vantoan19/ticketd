@@ -18,10 +18,13 @@
 }
 
 .diff-file-header,
-.diff-hunk-header,
 .diff-no-newline {
   font-family: var(--font-mono);
   white-space: pre;
+}
+
+.diff-hunk-header {
+  font-family: Geist, sans-serif;
 }
 
 .diff-line-row {

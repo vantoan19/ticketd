@@ -526,19 +526,15 @@
 /* Changes read at the diff size beside a Chat, ticket or Plan. */
 .tabs-panel
   .chat-file-stage[data-surface]
-  :is(
-    .diff-line-code,
-    .diff-line-number,
-    .diff-hunk-header,
-    .diff-stage-path,
-    .diff-stage-stats
-  ) {
+  :is(.diff-line-code, .diff-line-number, .diff-stage-path, .diff-stage-stats) {
   font-size: var(--text-diff);
   line-height: var(--text-diff-line);
 }
 
 .tabs-panel .chat-file-stage[data-surface] .diff-hunk-header {
   padding-inline: 16px;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
   color: var(--muted-foreground);
   background: var(--well);
 }

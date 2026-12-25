@@ -17,6 +17,7 @@ import {
   useSyntaxHighlighting,
 } from "@/features/markdown/use-syntax-highlighting";
 import { attachQuietScroll } from "@/features/tickets/detail-scroll";
+import { plural } from "@/lib/format";
 import { useChatClient, type ChatClient, type ChatFileDiff } from "./client";
 import {
   addReviewComment,
@@ -218,7 +219,19 @@ function DiffLineAnnotations({
   );
 }
 
-/** The host computed the patch. Display its exact text, including its hunk boundaries. */
+/** Lines left out before a hunk: from the start of the file, or from the hunk before it. */
+function unchangedBefore(hunks: ChatFileDiff["hunks"], index: number) {
+  const hunk = hunks[index];
+  const previous = hunks[index - 1];
+  // A hunk that only adds names the line before it.
+  const start = (at: NonNullable<typeof hunk>) =>
+    at.old_count > 0 ? at.old_start : at.old_start + 1;
+  if (!hunk) return 0;
+  const from = previous ? start(previous) + previous.old_count : 1;
+  return Math.max(0, start(hunk) - from);
+}
+
+/** The host computed the patch. Display its exact lines; one row counts the lines between hunks. */
 export function InlineDiffView({
   diff,
   chatId,
@@ -474,7 +487,11 @@ export function InlineDiffView({
       )}
       {diff.hunks.map((hunk, index) => (
         <Fragment key={index}>
-          <div className="diff-hunk-header block bg-accent text-foreground">{`@@ -${hunk.old_start},${hunk.old_count} +${hunk.new_start},${hunk.new_count} @@`}</div>
+          {unchangedBefore(diff.hunks, index) > 0 && (
+            <div className="diff-hunk-header bg-accent text-muted-foreground">
+              {plural(unchangedBefore(diff.hunks, index), "unchanged line")}
+            </div>
+          )}
           {hunk.lines.map((line, lineIndex) => {
             const info = numberedHunks.mapped[index]?.[lineIndex];
             const isTarget =

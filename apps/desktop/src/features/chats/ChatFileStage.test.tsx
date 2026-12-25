@@ -121,6 +121,38 @@ test("read-only workspace file toolbar displays muted directory prefix, foregrou
   expect(openSpy).toHaveBeenCalledExactlyOnceWith("att-1");
 });
 
+test("one row counts the unchanged lines before and between changes", async () => {
+  const added = (old_start: number, new_start: number, text: string) => ({
+    old_start,
+    old_count: 0,
+    new_start,
+    new_count: 1,
+    lines: [{ kind: "add" as const, text }],
+  });
+  const fileDiff = vi.fn<ChatClient["fileDiff"]>().mockResolvedValue({
+    path: "src/app.ts",
+    binary: false,
+    hunks: [added(0, 1, "first"), added(1, 3, "second"), added(41, 44, "last")],
+  });
+  show(
+    {
+      key: "1",
+      kind: "diff",
+      title: "app.ts",
+      path: "src/app.ts",
+      toolId: "tool-edit",
+      preview: false,
+    },
+    { fileDiff },
+  );
+  await screen.findByText("40 unchanged lines");
+  const rows = [...document.querySelectorAll(".diff-hunk-header")];
+  expect(rows.map((row) => row.textContent)).toEqual([
+    "1 unchanged line",
+    "40 unchanged lines",
+  ]);
+});
+
 test("a changed file displays an in-app unified diff with external open secondary", async () => {
   const fileDiff = vi.fn<ChatClient["fileDiff"]>().mockResolvedValue({
     path: "src/app.ts",
@@ -150,7 +182,7 @@ test("a changed file displays an in-app unified diff with external open secondar
     },
     { fileDiff, openFile },
   );
-  expect(await screen.findByText("@@ -12,1 +12,1 @@")).toBeTruthy();
+  expect(await screen.findByText("11 unchanged lines")).toBeTruthy();
   const diff = screen.getByRole("region", {
     name: "Unified diff for src/app.ts",
   });
@@ -252,7 +284,7 @@ test("marks and scrolls to target diff line across hunks and re-scrolls on repea
     </ChatClientContext>,
   );
 
-  await screen.findByText("@@ -10,3 +10,3 @@");
+  await screen.findByText("9 unchanged lines");
   const diff = screen.getByRole("region", {
     name: "Unified diff for src/app.ts",
   });
@@ -343,7 +375,7 @@ test("falls back to oldLine when targetLine only exists on a removed line", asyn
     </ChatClientContext>,
   );
 
-  await screen.findByText("@@ -5,2 +5,1 @@");
+  await screen.findByText("4 unchanged lines");
   const target = document.querySelector<HTMLElement>("[data-target-line]");
   expect(target?.dataset.kind).toBe("remove");
   expect(target?.dataset.line).toBe("6");
