@@ -215,9 +215,11 @@ beforeEach(() => {
   vi.mocked(agentRequests.list).mockResolvedValue([]);
 });
 
-describe("Artifact discussions", () => {
-  afterEach(cleanup);
+// No globals here, so nothing unmounts by itself: a screen left over from one test
+// would answer the next one's return from a Chat.
+afterEach(cleanup);
 
+describe("Artifact discussions", () => {
   test("every discussion is listed by place, open and resolved apart", async () => {
     const user = userEvent.setup();
     listed(
