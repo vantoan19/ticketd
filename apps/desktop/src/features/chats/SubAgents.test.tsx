@@ -1972,3 +1972,40 @@ test("SubAgentView moves focus to surviving Undo control when rollback removes a
   expect(document.activeElement).toBe(outside);
   expect(await screen.findByText("Undo B failed")).toBeTruthy();
 });
+
+test("a sub-agent whose counts are still loading shows neither 0 steps nor collapses its detail line", async () => {
+  const fixture = subAgentFixtures().finished;
+  const uncounted: MockChat = {
+    ...fixture,
+    chat: {
+      ...fixture.chat,
+      sub_agents: fixture.chat.sub_agents.map((agent) => {
+        if (agent.id !== DEMO.bypass.id) return agent;
+        const copy = { ...agent };
+        delete copy.steps_count;
+        delete copy.files_changed;
+        return copy;
+      }),
+    },
+  };
+  await open(uncounted);
+  const bypassRow = row(/^Sub-agent Find limiter bypasses, finished/);
+  // The detail line keeps its place with a non-breaking space and never says "0 steps".
+  const detail = bypassRow.querySelector(".chat-subagent-detail");
+  expect(detail?.textContent).toBe("\u00a0");
+  expect(bypassRow.textContent).not.toMatch(/0 steps|undefined/);
+
+  // Opening the sub-agent view shows neither "0 steps" nor "undefined" in telemetry or header popover.
+  fireEvent.click(bypassRow);
+  await screen.findByRole("heading", { name: "Find limiter bypasses" });
+  const telemetry = screen.getByRole("list", { name: "Sub-agent details" });
+  expect(telemetry.textContent).not.toMatch(/step|file|undefined/i);
+
+  fireEvent.click(
+    screen.getByRole("button", { name: /^Sub-agent details, L1/ }),
+  );
+  const popover = await screen.findByRole("dialog", {
+    name: "Sub-agent details",
+  });
+  expect(popover.textContent).not.toMatch(/step|undefined/i);
+});

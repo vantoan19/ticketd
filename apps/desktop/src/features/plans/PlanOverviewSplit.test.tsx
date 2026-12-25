@@ -17,6 +17,7 @@ import { useBulkEdit } from "@/features/tickets/useBulkEdit";
 import { useTicketWorkspace } from "@/features/tickets/useTicketWorkspace";
 import { setPreference } from "@/lib/preferences";
 import { bridgeDefault } from "@/test/bridge-defaults";
+import { planRecordFixture } from "@/test/plan-record-fixture";
 import { planWorkFixture } from "@/test/plan-work-fixture";
 import { TestReads } from "@/lib/workspace-reads/testing";
 
@@ -29,22 +30,25 @@ vi.mock("@tauri-apps/api/core", () => bridge);
 
 // The record column is another ticket's: stand in for it with the §8 props, so
 // these tests hold with the stub or the real column.
-const stand = vi.hoisted(() => ({ unread: false, text: "" }));
-vi.mock("./record/PlanRecordColumn", async () => {
-  const { useEffect } = await import("react");
+const stand = vi.hoisted(() => ({
+  unread: false,
+  text: "",
+  /** Whether the tickets were in the window when the record was first drawn. */
+  afterTickets: null as boolean | null,
+}));
+vi.mock("./record/PlanRecordColumn", () => {
   return {
     PlanRecordColumn: ({
       head,
       wrapUp,
       visible,
-      onUnreadChange,
     }: {
       head: unknown;
       wrapUp: unknown;
       visible: boolean;
-      onUnreadChange?: (unread: boolean) => void;
     }) => {
-      useEffect(() => onUnreadChange?.(stand.unread), [onUnreadChange]);
+      stand.afterTickets ??=
+        document.querySelector(".plan-overview-row-open") !== null;
       return (
         <section data-testid="plan-record-column" data-visible={visible}>
           {head as never}
@@ -139,6 +143,8 @@ function answer({ archived = false }: { archived?: boolean } = {}) {
               to: "In review",
             },
           ];
+        case "plan_record":
+          return planRecordFixture({ unread: stand.unread });
         default:
           return bridgeDefault(command, args);
       }
@@ -185,6 +191,7 @@ beforeEach(() => {
   );
   stand.unread = false;
   stand.text = "";
+  stand.afterTickets = null;
   answer();
 });
 afterEach(() => {
@@ -241,6 +248,8 @@ async function openOverview() {
   act(() => handle.workspace!.scope("all", "all", plan.id));
   act(() => handle.workspace!.setPlanView("overview"));
   await screen.findByRole("complementary", { name: "Plan tickets" });
+  // The other page follows the tickets by a frame.
+  await screen.findByTestId("plan-record-column");
 }
 // Found by its class, so a pane the switch hides is still found.
 const rail = () => document.querySelector<HTMLElement>(".plan-overview-rail")!;
@@ -364,8 +373,10 @@ test("the Plan | Tickets switch shows one pane at a time, both kept mounted", as
   expect(within(tickets).queryByText(/new update/)).toBeNull();
   expect(rail().hasAttribute("hidden")).toBe(false);
   expect(column().closest("[hidden]")).not.toBeNull();
-  // The hidden pane is still mounted.
+  // The hidden pane is still mounted. It was built after the one on show, which
+  // did not wait for it.
   expect(column()).toBeTruthy();
+  expect(stand.afterTickets).toBe(true);
 
   fireEvent.click(plans);
   await waitFor(() => expect(rail().hasAttribute("hidden")).toBe(true));
@@ -398,6 +409,47 @@ test("an archived Plan keeps both panes, its title muted, and a loading Plan sho
       .getAttribute("data-archived"),
   ).toBe("true");
   expect(within(rail()).queryByRole("status")).toBeNull();
+});
+
+test("in a narrow window, returning to a Plan comes back to the side you left", async () => {
+  paneWidth = 480;
+  await openOverview();
+
+  // Switch to the Plan side while in a narrow window.
+  const plans = screen.getByRole("radio", { name: /^Plan/ });
+  fireEvent.click(plans);
+  await waitFor(() => expect(rail().hasAttribute("hidden")).toBe(true));
+  expect(column().closest("[hidden]")).toBeNull();
+
+  // Leave the Plan to All tickets, then come back to the Plan.
+  act(() => handle.workspace!.scope("all", "all", ""));
+  await waitFor(() =>
+    expect(document.querySelector(".plan-overview")).toBeNull(),
+  );
+
+  act(() => handle.workspace!.scope("all", "all", plan.id));
+  await screen.findByTestId("plan-record-column");
+  expect(
+    screen.getByRole("radio", { name: /^Plan/ }).getAttribute("aria-checked"),
+  ).toBe("true");
+  expect(column().closest("[hidden]")).toBeNull();
+  expect(rail().hasAttribute("hidden")).toBe(true);
+
+  // Switch back to Tickets, leave and come back: returns to Tickets.
+  fireEvent.click(screen.getByRole("radio", { name: /^Tickets/ }));
+  await waitFor(() => expect(rail().hasAttribute("hidden")).toBe(false));
+  act(() => handle.workspace!.scope("all", "all", ""));
+  await waitFor(() =>
+    expect(document.querySelector(".plan-overview")).toBeNull(),
+  );
+  act(() => handle.workspace!.scope("all", "all", plan.id));
+  await screen.findByRole("complementary", { name: "Plan tickets" });
+  expect(
+    screen
+      .getByRole("radio", { name: /^Tickets/ })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
+  expect(rail().hasAttribute("hidden")).toBe(false);
 });
 
 test("while the Plan loads the Tickets page shows its head and a skeleton", async () => {

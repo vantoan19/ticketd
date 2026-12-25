@@ -197,6 +197,10 @@ from current sources first so subprocess host-script tests run against an up-to-
 cargo build -p ticketd-cli && cargo test -p ticketd-chat-host --lib host_script
 ```
 
+### Run the local speed scenes
+
+To compare two builds against a generated, zero-real-data Workspace and check all eleven speed goals, see [`benchmarks/README.md`](../../benchmarks/README.md).
+
 ## Optional integrations
 
 Core local workflows and ordinary tests do not require GitHub or Google credentials.

@@ -11,7 +11,6 @@ import {
   Check,
   Copy,
   Info,
-  LoaderCircle,
   Square,
   Unplug,
   TextWrap,
@@ -19,6 +18,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
+import { Spinner } from "@/components/ui/spinner";
 import { StatusDot } from "@/components/ui/status-dot";
 import { useCopy } from "@/components/ui/use-copy";
 import {
@@ -189,11 +189,7 @@ function TaskLog({
       <div className="task-log-head">
         <div className="task-log-title-row">
           <span className="task-log-icon" aria-hidden>
-            {spinning ? (
-              <LoaderCircle size={12} className="chat-spin" />
-            ) : (
-              <Icon size={16} />
-            )}
+            {spinning ? <Spinner size={12} /> : <Icon size={16} />}
           </span>
           <h3 className="task-log-title">{title}</h3>
           {task.stoppable && (

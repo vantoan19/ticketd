@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState, type ReactNode } from "react";
+import { useSteady } from "@/lib/steady";
 import type { ArtifactSource, ArtifactView } from "@/lib/api/artifacts";
 import { SaveAsArtifactContext, SaveChatFileContext } from "./save-as-artifact";
 
@@ -23,15 +24,17 @@ export function SaveAsArtifactProvider({
     source: ArtifactSource;
     onSaved?: (view: ArtifactView) => void;
   } | null>(null);
+  // Steady, so a page showing Files is not drawn again with the window.
+  const saveFile = useSteady((id: string) =>
+    setSaving({ source: { kind: "file", id } }),
+  );
+  const saveChatFile = useSteady(
+    (source: ArtifactSource, shown: (view: ArtifactView) => void) =>
+      setSaving({ source, onSaved: shown }),
+  );
   return (
-    <SaveAsArtifactContext
-      value={(id) => setSaving({ source: { kind: "file", id } })}
-    >
-      <SaveChatFileContext
-        value={(source, shown) => setSaving({ source, onSaved: shown })}
-      >
-        {children}
-      </SaveChatFileContext>
+    <SaveAsArtifactContext value={saveFile}>
+      <SaveChatFileContext value={saveChatFile}>{children}</SaveChatFileContext>
       {saving && (
         <Suspense fallback={null}>
           <SaveArtifactDialog

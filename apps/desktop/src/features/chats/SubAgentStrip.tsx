@@ -6,8 +6,9 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
-import { ChevronRight, ChevronUp, LoaderCircle, Square } from "@/lib/icons";
+import { ChevronRight, ChevronUp, Square } from "@/lib/icons";
 import { CrossfadeText } from "@/components/ui/motion";
+import { Spinner } from "@/components/ui/spinner";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   Popover,
@@ -130,7 +131,9 @@ export function SubAgentStrip({
               <StatusDot tone="attention" size={6} />
             </span>
           ) : (
-            <LoaderCircle className="chat-spin chat-plan-pill-mark" />
+            <span className="chat-plan-pill-mark inline-flex">
+              <Spinner />
+            </span>
           )}
           <ChevronRight className="chat-chevron" />
         </span>
@@ -182,7 +185,9 @@ export function SubAgentStrip({
           onMouseDown={(event) => event.preventDefault()}
         >
           <span className="chat-plan-pill-icon" aria-hidden="true">
-            <LoaderCircle className="chat-spin chat-plan-pill-mark" />
+            <span className="chat-plan-pill-mark inline-flex">
+              <Spinner />
+            </span>
             <ChevronUp className="chat-chevron" />
           </span>
           <span className="chat-plan-pill-count" aria-live="polite">
@@ -225,7 +230,7 @@ export function SubAgentStrip({
                   {waiting.has(agent.id) ? (
                     <StatusDot tone="attention" size={6} />
                   ) : (
-                    <LoaderCircle size={12} className="chat-spin" />
+                    <Spinner size={12} />
                   )}
                 </span>
                 <span className="chat-subagent-title">{agent.title}</span>

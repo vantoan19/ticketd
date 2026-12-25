@@ -11,6 +11,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { ArtifactPageNavigation } from "../chat/artifact-open";
+import { useSteady } from "@/lib/steady";
 import type { ViewerPlace } from "../viewer-place";
 import "./organize.css";
 
@@ -110,6 +111,9 @@ export function ArtifactLinks({
   children: ReactNode;
 }) {
   const [stopped, setStopped] = useState<Stopped | null>(null);
+  // Steady, so a page showing links is not drawn again with the window.
+  const open = useSteady(onOpen);
+  const followLink = useSteady((uri: string) => void follow(uri));
   async function follow(uri: string) {
     setStopped(null);
     try {
@@ -137,8 +141,8 @@ export function ArtifactLinks({
     }
   }
   return (
-    <ArtifactNavigation.Provider value={(uri) => void follow(uri)}>
-      <ArtifactPageNavigation value={onOpen}>{children}</ArtifactPageNavigation>
+    <ArtifactNavigation.Provider value={followLink}>
+      <ArtifactPageNavigation value={open}>{children}</ArtifactPageNavigation>
       {stopped && (
         <LinkStop
           stopped={stopped}

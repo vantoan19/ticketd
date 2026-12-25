@@ -1,5 +1,6 @@
 import { ChatSavedArtifacts } from "@/features/artifacts/chat/ChatSavedArtifacts";
 import {
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -13,6 +14,7 @@ import {
   type RefObject,
   type SetStateAction,
 } from "react";
+import { useSteady } from "@/lib/steady";
 import {
   ChevronDown,
   Circle,
@@ -24,12 +26,12 @@ import {
   GitBranch,
   Image,
   Layers,
-  LoaderCircle,
   X,
 } from "@/lib/icons";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useCopy } from "@/components/ui/use-copy";
 import { useStatusLine } from "@/components/ui/use-status-line";
@@ -184,7 +186,7 @@ const firstRows = <T,>(rows: T[], all: boolean) =>
 
 const baseName = (path: string) => path.split(/[/\\]/).at(-1) || path;
 
-function RailRecordRow({
+const RailRecordRow = memo(function RailRecordRow({
   record,
   named,
   beside,
@@ -200,7 +202,7 @@ function RailRecordRow({
   backLabel: string;
   beforeOpenTicket: (reference: string) => void;
   onClosePopover?: (() => void) | undefined;
-  onRemove?: (() => void) | undefined;
+  onRemove?: ((record: LinkedRecord) => void) | undefined;
 }) {
   const openTicket = useContext(TicketNavigation);
   const openInAll = useContext(AllTicketsNavigation);
@@ -345,7 +347,7 @@ function RailRecordRow({
               ? () => openInAll(record.reference)
               : undefined
           }
-          onRemove={onRemove}
+          onRemove={onRemove && (() => onRemove(record))}
         />
       )}
     >
@@ -374,7 +376,7 @@ function RailRecordRow({
       </button>
     </ContextMenuTarget>
   );
-}
+});
 
 export function RightChatSidebar({
   id,
@@ -739,6 +741,13 @@ export function RightChatSidebar({
     });
     return () => window.cancelAnimationFrame(frame);
   }, [beside, drawerHost, inspecting, open, restoreTicketLink, returnFocus]);
+  // The same functions on every update, so a record's row is drawn again only when it changed.
+  const remove = useSteady(removeLink);
+  const closePopover = useSteady(close);
+  const beforeOpenTicket = useSteady((reference: string) => {
+    ticketOpener.current = { reference, beside: false };
+    onTicketFromDetails?.();
+  });
   const planCounts = useMemo(() => {
     if (!plan) return null;
     const completed = plan.steps.filter(
@@ -1086,7 +1095,7 @@ export function RightChatSidebar({
                     <div className="rail-row" data-static="">
                       <span className="rail-row-icon" aria-hidden="true">
                         {currentStep.status === "in_progress" ? (
-                          <LoaderCircle className="chat-spin" aria-hidden />
+                          <Spinner aria-hidden />
                         ) : (
                           <Circle aria-hidden />
                         )}
@@ -1228,17 +1237,12 @@ export function RightChatSidebar({
                           named={namedTickets}
                           beside={besideRef}
                           backLabel={`Back to ${chat.title}`}
-                          beforeOpenTicket={(reference) => {
-                            ticketOpener.current = { reference, beside: false };
-                            onTicketFromDetails?.();
-                          }}
+                          beforeOpenTicket={beforeOpenTicket}
                           onClosePopover={
-                            detailsMode === "popover" ? close : undefined
+                            detailsMode === "popover" ? closePopover : undefined
                           }
                           onRemove={
-                            chat.retention === "trashed"
-                              ? undefined
-                              : () => removeLink(record)
+                            chat.retention === "trashed" ? undefined : remove
                           }
                         />
                       ))}

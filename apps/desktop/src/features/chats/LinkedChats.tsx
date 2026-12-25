@@ -2,7 +2,6 @@ import {
   ArrowUpRight,
   Bot,
   ChevronRight,
-  LoaderCircle,
   MessageSquare,
   Plus,
 } from "@/lib/icons";
@@ -10,6 +9,7 @@ import { ContextMenuItem } from "@/components/ui/context-menu";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
+import { Spinner } from "@/components/ui/spinner";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -30,7 +30,7 @@ import {
   needsYou,
   statusLabel,
 } from "@/features/chats/model";
-import { useChatFeature, useLinkedChats } from "@/features/chats/use-chats";
+import { useChatRequests, useLinkedChats } from "@/features/chats/use-chats";
 import {
   topChat,
   useChatAboutTicket,
@@ -70,7 +70,7 @@ export function LinkedChats({
   /** Optional shared `useLinkedChats` result from a parent that already tracks failures. */
   linked?: ReturnType<typeof useLinkedChats>;
 }) {
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const own = useLinkedChats(linked ? null : { kind: "ticket", id: ticket.id });
   const { list, retry } = linked ?? own;
   const waitingChats = useWaitingDelay(!list, ticket.id);
@@ -182,11 +182,7 @@ export function LinkedChats({
                         ) : (
                           <>
                             {info.spinning && (
-                              <LoaderCircle
-                                size={12}
-                                className="chat-spin"
-                                aria-hidden="true"
-                              />
+                              <Spinner size={12} aria-hidden="true" />
                             )}
                             <span>{info.label}</span>
                           </>

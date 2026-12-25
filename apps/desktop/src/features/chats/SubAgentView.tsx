@@ -26,7 +26,7 @@ import {
 } from "@/features/chats/sub-agent-link-writes";
 import { endingWords } from "@/features/chats/sub-agent-words";
 import type { SubAgentViewData } from "@/features/chats/sub-agents";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { useNow } from "@/features/chats/use-now";
 import {
   JumpToLatest,
@@ -114,8 +114,10 @@ function SubAgentTelemetry({ view }: { view: SubAgentViewData }) {
             {duration(elapsed)}
           </li>
         )}
-        <li>{plural(agent.steps_count, "step")}</li>
-        {agent.files_changed > 0 && (
+        {agent.steps_count !== undefined && (
+          <li>{plural(agent.steps_count, "step")}</li>
+        )}
+        {agent.files_changed !== undefined && agent.files_changed > 0 && (
           <li>{plural(agent.files_changed, "file")} changed</li>
         )}
         {tokens !== undefined && (
@@ -610,7 +612,7 @@ export function SubAgentView({
 }) {
   const { chat, agent } = view;
   const client = useChatClient();
-  const { workspaceGeneration = 0 } = useChatFeature();
+  const { workspaceGeneration = 0 } = useChatRequests();
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const [scrolled, setScrolled] = useState(false);
   const { root, content, marker, following, reading, follow, onScroll } =

@@ -6,6 +6,7 @@ import { revealAfterLayout, watchManualScroll } from "./reveal-after-layout";
 import {
   createContext,
   memo,
+  use,
   useContext,
   useCallback,
   useEffect,
@@ -16,7 +17,7 @@ import {
   type CSSProperties,
 } from "react";
 import { m } from "motion/react";
-import { LoaderCircle } from "@/lib/icons";
+import { Spinner } from "@/components/ui/spinner";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
@@ -31,7 +32,11 @@ import { useTicketAgentDigest } from "@/features/chats/use-ticket-agents";
 import { TicketAgentSignal } from "./TicketAgentSignal";
 import { linkedTicketSignal } from "./ticket-agent-state";
 import { useNearStill } from "@/features/attachments/attachment-still";
-import { useInboxAttention } from "./use-inbox-attention";
+import {
+  InboxAttentionContext,
+  useInboxBadge,
+  useTicketReminders,
+} from "./use-inbox-attention";
 import {
   ariaKeyShortcuts,
   matchesShortcut,
@@ -169,20 +174,20 @@ export function TicketBoard({
   const digest = useTicketAgentDigest();
   const agentsFor = (ticket: BrowseTicket) =>
     digest ? (digest.get(ticket.id) ?? NO_AGENTS) : undefined;
-  const attention = useInboxAttention();
+  // Read the full attention context only when no host digest is supplied.
+  const fallbackChats =
+    digest === null ? (use(InboxAttentionContext)?.chats ?? []) : [];
   // Waiting for a person: an approval or a question, read as the card reads it.
   const waits = (ticket: BrowseTicket) => {
     const agents = agentsFor(ticket);
     if (agents) return ticketAgentRequests(liveTicketAgents(agents)).length > 0;
-    return Boolean(
-      attention?.chats.some((chat) => {
-        const signal = linkedTicketSignal(chat);
-        return (
-          (signal === "approval" || signal === "question") &&
-          chat.tickets.some((item) => item.reference === ticket.reference)
-        );
-      }),
-    );
+    return fallbackChats.some((chat) => {
+      const signal = linkedTicketSignal(chat);
+      return (
+        (signal === "approval" || signal === "question") &&
+        chat.tickets.some((item) => item.reference === ticket.reference)
+      );
+    });
   };
   const boardTickets = useMemo(
     () => workspace.board.columns.flatMap((column) => column.tickets),
@@ -1284,13 +1289,15 @@ const BoardCard = memo(function BoardCard({
     fresh && !copy && smooth.duration > 0 ? cardEntrance(smooth) : null,
   );
   const [entered, setEntered] = useState(false);
-  const attention = useInboxAttention();
+  const reminders = useTicketReminders();
+  const badge = useInboxBadge();
   const now = useNow();
-  const reminder = attention?.reminders.get(ticket.reference);
+  const reminder = reminders?.get(ticket.reference);
   const due = reminder && Date.parse(reminder) <= now;
+  // Read the full attention context only when no host digest is supplied.
   const chats =
     agents === undefined
-      ? attention?.chats.filter((chat) =>
+      ? use(InboxAttentionContext)?.chats.filter((chat) =>
           chat.tickets.some((item) => item.reference === ticket.reference),
         )
       : undefined;
@@ -1318,7 +1325,7 @@ const BoardCard = memo(function BoardCard({
           ? "Ready for review"
           : "";
   const state = readiness(ticket);
-  const unread = attention?.entries.some(
+  const unread = badge?.entries.some(
     (entry) =>
       entry.reference === ticket.reference &&
       entry.kind === "activity" &&
@@ -1362,7 +1369,7 @@ const BoardCard = memo(function BoardCard({
   const footerContext = useRef<HTMLSpanElement>(null);
   const saving = pending && (
     <span className="board-card-pending" role="status">
-      <LoaderCircle aria-hidden="true" className="animate-spin" />
+      <Spinner size={12} aria-hidden="true" />
       Saving…
     </span>
   );
@@ -1501,11 +1508,7 @@ const BoardCard = memo(function BoardCard({
                       />
                     )}
                     {live === "working" ? (
-                      <LoaderCircle
-                        size={12}
-                        className="chat-spin"
-                        aria-hidden="true"
-                      />
+                      <Spinner size={12} aria-hidden="true" />
                     ) : (
                       live && <StatusDot tone="attention" size={6} />
                     )}

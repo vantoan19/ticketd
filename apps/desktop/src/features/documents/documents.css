@@ -261,7 +261,11 @@
   min-height: 30px;
   padding-block: 1px;
 }
+/* Rows out of view skip layout and paint, as Ticket rows do. */
 .documents-list-view .document-list li {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 56px;
+  overflow-clip-margin: 8px;
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -270,6 +274,10 @@
   margin: 0 8px;
   padding: 8px;
   border-radius: var(--radius);
+}
+/* A fold makes its rows again on each visit, so none has a height to remember. */
+.documents-folds .document-list li {
+  content-visibility: visible;
 }
 .documents-list-view .document-list li::before {
   content: none;

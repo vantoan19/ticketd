@@ -1,4 +1,4 @@
-import { createContext, useContext, useSyncExternalStore } from "react";
+import { createContext, use, useSyncExternalStore } from "react";
 
 export const HiddenContext = createContext(false);
 
@@ -12,7 +12,7 @@ function subscribe(onChange: () => void) {
  * is not minimized. An unfocused but visible window counts as visible.
  */
 export function useVisible(): boolean {
-  const hidden = useContext(HiddenContext);
+  const hidden = use(HiddenContext);
   const shown = useSyncExternalStore(
     subscribe,
     () => document.visibilityState !== "hidden",

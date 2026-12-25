@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { ChatSummary } from "@/features/chats/client";
 import type { TicketAgent } from "@/features/chats/ticket-agents";
 import type { ChatRequest } from "@/features/chats/ticket-chat";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { matchesShortcut } from "@/lib/shortcuts";
 
 type ChatTarget = {
@@ -129,7 +129,7 @@ export function useOpenTicketAgentChat(
   active = true,
 ) {
   const origin = useRef<HTMLElement>(null);
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const target = state && chatTarget(state);
   const openChat = () => {
     if (target)

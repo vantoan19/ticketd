@@ -169,7 +169,7 @@ fn transfer_metered(
     Ok((total, format!("{:x}", hash.finalize())))
 }
 
-/// Capture paths while the database writer barrier holds, without retaining file handles.
+/// Capture paths without retaining file handles. The caller holds the upload lock.
 pub(crate) fn retained_file_inventory(root: &Path) -> Result<Vec<(String, PathBuf)>, Error> {
     if root.exists() && root.symlink_metadata()?.file_type().is_symlink() {
         return Err(Error::Backup("managed attachment storage must not be a symbolic link; preserve its files and restore a complete backup".into()));
@@ -177,6 +177,21 @@ pub(crate) fn retained_file_inventory(root: &Path) -> Result<Vec<(String, PathBu
     let mut files = Vec::new();
     retained_files(root, root, &mut files)?;
     Ok(files)
+}
+
+/// Points each file an Undo has restored since the inventory was captured at its new place.
+/// The caller holds the upload lock and the database writer barrier.
+pub(crate) fn follow_undo(files: &mut [(String, PathBuf)]) -> Result<(), Error> {
+    for (relative, source) in files {
+        if relative.contains("/quarantine/") {
+            let retained = open_retained(source, relative)?;
+            if retained != *source {
+                *relative = relative.replacen("/quarantine/", "/bytes/", 1);
+                *source = retained;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The retained file to read for `source`. Cleanup holds the upload lock, but canonical Undo may

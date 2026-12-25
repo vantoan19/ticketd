@@ -20,4 +20,8 @@ parent?: string, title: string, type?: string, model?: string,
 /**
  * Where its latest run stands: `running`, `completed`, `failed`, `stopped` or `lost`.
  */
-status: string, stopped_by?: string, stop_reason?: string, started_at: string, ended_at?: string, runs: number, current_step?: string, steps_count: number, files_changed: number, usage?: SubAgentUsage, brief?: BriefView, capabilities: SubAgentCapabilities, linked_tickets: Array<SubAgentLinkedTicket>, };
+status: string, stopped_by?: string, stop_reason?: string, started_at: string, ended_at?: string, runs: number, current_step?: string,
+/**
+ * Both absent while Steps it ran before the history shown are still being counted.
+ */
+steps_count?: number, files_changed?: number, usage?: SubAgentUsage, brief?: BriefView, capabilities: SubAgentCapabilities, linked_tickets: Array<SubAgentLinkedTicket>, };
