@@ -1,8 +1,8 @@
 /** What a discussion became: its links, and making a ticket from its conclusion. */
 import { Tooltip } from "@/components/ui/tooltip";
-import { useState, type FormEvent } from "react";
-import { Button } from "@/components/ui/button";
+import { useState } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -12,7 +12,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { loadPreferences } from "@/lib/preferences";
-
+import type { About } from "./MessageContext";
 export function Outcomes({
   outcomes,
   onOpenTicket,
@@ -58,17 +58,20 @@ export function Outcomes({
 }
 
 /**
- * One form is one action: every attempt carries the same ID. A lost reply is checked
- * against what was saved before another attempt is offered.
+ * Every attempt carries the same ID. A lost reply is checked against what was saved
+ * before another attempt is offered.
  */
 export function CreateTicketForm({
   discussionId,
   conclusion,
+  about,
   onSaved,
   onCancel,
 }: {
   discussionId: string;
   conclusion: string;
+  /** What the discussion is on, which the ticket stays linked to. */
+  about?: About | undefined;
   onSaved: () => void;
   onCancel: () => void;
 }) {
@@ -86,9 +89,7 @@ export function CreateTicketForm({
       () => null,
     );
 
-  const create = async (event: FormEvent) => {
-    event.preventDefault();
-    if (busy || !title.trim()) return;
+  const create = async () => {
     setBusy(true);
     setFailure(null);
     try {
@@ -124,41 +125,53 @@ export function CreateTicketForm({
   };
 
   return (
-    <form className="document-discussions-composer" onSubmit={create}>
-      <Input
-        aria-label="Ticket title"
-        placeholder="Ticket title"
-        value={title}
-        autoFocus
-        onChange={(event) => setTitle(event.target.value)}
-      />
-      <Textarea
-        aria-label="Ticket description"
-        className="min-h-16"
-        value={body}
-        onChange={(event) => setBody(event.target.value)}
-      />
-      {unknown ? (
-        <>
+    <DialogShell
+      open
+      onOpenChange={(next) => {
+        if (!next) onCancel();
+      }}
+      title="New ticket"
+      variant="centered"
+      primaryLabel={unknown ? "Check again" : "Create ticket"}
+      blockedReason={title.trim() ? null : "Add a title to create."}
+      busy={busy && !unknown}
+      onSubmit={() => void (unknown ? check() : create())}
+      error={
+        unknown ? (
           <p role="status">
             The ticket may or may not have been created. Check before trying
             again.
           </p>
-          <Button type="button" size="control" onClick={check}>
-            Check again
-          </Button>
-        </>
-      ) : (
-        <>
-          {failure && <FailureAlert size="compact" failure={failure} />}
-          <Button type="submit" size="control" disabled={busy || !title.trim()}>
-            Create
-          </Button>
-        </>
+        ) : (
+          failure && <FailureAlert size="compact" failure={failure} />
+        )
+      }
+    >
+      <label className="discussion-ticket-field">
+        Title
+        <Input
+          aria-label="Ticket title"
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
+        />
+      </label>
+      <label className="discussion-ticket-field">
+        Description
+        <Textarea
+          aria-label="Ticket description"
+          rows={4}
+          value={body}
+          onChange={(event) => setBody(event.target.value)}
+        />
+      </label>
+      {about && (
+        <div className="discussion-ticket-link">
+          <span className="discussion-muted">
+            Linked discussion · {about.title}
+          </span>
+          {about.text && <span>{about.text}</span>}
+        </div>
       )}
-      <Button type="button" variant="ghost" size="control" onClick={onCancel}>
-        Cancel
-      </Button>
-    </form>
+    </DialogShell>
   );
 }

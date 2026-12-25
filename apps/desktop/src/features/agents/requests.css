@@ -27,6 +27,10 @@
 .agent-request-list [data-slot="select-trigger"] {
   width: 100%;
 }
+.agent-request-list [data-slot="select-trigger"] > svg:last-child {
+  color: var(--icon-foreground);
+  opacity: 1;
+}
 .agent-request-group {
   margin-top: 16px;
 }

@@ -347,6 +347,12 @@ button.discussion-quote:hover {
 .discussion-requests li > .ui-button {
   margin-left: auto;
 }
+.discussion-requests li > .ui-button [data-glyph="Square"] * {
+  fill: currentColor;
+}
+.discussion-turning {
+  display: flex;
+}
 .discussion-requests li > .ui-button + .ui-button {
   margin-left: 0;
 }
@@ -395,6 +401,9 @@ button.discussion-quote:hover {
   gap: 8px;
   margin-top: -12px;
   padding-left: 32px;
+}
+.discussion-requests + .discussion-results {
+  margin-top: 0;
 }
 .discussion-results:empty {
   display: none;
@@ -631,7 +640,7 @@ button.discussion-quote:hover {
 }
 .discussion-sheet:focus-within {
   outline: var(--focus-field-outline-width) solid var(--input-focus);
-  outline-offset: 0;
+  outline-offset: calc(-1 * var(--focus-field-outline-width));
 }
 .discussion-sheet textarea.ui-input:focus-visible {
   outline: 0;
@@ -718,6 +727,13 @@ button.discussion-quote:hover {
   padding-top: 8px;
   border-top: 1px solid var(--border);
 }
+.discussion-foot:has(> .discussion-resolved) {
+  padding: 22px 24px;
+  border-top: 0;
+}
+.discussion-resolved {
+  font-weight: 500;
+}
 .ui-popover[data-variant="list"]:has(> .discussion-recipients) {
   width: min(356px, calc(100vw - 32px));
   padding: 0;
@@ -732,6 +748,10 @@ button.discussion-quote:hover {
   background: var(--hover);
   box-shadow: none;
 }
+.discussion-recipients [data-slot="command-input-wrapper"]:focus-within {
+  outline: var(--focus-field-outline-width) solid var(--input-focus);
+  outline-offset: calc(-1 * var(--focus-field-outline-width));
+}
 .discussion-recipients [data-slot="command-input-wrapper"] .ui-button {
   color: var(--icon-foreground);
 }
@@ -739,7 +759,7 @@ button.discussion-quote:hover {
   color: var(--placeholder);
 }
 .discussion-recipients [data-slot="command-list"] {
-  max-height: 315px;
+  max-height: min(360px, 50vh);
   scrollbar-gutter: stable;
 }
 .discussion-recipients [data-slot="command-input"] {
@@ -1079,4 +1099,21 @@ button.discussion-quote:hover {
   flex-direction: column;
   align-items: flex-start;
   gap: 0.25rem;
+}
+
+/* The ticket made from a discussion. */
+.discussion-ticket-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-weight: 500;
+}
+.discussion-ticket-link {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 12px;
+  border-left: 2px solid var(--border);
+  overflow-wrap: anywhere;
 }

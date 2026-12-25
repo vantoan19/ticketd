@@ -433,7 +433,7 @@ describe("Creating a ticket from a discussion", () => {
     });
   };
   const submit = () =>
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create ticket" }));
   const actionIds = () =>
     vi.mocked(discussions.createTicket).mock.calls.map((call) => call[1]);
 
@@ -502,10 +502,28 @@ describe("Creating a ticket from a discussion", () => {
     expect(
       await screen.findByText(/may or may not have been created/),
     ).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Create" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create ticket" })).toBeNull();
     vi.mocked(discussions.outcome).mockResolvedValue(null);
     fireEvent.click(screen.getByRole("button", { name: "Check again" }));
-    expect(await screen.findByRole("button", { name: "Create" })).toBeTruthy();
+    expect(
+      await screen.findByRole("button", { name: "Create ticket" }),
+    ).toBeTruthy();
+  });
+
+  it("is not offered once the discussion is resolved", async () => {
+    vi.mocked(discussions.list).mockResolvedValue(
+      page(discussion({ resolved_at: "2026-09-03T09:30:00Z" })),
+    );
+    render(<Harness />);
+    await open();
+    fireEvent.pointerDown(
+      await screen.findByRole("button", { name: "More actions" }),
+      { button: 0, ctrlKey: false },
+    );
+    await screen.findByRole("menuitem", { name: "All discussions" });
+    expect(
+      screen.queryByRole("menuitem", { name: "Create ticket" }),
+    ).toBeNull();
   });
 
   it("starts from the latest reply without opening the thread first", async () => {

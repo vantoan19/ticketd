@@ -262,7 +262,9 @@ export function Thread({
   );
   const answered = new Set(shown.map((entry) => entry.id));
 
-  const hasResults = changeShown || discussion.outcomes.length > 0;
+  // A resolved discussion shows what came of it, not what could still be done.
+  const offersChange = changeShown && !resolved;
+  const hasResults = offersChange || discussion.outcomes.length > 0;
   // A continuing message draws no author line to hold the menu.
   let menuAt = shown.length - 1;
   while (
@@ -270,7 +272,7 @@ export function Thread({
     continuesOwn(shown[menuAt]!, shown[menuAt - 1], requests)
   )
     menuAt -= 1;
-  const menu = !readOnly && (
+  const menu = !readOnly && (!resolved || chrome.all) && (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <IconButton label="More actions" size="icon-control">
@@ -278,9 +280,11 @@ export function Thread({
         </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={() => setCreating(true)}>
-          Create ticket
-        </DropdownMenuItem>
+        {!resolved && (
+          <DropdownMenuItem onSelect={() => setCreating(true)}>
+            Create ticket
+          </DropdownMenuItem>
+        )}
         {chrome.all && (
           <DropdownMenuItem onSelect={chrome.all}>
             All discussions
@@ -341,8 +345,8 @@ export function Thread({
       }
       footer={
         readOnly ? null : resolved ? (
-          <div className="discussion-closed">
-            <DesktopIcon name="CircleCheck" />
+          <div className="discussion-closed discussion-resolved">
+            <DesktopIcon name="CheckCheck" />
             Resolved
             <Button
               type="button"
@@ -469,14 +473,16 @@ export function Thread({
         </Issue>
       )}
       <div className="discussion-results">
-        <Changes
-          discussionId={id}
-          outcomes={discussion.outcomes}
-          reloadKey={reloadKey}
-          readOnly={readOnly}
-          onRecorded={onSaved}
-          onShown={setChangeShown}
-        />
+        {!resolved && (
+          <Changes
+            discussionId={id}
+            outcomes={discussion.outcomes}
+            reloadKey={reloadKey}
+            readOnly={readOnly}
+            onRecorded={onSaved}
+            onShown={setChangeShown}
+          />
+        )}
         <Outcomes outcomes={discussion.outcomes} onOpenTicket={onOpenTicket} />
         {hasResults && menu}
       </div>
@@ -484,6 +490,7 @@ export function Thread({
         <CreateTicketForm
           discussionId={id}
           conclusion={shown.at(-1)?.body ?? ""}
+          about={{ title: title ?? quote.label, text: quote.text }}
           onCancel={() => setCreating(false)}
           onSaved={() => {
             setCreating(false);
