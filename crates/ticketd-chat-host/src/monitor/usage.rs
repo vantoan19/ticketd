@@ -266,10 +266,6 @@ pub(super) fn merge_live_rate_limits(
                         current.resets_at = window.resets_at;
                         applied = true;
                     }
-                    if window.scope.is_some() {
-                        current.scope = window.scope.clone();
-                        applied = true;
-                    }
                 }
                 None => {
                     if let Some(used_percent) = pct {

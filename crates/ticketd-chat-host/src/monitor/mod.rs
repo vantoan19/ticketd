@@ -1905,10 +1905,16 @@ impl HarnessMonitor {
             return;
         }
         let existing = slot.usage_cached.as_ref().map(|entry| &entry.usage);
-        if existing.is_some_and(|usage| {
-            usage.state == UsageState::Reported
-                && usage.read_at.is_some_and(|read| update.observed_at < read)
-        }) {
+        let baseline = existing
+            .filter(|usage| usage.state == UsageState::Reported)
+            .or_else(|| {
+                slot.retained_previous
+                    .as_ref()
+                    .filter(|(_, expires)| now < *expires)
+                    .map(|(usage, _)| usage)
+            });
+        if baseline.is_some_and(|usage| usage.read_at.is_some_and(|read| update.observed_at < read))
+        {
             return;
         }
         let Some(merged) =

@@ -1173,6 +1173,44 @@ async fn stale_usage_worker_cannot_overwrite_newer_combined_probe_or_live_update
         monitor.cached_usage(sys).unwrap().windows[0].used_percent,
         55.0
     );
+
+    // 5. After a transient Unavailable read leaves newer retained_previous, an older live update
+    // (observed_at < retained_previous.read_at) must still be ignored.
+    let unavail = tokio::spawn({
+        let m = monitor.clone();
+        async move { m.read_usage(sys, true).await }
+    });
+    let (_, unavail_reply) = usage_rx.recv().await.unwrap();
+    let _ = unavail_reply.send(HarnessUsage {
+        identity: Some("id-1".to_owned()),
+        plan: Some("plan".to_owned()),
+        ..HarnessUsage::empty(UsageState::Unavailable)
+    });
+    let _ = unavail.await.unwrap();
+    assert_eq!(
+        monitor.cached_usage(sys).unwrap().state,
+        UsageState::Unavailable
+    );
+    let (_, mut retained_snaps) = monitor.snapshot_and_subscribe();
+    monitor.ingest_live_rate_limits(
+        sys,
+        LiveRateLimitUpdate {
+            status: Some(RateLimitStatus::Allowed),
+            replaces_all: true,
+            windows: vec![LiveUsageWindow {
+                label: "Session".to_owned(),
+                used_percent_x100: Some(9000),
+                resets_at: Some(4_000),
+                scope: Some(UsageScope::Account),
+            }],
+            observed_at: 2_499,
+        },
+    );
+    assert!(retained_snaps.try_recv().is_err());
+    assert_eq!(
+        monitor.cached_usage(sys).unwrap().state,
+        UsageState::Unavailable
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -1208,6 +1246,20 @@ async fn noop_live_rate_limit_update_does_not_refresh_timer_or_emit_snapshot() {
                 scope: None,
             }],
             observed_at: 1_050,
+        },
+    );
+    monitor.ingest_live_rate_limits(
+        claude,
+        LiveRateLimitUpdate {
+            status: Some(RateLimitStatus::Allowed),
+            replaces_all: false,
+            windows: vec![LiveUsageWindow {
+                label: "Session".to_owned(),
+                used_percent_x100: None,
+                resets_at: None,
+                scope: Some(UsageScope::Account),
+            }],
+            observed_at: 1_055,
         },
     );
     monitor.ingest_live_rate_limits(
