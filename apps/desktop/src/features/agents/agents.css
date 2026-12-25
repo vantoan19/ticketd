@@ -362,6 +362,12 @@
   padding-right: 4px;
   border-radius: var(--radius);
 }
+.agent-row:is(:hover, :focus-within) {
+  background: var(--hover);
+}
+.agent-row > [data-slot="button"]:hover {
+  background: var(--accent);
+}
 .agent-row + .agent-row::before {
   content: "";
   position: absolute;
