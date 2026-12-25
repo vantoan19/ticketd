@@ -475,6 +475,9 @@ test("a long list answers a plain approval where it is shown", async () => {
   fireEvent.click(
     await screen.findByRole("button", { name: "Show 1 more line" }),
   );
+  const current = () =>
+    document.querySelector(".agent-request[aria-current] strong")?.textContent;
+  const answered = current();
   fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
 
   await waitFor(() =>
@@ -483,5 +486,14 @@ test("a long list answers a plain approval where it is shown", async () => {
       expect.any(String),
       { option_id: "allow" },
     ),
+  );
+
+  // The next one that needs the person opens, takes the focus and is told.
+  await waitFor(() => expect(current()).not.toBe(answered));
+  expect(screen.getByRole("status").textContent).toBe(
+    `Sent “Allow once” for ${answered}.`,
+  );
+  expect(document.activeElement).toBe(
+    screen.getByRole("heading", { level: 1 }),
   );
 });

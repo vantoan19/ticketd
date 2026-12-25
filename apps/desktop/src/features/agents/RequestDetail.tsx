@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -33,12 +33,17 @@ export function RequestDetail({
   item,
   busy,
   go,
+  arrived,
+  onAnswered,
   onBack,
 }: {
   agent: Agent;
   item: AgentItem;
   busy: boolean;
   go: OpenAgents;
+  /** The page opened this one after an answer, so it takes the focus. */
+  arrived: boolean;
+  onAnswered: (choice: string) => void;
   onBack: () => void;
 }) {
   const { snapshot, error, retry } = useChat(item.chatId);
@@ -61,6 +66,9 @@ export function RequestDetail({
     ? undefined
     : items.find((entry) => entry.kind === "response");
   const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (arrived) heading.current?.focus();
+  }, [arrived]);
   const quote = item.work?.passage ?? item.work?.title;
   const question = item.work?.question ?? asked?.text;
   const askedAt = item.work?.asked_at ?? asked?.at;
@@ -119,7 +127,12 @@ export function RequestDetail({
               chatTitle={item.title}
               request={approval}
               onOpenChat={() => openItem(item)}
-              onSent={() => heading.current?.focus()}
+              onSent={(choice) => {
+                // Nothing moves if the person already went elsewhere.
+                if (!heading.current) return;
+                heading.current.focus();
+                onAnswered(choice);
+              }}
             />
           ) : (
             <>
@@ -222,11 +235,12 @@ function Approval({
   chatTitle: string;
   request: PendingRequest;
   onOpenChat: () => void;
-  onSent: () => void;
+  onSent: (choice: string) => void;
 }) {
   const client = useChatClient();
   const [closed, setClosed] = useState(false);
   const [unfolded, setUnfolded] = useState(false);
+  const choice = useRef("");
   const { submit, sending, error } = useRequestAnswer(
     request.id,
     draftOf(client, chatId).questions,
@@ -244,7 +258,7 @@ function Approval({
           document.activeElement === origin ||
           document.activeElement === document.body
         )
-          onSent();
+          onSent(choice.current);
       },
     },
   );
@@ -303,7 +317,10 @@ function Approval({
             variant={option === primary ? "default" : "edge"}
             size="sm"
             busy={sending !== null}
-            onClick={() => submit({ option_id: option.id })}
+            onClick={() => {
+              choice.current = option.label;
+              submit({ option_id: option.id });
+            }}
           >
             {option.label}
           </Button>
