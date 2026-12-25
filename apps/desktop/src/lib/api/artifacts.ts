@@ -202,6 +202,7 @@ const artifactCardSchema = lazySchema(() =>
     released: z.boolean(),
     incomplete: z.boolean(),
     primary: z.string(),
+    primary_filename: z.string(),
     thumbnail: z
       .object({
         attachment_id: z.string(),

@@ -26,6 +26,7 @@ const save = (turn: string, number: number, at: string) => ({
     released: false,
     incomplete: false,
     primary: "index.html",
+    primary_filename: "index.html",
     thumbnail: null,
   },
 });

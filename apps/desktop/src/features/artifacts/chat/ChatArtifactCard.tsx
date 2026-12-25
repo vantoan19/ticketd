@@ -15,7 +15,7 @@ export function ChatArtifactCard({ card }: { card: ArtifactCard }) {
   const versions = useRead(artifactVersionsRead, card.artifact_id);
   const version = versions.value?.find((each) => each.id === card.version_id);
   const apart = version && tellApart(version, versions.value!);
-  const kind = kindLabel(card.artifact_type, card.primary);
+  const kind = kindLabel(card.artifact_type, card.primary_filename);
   const facts = [
     `${kind} · v${card.number}`,
     apart,
@@ -40,7 +40,12 @@ export function ChatArtifactCard({ card }: { card: ArtifactCard }) {
         <ArtifactThumb
           type={card.artifact_type}
           thumbnail={card.released ? null : card.thumbnail}
-          primary={card.primary}
+          primary={card.primary_filename}
+          deck={{
+            artifactId: card.artifact_id,
+            versionId: card.version_id,
+            member: card.primary,
+          }}
         />
       </span>
       <span className="chat-artifact-line">

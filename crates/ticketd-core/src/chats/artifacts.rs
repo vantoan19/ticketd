@@ -57,8 +57,9 @@ pub struct ArtifactCard {
     pub released: bool,
     /// Some of its Files are not on this computer.
     pub incomplete: bool,
-    /// The filename that opens first.
+    /// The name of the member that opens first.
     pub primary: String,
+    pub primary_filename: String,
     pub thumbnail: Option<ArtifactThumbnail>,
 }
 
@@ -228,6 +229,7 @@ fn card(
                         released: row.get(5)?,
                         incomplete: false,
                         primary: String::new(),
+                        primary_filename: String::new(),
                         thumbnail: None,
                     },
                     row.get::<_, String>(4)?,
@@ -238,6 +240,7 @@ fn card(
     let Some((mut card, primary)) = found else {
         return Ok(None);
     };
+    card.primary.clone_from(&primary);
     let mut statement = connection.prepare_cached(
         "SELECT name, attachment_id, payload_id, filename, size_bytes
          FROM artifact_members WHERE version_id = ?1 ORDER BY position",
@@ -254,7 +257,7 @@ fn card(
             .is_ok_and(|metadata| metadata.is_file() && metadata.len() == size);
         card.incomplete |= !here;
         if is_primary {
-            card.primary.clone_from(&filename);
+            card.primary_filename.clone_from(&filename);
         }
         if here
             && crate::artifact_library::stands_for(&filename, is_primary, card.thumbnail.as_ref())
