@@ -708,3 +708,14 @@
   width: 14px;
   height: 14px;
 }
+
+/* A group that is open keeps its mark pointing down. */
+.agent-exchange[data-many][open] > summary > svg:last-child {
+  rotate: none;
+}
+.agent-replied > summary > small {
+  margin-inline-start: 8px;
+}
+.agent-working button svg {
+  fill: currentColor;
+}
