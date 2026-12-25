@@ -108,6 +108,7 @@ export function ArtifactDetails({
   onVersion,
   onHistory,
   onRetry,
+  narrow,
   onClose,
 }: {
   view: ArtifactView;
@@ -123,6 +124,8 @@ export function ArtifactDetails({
   onVersion: (version: string | null) => void;
   onHistory: () => void;
   onRetry: () => void;
+  /** The panel covers the whole page, so it takes focus. */
+  narrow: boolean;
   onClose: () => void;
 }) {
   const now = useNow();
@@ -137,7 +140,11 @@ export function ArtifactDetails({
         title="Artifact details"
         titleLevel={2}
         actions={
-          <IconButton label="Close Artifact details" onClick={onClose}>
+          <IconButton
+            label="Close Artifact details"
+            autoFocus={narrow}
+            onClick={onClose}
+          >
             <DesktopIcon name="X" />
           </IconButton>
         }
