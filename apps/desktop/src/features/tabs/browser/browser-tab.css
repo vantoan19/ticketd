@@ -336,7 +336,7 @@
   padding-inline: 6px;
 }
 
-.scratch-browser .bt .scratch-move {
+.scratch-browser .bt [data-scratch-move] {
   gap: 8px;
   margin-inline: 4px;
   padding-inline: 8px 12px;
@@ -344,7 +344,7 @@
   color: var(--foreground);
 }
 
-.scratch-browser .bt .scratch-move svg {
+.scratch-browser .bt [data-scratch-move] svg {
   width: 16px;
   height: 16px;
 }

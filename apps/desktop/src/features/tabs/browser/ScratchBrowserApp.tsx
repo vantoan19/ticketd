@@ -47,7 +47,7 @@ export function ScratchBrowserApp({
                 type="button"
                 variant="ghost"
                 size="compact"
-                className="scratch-move"
+                data-scratch-move=""
                 aria-label="Move to Chat, ticket or Plan…"
                 disabled={!url}
                 onClick={() =>
