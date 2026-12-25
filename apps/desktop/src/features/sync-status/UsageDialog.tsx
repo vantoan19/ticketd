@@ -140,7 +140,7 @@ export function UsageDialog({
   }, [view]);
   const changeView = (next: string | null) => {
     refreshRequest.current.id++;
-    setRefreshState(idleRefreshState(next ?? view));
+    setRefreshState(idleRefreshState(view));
     onView(next);
   };
   const systemHarnessId = system?.id ?? "codex";

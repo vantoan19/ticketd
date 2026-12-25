@@ -709,9 +709,9 @@ function createHarnessStore(client: ChatClient) {
           applied.status.status === "ready"
         ) {
           entry.usage = completeUsage(
-            entry.usage?.observation ?? null,
             null,
-            "done",
+            null,
+            entry.usageRefreshCount === 0 ? "done" : "reading",
           );
         }
         publish();
@@ -733,13 +733,12 @@ function createHarnessStore(client: ChatClient) {
         if (
           withUsage &&
           !client.onHarnessSnapshot &&
-          entry.usageRefreshCount === 0
+          entry.usageRefreshCount === 0 &&
+          entry.usage === null &&
+          entry.status?.supports_usage &&
+          entry.status.status === "ready"
         ) {
-          entry.usage = completeUsage(
-            entry.usage?.observation ?? null,
-            null,
-            "done",
-          );
+          entry.usage = completeUsage(null, null, "done");
         }
         publish();
       }

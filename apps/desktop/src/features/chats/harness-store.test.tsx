@@ -600,6 +600,58 @@ test("non-push useHarnessUsage does not retry-loop on rejection and checksSnapsh
   expect(store.getChecks()).toBe(beforeChecks);
 });
 
+test("non-push refreshTarget rejection retains prior reported usage and avoids fabricating usage on non-ready targets", async () => {
+  const client = createMockChatClient({
+    harnesses: [
+      { id: "codex", name: "Codex", status: "ready", supports_usage: true },
+      {
+        id: "claude-code",
+        name: "Claude Code",
+        status: "not_signed_in",
+        supports_usage: true,
+      },
+    ],
+  });
+  const list = await client.harnesses();
+  const codex = list.find((item) => item.id === "codex");
+  const claude = list.find((item) => item.id === "claude-code");
+  if (!codex || !claude) throw new Error("missing fixture harnesses");
+  const priorUsage = makeUsage(42);
+  client.harnessSnapshots = async () => [
+    makeSnapshot("codex", 1, 1, {
+      status: codex,
+      usage: { generation: 1, usage: priorUsage },
+    }),
+    makeSnapshot("claude-code", 2, 1, { status: claude }),
+  ];
+  vi.spyOn(client, "refreshHarnessTarget").mockRejectedValue(
+    new Error("offline"),
+  );
+
+  const store = harnessStore(client);
+  const stop = store.subscribe(() => {});
+  await waitFor(() =>
+    expect(store.getTarget("codex")?.usage?.observation?.windows[0]?.used_percent).toBe(42),
+  );
+
+  await expect(
+    store.refreshTarget("codex", undefined, { force: true, withUsage: true }),
+  ).rejects.toThrow("offline");
+  expect(store.getTarget("codex")?.usage?.phase).toBe("done");
+  expect(
+    store.getTarget("codex")?.usage?.observation?.windows[0]?.used_percent,
+  ).toBe(42);
+
+  await expect(
+    store.refreshTarget("claude-code", undefined, {
+      force: true,
+      withUsage: true,
+    }),
+  ).rejects.toThrow("offline");
+  expect(store.getTarget("claude-code")?.usage).toBeNull();
+  stop();
+});
+
 test("UsageDialog switching views during an in-flight refresh resets busy and clears stale errors", async () => {
   const client = createMockChatClient({
     harnesses: [
@@ -658,12 +710,24 @@ test("named-account push preserves system failed phase, and partial hydration le
     pushSnapshot = listener;
     return () => {};
   };
-  client.harnessSnapshots = async () => [
-    makeSnapshot("codex", 1, 1, { account_id: WORK_ID, status: codex }),
-  ];
+  const hydration = deferred<HarnessSnapshot[]>();
+  client.harnessSnapshots = () => hydration.promise;
   const harnessesSpy = vi
     .spyOn(client, "harnesses")
     .mockRejectedValueOnce(new Error("check failed"));
+
+  // Subscribe directly first so partial hydration resolves before any refresh() starts.
+  const store = harnessStore(client);
+  const stop = store.subscribe(() => {});
+  await act(async () => {
+    hydration.resolve([
+      makeSnapshot("codex", 1, 1, { account_id: WORK_ID, status: codex }),
+    ]);
+  });
+  await waitFor(() =>
+    expect(store.getTarget("codex", WORK_ID)?.status?.status).toBe("ready"),
+  );
+  expect(store.getChecks().phase).toBe("idle");
 
   function Probe() {
     const { checks } = useAgentChecks({ readOnShow: false });
@@ -675,7 +739,7 @@ test("named-account push preserves system failed phase, and partial hydration le
       <Probe />
     </ChatClientContext>,
   );
-  // Partial named-account hydration must not flip phase from idle -> done and suppress refresh.
+  // Because partial hydration left phase "idle", readOnShow:false still triggers refresh().
   await waitFor(() => expect(harnessesSpy).toHaveBeenCalledTimes(1));
   await waitFor(() =>
     expect(screen.getByTestId("phase").textContent).toBe("failed"),
@@ -688,6 +752,7 @@ test("named-account push preserves system failed phase, and partial hydration le
     );
   });
   expect(screen.getByTestId("phase").textContent).toBe("failed");
+  stop();
 });
 
 test("overlapping refreshTarget calls keep reading active until both settle, and withUsage:false leaves usage phase untouched", async () => {
