@@ -95,7 +95,7 @@
   height: 28px;
   padding: 0;
   border: 0;
-  border-radius: 0;
+  border-radius: initial;
   outline: 0;
   box-shadow: none;
   background: transparent;
