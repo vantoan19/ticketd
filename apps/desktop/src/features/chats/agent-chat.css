@@ -33,6 +33,10 @@
 .chat-turn-unit[data-agent] > .agent-exchange {
   margin-inline-start: 32px;
 }
+/* A turn's work bleeds 12px past the column for its hover fill. */
+.chat-turn-unit[data-agent] > .chat-turnpart {
+  padding-inline-start: 44px;
+}
 /* The author line carries the turn's one time, and its name replaces the app's. */
 .chat-turn-unit[data-agent] > :not(.agent-author) .chat-turn-time,
 .chat-turn-unit[data-agent] .chat-reply-author {
@@ -637,7 +641,9 @@
 .chat-col:has(> .agent-issue[data-tone="failed"]) .step-error-box {
   display: none;
 }
-.chat-you-box:has(.chat-asked) {
+/* The person's words to an Agent take the drawn width, not the ordinary cap. */
+.chat-pane .chat-you-box.chat-you-box:has(.chat-asked),
+.chat-pane:has(.chat-composer[data-home]) .chat-you-box.chat-you-box {
   max-width: 82%;
 }
 
@@ -672,10 +678,42 @@
 .chat-turn-unit[data-agent] {
   position: relative;
 }
+/* An earlier answer keeps no row for its actions: they show over the gap below
+   it while the person is on the answer. */
 .chat-turn-unit[data-agent] > .turn-actions-bar.agent-reply-actions {
   position: absolute;
   inset-block-start: 100%;
   margin: 0;
+}
+@media (pointer: fine) {
+  .chat-turn-unit:not(:hover, :focus-within)
+    > .agent-reply-actions:not(:has([aria-expanded="true"])) {
+    opacity: 0;
+  }
+}
+
+/* The newest answer's results: one row on the name's x, then what it became. */
+.agent-results {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.agent-results-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.agent-results-row > .agent-reply-actions {
+  margin: 0;
+}
+.agent-results-row [data-review] {
+  border-radius: var(--radius-card);
+  padding-inline: 12px;
+}
+.agent-results > .discussion-result {
+  align-self: stretch;
 }
 
 .chat-pane:has(.chat-composer[data-home]) .chat-scroll {
@@ -719,4 +757,16 @@
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+.agent-results-row [data-review] > svg:first-child {
+  color: var(--muted-foreground);
+}
+.agent-results > form {
+  display: flex;
+  flex-wrap: wrap;
+  align-self: stretch;
+  gap: 8px;
+}
+.agent-results > form > :not(button) {
+  flex-basis: 100%;
 }

@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import { agentsClient, type Agent } from "@/features/agents/client";
 import { adviceClient, type Advice } from "@/lib/api/advice";
+import { changes } from "@/lib/api/discussion-changes";
 import { discussions, type DiscussionEntry } from "@/lib/api/discussions";
 import {
   agentWork,
@@ -84,4 +85,31 @@ export function useEarlierComments(
       return entries.slice(0, asked).filter((entry) => !entry.editing_agent);
     },
   )[0];
+}
+
+/** The change there is to read in a discussion, and what it has already become. */
+export function useDiscussionResults(discussionId: string) {
+  const [read, reload] = useQuietRead(`results:${discussionId}`, async () => {
+    const [requested, { discussion }] = await Promise.all([
+      changes.list(discussionId),
+      discussions.thread(discussionId),
+    ]);
+    const open = requested.find(
+      ({ request, check }) =>
+        (check.state === "document_changed" ||
+          check.state === "folder_changed") &&
+        !discussion.outcomes.some(
+          (outcome) => outcome.id === `${request.id}:${check.revision}`,
+        ),
+    );
+    return {
+      review:
+        open &&
+        (open.check.state === "folder_changed"
+          ? "Review code change"
+          : "Review edit"),
+      outcomes: discussion.outcomes,
+    };
+  });
+  return { review: read?.review, outcomes: read?.outcomes ?? [], reload };
 }

@@ -16,6 +16,15 @@ export type AgentChat = {
   cutOff?: boolean | undefined;
   /** The Chat answers a discussion on a record. */
   discussion?: boolean | undefined;
+  /** Where the newest answer's results row reads and leads. */
+  results?:
+    | {
+        discussionId: string;
+        answerId: string;
+        open: () => void;
+        openTicket?: ((reference: string) => void) | undefined;
+      }
+    | undefined;
   /** What stands where the composer was, while the Chat waits on the person. */
   paused?: string | undefined;
   /** Where the composer draws its Context in a discussion's Chat. */
