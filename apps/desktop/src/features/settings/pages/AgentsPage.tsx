@@ -170,29 +170,41 @@ function CheckedAgents({
         </WaitingGate>
       ) : (
         <div role="list" aria-label="Agents">
-          {checks.harnesses.map((agent) => (
-            <AgentRow
-              key={agent.id}
-              agent={agent}
-              {...(several && { accounts: accountsLine(agent) })}
-              usage={
-                agent.usable &&
-                agent.supports_usage &&
-                (agent.id === "codex" && chosen ? (
-                  <DefaultAccountUsage
-                    system={agent}
-                    account={chosen}
-                    accounts={codex.accounts}
-                    usage={usage}
-                  />
-                ) : (
-                  <UsageButton agent={agent} usage={usage} />
-                ))
-              }
-              onOpen={onOpen}
-              onCheckAgain={checkAgain}
-            />
-          ))}
+          {checks.harnesses.map((agent) => {
+            // New Chats use the default account, so the row is judged by it.
+            const account = agent.id === "codex" ? chosen : undefined;
+            const shown = account
+              ? {
+                  ...agent,
+                  status: account.status,
+                  usable: account.usable,
+                  word: account.word,
+                }
+              : agent;
+            return (
+              <AgentRow
+                key={agent.id}
+                agent={shown}
+                {...(several && { accounts: accountsLine(agent) })}
+                usage={
+                  shown.usable &&
+                  agent.supports_usage &&
+                  (account ? (
+                    <DefaultAccountUsage
+                      system={agent}
+                      account={account}
+                      accounts={codex.accounts}
+                      usage={usage}
+                    />
+                  ) : (
+                    <UsageButton agent={agent} usage={usage} />
+                  ))
+                }
+                onOpen={onOpen}
+                onCheckAgain={checkAgain}
+              />
+            );
+          })}
         </div>
       )}
       <SettingsListFooter>{footer}</SettingsListFooter>

@@ -8800,3 +8800,18 @@ test("ChatsView reads single-scope lists through listChats without calling listA
   expect(listChats).toHaveBeenCalledWith("archived");
   expect(listAttentionChats).not.toHaveBeenCalled();
 });
+
+test("the Chat you answered keeps its row under Needs you until another is opened", async () => {
+  await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [question]),
+  );
+  fireEvent.click(screen.getByRole("radio", { name: "Needs you" }));
+
+  fireEvent.click(await screen.findByRole("button", { name: /^Fail open/ }));
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: /^Fail open/ })).toBeNull(),
+  );
+
+  const list = within(screen.getByRole("list", { name: "Chats" }));
+  expect(list.getByRole("button", { name: /^Limiter/ })).toBeTruthy();
+});

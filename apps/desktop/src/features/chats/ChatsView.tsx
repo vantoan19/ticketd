@@ -132,6 +132,16 @@ function matchesChat(chat: ChatSummary, query: string, filter: ChatFilter) {
   ].some((text) => text?.toLowerCase().includes(query));
 }
 
+/** Inside a group: waits for you, working, monitoring, then the rest. */
+function rowTier(chat: ChatSummary) {
+  if (needsYou(chat.status)) return 0;
+  if (isLive(chat)) return 1;
+  return chat.status.rank === "monitoring" ? 2 : 3;
+}
+
+/** The open Chat's row as it stood while it still waited for the person. */
+type HeldRow = { id: string; view: string; tier: number; at: string };
+
 /**
  * Monitors and long-running tasks keep running beside a Done or Idle Chat: a
  * quiet count, never a status word, since they hold nothing.
@@ -519,22 +529,56 @@ export function ChatsView({
   const list = useChatList(scope, active);
   const rootChats = (list?.chats ?? []).filter((chat) => !chat.sub_agent);
   const term = query.trim().toLowerCase();
+  // The open Chat keeps its row and place after it is answered or read, until
+  // another one is opened.
+  const openChat = rootChats.find((chat) => chat.id === openChatId);
+  const [held, setHeld] = useState<HeldRow | null>(null);
+  const holds =
+    !!held && held.id === openChatId && held.view === `${scope}:${filter}`;
+  if (
+    openChat &&
+    (needsYou(openChat.status) ||
+      (filter === "unread" && openChat.status.unseen)) &&
+    (!holds || held.at !== openChat.updated_at)
+  )
+    setHeld({
+      id: openChat.id,
+      view: `${scope}:${filter}`,
+      tier: rowTier(openChat),
+      at: openChat.updated_at,
+    });
+  else if (held && !holds) setHeld(null);
   const placed = rootChats
-    .filter((chat) => matchesChat(chat, term, filter))
+    .filter((chat) =>
+      matchesChat(chat, term, holds && chat.id === held.id ? "all" : filter),
+    )
     .map((chat) => {
+      const kept = holds && chat.id === held.id ? held : null;
+      const tier = Math.min(rowTier(chat), kept?.tier ?? 3);
       const group =
         chat.pinned && chat.retention === "active"
           ? (0 as const)
-          : needsYou(chat.status) ||
-              isLive(chat) ||
-              chat.status.rank === "monitoring"
+          : tier < 3
             ? (1 as const)
             : (2 as const);
-      return { chat, group: scope === "active" ? group : (2 as const) };
+      // Running rows keep the order they were made in, so they do not trade
+      // places each time an agent writes.
+      const at =
+        tier === 1 || tier === 2
+          ? chat.created_at
+          : (kept?.at ?? chat.updated_at);
+      return {
+        chat,
+        group: scope === "active" ? group : (2 as const),
+        tier,
+        at: Date.parse(at),
+      };
     })
     .sort(
       (a, b) =>
         a.group - b.group ||
+        a.tier - b.tier ||
+        b.at - a.at ||
         Date.parse(b.chat.created_at) - Date.parse(a.chat.created_at) ||
         a.chat.id.localeCompare(b.chat.id),
     );
