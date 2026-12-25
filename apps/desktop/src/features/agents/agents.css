@@ -72,24 +72,50 @@
   height: 48px;
   padding: 0 12px 0 16px;
   border-bottom: 1px solid var(--border);
+  background: var(--background);
 }
 .agent-bar > svg {
   color: var(--icon-foreground);
 }
 .agent-bar strong {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   font-size: 14px;
   font-weight: 500;
   line-height: 20px;
 }
 .agent-bar .agent-crumb {
+  display: flex;
+  max-width: 47%;
   margin-left: -8px;
-  color: var(--muted-foreground);
+}
+.agent-crumb [data-slot="button"] {
+  min-width: 0;
+}
+.agent-crumb [data-slot="button"] > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The bar's small chevrons, inside a button too. */
+.agent-bar [data-slot="button"] > svg[data-icon="inline-end"] {
+  width: 14px;
+  height: 14px;
 }
 .agent-bar-actions {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 2px;
   margin-left: auto;
+}
+.agent-bar-actions > [data-variant="default"] {
+  margin-left: 4px;
+}
+/* The sidebar's add button stands in the heading's 30px row. */
+.sidebar-heading [data-slot="button"] {
+  color: var(--icon-foreground);
 }
 .agent-scroll {
   flex: 1;
