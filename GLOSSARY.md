@@ -118,6 +118,8 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Artifact version** is one complete handoff of an **Artifact**. It fixes the set of member **Files**, each member's contents and role, and the choice of primary preview. A pin identifies the version someone reviewed even after a later handoff becomes current.
 
+**Artifact attempt** is a version being handed over part by part on one desktop: a **Design** screen by screen. It is writing, unfinished or finished, and it is never an **Artifact version** until it is finished.
+
 **Version note** is one optional line saved with an **Artifact version**, saying what it changes. It never changes.
 
 **Archived Artifact**: An **Artifact** set aside from the library's ordinary views and from Agent lookup. It keeps its history, links and marks, and can be reactivated.
