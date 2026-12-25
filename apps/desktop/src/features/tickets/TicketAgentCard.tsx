@@ -25,7 +25,7 @@ import {
 } from "@/features/chats/client";
 import { stepWords } from "@/features/chats/model";
 import { agentName, type TicketAgent } from "@/features/chats/ticket-agents";
-import { useChat, useChatFeature } from "@/features/chats/use-chats";
+import { useChat, useChatRequests } from "@/features/chats/use-chats";
 import type { LatestUpdate } from "@/lib/api/progress";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { Elapsed, TicketAgentsLabel } from "./TicketAgentsLabel";
@@ -222,7 +222,7 @@ function CompactReviewRibbon({
   onOpenUpdate: (id: string) => void;
   onDismiss: (id: string) => Promise<void>;
 }) {
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const [dismissing, setDismissing] = useState<string | null>(null);
   async function dismiss(id: string) {
     setDismissing(id);
@@ -413,7 +413,7 @@ function TrackedWork({
   onOpenUpdate: (id: string) => void;
   onDismiss: (id: string) => Promise<void>;
 }) {
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const [dismissing, setDismissing] = useState<string | null>(null);
   const interrupted = work.state === "interrupted";
   async function dismiss(id: string) {

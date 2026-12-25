@@ -26,6 +26,45 @@ import {
 } from "@/features/chats/stretch";
 import { formatTime } from "@/lib/format";
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null) return false;
+  const proto = Object.getPrototypeOf(value) as unknown;
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Keeps the previous object/array reference wherever `next` is structurally
+ * identical, so memoized components receiving unchanged slices do not redraw.
+ */
+export function keepUnchanged<T>(previous: T, next: T): T {
+  if (Object.is(previous, next)) return previous;
+  if (Array.isArray(previous) && Array.isArray(next)) {
+    const length = next.length;
+    const copy = new Array<unknown>(length);
+    let same = length === previous.length;
+    for (let i = 0; i < length; i += 1) {
+      const item = keepUnchanged(previous[i], next[i]);
+      copy[i] = item;
+      if (same && !Object.is(item, previous[i])) same = false;
+    }
+    return (same ? previous : copy) as T;
+  }
+  if (isPlainObject(previous) && isPlainObject(next)) {
+    const nextKeys = Object.keys(next);
+    const prevKeys = Object.keys(previous);
+    const copy: Record<string, unknown> = {};
+    let same = nextKeys.length === prevKeys.length;
+    for (const key of nextKeys) {
+      const had = Object.prototype.hasOwnProperty.call(previous, key);
+      const value = had ? keepUnchanged(previous[key], next[key]) : next[key];
+      copy[key] = value;
+      if (same && (!had || !Object.is(value, previous[key]))) same = false;
+    }
+    return (same ? previous : copy) as T;
+  }
+  return next;
+}
+
 /**
  * Applies one change-log entry to the snapshot it follows. Returns "resync"
  * when the entry does not follow directly (a gap, or the host says the log no
@@ -39,7 +78,13 @@ export function applyChange(
   if (change.kind === "resync" || change.seq !== snapshot.cursor + 1)
     return "resync";
   const cursor = change.seq;
-  if (change.kind === "chat") return { ...snapshot, chat: change.chat, cursor };
+  if (change.kind === "chat")
+    // Parts that did not change keep their objects, so what draws them does not draw again.
+    return {
+      ...snapshot,
+      chat: keepUnchanged(snapshot.chat, change.chat),
+      cursor,
+    };
   if (change.kind === "history") {
     const earlierIds = new Set(change.items.map((item) => item.id));
     return {

@@ -1,11 +1,15 @@
 import {
   createContext,
+  use,
   useCallback,
   useContext,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
+  useReducer,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   unavailableChatClient,
@@ -18,7 +22,7 @@ import {
   type OpenRequest,
   type Retention,
 } from "@/features/chats/client";
-import { applyChange, reopened } from "@/features/chats/model";
+import { applyChange, keepUnchanged, reopened } from "@/features/chats/model";
 import {
   describeFailure,
   type FailureDescription,
@@ -57,6 +61,31 @@ export const ChatFeatureContext = createContext<ChatFeature>({
 });
 export const useChatFeature = () => useContext(ChatFeatureContext);
 
+/** What another view, or a notification, asked the Chats screen for. Apart from the overview, so the app is not drawn again whenever a Chat changes. */
+export type ChatRequests = Pick<
+  ChatFeature,
+  | "openRequest"
+  | "chatRequest"
+  | "requestChat"
+  | "replaceWorkspace"
+  | "workspaceGeneration"
+>;
+export const ChatRequestsContext = createContext<ChatRequests | null>(null);
+/** Reads the whole Chat context only where nothing gives the requests alone. */
+export const useChatRequests = (): ChatRequests =>
+  use(ChatRequestsContext) ?? use(ChatFeatureContext);
+
+/** The counts alone: they change far less often than the Chats do. */
+export const ChatOverviewContext = createContext<ChatOverview | null>(null);
+/** Reads the whole Chat context only where nothing gives the counts alone. */
+export const useChatOverview = (): ChatOverview =>
+  use(ChatOverviewContext) ?? use(ChatFeatureContext).overview;
+
+/** The agents at work on each ticket, for lists of tickets. */
+export const TicketAgentDigestContext = createContext<
+  ChatOverview["ticket_agents"] | undefined
+>(undefined);
+
 /** The current Workspace's Active and Archived summaries, also read by Inbox. */
 export const ChatSummaryListContext = createContext<{
   summaries: AttentionChats | null;
@@ -66,12 +95,12 @@ export const ChatSummaryListContext = createContext<{
 
 export function useChatList(scope: Retention, active: boolean) {
   const client = useChatClient();
-  const { revision } = useChatFeature();
   const shared = useContext(ChatSummaryListContext);
   const visible = useVisible();
   // Trash and standalone Chat views have their own scope read.
   const readScope =
     (scope === "trashed" || shared === null) && active && visible;
+  const revision = readScope ? use(ChatFeatureContext).revision : 0;
   const [state, setState] = useState<{
     scope: Retention;
     chats: ChatSummary[];
@@ -84,7 +113,10 @@ export function useChatList(scope: Retention, active: boolean) {
     let current = true;
     client.listChats(scope).then(
       (chats) =>
-        current && setState({ scope, chats, known: true, error: null }),
+        current &&
+        setState((previous) =>
+          keepUnchanged(previous, { scope, chats, known: true, error: null }),
+        ),
       (reason: unknown) =>
         current &&
         setState((previous) => ({
@@ -139,7 +171,9 @@ export function useLinkedChats(link: LinkRef | null) {
     if (!asked) return;
     let current = true;
     asked.then(
-      (chats) => current && setState({ key, chats, error: null }),
+      (chats) =>
+        current &&
+        setState((last) => keepUnchanged(last, { key, chats, error: null })),
       (reason: unknown) =>
         current &&
         setState({
@@ -163,14 +197,35 @@ export type ChatHistoryRead = {
   error?: FailureDescription;
 };
 
+/** A Chat's latest snapshot, for `useChat` to read as it draws. */
+function latestSnapshot() {
+  let snapshot: ChatSnapshot | null = null;
+  return {
+    read: () => snapshot,
+    write: (next: ChatSnapshot) => {
+      snapshot = next;
+    },
+    /** `useChat` asks for its own renders. */
+    quiet: () => () => {},
+  };
+}
+
 /**
  * One open Chat: a snapshot, then the ordered changes after it. A gap or a
  * resync marker reopens the Chat for a fresh snapshot rather than patching
  * over what was missed; the host stays the owner of the work throughout.
  */
-export function useChat(id: string) {
+export function useChat(id: string, shown = true) {
   const client = useChatClient();
-  const [snapshot, setSnapshot] = useState<ChatSnapshot | null>(null);
+  // A hidden Chat follows its work without being drawn, and shows the latest of
+  // it in its first frame.
+  const [feed] = useState(latestSnapshot);
+  const [, draw] = useReducer((count: number) => count + 1, 0);
+  const snapshot = useSyncExternalStore(feed.quiet, feed.read);
+  const drawn = useRef(shown);
+  useLayoutEffect(() => {
+    drawn.current = shown;
+  }, [shown]);
   const [error, setError] = useState<FailureDescription | null>(null);
   const [history, setHistory] = useState<
     (ChatHistoryRead & { id: string }) | null
@@ -199,7 +254,8 @@ export function useChat(id: string) {
           pending = undefined;
           stopFeed?.();
           latest = latest ? reopened(latest, opened) : opened;
-          setSnapshot(latest);
+          feed.write(latest);
+          draw();
           setError(null);
           waitingForPage = false;
           // A reconnect may finish after a failed page. Keep its Retry visible.
@@ -235,7 +291,8 @@ export function useChat(id: string) {
                 if (!page) setHistory({ id, loading: false });
               }
               latest = next;
-              setSnapshot(next);
+              feed.write(next);
+              if (drawn.current) draw();
             },
             signal,
           );
@@ -299,7 +356,7 @@ export function useChat(id: string) {
       pending?.abort();
       stopFeed?.();
     };
-  }, [client, id]);
+  }, [client, id, feed]);
   const loadEarlier = useCallback(() => commands.current?.loadEarlier(), []);
   return {
     snapshot: snapshot?.chat.id === id ? snapshot : null,

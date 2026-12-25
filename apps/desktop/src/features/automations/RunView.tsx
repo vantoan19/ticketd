@@ -25,7 +25,7 @@ import { everyStep, runStatusText } from "@/features/automations/runs-model";
 import { RunTimeline } from "@/features/automations/RunTimeline";
 import { TakenOverLine } from "@/features/automations/TakenOver";
 import { ChatDetail } from "@/features/chats/ChatDetail";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { useWaitingDelay } from "@/lib/waiting";
 import { client, type Project } from "@/lib/api/client";
 import { useWorkspaceChange } from "@/lib/workspace-change";
@@ -114,7 +114,7 @@ export function RunView({
   onRead: ReportRead;
 }) {
   const catalog = useHarnessCatalog();
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const untilTakenOver = useRef<string | null>(null);
   /** The timeline beside the canvas, until the person closes it. */
   const [timeline, setTimeline] = useState(true);

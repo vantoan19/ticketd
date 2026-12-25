@@ -2,7 +2,7 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Spinner } from "@/components/ui/spinner";
 import { ChatStatus } from "@/features/chats/ChatStatus";
 import { statusLabel } from "@/features/chats/model";
-import { useChatFeature, useLinkedChats } from "@/features/chats/use-chats";
+import { useChatRequests, useLinkedChats } from "@/features/chats/use-chats";
 import { topChat } from "@/features/chats/use-ticket-chats";
 
 /**
@@ -17,7 +17,7 @@ export function TicketTabChatLine({
   ticketId: string;
   reference: string;
 }) {
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const { list } = useLinkedChats({ kind: "ticket", id: ticketId });
   const chats = (list?.chats ?? []).filter((chat) => !chat.sub_agent);
   const chat = topChat(chats) ?? chats[0];

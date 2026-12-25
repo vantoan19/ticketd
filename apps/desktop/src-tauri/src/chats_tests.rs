@@ -3247,7 +3247,15 @@ async fn reopening_a_running_chat_during_checkout_contention_keeps_its_progress(
     )
     .await;
     let (reopened, seen) = f.open(&id).await;
-    assert!(reopened.snapshot.chat.saving_history);
+    // A save is told once it has lasted, so a quick one sends nothing.
+    assert!(!reopened.snapshot.chat.saving_history);
+    wait_until("the save that lasts is told", || {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|change| change["kind"] == "chat" && change["chat"]["saving_history"] == true)
+    })
+    .await;
     assert_eq!(reopened.snapshot.chat.activity, "working");
     assert_eq!(reopened.snapshot.chat.queue.len(), 1);
     assert_eq!(
@@ -3277,6 +3285,68 @@ async fn reopening_a_running_chat_during_checkout_contention_keeps_its_progress(
     .await
     .unwrap();
     f.storage_locked.store(false, Ordering::SeqCst);
+    wait_until("the slow save clears once finished", || {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|change| change["kind"] == "chat" && change["chat"]["saving_history"] != true)
+    })
+    .await;
+}
+
+/// A save that never ends, such as one that fails, is told once: the feed must not wake for
+/// it again and again.
+#[tokio::test(start_paused = true)]
+async fn a_save_becomes_slow_once_until_the_next_one() {
+    let saving = Saving::No.now(true);
+    let due = saving.slow_at().unwrap();
+    assert_eq!(due - Instant::now(), SLOW_SAVE);
+    tokio::time::advance(SLOW_SAVE / 2).await;
+    assert_eq!(saving.now(true).slow_at(), Some(due), "the same save");
+
+    assert_eq!(Saving::Slow.now(true), Saving::Slow);
+    assert_eq!(Saving::Slow.slow_at(), None);
+    assert_eq!(Saving::Slow.now(false), Saving::No);
+}
+
+#[tokio::test]
+async fn a_fast_save_does_not_tell_the_view_saving_history() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    let host = f.chats.host().unwrap();
+    wait_until("the active Turn has finished saving its startup", || {
+        host.live().get(&id).is_some_and(|live| !live.saving)
+    })
+    .await;
+    let (opened, seen) = f.open(&id).await;
+    assert!(!opened.snapshot.chat.saving_history);
+
+    f.emit(EventKind::MessageCompleted {
+        turn: turn(),
+        item: NativeItemId::new("fast-reply"),
+        text: "Saved right away.".into(),
+    })
+    .await;
+    wait_until("the saved message reaches the view", || {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|update| update["kind"] == "item" && update["item"]["text"] == "Saved right away.")
+    })
+    .await;
+    wait_until("the fast save finishes", || {
+        host.live().get(&id).is_some_and(|live| !live.saving)
+    })
+    .await;
+    assert!(
+        !seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|update| update["kind"] == "chat" && update["chat"]["saving_history"] == true),
+        "a fast save must not flash saving_history",
+    );
 }
 
 /// `ticketd restore` from a terminal replaces the Workspace behind the app, whose count of
@@ -6736,8 +6806,15 @@ async fn a_completed_step_remains_visible_during_locked_stop_and_replays_once() 
         lock(&f.chats.feeds)[&opened.subscription].retained_output_capacity,
         (output.len(), 4096)
     );
-    let (mixed, _) = f.open(&id).await;
-    assert!(mixed.snapshot.chat.saving_history);
+    let (mixed, told) = f.open(&id).await;
+    assert!(!mixed.snapshot.chat.saving_history);
+    wait_until("the save that lasts is told", || {
+        told.lock()
+            .unwrap()
+            .iter()
+            .any(|change| change["kind"] == "chat" && change["chat"]["saving_history"] == true)
+    })
+    .await;
     let pending = mixed
         .snapshot
         .items
