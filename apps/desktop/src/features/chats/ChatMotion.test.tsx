@@ -193,6 +193,49 @@ test("returning to a streaming Chat shows the latest files without replaying chu
   ).toBeNull();
 });
 
+test("what a working Chat did while it was hidden is there on return, and only what follows arrives", async () => {
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({ id: "c1", title: "Limiter", activity: "working" }),
+        items: [reply("r1", "Reading", "streaming")],
+      },
+    ],
+    records: [],
+  });
+  const tree = (active: boolean) => (
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <StatusLineRegion>
+          <TestReads>
+            <ChatsView active={active} />
+          </TestReads>
+        </StatusLineRegion>
+      </ChatProvider>
+    </ChatClientContext>
+  );
+  const { rerender } = render(tree(true));
+  fireEvent.click(await screen.findByRole("button", { name: /^Limiter/ }));
+  await screen.findByText("Reading");
+  act(() => client.streamText("c1", "r1", " the spec"));
+
+  rerender(tree(false));
+  act(() => client.streamText("c1", "r1", ", then the tests"));
+  act(() => client.push("c1", user("u2", "Missed message")));
+  rerender(tree(true));
+  expect(await screen.findByText("Missed message")).toBeTruthy();
+  expect(document.querySelector(".chat-ai")?.textContent).toContain(
+    "Reading the spec, then the tests",
+  );
+  expect(document.querySelector(".chat-ai .chat-chunk")).toBeNull();
+  expect(appearing()).toHaveLength(0);
+
+  act(() => client.push("c1", user("u3", "Seen arriving")));
+  const seen = await screen.findByText("Seen arriving");
+  expect(seen.closest('[data-slot="appear"]')).toBeTruthy();
+  expect(appearing()).toHaveLength(1);
+});
+
 test("the step that runs shimmers; a finished step is still", async () => {
   const client = await open(
     { id: "c1", title: "Limiter", activity: "working" },

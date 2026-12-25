@@ -121,7 +121,7 @@ test("preparing backup shows Preparing backup with a spinner inside step 1 inste
   expect(screen.queryByRole("progressbar")).toBeNull();
   const first = screen.getByText("Back up your workspace").closest("li");
   expect(first?.getAttribute("aria-current")).toBe("step");
-  expect(first?.querySelector(".chat-spin")).toBeTruthy();
+  expect(first?.querySelector(".ui-spin")).toBeTruthy();
   const second = screen.getByText("Upgrade your workspace").closest("li");
   expect(second?.getAttribute("data-state")).toBeNull();
 

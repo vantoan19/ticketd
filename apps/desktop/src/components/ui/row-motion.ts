@@ -1,3 +1,4 @@
+import { EXIT_VARIANT, INSTANT_EXIT } from "./page-leave";
 import {
   blur,
   enterTransition,
@@ -100,17 +101,22 @@ export function departure(
   tokens: RowTokens = rowTokens(),
 ) {
   const smooth = tokens.springs.smooth;
+  const normal = {
+    opacity: 0,
+    filter: `blur(${tokens.blurOut}px)`,
+    ...(space && { height: 0, overflow: "clip" }),
+    ...(gap !== undefined && { marginTop: 0 }),
+    transition: {
+      default: tokens.exit,
+      height: smooth,
+      marginTop: smooth,
+    },
+  };
   return {
-    exit: {
-      opacity: 0,
-      filter: `blur(${tokens.blurOut}px)`,
-      ...(space && { height: 0, overflow: "clip" }),
-      ...(gap !== undefined && { marginTop: 0 }),
-      transition: {
-        default: tokens.exit,
-        height: smooth,
-        marginTop: smooth,
-      },
+    exit: EXIT_VARIANT,
+    variants: {
+      [EXIT_VARIANT]: (custom: unknown) =>
+        custom === INSTANT_EXIT ? {} : normal,
     },
   };
 }

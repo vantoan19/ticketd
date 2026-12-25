@@ -1,6 +1,7 @@
 import { useContext, useState } from "react";
-import { LoaderCircle, Square } from "@/lib/icons";
+import { Square } from "@/lib/icons";
 import { IconButton } from "@/components/ui/icon-button";
+import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useChatClient, type BackgroundTask } from "@/features/chats/client";
 import {
@@ -73,11 +74,7 @@ export function TaskLeaf({
       onClick={(event) => openFile(taskTarget, event.currentTarget)}
     >
       <span className="rail-row-icon" aria-hidden>
-        {running && !persistent ? (
-          <LoaderCircle className="chat-spin" />
-        ) : (
-          <Icon />
-        )}
+        {running && !persistent ? <Spinner /> : <Icon />}
       </span>
       <span
         className="rail-row-label truncate"

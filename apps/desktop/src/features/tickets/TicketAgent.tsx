@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -28,7 +29,11 @@ import { useInboxAttention } from "./use-inbox-attention";
 import { useLatestUpdateOf, type TicketState } from "./open-ticket";
 import { InspectingChatId } from "./navigation";
 import { progressSummary } from "./ticket-row";
-import { AgentContext } from "./ticket-agent-context";
+import {
+  AgentContext,
+  RequestedTicketContext,
+  requestedTicket,
+} from "./ticket-agent-context";
 import {
   agentState,
   isSolelyInspectingChat,
@@ -99,14 +104,14 @@ export function TicketAgentSession({
       dismissUnknownAnswer.current = undefined;
     };
   }, [selection]);
-  function reportUnknownAnswer() {
+  const reportUnknownAnswer = useCallback(() => {
     // The request card can close while its ticket is still selected.
     if (!selection.reference || currentSelection.current !== selection) return;
     dismissUnknownAnswer.current = show({
       tone: "error",
       message: "Couldn't confirm whether the answer arrived.",
     });
-  }
+  }, [selection, show]);
   const { list } = useLinkedChats(
     ticket ? { kind: "ticket", id: ticket.id } : null,
   );
@@ -122,39 +127,51 @@ export function TicketAgentSession({
     });
   }, [failure, retry, show]);
 
-  const attention = useInboxAttention();
+  const attended = useInboxAttention()?.chats;
   const agents = useTicketAgents(ticket ? ticket.id : null);
-  const linked = (list?.chats ?? []).filter((chat) => !chat.sub_agent);
-  const projected =
-    attention?.chats.filter((chat) =>
-      chat.tickets.some((link) => link.reference === reference),
-    ) ?? [];
-  const chats = mergeChatSummaries(projected, linked);
-  const now = useAgentActivityTime(chats);
-  const state = agentState(
-    chats,
-    agents?.filter(
-      (agent) => !dismissals.some(({ id }) => id === agent.work?.id),
-    ) ?? [],
-    now,
+  const linked = list?.chats;
+  const chats = useMemo(
+    () =>
+      mergeChatSummaries(
+        attended?.filter((chat) =>
+          chat.tickets.some((link) => link.reference === reference),
+        ) ?? [],
+        linked?.filter((chat) => !chat.sub_agent) ?? [],
+      ),
+    [attended, linked, reference],
   );
-  async function dismissWork(id: string) {
-    try {
-      await client.dismissTicketWork(id);
-      if (currentSelection.current !== selection) return false;
-      setDismissals((previous) => [...previous, { id, reference }]);
-      return true;
-    } catch (error) {
-      if (currentSelection.current === selection) {
-        const failure = describeFailure(error, "dismiss interrupted work");
-        show({
-          tone: "error",
-          message: `${failure.title}. ${failure.sentence}`,
-        });
+  const now = useAgentActivityTime(chats);
+  const state = useMemo(
+    () =>
+      agentState(
+        chats,
+        agents?.filter(
+          (agent) => !dismissals.some(({ id }) => id === agent.work?.id),
+        ) ?? [],
+        now,
+      ),
+    [chats, agents, dismissals, now],
+  );
+  const dismissWork = useCallback(
+    async (id: string) => {
+      try {
+        await client.dismissTicketWork(id);
+        if (currentSelection.current !== selection) return false;
+        setDismissals((previous) => [...previous, { id, reference }]);
+        return true;
+      } catch (error) {
+        if (currentSelection.current === selection) {
+          const failure = describeFailure(error, "dismiss interrupted work");
+          show({
+            tone: "error",
+            message: `${failure.title}. ${failure.sentence}`,
+          });
+        }
+        return false;
       }
-      return false;
-    }
-  }
+    },
+    [client, reference, selection, show],
+  );
   const [opening, setOpening] = useState<{
     reference: string | undefined;
     withCard: boolean | null;
@@ -182,27 +199,48 @@ export function TicketAgentSession({
         (!trashed && (status === "In review" || status === "In progress")),
     });
   }
+  const openedWithCard = sameOpening ? opening.withCard : null;
+  const dismissedWork = dismissals.some(
+    (dismissal) => dismissal.reference === reference,
+  );
+  const update =
+    latest.value === undefined
+      ? ticket
+        ? (progressSummary(ticket) ?? null)
+        : null
+      : latest.value;
+  const agent = useMemo(
+    () => ({
+      reference,
+      ready,
+      openedWithCard,
+      state,
+      dismissWork,
+      dismissedWork,
+      reportUnknownAnswer,
+      update,
+    }),
+    [
+      reference,
+      ready,
+      openedWithCard,
+      state,
+      dismissWork,
+      dismissedWork,
+      reportUnknownAnswer,
+      update,
+    ],
+  );
+  const loading = Boolean(ticket && !ready);
+  // What the agents do reaches the page through the contexts alone.
+  const page = useMemo(() => children(loading), [children, loading]);
   return (
-    <AgentContext
-      value={{
-        reference,
-        ready,
-        openedWithCard: sameOpening ? opening.withCard : null,
-        state,
-        dismissWork,
-        dismissedWork: dismissals.some(
-          (dismissal) => dismissal.reference === reference,
-        ),
-        reportUnknownAnswer,
-        update:
-          latest.value === undefined
-            ? ticket
-              ? (progressSummary(ticket) ?? null)
-              : null
-            : latest.value,
-      }}
-    >
-      {children(Boolean(ticket && !ready))}
+    <AgentContext value={agent}>
+      <RequestedTicketContext
+        value={requestedTicket({ reference, ready, openedWithCard, state })}
+      >
+        {page}
+      </RequestedTicketContext>
     </AgentContext>
   );
 }

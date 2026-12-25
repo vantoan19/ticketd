@@ -6,7 +6,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { HarnessMark } from "@/features/chats/HarnessMark";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { duration } from "@/features/chats/model";
 import { agentName, type TicketAgent } from "@/features/chats/ticket-agents";
 import { agentTarget, openAgentChat } from "./ticket-agent-state";
@@ -48,7 +48,7 @@ export function TicketAgentsLabel({
   reference: string;
   compact?: boolean;
 }) {
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const first = agents[0];
   if (!first) return null;
   const line = lineOf(first);

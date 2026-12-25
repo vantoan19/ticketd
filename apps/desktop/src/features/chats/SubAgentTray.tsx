@@ -18,6 +18,7 @@ import {
 } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { Spinner } from "@/components/ui/spinner";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Textarea } from "@/components/ui/textarea";
 import { useChatClient, type TranscriptItem } from "@/features/chats/client";
@@ -249,11 +250,11 @@ export function SubAgentTray({
   const statusFoot = !approval && (
     <div className="chat-subagent-foot">
       <span className="chat-subagent-foot-words">
-        <Icon
-          size={12}
-          className={running && !question ? "chat-spin shrink-0" : "shrink-0"}
-          aria-hidden
-        />
+        {running && !question ? (
+          <Spinner size={12} />
+        ) : (
+          <Icon size={12} className="shrink-0" aria-hidden />
+        )}
         <span className="font-medium text-foreground" aria-hidden>
           {status}
         </span>

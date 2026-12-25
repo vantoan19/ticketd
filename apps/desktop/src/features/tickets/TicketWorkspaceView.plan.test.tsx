@@ -1739,7 +1739,8 @@ test("a Plan's Overview is one column with a Plan | Tickets switch, and the rail
   const rail = await screen.findByRole("complementary", {
     name: "Plan tickets",
   });
-  const column = screen.getByTestId("plan-record-column");
+  // The record is not on show yet: it is built right after the tickets.
+  const column = await screen.findByTestId("plan-record-column");
   expect(rail.contains(column)).toBe(false);
   expect(
     document.querySelector(".plan-overview")?.getAttribute("data-layout"),

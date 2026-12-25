@@ -141,7 +141,6 @@ let view: View;
 let calls: [string, unknown][];
 let restOfEvidence: (typeof branch)[];
 let failEvidence: boolean;
-const onUnread = vi.fn();
 
 beforeEach(() => {
   record = planRecordFixture();
@@ -150,7 +149,6 @@ beforeEach(() => {
   calls = [];
   restOfEvidence = [];
   failEvidence = false;
-  onUnread.mockReset();
   Element.prototype.scrollIntoView = vi.fn();
   bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {
     calls.push([command, args]);
@@ -221,7 +219,6 @@ function Column({
           wrapUp={null}
           visible={visible}
           shortcutsActive={shortcutsActive}
-          onUnreadChange={onUnread}
         />
       </StatusLineRegion>
     </TestReads>
@@ -432,19 +429,13 @@ test("marks the latest update read once while visible, and not while hidden", as
     ]),
   );
   // The re-read says it is read now: the card still shows this visit's New.
-  await waitFor(() => expect(onUnread).toHaveBeenLastCalledWith(false));
+  await waitFor(() => expect(written("plan_record")).toHaveLength(2));
   expect(written("mark_plan_updates_read")).toHaveLength(1);
   expect(
     screen
       .getByRole("button", { name: /Go to the latest Plan update/ })
       .getAttribute("data-unread"),
   ).toBe("true");
-});
-
-test("reports the live unread state to the shell", async () => {
-  midRun();
-  render(<Column visible={false} />);
-  await waitFor(() => expect(onUnread).toHaveBeenCalledWith(true));
 });
 
 test("the timeline flags updates newer than the last look and divides Earlier", async () => {

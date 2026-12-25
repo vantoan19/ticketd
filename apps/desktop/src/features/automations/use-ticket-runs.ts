@@ -8,12 +8,13 @@ import {
   type TicketRun,
 } from "@/features/automations/client";
 import { useWorkspaceChange } from "@/lib/workspace-change";
+import { keepUnchanged } from "@/lib/workspace-reads";
 
 /**
  * The runs that acted on a ticket, newest first, following the Workspace.
  */
 export function useTicketRuns(reference: string, active: boolean) {
-  const version = useWorkspaceChange();
+  const version = useWorkspaceChange(active);
   const [runs, setRuns] = useState<TicketRun[]>([]);
   const [error, setError] = useState<FailureDescription | null>(null);
   const generation = useRef(0);
@@ -22,7 +23,7 @@ export function useTicketRuns(reference: string, active: boolean) {
     try {
       const found = await automationsClient.ticketRuns(reference);
       if (request !== generation.current) return false;
-      setRuns(found);
+      setRuns((last) => keepUnchanged(last, found));
       setError(null);
       return true;
     } catch (reason) {

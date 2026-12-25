@@ -31,7 +31,7 @@ function SearchInput({
   value: string;
   onValueChange: (value: string) => void;
   size?: "sm" | "default";
-  /** `filled` is a 28px field with no outline, for a title row or a list pane. */
+  /** `filled` is a 28px field with no outline, with a 14px icon, for a title row or a list pane. */
   variant?: "default" | "filled";
   fill?: boolean;
   /** How many things match, shown inside the field before the clear button. */
@@ -48,7 +48,7 @@ function SearchInput({
       data-variant={variant === "default" ? undefined : variant}
       className={cn("ui-search-input", className)}
     >
-      <DesktopIcon name="Search" />
+      <DesktopIcon name="Search" size={variant === "filled" ? 14 : 16} />
       <Input
         ref={input}
         type="search"

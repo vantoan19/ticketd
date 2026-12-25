@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { StatusDot } from "@/components/ui/status-dot";
-import type { AgentItem } from "@/features/agents/activity";
-import { listTime } from "@/lib/format";
+import { dayTime, type AgentItem } from "@/features/agents/activity";
 
 /** The word at the end of a row that wants a look. */
 function itemSignal(item: AgentItem) {
@@ -20,7 +19,7 @@ export function RecentRow({
 }: {
   lead: ReactNode;
   title: string;
-  line: string;
+  line: ReactNode;
   item: AgentItem;
   onOpen: () => void;
 }) {
@@ -39,7 +38,7 @@ export function RecentRow({
             {item.state}
           </span>
         )}
-        <time dateTime={item.at}>{listTime(item.at)}</time>
+        <time dateTime={item.at}>{dayTime(item.at)}</time>
       </button>
     </li>
   );

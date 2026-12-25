@@ -91,7 +91,7 @@ import type { Entry } from "@/lib/api/history";
 import { historyIcon } from "./history-icon";
 import { attribution } from "./ticket-source";
 import type { CreditedSubAgent } from "@/lib/api/credit";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { formatDateTime, plural } from "@/lib/format";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { revealFocusedInDetail, revealInDetail } from "./detail-scroll";
@@ -1749,7 +1749,7 @@ function SubAgentCredit({
   /** In a recorded change's meta, where the separator is spaced text rather than a flex gap. */
   after?: boolean;
 }) {
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   if (!credit) return null;
   return (
     <>

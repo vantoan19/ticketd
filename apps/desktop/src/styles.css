@@ -669,7 +669,7 @@
 @theme inline {
   --default-transition-duration: var(--dur-2);
   --default-transition-timing-function: var(--ease-out);
-  --animate-spin: spin var(--dur-spin) linear infinite;
+  --animate-spin: spin var(--dur-spin) steps(36) infinite;
   --color-background: var(--background);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
@@ -5862,6 +5862,10 @@ kbd,
   translate: -50% -50%;
   transform-origin: 50% 50%;
   max-height: calc(100dvh - 32px);
+}
+.ui-dialog[data-surface="centered"] .dialog-shell-compact-header {
+  border-bottom: 1px solid var(--border);
+  box-shadow: none;
 }
 /* New ticket stands in the middle of the window. */
 .ui-dialog[data-surface="create"] {
