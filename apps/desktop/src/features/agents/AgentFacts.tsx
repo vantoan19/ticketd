@@ -49,6 +49,8 @@ export function AgentFacts({
   ).length;
   const open = (tab: ProfileTab) =>
     go({ page: "profile", agentId: agent.id, tab });
+  const chatApp =
+    catalog.find((entry) => entry.id === agent.runs_with.harness)?.name ?? "";
   const settings: {
     tab: ProfileTab;
     name: string;
@@ -59,11 +61,15 @@ export function AgentFacts({
       tab: "profile",
       name: "Profile",
       icon: "SlidersHorizontal",
-      value:
-        catalog.find((entry) => entry.id === agent.runs_with.harness)?.name ??
-        "",
+      value: chatApp,
     },
-    { tab: "access", name: "Access", icon: "ShieldCheck", value: "" },
+    {
+      tab: "access",
+      name: "Access",
+      icon: "ShieldCheck",
+      // An Agent has no access of its own: its Chats use the Chat app's.
+      value: chatApp && `${chatApp} settings`,
+    },
     {
       tab: "memory",
       name: "Memory",

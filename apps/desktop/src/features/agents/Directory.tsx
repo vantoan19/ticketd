@@ -9,6 +9,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import {
   askedPlace,
+  dayTime,
   elapsed,
   type AgentActivity,
   type AgentItem,
@@ -206,7 +207,8 @@ export function Directory({
                 <section key={group.label || "all"}>
                   {group.label && (
                     <h2 className="agent-group-head">
-                      {group.label} <span>{group.agents.length}</span>
+                      {group.label}
+                      <span>{group.agents.length}</span>
                     </h2>
                   )}
                   <ul
@@ -247,16 +249,18 @@ export function Directory({
                     aria-expanded={recentOpen}
                     onClick={() => setRecentOpen(!recentOpen)}
                   >
-                    <DesktopIcon
-                      name={recentOpen ? "ChevronDown" : "ChevronRight"}
-                    />
+                    <DesktopIcon name="ChevronRight" size={14} />
                     Recent work
                   </Button>
                 </h2>
                 {onOpenChats && (
                   <Button variant="ghost" size="control" onClick={onOpenChats}>
                     All Chats
-                    <DesktopIcon name="ArrowRight" data-icon="inline-end" />
+                    <DesktopIcon
+                      name="ArrowRight"
+                      size={13}
+                      data-icon="inline-end"
+                    />
                   </Button>
                 )}
               </div>
@@ -287,12 +291,32 @@ export function Directory({
   );
 }
 
+/** Ages for today ("6m", "2h"); an older row names its day. */
+function rowTime(at: string) {
+  const short = compactAgo(at);
+  return Date.now() - Date.parse(at) < 24 * 60 * 60 * 1000
+    ? short
+    : dayTime(at);
+}
+
 function recentLine(agent: Agent, item: AgentItem) {
   const { work } = item;
-  const about = work
-    ? [askedPlace(work).split(" · ").at(-1), work.passage ?? work.question]
-    : [item.detail];
-  return [`@${agent.handle}`, ...about].filter(Boolean).join(" · ");
+  const about = (
+    work
+      ? [askedPlace(work).split(" · ").at(-1), work.passage ?? work.question]
+      : [item.detail]
+  )
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <>
+      <span>
+        @{agent.handle}
+        {about && " ·"}
+      </span>{" "}
+      {about}
+    </>
+  );
 }
 
 function DirectoryRow({
@@ -327,7 +351,7 @@ function DirectoryRow({
         <span className="agent-cut">{full}</span>
       </>
     );
-    time = compactAgo(now.item.at) ?? "";
+    time = rowTime(now.item.at) ?? "";
   } else if (now?.kind === "working") {
     full = now.item.detail ?? now.item.title;
     line = (
@@ -346,14 +370,14 @@ function DirectoryRow({
     full = now.why;
     line = <span className="agent-cut">{now.why}</span>;
   } else if (now?.kind === "available") {
-    time = (now.lastUsed && compactAgo(now.lastUsed)) || "";
+    time = (now.lastUsed && rowTime(now.lastUsed)) || "";
   }
   return (
     <li className="agent-row">
       <button
         type="button"
         className="agent-row-open"
-        aria-label={`${launch === "Chat" ? "Chat with" : launch} ${agent.name} @${agent.handle}`}
+        aria-label={`${launch === "Chat" ? "Start Chat with" : launch} ${agent.name} @${agent.handle}`}
         aria-describedby={`agent-line-${agent.id}`}
         onClick={() => onChat(item)}
       >
@@ -379,13 +403,13 @@ function DirectoryRow({
         </span>
         {drafted && (
           <span className="agent-row-draft">
-            <DesktopIcon name="Pencil" size={14} />
+            <DesktopIcon name="Pencil" size={12} />
             Draft
           </span>
         )}
         {grouped && <span className="agent-row-time">{time}</span>}
         <span className="agent-row-launch">
-          <DesktopIcon name="MessageCircle" />
+          <DesktopIcon name="MessageCircle" size={14} />
           {launch}
         </span>
       </button>
