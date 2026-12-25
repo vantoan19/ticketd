@@ -33,6 +33,10 @@
 .chat-turn-unit[data-agent] > .agent-exchange {
   margin-inline-start: 32px;
 }
+/* A turn's work bleeds 12px past the column for its hover fill. */
+.chat-turn-unit[data-agent] > .chat-turnpart {
+  padding-inline-start: 44px;
+}
 /* The author line carries the turn's one time, and its name replaces the app's. */
 .chat-turn-unit[data-agent] > :not(.agent-author) .chat-turn-time,
 .chat-turn-unit[data-agent] .chat-reply-author {
@@ -638,7 +642,7 @@
   display: none;
 }
 /* The person's words to an Agent take the drawn width, not the ordinary cap. */
-.chat-you-box.chat-you-box:has(.chat-asked),
+.chat-pane .chat-you-box.chat-you-box:has(.chat-asked),
 .chat-pane:has(.chat-composer[data-home]) .chat-you-box.chat-you-box {
   max-width: 82%;
 }

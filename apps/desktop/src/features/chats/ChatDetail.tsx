@@ -1161,7 +1161,8 @@ function Conversation({
     : {};
   const paused = issue.paused ?? (discussion ? agentParts.paused : undefined);
   let newestAnswer: string | undefined;
-  if (discussion)
+  // An answer that broke has its card, not results.
+  if (discussion && chat.activity !== "failed")
     for (const item of items)
       if (item.kind === "response" && item.state === "complete")
         newestAnswer = item.id;
