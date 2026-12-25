@@ -3675,6 +3675,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   padding-block: 12px;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+  font-variant-numeric: normal;
 }
 .chat-ai .markdown-document th {
   font-weight: 500;
