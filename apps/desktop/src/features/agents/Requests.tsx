@@ -11,6 +11,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Spinner } from "@/components/ui/spinner";
 import { StatusDot } from "@/components/ui/status-dot";
 import { elapsed, type AgentItem } from "@/features/agents/activity";
 import { AgentFace } from "@/features/agents/AgentFace";
@@ -202,8 +203,8 @@ function RequestRow({
             <StatusDot tone="unread" />
           )}
           {working && (
-            <span className="agent-spin animate-spin">
-              <DesktopIcon name="LoaderCircle" size={14} />
+            <span className="agent-spin">
+              <Spinner />
             </span>
           )}
           <span className="agent-cut">{requestLine(item)}</span>
