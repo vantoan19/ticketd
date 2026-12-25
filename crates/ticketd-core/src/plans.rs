@@ -154,12 +154,14 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch("CREATE TABLE plans (id TEXT PRIMARY KEY, name TEXT NOT NULL, purpose TEXT NOT NULL DEFAULT '', archived INTEGER NOT NULL DEFAULT 0); ALTER TABLE tickets ADD COLUMN plan_id TEXT REFERENCES plans(id);")?;
     Ok(())
 }
+/// `+status` keeps SQLite on the Plan's own index. Grouping by `status` alone makes it walk every ticket.
+const PLAN_COUNTS: &str =
+    "SELECT status, count(*) FROM tickets WHERE plan_id = ?1 AND trashed = 0 GROUP BY +status";
+
 /// A Plan's live tickets by status, keyed like every other count in the interface.
 fn plan_counts(connection: &Connection, id: &str) -> Result<PlanCounts, Error> {
     let mut counts = PlanCounts::default();
-    let mut stmt = connection.prepare(
-        "SELECT status, count(*) FROM tickets WHERE plan_id = ?1 AND trashed = 0 GROUP BY status",
-    )?;
+    let mut stmt = connection.prepare(PLAN_COUNTS)?;
     for row in stmt.query_map([id], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?))
     })? {
@@ -793,5 +795,221 @@ impl Workspace {
                 ..Default::default()
             },
         )
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plan_is_counted_from_its_own_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let steps = workspace
+            .connection
+            .prepare(&format!("EXPLAIN QUERY PLAN {PLAN_COUNTS}"))
+            .unwrap()
+            .query_map(["any Plan"], |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert!(
+            steps
+                .iter()
+                .any(|step| step.contains("tickets_plan_scope (plan_id=? AND trashed=?)")),
+            "expected PLAN_COUNTS to use tickets_plan_scope: {steps:#?}"
+        );
+        assert!(
+            !steps.iter().any(|step| {
+                step.contains("SCAN tickets")
+                    || step.contains("tickets_trashed_status")
+                    || step.contains("tickets_recent")
+            }),
+            "expected PLAN_COUNTS not to scan all tickets: {steps:#?}"
+        );
+    }
+
+    #[test]
+    fn plan_counts_match_live_tickets_by_status_across_multiple_plans() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let plan_a = workspace.create_plan("Plan A").unwrap();
+        let plan_b = workspace.create_plan("Plan B").unwrap();
+        let empty_plan = workspace.create_plan("Empty Plan").unwrap();
+
+        let add =
+            |ws: &mut Workspace, title: &str, plan: Option<&str>, status: Status, trashed: bool| {
+                let ticket = ws.create_ticket(title).unwrap();
+                ws.change_ticket(
+                    &ticket.reference,
+                    TicketPatch {
+                        status: Some(status),
+                        plan_id: plan.map(|id| Some(id.to_owned())),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                if trashed {
+                    ws.set_trashed(&ticket.reference, true, None).unwrap();
+                }
+                ticket
+            };
+
+        // Plan A: 2 Todo, 1 InProgress, 1 InReview, 3 Done, 1 Canceled, 1 Duplicate (+ trashed)
+        let canonical = add(
+            &mut workspace,
+            "A todo 1",
+            Some(&plan_a.id),
+            Status::Todo,
+            false,
+        );
+        add(
+            &mut workspace,
+            "A todo 2",
+            Some(&plan_a.id),
+            Status::Todo,
+            false,
+        );
+        add(
+            &mut workspace,
+            "A todo trashed",
+            Some(&plan_a.id),
+            Status::Todo,
+            true,
+        );
+        add(
+            &mut workspace,
+            "A ip",
+            Some(&plan_a.id),
+            Status::InProgress,
+            false,
+        );
+        add(
+            &mut workspace,
+            "A review",
+            Some(&plan_a.id),
+            Status::InReview,
+            false,
+        );
+        add(
+            &mut workspace,
+            "A done 1",
+            Some(&plan_a.id),
+            Status::Done,
+            false,
+        );
+        add(
+            &mut workspace,
+            "A done 2",
+            Some(&plan_a.id),
+            Status::Done,
+            false,
+        );
+        add(
+            &mut workspace,
+            "A done 3",
+            Some(&plan_a.id),
+            Status::Done,
+            false,
+        );
+        add(
+            &mut workspace,
+            "A done trashed",
+            Some(&plan_a.id),
+            Status::Done,
+            true,
+        );
+        add(
+            &mut workspace,
+            "A canceled",
+            Some(&plan_a.id),
+            Status::Canceled,
+            false,
+        );
+        let duplicate = add(
+            &mut workspace,
+            "A duplicate",
+            Some(&plan_a.id),
+            Status::Todo,
+            false,
+        );
+        workspace
+            .mark_duplicate(&duplicate.reference, &canonical.reference, None)
+            .unwrap();
+
+        // Plan B: 1 InProgress, 2 Canceled (+ trashed)
+        add(
+            &mut workspace,
+            "B ip",
+            Some(&plan_b.id),
+            Status::InProgress,
+            false,
+        );
+        add(
+            &mut workspace,
+            "B canceled 1",
+            Some(&plan_b.id),
+            Status::Canceled,
+            false,
+        );
+        add(
+            &mut workspace,
+            "B canceled 2",
+            Some(&plan_b.id),
+            Status::Canceled,
+            false,
+        );
+        add(
+            &mut workspace,
+            "B review trashed",
+            Some(&plan_b.id),
+            Status::InReview,
+            true,
+        );
+
+        // Unassigned tickets should not affect either Plan's counts.
+        add(&mut workspace, "Unassigned todo", None, Status::Todo, false);
+        add(&mut workspace, "Unassigned done", None, Status::Done, false);
+
+        let counts_a = workspace.show_plan(&plan_a.id).unwrap().counts;
+        assert_eq!(
+            (
+                counts_a.todo,
+                counts_a.in_progress,
+                counts_a.in_review,
+                counts_a.done,
+                counts_a.canceled,
+                counts_a.duplicate,
+            ),
+            (2, 1, 1, 3, 1, 1)
+        );
+
+        let counts_b = workspace.show_plan(&plan_b.id).unwrap().counts;
+        assert_eq!(
+            (
+                counts_b.todo,
+                counts_b.in_progress,
+                counts_b.in_review,
+                counts_b.done,
+                counts_b.canceled,
+                counts_b.duplicate,
+            ),
+            (0, 1, 0, 0, 2, 0)
+        );
+
+        let counts_empty = workspace.show_plan(&empty_plan.id).unwrap().counts;
+        assert_eq!(
+            (
+                counts_empty.todo,
+                counts_empty.in_progress,
+                counts_empty.in_review,
+                counts_empty.done,
+                counts_empty.canceled,
+                counts_empty.duplicate,
+            ),
+            (0, 0, 0, 0, 0, 0)
+        );
     }
 }

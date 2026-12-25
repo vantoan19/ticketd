@@ -57,18 +57,16 @@ impl Workspace {
     /// The live home of a file, if any. For cleanup eligibility, use
     /// [`attachment_usage`](Self::attachment_usage).
     pub fn attachment_home(&self, id: &str) -> Result<Option<AttachmentHome>, Error> {
-        let homes = home_ctes();
         Ok(self
             .connection
-            .query_row(
-                &format!(
-                    "WITH attachment_ids(id) AS (SELECT ?1), {homes} SELECT * FROM attachment_homes"
-                ),
-                [id],
-                home_from_row,
-            )
+            .query_row(&attachment_home_sql(), [id], home_from_row)
             .optional()?)
     }
+}
+
+fn attachment_home_sql() -> String {
+    let homes = home_ctes();
+    format!("WITH attachment_ids(id) AS (SELECT ?1), {homes} SELECT * FROM attachment_homes")
 }
 
 /// One home per used attachment in the caller's `attachment_ids(id)` CTE.
@@ -87,7 +85,7 @@ pub(crate) fn home_ctes() -> String {
              JOIN tickets t ON t.id = a.ticket_id AND t.trashed = 0
              UNION ALL
              SELECT a.attachment_id, t.id, NULL, 1, a.reference_order, 0, a.source_id, a.uri
-             FROM home_embeds a JOIN tickets t ON t.id = a.source_id AND t.trashed = 0
+             FROM home_embeds a CROSS JOIN tickets t ON t.id = a.source_id AND t.trashed = 0
              UNION ALL
              SELECT a.attachment_id, t.id, NULL, 2, a.reference_order, n.rowid, a.source_id, a.uri
              FROM home_embeds a
@@ -96,9 +94,9 @@ pub(crate) fn home_ctes() -> String {
              UNION ALL
              SELECT a.attachment_id, t.id, NULL, 2, a.reference_order, n.rowid, a.source_id, a.uri
              FROM home_embeds a
-             JOIN documents d ON d.id = a.source_id AND d.trashed = 0
-             JOIN activities n ON n.supporting_document_id = d.id
-             JOIN tickets t ON t.id = n.ticket_id AND t.trashed = 0
+             CROSS JOIN documents d ON d.id = a.source_id AND d.trashed = 0
+             CROSS JOIN activities n ON n.supporting_document_id = d.id
+             CROSS JOIN tickets t ON t.id = n.ticket_id AND t.trashed = 0
              UNION ALL
              SELECT a.attachment_id, NULL, d.id, 3, a.reference_order, 0, a.source_id, a.uri
              FROM home_embeds a JOIN documents d ON d.id = a.source_id AND d.trashed = 0
@@ -162,5 +160,50 @@ pub(crate) fn home_from_row(row: &Row<'_>) -> rusqlite::Result<AttachmentHome> {
             plan,
             spec: row.get("spec")?,
         })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attachment_home_starts_from_file_index_without_scanning_tickets_or_documents() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let sql = format!("EXPLAIN QUERY PLAN {}", attachment_home_sql());
+        let steps = workspace
+            .connection
+            .prepare(&sql)
+            .unwrap()
+            .query_map(["any-file-id"], |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        let forbidden = [
+            "SCAN tickets",
+            "SCAN documents",
+            "SCAN activities",
+            "SCAN t ",
+            "SCAN d ",
+            "SCAN n ",
+            "tickets_recent",
+            "tickets_trashed_status",
+        ];
+        assert!(
+            steps.iter().any(|step| step.contains(
+                "SEARCH a USING INDEX embedded_attachments_by_attachment (attachment_id=?)"
+            )),
+            "expected attachment_home to look up embedded_attachments by attachment_id:\n{}",
+            steps.join("\n")
+        );
+        assert!(
+            !steps
+                .iter()
+                .any(|step| forbidden.iter().any(|needle| step.contains(needle))),
+            "expected attachment_home to start from home_embeds/index instead of scanning tickets or documents:\n{}",
+            steps.join("\n")
+        );
     }
 }

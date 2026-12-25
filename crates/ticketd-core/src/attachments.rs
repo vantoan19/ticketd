@@ -501,11 +501,11 @@ impl Workspace {
     }
 
     pub(crate) fn attachment_registered(&self, id: &str) -> Result<bool, Error> {
-        Ok(self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM attachments WHERE id=?1)",
-            [id],
-            |r| r.get(0),
-        )?)
+        // Asked once for every folder of local Files, so SQLite prepares it once.
+        Ok(self
+            .connection
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM attachments WHERE id=?1)")?
+            .query_row([id], |r| r.get(0))?)
     }
 
     /// The one rule for a caller that already holds a File ID (history, revision access,
