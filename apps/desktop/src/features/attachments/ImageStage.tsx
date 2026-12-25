@@ -1,4 +1,5 @@
 import {
+  use,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -13,15 +14,15 @@ import type { StageFile } from "./stage-source";
 import { fitScale, type Size } from "./image-layout";
 import { stepZoom } from "./pdf-layout";
 import type { StageKeys } from "./PdfStage";
+import { DockedViewBar } from "./docked-view-bar";
 import { ViewBar, ViewBarGroup } from "./ViewBar";
+import { FitValue } from "./FitValue";
 import { useDragPan } from "./use-drag-pan";
 
 /** Insets used by the picture canvas and by Fit, with room for the controls below. */
-const INSET = { top: 28, side: 32, bottom: 76 };
-const PICTURE_INSETS = {
-  "--picture-top": `${INSET.top}px`,
-  "--picture-bottom": `${INSET.bottom}px`,
-} as CSSProperties;
+const FLOATING_INSET = { top: 28, side: 32, bottom: 76 };
+/** With its bar in a footer of its own, the picture has the whole stage. */
+const DOCKED_INSET = { top: 21, side: 24, bottom: 21 };
 
 /**
  * A picture in the viewer: it fits inside the stage above the view bar on its own
@@ -48,7 +49,9 @@ export function ImageStage({
   scrollerRef: RefObject<HTMLElement | null>;
   keysRef: StageKeys;
 }) {
-  const sideInset = narrow ? 18 : INSET.side;
+  const docked = use(DockedViewBar) !== null;
+  const inset = docked ? DOCKED_INSET : FLOATING_INSET;
+  const sideInset = narrow ? 18 : inset.side;
   const image = useRef<HTMLImageElement>(null);
   const [natural, setNatural] = useState<Size | null>(null);
   const [room, setRoom] = useState<Size>({ width: 0, height: 0 });
@@ -72,18 +75,18 @@ export function ImageStage({
     if (!stage) return;
     const measure = () => {
       const style = getComputedStyle(stage);
-      const inset = (side: "Left" | "Right" | "Top" | "Bottom") =>
+      const padding = (side: "Left" | "Right" | "Top" | "Bottom") =>
         Number.parseFloat(style[`padding${side}`]) || 0;
-      const visible = stage.clientWidth - inset("Left") - inset("Right");
+      const visible = stage.clientWidth - padding("Left") - padding("Right");
       setShown(visible);
       setRoom({
         width: visible - 2 * sideInset,
         height:
           stage.clientHeight -
-          inset("Top") -
-          inset("Bottom") -
-          INSET.top -
-          INSET.bottom,
+          padding("Top") -
+          padding("Bottom") -
+          inset.top -
+          inset.bottom,
       });
     };
     measure();
@@ -91,7 +94,7 @@ export function ImageStage({
     const observer = new ResizeObserver(measure);
     observer.observe(stage);
     return () => observer.disconnect();
-  }, [scrollerRef, sideInset]);
+  }, [scrollerRef, sideInset, inset]);
 
   const fit = natural ? fitScale(natural, room) : 1;
   const scale = zoom === "fit" ? fit : zoom;
@@ -150,7 +153,8 @@ export function ImageStage({
         className="attachment-picture"
         style={
           {
-            ...PICTURE_INSETS,
+            "--picture-top": `${inset.top}px`,
+            "--picture-bottom": `${inset.bottom}px`,
             "--picture-side": sideInset + "px",
           } as CSSProperties
         }
@@ -208,25 +212,31 @@ export function ImageStage({
               shortcut="-"
               onClick={() => changeZoom(stepZoom(scale, -1))}
             >
-              <DesktopIcon name="ZoomOut" />
+              <DesktopIcon name={docked ? "Minus" : "ZoomOut"} />
             </IconButton>
-            <span className="view-bar-value">{Math.round(scale * 100)}%</span>
+            {docked ? (
+              <FitValue scale={scale} onFit={() => changeZoom("fit")} />
+            ) : (
+              <span className="view-bar-value">{Math.round(scale * 100)}%</span>
+            )}
             <IconButton
               label="Zoom in"
               size="icon-compact"
               shortcut="+"
               onClick={() => changeZoom(stepZoom(scale, 1))}
             >
-              <DesktopIcon name="ZoomIn" />
+              <DesktopIcon name={docked ? "Plus" : "ZoomIn"} />
             </IconButton>
-            <Button
-              variant="ghost"
-              size="compact"
-              aria-pressed={fitted}
-              onClick={() => changeZoom("fit")}
-            >
-              Fit
-            </Button>
+            {!docked && (
+              <Button
+                variant="ghost"
+                size="compact"
+                aria-pressed={fitted}
+                onClick={() => changeZoom("fit")}
+              >
+                Fit
+              </Button>
+            )}
           </ViewBarGroup>
           {controls}
         </ViewBar>
