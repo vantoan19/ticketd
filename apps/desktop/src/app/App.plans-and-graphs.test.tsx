@@ -48,6 +48,7 @@ import {
   sidebarNewTicket,
   syncPush,
   viewportState,
+  openFiles,
 } from "./app-test-harness";
 
 setupAppTestLifecycle();
@@ -396,7 +397,7 @@ test("the sidebar announces the waiting-Chat count politely from any view", asyn
       <App />
     </ChatClientContext>,
   );
-  fireEvent.click(await screen.findByRole("button", { name: "Files" }));
+  await openFiles();
   const announced = () =>
     screen
       .getAllByRole("status")
@@ -2497,7 +2498,7 @@ test("palette opens a named active Plan through the workspace navigation", async
       : bridgeDefault(command, args),
   );
   render(<App />);
-  await screen.findByRole("button", { name: "Files" });
+  await screen.findByRole("button", { name: "Artifacts" });
   fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
   const input = await screen.findByRole("combobox", {
     name: "Search tickets and destinations",

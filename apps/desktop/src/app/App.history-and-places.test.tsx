@@ -56,6 +56,8 @@ import {
   projectForRemote,
   setupAppTestLifecycle,
   viewportState,
+  filesShown,
+  openFiles,
 } from "./app-test-harness";
 import { watchPlanHeaderWidth } from "@/test/narrow-plan-header";
 
@@ -280,7 +282,7 @@ test("a Plan keeps its Board view across a visit to Files", async () => {
     screen.getByRole("radio", { name: "Board" }).getAttribute("aria-checked"),
   ).toBe("true");
 
-  await user.click(screen.getByRole("button", { name: "Files" }));
+  await openFiles();
   await user.click(screen.getByRole("button", { name: /^Board place/ }));
 
   expect(
@@ -334,7 +336,7 @@ test("Chats keeps the open Chat, its unsent draft and the ticket beside it acros
     await screen.findByRole("button", { name: "Open T-KQ1 as main view" }),
   ).toBeTruthy();
 
-  await user.click(screen.getByRole("button", { name: "Files" }));
+  await openFiles();
   await user.click(screen.getByRole("button", { name: "Chats" }));
 
   // Leaving a main object for Files closes the Tabs panel without losing its
@@ -395,7 +397,7 @@ test("the Inbox keeps its selected entry across a visit to Files", async () => {
     await screen.findByRole("heading", { name: "Waiting Chat" }),
   ).toBeTruthy();
 
-  await user.click(screen.getByRole("button", { name: "Files" }));
+  await openFiles();
   await user.click(screen.getByRole("button", { name: /^Inbox/ }));
 
   expect(
@@ -446,7 +448,7 @@ test("Files comes back on Recent with its preview open, and a file deleted meanw
     return bridgeDefault(command, args);
   }, bridge.invoke);
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Files" }));
+  await openFiles();
   await user.click(await screen.findByRole("radio", { name: "Recent" }));
   await user.click(await screen.findByRole("button", { name: "kept.txt" }));
   await screen.findByText("Kept preview");
@@ -456,7 +458,7 @@ test("Files comes back on Recent with its preview open, and a file deleted meanw
   await user.click(screen.getByRole("button", { name: "Documents" }));
   await screen.findByRole("heading", { name: "Documents" });
   expect(screen.queryByRole("region", { name: "kept.txt" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Files" }));
+  await openFiles();
 
   expect(
     screen.getByRole("radio", { name: "Recent" }).getAttribute("aria-checked"),
@@ -474,7 +476,7 @@ test("Files comes back on Recent with its preview open, and a file deleted meanw
   const callsBeforeDeletion = bridge.invoke.mock.calls.length;
   deleted = true;
   await act(async () => signal.change());
-  await user.click(screen.getByRole("button", { name: "Files" }));
+  await openFiles();
   await screen.findByRole("button", { name: "kept.txt" });
   await vi.waitFor(() =>
     expect(screen.queryByRole("region", { name: "kept.txt" })).toBeNull(),
@@ -510,7 +512,7 @@ test("Documents comes back with the same Document open", async () => {
   await screen.findByRole("heading", { name: doc.title });
   const reader = () => document.querySelector(".document-main")!;
   fireEvent.scroll(reader(), { target: { scrollTop: 80 } });
-  await user.click(screen.getByRole("button", { name: "Files" }));
+  await openFiles();
   await screen.findByRole("heading", { name: "Files" });
   // A hidden reader loses its scroll, as a browser drops it with display: none.
   reader().scrollTop = 0;
@@ -522,21 +524,21 @@ test("Documents comes back with the same Document open", async () => {
 test("Alt+Left and Alt+Right retrace sidebar moves, and the mouse buttons do the same", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
-  const files = await screen.findByRole("button", { name: "Files" });
+  await screen.findByRole("button", { name: "Artifacts" });
   const chats = await screen.findByRole("button", { name: "Chats" });
-  fireEvent.click(files);
+  await openFiles();
   fireEvent.click(chats);
   expect(chats.getAttribute("aria-current")).toBe("page");
 
   fireEvent.keyDown(document.body, altBack);
-  expect(files.getAttribute("aria-current")).toBe("page");
+  expect(filesShown()).toBe(true);
   expect(chats.getAttribute("aria-current")).toBeNull();
   fireEvent.keyDown(document.body, altForward);
   expect(chats.getAttribute("aria-current")).toBe("page");
 
   // The mouse's Back and Forward buttons are 3 and 4.
   fireEvent.mouseUp(document.body, { button: 3 });
-  expect(files.getAttribute("aria-current")).toBe("page");
+  expect(filesShown()).toBe(true);
   fireEvent.mouseUp(document.body, { button: 4 });
   expect(chats.getAttribute("aria-current")).toBe("page");
 
@@ -570,16 +572,16 @@ test("Back onto a step with the Workspace graph open shows the graph and keeps F
   expect(
     await screen.findByRole("region", { name: "Workspace graph" }),
   ).toBeTruthy();
-  const files = await screen.findByRole("button", { name: "Files" });
-  fireEvent.click(files);
-  expect(files.getAttribute("aria-current")).toBe("page");
+  await screen.findByRole("button", { name: "Artifacts" });
+  await openFiles();
+  expect(filesShown()).toBe(true);
 
   fireEvent.keyDown(document.body, altBack);
   expect(
     await screen.findByRole("region", { name: "Workspace graph" }),
   ).toBeTruthy();
   fireEvent.keyDown(document.body, altForward);
-  expect(files.getAttribute("aria-current")).toBe("page");
+  expect(filesShown()).toBe(true);
 });
 
 test("on macOS Cmd+[ and Cmd+] go back and forward, and Alt+Left does not", async () => {
@@ -588,14 +590,14 @@ test("on macOS Cmd+[ and Cmd+] go back and forward, and Alt+Left does not", asyn
   try {
     bridge.invoke.mockImplementation(bridgeDefault);
     render(<App />);
-    const files = await screen.findByRole("button", { name: "Files" });
+    await screen.findByRole("button", { name: "Artifacts" });
     const chats = await screen.findByRole("button", { name: "Chats" });
-    fireEvent.click(files);
+    await openFiles();
     fireEvent.click(chats);
     fireEvent.keyDown(document.body, altBack);
     expect(chats.getAttribute("aria-current")).toBe("page");
     fireEvent.keyDown(document.body, { key: "[", metaKey: true });
-    expect(files.getAttribute("aria-current")).toBe("page");
+    expect(filesShown()).toBe(true);
     fireEvent.keyDown(document.body, { key: "]", metaKey: true });
     expect(chats.getAttribute("aria-current")).toBe("page");
   } finally {
@@ -606,9 +608,9 @@ test("on macOS Cmd+[ and Cmd+] go back and forward, and Alt+Left does not", asyn
 test("Back and Forward keys stay with a text field", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
-  const files = await screen.findByRole("button", { name: "Files" });
+  await screen.findByRole("button", { name: "Artifacts" });
   const chats = await screen.findByRole("button", { name: "Chats" });
-  fireEvent.click(files);
+  await openFiles();
   fireEvent.click(chats);
   const field = document.createElement("input");
   document.body.append(field);
@@ -617,7 +619,7 @@ test("Back and Forward keys stay with a text field", async () => {
   expect(chats.getAttribute("aria-current")).toBe("page");
   field.remove();
   fireEvent.keyDown(document.body, altBack);
-  expect(files.getAttribute("aria-current")).toBe("page");
+  expect(filesShown()).toBe(true);
 });
 
 test("Back restores the whole place: the Project filters and open ticket", async () => {
@@ -904,7 +906,7 @@ test("Back to a Documents step shows the Document that step opened", async () =>
     );
     await screen.findByRole("heading", { name: title });
   };
-  await screen.findByRole("button", { name: "Files" });
+  await screen.findByRole("button", { name: "Artifacts" });
   await openFromPalette("Document A");
   await user.click(screen.getByRole("button", { name: /^Inbox/ }));
   await screen.findByRole("heading", { name: "Inbox" });
@@ -938,7 +940,7 @@ test("Back to a Documents step whose Document is already open does not reload it
     return bridgeDefault(command, args);
   });
   render(<App />);
-  await screen.findByRole("button", { name: "Files" });
+  await screen.findByRole("button", { name: "Artifacts" });
   fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
   fireEvent.change(
     await screen.findByRole("combobox", {
@@ -1302,7 +1304,7 @@ test("a link to a ticket that no longer exists shows its error with the way back
     return bridgeDefault(command, args);
   }, bridge.invoke);
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Files" }));
+  await openFiles();
   await user.click(await screen.findByRole("radio", { name: "Recent" }));
   await user.click(await screen.findByRole("button", { name: "linked.txt" }));
   const pane = await screen.findByRole("region", { name: "linked.txt" });
@@ -1413,7 +1415,7 @@ test("Back restores the Documents reader after following a ticket link, and clos
   render(<App />);
   // 1. Visit Documents list through Files, open doc from palette, then Back:
   // the Documents list step closes the reader.
-  await user.click(await screen.findByRole("button", { name: "Files" }));
+  await openFiles();
   await user.click(await screen.findByRole("button", { name: "Documents" }));
   await screen.findByRole("heading", { name: "Documents" });
   fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
@@ -1472,14 +1474,14 @@ test("a Document dropped on return does not reappear with an error on Back", asy
   await user.click(await screen.findByRole("button", { name: doc.title }));
   await screen.findByRole("heading", { name: doc.title });
 
-  await user.click(screen.getByRole("button", { name: "Files" }));
+  await openFiles();
   gone = true;
   await user.click(screen.getByRole("button", { name: "Documents" }));
   await vi.waitFor(() =>
     expect(screen.queryByRole("heading", { name: doc.title })).toBeNull(),
   );
 
-  await user.click(screen.getByRole("button", { name: "Files" }));
+  await openFiles();
   fireEvent.keyDown(document.body, altBack);
   await screen.findByRole("heading", { name: "Documents" });
   expect(screen.queryByText(/Couldn't open the Document/i)).toBeNull();
@@ -1534,7 +1536,7 @@ test("Back never restores a ticket beside a different Chat opened meanwhile", as
     await screen.findByRole("button", { name: "Open T-KQ1 as main view" }),
   ).toBeTruthy();
 
-  await user.click(screen.getByRole("button", { name: "Files" }));
+  await openFiles();
   act(() => client.requestOpen({ chat_id: "chat-b", retention: "active" }));
   expect(
     await screen.findByRole("heading", { name: "Chat Beta" }),
@@ -1623,7 +1625,7 @@ test("minimizing an expanded Inbox Chat keeps it open and closing it clears the 
     ).toBeNull(),
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "Files" }));
+  await openFiles();
   await screen.findByRole("heading", { name: "Files" });
   fireEvent.click(screen.getByRole("button", { name: /^Inbox/ }));
   const row = await screen.findByRole("button", { name: /^Needs approval/ });
