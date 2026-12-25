@@ -1,0 +1,33 @@
+# Keep a version that is being written in a local record of its own
+
+People want to see a Design while an Agent is still writing it. A version is
+immutable and complete (ADR 0058), and everything that reads one relies on that. A
+draft version would make every reader, sync and cleanup ask whether it is whole.
+
+## Decision
+
+An **attempt** is a separate record in its own device-local tables, never a
+version. It is omitted from sync and portable export; backups keep it, and a
+restored or copied Workspace shows it as unfinished.
+
+New contents go into managed File folders that get no File row until the attempt is
+finished. Nothing can list, sync, expire or group them, and upload recovery removes a
+folder only when no attempt holds it. Contents that already belong to a File are
+referenced and protected like a version's members.
+
+Finishing registers the Files and saves one ordinary version in one transaction,
+under the same stale rule as any save, except that a stale finish keeps the attempt
+instead of keeping a non-current version. The attempt reserves a display number when
+it starts; identity stays the ID, so a version synced from another desktop may show
+the same number.
+
+Each hand over is one transaction. Ten quiet minutes are worked out from the last
+activity when an attempt is read, so no timer has to run.
+
+## Consequences
+
+- Readers of versions need no new condition. An attempt ID given where a version is
+  wanted is refused by name.
+- A preview of an attempt authorizes exactly the members delivered when it opens
+  (ADR 0061); a later screen needs a new session.
+- An attempt cannot be continued on another desktop.

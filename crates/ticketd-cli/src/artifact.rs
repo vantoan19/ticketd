@@ -319,6 +319,11 @@ pub enum ArtifactCommand {
     Choices(crate::artifact_choice::ChoiceCommand),
     #[command(flatten)]
     Cleanup(crate::artifact_cleanup::CleanupCommand),
+    /// Hand a version over part by part, so people can follow it while it is written
+    Attempt {
+        #[command(subcommand)]
+        command: crate::artifact_attempt::AttemptCommand,
+    },
     /// List every version of an Artifact, including non-current conflicting saves
     History { id: String },
     /// Show an Artifact with its current version, or another of its versions, whether it
@@ -453,6 +458,7 @@ impl ArtifactCommand {
             | Self::Group { request_id, .. } => request_id.as_deref(),
             Self::Choices(command) => command.request_id(),
             Self::Cleanup(command) => command.request_id(),
+            Self::Attempt { command } => command.request_id(),
             Self::Find { .. }
             | Self::Check { .. }
             | Self::Edit { .. }
@@ -471,7 +477,7 @@ impl ArtifactCommand {
     }
 }
 
-fn member(workspace: &Workspace, text: &str) -> Result<NewArtifactMember, Failure> {
+pub(crate) fn member(workspace: &Workspace, text: &str) -> Result<NewArtifactMember, Failure> {
     let (label, source) = text
         .split_once('=')
         .filter(|(_, source)| !source.is_empty())
@@ -583,7 +589,7 @@ fn saved(
 }
 
 /// Print the outcome; a kept but non-current save also fails the command.
-fn report(
+pub(crate) fn report(
     workspace: &Workspace,
     outcome: &ArtifactSave,
     output: &mut impl Write,
@@ -609,7 +615,7 @@ fn report(
     .into())
 }
 
-fn request_or_new(request_id: Option<String>) -> String {
+pub(crate) fn request_or_new(request_id: Option<String>) -> String {
     request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
 }
 
@@ -619,6 +625,9 @@ pub fn run(
     output: &mut impl Write,
 ) -> Result<String, Failure> {
     Ok(match command {
+        ArtifactCommand::Attempt { command } => {
+            crate::artifact_attempt::run(workspace, command, output)?
+        }
         ArtifactCommand::Find {
             target,
             ticket,

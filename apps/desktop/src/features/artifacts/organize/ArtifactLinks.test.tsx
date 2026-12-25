@@ -59,8 +59,8 @@ test("a pinned link opens its version at the slide it names", async () => {
   );
 });
 
-test("competing versions wait for a person to choose one", async () => {
-  const { user, onOpen } = await follow({
+test("competing versions open the history that asks for a choice", async () => {
+  const { onOpen } = await follow({
     target: {
       state: "unresolved",
       candidates: [
@@ -69,18 +69,20 @@ test("competing versions wait for a person to choose one", async () => {
       ],
     },
   });
-  expect(await screen.findAllByRole("radio")).toHaveLength(2);
-  expect(onOpen).not.toHaveBeenCalled();
-  await user.click(screen.getByRole("radio", { name: "v3 · save 2" }));
-  await user.click(screen.getByRole("button", { name: "Open version" }));
-  expect(onOpen).toHaveBeenCalledWith({ id: "a", version: "v3b" });
+  await vi.waitFor(() =>
+    expect(onOpen).toHaveBeenCalledWith({
+      id: "a",
+      version: null,
+      choose: true,
+    }),
+  );
 });
 
-test("a cleaned up version keeps its number and offers current", async () => {
+test("a removed version says so and offers current", async () => {
   const { user, onOpen } = await follow({
     target: { state: "released", version_id: "v2", number: 2 },
   });
-  expect(await screen.findByText(/contents of v2 .* cleaned up/)).toBeTruthy();
+  expect(await screen.findByText(/contents of v2 .* removed/)).toBeTruthy();
   await user.click(
     screen.getByRole("button", { name: "Open current version" }),
   );
