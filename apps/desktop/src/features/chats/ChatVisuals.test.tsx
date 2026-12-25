@@ -1199,7 +1199,5 @@ test("a queued message names its files to the keyboard", async () => {
   ]);
   const row = screen.getByRole("group", { name: "Check these" });
   const files = document.getElementById(row.getAttribute("aria-describedby")!);
-  expect(files?.getAttribute("aria-label")).toBe(
-    "2 files: refund.pdf, phone.png",
-  );
+  expect(files?.textContent).toBe("2 files: refund.pdf, phone.png");
 });
