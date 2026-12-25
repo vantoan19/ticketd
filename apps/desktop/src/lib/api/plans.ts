@@ -6,7 +6,6 @@ import { attachmentSchema } from "./attachments";
 import {
   evidencePageSchema,
   evidenceSchema,
-  graphSchema,
   ticketSchema,
   type Evidence,
   type EvidenceInput,
@@ -217,9 +216,6 @@ export const plansClient = {
       documentId,
       requestId: crypto.randomUUID(),
     });
-  },
-  async graph(id: string) {
-    return graphSchema.parse(await invoke("plan_dependency_graph", { id }));
   },
   async flow(id: string) {
     return flowSchema.parse(await invoke("plan_flow", { id }));

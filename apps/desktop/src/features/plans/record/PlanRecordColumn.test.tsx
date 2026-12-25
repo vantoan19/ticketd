@@ -816,6 +816,21 @@ test("Review walks only the Plan's own files", async () => {
   ).toHaveLength(0);
 });
 
+test("Show more in a file group stays to fold the files again", async () => {
+  midRun();
+  record = {
+    ...record,
+    files: Array.from({ length: 26 }, (_, n) => file(`File ${n}`, `f${n}`)),
+  };
+  render(<Column />);
+  fireEvent.click(await screen.findByRole("button", { name: "Show all 27" }));
+  const more = screen.getByRole("button", { name: "Show 1 more" });
+  fireEvent.click(more);
+
+  expect(more.textContent).toBe("Show fewer");
+  expect(more.getAttribute("aria-expanded")).toBe("true");
+});
+
 test("expanding the evidence reads the records past the first page", async () => {
   const item = (n: number) => ({
     ...branch,

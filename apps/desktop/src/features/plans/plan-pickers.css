@@ -27,8 +27,8 @@
 }
 :is(.plan-link-document, .plan-add-tickets)
   [data-slot="command-input-wrapper"]:focus-within {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
+  outline: var(--focus-field-outline-width) solid var(--input-focus);
+  outline-offset: var(--focus-outline-inset);
 }
 :is(.plan-link-document, .plan-add-tickets) [data-slot="command-input"] {
   height: 32px;

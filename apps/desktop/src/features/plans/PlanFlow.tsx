@@ -78,7 +78,13 @@ const captions = [
   "One step away",
   "Two or more steps away",
 ];
-const countedGroups = ["In progress", "In review", "Ready", "Blocked"];
+const countedGroups = [
+  "In progress",
+  "In review",
+  "Ready",
+  "Blocked",
+  "Held by source",
+];
 
 type Measured = {
   height: number;
@@ -301,7 +307,7 @@ function FlowLinks({
             <p className="plan-map-list-title">
               {reference} {word === "Needs" ? "waits for" : "unlocks"}
             </p>
-            <div>
+            <div className="q-scroll">
               {links.map((link) => (
                 <button
                   type="button"
@@ -626,14 +632,16 @@ export function PlanFlow({
       revealed.current = false;
       return;
     }
-    if (!snapshot || restored.current) return;
+    // The cards have no height until they are measured: restored sooner, the
+    // place clamps to the top.
+    if (!snapshot || restored.current || !layout.cards.size) return;
     restored.current = true;
     const saved = readPlace?.();
     if (scrollRef.current && saved) {
       scrollRef.current.scrollTop = saved.scroll;
       scrollRef.current.scrollLeft = saved.left ?? 0;
     }
-  }, [active, snapshot, readPlace]);
+  }, [active, snapshot, layout, readPlace]);
   // A pane opening beside Flow keeps the selected card in view.
   useEffect(() => {
     const scroll = scrollRef.current;
@@ -844,7 +852,7 @@ export function PlanFlow({
         </div>
       )}
       <div
-        className="plan-map-scroll"
+        className="plan-map-scroll q-scroll"
         ref={scrollRef}
         onScroll={(event) => {
           const scroll = event.currentTarget;

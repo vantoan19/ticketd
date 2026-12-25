@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useState } from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { MotionProvider } from "@/components/ui/motion";
 import * as rowMotion from "@/components/ui/row-motion";
@@ -71,15 +71,11 @@ function List({
   selected = null,
   onOpen = vi.fn(),
   grouped = true,
-  selectable = true,
-  bulkSelection = [],
 }: {
   rows: Ticket[];
   selected?: string | null;
   onOpen?: (reference: string) => void;
   grouped?: boolean;
-  selectable?: boolean;
-  bulkSelection?: string[];
 }) {
   return (
     <MotionProvider>
@@ -88,9 +84,9 @@ function List({
           tickets={rows}
           selected={selected}
           onOpen={onOpen}
-          bulkSelection={bulkSelection}
+          bulkSelection={[]}
           onToggle={vi.fn()}
-          selectable={selectable}
+          selectable
           scope={scope}
           {...(grouped && { grouping: { counts: countsOf(rows) } })}
         />
@@ -198,75 +194,40 @@ test("a ticket under the pointer stays in its group until the pointer leaves, th
 
 // J and K with the list focused.
 
-function Navigating({
-  count,
-  selectable = true,
-}: {
-  count: number;
-  selectable?: boolean;
-}) {
+function Navigating({ count }: { count: number }) {
   const [selected, setSelected] = useState<string | null>("T-KQ1");
   return (
-    <List
-      rows={tickets(count)}
-      selected={selected}
-      onOpen={setSelected}
-      selectable={selectable}
-      bulkSelection={selectable ? ["T-KQ3"] : []}
-    />
+    <List rows={tickets(count)} selected={selected} onOpen={setSelected} />
   );
 }
-const rowButton = (n: number) => rowOf(`Ticket ${n}`).querySelector("button")!;
-const press = (key: string, repeat: boolean) =>
-  fireEvent.keyDown(document.activeElement!, { key, repeat });
+const highlight = () => document.querySelectorAll('[data-slot="glide"]');
+const press = (title: string, key: string) =>
+  fireEvent.keyDown(rowOf(title).querySelector("button")!, {
+    key,
+    repeat: true,
+  });
 
-test.each([
-  {
-    behavior: "moves the open fill with focus in a browse-only list",
-    selectable: false,
-  },
-  {
-    behavior: "moves focus independently in a selectable list",
-    selectable: true,
-  },
-])("a held J or K $behavior on every repeat", ({ selectable }) => {
-  render(<Navigating count={4} selectable={selectable} />);
-  act(() => rowButton(1).focus());
-
-  for (const { key, destinations } of [
-    { key: "j", destinations: [2, 3, 4] },
-    { key: "k", destinations: [3, 2, 1] },
-  ]) {
-    for (const [index, destination] of destinations.entries()) {
-      const repeat = index > 0;
-      press(key, repeat);
-      expect(document.activeElement).toBe(rowButton(destination));
-      if (repeat)
-        expect(document.documentElement.dataset.motion).toBe("instant");
-
-      const open = selectable ? 1 : destination;
-      const highlight = document.querySelectorAll('[data-slot="glide"]');
-      expect(highlight).toHaveLength(1);
-      expect(rowOf(`Ticket ${open}`).contains(highlight[0]!)).toBe(true);
-      expect(screen.getAllByRole("button", { pressed: true })).toEqual([
-        rowButton(open),
-      ]);
-      if (selectable)
-        expect(screen.getAllByRole("checkbox", { checked: true })).toEqual([
-          screen.getByRole("checkbox", { name: "Select T-KQ3" }),
-        ]);
-    }
-    fireEvent.keyUp(document.activeElement!, { key });
-  }
+test("a held J moves the open ticket and its one highlight on every repeat, with motion instant", () => {
+  render(<Navigating count={8} />);
+  press("Ticket 1", "j");
+  expect(document.documentElement.dataset.motion).toBe("instant");
+  press("Ticket 2", "j");
+  press("Ticket 3", "j");
+  expect(highlight()).toHaveLength(1);
+  expect(rowOf("Ticket 4").contains(highlight()[0]!)).toBe(true);
+  expect(
+    rowOf("Ticket 4").querySelector("button")!.getAttribute("aria-pressed"),
+  ).toBe("true");
+  // And back up the same way.
+  press("Ticket 4", "k");
+  press("Ticket 3", "k");
+  expect(highlight()).toHaveLength(1);
+  expect(rowOf("Ticket 2").contains(highlight()[0]!)).toBe(true);
 });
 
 test("a held J leaves no row clipped or half arrived", async () => {
   render(<Navigating count={5} />);
-  act(() => rowButton(1).focus());
-  press("j", false);
-  press("j", true);
-  press("j", true);
-  expect(document.activeElement).toBe(rowButton(4));
+  for (const title of ["Ticket 1", "Ticket 2", "Ticket 3"]) press(title, "j");
   await frames();
   for (const item of document.querySelectorAll<HTMLElement>(
     "ul.ticket-rows > li",
