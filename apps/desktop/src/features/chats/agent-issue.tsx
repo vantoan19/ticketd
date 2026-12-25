@@ -1,10 +1,12 @@
 /** What an Agent's discussion Chat asks of the person, as one card in the reading. */
-import { useState, type ReactNode } from "react";
-import { Button } from "@/components/ui/button";
+import type { ReactNode } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
-import { IssueButton, IssueCard } from "@/features/chats/AgentIssueCard";
-import { DialogShell } from "@/components/ui/dialog-shell";
-import { useCopy } from "@/components/ui/use-copy";
+import {
+  CopyDetails,
+  IssueButton,
+  IssueCard,
+  Undelivered,
+} from "@/features/chats/AgentIssueCard";
 import { isDenyOption, type PendingRequest } from "@/features/chats/model";
 import type {
   ChatClient,
@@ -16,60 +18,6 @@ import type {
 import "./agent-chat.css";
 
 type Run = (action: Promise<unknown>, what: string) => void;
-
-function CopyDetails({ text }: { text: string }) {
-  const { copy, copied } = useCopy();
-  return (
-    <IssueButton onClick={() => void copy("Details", text)}>
-      {copied ? "Copied" : "Copy details"}
-    </IssueButton>
-  );
-}
-
-function Undelivered({
-  name,
-  text,
-  onRetry,
-  onDiscard,
-}: {
-  name: string;
-  text: string;
-  onRetry: () => void;
-  onDiscard: () => void;
-}) {
-  const [asking, setAsking] = useState(false);
-  return (
-    <>
-      <IssueCard
-        title="Request wasn’t delivered"
-        text={`${name} didn’t receive the message. You can safely retry.`}
-        actions={
-          <>
-            <IssueButton primary onClick={onRetry}>
-              Try again
-            </IssueButton>
-            <IssueButton onClick={() => setAsking(true)}>Discard</IssueButton>
-          </>
-        }
-      />
-      <DialogShell
-        open={asking}
-        onOpenChange={setAsking}
-        title="Discard request?"
-        primaryLabel="Discard request"
-        blockedReason={null}
-        busy={false}
-        onSubmit={() => {
-          setAsking(false);
-          onDiscard();
-        }}
-      >
-        <p className="agent-discard">The Agent never received this message.</p>
-        <blockquote className="agent-discard-words">{text}</blockquote>
-      </DialogShell>
-    </>
-  );
-}
 
 export type AgentIssue = {
   /** Said where the composer was, while the composer is put away. */

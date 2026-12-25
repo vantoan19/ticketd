@@ -1,7 +1,9 @@
 /** One thing that needs the person, drawn as a card in the reading. */
-import type { ComponentProps, ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { DialogShell } from "@/components/ui/dialog-shell";
+import { useCopy } from "@/components/ui/use-copy";
 import "./agent-chat.css";
 
 export function IssueCard({
@@ -45,5 +47,58 @@ export function IssueButton({
       size="control"
       {...props}
     />
+  );
+}
+export function CopyDetails({ text }: { text: string }) {
+  const { copy, copied } = useCopy();
+  return (
+    <IssueButton onClick={() => void copy("Details", text)}>
+      {copied ? "Copied" : "Copy details"}
+    </IssueButton>
+  );
+}
+
+export function Undelivered({
+  name,
+  text,
+  onRetry,
+  onDiscard,
+}: {
+  name: string;
+  text: string;
+  onRetry: () => void;
+  onDiscard: () => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  return (
+    <>
+      <IssueCard
+        title="Request wasn’t delivered"
+        text={`${name} didn’t receive the message. You can safely retry.`}
+        actions={
+          <>
+            <IssueButton primary onClick={onRetry}>
+              Try again
+            </IssueButton>
+            <IssueButton onClick={() => setAsking(true)}>Discard</IssueButton>
+          </>
+        }
+      />
+      <DialogShell
+        open={asking}
+        onOpenChange={setAsking}
+        title="Discard request?"
+        primaryLabel="Discard request"
+        blockedReason={null}
+        busy={false}
+        onSubmit={() => {
+          setAsking(false);
+          onDiscard();
+        }}
+      >
+        <p className="agent-discard">The Agent never received this message.</p>
+        <blockquote className="agent-discard-words">{text}</blockquote>
+      </DialogShell>
+    </>
   );
 }
