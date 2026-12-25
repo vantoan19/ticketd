@@ -119,24 +119,41 @@ const hiddenBelow = (selector: string) => {
   return widths[0];
 };
 
-test("Permissions drops its label at 510px before the picker gives up the effort's word at 460px, keeping Ask before edits unclipped", () => {
+test("the effort's word yields at 719px before Permissions drops its label at 510px, keeping the model name readable at 1280px", () => {
   const permission = hiddenBelow(".chat-permission-label");
   const word = hiddenBelow(".chat-control-effort");
-  expect(word).toBe(460);
-  expect(permission).toBeGreaterThan(word ?? 0);
+  expect(word).toBe(719);
+  expect(word).toBeGreaterThan(permission ?? 0);
   expect(permission).toBe(510);
   expect(css).toMatch(
     /\.chat-controls > \[data-control="permission"\]\s*\{[^}]*flex:\s*none;/,
   );
+  const label = /\.chat-control-label\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  const effortRule = /\.chat-control-effort\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  const labelShrink = Number(
+    /flex:\s*0\s+(\d+)\s+auto;/.exec(label)?.[1] ?? NaN,
+  );
+  const effortShrink = Number(
+    /flex:\s*0\s+(\d+)\s+auto;/.exec(effortRule)?.[1] ?? NaN,
+  );
+  expect(effortRule).not.toMatch(/flex:\s*none;/);
+  expect(labelShrink).toBe(1);
+  expect(effortShrink).toBeGreaterThan(labelShrink);
 });
 
-test("the effort's word stands alone and gives way to its bars below 460px", () => {
+test("the effort's word stands alone above 719px and gives way to its bars at 719px", () => {
   expect(css).toMatch(
     /:has\(\.chat-control-effort:not\(:empty\)\) > \.effort-glyph \{\s*display: none;/,
   );
-  const narrow = /@container \(max-width: 460px\) \{([\s\S]*?\n)\}\n/.exec(css);
+  const narrow = /@container \(max-width: 719px\) \{([\s\S]*?\n)\}\n/.exec(css);
   expect(narrow?.[1]).toMatch(/\.effort-glyph \{\s*display: block;/);
   expect(narrow?.[1]).toMatch(/\.chat-control-effort \{\s*display: none;/);
+  expect(css).toMatch(
+    /:where\(\[data-width~="max-719"\]\)\s*\[data-control="model"\]:has\(\.chat-control-effort:not\(:empty\)\)\s*>\s*\.effort-glyph\s*\{\s*display:\s*block;/,
+  );
+  expect(css).toMatch(
+    /:where\(\[data-width~="max-719"\]\)\s*\[data-control\]\s*\.chat-control-effort\s*\{\s*display:\s*none;/,
+  );
 });
 
 test("model and permission triggers render with compact-caption sizing", () => {

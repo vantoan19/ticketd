@@ -595,3 +595,67 @@ test("populates ComposerDraft with appended batched review text while preserving
   expect(draft.snapshot().tokens).toHaveLength(1);
   expect(onSend).not.toHaveBeenCalled();
 });
+
+test("during a live turn, a named Stop button replaces Queue while empty and stays beside Queue once text or attachments are added", async () => {
+  const onStop = vi.fn();
+  const onSend = vi.fn(async () => {});
+  const onQueue = vi.fn(async () => {});
+  render(
+    <Composer
+      placeholder="Queue for Codex"
+      controls={(text, hasAttachments) => ({
+        send: "queue",
+        enabled: text.trim() !== "" || hasAttachments,
+        queues: text.trim() !== "" || hasAttachments,
+      })}
+      onSend={onSend}
+      onQueue={onQueue}
+      onStop={onStop}
+      attachments={
+        new ComposerAttachments((file) => captureChatAttachment(file, 1024))
+      }
+    />,
+  );
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Queue for Codex",
+  });
+
+  // Empty box during a live turn: named Stop replaces Queue.
+  const stop = screen.getByRole("button", { name: "Stop" });
+  expect(stop.textContent).toBe("Stop");
+  expect(stop.getAttribute("aria-keyshortcuts")).toBe("Escape");
+  expect(stop.getAttribute("type")).toBe("button");
+  expect(screen.queryByRole("button", { name: "Queue" })).toBeNull();
+  fireEvent.click(stop);
+  expect(onStop).toHaveBeenCalledTimes(1);
+
+  // Whitespace-only text keeps the box empty.
+  fireEvent.change(box, { target: { value: "   " } });
+  expect(screen.queryByRole("button", { name: "Queue" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Stop" }).textContent).toBe("Stop");
+
+  // Typing restores Queue beside Stop.
+  fireEvent.change(box, { target: { value: "Run the checks too" } });
+  const queue = screen.getByRole("button", { name: "Queue" });
+  const stopBeside = screen.getByRole("button", { name: "Stop" });
+  expect(stopBeside.textContent).toBe("Stop");
+  expect(
+    stopBeside.compareDocumentPosition(queue) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+
+  // Clearing text returns Stop to Queue's place.
+  fireEvent.change(box, { target: { value: "" } });
+  expect(screen.queryByRole("button", { name: "Queue" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Stop" }).textContent).toBe("Stop");
+
+  // Attaching a file also restores Queue beside Stop.
+  const file = new File(["hello"], "note.txt", { type: "text/plain" });
+  fireEvent.change(screen.getByLabelText("Choose files to attach"), {
+    target: { files: [file] },
+  });
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Queue" })).toBeTruthy(),
+  );
+  expect(screen.getByRole("button", { name: "Stop" }).textContent).toBe("Stop");
+});
