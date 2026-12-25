@@ -1,8 +1,9 @@
-import { useContext } from "react";
+import { useContext, useId, useState } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import type { ChatArtifact } from "@/lib/api/artifacts";
 import { useRead } from "@/lib/workspace-reads";
 import { ReadsContext } from "@/lib/workspace-reads/reads-context";
+import { ChevronDown } from "@/lib/icons";
 import { typeIcons } from "../artifact-words";
 import { useOpenArtifact } from "./artifact-open";
 import { chatArtifactsRead } from "./chat-artifact-reads";
@@ -21,33 +22,51 @@ function Section({ chatId }: { chatId: string }) {
   const saved = useRead(chatArtifactsRead, chatId);
   const open = useOpenArtifact();
   const cards = latest(saved.value ?? []);
+  const [shown, setShown] = useState(true);
+  const list = useId();
   if (!cards.length) return null;
   return (
     <section className="rail-section" aria-label="Artifacts">
-      <h3 className="rail-section-head">Artifacts</h3>
-      <ul className="rail-list">
-        {cards.map((card) => (
-          <li key={card.artifact_id}>
-            <button
-              type="button"
-              className="rail-row"
-              onClick={() =>
-                open({
-                  id: card.artifact_id,
-                  version: card.released ? null : card.version_id,
-                  title: card.title,
-                })
-              }
-            >
-              <span className="rail-row-icon" aria-hidden="true">
-                <DesktopIcon name={typeIcons[card.artifact_type]} />
-              </span>
-              <span className="rail-row-label truncate">{card.title}</span>
-              <span className="rail-row-meta">v{card.number}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      <button
+        type="button"
+        className="rail-section-toggle"
+        aria-label="Artifacts"
+        aria-expanded={shown}
+        aria-controls={list}
+        onClick={() => setShown(!shown)}
+      >
+        <span>Artifacts</span>
+        <ChevronDown
+          size={14}
+          className="rail-section-chevron"
+          aria-hidden="true"
+        />
+      </button>
+      {shown && (
+        <ul id={list} className="rail-list">
+          {cards.map((card) => (
+            <li key={card.artifact_id}>
+              <button
+                type="button"
+                className="rail-row"
+                onClick={() =>
+                  open({
+                    id: card.artifact_id,
+                    version: card.released ? null : card.version_id,
+                    title: card.title,
+                  })
+                }
+              >
+                <span className="rail-row-icon" aria-hidden="true">
+                  <DesktopIcon name={typeIcons[card.artifact_type]} />
+                </span>
+                <span className="rail-row-label truncate">{card.title}</span>
+                <span className="rail-row-meta">v{card.number}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
