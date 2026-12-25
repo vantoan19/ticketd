@@ -233,8 +233,8 @@ export function TicketDetails({
   // Every link of every opened page reads these: they stay the same from
   // ticket to ticket and act on the one shown.
   const openBrowserUrlInTabs = useSteady((url: string) => {
-      if (!ticketTabStore) return;
-      openBrowserTab(ticketTabStore, url);
+    if (!ticketTabStore) return;
+    openBrowserTab(ticketTabStore, url);
   });
   const openDocumentInTabs: MainObjectDocumentOpener = useSteady(
     (...[documentId, options]: Parameters<MainObjectDocumentOpener>) => {

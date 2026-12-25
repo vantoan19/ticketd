@@ -101,8 +101,8 @@ pub(super) fn invoke_handler() -> impl Fn(Invoke<tauri::Wry>) -> bool + Send + S
     }
     #[cfg(not(feature = "perf-lab"))]
     {
-    dispatch(COMMAND_FAMILIES)
-}
+        dispatch(COMMAND_FAMILIES)
+    }
 }
 
 /// Run blocking desktop work without occupying the async executor.

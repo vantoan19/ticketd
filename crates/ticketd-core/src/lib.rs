@@ -1843,15 +1843,15 @@ fn resolve_default_path(
     }
     #[cfg(not(feature = "perf-lab"))]
     {
-    // Development builds can exercise the desktop against a disposable workspace.
-    #[cfg(debug_assertions)]
+        // Development builds can exercise the desktop against a disposable workspace.
+        #[cfg(debug_assertions)]
         if let Some(path) = test_workspace {
-        return Ok(path);
-    }
+            return Ok(path);
+        }
         #[cfg(not(debug_assertions))]
         let _ = test_workspace;
-    os_default_workspace_path()
-}
+        os_default_workspace_path()
+    }
 }
 
 /// Where the default workspace lives, without creating anything.
