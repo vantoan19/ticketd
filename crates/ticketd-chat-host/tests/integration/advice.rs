@@ -14,7 +14,8 @@ use ticketd_chat_host::{
 use ticketd_core::{
     ADVICE_TIMEOUT_MS, AddressedInput, Addressing, Advice, AdviceState, AgentChanges, AgentHarness,
     AgentRequest, ContextSection, ContextSectionKind, DiscussionSource, MemoryScope, NewAdvice,
-    NewAgentMemory, NewAgentRequest, NewChat, NewSelection, RunsWith, Workspace, WorkspaceSession,
+    NewAgentMemory, NewAgentRequest, NewChat, NewSelection, RunsWith, SessionModel, Workspace,
+    WorkspaceSession,
 };
 use ticketd_test_support::chat::{FakeAdapter, Written, chat_host_with_memory};
 use ticketd_test_support::workspace::temp_workspace;
@@ -546,6 +547,7 @@ fn a_second_agent_addressed_under_a_project_may_still_be_told_its_advisers() {
             body: "You are Reviewer.".into(),
         }],
         retire_session: false,
+        model: SessionModel::Chat,
     };
 
     let Addressing::Addressed(extended) = core

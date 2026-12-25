@@ -31,7 +31,7 @@ use crate::{
     AddressedInput, Addressing, Agent, AnchorState, ChatLink, ChatLinkKind, ChatSettledResult,
     ChatTurnState, ContextSection, ContextSectionKind, Discussion, DiscussionSource,
     DiscussionSourceKind, Error, FileLocator, FileRevisionRef, MemoryRecall, NewChat, NewSelection,
-    REGION_SCALE, Workspace,
+    REGION_SCALE, SessionModel, Workspace,
 };
 
 pub(crate) const STORAGE: Storage = Storage {
@@ -312,10 +312,8 @@ impl Workspace {
     ) -> Result<Vec<ContextSection>, Error> {
         self.read(|workspace| {
             let harness = workspace.agent(agent_id)?.runs_with.harness;
-            let thread = match workspace.usable_discussion_chat(discussion_id, harness.as_str())? {
-                Some(_) => None,
-                None => workspace.visible_thread(discussion_id, None)?,
-            };
+            let chat = workspace.usable_discussion_chat(discussion_id, harness.as_str())?;
+            let thread = workspace.unseen_thread(discussion_id, agent_id, chat.as_deref(), None)?;
             let asked = Asked {
                 question,
                 harness: None,
@@ -373,13 +371,26 @@ impl Workspace {
         })
     }
 
-    /// What was written in the discussion before the entry `before`, as a fresh Chat is
-    /// given it. None when no Agent had replied yet: there is no history to make up for.
-    fn visible_thread(
+    /// What was written in the discussion before the entry `before` that the Agent has
+    /// not been given in `chat_id`, the Chat it answers in: everything when it was never
+    /// asked there, and otherwise what came after its latest question. `None` when it
+    /// has missed nothing.
+    fn unseen_thread(
         &self,
         discussion_id: &str,
+        agent_id: &str,
+        chat_id: Option<&str>,
         before: Option<&str>,
     ) -> Result<Option<String>, Error> {
+        let asked: Vec<_> = match chat_id {
+            Some(chat_id) => stored(&self.connection, "chat_id = ?1", chat_id)?
+                .into_iter()
+                .filter(|request| request.discussion_id == discussion_id)
+                .take_while(|request| Some(request.question_entry_id.as_str()) != before)
+                .filter(|request| request.agent_id == agent_id)
+                .collect(),
+            None => Vec::new(),
+        };
         let mut statement = self.connection.prepare(
             "SELECT id, editing_agent, body FROM discussion_entries
              WHERE discussion_id = ?1 ORDER BY created_at, id",
@@ -393,11 +404,25 @@ impl Workspace {
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
-        let earlier: Vec<_> = entries
+        let mut earlier: Vec<_> = entries
             .into_iter()
             .take_while(|(id, ..)| Some(id.as_str()) != before)
             .collect();
-        if earlier.iter().all(|(_, agent, _)| agent.is_none()) {
+        let last = asked.last().and_then(|request| {
+            earlier
+                .iter()
+                .rposition(|(id, ..)| *id == request.question_entry_id)
+        });
+        if let Some(last) = last {
+            earlier.drain(..=last);
+        }
+        // Its own answers are in its session already.
+        earlier.retain(|(id, ..)| {
+            !asked
+                .iter()
+                .any(|request| request.answer_entry_id.as_deref() == Some(id))
+        });
+        if earlier.is_empty() {
             return Ok(None);
         }
         let mut kept = Vec::new();
@@ -416,8 +441,12 @@ impl Workspace {
         }
         kept.reverse();
         Ok(Some(format!(
-            "Earlier comments and replies in this discussion. You were not in the Chat behind \
-             the replies{}:\n\n{}",
+            "{}{}:\n\n{}",
+            if last.is_some() {
+                "Added to this discussion since you were last asked"
+            } else {
+                "Earlier comments and replies in this discussion. You have not seen them before"
+            },
             if room == 0 {
                 ", and older text is left out"
             } else {
@@ -588,6 +617,7 @@ impl Workspace {
             participant: agent_id.to_owned(),
             sections,
             retire_session: false,
+            model: SessionModel::Chat,
         });
         match self.extend_lead_addressing(chat, addressing)? {
             Addressing::Addressed(input) => Ok(input.sections),
@@ -964,10 +994,13 @@ impl Workspace {
         let change = self.change_instruction(&request.request_id)?;
         let agent = self.agent(&request.agent_id)?;
         let harness = agent.runs_with.harness.as_str();
-        let thread = match self.usable_discussion_chat(&request.discussion_id, harness)? {
-            Some(_) => None,
-            None => self.visible_thread(&request.discussion_id, Some(&question_entry_id))?,
-        };
+        let thread = self.unseen_thread(
+            &request.discussion_id,
+            &request.agent_id,
+            self.usable_discussion_chat(&request.discussion_id, harness)?
+                .as_deref(),
+            Some(&question_entry_id),
+        )?;
         let sections = self.agent_context(
             &request.discussion_id,
             &request.agent_id,
@@ -1259,6 +1292,7 @@ impl Workspace {
             participant: agent_id,
             sections,
             retire_session,
+            model: SessionModel::Chat,
         }))
     }
 
@@ -1314,7 +1348,12 @@ impl Workspace {
                 None => None,
             };
             let thread = match own {
-                Some(own) => workspace.opening_thread(own)?,
+                Some(own) => workspace.unseen_thread(
+                    &own.discussion_id,
+                    &own.agent_id,
+                    Some(chat_id),
+                    Some(&own.question_entry_id),
+                )?,
                 None => None,
             };
             let asked = Asked {
@@ -1359,6 +1398,7 @@ impl Workspace {
                 participant: request.agent_id.clone(),
                 sections,
                 retire_session,
+                model: SessionModel::Own(workspace.agent(&request.agent_id)?.runs_with.model),
             }))
         })
     }
@@ -1366,17 +1406,6 @@ impl Workspace {
     /// Whether this input was sent by a request made from a discussion.
     pub fn is_agent_request_input(&self, chat_id: &str, message_id: &str) -> Result<bool, Error> {
         Ok(self.request_of_input(chat_id, message_id)?.is_some())
-    }
-
-    /// The thread the first request of a fresh Chat was approved with.
-    fn opening_thread(&self, request: &Stored) -> Result<Option<String>, Error> {
-        let opened = stored(&self.connection, "chat_id = ?1", &request.chat_id)?
-            .first()
-            .is_some_and(|first| first.id == request.id);
-        if !opened {
-            return Ok(None);
-        }
-        self.visible_thread(&request.discussion_id, Some(&request.question_entry_id))
     }
 
     /// The request whose current input is `message_id`.
@@ -1404,7 +1433,12 @@ impl Workspace {
             return Ok((None, Vec::new()));
         };
         let excluded: Vec<String> = serde_json::from_str(&request.excluded)?;
-        let thread = self.opening_thread(&request)?;
+        let thread = self.unseen_thread(
+            &request.discussion_id,
+            &request.agent_id,
+            Some(chat_id),
+            Some(&request.question_entry_id),
+        )?;
         let asked = Asked {
             question: &request.question,
             harness: None,

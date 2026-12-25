@@ -19,7 +19,7 @@ use crate::chats::addressing::ParticipantKey;
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 use crate::{
     AddressedInput, Addressing, Agent, ChatLink, ContextSection, ContextSectionKind, Error,
-    Workspace,
+    SessionModel, Workspace,
 };
 
 pub(crate) const STORAGE: Storage = Storage {
@@ -319,6 +319,7 @@ impl Workspace {
             participant,
             sections,
             retire_session: false,
+            model: SessionModel::Chat,
         });
         match self.extend_lead_addressing(chat_id, addressing)? {
             Addressing::Addressed(input) => Ok(input.sections),
@@ -573,6 +574,7 @@ impl Workspace {
             participant,
             sections,
             retire_session,
+            model: SessionModel::Chat,
         }))
     }
 

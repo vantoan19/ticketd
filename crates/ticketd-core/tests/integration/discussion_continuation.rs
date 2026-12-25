@@ -360,3 +360,47 @@ fn syncing_an_asked_discussion_never_starts_or_repeats_the_request() {
     assert!(!file.contains("request-2"), "{file}");
     assert!(!file.contains(&waiting.chat_id), "{file}");
 }
+
+#[test]
+fn an_agent_is_given_what_the_discussion_gained_since_it_was_last_asked() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("ticketd.sqlite3")).unwrap();
+    let there = answered(&mut workspace);
+    let payments = workspace
+        .create_agent(AgentChanges {
+            name: Some("Payments".into()),
+            ..AgentChanges::default()
+        })
+        .unwrap()
+        .agent
+        .id;
+
+    let question = "Who is charged?";
+    let preview = workspace
+        .preview_agent_context(&there.discussion, &payments, question, &[])
+        .unwrap();
+    let request = workspace
+        .request_agent(draft("request-2", &there.discussion, &payments, question))
+        .unwrap();
+    assert_eq!(request.chat_id, there.chat, "both run with one Chat app");
+    let given = thread_section(&hand_over(&mut workspace, &request, question)).unwrap();
+    for said in ["Is this safe?", "Can it charge twice?", ANSWER] {
+        assert!(given.contains(said), "{said}: {given}");
+    }
+    assert!(!given.contains(question), "{given}");
+    assert!(preview.iter().any(|section| section.body == given));
+
+    workspace
+        .reply_to_discussion(&there.discussion, None, "Only cards.", None)
+        .unwrap();
+    let back = workspace
+        .request_agent(draft("request-3", &there.discussion, &there.agent, "Now?"))
+        .unwrap();
+    let given = thread_section(&hand_over(&mut workspace, &back, "Now?")).unwrap();
+    for said in [question, "Only cards."] {
+        assert!(given.contains(said), "{said}: {given}");
+    }
+    for known in ["Is this safe?", "Can it charge twice?", ANSWER] {
+        assert!(!given.contains(known), "{known}: {given}");
+    }
+}

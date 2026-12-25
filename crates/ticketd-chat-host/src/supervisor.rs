@@ -30,7 +30,7 @@ use ticketd_core::{
     ChatObservation, ChatObservationBatch, ChatOwner, ChatRole, ChatSessionOrigin, ChatSubAgent,
     ChatSubAgentInputOutcome, ChatSubAgentState, ChatSubAgentStopper, ChatSubmissionIntent,
     ChatToolState, ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter, ChatTurnState,
-    ContextSectionKind, Error, FailureKind,
+    ContextSectionKind, Error, FailureKind, SessionModel,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -401,15 +401,20 @@ enum PreparedDispatch<T> {
     /// Not sent: the approved context cannot be supplied.
     Held(String),
     /// Another participant's session has to be opened first.
-    SwitchParticipant,
+    SwitchParticipant {
+        keep_settings: bool,
+    },
     /// The participant's session was retired: a new one has to be opened first.
     FreshSession,
 }
 
 enum DispatchProgress {
     Finished,
-    /// Close the session and open the participant's before this input goes out.
-    Reopen,
+    /// Close the session and open the participant's before this input goes out. The next
+    /// one opens with this one's model and effort only when `keep_settings` is set.
+    Reopen {
+        keep_settings: bool,
+    },
     Skipped,
     WorkspaceBusy,
     NeedsNewTurn,
@@ -3485,9 +3490,11 @@ impl Supervisor {
             match progress {
                 DispatchProgress::Finished => return,
                 DispatchProgress::Skipped => {}
-                DispatchProgress::Reopen => {
+                DispatchProgress::Reopen { keep_settings } => {
                     let resend = resend.or_else(|| self.resend.take());
-                    self.preserve_model_and_effort_for_reopen();
+                    if keep_settings {
+                        self.preserve_model_and_effort_for_reopen();
+                    }
                     if let Some((index, input)) = direct {
                         self.direct.insert(index.min(self.direct.len()), input);
                     }
@@ -3533,11 +3540,13 @@ impl Supervisor {
         let (chat, message) = (self.chat_id.clone(), message_id.to_owned());
         let aligned = self
             .write_input_off_task(Duration::ZERO, move |core| {
-                let (participant, retire) = match source(core, &chat, &message) {
-                    Ok(Addressing::Ordinary) => (None, false),
-                    Ok(Addressing::Addressed(address)) => {
-                        (Some(address.participant), address.retire_session)
-                    }
+                let (participant, retire, model) = match source(core, &chat, &message) {
+                    Ok(Addressing::Ordinary) => (None, false, SessionModel::Chat),
+                    Ok(Addressing::Addressed(address)) => (
+                        Some(address.participant),
+                        address.retire_session,
+                        address.model,
+                    ),
                     Ok(Addressing::Held { reason }) | Err(reason) => return Ok(Err(reason)),
                 };
                 let mut changed = core.set_chat_participant(&chat, participant.as_deref())?;
@@ -3550,11 +3559,20 @@ impl Supervisor {
                 } else {
                     None
                 };
-                Ok(Ok((aligned, retire)))
+                let own = match model {
+                    SessionModel::Own(model) if core.chat(&chat)?.native_session_id.is_none() => {
+                        model
+                    }
+                    _ => None,
+                };
+                Ok(Ok((aligned, retire, own)))
             })
             .await;
         match aligned {
-            Ok(Ok((chat, retired))) => {
+            Ok(Ok((chat, retired, own))) => {
+                if let Some(model) = own {
+                    self.permissions.start_own_model(model);
+                }
                 if retired {
                     self.notice(FRESH_SESSION.to_owned());
                 }
@@ -3651,7 +3669,11 @@ impl Supervisor {
                             return Ok(PreparedDispatch::Held(BACKGROUND_WORK.to_owned()));
                         }
                         core.set_chat_participant(chat, participant)?;
-                        return Ok(PreparedDispatch::SwitchParticipant);
+                        return Ok(PreparedDispatch::SwitchParticipant {
+                            keep_settings: address
+                                .as_ref()
+                                .is_none_or(|to| to.model == SessionModel::Chat),
+                        });
                     }
                     if let Some(to) = address.as_ref().filter(|to| to.retire_session) {
                         if !starts_turn {
@@ -3733,10 +3755,14 @@ impl Supervisor {
                 return DispatchProgress::NeedsNewTurn;
             }
             Ok(PreparedDispatch::NeedsNewTurn) => return DispatchProgress::Finished,
-            Ok(PreparedDispatch::SwitchParticipant) => return DispatchProgress::Reopen,
+            Ok(PreparedDispatch::SwitchParticipant { keep_settings }) => {
+                return DispatchProgress::Reopen { keep_settings };
+            }
             Ok(PreparedDispatch::FreshSession) => {
                 self.notice(FRESH_SESSION.to_owned());
-                return DispatchProgress::Reopen;
+                return DispatchProgress::Reopen {
+                    keep_settings: true,
+                };
             }
             Ok(PreparedDispatch::Held(reason)) => {
                 self.hold_addressed(&reason);

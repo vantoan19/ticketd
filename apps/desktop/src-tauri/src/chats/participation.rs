@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use ticketd_chat_host::{SendMode, StartSettings};
+use ticketd_chat_host::SendMode;
 use ticketd_core::{
     AgentRequest, AgentRequestState, ChangeTarget, DiscussionSource, DiscussionSourceKind,
     FileLocator, NewAgentRequest, NewChat, NewSelection,
@@ -135,7 +135,7 @@ impl Chats {
         let chats = Arc::clone(self);
         let question = send.question.clone();
         let request_id = send.request_id.clone();
-        let (request, model, fresh) = blocking(move || -> Outcome<_> {
+        let request = blocking(move || -> Outcome<_> {
             let mut workspace = chats.workspace()?;
             let agent = workspace.agent(&send.agent_id)?;
             let harness = agent.runs_with.harness.as_str().to_owned();
@@ -205,24 +205,10 @@ impl Chats {
                     failed(format!("could not create the Chat's folder: {error}"))
                 })?;
             }
-            Ok((
-                request,
-                agent.runs_with.model,
-                chat.native_session_id.is_none(),
-            ))
+            Ok(request)
         })
         .await
         .map_err(|error| failed(error.to_string()))??;
-        if fresh && let Some(model) = model {
-            host.start_with(
-                &request.chat_id,
-                StartSettings {
-                    model: Some(model),
-                    ..StartSettings::default()
-                },
-            )
-            .await?;
-        }
         host.send(
             &request.chat_id,
             Some(&request_id),

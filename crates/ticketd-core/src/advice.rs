@@ -19,7 +19,7 @@ use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 use crate::harnesses::{HARNESS_DESCRIPTORS, UnattendedSupport, find_descriptor};
 use crate::{
     AddressedInput, Addressing, Agent, AgentHarness, ChatDelivery, ChatSettledResult,
-    ChatTurnState, ContextSection, ContextSectionKind, Error, NewChat, Workspace,
+    ChatTurnState, ContextSection, ContextSectionKind, Error, NewChat, SessionModel, Workspace,
 };
 
 pub(crate) const STORAGE: Storage = Storage {
@@ -788,6 +788,7 @@ impl Workspace {
                 participant: adviser.id,
                 sections,
                 retire_session,
+                model: SessionModel::Own(adviser.runs_with.model),
             })))
         })
     }

@@ -12,7 +12,7 @@ use ticketd_chat_host::{
 };
 use ticketd_core::{
     AddressedInput, Addressing, ChatDelivery, ChatMessage, ContextSection, ContextSectionKind,
-    NewChat, Workspace, WorkspaceSession,
+    NewChat, SessionModel, Workspace, WorkspaceSession,
 };
 use ticketd_test_support::chat::{FakeAdapter, Written, chat_host_with_memory};
 use ticketd_test_support::workspace::temp_workspace;
@@ -39,6 +39,7 @@ fn reviewer(version: &str) -> Addressing {
     };
     Addressing::Addressed(AddressedInput {
         retire_session: false,
+        model: SessionModel::Chat,
         participant: "reviewer".into(),
         sections: vec![
             section(
@@ -441,4 +442,55 @@ async fn switching_back_or_starting_a_fresh_session_waits_while_background_work_
             "the session is not retired yet"
         );
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_participant_opens_on_its_own_model_and_none_inherits_anothers() {
+    let f = Fixture::new();
+    let own = |participant: &str, model: Option<&str>| {
+        let Addressing::Addressed(mut input) = reviewer("1") else {
+            panic!("addressed");
+        };
+        input.participant = participant.into();
+        input.model = SessionModel::Own(model.map(Into::into));
+        Addressing::Addressed(input)
+    };
+    f.answer("first", own("reviewer", Some("small")));
+    f.answer("second", own("payments", Some("large")));
+    f.answer("third", own("writer", None));
+    f.answer("fourth", own("reviewer", Some("small")));
+    for (turn, (text, native)) in [
+        ("first", "reviewer-1"),
+        ("second", "payments-1"),
+        ("third", "writer-1"),
+        ("fourth", "reviewer-1"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        f.send(text).await;
+        f.identify(native).await;
+        f.end(&format!("turn-{}", turn + 1)).await;
+    }
+
+    let opened: Vec<_> = f
+        .fake
+        .opens()
+        .into_iter()
+        .map(|open| (open.session, open.settings.model, open.settings.effort))
+        .collect();
+    assert_eq!(
+        opened,
+        [
+            (SessionStart::New, Some("small".into()), None),
+            (SessionStart::New, Some("large".into()), None),
+            (SessionStart::New, None, None),
+            // Its own session keeps the model it is running.
+            (
+                SessionStart::Resume(NativeSessionId("reviewer-1".into())),
+                None,
+                None
+            ),
+        ]
+    );
 }

@@ -290,7 +290,7 @@ pub use change_history::{Revision, RevisionCause};
 pub use chat_suggestions::{ChatSuggestion, SuggestedTicket};
 pub use chats::addressing::{
     AddressedInput, Addressing, ChatContextReceipt, ChatSettledResult, ContextSection,
-    ContextSectionKind,
+    ContextSectionKind, SessionModel,
 };
 pub use chats::journal::{
     ChatJournal, ChatJournalCutoff, JournaledChatBatch, SettledChatJournalCutoff,

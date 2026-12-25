@@ -3,7 +3,7 @@
 use ticketd_core::{
     AddressedInput, ChatMessage, ChatObservation, ChatOwner, ChatSessionOrigin, ChatSettledResult,
     ChatSubmissionIntent, ChatToolState, ChatTurnState, ContextSection, ContextSectionKind,
-    NewChat, Workspace,
+    NewChat, SessionModel, Workspace,
 };
 
 struct Fixture {
@@ -158,6 +158,7 @@ fn receipts_name_section_versions_without_their_content() {
     let message = f.send("Can it charge twice?", "attempt-1");
     let input = AddressedInput {
         retire_session: false,
+        model: SessionModel::Chat,
         participant: "a".into(),
         sections: vec![ContextSection {
             id: "agent:a:defaults".into(),

@@ -179,6 +179,20 @@ pub struct AddressedInput {
     /// replaced before this input is sent.
     #[serde(default)]
     pub retire_session: bool,
+    #[serde(default)]
+    pub model: SessionModel,
+}
+
+/// Which model a participant's new session opens with. A session it already has keeps
+/// the one it is running.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionModel {
+    /// The one the Chat is set to, which the person sees and changes in the Chat.
+    #[default]
+    Chat,
+    /// The participant's own, or its Chat app's default when it names none.
+    Own(Option<String>),
 }
 
 /// What the host is told about one saved input just before it would be sent.
