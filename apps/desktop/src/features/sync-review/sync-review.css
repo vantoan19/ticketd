@@ -351,6 +351,16 @@
   }
 }
 
+/* A narrow window gives a comparison and the history more of its height. */
+@media (max-width: 660px) {
+  .ui-dialog.ui-dialog:has(.sync-compare, .sync-history) {
+    --dialog-top: 16px;
+  }
+  .sync-history {
+    height: min(390px, 100dvh - 184px);
+  }
+}
+
 /* The history dialog is a little narrower than other large ones, and its note
    reads from the left edge. */
 .ui-dialog.ui-dialog:has(.sync-history) {

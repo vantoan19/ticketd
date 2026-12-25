@@ -73,6 +73,22 @@
   flex: 1 0 100%;
   max-width: 100%;
 }
+/* In a narrow window each choice is as wide as its words; the first takes the
+   room that is left. */
+@media (max-width: 540px) {
+  .dependency-edge [data-slot="segmented-control"] {
+    grid-template-columns: 1fr;
+    grid-auto-columns: auto;
+    height: auto;
+    padding: 3px;
+  }
+  .dependency-edge [data-slot="segmented-control"] > button {
+    height: auto;
+    min-height: 26px;
+    padding: 4px 9px;
+    border-radius: var(--radius-sm);
+  }
+}
 .dependency-reason,
 .dependency-consequence {
   margin: 0;
