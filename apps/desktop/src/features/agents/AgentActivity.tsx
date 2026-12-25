@@ -113,7 +113,8 @@ export function AgentActivity({ agent, go }: { agent: Agent; go: OpenAgents }) {
       })}
       {!asked.length && (
         <EmptyState
-          size="hint"
+          size="inline"
+          plain
           description={`No discussions yet. Mention @${agent.handle} in a Document to start one.`}
         />
       )}

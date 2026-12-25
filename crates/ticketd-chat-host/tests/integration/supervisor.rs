@@ -4260,6 +4260,21 @@ async fn the_feed_of_a_view_ends_when_the_supervisor_of_its_chat_stops() {
     assert!(ended.await.is_ok(), "the feed must end, not wait forever");
 }
 
+/// Asks again while the Chat is still saving, which happens on a thread that paused
+/// time does not wait for. A refusal has changed nothing.
+async fn once_saved(ask: impl AsyncFn() -> Result<(), HostError>) {
+    let mut answer = ask().await;
+    for _ in 0..1_000 {
+        if !matches!(answer, Err(HostError::Working)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        settle().await;
+        answer = ask().await;
+    }
+    answer.unwrap();
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_resend_is_a_new_submission_of_that_input_alone_and_only_when_asked() {
     let f = Fixture::new(FakeAdapter::codex());
@@ -4270,7 +4285,7 @@ async fn a_resend_is_a_new_submission_of_that_input_alone_and_only_when_asked() 
     assert_eq!(f.submits().len(), 1, "nothing is resent by itself");
     f.queue("later").await;
 
-    f.host.resend(&f.chat.id, &input.id).await.unwrap();
+    once_saved(async || f.host.resend(&f.chat.id, &input.id).await).await;
     settle().await;
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
     tokio::time::sleep(Duration::from_secs(3_600)).await;
@@ -4395,17 +4410,7 @@ async fn a_refused_resend_returns_the_message_to_the_person_and_keeps_the_uncert
 
     f.host.resend(&f.chat.id, &input.id).await.unwrap();
     settle().await;
-    // The resend is saved on a thread that paused time does not wait for.
-    let mut resumed = f.host.resume_queue(&f.chat.id).await;
-    for _ in 0..1_000 {
-        if !matches!(resumed, Err(HostError::Working)) {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-        settle().await;
-        resumed = f.host.resume_queue(&f.chat.id).await;
-    }
-    resumed.unwrap();
+    once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
     tokio::time::sleep(Duration::from_secs(3_600)).await;
 
     let after = f.message(&input.id);

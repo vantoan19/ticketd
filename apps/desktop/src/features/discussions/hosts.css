@@ -12,3 +12,29 @@
   font-size: var(--text-row);
   line-height: var(--text-row-line);
 }
+
+/* The design leaves 16px between a Ticket's words and the button about the whole of it. */
+.ticket-discuss-whole:not(:empty) {
+  margin-top: 16px;
+}
+
+/* A Ticket's own column: it closes while no page of it has a discussion open. */
+.ticket-discussion-column:not(:has(> :not([hidden]))) {
+  display: none;
+}
+.ticket-discussion-column > * > .document-discussions {
+  flex: 1;
+}
+.ticket-detail-rail[hidden] {
+  display: none;
+}
+
+/* "Play from here" and "Show place" belong to the quote above, not to the first message. */
+.discussion-location:not(:empty) {
+  margin-bottom: 12px;
+}
+
+/* Inside the column, the counts stay over the paragraphs that come after them. */
+.detail-document > .discussion-chips {
+  z-index: 1;
+}

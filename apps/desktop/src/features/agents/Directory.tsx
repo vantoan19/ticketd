@@ -176,31 +176,35 @@ export function Directory({
         <div className="agent-ledger">
           <div className="agent-tools">
             <h1>Personal Agents</h1>
-            <span className="agent-count" aria-live="polite">
-              {shown.length}
-            </span>
-            <div className="agent-tools-end">
-              {drafted.size > 0 && (
-                <Button
-                  variant={filtering ? "secondary" : "ghost"}
-                  size="control"
-                  aria-pressed={filtering}
-                  onClick={() => setOnlyDrafts(!filtering)}
-                >
-                  <DesktopIcon name="Pencil" data-icon="inline-start" />
-                  Drafts {drafted.size}
-                </Button>
-              )}
-              <span className="agent-find">
-                <SearchInput
-                  variant="filled"
-                  aria-label="Find an Agent"
-                  placeholder="Find an Agent…"
-                  value={query}
-                  onValueChange={setQuery}
-                />
-              </span>
-            </div>
+            {agents.length > 0 && (
+              <>
+                <span className="agent-count" aria-live="polite">
+                  {shown.length}
+                </span>
+                <div className="agent-tools-end">
+                  {drafted.size > 0 && (
+                    <Button
+                      variant={filtering ? "secondary" : "ghost"}
+                      size="control"
+                      aria-pressed={filtering}
+                      onClick={() => setOnlyDrafts(!filtering)}
+                    >
+                      <DesktopIcon name="Pencil" data-icon="inline-start" />
+                      Drafts {drafted.size}
+                    </Button>
+                  )}
+                  <span className="agent-find">
+                    <SearchInput
+                      variant="filled"
+                      aria-label="Find an Agent"
+                      placeholder="Find an Agent…"
+                      value={query}
+                      onValueChange={setQuery}
+                    />
+                  </span>
+                </div>
+              </>
+            )}
           </div>
           {failure && (
             <FailureAlert size="compact" failure={failure} onRetry={retry} />

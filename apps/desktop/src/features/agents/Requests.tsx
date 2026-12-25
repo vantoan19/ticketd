@@ -94,6 +94,20 @@ export function Requests({
   if (known && open && keyOf(open) !== held) setHeld(keyOf(open));
   const now = useNow(busy && items.some((item) => item.group === "working"));
   const filter = only ? { agentId: only.id } : {};
+  // What was just answered, and the request the page opened after it.
+  const [sent, setSent] = useState<{
+    said: string;
+    next: string | undefined;
+  }>();
+  const needs = items.filter((item) => item.group === "needs");
+  function answered(item: AgentItem, choice: string) {
+    // The next one that needs the person, below first. The last answer stays.
+    const at = needs.indexOf(item);
+    const after = needs[at + 1] ?? needs[at - 1];
+    const next = after && keyOf(after);
+    setSent({ said: `Sent “${choice}” for ${item.title}.`, next });
+    if (next) go({ page: "requests", ...filter, requestId: next });
+  }
   const face = new Map(agents.map((agent) => [agent.id, agent]));
   const problem = failure ?? chatsFailure;
 
@@ -103,6 +117,9 @@ export function Requests({
       data-busy={busy ? "" : undefined}
       data-chosen={chosen ? "" : undefined}
     >
+      <p className="sr-only" role="status">
+        {sent?.said}
+      </p>
       <section className="agent-request-list" aria-label="Agent requests">
         <header className="agent-bar">
           {!busy && <DesktopIcon name="MessagesSquare" />}
@@ -148,9 +165,7 @@ export function Requests({
               ))}
             </SelectContent>
           </Select>
-          {problem && (
-            <FailureAlert size="compact" failure={problem} onRetry={retry} />
-          )}
+          {problem && <FailureAlert failure={problem} onRetry={retry} />}
           {!known && !problem && <LoadingRows kind="side" />}
           {groups.map((group) => (
             <section key={group.label} className="agent-request-group">
@@ -169,13 +184,14 @@ export function Requests({
                           busy={busy}
                           clock={now}
                           current={item === open}
-                          onOpen={() =>
+                          onOpen={() => {
+                            setSent(undefined);
                             go({
                               page: "requests",
                               ...filter,
                               requestId: keyOf(item),
-                            })
-                          }
+                            });
+                          }}
                         />
                       </li>
                     )
@@ -200,6 +216,8 @@ export function Requests({
           item={open}
           busy={busy}
           go={go}
+          arrived={sent?.next === keyOf(open)}
+          onAnswered={(choice) => answered(open, choice)}
           onBack={() => go({ page: "requests", ...filter })}
         />
       ) : (
