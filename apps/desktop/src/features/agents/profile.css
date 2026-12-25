@@ -393,6 +393,9 @@
 .agent-memory-row strong {
   font-weight: 500;
 }
+.agent-memory-row small {
+  margin-top: 2px;
+}
 .agent-memory-row small,
 .agent-memory-row time,
 .agent-memory-line time {
@@ -449,7 +452,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  margin: 40px 0 4px;
+  margin: 40px 0 0;
 }
 .agent-new-faces .agent-face[data-size="64"] {
   width: 58px;
