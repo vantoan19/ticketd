@@ -1,7 +1,10 @@
 import { useInboxTriage } from "./inbox-triage-context";
 import { InboxTriageCard } from "./InboxTriageCard";
 import { TicketAgentSession } from "./TicketAgent";
-import { DiscussionSlot } from "@/features/discussions/header-slot";
+import {
+  DiscussionColumn,
+  DiscussionSlot,
+} from "@/features/discussions/header-slot";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
 import {
   memo,
@@ -292,6 +295,15 @@ export function TicketDetails({
   }, [scrollerNode]);
   const place = useContext(ReadingPlaceContext);
   const narrow = useNarrowPane(pane, RECORD_INSPECTOR_MIN_WIDTH, true);
+  const [discussionColumn, setDiscussionColumn] =
+    useState<HTMLDivElement | null>(null);
+  // Judged on the whole workspace, not the reading pane: the column itself
+  // narrows the pane, which must not send the panel back under the page.
+  const roomBeside =
+    expanded &&
+    !peek &&
+    layoutWidth - (tabsPanelOpen ? panelWidth : 0) >=
+      RECORD_INSPECTOR_MIN_WIDTH;
   const [scrolledReference, setScrolledReference] = useState<string | null>(
     null,
   );
@@ -437,140 +449,151 @@ export function TicketDetails({
           inert={leaving || tabsExpanded || undefined}
         >
           <DiscussionSlot value={discussionSlot}>
-            <TicketAgentSession
-              selected={selected}
-              record={record}
-              preview={preview}
-            >
-              {(agentLoading) => (
-                <>
-                  <TicketHeader
-                    discussionSlot={setDiscussionSlot}
-                    headingId={headingId}
-                    selected={selected}
-                    ticket={ticket}
-                    {...(embedded && { embedded })}
-                    scrolled={
-                      selected !== null && scrolledReference === selected
-                    }
-                    narrow={narrowHeader}
-                    compact={compactHeader}
-                    expanded={expanded}
-                    peek={peek}
-                    docked={docked}
-                    onExpand={onExpand}
-                    onReturn={onReturn}
-                    onClose={() => open(null)}
-                    {...(openGraph && {
-                      onOpenGraph: () => showGraph(selected),
-                    })}
-                    {...(peek && { onOpenTicket: pageActions.expand })}
-                    position={position}
-                    outsideResults={outsideResults}
-                    projects={projects}
-                    {...(returnLabel && { returnLabel })}
-                    {...(backTo && { backTo })}
-                    {...(onAdjacent && { onAdjacent })}
-                    positionOnly={besidePane}
-                    {...(ticketMainActive && {
-                      tabsOpen: tabsPanelOpen,
-                      tabsRunningTerminal,
-                      onToggleTabs: tabsLayout.togglePanel,
-                    })}
-                  />
-                  <div
-                    ref={setScroller}
-                    className="detail-scroll q-scroll"
-                    onScroll={(event) => {
-                      const scroller = event.currentTarget;
-                      const title = scroller.querySelector<HTMLElement>(
-                        ".detail-content:not([hidden], [data-leaving]) .editor-title, .detail-content:not([hidden], [data-leaving]) .detail-title",
-                      );
-                      const titleBottom = title
-                        ? title.getBoundingClientRect().bottom -
-                          scroller.getBoundingClientRect().top +
-                          scroller.scrollTop
-                        : 0;
-                      setScrolledReference(
-                        scroller.scrollTop > titleBottom ? selected : null,
-                      );
-                      if (selected)
-                        place?.remember(selected, scroller.scrollTop);
-                    }}
-                  >
-                    {agentLoading && (
-                      <span
-                        className="sr-only"
-                        role="status"
-                        aria-label="Loading ticket agent context"
-                      >
-                        Loading agent context.
-                      </span>
-                    )}
-                    <InboxTriageCard />
-                    {selected === null && !triage?.selection && (
-                      <EmptyState
-                        size="hint"
-                        title="Select a ticket to read it here"
-                        footnote={
-                          <>
-                            <Kbd>↑</Kbd>
-                            <Kbd>↓</Kbd> move <Kbd>Enter</Kbd> open
-                          </>
-                        }
-                      />
-                    )}
-                    {pages.map((reference) => {
-                      const suppressDecisionCard = Boolean(
-                        triage?.selection?.kind === "entry" &&
-                        triage.selection.entry.reference === reference &&
-                        triage.selection.entry.kind === "status" &&
-                        triage.selection.entry.to_value === "In review",
-                      );
-                      return (
-                        <OpenedPage
-                          key={reference}
-                          reference={reference}
-                          active={reference === selected}
-                          reading={
-                            reference === selected && !hidden && !leaving
+            <DiscussionColumn value={roomBeside ? discussionColumn : null}>
+              <TicketAgentSession
+                selected={selected}
+                record={record}
+                preview={preview}
+              >
+                {(agentLoading) => (
+                  <>
+                    <TicketHeader
+                      discussionSlot={setDiscussionSlot}
+                      headingId={headingId}
+                      selected={selected}
+                      ticket={ticket}
+                      {...(embedded && { embedded })}
+                      scrolled={
+                        selected !== null && scrolledReference === selected
+                      }
+                      narrow={narrowHeader}
+                      compact={compactHeader}
+                      expanded={expanded}
+                      peek={peek}
+                      docked={docked}
+                      onExpand={onExpand}
+                      onReturn={onReturn}
+                      onClose={() => open(null)}
+                      {...(openGraph && {
+                        onOpenGraph: () => showGraph(selected),
+                      })}
+                      {...(peek && { onOpenTicket: pageActions.expand })}
+                      position={position}
+                      outsideResults={outsideResults}
+                      projects={projects}
+                      {...(returnLabel && { returnLabel })}
+                      {...(backTo && { backTo })}
+                      {...(onAdjacent && { onAdjacent })}
+                      positionOnly={besidePane}
+                      {...(ticketMainActive && {
+                        tabsOpen: tabsPanelOpen,
+                        tabsRunningTerminal,
+                        onToggleTabs: tabsLayout.togglePanel,
+                      })}
+                    />
+                    <div
+                      ref={setScroller}
+                      className="detail-scroll q-scroll"
+                      onScroll={(event) => {
+                        const scroller = event.currentTarget;
+                        const title = scroller.querySelector<HTMLElement>(
+                          ".detail-content:not([hidden], [data-leaving]) .editor-title, .detail-content:not([hidden], [data-leaving]) .detail-title",
+                        );
+                        const titleBottom = title
+                          ? title.getBoundingClientRect().bottom -
+                            scroller.getBoundingClientRect().top +
+                            scroller.scrollTop
+                          : 0;
+                        setScrolledReference(
+                          scroller.scrollTop > titleBottom ? selected : null,
+                        );
+                        if (selected)
+                          place?.remember(selected, scroller.scrollTop);
+                      }}
+                    >
+                      {agentLoading && (
+                        <span
+                          className="sr-only"
+                          role="status"
+                          aria-label="Loading ticket agent context"
+                        >
+                          Loading agent context.
+                        </span>
+                      )}
+                      <InboxTriageCard />
+                      {selected === null && !triage?.selection && (
+                        <EmptyState
+                          size="hint"
+                          title="Select a ticket to read it here"
+                          footnote={
+                            <>
+                              <Kbd>↑</Kbd>
+                              <Kbd>↓</Kbd> move <Kbd>Enter</Kbd> open
+                            </>
                           }
-                          openFromPeek={peek ? pageActions.expand : undefined}
-                          rail={expanded && !narrow}
-                          suppressDecisionCard={suppressDecisionCard}
-                          hidden={hidden || reference !== selected}
-                          swap={swap.swapped && reference === selected}
-                          leaving={reference === swap.leaving}
-                          seed={
-                            reference === selected &&
-                            preview &&
-                            "body" in preview
-                              ? preview
-                              : undefined
-                          }
-                          readReviewQueue={
-                            reference === selected ? readReviewQueue : undefined
-                          }
-                          projects={projects}
-                          plans={plans}
-                          inboxTarget={
-                            inboxTarget?.reference === reference
-                              ? inboxTarget
-                              : null
-                          }
-                          mention={
-                            mention?.reference === reference ? mention : null
-                          }
-                          actions={pageActions}
                         />
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-            </TicketAgentSession>
+                      )}
+                      {pages.map((reference) => {
+                        const suppressDecisionCard = Boolean(
+                          triage?.selection?.kind === "entry" &&
+                          triage.selection.entry.reference === reference &&
+                          triage.selection.entry.kind === "status" &&
+                          triage.selection.entry.to_value === "In review",
+                        );
+                        return (
+                          <OpenedPage
+                            key={reference}
+                            reference={reference}
+                            active={reference === selected}
+                            reading={
+                              reference === selected && !hidden && !leaving
+                            }
+                            openFromPeek={peek ? pageActions.expand : undefined}
+                            rail={expanded && !narrow}
+                            suppressDecisionCard={suppressDecisionCard}
+                            hidden={hidden || reference !== selected}
+                            swap={swap.swapped && reference === selected}
+                            leaving={reference === swap.leaving}
+                            seed={
+                              reference === selected &&
+                              preview &&
+                              "body" in preview
+                                ? preview
+                                : undefined
+                            }
+                            readReviewQueue={
+                              reference === selected
+                                ? readReviewQueue
+                                : undefined
+                            }
+                            projects={projects}
+                            plans={plans}
+                            inboxTarget={
+                              inboxTarget?.reference === reference
+                                ? inboxTarget
+                                : null
+                            }
+                            mention={
+                              mention?.reference === reference ? mention : null
+                            }
+                            actions={pageActions}
+                          />
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </TicketAgentSession>
+            </DiscussionColumn>
           </DiscussionSlot>
         </section>
+        {roomBeside && (
+          <div
+            ref={setDiscussionColumn}
+            className="plan-discussion-column ticket-discussion-column"
+            inert={leaving || tabsExpanded || undefined}
+          />
+        )}
         {ticketMainActive && selected && ticketTabStore && (
           <MainObjectTabsPanel
             owner={{

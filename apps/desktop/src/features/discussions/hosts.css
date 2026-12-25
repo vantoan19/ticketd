@@ -17,3 +17,14 @@
 .ticket-discuss-whole:not(:empty) {
   margin-top: 16px;
 }
+
+/* A Ticket's own column: it closes while no page of it has a discussion open. */
+.ticket-discussion-column:not(:has(> :not([hidden]))) {
+  display: none;
+}
+.ticket-discussion-column > * > .document-discussions {
+  flex: 1;
+}
+.ticket-detail-rail[hidden] {
+  display: none;
+}
