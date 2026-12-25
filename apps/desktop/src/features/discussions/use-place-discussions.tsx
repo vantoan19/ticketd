@@ -64,6 +64,8 @@ export type PlaceSubject = {
   numberOf?: (item: Discussion, items: Discussion[]) => number;
   /** Told when picking a region is given up. */
   onPickCancel?: () => void;
+  /** The player has its own button for marking a time. */
+  marksTimes?: boolean | undefined;
   /** Quotes a place being written, where more than its own name belongs in it. */
   quoteFor?: (locator: FileLocator) => Quote | undefined;
 };
@@ -144,6 +146,7 @@ export function usePlaceDiscussions({
 
   const preview = usePreviewPlaces({
     draft: drafted?.kind === "image_region" ? null : drafted,
+    marksTimes: subject.marksTimes,
     setDraft: setDrafted,
     kind: places,
     shown,

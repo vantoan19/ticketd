@@ -8,6 +8,7 @@ import { PreviewStage } from "@/features/attachments/PreviewStage";
 import { usePreview } from "@/features/attachments/use-attachment-preview";
 import { useHistoricalPreview } from "@/features/attachments/use-historical-preview";
 import type { ArtifactFile } from "@/lib/api/artifacts";
+import { ArtifactPlayer } from "./ArtifactPlayer";
 import { fileIcon } from "./artifact-words";
 import { PreviewDiscussionContext } from "./preview-discussion";
 
@@ -85,7 +86,20 @@ function ExactPreview({
         pictureOverlay={discussion?.overlay}
         pdfPlacing={discussion?.pdf}
         htmlPlacing={discussion?.html}
-        mediaPlacing={discussion?.media}
+        mediaPlacing={
+          discussion?.media && {
+            ...discussion.media,
+            frame: (element, player, audio) => (
+              <ArtifactPlayer
+                media={player}
+                audio={audio}
+                onMark={(span) => discussion.markTime?.(span)}
+              >
+                {element}
+              </ArtifactPlayer>
+            ),
+          }
+        }
       />
     </div>
   );

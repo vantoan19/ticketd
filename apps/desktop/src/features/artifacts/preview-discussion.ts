@@ -3,6 +3,7 @@ import { createContext, type ReactNode } from "react";
 import type { HtmlPlacing } from "@/features/attachments/HtmlStage";
 import type { PdfPlacing } from "@/features/attachments/PdfStage";
 import type { MediaPlacing } from "@/features/discussions/media-player";
+import type { TimeSpan } from "@/features/discussions/media-time";
 import type { PreviewPlaceKind } from "@/features/discussions/use-preview-places";
 import type { FileLocator } from "@/lib/api/discussions";
 
@@ -45,6 +46,8 @@ export type PreviewDiscussion = {
   pdf?: PdfPlacing | undefined;
   html?: HtmlPlacing | undefined;
   media?: MediaPlacing | undefined;
+  /** Drafts a comment on a moment or range of the recording on screen. */
+  markTime?: ((span: TimeSpan) => void) | undefined;
 };
 
 export const PreviewDiscussionContext = createContext<PreviewDiscussion | null>(

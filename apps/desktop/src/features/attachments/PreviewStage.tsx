@@ -63,9 +63,11 @@ function Media({
 }) {
   const media = useRef<HTMLMediaElement>(null);
   const onPlayer = placing?.onPlayer;
+  const [player, setPlayer] = useState<HTMLMediaElement | null>(null);
   const attach = useCallback(
     (node: HTMLMediaElement | null) => {
       media.current = node;
+      setPlayer(node);
       onPlayer?.(node);
     },
     [onPlayer],
@@ -87,16 +89,18 @@ function Media({
   }, [url]);
   const props = {
     src: url,
-    controls: true,
+    controls: !placing?.frame,
     preload: "metadata",
     onError,
     "aria-label": file.display_name,
   } as const;
-  return mime.startsWith("audio/") ? (
+  const audio = mime.startsWith("audio/");
+  const element = audio ? (
     <audio {...props} ref={attach} />
   ) : (
     <video {...props} ref={attach} />
   );
+  return placing?.frame ? placing.frame(element, player, audio) : element;
 }
 
 /** The recessed stage: the file itself, or one plain sentence about why not. */

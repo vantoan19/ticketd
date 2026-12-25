@@ -53,6 +53,8 @@ export type Quote = {
   label: string;
   /** The words themselves; nothing for a whole source. */
   text?: string | undefined;
+  /** The text names a place, such as a time, so it takes no quote marks. */
+  plain?: boolean | undefined;
   /** The words are no longer where they were. */
   lost?: boolean | undefined;
   /** Scrolls the source to them. */
@@ -70,7 +72,8 @@ export function QuoteHeader({
   const words = (
     <>
       <span className="discussion-muted">{quote.label}</span>
-      {quote.text && <q>{quote.text}</q>}
+      {quote.text &&
+        (quote.plain ? <span>{quote.text}</span> : <q>{quote.text}</q>)}
     </>
   );
   return (

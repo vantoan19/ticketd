@@ -172,6 +172,7 @@ const GUIDE = `
   <a href="other.html" role="button">Other page</a>
   <form><button>Send</button></form>
   <input id="name"><input id="secret" type="password"><input id="file" type="file">
+  <input id="card" autocomplete="cc-number"><input id="code" autocomplete="one-time-code">
   <input id="frame" type="checkbox">
   <p id="size">21 x 29.7 cm</p>`;
 
@@ -210,6 +211,8 @@ test("a place keeps what was done, and nothing that leaves the page or is secret
   type("#name", "A");
   type("#name", "Ada");
   type("#secret", "hunter2");
+  type("#card", "4242424242424242");
+  type("#code", "123456");
   document.querySelector<HTMLInputElement>("#frame")!.click();
   pickSize(picking);
 

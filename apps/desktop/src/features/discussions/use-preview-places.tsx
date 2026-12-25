@@ -42,7 +42,10 @@ export function usePreviewPlaces({
   setDraft,
   numberOf,
   onPickCancel,
+  marksTimes,
 }: {
+  /** The player has its own button for a time, so only a drafted one is changed here. */
+  marksTimes?: boolean | undefined;
   /** The number a discussion's pin carries; its place in the list by default. */
   numberOf?: ((item: Discussion, items: Discussion[]) => number) | undefined;
   /** Told when picking a place is given up. */
@@ -214,7 +217,7 @@ export function usePreviewPlaces({
   const name = kind === "pdf" ? "region" : "place";
   const controls: ReactNode = (kind || note) && (
     <>
-      {kind === "media" && (
+      {kind === "media" && (!marksTimes || draft?.kind === "time") && (
         <TimePicker
           value={draft?.kind === "time" ? draft : null}
           onChange={(time) => setDraft(time && { kind: "time", ...time })}

@@ -180,7 +180,8 @@ function previewAnchors(doc) {
 
 // What the person did on this page since it loaded, so that a place picked in a state
 // the page was put in can be shown in that state again. Nothing that follows a link,
-// submits a form or opens anything is kept or repeated; neither is a password or a file.
+// submits a form or opens anything is kept or repeated; neither is a password,
+// a payment card, a one-time code or a file.
 function previewSteps(doc, anchors, trusted) {
   const view = doc.defaultView;
   const MOST = 30;
@@ -254,7 +255,9 @@ function previewSteps(doc, anchors, trusted) {
     if (replaying || !trusted(event) || !field?.matches) return;
     if (!field.matches("input,select,textarea") || !FIELDS.test(field.type))
       return;
-    if (secrets.has(field) || /password/i.test(field.autocomplete ?? ""))
+    // Nor is a payment card or a one-time code: values are saved and synced.
+    const fills = field.getAttribute("autocomplete") ?? "";
+    if (secrets.has(field) || /password|\bcc-|one-time-code/i.test(fills))
       return;
     const selector = anchors.selectorOf(field);
     if (!selector) return;

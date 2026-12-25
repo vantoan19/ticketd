@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DiscussionPanel } from "@/features/discussions/DiscussionPanel";
 import type { Quote } from "@/features/discussions/PanelShell";
+import { formatTime } from "@/features/discussions/media-time";
 import { placeName, placeWords } from "@/features/discussions/place-words";
 import {
   returned,
@@ -161,12 +162,18 @@ export function useArtifactDiscussions({
       quotedFrom: "About this Artifact",
       wholeLabel: view ? `${view.title} · v${view.number}` : "Whole File",
       quoteFor: (locator) =>
-        view && isExact(locator)
+        view && locator.kind === "time"
           ? {
-              label: `${view.title} · v${view.number} · ${placeName(locator)}`,
-              text: placeWords(locator),
+              label: `${view.title} · v${view.number}`,
+              text: formatTime(locator).replace("–", " – "),
+              plain: true,
             }
-          : undefined,
+          : view && isExact(locator)
+            ? {
+                label: `${view.title} · v${view.number} · ${placeName(locator)}`,
+                text: placeWords(locator),
+              }
+            : undefined,
       start: (locator, words, requestId) =>
         discussions.startArtifact(artifactId!, at(locator), words, requestId),
       askAbout: (locator) => ({
@@ -184,6 +191,7 @@ export function useArtifactDiscussions({
         return true;
       },
       onPickCancel: () => setRelocating(null),
+      marksTimes: true,
       keepsView: true,
       numberOf,
     },
@@ -280,7 +288,10 @@ export function useArtifactDiscussions({
           ? undefined
           : locator.kind === "image_region"
             ? `Region ${numberOf(item, items)}`
-            : placeWords(locator) || placeHeading(item),
+            : locator.kind === "time"
+              ? formatTime(locator).replace("–", " – ")
+              : placeWords(locator) || placeHeading(item),
+      plain: locator.kind === "time" || locator.kind === "image_region",
       lost: !file.reviewed_available,
     };
   };
@@ -556,6 +567,10 @@ export function useArtifactDiscussions({
       pdf: preview.pdf,
       html: preview.html,
       media: preview.media,
+      markTime: (span) => {
+        found.setOpen(true);
+        found.setDrafted({ kind: "time", ...span });
+      },
       marks,
     } satisfies PreviewDiscussion,
     hide: found.hide,

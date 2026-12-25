@@ -123,6 +123,8 @@ const PICKED = {
   excerpt: "Frame",
 };
 
+const RANGE = { kind: "time" as const, start_ms: 4000, end_ms: 7000 };
+
 const view = (version: number): ArtifactView => ({
   ...artifactView,
   version_id: `version-${version}`,
@@ -135,6 +137,13 @@ const view = (version: number): ArtifactView => ({
 });
 
 const onShowPlace = vi.fn();
+
+/** A recording of ten seconds, as far as returning to a time needs one. */
+const recording = document.createElement("audio");
+Object.defineProperty(recording, "readyState", { value: 1 });
+Object.defineProperty(recording, "duration", { value: 10 });
+recording.pause = () => {};
+Object.defineProperty(recording, "currentTime", { value: 0, writable: true });
 
 function Harness({
   version,
@@ -173,6 +182,15 @@ function Harness({
         onClick={() => preview.html?.onPickEnded("cancelled")}
       >
         Escape in report
+      </button>
+      <button type="button" onClick={() => preview.media?.onPlayer(recording)}>
+        Show recording
+      </button>
+      <button
+        type="button"
+        onClick={() => preview.markTime?.({ start_ms: 4000, end_ms: 7000 })}
+      >
+        Mark range
       </button>
       {panel}
     </>
@@ -425,6 +443,51 @@ describe("Artifact discussions", () => {
     await screen.findByText("Not available on this computer");
     screen.getByText("Keep the order pending");
     expect(screen.queryByRole("button", { name: "Show place" })).toBeNull();
+  });
+});
+
+describe("comments on a recording", () => {
+  afterEach(cleanup);
+  beforeEach(() => {
+    recording.currentTime = 0;
+  });
+
+  test("returning plays from the pinned time of its own version", async () => {
+    const user = userEvent.setup();
+    listed(discussion("d1", "Let it ring", {}, RANGE));
+    render(<Harness version={1} places="media" />);
+    await openPanel(user);
+    await user.click(screen.getByRole("button", { name: "Show recording" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Play 0:04–0:07" }),
+    );
+
+    await waitFor(() => expect(recording.currentTime).toBe(4));
+    screen.getByText("0:04 – 0:07");
+  });
+
+  test("a shorter replacement keeps the time and offers to move it", async () => {
+    const user = userEvent.setup();
+    listed(discussion("d1", "Let it ring", {}, RANGE));
+    render(<Harness version={2} places="media" />);
+    await openPanel(user);
+    await user.click(screen.getByRole("button", { name: "Show recording" }));
+
+    await screen.findByText("Pinned to v1");
+    screen.getByText("0:04 – 0:07");
+    screen.getByRole("button", { name: "Relocate…" });
+    expect(screen.queryByRole("button", { name: /^Play / })).toBeNull();
+    expect(recording.currentTime).toBe(0);
+    expect(discussions.relocateArtifact).not.toHaveBeenCalled();
+  });
+
+  test("a marked range is drafted with its File and version", async () => {
+    const user = userEvent.setup();
+    render(<Harness version={2} places="media" />);
+    await user.click(screen.getByRole("button", { name: "Mark range" }));
+
+    await screen.findByText("At 0:04–0:07");
+    screen.getByText("0:04 – 0:07");
   });
 });
 
