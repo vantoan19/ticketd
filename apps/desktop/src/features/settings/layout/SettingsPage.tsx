@@ -207,7 +207,7 @@ export function SettingsPage({
             <Menu aria-hidden="true" />
             {label}
             <ChevronDown aria-hidden="true" />
-            {setup && <StatusDot tone="attention" />}
+            {setup && <StatusDot tone="attention" size={8} />}
           </Button>
         ) : (
           <nav aria-label="Breadcrumb">

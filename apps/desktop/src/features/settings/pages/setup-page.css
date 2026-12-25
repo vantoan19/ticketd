@@ -8,10 +8,7 @@
 }
 
 @media (max-width: 480px) {
-  .setup-checklist
-    [data-slot="step-extra"]
-    > [data-slot="failure-alert"]
-    > [data-slot="alert-description"] {
-    flex-basis: 100%;
+  .settings-page .setup-checklist [data-slot="steps"] [data-slot="step"] {
+    padding-inline: 12px;
   }
 }
