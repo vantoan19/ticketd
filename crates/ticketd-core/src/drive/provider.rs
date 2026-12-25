@@ -316,6 +316,11 @@ pub(crate) fn credential_lock(id: &str) -> Result<std::fs::File, DriveError> {
     if !valid_file_id(id) {
         return Err(vault_error());
     }
+    #[cfg(feature = "perf-lab")]
+    let directory = crate::perf_lab_home()
+        .ok_or_else(vault_error)?
+        .join("drive-locks");
+    #[cfg(not(feature = "perf-lab"))]
     let directory = directories::ProjectDirs::from("", "ticketd", "ticketd")
         .ok_or_else(vault_error)?
         .data_local_dir()

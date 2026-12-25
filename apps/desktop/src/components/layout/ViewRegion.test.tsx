@@ -708,15 +708,20 @@ it("every element of the picture is switched off: no animation or transition, se
   ).toBeNull();
 });
 
-it("the region is data-departing for as long as a picture is on show", () => {
+it("the region is data-departing for as long as a picture covers a page with its own entrance", () => {
   giveBoxes();
+  const owned = (page: string) => (
+    <Panel page={page}>
+      <section data-own-entrance="">{page}</section>
+    </Panel>
+  );
   const { container, rerender } = render(<Panel page="tickets" />);
   const region = container.querySelector('[data-slot="view-region"]');
   expect(region?.hasAttribute("data-departing")).toBe(false);
-  rerender(<Panel page="plans" />);
+  rerender(owned("plans"));
   expect(region?.hasAttribute("data-departing")).toBe(true);
   // A second switch before the first picture is gone keeps the marker until both are.
-  rerender(<Panel page="settings" />);
+  rerender(owned("settings"));
   expect(container.querySelectorAll(".view-departing")).toHaveLength(2);
   const fades = played.filter((one) => one.options.fill === "forwards");
   act(() => fades[0]?.onfinish?.());
@@ -724,6 +729,14 @@ it("the region is data-departing for as long as a picture is on show", () => {
   act(() => fades[1]?.onfinish?.());
   expect(container.querySelector(".view-departing")).toBeNull();
   expect(region?.hasAttribute("data-departing")).toBe(false);
+});
+
+it("a page the region brings in needs no marker, whose styles would reach every element", () => {
+  giveBoxes();
+  const { container, rerender } = render(<Panel page="tickets" />);
+  rerender(<Panel page="plans" />);
+  expect(container.querySelector(".view-departing")).not.toBeNull();
+  expect(container.querySelector("[data-departing]")).toBeNull();
 });
 
 it("under reduced motion the region never carries data-departing", () => {
@@ -738,7 +751,7 @@ it("an instant switch clears a pending picture without stealing live focus", () 
   layOut();
   const panel = (page: string) => (
     <Panel page={page}>
-      <section>
+      <section data-own-entrance="">
         <button>Keep focus</button>
         <span>{page}</span>
       </section>

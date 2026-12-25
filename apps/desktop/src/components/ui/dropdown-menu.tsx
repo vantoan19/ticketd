@@ -1,5 +1,4 @@
 import * as React from "react";
-import { preserveNewerFocus } from "@/components/ui/use-focus-return";
 import { useClosingOverlayRef } from "@/components/ui/use-closing-overlay-ref";
 import { cn } from "cn";
 import { Count } from "@/components/ui/count";
@@ -9,6 +8,11 @@ import { useOverlayBoundary } from "@/components/ui/overlay-boundary";
 import { scrollHost } from "@/components/ui/scroll-host";
 import { HighlightGroup } from "@/components/ui/highlight-group";
 import { RowHighlight } from "@/components/ui/row-highlight";
+import {
+  PageHideCloseContext,
+  useCloseOnPageHide,
+  usePageHideCloseAutoFocus,
+} from "@/components/layout/page-leave";
 import "./menu.css";
 
 /** Whether this menu level reserves the indicator column on every row (see context-menu.tsx). */
@@ -17,9 +21,29 @@ const IndicatorColumn = React.createContext(false);
 const reserve = "pr-7.5";
 
 function DropdownMenu({
+  open: controlled,
+  defaultOpen = false,
+  onOpenChange,
+  children,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
-  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />;
+  const {
+    open,
+    onOpenChange: change,
+    consumePageHideClose,
+  } = useCloseOnPageHide({ open: controlled, defaultOpen, onOpenChange });
+  return (
+    <PageHideCloseContext value={consumePageHideClose}>
+      <DropdownMenuPrimitive.Root
+        data-slot="dropdown-menu"
+        open={open}
+        onOpenChange={change}
+        {...props}
+      >
+        {children}
+      </DropdownMenuPrimitive.Root>
+    </PageHideCloseContext>
+  );
 }
 
 function DropdownMenuPortal({
@@ -70,6 +94,7 @@ function DropdownMenuContent({
 }) {
   const contentRef = useClosingOverlayRef(ref);
   const boundary = useOverlayBoundary();
+  const handleCloseAutoFocus = usePageHideCloseAutoFocus(onCloseAutoFocus);
   const group = React.useId();
   return (
     <DropdownMenuPrimitive.Portal>
@@ -85,10 +110,7 @@ function DropdownMenuContent({
           className,
         )}
         {...props}
-        onCloseAutoFocus={(event) => {
-          onCloseAutoFocus?.(event);
-          if (!event.defaultPrevented) preserveNewerFocus(event);
-        }}
+        onCloseAutoFocus={handleCloseAutoFocus}
       >
         <IndicatorColumn value={indicators}>
           <HighlightGroup value={group}>{children}</HighlightGroup>

@@ -31,7 +31,9 @@ state, including recovery manifests and future quarantine storage. In-progress
 `.upload-*` directories and `.uploads.lock` are excluded. Later cleanup must use
 this same lock for byte moves/purge and retain quarantined locators in the core's
 local-byte contract until explicit purge. A completed upload whose metadata has
-not committed remains recoverable from its retained manifest.
+not committed remains recoverable from its retained manifest. Ordinary saves and
+file reads recover uploads only while the lock is free, so they never wait for a
+backup.
 
 Backup output is staged, synced and published without replacing an existing
 file. The backup destination must be outside managed attachment storage.

@@ -56,24 +56,39 @@ function info(file: Attachment, media_type: string | null = "image/png") {
   };
 }
 
-/** An IntersectionObserver the test drives: `arrive()` brings every card near. */
-function viewport() {
+/**
+ * An IntersectionObserver the test drives: `arrive()` brings every card near,
+ * `arrive(false)` takes it away, and `arrive(false, 0)` hides the page it is on.
+ * `margins` are the ones asked for, from the window and from what scrolls.
+ */
+function viewport({ scrollMargin = true } = {}) {
   const callbacks: Array<(entries: IntersectionObserverEntry[]) => void> = [];
-  vi.stubGlobal(
-    "IntersectionObserver",
-    class {
-      constructor(callback: (entries: IntersectionObserverEntry[]) => void) {
-        callbacks.push(callback);
-      }
-      observe() {}
-      disconnect() {}
-    },
-  );
-  return () =>
+  const margins: object[] = [];
+  class Observer {
+    constructor(
+      callback: (entries: IntersectionObserverEntry[]) => void,
+      asked: object,
+    ) {
+      callbacks.push(callback);
+      margins.push(asked);
+    }
+    observe() {}
+    disconnect() {}
+  }
+  if (scrollMargin)
+    Object.defineProperty(Observer.prototype, "scrollMargin", { value: "" });
+  vi.stubGlobal("IntersectionObserver", Observer);
+  const arrive = (isIntersecting = true, width = 240) =>
     act(() => {
       for (const callback of callbacks)
-        callback([{ isIntersecting: true } as IntersectionObserverEntry]);
+        callback([
+          {
+            isIntersecting,
+            boundingClientRect: new DOMRect(0, 0, width, width),
+          } as unknown as IntersectionObserverEntry,
+        ]);
     });
+  return Object.assign(arrive, { margins });
 }
 
 test("a card is a labeled tile with the app's type word and size, and one action", () => {
@@ -184,6 +199,21 @@ test("a still is asked for only once the card is near the viewport", async () =>
   expect(screen.getByRole("button").textContent).toContain("PNG");
 });
 
+/** A report's card brought near, with its frame drawn. */
+async function reportCard(id: string, arrive: () => void) {
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_html") return "<h1>Refunds</h1>";
+    return null;
+  });
+  const { container } = render(
+    <AttachmentCard file={stored(id, "report.html", 2048)} onOpen={() => {}} />,
+  );
+  arrive();
+  await waitFor(() => expect(container.querySelector("iframe")).toBeTruthy());
+  return container;
+}
+
 test("an HTML report's still is the sanitised report in a sandboxed frame, read only when near", async () => {
   const arrive = viewport();
   const file = stored("report", "report.html", 2048);
@@ -218,6 +248,35 @@ test("an HTML report's still is the sanitised report in a sandboxed frame, read 
     "open_html_preview",
     expect.anything(),
   );
+});
+
+test("a report's frame goes once its card is far away, and returns with it", async () => {
+  const arrive = viewport();
+  const container = await reportCard("far-report", arrive);
+  // Far away is more than a screen from the window, and from its pane's edge.
+  expect(arrive.margins).toContainEqual({
+    rootMargin: "100% 0px",
+    scrollMargin: "100% 0px",
+  });
+  arrive(false);
+  expect(container.querySelector("iframe")).toBeNull();
+  arrive();
+  await waitFor(() => expect(container.querySelector("iframe")).toBeTruthy());
+});
+
+test("a report's frame stays while its page is hidden", async () => {
+  const arrive = viewport();
+  const container = await reportCard("hidden-report", arrive);
+  const frame = container.querySelector("iframe");
+  arrive(false, 0);
+  expect(container.querySelector("iframe")).toBe(frame);
+});
+
+test("a report's frame stays where the engine can't tell far away from just out of its pane", async () => {
+  const arrive = viewport({ scrollMargin: false });
+  const container = await reportCard("kept-report", arrive);
+  arrive(false);
+  expect(container.querySelector("iframe")).toBeTruthy();
 });
 
 test("a grid report covers its preview frame as the track resizes", async () => {

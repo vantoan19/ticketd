@@ -243,7 +243,7 @@ test("unified Chats menu mixes direct Chats and linked sub-agents, opening sub-a
   expect(runningItem.textContent).toContain(
     "in Plan & implement Named Codex accounts",
   );
-  expect(runningItem.querySelector(".chat-spin")).not.toBeNull();
+  expect(runningItem.querySelector(".ui-spin")).not.toBeNull();
   const completedItem = screen.getByRole("menuitem", {
     name: "Verify callback error codes, Sub-agent in Plan & implement Named Codex accounts, Completed",
   });

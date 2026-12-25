@@ -11,7 +11,6 @@ import {
 import {
   TriangleAlert,
   File,
-  LoaderCircle,
   Paperclip,
   RotateCcw,
   Square,
@@ -19,6 +18,7 @@ import {
 } from "@/lib/icons";
 import { formatSize } from "@/features/attachments/format-size";
 import { IconButton } from "@/components/ui/icon-button";
+import { Spinner } from "@/components/ui/spinner";
 import type { LinkRef } from "@/features/chats/client";
 import { linksOf, type Token } from "@/features/chats/composer-mentions";
 import {
@@ -347,7 +347,7 @@ export function Composer({
               {isImage(item) ? (
                 <img src={item.content.dataUrl} alt={item.name} />
               ) : item.state === "capturing" ? (
-                <LoaderCircle className="chat-spin" aria-hidden />
+                <Spinner size={16} aria-hidden />
               ) : item.state === "failed" ? (
                 <TriangleAlert aria-hidden />
               ) : (

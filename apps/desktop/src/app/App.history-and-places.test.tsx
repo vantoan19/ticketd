@@ -14,6 +14,45 @@ vi.mock("@/lib/sync-api", async (original) => ({
   onSyncStatus: (await import("./app-test-mocks")).onSyncStatusMock,
 }));
 vi.mock("@/features/tickets/DependencyGraph", () => ({ default: () => null }));
+const pageDraws = vi.hoisted(() => ({
+  tickets: 0,
+  projects: 0,
+  documents: 0,
+}));
+vi.mock("@/features/tickets/TicketWorkspaceView", async (original) => {
+  const real =
+    await original<typeof import("@/features/tickets/TicketWorkspaceView")>();
+  return {
+    ...real,
+    TicketWorkspaceView: (
+      props: Parameters<typeof real.TicketWorkspaceView>[0],
+    ) => {
+      pageDraws.tickets += 1;
+      return real.TicketWorkspaceView(props);
+    },
+  };
+});
+vi.mock("@/features/projects/Projects", async (original) => {
+  const real = await original<typeof import("@/features/projects/Projects")>();
+  return {
+    ...real,
+    Projects: (props: Parameters<typeof real.Projects>[0]) => {
+      pageDraws.projects += 1;
+      return real.Projects(props);
+    },
+  };
+});
+vi.mock("@/features/documents/Documents", async (original) => {
+  const real =
+    await original<typeof import("@/features/documents/Documents")>();
+  return {
+    ...real,
+    Documents: (props: Parameters<typeof real.Documents>[0]) => {
+      pageDraws.documents += 1;
+      return real.Documents(props);
+    },
+  };
+});
 vi.mock(
   "@/components/layout/launch",
   async () => (await import("./app-test-mocks")).launchMock,
@@ -23,6 +62,7 @@ vi.mock(
   async () => (await import("./app-test-mocks")).codeMirrorMock,
 );
 
+import { Profiler } from "react";
 import {
   act,
   fireEvent,
@@ -484,6 +524,156 @@ test("Files comes back on Recent with its preview open, and a file deleted meanw
   expect(
     afterDeletion.some(([command]) => command === "attachment_preview"),
   ).toBe(false);
+});
+
+test("the Tickets page hears once that it was left, then draws nothing until it is back", async () => {
+  const user = userEvent.setup();
+  bridge.invoke.mockImplementation(bridgeDefault);
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: /^All tickets/ }));
+  pageDraws.tickets = 0;
+  for (const name of ["Documents", "Files", "Documents"]) {
+    await user.click(screen.getByRole("button", { name }));
+    await screen.findByRole("heading", { name });
+  }
+  expect(pageDraws.tickets).toBe(1);
+});
+
+test("six page switches draw only the opened page and stay well below the 30,000 render budget", async () => {
+  const user = userEvent.setup();
+  const project = { ...projectForRemote, id: "project-six", name: "Six repo" };
+  const ticket = bulkTicket(1, { title: "Six ticket", project_id: project.id });
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "list_projects") return [project];
+    if (command === "find_tickets") return [ticket];
+    if (command === "sidebar_counts")
+      return {
+        total: 1,
+        ready: 1,
+        in_progress: 0,
+        unread_inbox: 0,
+        runs_needing_you: 0,
+      };
+    return bridgeDefault(command, args);
+  });
+  let commits = 0;
+  render(
+    <Profiler
+      id="app"
+      onRender={() => {
+        commits += 1;
+      }}
+    >
+      <App />
+    </Profiler>,
+  );
+  // Warm kept pages so Projects, Documents, Chats and Tickets are all mounted.
+  await user.click(await screen.findByRole("button", { name: "Projects" }));
+  await screen.findByRole("heading", { name: "Projects" });
+  await user.click(screen.getByRole("button", { name: "Documents" }));
+  await screen.findByRole("heading", { name: "Documents" });
+  await user.click(screen.getByRole("button", { name: /^Chats/ }));
+  await screen.findByRole("heading", { name: "Chats" });
+  await user.click(screen.getByRole("button", { name: /^All tickets/ }));
+
+  commits = 0;
+  pageDraws.tickets = 0;
+  pageDraws.projects = 0;
+  pageDraws.documents = 0;
+
+  // Six page switches: Tickets -> Plans -> Documents -> Inbox -> Chats -> Tickets.
+  await user.click(screen.getByRole("button", { name: "Plans" }));
+  await screen.findByRole("heading", { name: "Plans" });
+  const docsBeforeVisit = pageDraws.documents;
+  await user.click(screen.getByRole("button", { name: "Documents" }));
+  await screen.findByRole("heading", { name: "Documents" });
+  await user.click(screen.getByRole("button", { name: /^Inbox/ }));
+  await screen.findByRole("heading", { name: "Inbox" });
+  const docsAfterLeave = pageDraws.documents;
+  await user.click(screen.getByRole("button", { name: /^Chats/ }));
+  await screen.findByRole("heading", { name: "Chats" });
+  await user.click(screen.getByRole("button", { name: /^All tickets/ }));
+  await user.click(screen.getByRole("button", { name: "Files" }));
+  await screen.findByRole("heading", { name: "Files" });
+
+  // Projects stayed hidden for all six switches: it must not redraw at all.
+  expect(pageDraws.projects).toBe(0);
+  // Documents was visited once and left once, never redrawn during unrelated switches.
+  expect(docsBeforeVisit).toBe(0);
+  expect(pageDraws.documents).toBe(docsAfterLeave);
+  expect(docsAfterLeave).toBeLessThanOrEqual(6);
+  // Total App commits across six switches stay tiny compared to the 30,000 budget.
+  expect(commits).toBeLessThan(30_000);
+});
+
+test("an open row menu on a kept page closes immediately when something else changes the page", async () => {
+  const user = userEvent.setup();
+  await import("@/features/chats/ChatsView");
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "notify-menu-chat",
+          title: "Notified over menu",
+        }),
+      },
+    ],
+  });
+  const project = {
+    ...projectForRemote,
+    id: "project-menu",
+    name: "Menu repo",
+  };
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "list_projects") return [project];
+    return bridgeDefault(command, args);
+  });
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  await user.click(await screen.findByRole("button", { name: "Projects" }));
+  const projectList = await screen.findByRole("list", { name: "Projects" });
+  const rowHeading = within(projectList).getByRole("button", {
+    name: /^Menu repo/,
+  });
+
+  // 1. Right-click ContextMenuTarget on the kept Projects page, then a Chat notification switches the page.
+  fireEvent.contextMenu(rowHeading);
+  expect(
+    await screen.findByRole("menu", { name: "Menu repo actions" }),
+  ).toBeTruthy();
+  act(() =>
+    client.requestOpen({ chat_id: "notify-menu-chat", retention: "active" }),
+  );
+  expect(
+    await screen.findByRole("heading", { name: "Notified over menu" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("menu")).toBeNull();
+
+  // 2. Row "..." DropdownMenu on the kept Projects page, then another notification switches the page.
+  await user.click(screen.getByRole("button", { name: "Projects" }));
+  const actionsButton = within(
+    await screen.findByRole("list", { name: "Projects" }),
+  ).getByRole("button", { name: "Actions for Menu repo" });
+  fireEvent.pointerDown(actionsButton, {
+    button: 0,
+    ctrlKey: false,
+    clientX: 100,
+    clientY: 100,
+  });
+  expect(await screen.findByRole("menu")).toBeTruthy();
+  act(() =>
+    client.requestOpen({ chat_id: "notify-menu-chat", retention: "active" }),
+  );
+  expect(
+    await screen.findByRole("heading", { name: "Notified over menu" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("menu")).toBeNull();
 });
 
 test("Documents comes back with the same Document open", async () => {

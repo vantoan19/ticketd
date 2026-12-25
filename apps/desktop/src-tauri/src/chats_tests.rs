@@ -1613,6 +1613,14 @@ async fn an_earlier_tool_keeps_its_saved_metadata_during_a_live_update() {
     let (recent, feed) = f.open(&id).await;
     let before = recent.snapshot.history_start.unwrap();
     assert!(recent.snapshot.earlier);
+    // The sub-agent's Step is older than this history, so its count follows the opening.
+    assert_eq!(recent.snapshot.chat.sub_agents[0].steps_count, None);
+    wait_until("the sub-agent's earlier Step is counted", || {
+        let told = feed.lock().unwrap();
+        told.iter()
+            .any(|update| update["chat"]["sub_agents"][0]["steps_count"] == 1)
+    })
+    .await;
 
     // Hold the Workspace writer while an accepted harness update is already
     // visible. The earlier-page read can still see the saved row in WAL mode.
@@ -3239,7 +3247,15 @@ async fn reopening_a_running_chat_during_checkout_contention_keeps_its_progress(
     )
     .await;
     let (reopened, seen) = f.open(&id).await;
-    assert!(reopened.snapshot.chat.saving_history);
+    // A save is told once it has lasted, so a quick one sends nothing.
+    assert!(!reopened.snapshot.chat.saving_history);
+    wait_until("the save that lasts is told", || {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|change| change["kind"] == "chat" && change["chat"]["saving_history"] == true)
+    })
+    .await;
     assert_eq!(reopened.snapshot.chat.activity, "working");
     assert_eq!(reopened.snapshot.chat.queue.len(), 1);
     assert_eq!(
@@ -3269,6 +3285,177 @@ async fn reopening_a_running_chat_during_checkout_contention_keeps_its_progress(
     .await
     .unwrap();
     f.storage_locked.store(false, Ordering::SeqCst);
+    wait_until("the slow save clears once finished", || {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|change| change["kind"] == "chat" && change["chat"]["saving_history"] != true)
+    })
+    .await;
+}
+
+/// A save that never ends, such as one that fails, is told once: the feed must not wake for
+/// it again and again.
+#[tokio::test(start_paused = true)]
+async fn a_save_becomes_slow_once_until_the_next_one() {
+    let saving = Saving::No.now(true);
+    let due = saving.slow_at().unwrap();
+    assert_eq!(due - Instant::now(), SLOW_SAVE);
+    tokio::time::advance(SLOW_SAVE / 2).await;
+    assert_eq!(saving.now(true).slow_at(), Some(due), "the same save");
+
+    assert_eq!(Saving::Slow.now(true), Saving::Slow);
+    assert_eq!(Saving::Slow.slow_at(), None);
+    assert_eq!(Saving::Slow.now(false), Saving::No);
+}
+
+#[tokio::test]
+async fn a_fast_save_does_not_tell_the_view_saving_history() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    let host = f.chats.host().unwrap();
+    wait_until("the active Turn has finished saving its startup", || {
+        host.live().get(&id).is_some_and(|live| !live.saving)
+    })
+    .await;
+    let (opened, seen) = f.open(&id).await;
+    assert!(!opened.snapshot.chat.saving_history);
+
+    f.emit(EventKind::MessageCompleted {
+        turn: turn(),
+        item: NativeItemId::new("fast-reply"),
+        text: "Saved right away.".into(),
+    })
+    .await;
+    wait_until("the saved message reaches the view", || {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|update| update["kind"] == "item" && update["item"]["text"] == "Saved right away.")
+    })
+    .await;
+    wait_until("the fast save finishes", || {
+        host.live().get(&id).is_some_and(|live| !live.saving)
+    })
+    .await;
+    assert!(
+        !seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|update| update["kind"] == "chat" && update["chat"]["saving_history"] == true),
+        "a fast save must not flash saving_history",
+    );
+}
+
+/// `ticketd restore` from a terminal replaces the Workspace behind the app, whose count of
+/// changes then stands lower than where the kept rows were read.
+#[tokio::test(start_paused = true)]
+async fn kept_rows_do_not_outlive_a_workspace_replaced_from_a_terminal() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let say = |turn: &str, text: &str| EventKind::MessageCompleted {
+        turn: NativeTurnId::new(turn),
+        item: NativeItemId::new(turn),
+        text: text.into(),
+    };
+    let says = |text: &str| {
+        let preview = |rows: Vec<Summary>| rows[0].preview.clone();
+        assert_eq!(
+            preview(f.chats.list(ChatListFilter::Active).unwrap()).as_deref(),
+            Some(text)
+        );
+        assert_eq!(
+            preview(f.chats.overview_digest().unwrap().1).as_deref(),
+            Some(text)
+        );
+    };
+    f.emit(say("turn-1", "Before the backup")).await;
+    f.end_turn().await;
+    f.wait_for_turn(&id, ChatTurnState::Completed).await;
+    let backup = f.dir.path().join("valid.ticketd-backup");
+    assert!(f.core().backup(&backup).unwrap());
+    says("Before the backup");
+
+    f.chats.send(&id, "again", SendMode::Auto).await.unwrap();
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    f.emit(say("turn-2", "After the backup")).await;
+    f.emit(EventKind::TurnEnded {
+        turn: NativeTurnId::new("turn-2"),
+        outcome: TurnOutcome::Completed,
+        submissions: Vec::new(),
+    })
+    .await;
+    f.wait_for_turn(&id, ChatTurnState::Completed).await;
+    says("After the backup");
+
+    Workspace::restore(f.dir.path().join("workspace.sqlite3"), &backup).unwrap();
+    says("Before the backup");
+}
+
+/// After one Chat changes, both `overview_digest` and `list` read only the changed Chat's
+/// history from SQLite, leaving unchanged Chats' kept histories alone.
+#[tokio::test(start_paused = true)]
+async fn list_and_overview_read_only_the_chat_that_changed() {
+    let f = Fixture::new().await;
+    let folder = f.dir.path().to_string_lossy().into_owned();
+    let create = |title: &str| {
+        let mut core = f.core();
+        let chat = core
+            .create_chat(
+                None,
+                ticketd_core::NewChat {
+                    title: Some(title.to_owned()),
+                    harness: "codex".to_owned(),
+                    execution_folder: folder.clone(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        core.save_chat_input(None, &chat.id, title).unwrap();
+        chat.id
+    };
+    let a = create("First chat");
+    let b = create("Second chat");
+    let _c = create("Third chat");
+
+    // Prime overview_digest and list; all 3 histories are read once.
+    f.chats.overview_digest().unwrap();
+    let after_prime = f.chats.row_histories_read.load(Ordering::SeqCst);
+    assert_eq!(after_prime, 3);
+
+    // Calling list with nothing changed reads zero Chat histories.
+    f.chats.list(ChatListFilter::Active).unwrap();
+    assert_eq!(
+        f.chats.row_histories_read.load(Ordering::SeqCst) - after_prime,
+        0,
+        "list should reuse kept Chat histories when nothing changed"
+    );
+
+    // Change only Chat `a`; overview_digest rebuilds and reads only Chat `a`.
+    f.core().save_chat_input(None, &a, "Updated first").unwrap();
+    let built_before = f.chats.rows_built.load(Ordering::SeqCst);
+    let reads_before = f.chats.row_histories_read.load(Ordering::SeqCst);
+    f.chats.overview_digest().unwrap();
+    assert_eq!(f.chats.rows_built.load(Ordering::SeqCst) - built_before, 1);
+    assert_eq!(
+        f.chats.row_histories_read.load(Ordering::SeqCst) - reads_before,
+        1
+    );
+
+    // Change only Chat `b`; list reads only Chat `b`'s history from SQLite.
+    f.core()
+        .save_chat_input(None, &b, "Updated second")
+        .unwrap();
+    let reads_before = f.chats.row_histories_read.load(Ordering::SeqCst);
+    f.chats.list(ChatListFilter::Active).unwrap();
+    assert_eq!(
+        f.chats.row_histories_read.load(Ordering::SeqCst) - reads_before,
+        1,
+        "list should read only the changed Chat's history"
+    );
 }
 
 #[tokio::test]
@@ -6619,8 +6806,15 @@ async fn a_completed_step_remains_visible_during_locked_stop_and_replays_once() 
         lock(&f.chats.feeds)[&opened.subscription].retained_output_capacity,
         (output.len(), 4096)
     );
-    let (mixed, _) = f.open(&id).await;
-    assert!(mixed.snapshot.chat.saving_history);
+    let (mixed, told) = f.open(&id).await;
+    assert!(!mixed.snapshot.chat.saving_history);
+    wait_until("the save that lasts is told", || {
+        told.lock()
+            .unwrap()
+            .iter()
+            .any(|change| change["kind"] == "chat" && change["chat"]["saving_history"] == true)
+    })
+    .await;
     let pending = mixed
         .snapshot
         .items

@@ -419,3 +419,14 @@ test("history keeps its reading anchor while the rebuilt turn has no scroll rang
     Element.prototype.getBoundingClientRect = own;
   }
 });
+
+test("every row reads one reading position for good, so a change to the Chat redraws only its own rows", () => {
+  const given = new Set<unknown>();
+  function Rows({ step }: { step: number }) {
+    given.add(useTranscriptScroll("steady").reading);
+    return <p>{step}</p>;
+  }
+  const { rerender } = render(<Rows step={1} />);
+  rerender(<Rows step={2} />);
+  expect(given.size).toBe(1);
+});

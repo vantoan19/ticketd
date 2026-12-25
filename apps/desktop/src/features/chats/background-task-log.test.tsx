@@ -339,7 +339,7 @@ test.each([
   render(<BackgroundTaskBadge task={taskOf(id)} onOpen={() => {}} />);
   const badge = screen.getByRole("button", { name: /^Background task/ });
   expect(badge.textContent?.replace(/\s+/g, " ").trim()).toMatch(words);
-  expect(badge.querySelector(".chat-spin")).toBeNull();
+  expect(badge.querySelector(".ui-spin")).toBeNull();
 });
 
 test("the Step badge opens the task's tab and follows the task's state", () => {

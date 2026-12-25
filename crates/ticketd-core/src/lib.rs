@@ -170,6 +170,11 @@ mod readiness;
 pub use counts::{SidebarCounts, StatusCounts, TicketPeekCounts};
 mod inbox;
 pub use inbox::{InboxAttention, InboxEntry, ReminderState, ReviewState};
+#[cfg(all(feature = "perf-lab", not(debug_assertions), not(ticketd_perf_lab)))]
+compile_error!(
+    "the `perf-lab` feature cannot be enabled in a release build without `--cfg ticketd_perf_lab`"
+);
+
 mod activities;
 mod attachment_browse;
 pub use attachment_browse::{AttachmentBrowseCounts, AttachmentBrowseSort, AttachmentBrowseType};
@@ -1759,20 +1764,50 @@ pub use migration_guard::test_workspace_env;
 mod ticket_change;
 pub use ticket_change::{PlanTicketMove, SendBackOutcome, TicketChange};
 
+/// Isolated home directory for `perf-lab` builds (`TICKETD_PERF_HOME`), returning
+/// `None` if unset or blank.
+#[cfg(feature = "perf-lab")]
+pub fn perf_lab_home() -> Option<std::path::PathBuf> {
+    perf_lab_home_from(std::env::var_os("TICKETD_PERF_HOME"))
+}
+
+#[cfg(feature = "perf-lab")]
+pub(crate) fn perf_lab_home_from(value: Option<std::ffi::OsString>) -> Option<std::path::PathBuf> {
+    value
+        .filter(|raw| !raw.to_string_lossy().trim().is_empty())
+        .map(std::path::PathBuf::from)
+}
+
 /// Where this device's real default workspace lives, ignoring `TICKETD_TEST_WORKSPACE`.
 fn os_default_workspace_path() -> Result<std::path::PathBuf, Error> {
     let dirs = ProjectDirs::from("", "", "ticketd").ok_or(Error::NoDataDirectory)?;
     Ok(dirs.data_dir().join("workspace.sqlite3"))
 }
 
+/// Resolves the default workspace path given an optional `TICKETD_TEST_WORKSPACE` override.
+fn resolve_default_path(
+    test_workspace: Option<std::path::PathBuf>,
+) -> Result<std::path::PathBuf, Error> {
+    #[cfg(feature = "perf-lab")]
+    {
+        test_workspace.ok_or(Error::NoDataDirectory)
+    }
+    #[cfg(not(feature = "perf-lab"))]
+    {
+        // Development builds can exercise the desktop against a disposable workspace.
+        #[cfg(debug_assertions)]
+        if let Some(path) = test_workspace {
+            return Ok(path);
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = test_workspace;
+        os_default_workspace_path()
+    }
+}
+
 /// Where the default workspace lives, without creating anything.
 fn default_path_unchecked() -> Result<std::path::PathBuf, Error> {
-    // Development builds can exercise the desktop against a disposable workspace.
-    #[cfg(debug_assertions)]
-    if let Some(path) = test_workspace_env() {
-        return Ok(path);
-    }
-    os_default_workspace_path()
+    resolve_default_path(test_workspace_env())
 }
 
 /// Where the default workspace file is, without opening or creating anything, so a
@@ -1853,5 +1888,41 @@ fn io_reason(error: &std::io::Error) -> String {
             let text = text.split(" (os error").next().unwrap_or(&text);
             text.split(" at path").next().unwrap_or(text).to_lowercase()
         }
+    }
+}
+
+#[cfg(test)]
+mod perf_lab_isolation_tests {
+    use super::resolve_default_path;
+    #[cfg(feature = "perf-lab")]
+    use super::{Error, perf_lab_home_from};
+    use std::path::PathBuf;
+
+    #[test]
+    fn default_workspace_resolution_respects_perf_lab_isolation() {
+        let isolated = PathBuf::from("/tmp/perflab/workspace.sqlite3");
+        let resolved = resolve_default_path(Some(isolated.clone()));
+        assert_eq!(resolved.ok(), Some(isolated));
+
+        let unset = resolve_default_path(None);
+        #[cfg(feature = "perf-lab")]
+        assert!(matches!(unset, Err(Error::NoDataDirectory)));
+        #[cfg(not(feature = "perf-lab"))]
+        assert!(unset.is_ok());
+    }
+
+    #[cfg(feature = "perf-lab")]
+    #[test]
+    fn perf_lab_home_rejects_missing_or_blank_values() {
+        assert_eq!(
+            perf_lab_home_from(Some(std::ffi::OsString::from("/tmp/perflab/home"))),
+            Some(PathBuf::from("/tmp/perflab/home"))
+        );
+        assert_eq!(perf_lab_home_from(None), None);
+        assert_eq!(perf_lab_home_from(Some(std::ffi::OsString::from(""))), None);
+        assert_eq!(
+            perf_lab_home_from(Some(std::ffi::OsString::from("   "))),
+            None
+        );
     }
 }

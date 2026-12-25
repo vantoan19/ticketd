@@ -1,4 +1,12 @@
-import { useEffect, type ComponentProps, type ReactNode } from "react";
+import {
+  Children,
+  isValidElement,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import {
   AnimatePresence,
   domMax,
@@ -7,6 +15,11 @@ import {
   MotionConfig,
 } from "motion/react";
 import { cn } from "cn";
+import {
+  EXIT_VARIANT,
+  INSTANT_EXIT,
+  useKeptVisit,
+} from "@/components/layout/page-leave";
 import { installMotionGuard } from "@/lib/motion-guard";
 import {
   blur,
@@ -42,9 +55,39 @@ export function MotionProvider({ children }: { children: ReactNode }) {
 
 /**
  * Keeps children that leave in place until their exit finishes. Put it around
- * a conditional `<Appear key=…>` (or any `m` element with an `exit`).
+ * a conditional `<Appear key=…>` (or any `m` element with an `exit`). When an
+ * enclosing `Kept` page returns from hidden, removals that happened while it
+ * was hidden settle immediately without playing an exit motion on return.
  */
-export { AnimatePresence as Presence };
+export function Presence({
+  custom,
+  ...props
+}: ComponentProps<typeof AnimatePresence>) {
+  const visit = useKeptVisit();
+  const [settledVisit, setSettledVisit] = useState(visit);
+  const returning = settledVisit !== visit;
+  useLayoutEffect(() => {
+    if (!returning) return;
+    let live = true;
+    let frame = requestAnimationFrame(() => {
+      // Wait a second frame so async reads resuming from a hidden Visibility
+      // (including answers batched by showAnswersByFrame) settle with instant exit.
+      frame = requestAnimationFrame(() => {
+        if (live) setSettledVisit(visit);
+      });
+    });
+    return () => {
+      live = false;
+      cancelAnimationFrame(frame);
+    };
+  }, [returning, visit]);
+  return (
+    <AnimatePresence
+      {...props}
+      custom={returning && custom === undefined ? INSTANT_EXIT : custom}
+    />
+  );
+}
 
 type AppearProps = Omit<
   ComponentProps<typeof m.div>,
@@ -63,9 +106,15 @@ type AppearProps = Omit<
 export function Appear({
   rise: kind = "row",
   index = 0,
+  variants,
   ...props
 }: AppearProps) {
   const delay = staggerDelay(index);
+  const normalExit = {
+    opacity: 0,
+    filter: `blur(${blur("out")}px)`,
+    transition: exitTransition(),
+  };
   return (
     <m.div
       data-slot="appear"
@@ -88,10 +137,11 @@ export function Appear({
           y: { ...spring("smooth"), delay },
         },
       }}
-      exit={{
-        opacity: 0,
-        filter: `blur(${blur("out")}px)`,
-        transition: exitTransition(),
+      exit={EXIT_VARIANT}
+      variants={{
+        ...variants,
+        [EXIT_VARIANT]: (custom: unknown) =>
+          custom === INSTANT_EXIT ? {} : normalExit,
       }}
       {...props}
     />
@@ -221,13 +271,35 @@ export function DrawnPath({ className, ...props }: ComponentProps<"path">) {
   );
 }
 
+/** The words of what is shown, without its elements. */
+const wordsOf = (shown: ReactNode): string =>
+  Children.toArray(shown)
+    .map((part) =>
+      isValidElement<{ children?: ReactNode }>(part)
+        ? wordsOf(part.props.children)
+        : String(part),
+    )
+    .join("");
+
 /** A soft light passing over words, for the step that is live: "Working". */
-export function Shimmer({ className, ...props }: ComponentProps<"span">) {
+export function Shimmer({
+  className,
+  children,
+  ...props
+}: ComponentProps<"span">) {
   return (
     <span
       data-slot="shimmer"
       className={cn("ui-shimmer", className)}
       {...props}
-    />
+    >
+      {children}
+      {/* The lit words are drawn from an attribute: in the page they are read, found and copied once. */}
+      <span
+        className="ui-shimmer-window"
+        data-words={wordsOf(children)}
+        aria-hidden="true"
+      />
+    </span>
   );
 }

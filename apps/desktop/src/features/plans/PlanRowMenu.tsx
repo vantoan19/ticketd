@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/popover";
 import { preserveNewerFocus } from "@/components/ui/use-focus-return";
 import { useStatusLine } from "@/components/ui/use-status-line";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
 import { useOwnerEndingGuard } from "@/features/tabs/owner-ending";
 import { DocumentPicker } from "@/features/tickets/DocumentPicker";
@@ -22,7 +22,7 @@ import {
 } from "@/lib/api/describe-failure";
 import { PLAN_NAME_MAX_LENGTH } from "@/lib/limits";
 import { plansClient } from "@/lib/api/plans";
-import { useWrote } from "@/lib/workspace-reads/use-wrote";
+import { useWrote } from "@/lib/workspace-reads";
 import { PlanActionRows } from "./PlanActionRows";
 import {
   focusableRecordTarget,
@@ -50,7 +50,7 @@ export function PlanRowMenu({
   const statusLine = useStatusLine();
   const wrote = useWrote();
   const openGraph = useContext(ContextGraphNavigation);
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const ownerEnding = useOwnerEndingGuard();
   // The record the menu opened on; dialogs and pickers return focus to it.
   const anchor = useRef<HTMLElement | null>(null);

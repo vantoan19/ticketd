@@ -21,7 +21,7 @@ use ticketd_chat_host::{Activity, ChatLive};
 use ticketd_core::{
     Chat, ChatInteractionKind, ChatInteractionState, ChatItem, ChatLinkKind, ChatOwner,
     ChatSubAgent, ChatSubAgentState, ChatToolState, TicketWorkAttempt, TicketWorkState,
-    TicketWorkWorker, Workspace,
+    TicketWorkWorker, TicketWritingAgent, Workspace,
 };
 
 use crate::chat_view::{
@@ -256,6 +256,8 @@ pub struct Reader<'a> {
     facts: HashMap<String, Rc<Facts>>,
     work: Vec<TicketWorkAttempt>,
     owners: HashSet<Owner>,
+    /// The writers of the tickets [`Reader::all`] is about to ask for, read together.
+    writers: HashMap<String, Vec<TicketWritingAgent>>,
 }
 
 impl<'a> Reader<'a> {
@@ -294,6 +296,7 @@ impl<'a> Reader<'a> {
             facts: HashMap::new(),
             work,
             owners,
+            writers: HashMap::new(),
         })
     }
 
@@ -347,7 +350,15 @@ impl<'a> Reader<'a> {
         // Chat that only a writer's credit brings in is not linked, and its other
         // sub-agents' requests say nothing about this ticket.
         let linked: Vec<String> = wanted.iter().map(|(chat_id, _)| chat_id.clone()).collect();
-        for agent in self.workspace.ticket_writing_agents(reference)? {
+        let writers = match self.writers.remove(ticket_id) {
+            Some(writers) => writers,
+            None => {
+                let ticket = BTreeMap::from([(ticket_id.to_owned(), reference.to_owned())]);
+                let mut writers = self.workspace.writing_agents_at_work(&ticket)?;
+                writers.remove(ticket_id).unwrap_or_default()
+            }
+        };
+        for agent in writers {
             wanted.push((agent.chat_id, agent.sub_agent));
         }
         for linked_sub in self.workspace.ticket_linked_sub_agents(ticket_id)? {
@@ -446,6 +457,7 @@ impl<'a> Reader<'a> {
                 tickets.insert(attempt.ticket_id.clone(), reference);
             }
         }
+        self.writers = self.workspace.writing_agents_at_work(&tickets)?;
         let mut all = Vec::new();
         for (id, reference) in tickets {
             let agents = self.agents(&id, &reference)?;
@@ -641,5 +653,148 @@ mod tests {
         let tracker = Tracker::from_items(&records);
 
         assert!(requests(&chat(), &ChatLive::idle(), &records, &tracker).is_empty());
+    }
+
+    #[test]
+    fn reader_all_batches_writing_agents_and_matches_per_ticket_agents() {
+        use ticketd_core::{ChatListFilter, ChatObservation, NewChat};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let mut host = Workspace::open(&path).unwrap();
+
+        let t1 = host.create_ticket("First ticket").unwrap();
+        let t2 = host.create_ticket("Second ticket").unwrap();
+        let t3 = host.create_ticket("Third ticket").unwrap();
+
+        let active = host
+            .create_chat(
+                None,
+                NewChat {
+                    title: Some("Active chat".into()),
+                    harness: "claude-code".into(),
+                    execution_folder: "/work/app".into(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let idle = host
+            .create_chat(
+                None,
+                NewChat {
+                    title: Some("Idle chat".into()),
+                    harness: "claude-code".into(),
+                    execution_folder: "/work/app".into(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+
+        host.record_chat_observations(
+            &active.id,
+            vec![
+                ChatObservation::TurnStarted {
+                    turn_id: "turn-a".into(),
+                    native_turn_id: None,
+                    origin: None,
+                },
+                ChatObservation::SubAgentStarted {
+                    native_id: "sa-run".into(),
+                    parent: None,
+                    tool_id: None,
+                    turn_id: Some("turn-a".into()),
+                    native_run_id: None,
+                    background: true,
+                    payload: r#"{"description":"Running sub-agent"}"#.into(),
+                },
+                ChatObservation::Tool {
+                    tool_id: "tool-main".into(),
+                    turn_id: Some("turn-a".into()),
+                    owner: ChatOwner::Main,
+                    name: "Bash".into(),
+                    input: String::new(),
+                    state: ChatToolState::Running,
+                    output: None,
+                },
+                ChatObservation::Tool {
+                    tool_id: "tool-sub".into(),
+                    turn_id: Some("turn-a".into()),
+                    owner: ChatOwner::SubAgent {
+                        native_id: "sa-run".into(),
+                    },
+                    name: "Bash".into(),
+                    input: String::new(),
+                    state: ChatToolState::Running,
+                    output: None,
+                },
+            ],
+        )
+        .unwrap();
+
+        let mut cli_main = Workspace::open(&path).unwrap();
+        cli_main
+            .act_for_chat_call(&active.id, Some("tool-main"))
+            .unwrap();
+        cli_main
+            .add_activity(&t1.reference, "Main wrote on t1", None)
+            .unwrap();
+        cli_main
+            .add_activity(&t2.reference, "Main wrote on t2", None)
+            .unwrap();
+        drop(cli_main);
+
+        let mut cli_sub = Workspace::open(&path).unwrap();
+        cli_sub
+            .act_for_chat_call(&active.id, Some("tool-sub"))
+            .unwrap();
+        cli_sub
+            .add_activity(&t2.reference, "Sub wrote on t2", None)
+            .unwrap();
+        cli_sub
+            .add_activity(&t3.reference, "Sub wrote on t3", None)
+            .unwrap();
+        drop(cli_sub);
+
+        let mut cli_idle = Workspace::open(&path).unwrap();
+        cli_idle.act_for_chat_call(&idle.id, None).unwrap();
+        cli_idle
+            .add_activity(&t1.reference, "Idle wrote on t1", None)
+            .unwrap();
+        drop(cli_idle);
+
+        let chats = host.list_chats(ChatListFilter::Active).unwrap();
+        let mut active_live = ChatLive::idle();
+        active_live.activity = Activity::Working;
+        let live = HashMap::from([(active.id.clone(), active_live)]);
+        let summarize = |chat: &Chat, chat_live: &ChatLive| {
+            Ok(crate::chat_view::summary(
+                chat,
+                chat_live,
+                &Tracker::from_items(&[]),
+                &crate::chat_view::Surroundings::default(),
+            ))
+        };
+
+        let mut batched_reader = Reader::new(&host, &chats, &live, &summarize).unwrap();
+        let all = batched_reader.all().unwrap();
+        let by_ticket: HashMap<String, Vec<TicketAgentView>> = all.into_iter().collect();
+
+        for ticket in [&t1, &t2, &t3] {
+            let mut single_reader = Reader::new(&host, &chats, &live, &summarize).unwrap();
+            let expected = single_reader.agents(&ticket.id, &ticket.reference).unwrap();
+            assert!(
+                !expected.is_empty(),
+                "expected working agent on {}",
+                ticket.reference
+            );
+            assert_eq!(
+                by_ticket.get(&ticket.id),
+                Some(&expected),
+                "batched Reader::all must match Reader::agents for {}",
+                ticket.reference
+            );
+        }
     }
 }

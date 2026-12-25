@@ -1,6 +1,6 @@
 /** The palette's other kinds of result: Plans, Chats and Files, three rows each. */
 import { useContext, useEffect, useState } from "react";
-import { LoaderCircle } from "@/lib/icons";
+import { Spinner } from "@/components/ui/spinner";
 import {
   CommandGroup,
   CommandItem,
@@ -13,7 +13,7 @@ import { FileIcon } from "@/features/attachments/AttachmentThumbnail";
 import { fileType } from "@/features/attachments/file-words";
 import { formatSize } from "@/features/attachments/format-size";
 import { needsYou } from "@/features/chats/model";
-import { useChatFeature, useChatList } from "@/features/chats/use-chats";
+import { useChatRequests, useChatList } from "@/features/chats/use-chats";
 import { PlanNavigation } from "@/features/documents/navigation";
 import { attachments, type Attachment } from "@/lib/api/attachments";
 import {
@@ -108,7 +108,7 @@ export function ChatResults({
   query: string;
   run: (action: () => void) => void;
 }) {
-  const chat = useChatFeature();
+  const chat = useChatRequests();
   const list = useChatList("active", true);
   const needle = query.trim().toLowerCase();
   const found = (list?.chats ?? [])
@@ -224,7 +224,7 @@ export function FileResults({
         ))
       ) : (
         <div className="search-slow" role="status">
-          <LoaderCircle className="animate-spin" aria-hidden="true" />
+          <Spinner size={16} aria-hidden="true" />
           Searching files…
         </div>
       )}

@@ -6,7 +6,6 @@
 // on every row (`indicators`), so keys and meta end at the same x and chevrons
 // and checks share the last column.
 import * as React from "react";
-import { preserveNewerFocus } from "@/components/ui/use-focus-return";
 import { useClosingOverlayRef } from "@/components/ui/use-closing-overlay-ref";
 import { cn } from "cn";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -15,6 +14,11 @@ import { useOverlayBoundary } from "@/components/ui/overlay-boundary";
 import { scrollHost } from "@/components/ui/scroll-host";
 import { HighlightGroup } from "@/components/ui/highlight-group";
 import { RowHighlight } from "@/components/ui/row-highlight";
+import {
+  PageHideCloseContext,
+  useCloseOnPageHide,
+  usePageHideCloseAutoFocus,
+} from "@/components/layout/page-leave";
 import "./context-menu.css";
 import "./menu.css";
 
@@ -90,26 +94,35 @@ function useLevel<T extends HTMLElement>(
 /**
  * The right-click menu root. While open it sets `body[data-ctx-open]` (the
  * floating Add to chat bar steps aside), cleared on close and on unmount.
+ * Closes immediately if its enclosing kept page hides or switches away.
  */
 function ContextMenu({
+  open: controlled,
   onOpenChange,
+  children,
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.Root>) {
-  const [open, setOpen] = React.useState(false);
+  const {
+    open,
+    onOpenChange: change,
+    consumePageHideClose,
+  } = useCloseOnPageHide({ open: controlled, onOpenChange });
   React.useEffect(() => {
     if (!open) return;
     markBodyOpen(true);
     return () => markBodyOpen(false);
   }, [open]);
   return (
-    <ContextMenuPrimitive.Root
-      data-slot="context-menu"
-      onOpenChange={(next) => {
-        setOpen(next);
-        onOpenChange?.(next);
-      }}
-      {...props}
-    />
+    <PageHideCloseContext value={consumePageHideClose}>
+      <ContextMenuPrimitive.Root
+        data-slot="context-menu"
+        open={open}
+        onOpenChange={change}
+        {...props}
+      >
+        {children}
+      </ContextMenuPrimitive.Root>
+    </PageHideCloseContext>
   );
 }
 
@@ -150,6 +163,7 @@ function MenuLevel({
 }: ContentProps) {
   const { level, ref: contentRef, covered } = useLevel(ref);
   const boundary = useOverlayBoundary();
+  const handleCloseAutoFocus = usePageHideCloseAutoFocus(onCloseAutoFocus);
   const group = React.useId();
   return (
     <ScrollingContent
@@ -164,10 +178,7 @@ function MenuLevel({
         className,
       )}
       {...props}
-      onCloseAutoFocus={(event) => {
-        onCloseAutoFocus?.(event);
-        if (!event.defaultPrevented) preserveNewerFocus(event);
-      }}
+      onCloseAutoFocus={handleCloseAutoFocus}
     >
       <LevelContext value={level}>
         <IndicatorColumn value={indicators}>

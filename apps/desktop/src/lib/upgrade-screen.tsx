@@ -1,9 +1,9 @@
-import { LoaderCircle } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureDetails } from "@/components/ui/failure-alert";
 import { IconTile } from "@/components/ui/icon-tile";
 import { Progress } from "@/components/ui/progress";
+import { Spinner } from "@/components/ui/spinner";
 import { Step, Steps } from "@/components/ui/steps";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { WorkspacePath } from "@/lib/recovery-screen";
@@ -37,7 +37,7 @@ function Progressing({
         </p>
         {waiting ? (
           <p className="recovery-sentence upgrade-waiting">
-            <LoaderCircle size={16} className="chat-spin" aria-hidden="true" />
+            <Spinner size={16} aria-hidden="true" />
             Waiting for it to finish
           </p>
         ) : (
@@ -49,13 +49,9 @@ function Progressing({
                 state={stepOneCurrent ? "current" : "done"}
                 action={
                   preparing ? (
-                    <span className="upgrade-step-trail">
-                      <LoaderCircle
-                        size={16}
-                        className="chat-spin shrink-0 text-muted-foreground"
-                        aria-hidden="true"
-                      />
-                      <span className="whitespace-nowrap text-muted-foreground">
+                    <span className="upgrade-step-trail text-muted-foreground">
+                      <Spinner size={16} aria-hidden="true" />
+                      <span className="whitespace-nowrap">
                         Preparing backup…
                       </span>
                     </span>
@@ -88,11 +84,7 @@ function Progressing({
                 action={
                   upgrade.state === "upgrading" && (
                     <span className="upgrade-step-trail">
-                      <LoaderCircle
-                        size={16}
-                        className="chat-spin"
-                        aria-hidden="true"
-                      />
+                      <Spinner size={16} aria-hidden="true" />
                     </span>
                   )
                 }
