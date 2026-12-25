@@ -315,3 +315,12 @@
   > .settings-section.settings-section {
   margin-block-start: 0;
 }
+
+@media (max-width: 480px) {
+  .project-instructions-editor
+    .project-instructions-guide
+    .settings-list-row-trailing
+    > .ui-button[data-variant="ghost"]:first-child {
+    margin-inline-start: -8px;
+  }
+}
