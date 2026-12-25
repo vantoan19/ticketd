@@ -774,6 +774,7 @@
   max-width: 240px;
 }
 .source-title-trigger {
+  min-height: inherit;
   display: block;
   width: 100%;
   overflow-wrap: anywhere;
