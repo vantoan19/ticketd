@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -9,6 +10,12 @@ import {
 } from "@testing-library/react";
 import { WorkspaceSidebar } from "@/components/layout/WorkspaceSidebar";
 import { SidebarProvider } from "@/components/ui/sidebar";
+import { plansClient } from "@/lib/api/plans";
+import {
+  fakeChangeSignal,
+  type FakeChangeSignal,
+} from "@/lib/workspace-reads/fake-signal";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import {
   ChatFeatureContext,
@@ -40,6 +47,8 @@ function mount(over: {
   requestChat?: (request: unknown) => void;
   unread?: number;
   reload?: () => void;
+  plans?: { id: string; name: string; archived: boolean }[];
+  signal?: FakeChangeSignal;
 }) {
   const attention = {
     entries: Array.from({ length: over.unread ?? 0 }, (_, id) => ({
@@ -66,32 +75,34 @@ function mount(over: {
     plan: "",
   };
   const projects: [] = [];
-  const plans: [] = [];
+  const plans = over.plans ?? [];
   const renderUi = () => (
-    <StatusLineRegion>
-      <SidebarProvider>
-        <ChatFeatureContext value={feature as never}>
-          <InboxAttentionContext value={attention}>
-            <WorkspaceSidebar
-              view="tickets"
-              onOpenPalette={onOpenPalette}
-              createDisabledReason={null}
-              counts={null}
-              hasTickets
-              setView={setView}
-              projects={projects}
-              plans={plans}
-              scope={scope}
-              setCreating={setCreating}
-              createTriggerRef={createTriggerRef}
-              navigation={navigation}
-              onError={onError}
-              onProjectChange={onProjectChange}
-            />
-          </InboxAttentionContext>
-        </ChatFeatureContext>
-      </SidebarProvider>
-    </StatusLineRegion>
+    <TestReads {...(over.signal && { signal: over.signal })}>
+      <StatusLineRegion>
+        <SidebarProvider>
+          <ChatFeatureContext value={feature as never}>
+            <InboxAttentionContext value={attention}>
+              <WorkspaceSidebar
+                view="tickets"
+                onOpenPalette={onOpenPalette}
+                createDisabledReason={null}
+                counts={null}
+                hasTickets
+                setView={setView}
+                projects={projects}
+                plans={plans}
+                scope={scope}
+                setCreating={setCreating}
+                createTriggerRef={createTriggerRef}
+                navigation={navigation}
+                onError={onError}
+                onProjectChange={onProjectChange}
+              />
+            </InboxAttentionContext>
+          </ChatFeatureContext>
+        </SidebarProvider>
+      </StatusLineRegion>
+    </TestReads>
   );
   return { ...render(renderUi()), renderUi };
 }
@@ -149,4 +160,28 @@ test("stays still when its parent re-renders with unchanged props", () => {
   drawn.mockClear();
   rerender(renderUi());
   expect(drawn).not.toHaveBeenCalled();
+});
+
+test("a change that leaves its Plans unchanged does not draw it again, and a real change updates counts immediately", async () => {
+  let done = 2;
+  vi.mocked(plansClient.show).mockImplementation(
+    async () =>
+      ({
+        counts: { todo: 1, in_progress: 0, in_review: 0, done },
+      }) as never,
+  );
+  const signal = fakeChangeSignal();
+  mount({ plans: [{ id: "p1", name: "Launch", archived: false }], signal });
+  await screen.findByText("2/3");
+  expect(drawn).toHaveBeenCalled();
+  drawn.mockClear();
+  vi.mocked(plansClient.show).mockClear();
+
+  await act(async () => signal.change());
+  expect(plansClient.show).toHaveBeenCalledTimes(1);
+  expect(drawn).not.toHaveBeenCalled();
+
+  done = 3;
+  await act(async () => signal.change());
+  expect(await screen.findByText("3/4")).toBeTruthy();
 });

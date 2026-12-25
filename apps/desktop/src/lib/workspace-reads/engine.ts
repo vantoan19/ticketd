@@ -18,6 +18,31 @@ import "./reads";
 notifyManager.setScheduler((callback) => queueMicrotask(callback));
 
 /**
+ * In the app, each frame shows every answer that arrived before it. Opening a page asks
+ * several reads at once and their answers come one by one within milliseconds; shown one
+ * by one, each would draw the app again before the last is on screen.
+ */
+export function showAnswersByFrame() {
+  let due: (() => void)[] = [];
+  const show = () => {
+    const answers = due;
+    due = [];
+    for (const answer of answers) answer();
+  };
+  // A window that is not on show draws no frames.
+  document.addEventListener("visibilitychange", show);
+  notifyManager.setScheduler((callback) => {
+    if (document.hidden) queueMicrotask(callback);
+    else if (due.push(callback) === 1) requestAnimationFrame(show);
+  });
+  return () => {
+    document.removeEventListener("visibilitychange", show);
+    show();
+    notifyManager.setScheduler((callback) => queueMicrotask(callback));
+  };
+}
+
+/**
  * The cache and the rules for when it is read. Views never set their own timers
  * or read on focus or reconnect. Ordinary reads start when shown for the first
  * time, on Retry, or when shown after a change or a write made them stale.
@@ -70,6 +95,8 @@ export type Reads = {
   watchMore(queryKey: QueryKey): () => void;
   /** What is cached for the entry now, without reading it or observing it. */
   peek(queryKey: QueryKey): unknown;
+  /** How many changes this app has seen; see `useChangesSeen`. */
+  changes(): number;
   /** Fills reads from returned Tickets and fills as if just read, for tests. */
   prime(returned: Returned): void;
 };
@@ -257,6 +284,7 @@ export function createReads(
     client,
     batch: createBatchReads(),
     failure: (queryKey) => failures.get(hashKey(queryKey))?.error,
+    changes: () => epoch,
     prime(returned) {
       applyFills(fillsFor(returned));
     },
