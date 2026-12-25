@@ -1,91 +1,88 @@
 /** Where each question to an Agent stands, and the way into the Chat that answers. */
 import { Button } from "@/components/ui/button";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { StatusDot } from "@/components/ui/status-dot";
+import { AgentFace } from "@/features/agents/AgentFace";
+import type { Agent } from "@/features/agents/client";
 import type { AgentRequest } from "@/lib/api/agent-requests";
-import { AdviceNotes } from "./AdviceNotes";
 
-const STATUS: Record<AgentRequest["state"], string | null> = {
-  waiting: "Waiting to send",
-  working: "Working",
-  unconfirmed: "Delivery not confirmed. Check the Chat.",
-  unanswered: "No reply. Check the Chat.",
-  stopped: "Stopped",
-  answered: null,
+const PROBLEM: Partial<Record<AgentRequest["state"], string>> = {
+  unconfirmed: "Delivery not confirmed",
+  unanswered: "No reply",
 };
-
-const RUNNING = new Set<AgentRequest["state"]>([
-  "waiting",
-  "working",
-  "unconfirmed",
-]);
 
 export function RequestStatus({
   requests,
-  reloadKey,
+  agents,
   onStop,
-  onLeave,
+  onReview,
 }: {
-  onLeave?: (() => void) | undefined;
   requests: AgentRequest[];
-  reloadKey: string;
+  agents: Agent[];
   onStop: (requestId: string) => void;
+  onReview: (chatId: string) => void;
 }) {
-  const { requestChat } = useChatFeature();
-  const last = requests.at(-1);
-  if (!last) return null;
+  const open = requests.filter((request) => request.state !== "answered");
+  if (!open.length) return null;
   return (
-    <div className="document-discussion-requests">
-      <ul aria-label="Agent requests">
-        {requests.map((request) => {
-          const status = STATUS[request.state];
-          if (!status) return null;
-          return (
-            <li key={request.id} className="document-discussion-actions">
-              <span role="status" className="document-discussion-author">
-                {request.agent_name} · {status}
-              </span>
-              {RUNNING.has(request.state) && (
+    <ul className="discussion-requests" aria-label="Agent requests">
+      {open.map((request) => {
+        const agent = agents.find((item) => item.id === request.agent_id);
+        const problem = PROBLEM[request.state];
+        const running =
+          request.state === "waiting" || request.state === "working";
+        const stop = (
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            onClick={() => onStop(request.id)}
+          >
+            <DesktopIcon name="Square" />
+            Stop
+          </Button>
+        );
+        return (
+          <li key={request.id} data-state={request.state}>
+            {running && (
+              <>
+                <AgentFace
+                  agent={agent ?? { id: request.agent_id, avatar: "" }}
+                  size={20}
+                />
+                <span role="status">
+                  {request.state === "working"
+                    ? `${request.agent_name} is working`
+                    : `${request.agent_name} · Waiting to send`}
+                </span>
+                {stop}
+              </>
+            )}
+            {problem && (
+              <>
+                <StatusDot tone="blocked" />
+                <span role="status">
+                  {request.agent_name} · {problem}
+                </span>
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant="paper"
                   size="compact"
-                  onClick={() => onStop(request.id)}
+                  onClick={() => onReview(request.chat_id)}
                 >
-                  Stop
+                  Review in Chat
                 </Button>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {requests.map((request) => (
-        <AdviceNotes
-          key={request.id}
-          chatId={request.chat_id}
-          requestId={request.id}
-          reloadKey={`${reloadKey}:${request.state}`}
-          resumable={request.resumable}
-          onLeave={onLeave}
-          unanswered={
-            request.state === "unanswered" || request.state === "unconfirmed"
-          }
-        />
-      ))}
-      <Button
-        type="button"
-        variant="link"
-        size="inline"
-        onClick={() => {
-          onLeave?.();
-          requestChat({
-            kind: "open",
-            chatId: last.chat_id,
-            retention: "active",
-          });
-        }}
-      >
-        Open Chat
-      </Button>
-    </div>
+                {request.state === "unconfirmed" && stop}
+              </>
+            )}
+            {request.state === "stopped" && (
+              <span role="status" className="discussion-muted">
+                {request.agent_name} · Stopped
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }

@@ -2878,10 +2878,12 @@ function RecoveredDocumentEditor({
               </section>
             )}
             {typeof children === "function" ? children({ trashed }) : children}
+            {discussions.index}
           </aside>
         )}
       </div>
       {discussions.panel}
+      {discussions.marks}
     </DocumentSurface>
   );
 }

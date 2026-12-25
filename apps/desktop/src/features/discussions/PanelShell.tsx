@@ -1,0 +1,120 @@
+/** The panel's frame and the quote a discussion is on, shared by each of its views. */
+import type { ReactNode } from "react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { IconButton } from "@/components/ui/icon-button";
+
+export type PanelChrome = {
+  back: ReactNode;
+  onClose: () => void;
+  /** What went wrong with the source's list or the last write. */
+  failure: ReactNode;
+};
+
+export function PanelShell({
+  chrome,
+  actions,
+  footer,
+  children,
+}: {
+  chrome: PanelChrome;
+  actions?: ReactNode;
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <>
+      <header className="discussion-bar">
+        {chrome.back}
+        <h2>Discussion</h2>
+        <div className="discussion-bar-actions">
+          {actions}
+          <IconButton
+            label="Close discussion"
+            size="icon-compact"
+            onClick={chrome.onClose}
+          >
+            <DesktopIcon name="X" />
+          </IconButton>
+        </div>
+      </header>
+      <div className="discussion-scroll q-scroll">
+        <div className="discussion-body">
+          {chrome.failure}
+          {children}
+        </div>
+      </div>
+      {footer && <div className="discussion-foot">{footer}</div>}
+    </>
+  );
+}
+
+export type Quote = {
+  /** Where the words are, such as a section's heading. */
+  label: string;
+  /** The words themselves; nothing for a whole source. */
+  text?: string | undefined;
+  /** The words are no longer where they were. */
+  lost?: boolean | undefined;
+  /** Scrolls the source to them. */
+  onShow?: (() => void) | undefined;
+};
+
+export function QuoteHeader({
+  quote,
+  aside,
+}: {
+  quote: Quote;
+  /** Beside the quote: what goes with the next message. */
+  aside?: ReactNode;
+}) {
+  const words = (
+    <>
+      <span className="discussion-muted">{quote.label}</span>
+      {quote.text && <q>{quote.text}</q>}
+    </>
+  );
+  return (
+    <div className="discussion-quote-row">
+      {quote.onShow ? (
+        <button
+          type="button"
+          className="discussion-quote"
+          data-lost={quote.lost || undefined}
+          aria-label="Show passage"
+          onClick={quote.onShow}
+        >
+          {words}
+        </button>
+      ) : (
+        <div className="discussion-quote" data-lost={quote.lost || undefined}>
+          {words}
+        </div>
+      )}
+      {aside}
+    </div>
+  );
+}
+
+/** A state a discussion is in, with what can be done about it. */
+export function Issue({
+  icon = "TriangleAlert",
+  title,
+  text,
+  children,
+}: {
+  icon?: "TriangleAlert" | "Monitor";
+  title: string;
+  text: string;
+  children?: ReactNode;
+}) {
+  return (
+    <section className="discussion-issue" aria-label={title}>
+      <h3>
+        <DesktopIcon name={icon} />
+        {title}
+      </h3>
+      <p>{text}</p>
+      {children && <div className="discussion-issue-actions">{children}</div>}
+    </section>
+  );
+}

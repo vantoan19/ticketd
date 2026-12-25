@@ -1,6 +1,8 @@
 /** What a discussion became: its links, and making a ticket from its conclusion. */
+import { Tooltip } from "@/components/ui/tooltip";
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -24,22 +26,32 @@ export function Outcomes({
       {outcomes.map(({ id, kind, partial, target }) => (
         <li key={id}>
           {kind !== "ticket" ? (
-            <span>
+            <span className="discussion-done">
+              <DesktopIcon name="CircleCheck" />
               {kind === "document" ? "Document updated" : "Implemented in "}
               {kind === "implementation" && target?.reference}
               {partial ? " (partly)" : ""}
             </span>
           ) : target ? (
-            <Button
+            <button
               type="button"
-              variant="link"
-              size="inline"
+              className="discussion-row"
+              aria-label={`${target.reference} · ${target.title}${target.trashed ? " (in Trash)" : ""}`}
               disabled={!onOpenTicket}
               onClick={() => onOpenTicket?.(target.reference)}
             >
-              {target.reference} · {target.title}
-              {target.trashed ? " (in Trash)" : ""}
-            </Button>
+              <DesktopIcon name="CircleDashed" />
+              <span className="discussion-row-words">
+                <Tooltip content={target.title} overflowOnly>
+                  <strong>{target.title}</strong>
+                </Tooltip>
+                <small>
+                  {target.reference}
+                  {target.trashed ? " · In Trash" : ""}
+                </small>
+              </span>
+              <DesktopIcon name="ChevronRight" size={14} />
+            </button>
           ) : (
             <span>Linked ticket is not in this Workspace</span>
           )}

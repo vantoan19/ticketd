@@ -1,35 +1,52 @@
-/** One discussion in the panel, and the box comments are written in. */
-import {
-  useEffect,
-  useRef,
-  useState,
-  type FormEvent,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react";
-import { Badge } from "@/components/ui/badge";
+/** One discussion in the panel: its quote, its messages and the box to answer in. */
+import { Tooltip } from "@/components/ui/tooltip";
+import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { FailureAlert } from "@/components/ui/failure-alert";
-import { Textarea } from "@/components/ui/textarea";
+import { IconButton } from "@/components/ui/icon-button";
+import { AgentFace } from "@/features/agents/AgentFace";
+import type { Agent } from "@/features/agents/client";
+import { useChatFeature } from "@/features/chats/use-chats";
+import { agentRequests, type AgentRequest } from "@/lib/api/agent-requests";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
+import type { ChangeTarget } from "@/lib/api/discussion-changes";
+import {
+  discussionHistory,
+  type DiscussionHistory,
+} from "@/lib/api/discussion-history";
 import {
   discussions,
   type Discussion,
   type DiscussionEntry,
   type NewSelection,
 } from "@/lib/api/discussions";
-import {
-  describeFailure,
-  type FailureDescription,
-} from "@/lib/api/describe-failure";
-import type { ChangeTarget } from "@/lib/api/discussion-changes";
-import { Changes } from "./Changes";
-import { agentRequests, type AgentRequest } from "@/lib/api/agent-requests";
+import { formatDateTime, formatTime } from "@/lib/format";
+import { AdviceNotes } from "./AdviceNotes";
 import { AskComposer } from "./AskComposer";
-import { askOn } from "./surface";
+import { Changes } from "./Changes";
 import { useKept } from "./kept";
-import { RequestStatus } from "./RequestStatus";
+import { MoveDialog } from "./MoveDialog";
 import { CreateTicketForm, Outcomes } from "./Outcomes";
-import { ContinuationNotice } from "./ContinuationNotice";
+import {
+  Issue,
+  PanelShell,
+  QuoteHeader,
+  type PanelChrome,
+  type Quote,
+} from "./PanelShell";
+import { RequestStatus } from "./RequestStatus";
+import { askOn } from "./surface";
+import { useAgents } from "./use-agents";
 
 export type Write = (
   key: string,
@@ -37,25 +54,28 @@ export type Write = (
   run: (requestId: string) => Promise<unknown>,
 ) => Promise<boolean>;
 
+/** A File's words for the discussion it pins, which no other source has. */
+export type PinnedIssue = { title: string; text: string; actions: ReactNode };
+
 export function Thread({
   discussion,
+  chrome,
   readOnly,
   selection,
   canSelect = true,
   whole = "Document",
+  quote,
   reloadKey,
   write,
-  onShow,
   location,
-  moves,
-  focused,
+  issue,
+  onResolved,
   onSaved,
   onOpenTicket,
   onLeave,
 }: {
-  /** Closes a viewer that would cover the Chat being opened. */
-  onLeave?: (() => void) | undefined;
   discussion: Discussion;
+  chrome: PanelChrome;
   readOnly: boolean;
   /** A passage selected in this thread's own source. */
   selection: NewSelection | null;
@@ -63,32 +83,34 @@ export function Thread({
   canSelect?: boolean;
   /** What a discussion on no passage is on. */
   whole?: string;
+  quote: Quote;
   reloadKey: string;
   write: Write;
-  onShow?: () => void;
-  /** Where a source other than a Document says the discussion sits. */
+  /** What the source shows under the quote, such as a place in a File. */
   location?: ReactNode;
-  /** That source's actions for moving it. */
-  moves?: ReactNode;
-  /** Asked for from elsewhere: open it and bring it into view. */
-  focused: boolean;
+  /** The source's own account of a place that moved. */
+  issue?: PinnedIssue | null | undefined;
+  /** Keeps a discussion on screen once it is resolved. */
+  onResolved: () => void;
   onSaved: () => void;
   onOpenTicket?: ((reference: string) => void) | undefined;
+  /** Closes a viewer that would cover the Chat being opened. */
+  onLeave?: (() => void) | undefined;
 }) {
-  const [expanded, setExpanded] = useState(false);
   const [creating, setCreating] = useState(false);
-  const row = useRef<HTMLLIElement>(null);
-  useEffect(() => {
-    if (focused) row.current?.scrollIntoView?.({ block: "nearest" });
-  }, [focused]);
+  const [moving, setMoving] = useState(false);
   const [entries, setEntries] = useState<DiscussionEntry[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const [requests, setRequests] = useState<AgentRequest[]>([]);
+  const [history, setHistory] = useState<DiscussionHistory | null>(null);
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   const { id, anchor, anchor_state: state, first_entry: first } = discussion;
   const [reply, setReply] = useKept(`reply:${id}`, "");
-  const [requests, setRequests] = useState<AgentRequest[]>([]);
-  // A discussion with an Agent stays open, so its reply is seen when it arrives.
-  const showAll = expanded || requests.length > 0 || focused;
+  // The person chose to answer a discussion whose Chat is not on this computer.
+  const [continued, setContinued] = useKept(`continue:${id}`, "");
+  const { requestChat } = useChatFeature();
+  const agents = useAgents() ?? [];
   const changed = state.state === "ambiguous" || state.state === "missing";
 
   useEffect(() => {
@@ -102,13 +124,21 @@ export function Thread({
           setFailure(describeFailure(reason, "load the Agent requests"));
       },
     );
+    discussionHistory(id).then(
+      (found) => {
+        if (!stale) setHistory(found);
+      },
+      // The thread itself still reads; a send decides again in the core.
+      () => {
+        if (!stale) setHistory(null);
+      },
+    );
     return () => {
       stale = true;
     };
   }, [id, reloadKey]);
 
   useEffect(() => {
-    if (!showAll) return;
     let stale = false;
     discussions.thread(id).then(
       (thread) => {
@@ -124,7 +154,7 @@ export function Thread({
     return () => {
       stale = true;
     };
-  }, [showAll, id, reloadKey]);
+  }, [id, reloadKey]);
 
   const more = async () => {
     if (next === null) return;
@@ -150,6 +180,14 @@ export function Thread({
     return saved;
   };
 
+  const { kind } = discussion.source;
+  const target = {
+    discussionId: id,
+    ...(kind === "attachment"
+      ? { documentId: null }
+      : askOn(discussion.source)),
+    selection: null,
+  };
   const ask = async (
     agentId: string,
     excluded: string[],
@@ -172,62 +210,224 @@ export function Thread({
     if (sent) setReply("");
     return sent;
   };
-  const { kind } = discussion.source;
-  const target = {
-    discussionId: id,
-    ...(kind === "attachment"
-      ? { documentId: null }
-      : askOn(discussion.source)),
-    selection: null,
-  };
   const stop = (requestId: string) =>
     void write(JSON.stringify(["stop", requestId]), "stop the Agent", () =>
       agentRequests.stop(requestId),
     );
+  const setResolved = async (resolved: boolean) => {
+    onResolved();
+    await write(
+      JSON.stringify(["resolve", id, resolved]),
+      resolved ? "resolve" : "reopen",
+      (requestId) => discussions.setResolved(id, resolved, requestId),
+    );
+  };
+  const relocate = (to: NewSelection | null) =>
+    write(
+      JSON.stringify(["relocate", id, to]),
+      "move the comment",
+      (requestId) => discussions.relocate(id, to, requestId),
+    );
+  const openChat = (chatId: string) => {
+    onLeave?.();
+    requestChat({ kind: "open", chatId, retention: "active" });
+  };
 
-  const shown = showAll && entries.length ? entries : first ? [first] : [];
-  const hidden = discussion.entry_count - 1;
+  const shown = entries.length ? entries : first ? [first] : [];
+  const last = requests.at(-1);
+  const resolved = discussion.resolved_at !== null;
+  const elsewhere =
+    history === "not_on_this_computer" || history === "restored";
+  const paused = elsewhere && continued !== history;
+  const wholeName =
+    discussion.source.kind === "ticket_update" ? "update" : whole;
+  const hasMoves = !readOnly && changed;
+  const advice = (request: AgentRequest) => (
+    <AdviceNotes
+      key={request.id}
+      chatId={request.chat_id}
+      requestId={request.id}
+      reloadKey={`${reloadKey}:${request.state}`}
+      resumable={request.resumable}
+      onLeave={onLeave}
+      unanswered={
+        request.state === "unanswered" || request.state === "unconfirmed"
+      }
+    />
+  );
+  const answered = new Set(shown.map((entry) => entry.id));
+
+  const composer = (
+    <AskComposer
+      keptKey={id}
+      changeDocumentId={target.documentId}
+      target={target}
+      defaultAgentId={last?.agent_id ?? null}
+      label="Your reply"
+      comment="Comment"
+      value={reply}
+      onChange={setReply}
+      onComment={send}
+      onAsk={ask}
+      contextSlot={slot}
+      {...(kind === "attachment" && { quotedFrom: "About this File" })}
+      {...(kind === "plan" && { quotedFrom: "About this Plan" })}
+    />
+  );
 
   return (
-    <li ref={row} className="document-discussion" data-discussion={id}>
-      {location}
-      {discussion.source.kind === "ticket_update" && (
-        <span className="document-discussion-author">On an update</span>
-      )}
-      {anchor && (
+    <PanelShell
+      chrome={chrome}
+      actions={
         <>
-          <blockquote>{anchor.original_quote}</blockquote>
-          {state.state === "attached" && (
-            <Button type="button" variant="link" size="inline" onClick={onShow}>
-              Show passage
+          {!readOnly && !resolved && (
+            <IconButton
+              label="Resolve discussion"
+              size="icon-compact"
+              onClick={() => void setResolved(true)}
+            >
+              <DesktopIcon name="CircleCheck" />
+            </IconButton>
+          )}
+          {last && (
+            <Button
+              type="button"
+              variant="paper"
+              size="compact"
+              onClick={() => openChat(last.chat_id)}
+            >
+              <DesktopIcon name="Maximize2" />
+              Open Chat
             </Button>
           )}
         </>
+      }
+      footer={
+        readOnly ? null : resolved ? (
+          <div className="discussion-closed">
+            <DesktopIcon name="CircleCheck" />
+            Resolved
+            <Button
+              type="button"
+              variant="paper"
+              size="compact"
+              onClick={() => void setResolved(false)}
+            >
+              Reopen
+            </Button>
+          </div>
+        ) : paused ? (
+          <div className="discussion-closed">
+            <span className="discussion-muted">Synced</span>
+            <Button
+              type="button"
+              variant="paper"
+              size="compact"
+              onClick={() => setContinued(history)}
+            >
+              <DesktopIcon name="MessageSquare" />
+              Comment only
+            </Button>
+          </div>
+        ) : (
+          composer
+        )
+      }
+    >
+      <QuoteHeader
+        quote={quote}
+        aside={<span ref={setSlot} className="discussion-context-slot" />}
+      />
+      {location}
+      {issue && (
+        <Issue title={issue.title} text={issue.text}>
+          {issue.actions}
+        </Issue>
       )}
-      {changed && <Badge variant="filled">Source changed</Badge>}
-      {discussion.resolved_at && <Badge variant="filled">Resolved</Badge>}
-      <ol className="document-discussion-entries">
-        {shown.map((entry) => (
-          <li key={entry.id}>
-            <span className="document-discussion-author">
-              {entry.editing_agent ?? "You"}
-            </span>
-            <p>{entry.body}</p>
-          </li>
+      {!issue && hasMoves && (
+        <Issue
+          title="Passage changed"
+          text={
+            canSelect
+              ? "Choose the new passage or resolve this discussion."
+              : "Open the source to choose a new passage, or resolve this discussion."
+          }
+        >
+          {canSelect ? (
+            <Button
+              type="button"
+              variant="paper"
+              size="compact"
+              onClick={() => setMoving(true)}
+            >
+              Move discussion
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="paper"
+              size="compact"
+              onClick={() => void relocate(null)}
+            >
+              Move to whole {wholeName}
+            </Button>
+          )}
+        </Issue>
+      )}
+      <ol className="discussion-messages">
+        {shown.map((entry, index) => (
+          <Message
+            key={entry.id}
+            entry={entry}
+            previous={shown[index - 1]}
+            requests={requests}
+            agents={agents}
+          >
+            {requests
+              .filter((request) => request.answer_entry_id === entry.id)
+              .map(advice)}
+          </Message>
         ))}
       </ol>
-      <ContinuationNotice discussionId={id} reloadKey={reloadKey} />
-      {failure && <FailureAlert size="compact" failure={failure} />}
-      <RequestStatus
-        requests={requests}
-        reloadKey={reloadKey}
-        onStop={stop}
-        onLeave={onLeave}
-      />
-      {next !== null && showAll && (
+      {next !== null && (
         <Button type="button" variant="ghost" size="compact" onClick={more}>
           More replies
         </Button>
+      )}
+      {failure && <FailureAlert size="compact" failure={failure} />}
+      <RequestStatus
+        requests={requests}
+        agents={agents}
+        onStop={stop}
+        onReview={openChat}
+      />
+      {requests
+        .filter(
+          (request) =>
+            !request.answer_entry_id || !answered.has(request.answer_entry_id),
+        )
+        .map(advice)}
+      {elsewhere && paused && (
+        <Issue
+          icon="Monitor"
+          title={
+            history === "restored"
+              ? "Restored from a backup"
+              : "Synced discussion"
+          }
+          text="You can read replies here. Start a new Chat to continue on this computer."
+        >
+          {!readOnly && !resolved && (
+            <Button
+              type="button"
+              variant="paper"
+              size="compact"
+              onClick={() => setContinued(history)}
+            >
+              Continue here
+            </Button>
+          )}
+        </Issue>
       )}
       <Changes
         discussionId={id}
@@ -236,96 +436,24 @@ export function Thread({
         readOnly={readOnly}
         onRecorded={onSaved}
       />
-      <Outcomes outcomes={discussion.outcomes} onOpenTicket={onOpenTicket} />
-      <div className="document-discussion-actions">
-        {!showAll && (hidden > 0 || !readOnly) && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="compact"
-            onClick={() => setExpanded(true)}
-          >
-            {hidden > 0
-              ? `${hidden} ${hidden === 1 ? "reply" : "replies"}`
-              : "Reply"}
-          </Button>
-        )}
+      <div className="discussion-results">
+        <Outcomes outcomes={discussion.outcomes} onOpenTicket={onOpenTicket} />
         {!readOnly && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="compact"
-            onClick={() =>
-              void write(
-                JSON.stringify(["resolve", id, !discussion.resolved_at]),
-                discussion.resolved_at ? "reopen" : "resolve",
-                (requestId) =>
-                  discussions.setResolved(
-                    id,
-                    !discussion.resolved_at,
-                    requestId,
-                  ),
-              )
-            }
-          >
-            {discussion.resolved_at ? "Reopen" : "Resolve"}
-          </Button>
-        )}
-        {!readOnly && !creating && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="compact"
-            onClick={() => {
-              // The latest reply is the conclusion the ticket starts from.
-              setExpanded(true);
-              setCreating(true);
-            }}
-          >
-            Create ticket
-          </Button>
-        )}
-        {moves}
-        {!readOnly && changed && (
-          <>
-            {canSelect && (
-              <Button
-                type="button"
-                variant="outline"
-                size="compact"
-                disabled={!selection}
-                title={selection ? undefined : "Select the new text first"}
-                onClick={() =>
-                  void write(
-                    JSON.stringify(["relocate", id, selection]),
-                    "move the comment",
-                    (requestId) =>
-                      discussions.relocate(id, selection, requestId),
-                  )
-                }
-              >
-                Move to selection
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="ghost"
-              size="compact"
-              onClick={() =>
-                void write(
-                  JSON.stringify(["relocate", id, null]),
-                  "move the comment",
-                  (requestId) => discussions.relocate(id, null, requestId),
-                )
-              }
-            >
-              Move to whole{" "}
-              {discussion.source.kind === "ticket_update" ? "update" : whole}
-            </Button>
-          </>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <IconButton label="More actions" size="icon-compact">
+                <DesktopIcon name="Ellipsis" />
+              </IconButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuItem onSelect={() => setCreating(true)}>
+                Create ticket
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
       </div>
-      {creating && !readOnly && (hidden <= 0 || entries.length > 0) && (
+      {creating && !readOnly && (
         <CreateTicketForm
           discussionId={id}
           conclusion={shown.at(-1)?.body ?? ""}
@@ -336,89 +464,111 @@ export function Thread({
           }}
         />
       )}
-      {showAll && !readOnly && (
-        <AskComposer
-          keptKey={id}
-          changeDocumentId={target.documentId}
-          target={target}
-          defaultAgentId={requests.at(-1)?.agent_id ?? null}
-          label="Your reply"
-          comment="Send reply"
-          value={reply}
-          onChange={setReply}
-          onComment={send}
-          onAsk={ask}
-          {...(discussion.source.kind === "attachment" && {
-            quotedFrom: "About this File",
-          })}
-          {...(kind === "plan" && { quotedFrom: "About this Plan" })}
-          placeholder="Reply"
+      {anchor && canSelect && (
+        <MoveDialog
+          open={moving}
+          onOpenChange={setMoving}
+          original={anchor.original_quote}
+          selection={selection}
+          whole={wholeName}
+          onMove={relocate}
         />
       )}
-    </li>
+    </PanelShell>
   );
 }
 
-export function Composer({
-  label,
-  submit,
-  value,
-  placeholder,
-  onChange,
-  onSubmit,
+/** An entry's time of day; an earlier day keeps its date. */
+function when(value: string) {
+  const at = new Date(value);
+  if (Number.isNaN(at.getTime())) return value;
+  return at.toDateString() === new Date().toDateString()
+    ? formatTime(at)
+    : at.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function Message({
+  entry,
+  previous,
+  requests,
+  agents,
   children,
-  suggestions,
-  actions,
-  blocked = false,
 }: {
-  /** The words are kept but cannot be sent as they stand. */
-  blocked?: boolean;
-  label: string;
-  submit: string;
-  value: string;
-  placeholder: string;
-  onChange: (value: string) => void;
-  onSubmit: () => Promise<void>;
+  entry: DiscussionEntry;
+  previous: DiscussionEntry | undefined;
+  requests: AgentRequest[];
+  agents: Agent[];
   children?: ReactNode;
-  /** Shown under the box, such as the Agents an "@" could mean. */
-  suggestions?: ReactNode;
-  /** Shown beside the submit button. */
-  actions?: ReactNode;
 }) {
-  const [busy, setBusy] = useState(false);
-  const send = async (event?: FormEvent) => {
-    event?.preventDefault();
-    if (busy || blocked || !value.trim()) return;
-    setBusy(true);
-    await onSubmit();
-    setBusy(false);
-  };
-  const keys = (event: KeyboardEvent) => {
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey))
-      void send(event);
-  };
+  const question = requests.find(
+    (request) => request.question_entry_id === entry.id,
+  );
+  const answer = requests.find(
+    (request) => request.answer_entry_id === entry.id,
+  );
+  const author = answer
+    ? (agents.find((agent) => agent.id === answer.agent_id) ?? {
+        id: answer.agent_id,
+        name: answer.agent_name,
+        handle: null,
+        avatar: "",
+      })
+    : entry.editing_agent
+      ? (agents.find((agent) => agent.name === entry.editing_agent) ?? {
+          id: entry.editing_agent,
+          name: entry.editing_agent,
+          handle: null,
+          avatar: "",
+        })
+      : null;
+  const asked =
+    question &&
+    (agents.find((agent) => agent.id === question.agent_id)?.handle ?? null);
+  const handle = asked ?? null;
+  // The chip says who was asked, so a typed handle is not said twice.
+  const body = handle
+    ? entry.body.replace(new RegExp(`^\\s*@${handle}\\s+`, "iu"), "")
+    : entry.body;
+  // A question put to an Agent right after one's own words continues them.
+  const continues =
+    question !== undefined &&
+    previous !== undefined &&
+    !previous.editing_agent &&
+    !requests.some((request) => request.answer_entry_id === previous.id);
+
   return (
-    <form className="document-discussions-composer" onSubmit={send}>
-      {children}
-      <Textarea
-        aria-label={label}
-        className="min-h-16"
-        value={value}
-        placeholder={placeholder}
-        onChange={(event) => onChange(event.target.value)}
-        onKeyDown={keys}
-      />
-      {suggestions}
-      <div className="document-discussion-actions document-discussions-submit">
-        {actions}
-        <Button
-          type="submit"
-          size="compact"
-          disabled={busy || blocked || !value.trim()}
-        >
-          {submit}
-        </Button>
+    <li className="discussion-message" data-continues={continues || undefined}>
+      <div className={continues ? "sr-only" : "discussion-author"}>
+        {author ? (
+          <AgentFace agent={author} />
+        ) : (
+          <span className="discussion-you" aria-hidden="true">
+            <DesktopIcon name="UserRound" />
+          </span>
+        )}
+        <Tooltip content={author?.name ?? "You"} overflowOnly>
+          <strong>{author?.name ?? "You"}</strong>
+        </Tooltip>
+        {author?.handle && (
+          <span className="discussion-muted">@{author.handle}</span>
+        )}
+        <Tooltip content={formatDateTime(entry.created_at)}>
+          <time dateTime={entry.created_at}>{when(entry.created_at)}</time>
+        </Tooltip>
       </div>
-    </form>
+      <div className="discussion-words">
+        <p>
+          {question && (
+            <>
+              <span className="discussion-mention">
+                @{handle ?? question.agent_name}
+              </span>{" "}
+            </>
+          )}
+          {body}
+        </p>
+        {children}
+      </div>
+    </li>
   );
 }

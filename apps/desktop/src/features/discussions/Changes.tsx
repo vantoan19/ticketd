@@ -4,6 +4,7 @@
  */
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { changes, type ChangeRequest } from "@/lib/api/discussion-changes";
 import type { DiscussionOutcome } from "@/lib/api/discussions";
@@ -120,6 +121,10 @@ export function Changes({
               : [];
           return (
             <li key={request.id}>
+              <h3>
+                <DesktopIcon name="FilePenLine" />
+                Requested change
+              </h3>
               <p>{summary(change)}</p>
               {files.length > 0 && (
                 <ul>
@@ -135,13 +140,13 @@ export function Changes({
                 <div className="document-discussion-actions">
                   <Button
                     type="button"
-                    variant="outline"
                     size="compact"
                     disabled={busy}
                     onClick={() =>
                       void record(request.id, check.revision, false)
                     }
                   >
+                    <DesktopIcon name="Check" />
                     Record as done
                   </Button>
                   <Button

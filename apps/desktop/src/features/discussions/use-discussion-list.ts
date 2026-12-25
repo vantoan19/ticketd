@@ -1,23 +1,17 @@
 /** One source's discussions: loading them, paging them and writing to them. */
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  discussions,
-  type Discussion,
-  type DiscussionPage,
-} from "@/lib/api/discussions";
+import { type Discussion, type DiscussionPage } from "@/lib/api/discussions";
 import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { useWorkspaceChange } from "@/lib/workspace-change";
-import { useVisible } from "@/lib/workspace-reads/visibility-context";
 
 export function useDiscussionList({
   sourceId,
   load,
   reloadKey = "",
   beforeWrite,
-  onScreen,
 }: {
   /** Null while there is nothing to discuss. */
   sourceId: string | null;
@@ -30,8 +24,6 @@ export function useDiscussionList({
   reloadKey?: string;
   /** Saves what is on screen, so a write sees the same source. */
   beforeWrite?: () => Promise<void>;
-  /** Whether the threads are being shown: an answer in one is then read. */
-  onScreen: boolean;
 }) {
   const changes = useWorkspaceChange();
   const [resolved, setResolved] = useState(false);
@@ -70,14 +62,6 @@ export function useDiscussionList({
       stale = true;
     };
   }, [sourceId, load, resolved, reloadKey, changes, version]);
-
-  // An answer on screen here is read in the discussion's Chat too.
-  const shown = useVisible() && onScreen;
-  useEffect(() => {
-    if (!shown || items.length === 0) return;
-    // A failure leaves the Chat unread, where it can still be read.
-    discussions.seen(items.map((item) => item.id)).catch(() => {});
-  }, [shown, items]);
 
   /** Runs one write. A retry of the same words reuses its request ID. */
   const write = async (
