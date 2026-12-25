@@ -153,8 +153,7 @@ export const LONG_LIST = 12;
 /**
  * Runs under what they ask of the person: going now, waiting on them, or over.
  * A run that needed attention and was dismissed, run again or taken over is
- * over. What needs the person comes first. `runs` arrive newest first, and the
- * groups keep that order, except Now:
+ * over. `runs` arrive newest first, and the groups keep that order, except Now:
  * there the running runs come first, then the queued ones in the order they
  * start, oldest first. An empty group is left out.
  */
@@ -174,7 +173,10 @@ export function runsByNeed<Run extends AutomationRun>(runs: Run[]) {
         ]
       : members;
   };
-  const order = ["Needs you", "Now", "Earlier"] as const;
+  const order =
+    runs.length > LONG_LIST
+      ? (["Needs you", "Now", "Earlier"] as const)
+      : (["Now", "Needs you", "Earlier"] as const);
   return order
     .map((label) => ({ label, runs: inGroup(label) }))
     .filter((group) => group.runs.length > 0);

@@ -204,8 +204,8 @@ test("every run is grouped by whether it is going, needs the person, or is over"
   expect(
     groups.map((group) => [group.label, group.runs.map((item) => item.id)]),
   ).toEqual([
-    ["Needs you", ["c"]],
     ["Now", ["d", "b"]],
+    ["Needs you", ["c"]],
     ["Earlier", ["a", "e"]],
   ]);
   // A run the person dismissed no longer needs them, and an empty group is left out.
