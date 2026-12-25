@@ -40,6 +40,8 @@ export type DesignViewerProps = {
   fallback?: ReactNode;
   /** Whether each destination's page is there yet; every one is by default. */
   frameStateOf?: ((id: string) => FrameState) | undefined;
+  /** Start with the outline beside the canvas. */
+  outline?: boolean;
 };
 
 /** A Design's screens, states and flows over the preview of one version. */
@@ -48,6 +50,7 @@ export function DesignViewer({
   versionId,
   fallback,
   frameStateOf,
+  outline = true,
 }: DesignViewerProps) {
   const { preview, retry } = useDesignPreview(artifactId, versionId);
   if (preview.state === "loading")
@@ -70,6 +73,7 @@ export function DesignViewer({
       design={status.design}
       session={session}
       frameStateOf={frameStateOf}
+      outline={outline}
     />
   );
 }
@@ -78,10 +82,12 @@ function Board({
   design,
   session,
   frameStateOf,
+  outline,
 }: {
   design: ArtifactDesign;
   session: HtmlPreviewSession;
   frameStateOf: DesignViewerProps["frameStateOf"];
+  outline: boolean;
 }) {
   const destinations = useMemo(() => destinationsOf(design), [design]);
   const reducer = useMemo(() => selectionReducer(design), [design]);
@@ -89,8 +95,9 @@ function Board({
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const { width } = useElementSize(root);
   const drawer = width > 0 && width < DRAWER_WIDTH;
-  // A drawer starts closed; beside the canvas the outline starts open.
-  const [pinned, setPinned] = useState(true);
+  // Until the person opens or closes it, it follows the room `outline` stands for.
+  const [chosen, setPinned] = useState<boolean | null>(null);
+  const pinned = chosen ?? outline;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [scale, setScale] = useState(1);

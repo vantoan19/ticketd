@@ -6,6 +6,8 @@ import { SpreadsheetArtifact } from "./spreadsheet-artifact";
 
 export interface ArtifactViewerProps {
   view: ArtifactView;
+  /** The library is out of the way. */
+  expanded: boolean;
 }
 
 /** The viewer of each type. A type without one shows its primary File's preview. */

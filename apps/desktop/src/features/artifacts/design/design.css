@@ -233,7 +233,11 @@
   padding: 48px 18px 66px;
 }
 .design-row-of-frames[data-single] {
-  padding: 20px 18px 18px;
+  padding-top: 20px;
+}
+/* Playback has no bar under it. */
+.design-row-of-frames[data-play] {
+  padding-bottom: 18px;
 }
 .design-connector {
   display: flex;
