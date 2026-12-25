@@ -2,7 +2,7 @@ import { primaryFile } from "./primary-file";
 import { PresentationViewer } from "./slides/PresentationViewer";
 import type { ArtifactViewerProps } from "./viewers";
 
-export function PresentationArtifact({ view }: ArtifactViewerProps) {
+export function PresentationArtifact({ view, entry }: ArtifactViewerProps) {
   const file = primaryFile(view);
   return (
     file && (
@@ -10,6 +10,7 @@ export function PresentationArtifact({ view }: ArtifactViewerProps) {
         artifactId={view.id}
         versionId={view.version_id}
         file={file}
+        entry={entry}
       />
     )
   );

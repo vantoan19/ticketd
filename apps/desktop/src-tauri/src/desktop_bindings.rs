@@ -13,10 +13,11 @@ use ticketd_core as core;
 use ts_rs::{Config, ExportError, TS};
 
 use crate::{
-    BridgeFailure, artifact_commands, attachment_commands, automation_commands, browser,
-    chat_commands, chat_view, chats, drive_commands, folder_probe, quick_capture,
-    quick_capture_prefs, restore_points, review_commands, screen_capture, source_commands,
-    sync_commands, terminal, ticket_agents, upgrade_progress, worktree_storage_commands,
+    BridgeFailure, artifact_commands, artifact_organize_commands, attachment_commands,
+    automation_commands, browser, chat_commands, chat_view, chats, drive_commands, folder_probe,
+    quick_capture, quick_capture_prefs, restore_points, review_commands, screen_capture,
+    source_commands, sync_commands, terminal, ticket_agents, upgrade_progress,
+    worktree_storage_commands,
 };
 
 fn export_bindings(config: &Config) -> Result<(), ExportError> {
@@ -108,6 +109,33 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         artifact_commands::ArtifactSaveInput,
         artifact_commands::ArtifactEditInput,
         artifact_commands::ArtifactVersionSave,
+        artifact_organize_commands::ArtifactOwnerInput,
+        artifact_organize_commands::ArtifactLinked,
+        artifact_organize_commands::ArtifactLinkTarget,
+        core::ArtifactResolution,
+        core::ArtifactTarget,
+        core::ArtifactCandidate,
+        core::ArtifactPlace,
+        core::ArtifactOlderCount,
+        core::ArtifactOlderFiles,
+        core::ArtifactOlderGroup,
+        core::ArtifactOlderExtra,
+        core::ArtifactOlderStep,
+        core::ArtifactOlderChoice,
+        core::ArtifactProposal,
+        core::ArtifactProposalOwner,
+        core::ArtifactProposalInput,
+        core::ArtifactProposalVersion,
+        core::ArtifactGroupingMember,
+        core::ArtifactGroupingResult,
+        core::ConfirmedGroup,
+        core::GroupStatus,
+        core::ArtifactGroupingUndo,
+        core::UndoneArtifact,
+        core::UndoStatus,
+        core::ArtifactGrouping,
+        core::GroupedArtifact,
+        core::ArtifactViewPin,
     );
 
     // The Artifact library.

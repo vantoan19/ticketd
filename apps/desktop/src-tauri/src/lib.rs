@@ -4,6 +4,7 @@ mod command_dispatch;
 
 mod agent_skills;
 mod artifact_commands;
+mod artifact_organize_commands;
 mod artifact_view_commands;
 mod attachment_commands;
 mod attachment_media;

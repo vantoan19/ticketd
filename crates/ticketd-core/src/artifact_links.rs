@@ -92,6 +92,7 @@ pub enum ArtifactPin {
     Version(String),
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ArtifactCandidate {
     pub version_id: String,
@@ -99,6 +100,7 @@ pub struct ArtifactCandidate {
 }
 
 /// What following a reference reaches.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum ArtifactTarget {
@@ -119,6 +121,7 @@ pub enum ArtifactTarget {
     Missing,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ArtifactResolution {
     pub artifact_id: String,

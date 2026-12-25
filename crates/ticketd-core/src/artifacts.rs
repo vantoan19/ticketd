@@ -11,6 +11,7 @@ use std::{
 };
 
 pub(crate) mod grouping;
+pub(crate) mod older;
 mod suggest;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -42,7 +43,7 @@ pub use release::{
 pub use review::{ArtifactAcceptance, ArtifactAvailability, ArtifactReview, MissingArtifactMember};
 pub use view::{
     ArtifactContinuation, ArtifactSaveOptions, ArtifactView, ArtifactViewApproval,
-    ArtifactViewFile, ArtifactViewLink,
+    ArtifactViewFile, ArtifactViewLink, ArtifactViewPin,
 };
 pub use view_history::{ArtifactViewAcceptance, ArtifactViewVersion};
 

@@ -28,6 +28,10 @@ pub use artifacts::grouping::{
     ArtifactProposalVersion, ArtifactSuggestionScope, ArtifactSuggestions, ConfirmedGroup,
     GroupStatus, GroupedArtifact, UndoStatus, UndoneArtifact,
 };
+pub use artifacts::older::{
+    ArtifactOlderChoice, ArtifactOlderCount, ArtifactOlderExtra, ArtifactOlderFiles,
+    ArtifactOlderGroup, ArtifactOlderStep,
+};
 pub use artifacts::{
     ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, DesignDestination, DesignFlow,
     DesignScreen, DesignState,
@@ -39,7 +43,7 @@ pub use artifacts::{
     ArtifactReleaseOutcome, ArtifactReleaseStatus, ArtifactReview, ArtifactRevision, ArtifactSave,
     ArtifactSaveOptions, ArtifactSaveStatus, ArtifactSource, ArtifactStart, ArtifactType,
     ArtifactVersion, ArtifactVersionCleanup, ArtifactView, ArtifactViewAcceptance,
-    ArtifactViewApproval, ArtifactViewFile, ArtifactViewLink, ArtifactViewVersion,
+    ArtifactViewApproval, ArtifactViewFile, ArtifactViewLink, ArtifactViewPin, ArtifactViewVersion,
     MissingArtifactMember, NewArtifact, NewArtifactMember,
 };
 pub use office::{

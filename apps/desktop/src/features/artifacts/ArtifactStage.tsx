@@ -8,7 +8,9 @@ function PrimaryFile({ view }: Pick<ArtifactViewerProps, "view">) {
 }
 
 export function ArtifactStage(props: ArtifactViewerProps) {
-  const { view } = props;
+  const { view, entry } = props;
   const Viewer = artifactViewers[view.artifact_type] ?? PrimaryFile;
-  return <Viewer key={`${view.id}~${view.version_id}`} {...props} />;
+  // A link to another place in the same version opens the viewer anew.
+  const place = entry ? JSON.stringify(entry) : "";
+  return <Viewer key={`${view.id}~${view.version_id}${place}`} {...props} />;
 }
