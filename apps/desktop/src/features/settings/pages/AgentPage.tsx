@@ -113,7 +113,7 @@ function CodexPage({
 }: {
   agent: HarnessStatus | undefined;
   onBack: () => void;
-  checkAgain: () => void;
+  checkAgain: () => void | Promise<void>;
 }) {
   const [defaultAccount, setDefaultAccount] = useState<CodexAccount | null>();
   const ready = Boolean(agent?.usable);

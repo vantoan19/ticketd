@@ -22,6 +22,7 @@ mod host;
 mod host_script;
 mod install;
 mod json_rpc;
+mod monitor;
 mod outcome;
 mod persistence;
 mod preview;
@@ -50,7 +51,6 @@ mod testing;
 mod tool_steps;
 mod turn_ending;
 mod unattended;
-mod usage_cache;
 mod wire;
 mod write_credit;
 
@@ -75,6 +75,8 @@ pub use unattended::TurnEnd;
 /// Model catalogs can change server-side while the CLI version stays the same.
 pub const OPTIONS_TTL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
-pub use usage_cache::{
-    HarnessUsageUpdate, USAGE_CACHE_TTL, USAGE_FAILURE_BACKOFF_MAX, UsageTarget,
+pub use monitor::{
+    HarnessMonitor, HarnessSnapshot, HarnessUsageUpdate, PAUSED_ACCOUNT_REASON,
+    READINESS_RETRY_DELAY, READINESS_TTL, REMOVED_ACCOUNT_REASON, TargetCatalogSnapshot,
+    TargetState, TargetUsageSnapshot, USAGE_CACHE_TTL, USAGE_FAILURE_BACKOFF_MAX, UsageTarget,
 };

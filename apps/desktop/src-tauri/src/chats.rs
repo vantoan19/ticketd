@@ -1511,10 +1511,11 @@ impl Chats {
         if let Some(host) = host.as_ref() {
             return Ok((host.clone(), generation));
         }
-        let started = ChatHost::with_context(
+        let started = ChatHost::with_context_and_locator(
             self.open_workspace.clone(),
             self.adapters.clone(),
             self.context.clone(),
+            Arc::clone(&self.locator),
         )?;
         *host = Some(started.clone());
         drop(host);

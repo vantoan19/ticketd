@@ -390,6 +390,7 @@ export function CodexSystemLogin({
           <NamedCodexAccount
             key={account.id}
             account={account}
+            checkAgain={checkAgain}
             usage={meter(account)}
             readiness={profiles.get(account.id)?.status ?? undefined}
             isDefault={defaultAccount === account.id}
@@ -503,6 +504,7 @@ function AccountMenu({
 
 function NamedCodexAccount({
   account,
+  checkAgain,
   defaultAction,
   isDefault,
   removalDisabled,
@@ -513,6 +515,7 @@ function NamedCodexAccount({
   readiness,
 }: {
   account: CodexAccount;
+  checkAgain: () => void | Promise<void>;
   usage: React.ReactNode;
   readiness: HarnessStatus | undefined;
   defaultAction: React.ReactNode;
@@ -522,7 +525,7 @@ function NamedCodexAccount({
   onRemove: () => Promise<void>;
   onButton: (button: HTMLButtonElement | null) => void;
 }) {
-  const { phase, busy, canCancel, signIn, cancel } = useCodexSignIn(() => {});
+  const { phase, busy, canCancel, signIn, cancel } = useCodexSignIn(checkAgain);
   const actions = useRef<HTMLButtonElement>(null);
   const [confirming, setConfirming] = useState(false);
   const [removeFailure, setRemoveFailure] = useState<FailureDescription>();

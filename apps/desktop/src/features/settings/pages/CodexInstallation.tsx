@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Download, Monitor } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -69,7 +69,7 @@ function installationStore() {
     },
     install(
       operation: Operation,
-      checkAgain: () => void,
+      checkAgain: () => void | Promise<void>,
       namedFallback: boolean,
     ) {
       if (action.status === "working") return;
@@ -81,7 +81,7 @@ function installationStore() {
       }).then(
         (result) => {
           setAction({ ...result, ...target });
-          if (result.status === "installed") checkAgain();
+          if (result.status === "installed") void checkAgain();
         },
         () =>
           setAction({
@@ -116,7 +116,7 @@ export function CodexInstallation({
   checkAgain,
 }: {
   agent: HarnessStatus;
-  checkAgain: () => void;
+  checkAgain: () => void | Promise<void>;
 }) {
   const [info, setInfo] = useState<CodexInstallationInfo | null | undefined>();
   const client = useChatClient();
@@ -128,7 +128,16 @@ export function CodexInstallation({
   const action = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const installed = action.status === "installed";
   const [check, setCheck] = useState(0);
+  const recheckSeq = useRef(0);
+  const mounted = useRef(true);
   const { path, version } = agent;
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let current = true;
@@ -170,8 +179,13 @@ export function CodexInstallation({
   const line = agentLine(agent);
 
   function recheck() {
-    setCheck((current) => current + 1);
-    checkAgain();
+    const seq = ++recheckSeq.current;
+    const settle = () => {
+      if (mounted.current && seq === recheckSeq.current) {
+        setCheck((current) => current + 1);
+      }
+    };
+    void Promise.resolve(checkAgain()).then(settle, settle);
   }
 
   const installing =

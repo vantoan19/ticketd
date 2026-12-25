@@ -191,6 +191,10 @@ impl HarnessAdapter for ClaudeAdapter {
         attachment_refusal(attachments)
     }
 
+    fn combines_readiness_and_usage(&self) -> bool {
+        true
+    }
+
     async fn probe_target(&self, target: crate::HarnessTarget) -> crate::TargetProbe {
         if let Err(reason) = self.validate_target(target) {
             return crate::TargetProbe {

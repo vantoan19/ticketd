@@ -149,7 +149,7 @@ pub async fn codex_sign_in(
     } else if let Some(name) = name {
         let accounts =
             CodexAccounts::local().ok_or("Could not find the local Codex accounts folder.")?;
-        accounts
+        let outcome = accounts
             .add(&adapter, &name, cancel, open_browser)
             .await
             .map_err(|error| {
@@ -158,7 +158,11 @@ pub async fn codex_sign_in(
                 } else {
                     "Could not save the Codex account on this computer.".to_owned()
                 }
-            })
+            })?;
+        if outcome == CodexSignIn::SignedIn {
+            bridge.chats().notify_codex_account_added();
+        }
+        Ok(outcome)
     } else {
         let _check = LoginCheck::pause(bridge.chats(), None);
         Ok(adapter.sign_in(cancel, open_browser).await)

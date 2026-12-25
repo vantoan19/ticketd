@@ -574,6 +574,8 @@ pub(crate) struct Supervisor {
     views: Views,
     workspace_generation: u64,
     adapter: Option<Arc<dyn HarnessAdapter>>,
+    harness_target: Option<crate::HarnessTarget>,
+    monitor: Arc<crate::HarnessMonitor>,
     context: Option<ContextSource>,
     /// Set for the Chat of an Automation run: every session opens with these settings.
     unattended: Option<Arc<UnattendedChat>>,
@@ -694,12 +696,14 @@ fn prompt_admission_refused(refusal: &Refusal) -> bool {
 }
 
 impl Supervisor {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn spawn(
         chat: &Chat,
         persistence: Arc<Persistence>,
         adapter: Option<Arc<dyn HarnessAdapter>>,
         context: Option<ContextSource>,
         board: Arc<Board>,
+        monitor: Arc<crate::HarnessMonitor>,
         unattended: Option<Arc<UnattendedChat>>,
         lifecycle: Arc<HostLifecycle>,
     ) -> CommandSender {
@@ -709,6 +713,7 @@ impl Supervisor {
             adapter,
             context,
             board,
+            monitor,
             unattended,
             lifecycle,
         );
@@ -717,12 +722,14 @@ impl Supervisor {
         sender
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn new(
         chat: &Chat,
         persistence: Arc<Persistence>,
         adapter: Option<Arc<dyn HarnessAdapter>>,
         context: Option<ContextSource>,
         board: Arc<Board>,
+        monitor: Arc<crate::HarnessMonitor>,
         unattended: Option<Arc<UnattendedChat>>,
         lifecycle: Arc<HostLifecycle>,
     ) -> (Self, CommandSender) {
@@ -738,6 +745,10 @@ impl Supervisor {
                 .as_ref()
                 .map(|unattended| unattended.settings.run_id.as_str()),
         );
+        let harness_target = adapter.as_ref().map(|adapter| crate::HarnessTarget {
+            harness_id: adapter.harness().key.as_str(),
+            profile_id: chat.codex_account.as_ref().map(|account| account.id),
+        });
         let supervisor = Self {
             span,
             chat_id: chat.id.clone(),
@@ -749,6 +760,8 @@ impl Supervisor {
             views: Views::new(),
             workspace_generation: lifecycle.workspace_generation(),
             adapter,
+            harness_target,
+            monitor,
             context,
             unattended,
             board,
@@ -4773,8 +4786,11 @@ impl Supervisor {
                     });
                 }
             }
-            // Wired into HarnessMonitor in S5.
-            EventKind::RateLimitsUpdated(_) => {}
+            EventKind::RateLimitsUpdated(update) => {
+                if let Some(target) = self.harness_target {
+                    self.monitor.ingest_live_rate_limits(target, update);
+                }
+            }
             EventKind::Compacted => {
                 if let Some(runtime) = &mut self.runtime {
                     let at = Some(now_millis());
@@ -6088,12 +6104,17 @@ mod tests {
             reader,
             store,
         );
+        let monitor = Arc::new(crate::HarnessMonitor::new(
+            Vec::new(),
+            crate::cli::Locator::shared(),
+        ));
         let (supervisor, _) = Supervisor::new(
             &chat,
             persistence,
             Some(Arc::new(fake)),
             None,
             Arc::new(Board::new()),
+            monitor,
             None,
             lifecycle,
         );

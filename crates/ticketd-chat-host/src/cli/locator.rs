@@ -726,8 +726,6 @@ impl Locator {
 
     /// Reads the last-known non-sensitive picker metadata snapshot for `harness_id`.
     /// Entries loaded from disk are marked `stale: true` until confirmed live.
-    // Cold-paint hydration in HarnessMonitor consumes this in the next slice.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn picker_metadata(&self, harness_id: &str) -> Option<LoadedPickerMetadata> {
         lock(&self.state).picker_metadata.get(harness_id).cloned()
     }

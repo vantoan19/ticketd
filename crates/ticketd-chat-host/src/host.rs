@@ -18,9 +18,9 @@ use tokio::sync::{Mutex as AsyncMutex, broadcast, oneshot, watch};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use crate::StopReason;
+use crate::monitor::{HarnessMonitor, HarnessUsageUpdate};
 use crate::supervisor::{Command, CommandSender, Reply, Supervisor, bounded_close};
 use crate::unattended::{UnattendedChat, set_aside_first_message};
-use crate::usage_cache::{HarnessUsageUpdate, UsageCache};
 use crate::{
     ContextUsage, HarnessAdapter, HarnessCommand, HarnessOptions, HarnessRuntime, HarnessSettings,
     HarnessUsage, Inspection, InteractionAnswer, InteractionKind, Problem, ProblemKind, SettingKey,
@@ -453,7 +453,7 @@ struct Inner {
     context: Option<ContextSource>,
     board: Arc<Board>,
     adapters: HashMap<&'static str, Arc<dyn HarnessAdapter>>,
-    usage_cache: Arc<UsageCache>,
+    monitor: Arc<HarnessMonitor>,
     chats: Mutex<HashMap<String, CommandSender>>,
     journal_rebind: RwLock<()>,
     /// The settings of each Chat that is running unattended, read when its
@@ -685,20 +685,59 @@ impl ChatHost {
         adapters: Vec<Arc<dyn HarnessAdapter>>,
         context: Option<ContextSource>,
     ) -> Result<Self, HostError> {
-        Self::with_durable_store(
+        Self::with_context_and_locator(
             open_workspace,
             adapters,
             context,
+            crate::cli::Locator::shared(),
+        )
+    }
+
+    /// As `with_context`, sharing the supplied [`crate::cli::Locator`] with
+    /// [`HarnessMonitor`].
+    pub fn with_context_and_locator(
+        open_workspace: WorkspaceOpener,
+        adapters: Vec<Arc<dyn HarnessAdapter>>,
+        context: Option<ContextSource>,
+        locator: Arc<crate::cli::Locator>,
+    ) -> Result<Self, HostError> {
+        Self::with_durable_store_and_locator(
+            open_workspace,
+            adapters,
+            context,
+            locator,
             crate::persistence::MAX_PENDING_BYTES,
             #[cfg(any(test, feature = "test-support"))]
             None,
         )
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn with_durable_store(
         open_workspace: WorkspaceOpener,
         adapters: Vec<Arc<dyn HarnessAdapter>>,
         context: Option<ContextSource>,
+        max_bytes: usize,
+        #[cfg(any(test, feature = "test-support"))] before_cleanup: Option<
+            crate::persistence::BeforeCleanup,
+        >,
+    ) -> Result<Self, HostError> {
+        Self::with_durable_store_and_locator(
+            open_workspace,
+            adapters,
+            context,
+            crate::cli::Locator::shared(),
+            max_bytes,
+            #[cfg(any(test, feature = "test-support"))]
+            before_cleanup,
+        )
+    }
+
+    pub(crate) fn with_durable_store_and_locator(
+        open_workspace: WorkspaceOpener,
+        adapters: Vec<Arc<dyn HarnessAdapter>>,
+        context: Option<ContextSource>,
+        locator: Arc<crate::cli::Locator>,
         max_bytes: usize,
         #[cfg(any(test, feature = "test-support"))] before_cleanup: Option<
             crate::persistence::BeforeCleanup,
@@ -711,7 +750,14 @@ impl ChatHost {
             #[cfg(any(test, feature = "test-support"))]
             before_cleanup,
         )?);
-        Self::start(open_workspace, adapters, context, &mut workspace, store)
+        Self::start(
+            open_workspace,
+            adapters,
+            context,
+            locator,
+            &mut workspace,
+            store,
+        )
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -722,13 +768,21 @@ impl ChatHost {
         store: Box<dyn crate::persistence::PendingStore>,
     ) -> Result<Self, HostError> {
         let mut workspace = open_workspace()?;
-        Self::start(open_workspace, adapters, context, &mut workspace, store)
+        Self::start(
+            open_workspace,
+            adapters,
+            context,
+            crate::cli::Locator::shared(),
+            &mut workspace,
+            store,
+        )
     }
 
     fn start(
         open_workspace: WorkspaceOpener,
         adapters: Vec<Arc<dyn HarnessAdapter>>,
         context: Option<ContextSource>,
+        locator: Arc<crate::cli::Locator>,
         workspace: &mut WorkspaceGuard,
         mut store: Box<dyn crate::persistence::PendingStore>,
     ) -> Result<Self, HostError> {
@@ -740,6 +794,7 @@ impl ChatHost {
             workspace.chat_receipt_reader(),
             store,
         );
+        let monitor = Arc::new(HarnessMonitor::new(adapters.clone(), locator));
         Ok(Self {
             inner: Arc::new(Inner {
                 open_workspace,
@@ -750,7 +805,7 @@ impl ChatHost {
                     .into_iter()
                     .map(|adapter| (adapter.harness().key.as_str(), adapter))
                     .collect(),
-                usage_cache: Arc::new(UsageCache::default()),
+                monitor,
                 chats: Mutex::new(HashMap::new()),
                 journal_rebind: RwLock::new(()),
                 unattended: Mutex::new(HashMap::new()),
@@ -759,6 +814,12 @@ impl ChatHost {
                 lifecycle,
             }),
         })
+    }
+
+    /// Deep device-local monitor owning readiness, usage, coalesced options/skills
+    /// caching, cold-paint hydration, and live mid-turn usage ingestion.
+    pub fn monitor(&self) -> &Arc<HarnessMonitor> {
+        &self.inner.monitor
     }
 
     /// Live state of every Chat that has a supervisor. A Chat that is absent is idle
@@ -840,8 +901,8 @@ impl ChatHost {
         fingerprint: u64,
     ) {
         self.inner
-            .usage_cache
-            .bind_executable(target, path, fingerprint);
+            .monitor
+            .bind_usage_executable(target.into(), path, fingerprint);
     }
 
     /// Closes any cached warm helper process bound to `target`.
@@ -889,16 +950,10 @@ impl ChatHost {
         target: crate::UsageTarget,
         force: bool,
     ) -> Result<HarnessUsage, HostError> {
-        let adapter = self
-            .inner
-            .adapters
-            .get(target.harness_id)
-            .ok_or_else(|| HostError::HarnessUnavailable(target.harness_id.to_owned()))?;
-        Ok(self
-            .inner
-            .usage_cache
-            .read(target, adapter.clone(), force)
-            .await)
+        if !self.inner.adapters.contains_key(target.harness_id) {
+            return Err(HostError::HarnessUnavailable(target.harness_id.to_owned()));
+        }
+        Ok(self.inner.monitor.read_usage(target.into(), force).await)
     }
 
     pub fn trigger_usage_refresh(&self, harness: &str) {
@@ -908,18 +963,14 @@ impl ChatHost {
     }
 
     pub fn trigger_target_usage(&self, target: crate::UsageTarget) {
-        if let Some(adapter) = self.inner.adapters.get(target.harness_id) {
-            self.inner
-                .usage_cache
-                .trigger_refresh(target, adapter.clone());
-        }
+        self.inner.monitor.trigger_usage(target.into());
     }
 
     pub fn cached_usage(&self, harness: &str) -> Option<HarnessUsage> {
         let (&key, _) = self.inner.adapters.get_key_value(harness)?;
         self.inner
-            .usage_cache
-            .cached(crate::UsageTarget::system(key))
+            .monitor
+            .cached_usage(crate::HarnessTarget::system(key))
     }
 
     pub fn usage_generation(&self, harness: &str) -> u64 {
@@ -932,11 +983,11 @@ impl ChatHost {
     }
 
     pub fn target_usage_generation(&self, target: crate::UsageTarget) -> u64 {
-        self.inner.usage_cache.generation(target)
+        self.inner.monitor.usage_generation(target.into())
     }
 
     pub fn cached_usages(&self) -> Vec<HarnessUsageUpdate> {
-        self.inner.usage_cache.cached_all()
+        self.inner.monitor.cached_usages()
     }
 
     pub fn usage_due_harnesses(&self, keys: &[&'static str], now: Instant) -> Vec<&'static str> {
@@ -956,7 +1007,13 @@ impl ChatHost {
         targets: &[crate::UsageTarget],
         now: Instant,
     ) -> Vec<crate::UsageTarget> {
-        self.inner.usage_cache.due_harnesses(targets, now)
+        let mapped: Vec<crate::HarnessTarget> = targets.iter().copied().map(Into::into).collect();
+        self.inner
+            .monitor
+            .due_usage_targets(&mapped, now)
+            .into_iter()
+            .map(Into::into)
+            .collect()
     }
 
     pub fn next_usage_refresh_at(&self, keys: &[&'static str], now: Instant) -> Option<Instant> {
@@ -973,7 +1030,8 @@ impl ChatHost {
         targets: &[crate::UsageTarget],
         now: Instant,
     ) -> Option<Instant> {
-        self.inner.usage_cache.next_refresh_at(targets, now)
+        let mapped: Vec<crate::HarnessTarget> = targets.iter().copied().map(Into::into).collect();
+        self.inner.monitor.next_usage_refresh_at(&mapped, now)
     }
 
     pub fn invalidate_usage(&self, harness: &str) {
@@ -983,23 +1041,23 @@ impl ChatHost {
     }
 
     pub fn invalidate_target_usage(&self, target: crate::UsageTarget) {
-        self.inner.usage_cache.invalidate(target);
+        self.inner.monitor.invalidate_target_usage(target.into());
     }
 
     /// Clears all cached usage readings.
     pub fn invalidate_all_usage(&self) {
-        self.inner.usage_cache.invalidate_all();
+        self.inner.monitor.invalidate_all_usage();
     }
 
-    /// Subscribes to settled harness usage updates published by the host cache.
+    /// Subscribes to settled harness usage updates published by the host monitor.
     pub fn subscribe_usage(&self) -> broadcast::Receiver<HarnessUsageUpdate> {
-        self.inner.usage_cache.subscribe()
+        self.inner.monitor.subscribe_usage()
     }
 
     /// Fires whenever a usage probe finishes without publishing a cache update so the
     /// scheduler re-evaluates its deadline instead of parking indefinitely.
     pub fn subscribe_usage_activity(&self) -> watch::Receiver<u64> {
-        self.inner.usage_cache.subscribe_activity()
+        self.inner.monitor.subscribe_usage_activity()
     }
 
     /// Takes a cache snapshot and subscribes only to updates following it.
@@ -1009,21 +1067,21 @@ impl ChatHost {
         Vec<HarnessUsageUpdate>,
         broadcast::Receiver<HarnessUsageUpdate>,
     ) {
-        self.inner.usage_cache.snapshot_and_updates()
+        self.inner.monitor.usage_snapshot_and_updates()
     }
 
     /// Records that a login check finished successfully without changing the executable binding.
     pub fn confirm_usage_login(&self, target: crate::UsageTarget) {
-        self.inner.usage_cache.confirm_login(target);
+        self.inner.monitor.confirm_usage_login(target.into());
     }
 
     pub fn usage_login_is_current(&self, update: &HarnessUsageUpdate) -> bool {
-        self.inner.usage_cache.login_is_current(update)
+        self.inner.monitor.usage_login_is_current(update)
     }
 
     /// Invalidates usage only if this sign-in failure is still the latest observation.
     pub fn invalidate_current_usage_login(&self, update: &HarnessUsageUpdate) -> Option<u64> {
-        self.inner.usage_cache.invalidate_current_login(update)
+        self.inner.monitor.invalidate_current_usage_login(update)
     }
 
     /// A snapshot and the updates that follow it. Attaching never starts a harness.
@@ -1960,6 +2018,7 @@ impl ChatHost {
             adapter,
             self.inner.context.clone(),
             self.inner.board.clone(),
+            self.inner.monitor.clone(),
             unattended,
             self.inner.lifecycle.clone(),
         )

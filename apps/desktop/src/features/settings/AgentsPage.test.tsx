@@ -14,7 +14,9 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   ChatClientContext,
   type HarnessOptions,
+  type HarnessStatus,
 } from "@/features/chats/client";
+import { CodexInstallation } from "@/features/settings/pages/CodexInstallation";
 import {
   createMockChatClient,
   HARNESS_OPTIONS,
@@ -1037,4 +1039,59 @@ test("AgentPage waits 300 ms before showing Checking Codex, agent skeletons, or 
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("CodexInstallation Check again waits for checkAgain before refetching and avoids overlapping races", async () => {
+  let infoCalls = 0;
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd !== "codex_installation") return null;
+    infoCalls += 1;
+    return {
+      recommended_version: "0.169.0",
+      managed_executable: "/local/ticketd/bin/codex",
+      update: { status: "unavailable" },
+    };
+  });
+  const firstRecheck = deferred<void>();
+  const secondRecheck = deferred<void>();
+  let calls = 0;
+  const checkAgain = vi.fn(() => {
+    calls += 1;
+    return calls === 1 ? firstRecheck.promise : secondRecheck.promise;
+  });
+  const agent = {
+    id: "codex",
+    name: "Codex",
+    status: "not_signed_in",
+    usable: false,
+    version: "0.168.0",
+    path: "/opt/homebrew/bin/codex",
+    command: "codex login",
+    sign_in_command: "codex login",
+    supports_usage: false,
+    usage_generation: 0,
+  } as unknown as HarnessStatus;
+  render(
+    <ChatClientContext.Provider value={spied()}>
+      <CodexInstallation agent={agent} checkAgain={checkAgain} />
+    </ChatClientContext.Provider>,
+  );
+  const installation = await screen.findByRole("region", {
+    name: "Installation",
+  });
+  const checkAgainBtn = await within(installation).findByRole("button", {
+    name: "Check again",
+  });
+  await waitFor(() => expect(infoCalls).toBe(1));
+
+  fireEvent.click(checkAgainBtn);
+  fireEvent.click(checkAgainBtn);
+  expect(checkAgain).toHaveBeenCalledTimes(2);
+  expect(infoCalls).toBe(1);
+
+  await act(async () => firstRecheck.resolve());
+  expect(infoCalls).toBe(1);
+
+  await act(async () => secondRecheck.resolve());
+  await waitFor(() => expect(infoCalls).toBe(2));
 });

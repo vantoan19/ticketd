@@ -993,6 +993,14 @@ impl HarnessAdapter for CodexAdapter {
         None
     }
 
+    fn supports_profiles(&self) -> bool {
+        true
+    }
+
+    fn combines_readiness_and_usage(&self) -> bool {
+        true
+    }
+
     fn validate_target(&self, target: crate::HarnessTarget) -> Result<(), String> {
         if target.harness_id != self.harness().key.as_str() {
             return Err(format!(

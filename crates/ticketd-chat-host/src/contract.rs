@@ -1556,6 +1556,16 @@ pub trait HarnessAdapter: Send + Sync {
         (!attachments.is_empty()).then_some(Refusal::Unsupported)
     }
 
+    /// Whether this harness supports device-local named account profiles.
+    fn supports_profiles(&self) -> bool {
+        false
+    }
+
+    /// Whether [`Self::probe_target`] combines readiness and usage in a single pass.
+    fn combines_readiness_and_usage(&self) -> bool {
+        false
+    }
+
     /// Validates that `target` names this adapter and (when unsupported) no profile.
     fn validate_target(&self, target: HarnessTarget) -> Result<(), String> {
         if target.harness_id != self.harness().key.as_str() {
@@ -1565,7 +1575,7 @@ pub trait HarnessAdapter: Send + Sync {
                 self.harness().key.as_str()
             ));
         }
-        if target.profile_id.is_some() {
+        if target.profile_id.is_some() && !self.supports_profiles() {
             return Err(format!(
                 "{} does not support named account profiles",
                 self.harness().name
