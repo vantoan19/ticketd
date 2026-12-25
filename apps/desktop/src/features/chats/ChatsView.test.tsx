@@ -3742,7 +3742,7 @@ test("Antigravity's native quota diagnostic is shown once with both failure stat
   expect(conversation().getByText(diagnostic.trim())).toBeTruthy();
   expect(
     conversation().getByText(
-      "This turn failed. What it finished before that is kept.",
+      "Stopped at your usage limit. Edits already made are kept.",
     ),
   ).toBeTruthy();
   expect(notice.textContent).toContain("Antigravity reached your usage limit");
@@ -7260,10 +7260,10 @@ test("the notice, the request and the message box are one tray; options carry no
   expect(tray).not.toBeNull();
   expect(within(tray).getByText(/^It didn't say when it resets/)).toBeTruthy();
   expect(within(tray).getByLabelText(/^Answer/)).toBeTruthy();
-  // It needs the person, so its title wears the attention dot (CH-35).
+  // A usage limit ends by itself, so its title has no attention dot (CH-35).
   expect(
     within(tray).getByRole("alert").querySelector('[data-slot="status-dot"]'),
-  ).not.toBeNull();
+  ).toBeNull();
   const option = within(tray).getByRole("button", { name: /^Fail open/ });
   expect(option.textContent).toBe(
     "Fail openLet logins through and log a warning",

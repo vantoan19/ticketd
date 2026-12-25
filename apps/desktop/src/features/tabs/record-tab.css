@@ -799,6 +799,9 @@
 .plan-workspace .record-tab-ticket-body .ticket-decision-lip .ui-card-footer {
   min-height: 32px;
 }
+.plan-workspace .record-tab-ticket-body .ticket-decision-lip .ui-button {
+  font-weight: 400;
+}
 .plan-workspace
   .record-tab-ticket-body
   .ticket-decision-card
