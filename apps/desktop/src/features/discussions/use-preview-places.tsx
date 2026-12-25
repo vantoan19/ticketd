@@ -12,6 +12,7 @@ import type { PdfPlacing, PdfReader } from "@/features/attachments/PdfStage";
 import type { Discussion, FileLocator } from "@/lib/api/discussions";
 import { currentMs, seekTo, type MediaPlacing } from "./media-player";
 import { formatTime, type TimeSpan } from "./media-time";
+import { useSteady } from "@/lib/steady";
 import { placeName } from "./place-words";
 import { RegionLayer } from "./RegionLayer";
 import type { Region } from "./region";
@@ -39,7 +40,13 @@ export function usePreviewPlaces({
   onPin,
   draft,
   setDraft,
+  numberOf,
+  onPickCancel,
 }: {
+  /** The number a discussion's pin carries; its place in the list by default. */
+  numberOf?: ((item: Discussion, items: Discussion[]) => number) | undefined;
+  /** Told when picking a place is given up. */
+  onPickCancel?: (() => void) | undefined;
   /** The place picked for the comment being written, kept by the caller. */
   draft: FileLocator | null;
   setDraft: (draft: FileLocator | null) => void;
@@ -79,12 +86,37 @@ export function usePreviewPlaces({
     setPicking(false);
     setNote(null);
     setSeek(null);
+    // A place asked for on other bytes is not looked for in these.
+    setPdfShow(null);
+    setHtmlShow(null);
   }
   const onReader = useCallback(
     (next: PdfReader | null) => setReader(() => next),
     [],
   );
   const lost = () => setNote("Couldn’t find this place in the preview.");
+
+  // Handed to the preview, so each stays the same function between renders.
+  const onShown = useSteady((found: boolean) => {
+    if (!found) lost();
+  });
+  const cancel = useSteady(() => {
+    setPicking(false);
+    onPickCancel?.();
+  });
+  const onPicked = useSteady(
+    (place: Parameters<HtmlPlacing["onPicked"]>[0]) => {
+      setPicking(false);
+      setDraft({ kind: "html_passage", ...place });
+    },
+  );
+  const onPickEnded = useSteady(
+    (reason: Parameters<HtmlPlacing["onPickEnded"]>[0]) => {
+      if (reason !== "unavailable") return cancel();
+      setPicking(false);
+      setNote("Nothing to pick in this report.");
+    },
+  );
 
   const pickRegion = async (page: number, region: Region) => {
     setPicking(false);
@@ -99,9 +131,7 @@ export function usePreviewPlaces({
       ? {
           onReader,
           show: pdfShow,
-          onShown: (found) => {
-            if (!found) lost();
-          },
+          onShown,
           overlay: (page, current) => {
             const pins = items.flatMap((item, index) => {
               const locator = item.file?.pinned.locator;
@@ -109,7 +139,13 @@ export function usePreviewPlaces({
                 locator.page === page &&
                 !item.resolved_at &&
                 onScreen(item)
-                ? [{ id: item.id, number: index + 1, region: rect(locator) }]
+                ? [
+                    {
+                      id: item.id,
+                      number: numberOf?.(item, items) ?? index + 1,
+                      region: rect(locator),
+                    },
+                  ]
                 : [];
             });
             return (
@@ -124,7 +160,7 @@ export function usePreviewPlaces({
                     : null
                 }
                 onPick={(region) => void pickRegion(page, region)}
-                onCancel={() => setPicking(false)}
+                onCancel={cancel}
               />
             );
           },
@@ -136,18 +172,9 @@ export function usePreviewPlaces({
       ? {
           picking,
           show: htmlShow,
-          onPicked: (place) => {
-            setPicking(false);
-            setDraft({ kind: "html_passage", ...place });
-          },
-          onPickEnded: (reason) => {
-            setPicking(false);
-            if (reason === "unavailable")
-              setNote("Nothing to pick in this report.");
-          },
-          onShown: (found) => {
-            if (!found) lost();
-          },
+          onPicked,
+          onPickEnded,
+          onShown,
         }
       : undefined;
 

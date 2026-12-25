@@ -126,21 +126,7 @@
   border-radius: var(--radius);
   color: var(--muted-foreground);
 }
-/* The reviewed place above its thread, and why its pin is not on screen. */
-.artifact-discussions .discussion-body:not(:has(> .artifact-notes)) {
-  padding-top: 16px;
-}
-.artifact-discussions .discussion-quote-row {
-  top: -16px;
-  padding-block: 0;
-}
-.artifact-discussions .discussion-quote {
-  padding-block: 0;
-  border-left-color: var(--border);
-}
-.artifact-discussions .discussion-quote[data-lost] {
-  border-left-color: var(--status-blocked);
-}
+/* Why a pin is not on screen. */
 .artifact-discussions .discussion-issue {
   padding: 12px;
   border: 0;

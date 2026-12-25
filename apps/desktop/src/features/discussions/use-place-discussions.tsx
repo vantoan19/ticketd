@@ -149,6 +149,8 @@ export function usePlaceDiscussions({
     onScreen,
     active,
     onActive: setView,
+    numberOf: subject.numberOf,
+    onPickCancel: subject.onPickCancel,
     onPin: (id) => {
       setView(id);
       setOpen(true);

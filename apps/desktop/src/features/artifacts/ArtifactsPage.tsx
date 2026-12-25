@@ -259,6 +259,7 @@ export function ArtifactsPage({
             <PreviewDiscussionContext.Provider value={discussion.preview}>
               <ArtifactViewer
                 discussionButton={discussion.button}
+                onCompare={discussion.hide}
                 attempt={
                   writing && {
                     // While it is written or waits, the header names current.
