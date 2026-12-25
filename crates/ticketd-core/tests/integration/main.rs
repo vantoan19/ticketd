@@ -10,6 +10,7 @@ mod agent_memory;
 mod agent_memory_sync;
 mod agent_templates;
 mod agents;
+mod artifact_attempts;
 mod artifact_cleanup;
 mod artifact_conflicts;
 mod artifact_design;

@@ -229,6 +229,27 @@ Give `--note` on every save and revise: one line, at most 200 characters, saying
 what this version changes. The person reads it in the version history. It cannot
 be edited, and a new note alone adds no version.
 
+One save at once is the normal way. When a Design has several screens and people
+wait for it, hand it over screen by screen so they can follow:
+
+```sh
+ticketd artifact attempt start --artifact ID --design ticketd-design.json --note "Account screens" --agent NAME
+ticketd artifact attempt add ATTEMPT_ID --screen payment --member page=payment.html --member style=site.css
+ticketd artifact attempt finish ATTEMPT_ID
+```
+
+For a new Artifact give `--title` and `--type` to `start`. Each `add` brings one
+screen from `ticketd-design.json` with every File it needs; a name keeps one set
+of contents in the whole version. Another type counts instead: `start --unit
+pages --total 16`, then `add --done 9 --member ...` with the newest complete set.
+`finish` makes one ordinary version. If current moved meanwhile nothing is saved:
+ask the person, then `finish --expect CURRENT_ID` or `--alternative`.
+
+An attempt is unfinished after a stop, the end of its Chat, a failed save or 10
+quiet minutes. A call that says so means stop; run `attempt continue ID` only if
+you should go on, then add what is missing (`attempt status ID` lists it).
+`attempt discard ID` removes it and its Files: ask first.
+
 `artifact list` and `artifact show ID` read saved Artifacts. `list` filters with
 `--query`, `--type`, `--tag`, `--author`, `--ticket`, `--plan`, `--project`,
 `--since`, `--until` and `--view favorites|unassigned|archived`. `artifact export ID

@@ -1,0 +1,364 @@
+#![allow(clippy::unwrap_used)] // Setup and assertions that fail fail the test.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+use rusqlite::Connection;
+use ticketd_core::{
+    Artifact, ArtifactAttempt, ArtifactAttemptAdd, ArtifactAttemptFinish, ArtifactAttemptReason,
+    ArtifactAttemptState, ArtifactAttemptTarget, ArtifactRevision, ArtifactSaveStatus,
+    ArtifactSource, ArtifactType, NewArtifact, NewArtifactAttempt, NewArtifactMember, Workspace,
+};
+
+const SCREENS: usize = 12;
+
+struct Desk {
+    dir: tempfile::TempDir,
+}
+
+impl Desk {
+    /// A Design with v3 current and the Files of the next twelve screens on disk.
+    fn new() -> (Self, Workspace, Artifact) {
+        let desk = Self {
+            dir: tempfile::tempdir().unwrap(),
+        };
+        let mut workspace = Workspace::open(desk.database()).unwrap();
+        let screens: Vec<String> = (1..=SCREENS)
+            .map(|n| {
+                desk.file(&format!("s{n}.html"), &format!("<p>screen {n}</p>"));
+                format!(
+                    r#"{{"id":"s{n}","title":"Screen {n}","size":{{"width":390,"height":844}},"file":"s{n}.html"}}"#
+                )
+            })
+            .collect();
+        desk.file(
+            "ticketd-design.json",
+            &format!(r#"{{"screens":[{}]}}"#, screens.join(",")),
+        );
+        let first = desk.file("cover.html", "v1");
+        let mut artifact = workspace
+            .save_artifact(
+                "v1",
+                NewArtifact {
+                    title: "Checkout".into(),
+                    summary: None,
+                    artifact_type: ArtifactType::Design,
+                    members: vec![member(&first)],
+                    primary: None,
+                    agent: None,
+                    alternative_of: None,
+                    note: None,
+                },
+            )
+            .unwrap();
+        for version in ["v2", "v3"] {
+            artifact = desk.revise(&mut workspace, &artifact, version);
+        }
+        (desk, workspace, artifact)
+    }
+
+    fn database(&self) -> PathBuf {
+        self.dir.path().join("workspace.sqlite3")
+    }
+
+    fn file(&self, name: &str, contents: &str) -> PathBuf {
+        let path = self.dir.path().join(name);
+        fs::write(&path, contents).unwrap();
+        path
+    }
+
+    fn folders(&self) -> usize {
+        fs::read_dir(self.dir.path().join("workspace.sqlite3.attachments"))
+            .unwrap()
+            .filter(|entry| entry.as_ref().unwrap().path().is_dir())
+            .count()
+    }
+
+    fn revise(&self, workspace: &mut Workspace, artifact: &Artifact, text: &str) -> Artifact {
+        let page = self.file("cover.html", text);
+        workspace
+            .revise_artifact(
+                &format!("revise-{text}"),
+                &artifact.id,
+                ArtifactRevision {
+                    expected_version_id: artifact.current_version_id.clone(),
+                    members: vec![member(&page)],
+                    primary: None,
+                    agent: None,
+                    note: None,
+                },
+            )
+            .unwrap()
+            .artifact
+    }
+
+    fn start(&self, workspace: &mut Workspace, artifact: &Artifact) -> ArtifactAttempt {
+        workspace
+            .start_artifact_attempt(
+                "attempt",
+                NewArtifactAttempt {
+                    target: ArtifactAttemptTarget::Artifact {
+                        artifact_id: artifact.id.clone(),
+                        expected_version_id: None,
+                    },
+                    design: Some(self.dir.path().join("ticketd-design.json")),
+                    unit: None,
+                    total: None,
+                    primary: None,
+                    note: None,
+                    agent: Some("designer".into()),
+                },
+            )
+            .unwrap()
+    }
+
+    fn add(
+        &self,
+        workspace: &mut Workspace,
+        id: &str,
+        screen: usize,
+    ) -> Result<ArtifactAttempt, ticketd_core::Error> {
+        workspace.add_artifact_attempt_part(
+            id,
+            ArtifactAttemptAdd {
+                screen: Some(format!("s{screen}")),
+                members: vec![member(&self.dir.path().join(format!("s{screen}.html")))],
+                done: None,
+            },
+        )
+    }
+
+    fn eight(&self, workspace: &mut Workspace, artifact: &Artifact) -> String {
+        let id = self.start(workspace, artifact).id;
+        for screen in 1..=8 {
+            self.add(workspace, &id, screen).unwrap();
+        }
+        id
+    }
+}
+
+fn member(path: &Path) -> NewArtifactMember {
+    NewArtifactMember {
+        name: None,
+        role: "page".into(),
+        source: ArtifactSource::Path(path.into()),
+    }
+}
+
+fn finish(
+    workspace: &mut Workspace,
+    id: &str,
+) -> Result<ticketd_core::ArtifactSave, ticketd_core::Error> {
+    workspace.finish_artifact_attempt("finish", id, ArtifactAttemptFinish::default())
+}
+
+fn read(workspace: &Workspace, id: &str) -> ArtifactAttempt {
+    workspace.artifact_attempt(id).unwrap().attempt
+}
+
+#[test]
+fn twelve_screens_become_one_version_and_nothing_shows_before() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.eight(&mut workspace, &artifact);
+    let attempt = read(&workspace, &id);
+    assert_eq!((attempt.number, attempt.done, attempt.planned), (4, 8, 12));
+    assert_eq!(attempt.missing, ["s9", "s10", "s11", "s12"]);
+    // Repeating a screen changes nothing.
+    let folders = desk.folders();
+    desk.add(&mut workspace, &id, 8).unwrap();
+    assert_eq!(desk.folders(), folders);
+    assert_eq!(workspace.artifact(&artifact.id, None).unwrap(), artifact);
+    assert_eq!(workspace.artifact_history(&artifact.id).unwrap().len(), 3);
+
+    let error = finish(&mut workspace, &id).unwrap_err().to_string();
+    assert!(error.contains("s9, s10, s11, s12"), "{error}");
+    for screen in 9..=SCREENS {
+        desk.add(&mut workspace, &id, screen).unwrap();
+    }
+    let saved = finish(&mut workspace, &id).unwrap();
+
+    assert_eq!(saved.status, ArtifactSaveStatus::Saved);
+    assert_eq!(saved.artifact.version.number, 4);
+    let mut names: Vec<_> = saved
+        .artifact
+        .version
+        .members
+        .iter()
+        .map(|member| member.name.clone())
+        .collect();
+    let mut expected: Vec<_> = (1..=SCREENS).map(|n| format!("s{n}.html")).collect();
+    expected.push("ticketd-design.json".into());
+    names.sort();
+    expected.sort();
+    assert_eq!(names, expected);
+    assert!(workspace.artifact_attempts(None).unwrap().is_empty());
+    workspace
+        .export_artifact(&artifact.id, None, desk.dir.path().join("out"))
+        .unwrap();
+}
+
+#[test]
+fn a_stopped_ended_or_quiet_attempt_keeps_its_screens_until_continued() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.eight(&mut workspace, &artifact);
+    let database = Connection::open(desk.database()).unwrap();
+    let quiet = "UPDATE artifact_attempts
+                 SET last_activity_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-11 minutes')";
+
+    workspace.stop_artifact_attempt(&id).unwrap();
+    let error = desk.add(&mut workspace, &id, 9).unwrap_err().to_string();
+    assert!(error.contains("was stopped"), "{error}");
+    assert_eq!(read(&workspace, &id).done, 8);
+
+    workspace.continue_artifact_attempt(&id).unwrap();
+    database.execute(quiet, []).unwrap();
+    let attempt = read(&workspace, &id);
+    assert_eq!(attempt.state, ArtifactAttemptState::Unfinished);
+    assert_eq!(attempt.reason, Some(ArtifactAttemptReason::Quiet));
+    assert!(desk.add(&mut workspace, &id, 9).is_err());
+
+    workspace.continue_artifact_attempt(&id).unwrap();
+    database
+        .execute("UPDATE artifact_attempts SET chat_id = 'chat-1'", [])
+        .unwrap();
+    assert_eq!(workspace.end_chat_artifact_attempts("chat-1").unwrap(), 1);
+    assert_eq!(
+        read(&workspace, &id).reason,
+        Some(ArtifactAttemptReason::ChatEnded)
+    );
+    workspace.continue_artifact_attempt(&id).unwrap();
+    assert_eq!(desk.add(&mut workspace, &id, 9).unwrap().done, 9);
+}
+
+#[test]
+fn a_failed_save_is_recorded_and_save_again_stores_only_what_is_missing() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.eight(&mut workspace, &artifact);
+    let folders = desk.folders();
+    let database = Connection::open(desk.database()).unwrap();
+    database
+        .execute_batch(
+            "CREATE TRIGGER disk_full BEFORE INSERT ON artifact_attempt_files
+             WHEN NEW.name = 's9.html' BEGIN SELECT RAISE(ABORT, 'disk is full'); END;",
+        )
+        .unwrap();
+
+    assert!(desk.add(&mut workspace, &id, 9).is_err());
+
+    let detail = workspace.artifact_attempt(&id).unwrap();
+    assert_eq!(
+        detail.attempt.reason,
+        Some(ArtifactAttemptReason::SaveFailed)
+    );
+    assert!(detail.attempt.error.unwrap().contains("disk is full"));
+    assert_eq!(detail.attempt.done, 8);
+    assert!(detail.files.iter().all(|file| file.missing.is_none()));
+    assert_eq!(desk.folders(), folders);
+
+    database.execute_batch("DROP TRIGGER disk_full").unwrap();
+    let saved = workspace.retry_artifact_attempt(&id).unwrap();
+    assert_eq!(
+        (saved.state, saved.done),
+        (ArtifactAttemptState::Writing, 9)
+    );
+    assert_eq!(desk.folders(), folders + 1);
+}
+
+#[test]
+fn an_attempt_is_no_version_and_discarding_removes_only_its_files() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let folders = desk.folders();
+    let id = desk.eight(&mut workspace, &artifact);
+
+    for error in [
+        workspace.artifact(&id, None).unwrap_err(),
+        workspace
+            .accept_artifact("accept", &artifact.id, &id, None)
+            .unwrap_err(),
+        workspace
+            .restore_artifact(
+                "restore",
+                &artifact.id,
+                &id,
+                &artifact.current_version_id,
+                None,
+            )
+            .unwrap_err(),
+        workspace
+            .export_artifact(&artifact.id, Some(&id), desk.dir.path().join("out"))
+            .unwrap_err(),
+    ] {
+        assert!(error.to_string().contains("unfinished attempt"), "{error}");
+    }
+    // Listing and reopening recover uploads; they must leave the attempt's folders.
+    workspace.attachments(100, 0).unwrap();
+    drop(workspace);
+    let mut workspace = Workspace::open(desk.database()).unwrap();
+    assert_eq!(workspace.attachments(100, 0).unwrap().len(), 3);
+    assert_eq!(read(&workspace, &id).done, 8);
+    // A save made meanwhile skips the reserved number.
+    let newer = desk.revise(&mut workspace, &artifact, "by the person");
+    assert_eq!(newer.version.number, 5);
+
+    workspace.discard_artifact_attempt(&id).unwrap();
+
+    assert!(workspace.artifact_attempt(&id).is_err());
+    // Only the new version's own File is left beside what was there.
+    assert_eq!(desk.folders(), folders + 1);
+    assert_eq!(workspace.artifact(&artifact.id, None).unwrap(), newer);
+}
+
+#[test]
+fn finishing_after_current_moved_keeps_the_attempt_for_a_choice() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.start(&mut workspace, &artifact).id;
+    for screen in 1..=SCREENS {
+        desk.add(&mut workspace, &id, screen).unwrap();
+    }
+    let newer = desk.revise(&mut workspace, &artifact, "by the person");
+
+    let stale = finish(&mut workspace, &id).unwrap();
+
+    assert_eq!(stale.status, ArtifactSaveStatus::Conflict);
+    assert_eq!(workspace.artifact_history(&artifact.id).unwrap().len(), 4);
+    assert_eq!(read(&workspace, &id).state, ArtifactAttemptState::Writing);
+    let saved = workspace
+        .finish_artifact_attempt(
+            "apply",
+            &id,
+            ArtifactAttemptFinish {
+                expected_version_id: Some(newer.current_version_id),
+                ..ArtifactAttemptFinish::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(saved.status, ArtifactSaveStatus::Saved);
+    assert_eq!(saved.artifact.version.number, 6);
+}
+
+#[test]
+fn a_restored_workspace_keeps_the_screens_and_calls_the_attempt_unfinished() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.eight(&mut workspace, &artifact);
+    let backup = desk.dir.path().join("backup.sqlite3");
+    workspace.backup(&backup).unwrap();
+    let target = desk.dir.path().join("copy/workspace.sqlite3");
+    fs::create_dir(target.parent().unwrap()).unwrap();
+
+    Workspace::restore(&target, &backup).unwrap();
+
+    let copy = Workspace::open(target).unwrap();
+    let detail = copy.artifact_attempt(&id).unwrap();
+    assert_eq!(detail.attempt.reason, Some(ArtifactAttemptReason::Restored));
+    assert_eq!(detail.attempt.done, 8);
+    assert!(detail.files.iter().all(|file| file.missing.is_none()));
+    let (pages, session) = copy.open_artifact_attempt_html_preview(&id).unwrap();
+    assert_eq!(pages.pages.len(), 8);
+    assert_eq!(
+        session.read(&copy, "s1.html").unwrap().bytes,
+        b"<p>screen 1</p>"
+    );
+    assert!(session.read(&copy, "s9.html").is_err());
+}
