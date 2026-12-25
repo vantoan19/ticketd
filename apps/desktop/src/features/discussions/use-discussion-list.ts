@@ -29,7 +29,9 @@ export function useDiscussionList({
   const [resolved, setResolved] = useState(false);
   const [items, setItems] = useState<Discussion[]>([]);
   const [next, setNext] = useState<number | null>(null);
-  const [loadFailure, setLoadFailure] = useState<FailureDescription | null>(null);
+  const [loadFailure, setLoadFailure] = useState<FailureDescription | null>(
+    null,
+  );
   // Kept apart: the reload after a failed write must not take its message away.
   const [writeFailure, setWriteFailure] = useState<FailureDescription | null>(
     null,
@@ -60,7 +62,8 @@ export function useDiscussionList({
         setLoaded(true);
       },
       (reason: unknown) => {
-        if (!stale) setLoadFailure(describeFailure(reason, "load the comments"));
+        if (!stale)
+          setLoadFailure(describeFailure(reason, "load the comments"));
       },
     );
     return () => {

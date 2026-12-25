@@ -264,9 +264,12 @@ export function Thread({
 
   const hasResults = changeShown || discussion.outcomes.length > 0;
   // A continuing message draws no author line to hold the menu.
-  const menuAt = shown.findLastIndex(
-    (entry, index) => !continuesOwn(entry, shown[index - 1], requests),
-  );
+  let menuAt = shown.length - 1;
+  while (
+    menuAt > 0 &&
+    continuesOwn(shown[menuAt]!, shown[menuAt - 1], requests)
+  )
+    menuAt -= 1;
   const menu = !readOnly && (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>

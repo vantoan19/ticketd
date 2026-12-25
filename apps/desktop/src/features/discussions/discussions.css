@@ -47,6 +47,17 @@
     display: none;
   }
 }
+.discussion-source-back {
+  display: none;
+  margin-left: -8px;
+}
+:where([data-width~="max-760"])
+  .document-workspace
+  > .document-discussions
+  .discussion-source-back,
+[data-overlay-details] .file-discussions .discussion-source-back {
+  display: flex;
+}
 .discussion-bar {
   display: flex;
   flex: none;
@@ -241,6 +252,12 @@ button.discussion-quote:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.discussion-author .discussion-muted {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .discussion-author:has(.agent-face) {
   padding-bottom: 2px;
 }
@@ -395,6 +412,19 @@ button.discussion-quote:hover {
   grid-area: 1 / 2;
   width: 34px;
   height: 34px;
+}
+/* A ticket row keeps the whole width, with the menu under it. */
+.discussion-results:has(> .discussion-row):not(
+    :has(> .discussion-change-row, > .discussion-change-panel)
+  ) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.discussion-results:has(> .discussion-row):not(
+    :has(> .discussion-change-row, > .discussion-change-panel)
+  )
+  > .ui-button {
+  grid-area: auto;
+  justify-self: start;
 }
 /* An open card holds the menu at the end of its own header. */
 .discussion-results:has(> .discussion-change-panel:first-child) > .ui-button {

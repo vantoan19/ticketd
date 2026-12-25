@@ -44,6 +44,7 @@ const show = (found: ChangeRequest, readOnly = false) => {
       reloadKey="1"
       readOnly={readOnly}
       onRecorded={onRecorded}
+      onShown={vi.fn()}
     />,
   );
   return onRecorded;

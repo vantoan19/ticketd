@@ -42,10 +42,10 @@ function summary({ request, target, check }: ChangeRequest, readOnly: boolean) {
     case "document_changed":
       // No earlier text is kept, so there is nothing to mark: the person reads it.
       return !ended(request.state)
-        ? `The Document has changed since you asked, and ${request.agent_name} is still working.`
+        ? `The Document has changed. ${request.agent_name} is still working.`
         : readOnly
-          ? "The Document has changed since you asked."
-          : "The Document has changed since you asked. Read it, then record the result.";
+          ? "The Document changed since you asked."
+          : "Read the changed Document, then record the result.";
     case "folder_changed":
       return `${[
         check.commits.length && count(check.commits, "commit"),
