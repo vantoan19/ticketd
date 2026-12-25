@@ -413,6 +413,11 @@ export function ArtifactLibrary({
                     type={entry.artifact_type}
                     thumbnail={entry.thumbnail}
                     primary={entry.primary_filename}
+                    deck={{
+                      artifactId: entry.id,
+                      versionId: entry.current_version_id,
+                      member: entry.primary,
+                    }}
                   />
                   <span className="artifact-entry-text">
                     <span className="artifact-entry-head">

@@ -260,6 +260,7 @@ const artifactLibraryEntrySchema = lazySchema(() =>
     unresolved: z.boolean(),
     incomplete: z.boolean(),
     member_count: z.number().int(),
+    primary: z.string(),
     primary_filename: z.string(),
     thumbnail: z
       .object({
