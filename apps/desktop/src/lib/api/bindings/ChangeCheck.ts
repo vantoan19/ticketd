@@ -3,4 +3,4 @@
 /**
  * What the target shows now, compared with its baseline.
  */
-export type ChangeCheck = { "state": "unchanged" } | { "state": "document_changed", revision: string, } | { "state": "folder_changed", revision: string, commits: Array<string>, committed: Array<string>, uncommitted: Array<string>, } | { "state": "unverifiable", reason: string, };
+export type ChangeCheck = { "state": "unchanged" } | { "state": "document_changed", revision: string, } | { "state": "folder_changed", revision: string, commits: Array<string>, committed: Array<string>, uncommitted: Array<string>, } | { "state": "artifact_saved", artifact_id: string, version_id: string, number: number, } | { "state": "artifact_unchanged" } | { "state": "artifact_stale", draft_version_id: string, } | { "state": "unverifiable", reason: string, };

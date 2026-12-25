@@ -70,6 +70,9 @@ pub enum DiscussionOutcomeKind {
     Document,
     /// An implementation seen in a folder and confirmed.
     Implementation,
+    /// The requested revision of an Artifact. Its `revision` is the version saved, and is
+    /// absent where the Files already held the change.
+    Artifact,
 }
 
 impl DiscussionOutcomeKind {
@@ -78,6 +81,7 @@ impl DiscussionOutcomeKind {
             Self::Ticket => "ticket",
             Self::Document => "document",
             Self::Implementation => "implementation",
+            Self::Artifact => "artifact",
         }
     }
 
@@ -86,6 +90,7 @@ impl DiscussionOutcomeKind {
             "ticket" => Some(Self::Ticket),
             "document" => Some(Self::Document),
             "implementation" => Some(Self::Implementation),
+            "artifact" => Some(Self::Artifact),
             _ => None,
         }
     }
@@ -156,10 +161,12 @@ fn select() -> String {
     format!(
         "SELECT o.id, o.discussion_id, o.kind, o.target_id, o.quote, o.editing_agent,
          o.created_at, t.reference, t.title, t.trashed, o.revision, o.partial,
-         CASE WHEN d.id IS NOT NULL THEN {} END, d.trashed
+         CASE WHEN d.id IS NOT NULL THEN {} END, d.trashed, a.title, v.number
          FROM discussion_outcomes o
          LEFT JOIN tickets t ON o.kind = 'ticket' AND t.id = o.target_id
-         LEFT JOIN documents d ON o.kind = 'document' AND d.id = o.target_id",
+         LEFT JOIN documents d ON o.kind = 'document' AND d.id = o.target_id
+         LEFT JOIN artifacts a ON o.kind = 'artifact' AND a.id = o.target_id
+         LEFT JOIN artifact_versions v ON v.artifact_id = a.id AND v.id = o.revision",
         crate::documents::HEADING
     )
 }
@@ -189,6 +196,17 @@ fn outcome_row(row: &Row<'_>) -> rusqlite::Result<DiscussionOutcome> {
                 reference: "Document".into(),
                 title,
                 trashed: row.get(13)?,
+            }),
+        },
+        DiscussionOutcomeKind::Artifact => match row.get::<_, Option<String>>(14)? {
+            None => None,
+            Some(title) => Some(OutcomeTarget {
+                reference: row
+                    .get::<_, Option<u32>>(15)?
+                    .map(|number| format!("v{number}"))
+                    .unwrap_or_default(),
+                title,
+                trashed: false,
             }),
         },
         // A folder is named by its path; whether it exists is this device's business.

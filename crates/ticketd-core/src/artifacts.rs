@@ -22,6 +22,7 @@ use uuid::Uuid;
 use crate::{
     ArtifactLibraryQuery, Attachment, AttachmentKind, AttachmentPurgeState, Error, RecordOrigin,
     Workspace, artifact_heads, attachment_revisions, attachments, backup, backup_archive, chats,
+    discussions,
     format::{ChangeToken::Moves, Storage, Table, named::Migration},
     provenance::{self, Kind},
     tags, write_scope,
@@ -671,6 +672,10 @@ fn request_members(members: &[NewArtifactMember]) -> Result<Vec<RequestMember>, 
 
 /// What makes two versions the same handoff: names, roles, contents and primary.
 /// Order and File identity do not.
+/// What makes two versions the same handoff: the primary, and each member's name, role
+/// and contents.
+pub(crate) type VersionKey<'a> = (&'a str, BTreeSet<(&'a str, &'a str, &'a str)>);
+
 fn handoff_key<'a>(
     primary: &'a str,
     members: impl Iterator<Item = (&'a str, &'a str, &'a str)>,
@@ -678,7 +683,7 @@ fn handoff_key<'a>(
     (primary, members.collect())
 }
 
-fn version_key(version: &ArtifactVersion) -> (&str, BTreeSet<(&str, &str, &str)>) {
+pub(crate) fn version_key(version: &ArtifactVersion) -> VersionKey<'_> {
     handoff_key(
         &version.primary,
         version
@@ -774,6 +779,14 @@ impl Workspace {
             insert_artifact(tx, &artifact)?;
             insert_version(tx, &artifact.id, &artifact.version)?;
             chats::artifacts::saved(tx, &artifact.version.id, &new.members)?;
+            if let Some(start) = &new.alternative_of {
+                discussions::revisions::decided(
+                    tx,
+                    &start.version_id,
+                    &artifact.id,
+                    &artifact.version.id,
+                )?;
+            }
             Ok(artifact)
         })
     }
@@ -840,6 +853,12 @@ impl Workspace {
                 expected_version_id: expected.clone(),
                 artifact,
             };
+            let asked = discussions::revisions::answering(tx, artifact_id)?;
+            if let Some(asked) = &asked
+                && let Some((status, kept)) = asked.settle(tx, &current, &expected, &submitted)?
+            {
+                return Ok(outcome(status, kept));
+            }
             let unresolved = current.unresolved.is_some();
             if !unresolved && version_key(&current.version) == submitted {
                 return Ok(outcome(ArtifactSaveStatus::Unchanged, current));
@@ -850,6 +869,9 @@ impl Workspace {
                 for id in submissions_from(tx, artifact_id, &expected)? {
                     let kept = read_artifact(tx, artifact_id, Some(&id))?;
                     if version_key(&kept.version) == submitted {
+                        if let Some(asked) = &asked {
+                            asked.kept_aside(tx, &kept.version.id)?;
+                        }
                         return Ok(outcome(ArtifactSaveStatus::Conflict, kept));
                     }
                 }
@@ -887,6 +909,13 @@ impl Workspace {
                 )?;
             } else {
                 set_current(tx, artifact_id, &version.id)?;
+            }
+            if let Some(asked) = &asked {
+                if stale {
+                    asked.kept_aside(tx, &version.id)?;
+                } else {
+                    asked.saved(tx, &version.id)?;
+                }
             }
             let status = if stale {
                 ArtifactSaveStatus::Conflict
@@ -951,6 +980,10 @@ impl Workspace {
                     current.current_version_id
                 )));
             }
+            let asked = discussions::revisions::answering(tx, artifact_id)?;
+            if let Some(asked) = &asked {
+                asked.may_restore(tx, expected_version_id)?;
+            }
             let time = provenance::now(tx)?;
             let version = ArtifactVersion {
                 id: Uuid::new_v4().to_string(),
@@ -966,6 +999,10 @@ impl Workspace {
             insert_version(tx, artifact_id, &version)?;
             chats::artifacts::saved(tx, &version.id, &[])?;
             set_current(tx, artifact_id, &version.id)?;
+            if let Some(asked) = &asked {
+                asked.saved(tx, &version.id)?;
+            }
+            discussions::revisions::decided(tx, version_id, artifact_id, &version.id)?;
             Ok(outcome(
                 ArtifactSaveStatus::Saved,
                 read_artifact(tx, artifact_id, None)?,

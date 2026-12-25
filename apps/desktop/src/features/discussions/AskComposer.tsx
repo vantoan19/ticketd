@@ -399,7 +399,7 @@ function ChangeChoice({
       ? "Reply only"
       : change.kind === "document"
         ? "Change this Document"
-        : `Change ${folderName(change.path)}`;
+        : `Change ${folderName(change.kind === "folder" ? change.path : "")}`;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>

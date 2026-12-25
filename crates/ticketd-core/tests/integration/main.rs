@@ -23,6 +23,7 @@ mod artifact_library;
 mod artifact_links;
 mod artifact_office;
 mod artifact_review;
+mod artifact_revision_requests;
 mod artifact_revisions;
 mod artifact_sync;
 mod artifact_view;
