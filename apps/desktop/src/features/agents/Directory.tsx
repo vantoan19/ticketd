@@ -193,7 +193,7 @@ export function Directory({
               <strong>No matching Agents</strong>
               <p>Try a name, handle or part of the Agent’s job.</p>
               <Button
-                variant="outline"
+                variant="edge"
                 size="control"
                 onClick={() => {
                   setQuery("");

@@ -34,12 +34,7 @@ export function AgentPage({
         <header className="agent-bar">
           <ShellLeading navOnly />
           <span className="agent-crumb">
-            <Button
-              variant="ghost"
-              size="control"
-              aria-label={`Back to ${back.label}`}
-              onClick={back.onClick}
-            >
+            <Button variant="ghost" size="control" onClick={back.onClick}>
               <DesktopIcon name="ArrowLeft" data-icon="inline-start" />
               <span>{back.label}</span>
             </Button>
