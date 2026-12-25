@@ -66,3 +66,53 @@
   color: var(--muted-foreground);
   font: var(--type-small);
 }
+
+.artifact-tab {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.artifact-tab-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.artifact-tab-bar > svg {
+  flex: none;
+}
+
+.artifact-tab-title {
+  min-width: 0;
+  font: var(--type-small-medium);
+}
+
+.artifact-tab-space {
+  flex: 1;
+}
+
+.artifact-tab-stage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.artifact-tab > .artifacts-details {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  width: 100%;
+  border: 0;
+  background: var(--background);
+}

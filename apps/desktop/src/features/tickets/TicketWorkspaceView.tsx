@@ -1,3 +1,4 @@
+import { MainObjectOpeners } from "@/features/artifacts/chat/MainObjectOpeners";
 import { useInboxTriage, triageId } from "./inbox-triage-context";
 import { ChatDetail } from "@/features/chats/ChatDetail";
 import {
@@ -45,7 +46,6 @@ import { PlanOverview } from "@/features/plans/PlanOverview";
 import { usePlanLastLook } from "@/features/plans/plan-last-look";
 import { overviewWork as projectOverviewWork } from "@/features/plans/plan-overview-work";
 import {
-  MainObjectAttachmentOpenerContext,
   MainObjectDetailsPopover,
   MainObjectDocumentNavigationProvider,
   DETAILS_COLUMN_WIDTH,
@@ -1205,8 +1205,10 @@ export function TicketWorkspaceView({
               planRecordTabsEnabled ? openPlanFromPlan : outerPlanNavigation
             }
           >
-            <MainObjectAttachmentOpenerContext.Provider
+            <MainObjectOpeners
               value={planMainObjectActive ? openPlanAttachmentInTabs : null}
+              tabs={planMainObjectActive ? planTabStore : null}
+              onOpenPanel={() => mainTabs.registry.setPanelOpen(true)}
             >
               <AttachmentOpenInPane.Provider
                 value={
@@ -1514,7 +1516,7 @@ export function TicketWorkspaceView({
                   )}
                 </ResizablePanelGroup>
               </AttachmentOpenInPane.Provider>
-            </MainObjectAttachmentOpenerContext.Provider>
+            </MainObjectOpeners>
           </PlanNavigation.Provider>
         </TicketNavigation.Provider>
         {planMainObjectActive &&

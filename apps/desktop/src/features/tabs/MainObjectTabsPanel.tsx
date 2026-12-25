@@ -1,3 +1,4 @@
+import { ArtifactTabIcon } from "@/features/artifacts/chat/ArtifactTabIcon";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   useCallback,
@@ -97,6 +98,7 @@ function defaultTabIcon(tab: OwnerTab): ReactNode {
     case "file":
       return <DesktopIcon name="FileText" size={15} />;
     case "record":
+      if (tab.recordKind === "artifact") return <ArtifactTabIcon id={tab.id} />;
       if (tab.recordKind === "ticket") {
         return <TicketTabIcon reference={tab.reference ?? tab.id} />;
       }
