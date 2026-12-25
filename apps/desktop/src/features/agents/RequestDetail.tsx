@@ -1,3 +1,4 @@
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -8,13 +9,23 @@ import { AgentFace } from "@/features/agents/AgentFace";
 import type { Agent } from "@/features/agents/client";
 import type { OpenAgents } from "@/features/agents/route";
 import { useOpenItem } from "@/features/agents/use-open-item";
-import type { TranscriptItem } from "@/features/chats/client";
+import {
+  ChatError,
+  useChatClient,
+  type TranscriptItem,
+} from "@/features/chats/client";
+import { draftOf } from "@/features/chats/drafts";
+import { isDenyOption } from "@/features/chats/model";
+import {
+  REQUEST_CLOSED,
+  useRequestAnswer,
+} from "@/features/chats/use-request-answer";
 import { useChat } from "@/features/chats/use-chats";
-import { formatTime } from "@/lib/format";
+import { compactAgo, formatTime } from "@/lib/format";
 
 /**
- * One request where it stands: what was asked and what the Agent waits for. It is
- * answered in the Chat, so this page only shows it.
+ * One request where it stands: what was asked and what the Agent waits for. A
+ * plain approval is answered here; everything else in the Chat.
  */
 export function RequestDetail({
   agent,
@@ -32,11 +43,20 @@ export function RequestDetail({
   // Newest first: the last message and what still waits are what matter.
   const items = [...(snapshot?.items ?? [])].reverse();
   const asked = items.find((entry) => entry.kind === "user");
-  const pending = items.find(
-    (entry): entry is Extract<TranscriptItem, { kind: "request" }> =>
-      entry.kind === "request" && entry.state === "pending",
-  );
-  const reply = items.find((entry) => entry.kind === "response");
+  // The oldest still waiting, as the Chat shows first.
+  const pending =
+    item.group === "needs"
+      ? snapshot?.items.find(
+          (entry): entry is PendingRequest =>
+            entry.kind === "request" && entry.state === "pending",
+        )
+      : undefined;
+  const approval = pending && answerableHere(pending) ? pending : undefined;
+  // A reply in a Chat on another Agent's question answers that one.
+  const reply = item.shared
+    ? undefined
+    : items.find((entry) => entry.kind === "response");
+  const heading = useRef<HTMLHeadingElement>(null);
   const quote = item.work?.passage ?? item.work?.title;
   const question = item.work?.question ?? asked?.text;
 
@@ -52,16 +72,20 @@ export function RequestDetail({
           </IconButton>
         </span>
         <Button
-          variant="ghost"
+          variant="ghost-foreground"
           size="compact"
           onClick={() => go({ page: "overview", agentId: agent.id })}
         >
           <AgentFace agent={agent} size={20} />
-          {agent.name}
+          <strong className="agent-request-who">{agent.name}</strong>
           <span className="agent-handle">@{agent.handle}</span>
         </Button>
         <div className="agent-bar-actions">
-          <Button variant="ghost" size="compact" onClick={() => openItem(item)}>
+          <Button
+            variant="ghost-foreground"
+            size="compact"
+            onClick={() => openItem(item)}
+          >
             <DesktopIcon name="MessageCircle" data-icon="inline-start" />
             Open Chat
           </Button>
@@ -74,64 +98,201 @@ export function RequestDetail({
             {item.unseen && item.group === "recent" && (
               <StatusDot tone="unread" />
             )}
-            {item.state}
+            {approval
+              ? `Waiting for you for ${compactAgo(approval.at) ?? "a moment"}`
+              : item.state}
           </p>
-          <h1>{item.title}</h1>
-          {quote && (
-            <p className="agent-request-quote">
-              <DesktopIcon name="Quote" />
-              {quote}
-            </p>
-          )}
-          {error && (
-            <FailureAlert size="compact" failure={error} onRetry={retry} />
-          )}
-          {question && (
-            <div className="agent-request-message">
-              <span className="agent-row-you" aria-hidden="true">
-                <DesktopIcon name="User" />
-              </span>
-              <strong>You</strong>
-              {item.work && (
-                <time dateTime={item.work.asked_at}>
-                  {formatTime(new Date(item.work.asked_at))}
-                </time>
-              )}
-              <p>{question}</p>
-            </div>
-          )}
-          {pending ? (
-            <section className="agent-request-card">
-              <h2>
-                <DesktopIcon
-                  name={
-                    pending.request === "approval"
-                      ? "ShieldCheck"
-                      : "MessageCircleQuestionMark"
-                  }
-                />
-                {pending.title}
-              </h2>
-              {(pending.command ?? pending.subject) && (
-                <pre>{pending.command ?? pending.subject}</pre>
-              )}
-              {pending.reason && <p>{pending.reason}</p>}
-            </section>
+          {/* Focusable: an answer takes its buttons away. */}
+          <h1 ref={heading} tabIndex={-1}>
+            {approval ? approval.title : item.title}
+          </h1>
+          {approval ? (
+            <Approval
+              key={approval.id}
+              chatId={item.chatId}
+              chatTitle={item.title}
+              request={approval}
+              onOpenChat={() => openItem(item)}
+              onSent={() => heading.current?.focus()}
+            />
           ) : (
-            reply && (
-              <div className="agent-request-message">
-                <AgentFace agent={agent} />
-                <strong>{agent.name}</strong>
-                <p>{reply.text}</p>
-              </div>
-            )
+            <>
+              {quote && (
+                <p className="agent-request-quote">
+                  <DesktopIcon name="Quote" />
+                  {quote}
+                </p>
+              )}
+              {error && (
+                <FailureAlert size="compact" failure={error} onRetry={retry} />
+              )}
+              {question && (
+                <div className="agent-request-message">
+                  <span className="agent-row-you" aria-hidden="true">
+                    <DesktopIcon name="User" />
+                  </span>
+                  <strong>You</strong>
+                  {item.work && (
+                    <time dateTime={item.work.asked_at}>
+                      {formatTime(new Date(item.work.asked_at))}
+                    </time>
+                  )}
+                  <p>{question}</p>
+                </div>
+              )}
+              {pending ? (
+                <section className="agent-request-card">
+                  <h2>
+                    <DesktopIcon
+                      name={
+                        pending.request === "approval"
+                          ? "ShieldCheck"
+                          : "MessageCircleQuestionMark"
+                      }
+                    />
+                    {pending.title}
+                  </h2>
+                  {(pending.command ?? pending.subject) && (
+                    <pre>{pending.command ?? pending.subject}</pre>
+                  )}
+                  {pending.reason && <p>{pending.reason}</p>}
+                </section>
+              ) : (
+                reply && (
+                  <div className="agent-request-message">
+                    <AgentFace agent={agent} />
+                    <strong>{agent.name}</strong>
+                    <p>{reply.text}</p>
+                  </div>
+                )
+              )}
+              <Button size="compact" onClick={() => openItem(item)}>
+                {item.group === "needs" ? "Review in Chat" : "Continue in Chat"}
+                <DesktopIcon name="ArrowRight" data-icon="inline-end" />
+              </Button>
+            </>
           )}
-          <Button size="compact" onClick={() => openItem(item)}>
-            {item.group === "needs" ? "Review in Chat" : "Continue in Chat"}
-            <DesktopIcon name="ArrowRight" data-icon="inline-end" />
-          </Button>
         </div>
       </div>
     </section>
+  );
+}
+
+type PendingRequest = Extract<TranscriptItem, { kind: "request" }>;
+
+/** The command lines shown before the rest is asked for. */
+const COMMAND_LINES = 5;
+
+/**
+ * A plain approval. A question, a ticketd change, a sub-agent's request and
+ * choices that carry a note or a warning need the Chat's own view of them.
+ */
+function answerableHere(request: PendingRequest) {
+  return (
+    request.request === "approval" &&
+    !request.ticketd?.length &&
+    !request.owner &&
+    request.options.length > 0 &&
+    request.options.length <= 3 &&
+    !request.options.some((option) => option.warning || option.description)
+  );
+}
+
+/** What would run and the request's own choices, answered where they stand. */
+function Approval({
+  chatId,
+  chatTitle,
+  request,
+  onOpenChat,
+  onSent,
+}: {
+  chatId: string;
+  chatTitle: string;
+  request: PendingRequest;
+  onOpenChat: () => void;
+  onSent: () => void;
+}) {
+  const client = useChatClient();
+  const [closed, setClosed] = useState(false);
+  const [unfolded, setUnfolded] = useState(false);
+  const { submit, sending, error } = useRequestAnswer(
+    request.id,
+    draftOf(client, chatId).questions,
+    {
+      onAnswer: (answer) =>
+        client.answer(chatId, request.id, answer).catch((reason: unknown) => {
+          if (!(reason instanceof ChatError) || reason.code !== "stale")
+            throw reason;
+          setClosed(true);
+          return false as const;
+        }),
+      onSent: (origin, settle) => {
+        settle();
+        if (
+          document.activeElement === origin ||
+          document.activeElement === document.body
+        )
+          onSent();
+      },
+    },
+  );
+  const command = request.command || request.subject;
+  const lines = command?.split("\n") ?? [];
+  const more = lines.length - COMMAND_LINES;
+  const primary = request.options.find((option) => !isDenyOption(option));
+  const failure = error?.failure ?? (closed ? REQUEST_CLOSED : null);
+  return (
+    <>
+      <p className="agent-request-from">
+        In{" "}
+        <Button variant="link" size="inline" onClick={onOpenChat}>
+          {chatTitle}
+        </Button>
+        .{request.reason && ` ${request.reason}`}
+      </p>
+      {request.command &&
+        request.subject &&
+        request.subject !== request.command && (
+          <p className="agent-request-from">{request.subject}</p>
+        )}
+      {command && (
+        <div className="agent-request-command">
+          <pre>
+            {(unfolded ? lines : lines.slice(0, COMMAND_LINES)).join("\n")}
+          </pre>
+          {more > 0 && (
+            <Button
+              variant="ghost-foreground"
+              size="compact"
+              aria-expanded={unfolded}
+              onClick={() => setUnfolded(!unfolded)}
+            >
+              {unfolded
+                ? "Show less"
+                : `Show ${more} more ${more === 1 ? "line" : "lines"}`}
+            </Button>
+          )}
+        </div>
+      )}
+      {request.folder && (
+        <p className="agent-request-from">
+          Working folder <code>{request.folder}</code>
+        </p>
+      )}
+      {failure && <FailureAlert size="compact" failure={failure} />}
+      <div className="agent-request-choices">
+        {request.options.map((option) => (
+          <Button
+            key={option.id}
+            variant={option === primary ? "default" : "outline"}
+            size="sm"
+            busy={sending !== null}
+            onClick={() => submit({ option_id: option.id })}
+          >
+            {option.label}
+          </Button>
+        ))}
+      </div>
+    </>
   );
 }

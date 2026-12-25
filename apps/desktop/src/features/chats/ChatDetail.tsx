@@ -130,6 +130,7 @@ import {
   type TranscriptItem,
   type ViewResponse,
 } from "@/features/chats/client";
+import { REQUEST_CLOSED } from "@/features/chats/use-request-answer";
 import {
   BackgroundTasksContext,
   type BackgroundTasks,
@@ -1291,15 +1292,7 @@ function Conversation({
       (reason: unknown) => {
         // The host no longer holds the request, even if the dock still shows it.
         if (reason instanceof ChatError && reason.code === "stale")
-          setFailure({
-            failure: {
-              code: "failed",
-              title: "Couldn't apply your answer",
-              sentence: "The request had already closed.",
-              action: null,
-              details: "",
-            },
-          });
+          setFailure({ failure: REQUEST_CLOSED });
         else throw reason;
         if (onRequestsAnswered) throw reason;
         return false as const;

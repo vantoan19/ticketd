@@ -355,3 +355,60 @@ test("an idea on the Overview waits unsent in the Agent's composer", async () =>
   );
   expect(client.created).toHaveLength(0);
 });
+
+test("a waiting approval is answered where Requests shows it", async () => {
+  client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({ id: "c1", title: "Limits" }),
+        items: [
+          {
+            id: "r1",
+            at: "2026-12-20T10:00:00Z",
+            kind: "request",
+            request: "approval",
+            title: "Scout wants to run a command",
+            command: "one\ntwo\nthree\nfour\nfive\nsix",
+            options: [
+              { id: "allow", label: "Allow once" },
+              { id: "deny", label: "Deny" },
+            ],
+            free_text: false,
+            state: "pending",
+          },
+        ],
+      },
+    ],
+  });
+  const [summary] = await client.listChats("active");
+  client.listChats = async () => [
+    {
+      ...summary!,
+      needs_you: true,
+      status: {
+        rank: "approval",
+        word: "Approval needed",
+        label: "Approval needed",
+        detail: null,
+        unseen: false,
+      },
+    },
+  ];
+  const answer = vi.spyOn(client, "answer");
+  bridge.agentChats = [
+    { agent_id: "a1", name: "Scout", harness: "claude-code", chat_ids: ["c1"] },
+  ];
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Requests" }));
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Show 1 more line" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+
+  await waitFor(() =>
+    expect(answer).toHaveBeenCalledExactlyOnceWith("c1", "r1", {
+      option_id: "allow",
+    }),
+  );
+});

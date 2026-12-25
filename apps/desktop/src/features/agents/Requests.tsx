@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -49,10 +50,13 @@ export function Requests({
     },
   ].filter((group) => group.rows.length > 0);
   const shown = groups.flatMap((group) => group.rows);
-  const chosen = shown.find(
-    (item) => `${item.agentId}:${item.chatId}` === route.requestId,
-  );
-  const open = chosen ?? shown[0];
+  const keyOf = (item: AgentItem) => `${item.agentId}:${item.chatId}`;
+  const chosen = shown.find((item) => keyOf(item) === route.requestId);
+  // The request on screen stays there: a newer one, or its own answer moving
+  // it down the list, must not put other buttons under the pointer.
+  const [held, setHeld] = useState<string>();
+  const open = chosen ?? shown.find((item) => keyOf(item) === held) ?? shown[0];
+  if (known && open && keyOf(open) !== held) setHeld(keyOf(open));
   const now = useNow(groups.some((group) => group.label === "Working"));
   const filter = only ? { agentId: only.id } : {};
   const face = new Map(agents.map((agent) => [agent.id, agent]));
@@ -66,7 +70,7 @@ export function Requests({
           <strong>Agent requests</strong>
           <div className="agent-bar-actions">
             <Button
-              variant="ghost"
+              variant="ghost-foreground"
               size="compact"
               onClick={() => go({ page: "directory" })}
             >
@@ -85,7 +89,11 @@ export function Requests({
               })
             }
           >
-            <SelectTrigger aria-label="Show requests for">
+            <SelectTrigger
+              aria-label="Show requests for"
+              variant="filled"
+              size="compact"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
