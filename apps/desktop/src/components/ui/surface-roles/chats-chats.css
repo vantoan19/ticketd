@@ -1397,6 +1397,15 @@ button.chat-steps:hover .chat-step-command {
 .chat-brief {
   border-left: 2px solid var(--input);
 }
+.chat-subagent-brief {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+.chat-subagent-brief .chat-brief-text {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
 .chat-brief-source {
   color: var(--muted-foreground);
   font-size: var(--text-ui);
@@ -1413,25 +1422,78 @@ button.chat-steps:hover .chat-step-command {
   font-size: var(--text-caption);
   line-height: 16px;
 }
+.chat-subagent-page {
+  background: var(--surface);
+}
+.chat-subagent-page .chat-ai,
+.chat-subagent-page .chat-ai .markdown-document {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.chat-subagent-fold,
+.chat-subagent-fold-static {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+}
+.chat-subagent-fold:hover {
+  color: var(--foreground);
+}
+.chat-subagent-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+.chat-subagent-card-head {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.chat-subagent-card[data-tone="error"] .chat-subagent-card-title {
+  color: var(--error-foreground);
+  font-weight: 500;
+}
+.chat-subagent-card-body {
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.chat-subagent-card-error {
+  color: var(--error-foreground);
+}
 .chat-subagent-mark {
   color: var(--muted-foreground);
+}
+.chat-subagent-kind {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
 }
 .chat-end-marker {
   color: var(--muted-foreground);
 }
 .chat-subagent-foot {
   color: var(--muted-foreground);
-}
-.chat-tray > .chat-subagent-foot {
-  border-radius: var(--radius-card);
-  background: var(--surface);
-  box-shadow: var(--shadow-border-base);
-}
-.chat-subagent-telemetry {
-  color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
+}
+.chat-subagent-foot-lead {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.chat-subagent-foot-error {
+  color: var(--error-foreground);
+}
+.chat-tray > .chat-subagent-foot {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
 }
 .chat-subagent-detail,
 .chat-subagent-model {
@@ -2047,32 +2109,6 @@ button.chat-steps:hover .chat-step-command {
 
 .chat-crumb-path > [data-slot="return-crumb"] > [data-slot="button"]:hover {
   color: var(--foreground);
-}
-.chat-subagent-pop-label {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 500;
-}
-.chat-subagent-pop-role {
-  border-radius: var(--radius-segment);
-  background: var(--recessed);
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 500;
-}
-.chat-subagent-pop-model {
-  color: var(--foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
-  font-weight: 500;
-}
-.chat-subagent-pop-status,
-.chat-subagent-pop-meta {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
 }
 
 /* S2 (T-UB716): Header LinkedRecords popover roles. */

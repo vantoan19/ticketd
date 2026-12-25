@@ -6,14 +6,14 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
-  CircleAlert,
-  CircleCheck,
+  Check,
   CirclePause,
   CornerUpRight,
   LoaderCircle,
   MessageCircleQuestionMark,
   Square,
   Unplug,
+  X,
 } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -26,12 +26,14 @@ import { focusFirstChoice } from "@/features/chats/dock-focus";
 import { draftOf } from "@/features/chats/drafts";
 import {
   askerOf,
+  duration,
   prioritizeRequest,
   requestAskerTitle,
   type PendingRequest,
 } from "@/features/chats/model";
 import { subAgentDraftOf } from "@/features/chats/sub-agent-drafts";
 import type { SubAgentViewData } from "@/features/chats/sub-agents";
+import { useNow } from "@/features/chats/use-now";
 import {
   describeFailure,
   type FailureDescription,
@@ -47,8 +49,8 @@ const OUTCOME = {
 
 const STATUS_ICON = {
   running: LoaderCircle,
-  completed: CircleCheck,
-  failed: CircleAlert,
+  completed: Check,
+  failed: X,
   stopped: CirclePause,
   lost: Unplug,
 } as const;
@@ -59,10 +61,13 @@ const STOPPED_BY = {
   main_agent: "By the main agent",
 } as const;
 
-/** What the Chat can still do about a sub-agent that ended badly. */
-const WAY_ON: Partial<Record<SubAgentViewData["agent"]["status"], string>> = {
-  failed: "Main Chat can try it again.",
-  lost: "Main Chat can carry on from here.",
+/** Guidance sentence shown in the read-only sub-agent foot; hidden at 480 px. */
+const FOOT_HINT: Record<SubAgentViewData["agent"]["status"], string> = {
+  running: "To change its work, message the main agent.",
+  completed: "To ask more, message the main agent.",
+  failed: "To try again, message the main agent.",
+  stopped: "To ask more, message the main agent.",
+  lost: "To carry on, message the main agent.",
 };
 
 /** The selected sub-agent's status and actions share the Chat composer tray. */
@@ -70,7 +75,6 @@ export function SubAgentTray({
   view,
   items,
   onReview,
-  onBack,
   focusConversation,
   target,
 }: {
@@ -80,8 +84,6 @@ export function SubAgentTray({
   /** Goes to the agent that needs the person: a sub-agent's id, or null for the main agent (the Chat). */
   onReview: (agent: string | null, requestId: string) => void;
   focusConversation: () => void;
-  /** Goes to the Chat. */
-  onBack: () => void;
   target?: { id: string; n: number } | undefined;
 }) {
   const client = useChatClient();
@@ -115,23 +117,55 @@ export function SubAgentTray({
   );
   const other = pending.find((request) => request.owner !== agent.id);
   const running = agent.status === "running";
+  const now = useNow(running && !own[0]);
+  const elapsed =
+    (running ? now : Date.parse(agent.ended_at ?? "")) -
+    Date.parse(agent.started_at);
+  const clock =
+    Number.isFinite(elapsed) && elapsed >= 1000 ? duration(elapsed) : undefined;
   const stoppable = running && agent.capabilities.stop;
   const question = own[0]?.request === "question";
+  const endedWithTurn = agent.status === "completed" && !agent.capabilities.end;
   const status =
     own[0]?.request === "approval"
       ? "Needs approval"
       : question
         ? "Question"
-        : agent.status === "completed" && !agent.capabilities.end
+        : endedWithTurn
           ? "Ended with the turn"
           : OUTCOME[agent.status];
   const Icon = question ? MessageCircleQuestionMark : STATUS_ICON[agent.status];
+  const leadText = (() => {
+    if (own[0] || endedWithTurn) return status;
+    if (directInput) {
+      if (running) return "Working";
+      if (agent.status === "completed")
+        return clock ? `Finished in ${clock}` : "Finished";
+      if (agent.status === "failed")
+        return clock ? `Failed after ${clock}` : "Failed";
+      if (agent.status === "stopped")
+        return clock ? `Stopped after ${clock}` : "Stopped";
+      return clock ? `Contact lost after ${clock}` : "Contact lost";
+    }
+    if (running) return clock ? `Working for ${clock}.` : "Working.";
+    if (agent.status === "completed")
+      return clock ? `Finished in ${clock}.` : "Finished.";
+    if (agent.status === "failed")
+      return clock ? `Failed after ${clock}.` : "Failed.";
+    if (agent.status === "stopped")
+      return clock ? `Stopped after ${clock}.` : "Stopped.";
+    return clock ? `Contact lost after ${clock}.` : "Contact lost.";
+  })();
   const detail =
-    running && !own[0]
+    running && !own[0] && directInput
       ? agent.current_step
       : agent.status === "stopped" && agent.stopped_by
         ? STOPPED_BY[agent.stopped_by]
         : undefined;
+  const hint =
+    !directInput && !own[0] && !endedWithTurn && chat.retention !== "trashed"
+      ? FOOT_HINT[agent.status]
+      : undefined;
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState<FailureDescription | null>(null);
   const acted = useRef<{ kind: "stop" | "send"; element: Element } | null>(
@@ -219,30 +253,31 @@ export function SubAgentTray({
       <FailureAlert size="compact" failure={sendError} />
     </div>
   );
-  const wayOn =
-    !actions && chat.retention !== "trashed" ? WAY_ON[agent.status] : undefined;
   const statusFoot = (
     <div className="chat-subagent-foot">
       <span className="chat-subagent-foot-words">
         <Icon
-          size={12}
-          className={running && !question ? "chat-spin shrink-0" : "shrink-0"}
+          size={14}
+          className={
+            running && !question
+              ? "chat-spin shrink-0"
+              : agent.status === "failed" && !own[0]
+                ? "chat-subagent-foot-error shrink-0"
+                : "shrink-0"
+          }
           aria-hidden
         />
-        <span className="font-medium text-foreground" aria-hidden>
-          {status}
+        <span className="chat-subagent-foot-lead" aria-hidden>
+          {leadText}
         </span>
         {detail && <span className="text-muted-foreground">{detail}</span>}
-        {wayOn && <span className="text-muted-foreground">{wayOn}</span>}
+        {hint && (
+          <span className="chat-subagent-foot-hint text-muted-foreground">
+            {hint}
+          </span>
+        )}
       </span>
       {actions}
-      {wayOn && (
-        <span className="chat-subagent-actions">
-          <Button type="button" variant="ghost" size="compact" onClick={onBack}>
-            Back to Main Chat
-          </Button>
-        </span>
-      )}
     </div>
   );
   return (

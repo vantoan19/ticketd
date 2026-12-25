@@ -1,29 +1,35 @@
 import {
   useCallback,
   useContext,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
   type ReactNode,
 } from "react";
-import { GitBranch, Info, Square, Unplug, X } from "@/lib/icons";
-import { Button } from "@/components/ui/button";
-import { OverlayBoundary } from "@/components/ui/overlay-boundary";
-import { Reference } from "@/components/ui/reference";
 import {
-  useChatClient,
-  type SubAgentLinkedTicket,
-} from "@/features/chats/client";
-import { duration, goneWords } from "@/features/chats/model";
+  Bot,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Info,
+  Square,
+  Unplug,
+  X,
+} from "@/lib/icons";
+import { CopyButton } from "@/components/ui/copy-button";
+import { OverlayBoundary } from "@/components/ui/overlay-boundary";
+import { useChatClient } from "@/features/chats/client";
+import { TranscriptMarkdown } from "@/features/chats/ChatMarkdown";
+import { HarnessMark } from "@/features/chats/HarnessMark";
 import { SubAgentTray } from "@/features/chats/SubAgentTray";
 import { InSubAgent } from "@/features/chats/sub-agent-context";
 import { syncSubAgentLinkWorkspaceGeneration } from "@/features/chats/sub-agent-link-writes";
-import { useSubAgentTicketLinks } from "@/features/chats/use-sub-agent-ticket-links";
 import { endingWords } from "@/features/chats/sub-agent-words";
 import type { SubAgentViewData } from "@/features/chats/sub-agents";
 import { useChatFeature } from "@/features/chats/use-chats";
-import { useNow } from "@/features/chats/use-now";
+import { ChatSearchContext } from "@/features/chats/use-chat-search";
 import {
   JumpToLatest,
   Transcript,
@@ -33,13 +39,10 @@ import {
   ReadingContext,
   useTranscriptScroll,
 } from "@/features/chats/use-transcript-scroll";
-import { BesideTicket, TicketNavigation } from "@/features/tickets/navigation";
-import { StatusIcon } from "@/features/tickets/StatusIcon";
-import { noun, plural } from "@/lib/format";
 
-/** The brief the main agent gave the sub-agent, where a message would be. */
+/** The brief the main agent or parent sub-agent gave this sub-agent. */
 function Brief({ view }: { view: SubAgentViewData }) {
-  const { brief } = view;
+  const { brief, chat } = view;
   const text = useRef<HTMLQuoteElement>(null);
   const [open, setOpen] = useState(false);
   // Four lines, then Show more; only a brief that is cut has the control.
@@ -57,8 +60,19 @@ function Brief({ view }: { view: SubAgentViewData }) {
   }, [brief.text, open]);
   return (
     <div className="chat-part" data-kind="brief" data-anchor="">
-      <figure className="chat-brief">
-        <figcaption className="chat-brief-source">{brief.source}</figcaption>
+      <figure className="chat-brief chat-subagent-brief">
+        <figcaption className="chat-brief-source">
+          {brief.fromSubAgent ? (
+            <Bot size={14} aria-hidden />
+          ) : (
+            <HarnessMark
+              harness={chat.harness.id}
+              name={chat.harness.name}
+              decorative
+            />
+          )}
+          <span>{brief.source}</span>
+        </figcaption>
         {brief.text && (
           <blockquote
             ref={text}
@@ -84,181 +98,10 @@ function Brief({ view }: { view: SubAgentViewData }) {
   );
 }
 
-function SubAgentTelemetry({ view }: { view: SubAgentViewData }) {
-  const { agent, ancestors } = view;
-  const running = agent.status === "running";
-  const now = useNow(running);
-  const elapsed =
-    (running ? now : Date.parse(agent.ended_at ?? "")) -
-    Date.parse(agent.started_at);
-  const depth = ancestors.length + 1;
-  const tokens = agent.usage?.total_tokens;
-  return (
-    <div className="chat-subagent-meta">
-      <ul aria-label="Sub-agent details" className="chat-subagent-telemetry">
-        <li className="flex items-center gap-1 text-foreground">
-          <GitBranch size={12} aria-hidden />
-          <span className="sr-only">Depth {depth}</span>
-          <span aria-hidden>L{depth}</span>
-        </li>
-        {agent.capabilities.model && agent.model && (
-          <li className="font-medium text-foreground">{agent.model}</li>
-        )}
-        {Number.isFinite(elapsed) && (
-          <li>
-            <span className="sr-only">Duration </span>
-            {duration(elapsed)}
-          </li>
-        )}
-        <li>{plural(agent.steps_count, "step")}</li>
-        {agent.files_changed > 0 && (
-          <li>{plural(agent.files_changed, "file")} changed</li>
-        )}
-        {tokens !== undefined && (
-          <li>
-            {tokens.toLocaleString()} {noun(tokens, "token")}
-          </li>
-        )}
-      </ul>
-    </div>
-  );
-}
-
 /**
- * Clickable Ticket chips linked to the sub-agent, matching `.chat-linked` calm.
- * Unlinking records per-sub-agent suppression and offers a compact inline Undo.
- */
-function SubAgentLinkedTickets({
-  chatId,
-  agentId,
-  tickets,
-  scrolled,
-  onFocusFallback,
-}: {
-  chatId: string;
-  agentId: string;
-  tickets: readonly SubAgentLinkedTicket[];
-  scrolled: boolean;
-  onFocusFallback?: () => void;
-}) {
-  const openTicket = useContext(TicketNavigation);
-  const beside = useContext(BesideTicket);
-  const {
-    visibleTickets,
-    undone,
-    error,
-    undoButton,
-    undoBanner,
-    chipNodes,
-    chipButtons,
-    unlink,
-    undo,
-  } = useSubAgentTicketLinks({ chatId, agentId, tickets, onFocusFallback });
-
-  if (visibleTickets.length === 0 && !undone && !error) return null;
-
-  return (
-    <div
-      className="chat-linked chat-subagent-linked"
-      data-scrolled={scrolled ? "" : undefined}
-    >
-      <div className="chat-subagent-linked-wrap">
-        {visibleTickets.length > 0 && (
-          <div
-            className="chat-subagent-linked-list"
-            role="group"
-            aria-label="Linked tickets"
-          >
-            {visibleTickets.map((ticket) => {
-              const gone = ticket.trashed ? goneWords("trashed") : "";
-              const name = `${ticket.reference} ${ticket.title}${gone}`;
-              return (
-                <span
-                  key={ticket.id}
-                  ref={(node) => {
-                    if (node) chipNodes.current.set(ticket.id, node);
-                    else chipNodes.current.delete(ticket.id);
-                  }}
-                  className="chat-chip"
-                  data-trashed={ticket.trashed ? "" : undefined}
-                >
-                  <button
-                    ref={(node) => {
-                      if (node) chipButtons.current.set(ticket.id, node);
-                      else chipButtons.current.delete(ticket.id);
-                    }}
-                    type="button"
-                    aria-label={`Open ${ticket.reference} ${ticket.title}, ${ticket.status}${gone}`}
-                    aria-current={
-                      ticket.reference === beside ? "true" : undefined
-                    }
-                    onKeyDown={(event) => {
-                      if (event.key === "Delete") {
-                        event.preventDefault();
-                        void unlink(ticket);
-                      }
-                    }}
-                    onClick={() => openTicket?.(ticket.reference)}
-                  >
-                    <StatusIcon status={ticket.status} size={14} decorative />
-                    <Reference>{ticket.reference}</Reference>
-                    <span className="chat-chip-title">{ticket.title}</span>
-                    {ticket.trashed && (
-                      <span className="chat-chip-trashed">{gone}</span>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Remove the link to ${name}`}
-                    onClick={() => void unlink(ticket)}
-                  >
-                    <X size={14} aria-hidden />
-                  </button>
-                </span>
-              );
-            })}
-          </div>
-        )}
-        {undone && (
-          <div ref={undoBanner} className="chat-subagent-undo" role="status">
-            <span>
-              {undone.confirmed ? (
-                <>
-                  Removed the link to{" "}
-                  <Reference>{undone.ticket.reference}</Reference> · Auto-relink
-                  suppressed
-                </>
-              ) : (
-                <>
-                  Removing the link to{" "}
-                  <Reference>{undone.ticket.reference}</Reference>…
-                </>
-              )}
-            </span>
-            <Button
-              ref={undoButton}
-              variant="ghost"
-              size="xs"
-              aria-label={`Undo removing link to ${undone.ticket.reference}`}
-              onClick={() => void undo(undone.ticket)}
-            >
-              Undo
-            </Button>
-          </div>
-        )}
-        {error && (
-          <p className="chat-fine" role="alert">
-            {error}
-          </p>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/**
- * A sub-agent's transcript, in the Chat's pane: its brief, its work and how it
- * ended. Its tray stays in view as the transcript scrolls.
+ * A sub-agent's white-paper page, in the Chat's pane: its bordered brief,
+ * compact notes, folded steps with Result or Failure card when ended, and
+ * pinned status foot.
  */
 export function SubAgentView({
   view,
@@ -273,11 +116,13 @@ export function SubAgentView({
   historyStart: number | null;
   tray: Omit<ComponentProps<typeof SubAgentTray>, "view" | "focusConversation">;
 }) {
-  const { chat, agent } = view;
+  const { chat, agent, endedSummary } = view;
   const client = useChatClient();
   const { workspaceGeneration = 0 } = useChatFeature();
+  const search = useContext(ChatSearchContext);
   const [body, setBody] = useState<HTMLDivElement | null>(null);
-  const [scrolled, setScrolled] = useState(false);
+  const [stepsOpen, setStepsOpen] = useState(false);
+  const stepsBodyId = useId();
   const { root, content, marker, following, reading, follow, onScroll } =
     useTranscriptScroll(`${chat.id}/${agent.id}`, { historyStart });
   useLayoutEffect(() => {
@@ -287,19 +132,89 @@ export function SubAgentView({
     () => root.current?.focus({ preventScroll: true }),
     [root],
   );
-  const ending = view.ending && endingWords(view.ending, chat.harness.name);
+  const hasSearchMatch = Boolean(
+    endedSummary &&
+    search?.active &&
+    search.active.anchor !== endedSummary.resultItemId &&
+    search.active.anchor !== endedSummary.failureMarkerId &&
+    view.items.some((item) => item.id === search.active?.anchor),
+  );
+  const showSteps = stepsOpen || hasSearchMatch;
+  const ending =
+    !endedSummary && view.ending
+      ? endingWords(view.ending, chat.harness.name)
+      : null;
+  const trail =
+    endedSummary?.kind === "result" ? (
+      <section
+        className="chat-subagent-card"
+        aria-label="Result, sent to the main agent"
+        data-anchor={endedSummary.resultItemId ?? ""}
+      >
+        <header className="chat-subagent-card-head">
+          <span className="chat-subagent-card-title">
+            <Check size={14} aria-hidden />
+            <span>Result, sent to the main agent</span>
+          </span>
+          <CopyButton
+            text={endedSummary.text}
+            label="Copy result"
+            size="icon-card"
+          />
+        </header>
+        <div
+          className="chat-subagent-card-body chat-ai"
+          data-chat-search={endedSummary.resultItemId}
+        >
+          <TranscriptMarkdown source={endedSummary.text} />
+        </div>
+      </section>
+    ) : endedSummary?.kind === "failed" ? (
+      <section
+        className="chat-subagent-card"
+        data-tone="error"
+        role="status"
+        aria-label="Failed"
+        data-anchor={endedSummary.failureMarkerId ?? ""}
+      >
+        <header className="chat-subagent-card-head">
+          <span className="chat-subagent-card-title">
+            <X size={14} aria-hidden />
+            <span>Failed</span>
+          </span>
+        </header>
+        {endedSummary.reason && (
+          <p
+            className="chat-subagent-card-body chat-subagent-card-error"
+            data-chat-search={endedSummary.failureMarkerId}
+          >
+            {endedSummary.reason}
+          </p>
+        )}
+      </section>
+    ) : (
+      ending && (
+        <div className="chat-end" data-anchor="">
+          <p className="chat-line chat-end-marker">
+            <span className="chat-row-icon" aria-hidden="true">
+              {ending.icon === "unplug" ? (
+                <Unplug size={16} />
+              ) : (
+                <Square
+                  size={12}
+                  fill="currentColor"
+                  className="chat-stop-mark"
+                />
+              )}
+            </span>
+            <span>{ending.text}</span>
+          </p>
+        </div>
+      )
+    );
   return (
     <OverlayBoundary element={body}>
-      <div ref={setBody} className="chat-body">
-        <SubAgentTelemetry view={view} />
-        <SubAgentLinkedTickets
-          key={`${workspaceGeneration}:${chat.id}:${agent.id}`}
-          chatId={chat.id}
-          agentId={agent.native_id ?? agent.id}
-          tickets={agent.linked_tickets ?? []}
-          scrolled={scrolled}
-          onFocusFallback={focusConversation}
-        />
+      <div ref={setBody} className="chat-body chat-subagent-page">
         <div className="chat-reading">
           <ReadingContext value={reading}>
             <div
@@ -307,16 +222,21 @@ export function SubAgentView({
               className="chat-scroll q-scroll"
               tabIndex={0}
               aria-label="Conversation"
-              onScroll={(event) => {
-                onScroll();
-                setScrolled(event.currentTarget.scrollTop > 0);
-              }}
+              onScroll={onScroll}
             >
               <InSubAgent value>
                 <Transcript
                   chat={chat}
                   items={view.items}
-                  parts={view.parts}
+                  parts={
+                    endedSummary
+                      ? showSteps
+                        ? endedSummary.foldedParts
+                        : []
+                      : view.parts
+                  }
+                  alwaysOpenTurns={Boolean(endedSummary)}
+                  partsId={endedSummary && showSteps ? stepsBodyId : undefined}
                   actions={actions}
                   readOnly
                   markerRef={marker}
@@ -335,28 +255,30 @@ export function SubAgentView({
                           </p>
                         </div>
                       )}
+                      {endedSummary?.hasFold &&
+                        (endedSummary.foldedParts.length > 0 ? (
+                          <button
+                            type="button"
+                            className="chat-fold chat-subagent-fold"
+                            aria-expanded={showSteps}
+                            aria-controls={showSteps ? stepsBodyId : undefined}
+                            onClick={() => setStepsOpen((open) => !open)}
+                          >
+                            <span>{endedSummary.foldLabel}</span>
+                            {showSteps ? (
+                              <ChevronDown size={13} aria-hidden />
+                            ) : (
+                              <ChevronRight size={13} aria-hidden />
+                            )}
+                          </button>
+                        ) : (
+                          <p className="chat-line chat-subagent-fold-static">
+                            {endedSummary.foldLabel}
+                          </p>
+                        ))}
                     </>
                   }
-                  trail={
-                    ending && (
-                      <div className="chat-end" data-anchor="">
-                        <p className="chat-line chat-end-marker">
-                          <span className="chat-row-icon" aria-hidden="true">
-                            {ending.icon === "unplug" ? (
-                              <Unplug size={16} />
-                            ) : (
-                              <Square
-                                size={12}
-                                fill="currentColor"
-                                className="chat-stop-mark"
-                              />
-                            )}
-                          </span>
-                          <span>{ending.text}</span>
-                        </p>
-                      </div>
-                    )
-                  }
+                  trail={trail}
                 />
               </InSubAgent>
             </div>

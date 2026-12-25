@@ -571,6 +571,7 @@ const Response = memo(function Response({
 }) {
   // Streamed text fades in chunk by chunk as it arrives; no typewriter.
   const visible = useContext(ChatPresentationVisible);
+  const subAgent = useContext(InSubAgent);
   const chunkStarts = useChunkStarts(
     item.text,
     item.state === "streaming",
@@ -580,7 +581,9 @@ const Response = memo(function Response({
     <div className="chat-turn">
       <Arrives id={item.id} className="flex flex-col">
         <ResponseMenu item={item} save={save}>
-          {showAuthor && <span className="chat-reply-author">{harness}</span>}
+          {showAuthor && !subAgent && (
+            <span className="chat-reply-author">{harness}</span>
+          )}
           <TranscriptMarkdown source={item.text} chunkStarts={chunkStarts} />
         </ResponseMenu>
         {item.state === "partial" && (
@@ -694,7 +697,8 @@ function ReplyActions({
   latest?: boolean;
 }) {
   const quoteTarget = useContext(ChatQuoteContext);
-  if (item.state !== "complete") return null;
+  const subAgent = useContext(InSubAgent);
+  if (subAgent || item.state !== "complete") return null;
   return (
     <div className="turn-actions-bar" data-quiet={latest ? undefined : ""}>
       <CopyButton
@@ -1820,6 +1824,7 @@ const TurnView = memo(function TurnView({
   actions,
   live,
   searched,
+  alwaysOpen = false,
   isLatestAnswer = true,
 }: {
   turn: Turn;
@@ -1830,6 +1835,7 @@ const TurnView = memo(function TurnView({
   actions: TranscriptActions;
   live: boolean;
   searched?: ChatSearchMatch | undefined;
+  alwaysOpen?: boolean;
   isLatestAnswer?: boolean;
 }) {
   const density = useTranscriptDetail();
@@ -1875,7 +1881,11 @@ const TurnView = memo(function TurnView({
     );
   };
   const summaryOnly =
-    density === "summary" && !turn.live && !turn.unconfirmed && !searched;
+    !alwaysOpen &&
+    density === "summary" &&
+    !turn.live &&
+    !turn.unconfirmed &&
+    !searched;
   const rowVisible = (each: TurnRow) =>
     density === "verbose" ||
     each.kind !== "step" ||
@@ -1883,7 +1893,7 @@ const TurnView = memo(function TurnView({
   const visibleRows = turn.rows.filter(rowVisible);
   // Still-running rows remain counted in the summary line while staying visible beneath it.
   const folds = visibleRows.some((row) => !keeps(row));
-  const showFoldButton = !summaryOnly && !turn.live && folds;
+  const showFoldButton = !alwaysOpen && !summaryOnly && !turn.live && folds;
   const useMainSummary = !inSubAgent && !turn.live;
   const showSummaryStatic =
     !showFoldButton && useMainSummary && (summaryOnly || Boolean(turn.started));
@@ -2694,9 +2704,15 @@ export function Transcript({
   lead,
   trail,
   readOnly: readOnlyView = false,
+  alwaysOpenTurns = false,
+  partsId,
 }: {
   /** A view that only reads (a sub-agent's): nothing in it saves or sends. */
   readOnly?: boolean;
+  /** Unfold turn rows directly (used when an outer sub-agent disclosure already owns folding). */
+  alwaysOpenTurns?: boolean;
+  /** Optional id for the wrapper around `parts`, used by an outer disclosure's `aria-controls`. */
+  partsId?: string | undefined;
   chat: ChatState;
   items: TranscriptItem[];
   parts: TranscriptPart[];
@@ -2911,85 +2927,95 @@ export function Transcript({
                       <p className="chat-empty">Say what you want done.</p>
                     )}
                     {lead}
-                    {parts.map((part) => {
-                      if (part.kind === "divider")
-                        return (
-                          <div
-                            key={part.key}
-                            className="chat-line chat-note chat-run-divider"
-                            role="separator"
-                            aria-label={part.label}
-                            data-anchor={part.key}
-                          >
-                            <RotateCcw size={16} aria-hidden />
-                            <span>{part.label}</span>
-                          </div>
-                        );
-                      if (part.kind === "started")
-                        return (
-                          <StartedLine
-                            key={part.key}
-                            by={part.by === "ticketd" ? "ticketd" : harness}
-                            finished={
-                              part.by === "ticketd" ||
-                              part.subAgent !== undefined
-                            }
-                            agent={chat.sub_agents.find(
-                              (one) => one.id === part.subAgent,
-                            )}
-                            opener={part.key}
-                            onOpen={actions.showSubAgent}
-                          />
-                        );
-                      const marker = newFrom !== undefined &&
-                        (part.kind === "turn"
-                          ? part.turn.ids.includes(newFrom)
-                          : part.item.id === newFrom) && (
-                          <NewMarker key="new" markerRef={markerRef ?? null} />
-                        );
-                      return part.kind === "turn" ? (
-                        <Fragment key={part.turn.key}>
-                          {marker}
-                          <TurnView
-                            turn={part.turn}
-                            chat={chat}
-                            chatId={chat.id}
-                            harness={harness}
-                            readOnly={readOnly}
-                            actions={actions}
-                            live={live}
-                            isLatestAnswer={
-                              part.turn.final?.id !== undefined &&
-                              part.turn.final.id === latestAnswerId
-                            }
-                            searched={
-                              selectedMatch?.turn === part.turn.key
-                                ? selectedMatch
-                                : undefined
-                            }
-                          />
-                        </Fragment>
-                      ) : (
-                        <Fragment key={part.item.id}>
-                          {marker}
-                          <div
-                            className="chat-part"
-                            data-kind={part.item.kind}
-                            data-anchor={part.item.id}
-                            data-chat-jump={part.item.id}
-                            data-seen={part.item.id}
-                          >
-                            <Item
-                              item={part.item}
+                    {(() => {
+                      const partNodes = parts.map((part) => {
+                        if (part.kind === "divider")
+                          return (
+                            <div
+                              key={part.key}
+                              className="chat-line chat-note chat-run-divider"
+                              role="separator"
+                              aria-label={part.label}
+                              data-anchor={part.key}
+                            >
+                              <RotateCcw size={16} aria-hidden />
+                              <span>{part.label}</span>
+                            </div>
+                          );
+                        if (part.kind === "started")
+                          return (
+                            <StartedLine
+                              key={part.key}
+                              by={part.by === "ticketd" ? "ticketd" : harness}
+                              finished={
+                                part.by === "ticketd" ||
+                                part.subAgent !== undefined
+                              }
+                              agent={chat.sub_agents.find(
+                                (one) => one.id === part.subAgent,
+                              )}
+                              opener={part.key}
+                              onOpen={actions.showSubAgent}
+                            />
+                          );
+                        const marker = newFrom !== undefined &&
+                          (part.kind === "turn"
+                            ? part.turn.ids.includes(newFrom)
+                            : part.item.id === newFrom) && (
+                            <NewMarker
+                              key="new"
+                              markerRef={markerRef ?? null}
+                            />
+                          );
+                        return part.kind === "turn" ? (
+                          <Fragment key={part.turn.key}>
+                            {marker}
+                            <TurnView
+                              turn={part.turn}
+                              chat={chat}
+                              chatId={chat.id}
                               harness={harness}
                               readOnly={readOnly}
                               actions={actions}
-                              isLatestAnswer={part.item.id === latestAnswerId}
+                              live={live}
+                              alwaysOpen={alwaysOpenTurns}
+                              isLatestAnswer={
+                                part.turn.final?.id !== undefined &&
+                                part.turn.final.id === latestAnswerId
+                              }
+                              searched={
+                                selectedMatch?.turn === part.turn.key
+                                  ? selectedMatch
+                                  : undefined
+                              }
                             />
-                          </div>
-                        </Fragment>
+                          </Fragment>
+                        ) : (
+                          <Fragment key={part.item.id}>
+                            {marker}
+                            <div
+                              className="chat-part"
+                              data-kind={part.item.kind}
+                              data-anchor={part.item.id}
+                              data-chat-jump={part.item.id}
+                              data-seen={part.item.id}
+                            >
+                              <Item
+                                item={part.item}
+                                harness={harness}
+                                readOnly={readOnly}
+                                actions={actions}
+                              />
+                            </div>
+                          </Fragment>
+                        );
+                      });
+                      return partsId ? (
+                        <div id={partsId}>{partNodes}</div>
+                      ) : (
+                        partNodes
                       );
-                    })}
+                    })()}
                     {trail}
                     {chat.catching_up && (
                       <>

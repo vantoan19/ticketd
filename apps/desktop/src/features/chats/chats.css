@@ -466,6 +466,7 @@
   }
 
   .chat-crumb-path > .chat-subagent-mark,
+  .chat-crumb-path > .chat-subagent-kind,
   .chat-pane > .detail-header > .detail-title-group > .chat-head-mark,
   .ticket-list.chat-pane
     > .ui-pane-header
@@ -2778,30 +2779,6 @@ button.web-source-pill {
     display: none;
   }
 }
-.chat-subagent-linked > .chat-subagent-linked-wrap {
-  margin-left: -8px;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 6px;
-}
-.chat-subagent-linked-list {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-.chat-subagent-linked {
-  padding-inline: var(--chat-gutter);
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--hairline);
-}
-.chat-subagent-linked .chat-chip {
-  max-width: min(100%, 420px);
-  border-radius: var(--radius);
-  background: var(--recessed);
-  box-shadow: none;
-}
 .chat-subagent-actions > button {
   height: 28px;
   padding-inline: 8px;
@@ -3321,21 +3298,6 @@ button.web-source-pill {
   flex: none;
   white-space: nowrap;
 }
-.chat-subagent-meta {
-  flex: none;
-  padding-inline: var(--chat-gutter)
-    calc(var(--chat-gutter) + var(--chat-track));
-}
-.chat-subagent-telemetry {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 12px;
-  max-width: var(--chat-column);
-  min-height: 36px;
-  margin-inline: auto;
-  padding-block: 8px;
-}
 .chat-subagent .chat-step-words[data-line] > .chat-subagent-title {
   flex: 0 1 auto;
 }
@@ -3358,18 +3320,23 @@ button.web-source-pill {
   margin-top: 4px;
 }
 
-/* A sub-agent's view: the brief the main agent gave it, in place of a message. */
-.chat-pane:has(> [data-chat-header]:not([data-chat-compact]))
-  .chat-subagent-telemetry
-  li:first-child {
-  display: none;
-}
+/* A sub-agent's page: bordered brief, folded steps, result or failure card. */
 .chat-brief {
   margin: 0;
   padding: 0 0 0 12px;
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+.chat-subagent-brief {
+  padding: 14px 16px;
+  gap: 8px;
+}
+.chat-subagent-brief .chat-brief-source {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 .chat-brief-text {
   margin: 0;
@@ -3385,6 +3352,41 @@ button.web-source-pill {
 .chat-brief-more {
   align-self: flex-start;
 }
+.chat-subagent-fold {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0;
+}
+.chat-subagent-fold-static {
+  margin: 0;
+  min-height: 28px;
+}
+.chat-subagent-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+}
+.chat-subagent-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.chat-subagent-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.chat-subagent-card-body {
+  margin: 0;
+  min-width: 0;
+}
 
 /* The header's bot mark sits where a Chat's harness mark does. */
 .chat-subagent-mark {
@@ -3394,6 +3396,13 @@ button.web-source-pill {
   justify-content: center;
   width: 16px;
   height: 16px;
+}
+.chat-subagent-kind {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding: 2px 8px;
+  white-space: nowrap;
 }
 .ui-return-crumb + .ui-return-crumb {
   margin-left: -4px;
@@ -3431,6 +3440,9 @@ button.web-source-pill {
   gap: 8px;
   min-height: 44px;
   padding: 0 8px 0 16px;
+}
+:where(.chat-pane[data-width~="max-480"]) .chat-subagent-foot-hint {
+  display: none;
 }
 .chat-subagent-foot-words {
   display: flex;
@@ -4574,25 +4586,6 @@ button.web-source-pill {
 .chat-pane [data-header-context] > svg {
   flex: none;
 }
-.chat-subagent-pop-role {
-  padding: 0 6px;
-}
-.chat-subagent-pop-group {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.chat-subagent-pop-label {
-  margin: 0;
-}
-.chat-subagent-pop-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.chat-subagent-pop-meta {
-  margin: 0;
-}
 
 /* S2 (T-UB716): Header LinkedRecords popover section & Chat details corner dot. */
 .chat-pop-linked {
@@ -5059,9 +5052,9 @@ button.web-source-pill {
     content: none;
   }
 }
-.chat-linked:not(.chat-subagent-linked) .chat-chip .ui-reference,
-.chat-linked:not(.chat-subagent-linked) .chat-chip,
-.chat-linked:not(.chat-subagent-linked) .chat-chip > button {
+.chat-linked .chat-chip .ui-reference,
+.chat-linked .chat-chip,
+.chat-linked .chat-chip > button {
   font-size: var(--text-row);
   line-height: var(--text-row-line);
 }
@@ -5098,16 +5091,4 @@ button.web-source-pill {
   .ui-popover-footer
   .ui-button-primary {
   padding-inline: 12px;
-}
-.detail-actions > [data-subagent-level] {
-  gap: 4px;
-  padding-inline: 8px;
-}
-.detail-actions > [data-subagent-level] > svg:first-child {
-  width: 16px;
-  height: 16px;
-}
-.detail-actions > [data-subagent-level] > svg:last-child {
-  width: 12px;
-  height: 12px;
 }
