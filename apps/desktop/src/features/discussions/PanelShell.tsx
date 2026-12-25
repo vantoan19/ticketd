@@ -5,6 +5,8 @@ import { IconButton } from "@/components/ui/icon-button";
 
 export type PanelChrome = {
   back: ReactNode;
+  /** Goes to the list from a menu, where the header draws no way back. */
+  all?: (() => void) | undefined;
   onClose: () => void;
   /** What went wrong with the source's list or the last write. */
   failure: ReactNode;

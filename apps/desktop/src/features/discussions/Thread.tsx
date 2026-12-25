@@ -457,6 +457,11 @@ export function Thread({
               <DropdownMenuItem onSelect={() => setCreating(true)}>
                 Create ticket
               </DropdownMenuItem>
+              {chrome.all && (
+                <DropdownMenuItem onSelect={chrome.all}>
+                  All discussions
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         )}

@@ -304,7 +304,16 @@ describe("Document discussions", () => {
     act(() => {
       document.dispatchEvent(new Event("selectionchange"));
     });
-    fireEvent.click(screen.getByRole("button", { name: "All discussions" }));
+    fireEvent.pointerDown(
+      screen.getByRole("button", { name: "More actions" }),
+      {
+        button: 0,
+        ctrlKey: false,
+      },
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "All discussions" }),
+    );
     fireEvent.click(screen.getByRole("button", { name: "New comment" }));
     fireEvent.click(screen.getByRole("button", { name: "Comment" }));
     await waitFor(() =>
