@@ -733,6 +733,7 @@ it("disables colliding sign-in actions during named OAuth while allowing unrelat
   const addAccount = screen.getByRole("button", { name: "Add account" });
 
   fireEvent.click(signInA);
+  fireEvent.click(signInA);
   await waitFor(() =>
     expect(
       screen.getByRole("button", { name: "Cancel sign-in for Account A" }),

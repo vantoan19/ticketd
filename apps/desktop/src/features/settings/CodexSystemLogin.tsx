@@ -83,18 +83,24 @@ export function CodexSystemLogin({
   const [listFailed, setListFailed] = useState(false);
   const [adding, setAdding] = useState(false);
   const [addedMessage, setAddedMessage] = useState("");
-  const [activeChildSignIn, setActiveChildSignIn] = useState<string | null>(
-    null,
-  );
+  const [activeChildSignIns, setActiveChildSignIns] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
   const onChildSignInBusyChange = useCallback(
     (target: string, childBusy: boolean) => {
-      setActiveChildSignIn((current) =>
-        childBusy ? target : current === target ? null : current,
-      );
+      setActiveChildSignIns((current) => {
+        if (childBusy === current.has(target)) return current;
+        const next = new Set(current);
+        if (childBusy) next.add(target);
+        else next.delete(target);
+        return next;
+      });
     },
     [],
   );
-  const activeSignInTarget = busy ? "system" : activeChildSignIn;
+  const activeSignInTarget = busy
+    ? "system"
+    : (activeChildSignIns.values().next().value ?? null);
   const anySignInBusy = activeSignInTarget !== null;
   const addButton = useRef<HTMLButtonElement>(null);
   const restoreAddFocusRef = useRef(false);
@@ -419,7 +425,7 @@ export function CodexSystemLogin({
             isDefault={defaultAccount === account.id}
             defaultAction={defaultAction(account)}
             removalDisabled={
-              savingDefault || removing || activeSignInTarget === account.id
+              savingDefault || removing || activeChildSignIns.has(account.id)
             }
             otherSignInBusy={anySignInBusy && activeSignInTarget !== account.id}
             onSignInBusyChange={onChildSignInBusyChange}
@@ -559,6 +565,10 @@ function NamedCodexAccount({
   onButton: (button: HTMLButtonElement | null) => void;
 }) {
   const { phase, busy, canCancel, signIn, cancel } = useCodexSignIn(checkAgain);
+  useEffect(() => {
+    onSignInBusyChange(account.id, busy);
+    return () => onSignInBusyChange(account.id, false);
+  }, [account.id, busy, onSignInBusyChange]);
   const actions = useRef<HTMLButtonElement>(null);
   const [confirming, setConfirming] = useState(false);
   const [removeFailure, setRemoveFailure] = useState<FailureDescription>();
@@ -573,20 +583,14 @@ function NamedCodexAccount({
         ? "Sign in"
         : "Sign in again";
   function signInAccount(opener?: HTMLButtonElement) {
-    onSignInBusyChange(account.id, true);
-    void (async () => {
-      try {
-        const outcome = await signIn(undefined, account.id);
-        if (
-          outcome === "signed_in" &&
-          opener &&
-          document.activeElement === opener
-        )
-          actions.current?.focus();
-      } finally {
-        onSignInBusyChange(account.id, false);
-      }
-    })();
+    void signIn(undefined, account.id).then((outcome) => {
+      if (
+        outcome === "signed_in" &&
+        opener &&
+        document.activeElement === opener
+      )
+        actions.current?.focus();
+    });
   }
   return (
     <SettingsRow
@@ -737,28 +741,26 @@ function AddCodexAccount({
     labelKey === "system login" ||
     accounts.some((account) => normalize(account.name) === labelKey);
   const { phase, busy, canCancel, signIn, cancel } = useCodexSignIn(refresh);
+  useEffect(() => {
+    onSignInBusyChange("add", busy);
+    return () => onSignInBusyChange("add", false);
+  }, [busy, onSignInBusyChange]);
   return (
     <form
       onSubmit={(event) => {
         event.preventDefault();
         if (!labelKey || conflict || busy || otherSignInBusy) return;
         field.current?.focus();
-        onSignInBusyChange("add", true);
-        void (async () => {
-          try {
-            const result = await signIn(name.trim());
-            onSettled();
-            if (result === "signed_in") {
-              onClose("Codex account added.");
-            } else if (result === "name_in_use") {
-              setRejection({ key: labelKey, accounts });
-            } else if (result === "canceled") {
-              onClose("Sign-in canceled.");
-            }
-          } finally {
-            onSignInBusyChange("add", false);
+        void signIn(name.trim()).then((result) => {
+          onSettled();
+          if (result === "signed_in") {
+            onClose("Codex account added.");
+          } else if (result === "name_in_use") {
+            setRejection({ key: labelKey, accounts });
+          } else if (result === "canceled") {
+            onClose("Sign-in canceled.");
           }
-        })();
+        });
       }}
     >
       <SettingsRow

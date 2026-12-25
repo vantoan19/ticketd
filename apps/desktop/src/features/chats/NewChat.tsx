@@ -501,7 +501,8 @@ export function NewChat({
     : (found.find(
         (item) =>
           item.id === remembered &&
-          (item.usable ||
+          (isColdPending ||
+            item.usable ||
             (item.id === "codex" &&
               item.status === "not_signed_in" &&
               defaultAccount)),
@@ -607,10 +608,7 @@ export function NewChat({
     void checkAgain().then(() => {
       if (!targetHarness) return;
       const latest = store.getTarget(targetHarness, targetAccount);
-      if (
-        latest?.status?.usable &&
-        (latest.catalog.phase !== "done" || latest.catalog.stale)
-      ) {
+      if (latest?.status?.usable) {
         void store.ensureOptions(targetHarness, targetAccount, {
           force: true,
         });

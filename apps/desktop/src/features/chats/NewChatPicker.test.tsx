@@ -313,3 +313,119 @@ test("cold-paint stale snapshot renders cached model and effort immediately whil
     ).toBe(false),
   );
 });
+
+test("cold-paint with multiple stale snapshots honors the remembered harness", async () => {
+  localStorage.setItem("ticketd.chat-harness", "antigravity");
+  const base = createMockChatClient();
+  const pendingHarnesses = new Promise<
+    Awaited<ReturnType<ChatClient["harnesses"]>>
+  >(() => {});
+  const client: ChatClient = {
+    ...base,
+    harnesses: () => pendingHarnesses,
+    harnessSnapshots: async () => [
+      {
+        seq: 1,
+        target_seq: 1,
+        harness_id: "claude-code",
+        status: null,
+        usage_generation: 0,
+        usage: null,
+        catalog: {
+          options: {
+            harness_id: "claude-code",
+            models: [
+              {
+                id: "opus",
+                label: "Opus 5.5",
+                is_default: true,
+                allowed: true,
+                efforts: [],
+              },
+            ],
+          },
+          error: null,
+          stale: true,
+          version: "2.1",
+        },
+        paused: false,
+        removed: false,
+      },
+      {
+        seq: 2,
+        target_seq: 1,
+        harness_id: "antigravity",
+        status: null,
+        usage_generation: 0,
+        usage: null,
+        catalog: {
+          options: {
+            harness_id: "antigravity",
+            models: [
+              {
+                id: "gemini-3",
+                label: "Gemini 3",
+                is_default: true,
+                allowed: true,
+                efforts: [],
+              },
+            ],
+          },
+          error: null,
+          stale: true,
+          version: "1.6",
+        },
+        paused: false,
+        removed: false,
+      },
+    ],
+  };
+
+  renderNewChat(client);
+  expect(
+    await screen.findByRole("button", { name: /Antigravity, model Gemini 3/ }),
+  ).toBeTruthy();
+});
+
+test("Refresh models forces harnessOptions on a healthy non-stale catalog", async () => {
+  const base = createMockChatClient();
+  const harnessOptions = vi.fn(async () => ({
+    harness_id: "antigravity",
+    models: [
+      {
+        id: "gemini-3",
+        label: "Gemini 3",
+        is_default: true,
+        allowed: true,
+        efforts: [],
+      },
+    ],
+  }));
+  const client: ChatClient = {
+    ...base,
+    harnesses: async () => [
+      {
+        id: "antigravity",
+        name: "Antigravity",
+        status: "ready",
+        usable: true,
+        supports_usage: true,
+      },
+    ],
+    harnessOptions,
+  };
+
+  renderNewChat(client);
+  const trigger = await screen.findByRole("button", {
+    name: /Antigravity, model Gemini 3/,
+  });
+  await waitFor(() => expect(harnessOptions).toHaveBeenCalledTimes(1));
+
+  fireEvent.click(trigger);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Refresh models" }),
+  );
+  await waitFor(() =>
+    expect(harnessOptions).toHaveBeenCalledWith("antigravity", undefined, true),
+  );
+});
