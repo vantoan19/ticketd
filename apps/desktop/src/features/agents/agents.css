@@ -315,6 +315,33 @@
 .agent-find > * {
   width: 100%;
 }
+/* Nothing to list, as the design draws it: a bare icon over two lines. */
+.agent-none {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 42px 10px;
+  text-align: center;
+}
+.agent-none > svg {
+  width: 22px;
+  height: 22px;
+  color: var(--muted-foreground);
+}
+.agent-none strong {
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+}
+.agent-none p {
+  margin: 0 0 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-none [data-slot="button"] {
+  box-shadow: inset 0 0 0 1px var(--input);
+}
 .agent-groups {
   margin: 0 -8px;
 }

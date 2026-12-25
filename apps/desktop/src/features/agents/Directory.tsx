@@ -1,7 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
-import { EmptyState } from "@/components/ui/empty-state";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { SearchInput } from "@/components/ui/search-input";
@@ -178,29 +177,30 @@ export function Directory({
             <FailureAlert size="compact" failure={failure} onRetry={retry} />
           )}
           {agents.length === 0 ? (
-            <EmptyState
-              icon={<DesktopIcon name="Bot" />}
-              title="No Agents yet"
-              description="An Agent keeps a name, instructions and memory for the Chats you give it."
-            />
+            <div className="agent-none">
+              <DesktopIcon name="Bot" size="inherit" />
+              <strong>No Agents yet</strong>
+              <p>
+                An Agent keeps a name, instructions and memory for the Chats you
+                give it.
+              </p>
+            </div>
           ) : shown.length === 0 ? (
-            <EmptyState
-              icon={<DesktopIcon name="SearchX" />}
-              title="No matching Agents"
-              description="Try a name, handle or part of the Agent’s job."
-              action={
-                <Button
-                  variant="outline"
-                  size="control"
-                  onClick={() => {
-                    setQuery("");
-                    setOnlyDrafts(false);
-                  }}
-                >
-                  Show all
-                </Button>
-              }
-            />
+            <div className="agent-none">
+              <DesktopIcon name="Search" size="inherit" />
+              <strong>No matching Agents</strong>
+              <p>Try a name, handle or part of the Agent’s job.</p>
+              <Button
+                variant="outline"
+                size="control"
+                onClick={() => {
+                  setQuery("");
+                  setOnlyDrafts(false);
+                }}
+              >
+                Show all
+              </Button>
+            </div>
           ) : (
             <div className="agent-groups">
               {groups.map((group) => (
