@@ -87,24 +87,8 @@ export function DesignToolbar({
               value={focus ? "focus" : "overview"}
               onValueChange={onMode}
               options={[
-                {
-                  value: "overview",
-                  label: "Overview",
-                  icon: (
-                    <span className="design-mode-icon">
-                      <DesktopIcon name="Layers" />
-                    </span>
-                  ),
-                },
-                {
-                  value: "focus",
-                  label: "Focus",
-                  icon: (
-                    <span className="design-mode-icon">
-                      <DesktopIcon name="Frame" />
-                    </span>
-                  ),
-                },
+                { value: "overview", label: "Overview" },
+                { value: "focus", label: "Focus" },
               ]}
             />
           </span>

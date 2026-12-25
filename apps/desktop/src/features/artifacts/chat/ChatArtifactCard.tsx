@@ -6,6 +6,7 @@ import { artifactVersionsRead } from "../artifact-reads";
 import { kindLabel, typeIcons } from "../artifact-words";
 import { tellApart } from "../history/history-words";
 import { useOpenArtifact } from "./artifact-open";
+import { DesignCardCover } from "./DesignCardCover";
 import "../artifacts.css";
 import "./chat-artifacts.css";
 
@@ -22,6 +23,18 @@ export function ChatArtifactCard({ card }: { card: ArtifactCard }) {
     card.released && "Contents removed",
     card.incomplete && "Incomplete",
   ].filter(Boolean);
+  const picture = (
+    <ArtifactThumb
+      type={card.artifact_type}
+      thumbnail={card.released ? null : card.thumbnail}
+      primary={card.primary_filename}
+      deck={{
+        artifactId: card.artifact_id,
+        versionId: card.version_id,
+        member: card.primary,
+      }}
+    />
+  );
   return (
     <button
       type="button"
@@ -36,18 +49,20 @@ export function ChatArtifactCard({ card }: { card: ArtifactCard }) {
         })
       }
     >
-      <span className="chat-artifact-cover">
-        <ArtifactThumb
-          type={card.artifact_type}
-          thumbnail={card.released ? null : card.thumbnail}
-          primary={card.primary_filename}
-          deck={{
-            artifactId: card.artifact_id,
-            versionId: card.version_id,
-            member: card.primary,
-          }}
+      {card.artifact_type === "design" && !card.released ? (
+        <DesignCardCover
+          artifactId={card.artifact_id}
+          versionId={card.version_id}
+          fallback={picture}
         />
-      </span>
+      ) : (
+        <span
+          className="chat-artifact-cover"
+          data-design={card.artifact_type === "design" || undefined}
+        >
+          {picture}
+        </span>
+      )}
       <span className="chat-artifact-line">
         <DesktopIcon name={typeIcons[card.artifact_type]} />
         <span className="chat-artifact-name truncate">{card.title}</span>

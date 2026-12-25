@@ -29,10 +29,10 @@
 .design-toolbar > [data-icon-action] {
   color: var(--icon-foreground);
 }
-.design-mode-icon {
-  display: none;
-}
 /* The two views take their words' width, not equal halves. */
+.design-modes {
+  flex: none;
+}
 .design-modes [data-slot="segmented-control"] {
   grid-auto-columns: max-content;
   gap: 0;
@@ -448,24 +448,20 @@
     padding-inline: 4px;
   }
 }
-@container (width < 480px) {
-  .design-modes {
-    flex: none;
+@container (width <= 375px) {
+  .design-toolbar {
+    gap: 2px;
   }
-  .design-modes .design-mode-icon {
-    display: flex;
-  }
-  .design-modes .design-mode-icon + span {
-    position: absolute;
-    overflow: hidden;
-    width: 1px;
-    height: 1px;
-    clip-path: inset(50%);
-    white-space: nowrap;
+  .design-picker > .ui-select {
+    padding-inline: 2px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .design-summary > svg {
     transition: none;
   }
+}
+/* The view not shown is quiet. */
+.design-modes [role="radio"][aria-checked="false"]:not(:hover) {
+  color: var(--muted-foreground);
 }

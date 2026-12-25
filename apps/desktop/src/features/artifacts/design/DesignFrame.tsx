@@ -33,6 +33,8 @@ export function StillFrame({
           src={frameSource(session, destination.location)}
           aria-label={destination.title}
           sandbox="allow-scripts allow-same-origin"
+          // A picture stays silent.
+          allow="autoplay 'none'"
           referrerPolicy="no-referrer"
           tabIndex={-1}
           aria-hidden="true"

@@ -691,5 +691,6 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font: var(--type-small);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
