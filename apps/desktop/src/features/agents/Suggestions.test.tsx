@@ -6,6 +6,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ChangeHistory } from "@/features/agents/ChangeHistory";
 import { useRevisions } from "@/features/agents/revisions";
@@ -135,7 +136,12 @@ test("a suggested schedule says it arrives switched off", async () => {
   expect(screen.getByRole("button", { name: "Add switched off" })).toBeTruthy();
 });
 
-function History() {
+function History({
+  current = profile("Look for duplicate charges."),
+  onReview,
+}: Partial<
+  Pick<ComponentProps<typeof ChangeHistory>, "current" | "onReview">
+>) {
   const history = useRevisions("a1");
   return (
     <ChangeHistory
@@ -143,8 +149,9 @@ function History() {
       onOpenChange={() => {}}
       targetId="a1"
       history={history}
-      current={profile("Look for duplicate charges.")}
+      current={current}
       names={names}
+      {...(onReview && { onReview })}
     />
   );
 }
@@ -168,4 +175,30 @@ test("history restores the chosen earlier version", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Restore this version" }));
 
   await waitFor(() => expect(sent("revision_restore")).toEqual([{ id: "r1" }]));
+});
+
+test("a single earlier version names the settings it differs in", async () => {
+  const runsWith = (model: string) => ({
+    kind: "agent" as const,
+    agent_id: "a1",
+    changes: {
+      name: "Scout",
+      instructions: "Look for gaps.",
+      runs_with: { harness: "claude-code", model },
+    },
+  });
+  bridge.revisions = [
+    {
+      id: "r1",
+      configuration: runsWith("haiku"),
+      cause: "edit",
+      replaced_at: "2026-12-22T10:00:00.000Z",
+    },
+  ];
+  render(<History current={runsWith("sonnet")} onReview={vi.fn()} />);
+
+  expect(
+    await screen.findByText("Runs with: claude-code · haiku"),
+  ).toBeTruthy();
+  expect(screen.getByText("Runs with: claude-code · sonnet")).toBeTruthy();
 });

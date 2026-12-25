@@ -147,7 +147,10 @@ export function ChangeHistory({
     ...(error && { error }),
   };
 
-  if (earlier?.kind === "agent" && current.kind === "agent")
+  if (earlier?.kind === "agent" && current.kind === "agent") {
+    const others = changed(earlier, current, names).filter(
+      ({ label }) => !ON_CARD.has(label),
+    );
     return (
       <DialogShell
         {...frame}
@@ -160,17 +163,24 @@ export function ChangeHistory({
           onReview?.(earlier.changes);
         }}
       >
-        <Card label="Current" id={targetId} changes={current.changes} />
+        <Card
+          label="Current"
+          id={targetId}
+          changes={current.changes}
+          others={others}
+        />
         <Card
           label="Previous version"
           id={targetId}
           changes={earlier.changes}
+          others={others.map(({ label, was }) => ({ label, text: was }))}
         />
         <p className="agent-hint">
           You can check the previous version before saving.
         </p>
       </DialogShell>
     );
+  }
 
   const inUse = version?.restore === undefined;
   return (
@@ -286,14 +296,20 @@ function VersionList({
   );
 }
 
+/** What a card shows of a profile whether or not it differs. */
+const ON_CARD = new Set(["Name", "Handle", "Avatar", "Instructions"]);
+
 function Card({
   label,
   id,
   changes,
+  others,
 }: {
   label: string;
   id: string;
   changes: ProfileChanges;
+  /** The other settings in which the two versions differ. */
+  others: Line[];
 }) {
   return (
     <div className="agent-history-card">
@@ -304,6 +320,11 @@ function Card({
         <small>@{changes.handle}</small>
       </p>
       <pre>{changes.instructions || "No instructions."}</pre>
+      {others.map((line) => (
+        <div key={line.label} className="agent-hint">
+          {line.label}: {line.text || "Empty"}
+        </div>
+      ))}
     </div>
   );
 }
