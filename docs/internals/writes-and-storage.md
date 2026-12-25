@@ -5,6 +5,7 @@
 ## Warm sessions, WAL, and change-token refresh
 
 - **One warm session per process ([ADR 0016](../adr/0016-one-warm-workspace-session-per-process-wal-inside-it.md)):** The desktop application (including the Chat host and Automation runner) keeps one `WorkspaceSession` open per file and process rather than reopening SQLite per command; the CLI opens it once per invocation. Inside the session, SQLite runs in WAL mode with `synchronous = FULL`, so concurrent readers and writers do not wait on each other.
+- **Only SQLite opens a live Workspace file:** Closing any other handle on it, even one opened only to read, drops every POSIX lock the process holds there. Another process then takes itself for the last user and deletes the WAL a warm session still writes to.
 - **Cross-process release coordination:** A restore or migration in another process signals warm sessions to release through a release marker beside the Workspace file. Any file swap checkpoints WAL back to a single file and removes leftover WAL/SHM files first.
 - **Single change-token refresh ([ADR 0013](../adr/0013-desktop-reads-from-one-change-token.md)):** The desktop polls `ticketd-core`'s change token every two seconds to detect CLI or external writes. Any token change marks visible reads stale; hidden views catch up once when shown, and the desktop's own write updates optimistic state and triggers one refresh rather than two.
 
