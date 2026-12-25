@@ -57,7 +57,6 @@
   height: 100%;
 }
 .agent-page {
-  container-type: inline-size;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -385,7 +384,7 @@
   align-items: baseline;
   flex: none;
   gap: 8px;
-  width: clamp(172px, 22cqw, 220px);
+  width: 220px;
   min-width: 0;
 }
 .agent-row-identity strong {
@@ -892,6 +891,15 @@
 }
 
 /* Narrow panes (measured, see lib/width-queries). */
+:where([data-width~="max-999"]) .agent-row-identity {
+  width: 213px;
+}
+:where([data-width~="max-860"]) .agent-row-identity {
+  width: 189px;
+}
+:where([data-width~="max-760"]) .agent-row-identity {
+  width: 172px;
+}
 :where([data-width~="max-760"]) .agent-page .agent-column {
   padding: 24px 16px 32px;
 }
