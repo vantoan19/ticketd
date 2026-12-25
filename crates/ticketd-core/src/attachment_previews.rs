@@ -851,6 +851,8 @@ impl Workspace {
                             coalesce(t.reference || ' · ' || substr(t.title, 1, 200), 'Ticket context')
                         WHEN p.kind = 'document_body' THEN
                             coalesce({document_heading}, 'Document context')
+                        WHEN p.kind = 'note_body' THEN
+                            coalesce((SELECT b.name || ' note' FROM notes n JOIN boards b ON b.id = n.board_id WHERE n.id = p.owner), 'Note context')
                         WHEN p.kind = 'undo' THEN 'Undo history'
                         ELSE 'Recoverable draft' END AS label
                  FROM attachment_protections p
