@@ -97,6 +97,20 @@
   }
 }
 
+/* The guide keeps a dialog's corner and shadow on the capture surface. */
+.ui-dialog[data-surface]:has(
+    [data-slot="dialog-title-icon"].lucide-book-open-text
+  ) {
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-modal);
+}
+.ui-dialog[data-surface]:has(
+    [data-slot="dialog-title-icon"].lucide-book-open-text
+  )
+  .dialog-shell-footer {
+  border-top-color: var(--group-hairline);
+}
+
 /* Narrow: the title and its actions share the bar, so both draw its line. */
 @media (max-width: 480px) {
   .ui-dialog[data-surface="modal-capture"]:has(
@@ -107,17 +121,5 @@
     height: 48px;
     padding: 0 12px 0 0;
     border-bottom: 1px solid var(--border);
-  }
-  .ui-dialog[data-surface="modal-capture"]:has(
-      [data-slot="dialog-title-icon"].lucide-book-open-text
-    ) {
-    border-radius: var(--radius-panel);
-    box-shadow: var(--shadow-modal);
-  }
-  .ui-dialog[data-surface="modal-capture"]:has(
-      [data-slot="dialog-title-icon"].lucide-book-open-text
-    )
-    .dialog-shell-footer {
-    border-top-color: var(--group-hairline);
   }
 }

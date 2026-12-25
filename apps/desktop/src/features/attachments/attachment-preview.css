@@ -422,6 +422,7 @@
 .attachment-history-entry [data-slot="button"] > span,
 .attachment-history-gap > span {
   display: grid;
+  gap: 2px;
   min-width: 0;
 }
 
