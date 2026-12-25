@@ -193,6 +193,11 @@ function TicketDescriptionReading({
         event.target.closest("[role=dialog], [role=menu]")
       )
         return;
+      // A Tabs panel beside this ticket has its own Find.
+      const panel =
+        event.target instanceof Element &&
+        event.target.closest("[data-tabs-panel]");
+      if (panel && !panel.contains(node)) return;
       event.preventDefault();
       if (input.current) {
         input.current.select();
