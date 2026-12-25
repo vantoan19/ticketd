@@ -70,8 +70,8 @@ const FIELD: Record<string, string> = {
 function titleOf({ label, text, was }: Line & { was: string }): string {
   if (label === "Name") return `${was} to ${text}`;
   if (label === "Runs with") return "Changed model";
-  if (label === "Can ask" && text !== "Nobody")
-    return `Can ask ${text} for advice`;
+  if (label === "Can ask")
+    return text === "Nobody" ? "Changed access" : `Can ask ${text} for advice`;
   return `Changed ${label.toLowerCase()}`;
 }
 

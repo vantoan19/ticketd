@@ -676,3 +676,12 @@
   gap: 6px;
   font-style: normal;
 }
+
+/* A narrow pane: the faces say what they are; the word stays for screen readers. */
+:where([data-width~="max-760"]) .agent-avatar-row > span:not(.agent-face) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
