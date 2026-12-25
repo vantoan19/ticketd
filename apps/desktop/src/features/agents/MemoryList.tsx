@@ -137,7 +137,7 @@ export function MemoryList({
     <section className="agent-memory" aria-label="Memories">
       <header>
         <h2>Memory {many && <span>{kept.length}</span>}</h2>
-        <Button variant="paper" size="compact" onClick={() => setEditing(null)}>
+        <Button variant="paper" size="control" onClick={() => setEditing(null)}>
           <DesktopIcon name="Plus" data-icon="inline-start" />
           Add memory
         </Button>
@@ -172,7 +172,7 @@ export function MemoryList({
       {forgotten && (
         <p className="agent-memory-undo" role="status">
           <span>Memory removed</span>
-          <Button variant="ghost" size="compact" onClick={undo}>
+          <Button variant="ghost" size="control" onClick={undo}>
             <DesktopIcon name="Undo2" data-icon="inline-start" />
             Undo
           </Button>
@@ -224,7 +224,7 @@ export function MemoryList({
               <div className="agent-memory-more">
                 <Button
                   variant="ghost"
-                  size="compact"
+                  size="control"
                   onClick={() => setOpened([...opened, group.key])}
                 >
                   Show {group.items.length - limit} more
@@ -243,7 +243,7 @@ export function MemoryList({
         </p>
       )}
       <div className="agent-memory-teach">
-        <Button variant="ghost" size="compact" onClick={onTeach}>
+        <Button variant="ghost" size="control" onClick={onTeach}>
           <DesktopIcon name="MessageSquare" data-icon="inline-start" />
           Teach in Chat
           <DesktopIcon name="ArrowRight" data-icon="inline-end" />
@@ -324,7 +324,7 @@ function MemoryRow({
               scope && (
                 <div key={index} className="agent-home-actions">
                   <Button
-                    size="compact"
+                    size="control"
                     variant="outline"
                     onClick={() =>
                       void change(
@@ -376,7 +376,7 @@ function SuggestedMemories({
         <div className="agent-home-actions">
           <Button
             variant="paper"
-            size="compact"
+            size="control"
             onClick={() => void accept(change, only.id)}
           >
             <DesktopIcon name="Check" data-icon="inline-start" />
@@ -386,7 +386,7 @@ function SuggestedMemories({
           </Button>
           <Button
             variant="ghost-foreground"
-            size="compact"
+            size="control"
             onClick={() => void decline(change, only.id)}
           >
             Decline
@@ -400,7 +400,7 @@ function SuggestedMemories({
         <h3>{plural(memories.length, "suggestion")}</h3>
         <Button
           variant="ghost-foreground"
-          size="compact"
+          size="control"
           onClick={() =>
             void memories.reduce<Promise<unknown>>(
               (before, memory) => before.then(() => accept(change, memory.id)),
@@ -419,14 +419,14 @@ function SuggestedMemories({
             </span>
             <IconButton
               label="Keep"
-              size="icon-compact"
+              size="icon-control"
               onClick={() => void accept(change, memory.id)}
             >
               <DesktopIcon name="Check" />
             </IconButton>
             <IconButton
               label="Decline"
-              size="icon-compact"
+              size="icon-control"
               onClick={() => void decline(change, memory.id)}
             >
               <DesktopIcon name="X" />
@@ -469,7 +469,7 @@ function MemoryDialog({
           <Button
             type="button"
             variant="ghost-destructive"
-            size="sm"
+            size="control"
             onClick={() => onForget(memory.id)}
           >
             <DesktopIcon name="Trash2" data-icon="inline-start" />
@@ -505,11 +505,14 @@ export function HomeSuggestions({
               {name} suggests remembering “{memory.text}” (
               {scopeName(memory.scope, projects)}).
             </span>
-            <Button size="sm" onClick={() => void accept(change, memory.id)}>
+            <Button
+              size="control"
+              onClick={() => void accept(change, memory.id)}
+            >
               Save
             </Button>
             <Button
-              size="sm"
+              size="control"
               variant="ghost"
               onClick={() => void decline(change, memory.id)}
             >

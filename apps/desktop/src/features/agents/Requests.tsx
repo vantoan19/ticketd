@@ -71,7 +71,7 @@ export function Requests({
           <div className="agent-bar-actions">
             <Button
               variant="ghost-foreground"
-              size="compact"
+              size="control"
               onClick={() => go({ page: "directory" })}
             >
               Agents
@@ -92,7 +92,7 @@ export function Requests({
             <SelectTrigger
               aria-label="Show requests for"
               variant="filled"
-              size="compact"
+              size="sm"
             >
               <SelectValue />
             </SelectTrigger>

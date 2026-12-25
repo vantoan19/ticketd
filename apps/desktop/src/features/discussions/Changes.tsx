@@ -140,7 +140,7 @@ export function Changes({
                 <div className="document-discussion-actions">
                   <Button
                     type="button"
-                    size="compact"
+                    size="control"
                     disabled={busy}
                     onClick={() =>
                       void record(request.id, check.revision, false)
@@ -152,7 +152,7 @@ export function Changes({
                   <Button
                     type="button"
                     variant="ghost"
-                    size="compact"
+                    size="control"
                     disabled={busy}
                     onClick={() =>
                       void record(request.id, check.revision, true)

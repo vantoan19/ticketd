@@ -148,19 +148,19 @@ export function CreateTicketForm({
             The ticket may or may not have been created. Check before trying
             again.
           </p>
-          <Button type="button" size="compact" onClick={check}>
+          <Button type="button" size="control" onClick={check}>
             Check again
           </Button>
         </>
       ) : (
         <>
           {failure && <FailureAlert size="compact" failure={failure} />}
-          <Button type="submit" size="compact" disabled={busy || !title.trim()}>
+          <Button type="submit" size="control" disabled={busy || !title.trim()}>
             Create
           </Button>
         </>
       )}
-      <Button type="button" variant="ghost" size="compact" onClick={onCancel}>
+      <Button type="button" variant="ghost" size="control" onClick={onCancel}>
         Cancel
       </Button>
     </form>

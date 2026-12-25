@@ -40,7 +40,7 @@ export function RequestStatus({
           <Button
             type="button"
             variant="ghost"
-            size="compact"
+            size="control"
             onClick={() => onStop(request.id)}
           >
             <DesktopIcon name="Square" />
@@ -66,7 +66,7 @@ export function RequestStatus({
                 <Button
                   type="button"
                   variant="paper"
-                  size="compact"
+                  size="control"
                   onClick={() => onReview(request.chat_id)}
                 >
                   Review in Chat
@@ -110,7 +110,7 @@ function Running({
         <Button
           type="button"
           variant="paper"
-          size="compact"
+          size="control"
           onClick={() => onReview(request.chat_id)}
         >
           Review in Chat

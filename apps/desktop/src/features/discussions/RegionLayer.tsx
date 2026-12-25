@@ -94,7 +94,7 @@ export function RegionLayer({
               <Button
                 type="button"
                 variant={pin.id === active ? "default" : "outline"}
-                size="icon-compact"
+                size="icon-control"
                 aria-label={`Pin ${pin.number}`}
                 aria-pressed={pin.id === active}
                 onClick={() => onPin(pin.id)}

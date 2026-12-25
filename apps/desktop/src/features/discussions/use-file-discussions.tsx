@@ -228,7 +228,7 @@ export function useFileDiscussions({
       ref={toggle}
       type="button"
       variant="ghost"
-      size="compact"
+      size="control"
       aria-pressed={open}
       aria-label={list.unresolved ? `Discussion (${list.count})` : "Discussion"}
       onClick={() => {
@@ -265,7 +265,7 @@ export function useFileDiscussions({
     <Button
       type="button"
       variant="paper"
-      size="compact"
+      size="control"
       aria-pressed={picking}
       onClick={() => setPicking(!picking)}
     >
@@ -293,7 +293,7 @@ export function useFileDiscussions({
               <Button
                 type="button"
                 variant="paper"
-                size="compact"
+                size="control"
                 onClick={() => {
                   if (pinned.revision_id) onViewRevision(pinned.revision_id);
                 }}
@@ -308,7 +308,7 @@ export function useFileDiscussions({
               <Button
                 type="button"
                 variant="paper"
-                size="compact"
+                size="control"
                 disabled={!to}
                 title={
                   to
@@ -328,7 +328,7 @@ export function useFileDiscussions({
               <Button
                 type="button"
                 variant="ghost"
-                size="compact"
+                size="control"
                 onClick={() => move(item, WHOLE)}
               >
                 Move to whole File
@@ -418,7 +418,7 @@ export function useFileDiscussions({
               {region && (
                 <IconButton
                   label="Comment on the whole File instead"
-                  size="icon-compact"
+                  size="icon-control"
                   onClick={() => setPlace(null)}
                 >
                   <DesktopIcon name="X" />

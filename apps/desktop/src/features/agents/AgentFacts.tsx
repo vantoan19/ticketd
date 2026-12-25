@@ -93,7 +93,7 @@ export function AgentFacts({
         <div className="agent-bar-actions">
           <IconButton
             label="Hide details"
-            size="icon-compact"
+            size="icon-control"
             onClick={onClose}
           >
             <DesktopIcon name="X" />
@@ -106,7 +106,7 @@ export function AgentFacts({
             <h3>Instructions</h3>
             <IconButton
               label="Edit instructions"
-              size="icon-compact"
+              size="icon-control"
               onClick={() => open("profile")}
             >
               <DesktopIcon name="Pencil" size={14} />
@@ -118,7 +118,7 @@ export function AgentFacts({
           {agent.instructions.length > FOLD && (
             <Button
               variant="ghost-foreground"
-              size="compact"
+              size="control"
               aria-expanded={unfolded}
               onClick={() => setUnfolded(!unfolded)}
             >

@@ -114,7 +114,7 @@ export function ProfilePage({
           {edits(tab) && history.revisions.length > 0 && (
             <Button
               variant="ghost-foreground"
-              size="compact"
+              size="control"
               onClick={() => setReading(true)}
             >
               <DesktopIcon name="RotateCcwClock" data-icon="inline-start" />

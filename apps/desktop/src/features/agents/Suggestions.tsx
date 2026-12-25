@@ -192,7 +192,7 @@ function Suggestion({
               <>
                 <Button
                   variant="paper"
-                  size="compact"
+                  size="control"
                   disabled={busy}
                   onClick={() => setEnabling(true)}
                 >
@@ -200,7 +200,7 @@ function Suggestion({
                 </Button>
                 <Button
                   variant="ghost-foreground"
-                  size="compact"
+                  size="control"
                   disabled={busy}
                   onClick={() =>
                     decide(accept(review.seen), "add the Automation")
@@ -211,7 +211,7 @@ function Suggestion({
               </>
             ) : (
               <Button
-                size="compact"
+                size="control"
                 disabled={busy}
                 onClick={() =>
                   decide(accept(review.seen), "apply the suggestion")
@@ -226,7 +226,7 @@ function Suggestion({
             )}
             <Button
               variant="ghost-foreground"
-              size="compact"
+              size="control"
               disabled={busy}
               onClick={() =>
                 decide(proposalsClient.decline(id), "decline the suggestion")

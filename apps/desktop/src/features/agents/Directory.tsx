@@ -114,7 +114,7 @@ export function Directory({
           {proposals.length > 0 && (
             <Button
               variant="ghost-foreground"
-              size="compact"
+              size="control"
               onClick={() => go({ page: "suggestions" })}
             >
               <DesktopIcon name="History" data-icon="inline-start" />
@@ -123,7 +123,7 @@ export function Directory({
           )}
           <Button
             variant="ghost-foreground"
-            size="compact"
+            size="control"
             onClick={() => requestChat({ kind: "new" })}
           >
             <DesktopIcon name="SquarePen" data-icon="inline-start" />
@@ -131,13 +131,13 @@ export function Directory({
           </Button>
           <Button
             variant="ghost-foreground"
-            size="compact"
+            size="control"
             onClick={() => go({ page: "requests" })}
           >
             <DesktopIcon name="Inbox" data-icon="inline-start" />
             Requests
           </Button>
-          <Button size="compact" onClick={() => go({ page: "new" })}>
+          <Button size="control" onClick={() => go({ page: "new" })}>
             <DesktopIcon name="Plus" data-icon="inline-start" />
             New Agent
           </Button>
@@ -154,7 +154,7 @@ export function Directory({
               {drafted.size > 0 && (
                 <Button
                   variant={filtering ? "secondary" : "ghost"}
-                  size="compact"
+                  size="control"
                   aria-pressed={filtering}
                   onClick={() => setOnlyDrafts(!filtering)}
                 >
@@ -190,7 +190,7 @@ export function Directory({
               action={
                 <Button
                   variant="outline"
-                  size="compact"
+                  size="control"
                   onClick={() => {
                     setQuery("");
                     setOnlyDrafts(false);
@@ -254,7 +254,7 @@ export function Directory({
                   </Button>
                 </h2>
                 {onOpenChats && (
-                  <Button variant="ghost" size="compact" onClick={onOpenChats}>
+                  <Button variant="ghost" size="control" onClick={onOpenChats}>
                     All Chats
                     <DesktopIcon name="ArrowRight" data-icon="inline-end" />
                   </Button>
@@ -392,7 +392,7 @@ function DirectoryRow({
       <IconButton
         label={`View profile for @${agent.handle}`}
         tooltipLabel="View profile"
-        size="icon-compact"
+        size="icon-control"
         onClick={onProfile}
       >
         <DesktopIcon name="SlidersHorizontal" />

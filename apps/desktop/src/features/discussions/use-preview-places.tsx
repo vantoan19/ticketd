@@ -197,7 +197,7 @@ export function usePreviewPlaces({
           <Button
             type="button"
             variant="outline"
-            size="compact"
+            size="control"
             aria-pressed={picking}
             onClick={() => {
               setNote(null);
@@ -213,7 +213,7 @@ export function usePreviewPlaces({
               </span>
               <IconButton
                 label="Comment on the whole File instead"
-                size="icon-compact"
+                size="icon-control"
                 onClick={() => setDraft(null)}
               >
                 <X />

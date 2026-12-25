@@ -34,7 +34,7 @@ export function AgentPage({
           <span className="agent-crumb">
             <Button
               variant="ghost"
-              size="sm"
+              size="control"
               aria-label={`Back to ${back.label}`}
               onClick={back.onClick}
             >
@@ -72,7 +72,7 @@ export function AgentSwitch({
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost-foreground"
-          size="sm"
+          size="control"
           aria-label={`Switch Agent, now ${current.name}`}
         >
           <span className="agent-crumb-now">{label}</span>

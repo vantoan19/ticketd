@@ -481,13 +481,13 @@ export function ProfileForm({
         </Alert>
       )}
       <div className="agent-form-end">
-        <Button type="submit" size="compact" disabled={!ready}>
+        <Button type="submit" size="control" disabled={!ready}>
           Save profile
         </Button>
         <Button
           type="button"
           variant="ghost-foreground"
-          size="compact"
+          size="control"
           onClick={onCancel}
         >
           Cancel

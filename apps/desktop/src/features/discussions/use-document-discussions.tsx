@@ -481,7 +481,7 @@ export function useDiscussions({
             <Button
               type="button"
               variant="ghost"
-              size="compact"
+              size="control"
               onClick={loadMore}
             >
               Show more
@@ -490,7 +490,7 @@ export function useDiscussions({
           <Button
             type="button"
             variant="ghost"
-            size="compact"
+            size="control"
             aria-pressed={resolved}
             onClick={() => setResolved((value) => !value)}
           >

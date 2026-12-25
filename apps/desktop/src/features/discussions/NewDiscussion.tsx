@@ -32,7 +32,7 @@ export function NewDiscussion({
             {clear && (
               <IconButton
                 label={clear.label}
-                size="icon-compact"
+                size="icon-control"
                 onClick={clear.run}
               >
                 <DesktopIcon name="ArrowLeft" />

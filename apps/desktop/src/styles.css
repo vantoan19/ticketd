@@ -965,6 +965,9 @@
 .ui-button-ghost-foreground {
   color: var(--foreground);
 }
+.ui-button-icon-control {
+  color: var(--icon-foreground);
+}
 .ui-button-ghost-destructive:not(:disabled):not([aria-disabled="true"]) {
   color: var(--destructive);
 }

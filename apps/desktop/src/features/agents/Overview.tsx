@@ -95,7 +95,7 @@ export function Overview({
         <>
           <Button
             variant="ghost-foreground"
-            size="compact"
+            size="control"
             onClick={() =>
               go({ page: "profile", agentId: agent.id, tab: "profile" })
             }
@@ -106,7 +106,7 @@ export function Overview({
           <span className="agent-facts-show" data-state={details}>
             <IconButton
               label="Show details"
-              size="icon-compact"
+              size="icon-control"
               onClick={() => setDetails("open")}
             >
               <DesktopIcon name="PanelRight" />
@@ -127,7 +127,7 @@ export function Overview({
       <div>
         <AgentIdentity agent={agent} />
         {agent.description && <p className="agent-job">{agent.description}</p>}
-        <Button size="compact" onClick={chat}>
+        <Button size="control" onClick={chat}>
           <DesktopIcon name="MessageCircle" data-icon="inline-start" />
           Start Chat
         </Button>
@@ -153,7 +153,7 @@ export function Overview({
               <div className="agent-more-rows">
                 <Button
                   variant="ghost"
-                  size="compact"
+                  size="control"
                   onClick={() => setAll(true)}
                 >
                   Show {running.length - RUNNING} more
@@ -192,7 +192,7 @@ export function Overview({
                 <Button
                   key={idea.label}
                   variant="secondary"
-                  size="compact"
+                  size="control"
                   onClick={() => offer(idea)}
                 >
                   <DesktopIcon name={idea.icon} data-icon="inline-start" />
@@ -210,7 +210,7 @@ export function Overview({
               <h2>Recent work</h2>
               <Button
                 variant="ghost"
-                size="compact"
+                size="control"
                 onClick={() => go({ page: "requests", agentId: agent.id })}
               >
                 View all

@@ -239,7 +239,7 @@ export function AskComposer({
                 <IconButton
                   type="button"
                   label="Ask an Agent"
-                  size="icon-compact"
+                  size="icon-control"
                   onClick={() => setPicking(true)}
                 >
                   <DesktopIcon name="AtSign" />
@@ -258,7 +258,7 @@ export function AskComposer({
           <span className="discussion-submit">
             <Button
               type="submit"
-              size="compact"
+              size="control"
               aria-label={
                 agent ? `Send to ${agent.name}` : unavailable ? "Send" : comment
               }
@@ -300,7 +300,7 @@ function RecipientPicker({
           <Button
             type="button"
             variant="ghost"
-            size="compact"
+            size="control"
             aria-label={`Recipient: ${agent ? agent.name : nobody}`}
           >
             {agent ? (
@@ -404,11 +404,11 @@ function ChangeChoice({
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         {change === null ? (
-          <IconButton type="button" label={name} size="icon-compact">
+          <IconButton type="button" label={name} size="icon-control">
             <DesktopIcon name="FilePenLine" />
           </IconButton>
         ) : (
-          <Button type="button" variant="ghost" size="compact">
+          <Button type="button" variant="ghost" size="control">
             <DesktopIcon name="FilePenLine" />
             <span className="discussion-change">{name}</span>
           </Button>
@@ -603,7 +603,7 @@ export function ContextList({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" size="compact">
+        <Button type="button" variant="ghost" size="control">
           <DesktopIcon name="Paperclip" />
           {excluded.length ? `Context · ${excluded.length} skipped` : "Context"}
         </Button>
@@ -619,7 +619,7 @@ export function ContextList({
               <Button
                 type="button"
                 variant="ghost"
-                size="compact"
+                size="control"
                 onClick={() => setOpen(false)}
               >
                 Done

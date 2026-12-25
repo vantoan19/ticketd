@@ -249,7 +249,7 @@ function Start({
       <div className="agent-creator-end">
         <small>Only you can use this Agent.</small>
         {begun && (
-          <Button variant="ghost-foreground" size="compact" onClick={onDiscard}>
+          <Button variant="ghost-foreground" size="control" onClick={onDiscard}>
             Discard
           </Button>
         )}
@@ -258,14 +258,14 @@ function Start({
             {held.from === "draft" && (
               <Button
                 variant="ghost"
-                size="compact"
+                size="control"
                 onClick={() => onReview("draft", held.profile)}
               >
                 Review profile
               </Button>
             )}
             <Button
-              size="compact"
+              size="control"
               disabled={!held.chatId && !held.job.trim()}
               onClick={onDraft}
             >
@@ -275,7 +275,7 @@ function Start({
           </>
         ) : (
           <Button
-            size="compact"
+            size="control"
             disabled={way === "template" && !template}
             onClick={() =>
               way === "manual"
@@ -330,7 +330,7 @@ function ReviewProfile({
     <>
       <header className="agent-review-head">
         <h1>Review profile</h1>
-        <Button variant="ghost-foreground" size="compact" onClick={onBack}>
+        <Button variant="ghost-foreground" size="control" onClick={onBack}>
           <DesktopIcon name="ArrowLeft" data-icon="inline-start" />
           Back
         </Button>
@@ -421,7 +421,7 @@ function DraftedChat({
               A draft profile is ready. Nothing is saved yet.
             </AlertDescription>
             <AlertActions>
-              <Button size="sm" onClick={() => onReview(draft)}>
+              <Button size="control" onClick={() => onReview(draft)}>
                 Review draft
               </Button>
             </AlertActions>

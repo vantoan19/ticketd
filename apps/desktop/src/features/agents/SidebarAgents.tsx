@@ -56,7 +56,7 @@ export function SidebarAgents({
         </button>
         <IconButton
           label="New Agent"
-          size="icon-compact"
+          size="icon-control"
           onClick={() => onOpen({ page: "new" })}
         >
           <DesktopIcon name="Plus" size={14} />
