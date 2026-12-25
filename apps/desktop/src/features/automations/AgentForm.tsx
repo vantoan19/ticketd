@@ -150,7 +150,11 @@ function LimitRow({
       }
     >
       {invalid && (
-        <p id={noteId} role="alert" className="auto-agent-hint auto-agent-hint-error">
+        <p
+          id={noteId}
+          role="alert"
+          className="auto-agent-hint auto-agent-hint-error"
+        >
           A whole number from 1 to {most}. Until then, {value} is kept.
         </p>
       )}
@@ -530,7 +534,10 @@ export function AgentForm({
             />
           </div>
           <div className="auto-agent-field">
-            <label className="auto-agent-label" htmlFor={`${fieldId}-instructions`}>
+            <label
+              className="auto-agent-label"
+              htmlFor={`${fieldId}-instructions`}
+            >
               Instructions
               <small>The first message of every run, before the ticket</small>
             </label>
