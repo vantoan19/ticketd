@@ -131,7 +131,11 @@ export function ProfilePage({
     >
       <AgentIdentity agent={agent} />
       <div className="agent-tabs">
-        <SegmentedTabList aria-label="Agent settings" onKeyDown={move}>
+        <SegmentedTabList
+          aria-label="Agent settings"
+          className="auto-cols-max"
+          onKeyDown={move}
+        >
           {PROFILE_TABS.map((id) => (
             <SegmentedTab
               key={id}

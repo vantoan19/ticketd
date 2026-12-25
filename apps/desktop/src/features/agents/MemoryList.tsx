@@ -146,7 +146,7 @@ export function MemoryList({
         Only @{agent.handle} can recall these memories. Saved memories sync
         across your desktops.
       </p>
-      <Disclosure variant="caption" label="Storage and privacy">
+      <Disclosure label="Storage and privacy">
         <p className="agent-hint">
           People who can open your workspace sync files can read saved memories.
           A forgotten memory can remain in backups, file history and earlier

@@ -9,6 +9,10 @@
   flex-direction: column;
   min-width: 0;
 }
+/* The page sets its own spacing around the tabs. */
+.agent-page .agent-column:has(> .agent-tabs) {
+  gap: 0;
+}
 .agent-profile-form {
   gap: 24px;
 }
@@ -112,6 +116,10 @@
   align-items: center;
   gap: 8px;
 }
+.agent-rule-more .ui-disclosure-trigger > span {
+  display: flex;
+  flex: 1;
+}
 .agent-rule-more .ui-disclosure-trigger > svg {
   order: 1;
   color: var(--icon-foreground);
@@ -203,8 +211,8 @@
   font-weight: 400;
 }
 .agent-memory h3 {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   font-weight: 500;
 }
 .agent-memory-lead {
@@ -224,6 +232,10 @@
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.agent-memory-offer > p {
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
 }
 .agent-memory-offer > p,
 .agent-memory-offers span {
@@ -284,7 +296,7 @@
   gap: 12px;
   width: 100%;
   min-width: 0;
-  border-bottom: 1px solid var(--hairline);
+  border-radius: var(--radius);
   text-align: left;
 }
 .agent-memory-row {
@@ -318,12 +330,15 @@
   text-overflow: ellipsis;
   font-weight: 400;
 }
+.agent-memory-row strong {
+  font-weight: 500;
+}
 .agent-memory-row small,
 .agent-memory-row time,
 .agent-memory-line time {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .agent-memory-conflict {
   display: flex;
@@ -362,7 +377,7 @@
   justify-content: center;
 }
 .agent-new-faces .agent-face {
-  border-radius: 50%;
+  border-radius: var(--radius-pill);
   box-shadow: 0 0 0 4px var(--background);
 }
 .agent-new-faces .agent-face + .agent-face {

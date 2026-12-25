@@ -128,9 +128,9 @@ function Advisers({
           <AgentFace agent={agent} size={28} />
           <span>
             Let {name} ask for advice from @{agent.handle}
-            {only && (
+            {(only || chosen.includes(agent.id)) && (
               <small>
-                {only.name} {note} Only the lead Agent can ask for advice.
+                {agent.name} {note} Only the lead Agent can ask for advice.
               </small>
             )}
           </span>
@@ -147,7 +147,7 @@ function Advisers({
           />
         </label>
       ))}
-      {!only && (
+      {!only && !others.some((agent) => chosen.includes(agent.id)) && (
         <p className="agent-hint">
           An Agent you ask {note} Only the lead Agent can ask for advice.
         </p>
