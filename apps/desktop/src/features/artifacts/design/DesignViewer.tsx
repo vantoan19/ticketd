@@ -42,6 +42,8 @@ export type DesignViewerProps = {
   frameStateOf?: ((id: string) => FrameState) | undefined;
   /** Start with the outline beside the canvas. */
   outline?: boolean;
+  /** A File of this version is missing, so it cannot be played. */
+  incomplete?: boolean;
 };
 
 /** A Design's screens, states and flows over the preview of one version. */
@@ -51,6 +53,7 @@ export function DesignViewer({
   fallback,
   frameStateOf,
   outline = true,
+  incomplete = false,
 }: DesignViewerProps) {
   const { preview, retry } = useDesignPreview(artifactId, versionId);
   if (preview.state === "loading")
@@ -74,6 +77,7 @@ export function DesignViewer({
       session={session}
       frameStateOf={frameStateOf}
       outline={outline}
+      incomplete={incomplete}
     />
   );
 }
@@ -83,11 +87,13 @@ function Board({
   session,
   frameStateOf,
   outline,
+  incomplete,
 }: {
   design: ArtifactDesign;
   session: HtmlPreviewSession;
   frameStateOf: DesignViewerProps["frameStateOf"];
   outline: boolean;
+  incomplete: boolean;
 }) {
   const destinations = useMemo(() => destinationsOf(design), [design]);
   const reducer = useMemo(() => selectionReducer(design), [design]);
@@ -146,6 +152,7 @@ function Board({
         destinations={destinations}
         selection={selection}
         canGoBack={previousStep(design, selection) !== undefined}
+        incomplete={incomplete}
         outlineOpen={outlineOpen}
         outlineToggle={toggle}
         onToggleOutline={() =>

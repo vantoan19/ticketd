@@ -11,6 +11,7 @@ export function DesignArtifactViewer({ view, expanded }: ArtifactViewerProps) {
       artifactId={view.id}
       versionId={view.version_id}
       outline={expanded}
+      incomplete={view.files.some((file) => file.missing !== null)}
       fallback={primary ? <ArtifactFilePreview file={primary} /> : null}
     />
   );
