@@ -73,6 +73,10 @@ export function useAgentChatParts(
       chatAgents?.answering?.name ??
       "The Agent",
   });
+  // Cut off by something other than the person's own Stop.
+  const cutOff =
+    chat.activity === "interrupted" &&
+    items.findLast((item) => item.kind === "marker")?.reason !== "stopped";
   // What needs the person, and what has no answer to sit under yet.
   const open = [...placed.byAnswer.values(), ...placed.byMessage.values()];
   const trail = open.map((group) => {
@@ -83,14 +87,14 @@ export function useAgentChatParts(
       (group.length > 1 ||
         !["timed_out", "failed", "interrupted"].includes(first.state));
     return (
-      <div key={first.lead_message_id}>
+      <div key={first.lead_message_id} className="agent-advice-open">
         {waiting && (
           <AdviceFold advice={group} lead={lead(first)} onChange={reload} />
         )}
         <AdviceCard
           advice={group}
           lead={lead(first)}
-          interrupted={chat.activity === "interrupted"}
+          interrupted={cutOff}
           onChange={reload}
         />
       </div>

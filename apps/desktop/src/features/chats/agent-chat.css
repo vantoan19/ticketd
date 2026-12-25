@@ -306,3 +306,7 @@
   align-items: center;
   gap: 6px;
 }
+
+.agent-advice-open:not(:empty) {
+  margin-top: 12px;
+}
