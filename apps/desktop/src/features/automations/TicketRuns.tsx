@@ -226,7 +226,7 @@ export function TicketRunsSection({ runs }: { runs: TicketRun[] }) {
               onClick={() => openRun?.(run.id)}
             >
               <span className="ticket-run-mark">
-                <RunMark run={run} />
+                <RunMark run={run} size={15} dot={8} />
               </span>
               <span className="ticket-run-name">{nameOf(run)}</span>
               <span className="ticket-run-state">{runStatusText(run)}</span>
