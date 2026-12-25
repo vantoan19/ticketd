@@ -437,7 +437,7 @@ impl Connection {
         // ran with is what it shows, so a session opened for it again gets that.
         if request.unattended.is_none() {
             let recorded = recorded_settings(request.recorded_settings.as_deref());
-            if picks.model.is_none() {
+            if picks.model.is_none() && !picks.forget_recorded_model {
                 picks.model = recorded.model;
                 // The effort it ran with belongs to that model.
                 if picks.effort.is_none() {
