@@ -6,9 +6,10 @@
 //! terminal outcome are separate writes, so a saved message is never mistaken for a
 //! delivered or completed one. Nothing here dispatches work.
 
-use crate::format::{ChangeToken::Unchanged, Storage, Table};
+use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 
-pub(crate) const STORAGE: Storage = Storage::baseline(&[
+pub(crate) const STORAGE: Storage = Storage {
+    baseline: &[
     Table::omitted(
         "chat_changes",
         "a change feed the interface polls, not content",
@@ -102,9 +103,23 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[
         ],
         Unchanged,
     ).legacy_export_order(54),
-]);
+    ],
+    migrations: &[Migration {
+        id: "chats.cover-chat-tools-chat-index",
+        requires: &[],
+        apply: |transaction| {
+            transaction.execute_batch(
+                "DROP INDEX IF EXISTS chat_tools_chat;
+                 CREATE INDEX chat_tools_chat
+                     ON chat_tools(chat_id, position, id, sub_agent_id, state);",
+            )?;
+            Ok(())
+        },
+        tables: &[],
+    }],
+};
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
@@ -5661,7 +5676,32 @@ impl Workspace {
     pub fn ticket_writing_agents(&self, reference: &str) -> Result<Vec<TicketWritingAgent>, Error> {
         self.read(|_| {
             let ticket = self.show_ticket(reference)?;
-            credit::writing_agents(&self.connection, &ticket.id, &ticket.reference)
+            credit::writing_agents(
+                &self.connection,
+                &ticket.id,
+                &ticket.reference,
+                false,
+                &mut credit::Placings::new(),
+            )
+        })
+    }
+
+    /// [`Self::ticket_writing_agents`] of several tickets (ID and reference), by ticket ID,
+    /// in the Chats with something running now: what the label can name. Each Chat's Steps are
+    /// read once, however many of the tickets it wrote on.
+    pub fn writing_agents_at_work(
+        &self,
+        tickets: &BTreeMap<String, String>,
+    ) -> Result<HashMap<String, Vec<TicketWritingAgent>>, Error> {
+        self.read(|_| {
+            let mut placings = credit::Placings::new();
+            tickets
+                .iter()
+                .map(|(id, reference)| {
+                    credit::writing_agents(&self.connection, id, reference, true, &mut placings)
+                        .map(|agents| (id.clone(), agents))
+                })
+                .collect()
         })
     }
 

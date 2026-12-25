@@ -244,11 +244,14 @@ impl Window {
     }
 }
 
-/// What is known about one Chat, loaded once for all of its writes.
-struct Placing {
+/// What is known about each Chat, loaded once for all of its writes on any ticket.
+pub(super) type Placings = HashMap<String, Placing>;
+
+/// What is known about one Chat.
+pub(super) struct Placing {
     windows: Vec<Window>,
-    /// Native IDs of the Chat's Steps with their owner and position, to find the Step a
-    /// call key names.
+    /// Native IDs of the Chat's Steps with their owner and position, oldest first, to find
+    /// the Step a call key names.
     steps: Vec<(String, Option<String>, i64)>,
 }
 
@@ -256,7 +259,8 @@ impl Placing {
     fn load(connection: &Connection, chat_id: &str) -> Result<Self, Error> {
         let mut statement = connection.prepare(
             "SELECT t.sub_agent_id, w.history_start, w.history_end, w.activities_start, w.activities_end, t.state = 'running', w.writes, t.position
-             FROM chat_step_windows w JOIN chat_tools t ON t.id = w.tool_id WHERE w.chat_id = ?1",
+             FROM chat_step_windows w JOIN chat_tools t ON t.chat_id = w.chat_id AND t.id = w.tool_id
+             WHERE w.chat_id = ?1",
         )?;
         let windows = statement
             .query_map([chat_id], |row| {
@@ -272,8 +276,9 @@ impl Placing {
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
-        let mut statement = connection
-            .prepare("SELECT id, sub_agent_id, position FROM chat_tools WHERE chat_id = ?1")?;
+        let mut statement = connection.prepare(
+            "SELECT id, sub_agent_id, position FROM chat_tools WHERE chat_id = ?1 ORDER BY position",
+        )?;
         let steps = statement
             .query_map([chat_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
             .collect::<Result<Vec<_>, _>>()?;
@@ -475,7 +480,7 @@ pub(super) fn ticket_credits(
     ticket_id: &str,
     reference: &str,
 ) -> Result<TicketWriteCredits, Error> {
-    read_ticket_credits(connection, ticket_id, reference, None, true)
+    ticket_credits_scoped(connection, ticket_id, reference, None)
 }
 
 /// The credit of the tagged writes on a ticket, only those of the Activities and status
@@ -487,7 +492,15 @@ pub(super) fn ticket_credits_scoped(
     reference: &str,
     scope: Option<(&[String], &[i64])>,
 ) -> Result<TicketWriteCredits, Error> {
-    read_ticket_credits(connection, ticket_id, reference, scope, true)
+    read_ticket_credits(
+        connection,
+        ticket_id,
+        reference,
+        scope,
+        true,
+        false,
+        &mut Placings::new(),
+    )
 }
 
 fn read_ticket_credits(
@@ -496,6 +509,8 @@ fn read_ticket_credits(
     reference: &str,
     scope: Option<(&[String], &[i64])>,
     include_work: bool,
+    at_work: bool,
+    placings: &mut Placings,
 ) -> Result<TicketWriteCredits, Error> {
     let (activities, statuses) = match scope {
         Some((activities, statuses)) => (
@@ -504,21 +519,29 @@ fn read_ticket_credits(
         ),
         None => (None, None),
     };
+    // Placing a write loads every Step of its Chat, so `at_work` leaves out the Chats at rest
+    // before that.
     let mut statement = connection.prepare(
-        "SELECT 0, h.number, NULL, w.chat_id, w.call_id
+        "WITH at_work AS (
+             SELECT id FROM chats
+             WHERE EXISTS (SELECT 1 FROM chat_turns WHERE chat_id = chats.id AND state = 'active')
+                OR EXISTS (SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = chats.id AND state = 'running'))
+         SELECT 0, h.number, NULL, w.chat_id, w.call_id
          FROM ticket_history h JOIN chat_record_writes w ON w.history_number = h.number
          WHERE h.ticket_id = ?1 AND h.kind = 'status'
+           AND (NOT ?5 OR w.chat_id IN (SELECT id FROM at_work))
            AND (?3 IS NULL OR h.number IN (SELECT value FROM json_each(?3)))
          UNION ALL
          SELECT 1, a.number, a.id, w.chat_id, w.call_id
          FROM activities a JOIN chat_record_writes w ON w.activity_id = a.id
          WHERE a.ticket_id = ?1 AND (?4 OR w.explicit_work = 0)
+           AND (NOT ?5 OR w.chat_id IN (SELECT id FROM at_work))
            AND (?2 IS NULL OR a.id IN (SELECT value FROM json_each(?2)))
          ORDER BY 1, 2",
     )?;
     let writes = statement
         .query_map(
-            params![ticket_id, activities, statuses, include_work],
+            params![ticket_id, activities, statuses, include_work, at_work],
             |row| {
                 Ok(Write {
                     feed: if row.get::<_, i64>(0)? == 0 {
@@ -534,7 +557,6 @@ fn read_ticket_credits(
             },
         )?
         .collect::<Result<Vec<_>, _>>()?;
-    let mut placings: HashMap<String, Placing> = HashMap::new();
     let mut credits = TicketWriteCredits::default();
     for write in writes {
         if !placings.contains_key(&write.chat_id) {
@@ -562,12 +584,17 @@ fn read_ticket_credits(
 }
 
 /// The agents with a credited write on a ticket, and whether each is running now.
+/// Reads of several tickets share `placings`: a Chat's Steps are loaded once.
 pub(super) fn writing_agents(
     connection: &Connection,
     ticket_id: &str,
     reference: &str,
+    at_work: bool,
+    placings: &mut Placings,
 ) -> Result<Vec<TicketWritingAgent>, Error> {
-    let credits = read_ticket_credits(connection, ticket_id, reference, None, false)?;
+    let credits = read_ticket_credits(
+        connection, ticket_id, reference, None, false, at_work, placings,
+    )?;
     let mut every: Vec<&ChatWriteCredit> = credits
         .statuses
         .values()
@@ -672,4 +699,363 @@ pub(super) fn sub_agent_changes(
         }
     }
     Ok(changes)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+
+    use crate::{
+        ChatObservation, ChatOwner, ChatSubAgentState, ChatToolState, ChatTurnState, NewChat,
+        Status, TicketPatch, TicketWritingAgent, Workspace,
+    };
+
+    struct TestWorkspace {
+        _dir: tempfile::TempDir,
+        path: std::path::PathBuf,
+        host: Workspace,
+    }
+
+    impl TestWorkspace {
+        #[allow(clippy::unwrap_used)]
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("workspace.sqlite3");
+            let host = Workspace::open(&path).unwrap();
+            Self {
+                _dir: dir,
+                path,
+                host,
+            }
+        }
+
+        #[allow(clippy::unwrap_used)]
+        fn create_chat(&mut self, title: &str) -> String {
+            self.host
+                .create_chat(
+                    None,
+                    NewChat {
+                        title: Some(title.into()),
+                        harness: "claude-code".into(),
+                        execution_folder: "/work/app".into(),
+                        folder_managed: false,
+                        links: Vec::new(),
+                    },
+                )
+                .unwrap()
+                .id
+        }
+
+        #[allow(clippy::unwrap_used)]
+        fn record_tool_and_write(
+            &mut self,
+            chat_id: &str,
+            tool_id: &str,
+            owner: ChatOwner,
+            keyed_call: Option<&str>,
+            reference: &str,
+            status: Option<Status>,
+        ) {
+            self.host
+                .record_chat_observations(
+                    chat_id,
+                    vec![
+                        ChatObservation::Tool {
+                            tool_id: tool_id.into(),
+                            turn_id: None,
+                            owner: owner.clone(),
+                            name: "Bash".into(),
+                            input: String::new(),
+                            state: ChatToolState::Running,
+                            output: None,
+                        },
+                        ChatObservation::ShellStep {
+                            tool_id: tool_id.into(),
+                            writes: Vec::new(),
+                        },
+                    ],
+                )
+                .unwrap();
+            let mut cli = Workspace::open(&self.path).unwrap();
+            cli.act_for_chat_call(chat_id, keyed_call).unwrap();
+            if let Some(next_status) = status {
+                cli.change_ticket(
+                    reference,
+                    TicketPatch {
+                        status: Some(next_status),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            } else {
+                cli.add_activity(reference, &format!("Write from {tool_id}"), None)
+                    .unwrap();
+            }
+            drop(cli);
+            self.host
+                .record_chat_observations(
+                    chat_id,
+                    vec![ChatObservation::Tool {
+                        tool_id: tool_id.into(),
+                        turn_id: None,
+                        owner,
+                        name: "Bash".into(),
+                        input: String::new(),
+                        state: ChatToolState::Completed,
+                        output: None,
+                    }],
+                )
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn writing_agents_at_work_matches_per_ticket_reads_and_loads_each_active_chat_once() {
+        let mut fixture = TestWorkspace::new();
+
+        let tickets: Vec<(String, String)> = (1..=4)
+            .map(|i| {
+                let ticket = fixture.host.create_ticket(&format!("Ticket {i}")).unwrap();
+                (ticket.id, ticket.reference)
+            })
+            .collect();
+
+        // 1. Active main-turn Chat: main agent writes on t1..t3, finished sub-agent writes on t1.
+        let active_main = fixture.create_chat("Active main");
+        fixture
+            .host
+            .record_chat_observations(
+                &active_main,
+                vec![
+                    ChatObservation::TurnStarted {
+                        turn_id: "turn-active".into(),
+                        native_turn_id: None,
+                        origin: None,
+                    },
+                    ChatObservation::SubAgentStarted {
+                        native_id: "sa-done".into(),
+                        parent: None,
+                        tool_id: None,
+                        turn_id: Some("turn-active".into()),
+                        native_run_id: None,
+                        background: true,
+                        payload: r#"{"description":"Done helper"}"#.into(),
+                    },
+                ],
+            )
+            .unwrap();
+        fixture.record_tool_and_write(
+            &active_main,
+            "am-sub-1",
+            ChatOwner::SubAgent {
+                native_id: "sa-done".into(),
+            },
+            None,
+            &tickets[0].1,
+            None,
+        );
+        fixture
+            .host
+            .record_chat_observations(
+                &active_main,
+                vec![ChatObservation::SubAgentEnded {
+                    native_id: "sa-done".into(),
+                    native_run_id: None,
+                    state: ChatSubAgentState::Completed,
+                    stopped_by: None,
+                    stop_reason: None,
+                    detail: None,
+                }],
+            )
+            .unwrap();
+        for (idx, (_, reference)) in tickets.iter().take(3).enumerate() {
+            let tool = format!("am-main-{idx}");
+            fixture.record_tool_and_write(
+                &active_main,
+                &tool,
+                ChatOwner::Main,
+                (idx == 1).then_some(tool.as_str()),
+                reference,
+                (idx == 2).then_some(Status::InProgress),
+            );
+        }
+
+        // 2. Active sub-agent Chat (no active main turn, running sub-agent writes on all 4 tickets).
+        let active_sub = fixture.create_chat("Active sub");
+        fixture
+            .host
+            .record_chat_observations(
+                &active_sub,
+                vec![ChatObservation::SubAgentStarted {
+                    native_id: "sa-run".into(),
+                    parent: None,
+                    tool_id: None,
+                    turn_id: None,
+                    native_run_id: None,
+                    background: true,
+                    payload: r#"{"description":"Running worker"}"#.into(),
+                }],
+            )
+            .unwrap();
+        for (idx, (_, reference)) in tickets.iter().enumerate() {
+            let tool = format!("as-sub-{idx}");
+            fixture.record_tool_and_write(
+                &active_sub,
+                &tool,
+                ChatOwner::SubAgent {
+                    native_id: "sa-run".into(),
+                },
+                (idx == 2).then_some(tool.as_str()),
+                reference,
+                None,
+            );
+        }
+
+        // 3. Idle Chat (ended turn + ended sub-agent) that wrote on all 4 tickets.
+        let idle_chat = fixture.create_chat("Idle chat");
+        fixture
+            .host
+            .record_chat_observations(
+                &idle_chat,
+                vec![
+                    ChatObservation::TurnStarted {
+                        turn_id: "turn-idle".into(),
+                        native_turn_id: None,
+                        origin: None,
+                    },
+                    ChatObservation::SubAgentStarted {
+                        native_id: "sa-idle".into(),
+                        parent: None,
+                        tool_id: None,
+                        turn_id: Some("turn-idle".into()),
+                        native_run_id: None,
+                        background: true,
+                        payload: r#"{"description":"Finished helper"}"#.into(),
+                    },
+                ],
+            )
+            .unwrap();
+        for (idx, (_, reference)) in tickets.iter().enumerate() {
+            let tool = format!("idle-tool-{idx}");
+            fixture.record_tool_and_write(
+                &idle_chat,
+                &tool,
+                if idx % 2 == 0 {
+                    ChatOwner::Main
+                } else {
+                    ChatOwner::SubAgent {
+                        native_id: "sa-idle".into(),
+                    }
+                },
+                None,
+                reference,
+                None,
+            );
+        }
+        fixture
+            .host
+            .record_chat_observations(
+                &idle_chat,
+                vec![
+                    ChatObservation::SubAgentEnded {
+                        native_id: "sa-idle".into(),
+                        native_run_id: None,
+                        state: ChatSubAgentState::Completed,
+                        stopped_by: None,
+                        stop_reason: None,
+                        detail: None,
+                    },
+                    ChatObservation::TurnEnded {
+                        turn_id: "turn-idle".into(),
+                        state: ChatTurnState::Completed,
+                        detail: None,
+                        problem: None,
+                        problem_resets_at: None,
+                        ending: None,
+                    },
+                ],
+            )
+            .unwrap();
+
+        let ticket_map: BTreeMap<String, String> = tickets.iter().cloned().collect();
+
+        // Capture per-ticket baseline before tracing the batched call.
+        let baseline: BTreeMap<String, Vec<TicketWritingAgent>> = ticket_map
+            .iter()
+            .map(|(id, reference)| {
+                (
+                    id.clone(),
+                    fixture.host.ticket_writing_agents(reference).unwrap(),
+                )
+            })
+            .collect();
+
+        thread_local! {
+            static STEP_LOADS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+        }
+        fn record_step_load(event: TraceEvent<'_>) {
+            if let TraceEvent::Stmt(stmt, _) = event
+                && stmt.sql().contains("FROM chat_tools WHERE chat_id")
+                && let Some(expanded) = stmt.expanded_sql()
+            {
+                STEP_LOADS.with(|loads| loads.borrow_mut().push(expanded));
+            }
+        }
+
+        STEP_LOADS.with(|loads| loads.borrow_mut().clear());
+        fixture
+            .host
+            .connection
+            .trace_v2(TraceEventCodes::SQLITE_TRACE_STMT, Some(record_step_load));
+        let batched = fixture.host.writing_agents_at_work(&ticket_map);
+        fixture
+            .host
+            .connection
+            .trace_v2(TraceEventCodes::empty(), None);
+        let batched = batched.unwrap();
+
+        let loads = STEP_LOADS.with(|loads| loads.borrow().clone());
+        let loads_for = |chat_id: &str| loads.iter().filter(|sql| sql.contains(chat_id)).count();
+        assert_eq!(
+            loads_for(&active_main),
+            1,
+            "active_main steps must be loaded once across all tickets, got {loads:?}"
+        );
+        assert_eq!(
+            loads_for(&active_sub),
+            1,
+            "active_sub steps must be loaded once across all tickets, got {loads:?}"
+        );
+        assert_eq!(
+            loads_for(&idle_chat),
+            0,
+            "idle_chat steps must not be loaded at all, got {loads:?}"
+        );
+
+        // Equivalence: every active-chat writer (and every running writer) matches
+        // `ticket_writing_agents`, and idle chats are excluded.
+        assert_eq!(batched.len(), tickets.len());
+        for (id, _) in &tickets {
+            let expected_active_chats: Vec<TicketWritingAgent> = baseline[id]
+                .iter()
+                .filter(|agent| agent.chat_id != idle_chat)
+                .cloned()
+                .collect();
+            assert_eq!(
+                batched[id], expected_active_chats,
+                "batched writers for {id} must match active-chat baseline"
+            );
+            let expected_running: Vec<&TicketWritingAgent> =
+                baseline[id].iter().filter(|agent| agent.running).collect();
+            let actual_running: Vec<&TicketWritingAgent> =
+                batched[id].iter().filter(|agent| agent.running).collect();
+            assert_eq!(
+                actual_running, expected_running,
+                "running writers for {id} must match ticket_writing_agents"
+            );
+        }
+    }
 }
