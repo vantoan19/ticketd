@@ -1,9 +1,12 @@
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
+  useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
+  type ComponentProps,
   type RefObject,
   type ReactNode,
 } from "react";
@@ -28,6 +31,7 @@ import {
   useStatusLine,
   useStatusLineInset,
 } from "@/components/ui/use-status-line";
+import { HiddenContext } from "@/lib/workspace-reads/visibility-context";
 import { emptyCopy } from "@/lib/empty-copy";
 import { noun } from "@/lib/format";
 import {
@@ -272,69 +276,7 @@ function TicketListBody({
         navigation.kind === "ready" || navigation.kind === "progress",
     });
   }
-  const [listScroll, setListScroll] = useState<HTMLDivElement | null>(null);
-  const planListOffset = useRef<{ view: string; top: number | null } | null>(
-    null,
-  );
-  const tabNavigator = navigator ? selectedOverride : null;
-  const { layout, rememberScroll } = workspace;
-  useLayoutEffect(() => {
-    if (!listScroll || !visible || hidden || layout !== "list") {
-      planListOffset.current = null;
-      return;
-    }
-    const offset = planListOffset.current;
-    if (!tabNavigator) {
-      planListOffset.current = null;
-      if (offset?.view === viewKey && offset.top !== null) {
-        listScroll.scrollTo?.({ top: offset.top, behavior: "instant" });
-        markProgrammaticScroll(listScroll);
-        rememberScroll(listScroll.scrollTop);
-      }
-      return;
-    }
-    // Navigator rows are taller than ledger rows. Reveal the selected ticket
-    // in the split and keep the ledger's offset for the way back.
-    if (offset?.view !== viewKey)
-      planListOffset.current = { view: viewKey, top: listScroll.scrollTop };
-    listScroll
-      .querySelector<HTMLElement>(`[data-ticket-reference="${tabNavigator}"]`)
-      ?.scrollIntoView?.({ block: "nearest" });
-    markProgrammaticScroll(listScroll);
-    return watchManualScroll(
-      [listScroll],
-      () => {
-        planListOffset.current = { view: viewKey, top: null };
-      },
-      { scrollKeys: ["PageUp", "PageDown"] },
-    );
-  }, [
-    hidden,
-    layout,
-    listScroll,
-    rememberScroll,
-    tabNavigator,
-    viewKey,
-    visible,
-  ]);
-  useEffect(() => {
-    if (
-      !visible ||
-      hidden ||
-      !workspace.reveal ||
-      workspace.layout === "board" ||
-      !listScroll
-    )
-      return;
-    return watchManualScroll([listScroll], workspace.clearReveal);
-  }, [
-    visible,
-    hidden,
-    workspace.reveal,
-    workspace.layout,
-    workspace.clearReveal,
-    listScroll,
-  ]);
+  const tabNavigator = navigator ? (selectedOverride ?? null) : null;
   // A Plan scope shows the Plan's own header instead of a plain title.
   const [markingDuplicate, setMarkingDuplicate] = useState(false);
   const planAction = usePlanAction(planState);
@@ -347,6 +289,37 @@ function TicketListBody({
   const scopedPlan = plans.find((item) => item.id === planScope);
   // An archived Plan is read-only: no new tickets into it, no removing from it.
   const planWritable = scopedPlan !== undefined && !scopedPlan.archived;
+  const removePlanTicket = useCallback(
+    (ticket: BrowseTicket) => {
+      if (!scopedPlan) return null;
+      return (
+        <IconButton
+          disabled={planState.pending}
+          label={`Remove ${ticket.reference} from ${scopedPlan.name}`}
+          tooltipSide="top"
+          onClick={() => {
+            // A second click lands on the row that moved up:
+            // ignore clicks for 400ms after a removal (P7).
+            if (!allowRemoval(lastRemoval)) return;
+            const { reference } = ticket;
+            const { id, name } = scopedPlan;
+            void planAction(
+              () => plansClient.setMember(reference, null),
+              `remove ${reference} from ${name}`,
+              {
+                message: `Removed ${reference} from ${name}`,
+                undo: () =>
+                  planState.apply(() => plansClient.setMember(reference, id)),
+              },
+            );
+          }}
+        >
+          <X />
+        </IconButton>
+      );
+    },
+    [scopedPlan, planState, planAction],
+  );
   const scopedProject =
     !trash && !scopedPlan
       ? projects.find((project) => project.id === navigation.project)
@@ -653,6 +626,7 @@ function TicketListBody({
   return (
     <section
       className="ticket-list"
+      data-view={workspace.layout}
       hidden={hidden}
       ref={listRef}
       tabIndex={-1}
@@ -823,14 +797,16 @@ function TicketListBody({
                   })}
               />
             ) : (
-              <m.div
+              <ListScroller
                 key="list"
-                ref={setListScroll}
+                reveal={visible && !hidden ? workspace.reveal : null}
+                onManualScroll={workspace.clearReveal}
+                tabNavigator={tabNavigator}
+                viewKey={viewKey}
+                visible={visible}
+                hidden={Boolean(hidden)}
+                rememberScroll={workspace.rememberScroll}
                 className="ticket-scroll"
-                onScroll={(event) => {
-                  if (visible && !hidden && planListOffset.current?.top == null)
-                    workspace.rememberScroll(event.currentTarget.scrollTop);
-                }}
                 // The rows glide from where they were on screen, not from
                 // where they sat before the list scrolled.
                 layoutScroll
@@ -958,33 +934,7 @@ function TicketListBody({
                       }}
                       {...(scopedPlan &&
                         planWritable && {
-                          rowAction: (ticket: BrowseTicket) => (
-                            <IconButton
-                              disabled={planState.pending}
-                              label={`Remove ${ticket.reference} from ${scopedPlan.name}`}
-                              tooltipSide="top"
-                              onClick={() => {
-                                // A second click lands on the row that moved up:
-                                // ignore clicks for 400ms after a removal (P7).
-                                if (!allowRemoval(lastRemoval)) return;
-                                const { reference } = ticket;
-                                const { id, name } = scopedPlan;
-                                void planAction(
-                                  () => plansClient.setMember(reference, null),
-                                  `remove ${reference} from ${name}`,
-                                  {
-                                    message: `Removed ${reference} from ${name}`,
-                                    undo: () =>
-                                      planState.apply(() =>
-                                        plansClient.setMember(reference, id),
-                                      ),
-                                  },
-                                );
-                              }}
-                            >
-                              <X />
-                            </IconButton>
-                          ),
+                          rowAction: removePlanTicket,
                         })}
                     />
                   </>
@@ -1013,7 +963,7 @@ function TicketListBody({
                       }}
                     />
                   )}
-              </m.div>
+              </ListScroller>
             )}
           </Presence>
         </>
@@ -1039,17 +989,94 @@ function TicketListBody({
   );
 }
 
+/** The rows' scroller, which ends a reveal once the person scrolls and keeps
+    Plan ledger offsets across tab splits. It keeps its own element, so having
+    one does not draw the rows a second time. */
+function ListScroller({
+  reveal,
+  onManualScroll,
+  tabNavigator,
+  viewKey,
+  visible,
+  hidden,
+  rememberScroll,
+  ...props
+}: Omit<ComponentProps<typeof m.div>, "onScroll"> & {
+  reveal: TicketWorkspace["reveal"];
+  onManualScroll: () => void;
+  tabNavigator: string | null;
+  viewKey: string;
+  visible: boolean;
+  hidden: boolean;
+  rememberScroll: (scrollTop: number) => void;
+}) {
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
+  const planListOffset = useRef<{ view: string; top: number | null } | null>(
+    null,
+  );
+  useLayoutEffect(() => {
+    if (!scroller || !visible || hidden) {
+      planListOffset.current = null;
+      return;
+    }
+    const offset = planListOffset.current;
+    if (!tabNavigator) {
+      planListOffset.current = null;
+      if (offset?.view === viewKey && offset.top !== null) {
+        scroller.scrollTo?.({ top: offset.top, behavior: "instant" });
+        markProgrammaticScroll(scroller);
+        rememberScroll(scroller.scrollTop);
+      }
+      return;
+    }
+    // Navigator rows are taller than ledger rows. Reveal the selected ticket
+    // in the split and keep the ledger's offset for the way back.
+    if (offset?.view !== viewKey)
+      planListOffset.current = { view: viewKey, top: scroller.scrollTop };
+    scroller
+      .querySelector<HTMLElement>(`[data-ticket-reference="${tabNavigator}"]`)
+      ?.scrollIntoView?.({ block: "nearest" });
+    markProgrammaticScroll(scroller);
+    return watchManualScroll(
+      [scroller],
+      () => {
+        planListOffset.current = { view: viewKey, top: null };
+      },
+      { scrollKeys: ["PageUp", "PageDown"] },
+    );
+  }, [hidden, rememberScroll, scroller, tabNavigator, viewKey, visible]);
+  useEffect(() => {
+    if (!reveal || !scroller) return;
+    return watchManualScroll([scroller], onManualScroll);
+  }, [reveal, scroller, onManualScroll]);
+  return (
+    <m.div
+      ref={setScroller}
+      onScroll={(event) => {
+        if (visible && !hidden && planListOffset.current?.top == null)
+          rememberScroll(event.currentTarget.scrollTop);
+      }}
+      {...props}
+    />
+  );
+}
+
 /** Bulk actions float at the bottom; outcomes clear their reserved stack. */
 function ListOverlays({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
+  const reserved = useRef(0);
   const [height, setHeight] = useState(0);
-  useStatusLineInset(height > 0 ? height + 8 : 0);
+  const hidden = useContext(HiddenContext);
+  useStatusLineInset(!hidden && height > 0 ? height + 8 : 0);
   useLayoutEffect(() => {
     const element = ref.current;
-    if (!element) return;
+    // Every row inherits the reserve, so a hidden list keeps it until it is back.
+    if (!element || hidden) return;
     const measure = () => {
       const next = element.getBoundingClientRect().height;
       setHeight(next);
+      if (next === reserved.current) return;
+      reserved.current = next;
       element
         .closest<HTMLElement>(".ticket-list")
         ?.style.setProperty("--list-overlays-height", `${next}px`);
@@ -1061,8 +1088,8 @@ function ListOverlays({ children }: { children: ReactNode }) {
         : new ResizeObserver(measure);
     observer?.observe(element);
     return () => observer?.disconnect();
-    // Measured once on mount; the observer follows every later size change.
-  }, []);
+    // Measured once as it shows; the observer follows every later size change.
+  }, [hidden]);
   return (
     <div className="ticket-list-overlays" ref={ref}>
       {children}

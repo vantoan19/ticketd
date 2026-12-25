@@ -301,3 +301,82 @@ test("switching scope clears a pending Next-page selection so it cannot open a t
   expect(result.current.selected).toBeNull();
   pageTwo.resolve([]);
 });
+
+test("walking the list tells the app in the same update, and recalling a place does not", async () => {
+  answer(async () => ticket);
+  const walked: (string | null)[] = [];
+  const { result } = renderHook(
+    () =>
+      useTicketWorkspace(vi.fn(), vi.fn(), {
+        places: store(),
+        active: true,
+        onWalk: (reference) => walked.push(reference),
+      }),
+    { wrapper: wrap() },
+  );
+  await settle();
+  act(() => result.current.restore(ALL_TICKETS, "T-KQ1"));
+  await settle();
+  expect(walked).toEqual([]);
+  act(() => {
+    result.current.setSelected("T-KQ2");
+    expect(walked).toEqual(["T-KQ2"]);
+  });
+});
+
+test("holding an arrow key settles on the right ticket and Back recall returns to the previous place", async () => {
+  const listed = Array.from({ length: 10 }, (_, index) => ({
+    ...ticket,
+    id: String(index + 1),
+    reference: `T-KQ${index + 1}`,
+    title: `Ticket ${index + 1}`,
+  }));
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) => {
+      if (command === "show_ticket") {
+        const ref = args?.reference as string;
+        return listed.find((item) => item.reference === ref) ?? ticket;
+      }
+      if (command === "find_tickets_with_updates") {
+        return listed.map((item) => ({ ticket: item, latest_update: null }));
+      }
+      if (command === "count_tickets") {
+        const base = bridgeDefault(command, args) as Record<string, number>;
+        return { ...base, total: listed.length, todo: listed.length };
+      }
+      return bridgeDefault(command, args);
+    },
+  );
+  const places = store();
+  const walked: (string | null)[] = [];
+  const { result } = renderHook(
+    () =>
+      useTicketWorkspace(vi.fn(), vi.fn(), {
+        places,
+        active: true,
+        onWalk: (reference) => walked.push(reference),
+      }),
+    { wrapper: wrap() },
+  );
+  await vi.waitFor(() => expect(result.current.tickets).toHaveLength(10));
+
+  act(() => result.current.setSelected("T-KQ1"));
+  expect(result.current.selected).toBe("T-KQ1");
+  expect(walked).toEqual(["T-KQ1"]);
+  walked.length = 0;
+
+  // Rapid held-arrow steps settle on T-KQ6.
+  for (let step = 0; step < 5; step += 1) {
+    act(() => result.current.openAdjacent(1));
+  }
+  expect(result.current.selected).toBe("T-KQ6");
+  expect(walked).toEqual(["T-KQ2", "T-KQ3", "T-KQ4", "T-KQ5", "T-KQ6"]);
+  expect(places.recall("tickets", ALL_TICKETS)?.selected).toBe("T-KQ6");
+
+  // Back restores the earlier place without firing onWalk.
+  walked.length = 0;
+  act(() => result.current.restore(ALL_TICKETS, "T-KQ1"));
+  await settle();
+  expect(result.current.selected).toBe("T-KQ1");
+  expect(walked).toEqual([]);
+});

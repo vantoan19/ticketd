@@ -12,6 +12,8 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
   type ReactElement,
   type ReactNode,
 } from "react";
@@ -37,6 +39,7 @@ import {
   glide,
   pageArriving,
   rowTokens,
+  type RowTokens,
 } from "@/components/ui/row-motion";
 import {
   isPromoteClick,
@@ -80,7 +83,10 @@ import { Reference } from "@/components/ui/reference";
 import { useInboxAttention } from "./use-inbox-attention";
 import type { ChatSummary } from "@/features/chats/client";
 import { useConflicts } from "@/features/sync-review/use-conflicts";
-import { liveTicketAgents } from "@/features/chats/ticket-agents";
+import {
+  liveTicketAgents,
+  type TicketAgent,
+} from "@/features/chats/ticket-agents";
 import { useTicketAgentDigest } from "@/features/chats/use-ticket-agents";
 import { TicketAgentPicker } from "./TicketAgentSignal";
 import { linkedTicketSignal } from "./ticket-agent-state";
@@ -220,25 +226,391 @@ function createRowFocus() {
   };
 }
 
-function TicketRowFocus({
-  id,
-  focus,
-  renderRow,
-}: {
-  id: string;
+const EMPTY_AGENTS: readonly TicketAgent[] = [];
+
+type TicketListMenu = Parameters<typeof TicketList>[0]["menu"];
+
+type RowTagsEntry = {
+  primary: TicketTagDisplay | undefined;
+  lane: readonly TicketTagDisplay[];
+  icons: readonly TicketTagDisplay[];
+};
+
+type RowHandlers = {
+  bindRow: (id: string, node: HTMLButtonElement | null) => void;
+  open: (reference: string, options?: RecordClickOptions) => void;
+  arrivalEnd: (id: string) => void;
+  pointerEnter: (id: string) => void;
+  pointerLeave: () => void;
+  checkboxClick: (
+    event: MouseEvent<HTMLInputElement>,
+    ticket: BrowseTicket,
+  ) => void;
+  checkboxChange: (ticket: BrowseTicket) => void;
+  rowKeyDown: (
+    event: KeyboardEvent<HTMLButtonElement>,
+    ticket: BrowseTicket,
+  ) => void;
+  rowKeyUp: (event: KeyboardEvent<HTMLButtonElement>) => void;
+};
+
+type TicketListRowProps = {
+  ticket: BrowseTicket;
   focus: ReturnType<typeof createRowFocus>;
-  renderRow: (keyboard: boolean, onFocus: () => void) => ReactElement;
-}) {
+  handlers: RowHandlers;
+  isSelected: boolean;
+  checked: boolean;
+  selectable: boolean;
+  selectionDisabled: boolean;
+  grouped: boolean;
+  unreadUpdate: boolean;
+  scope: RowScope;
+  hideContext: boolean;
+  simple: boolean;
+  navigator: boolean;
+  trashView: boolean;
+  needsReview: boolean;
+  agents: readonly TicketAgent[];
+  workWarning: string | null;
+  chat: ChatSummary | undefined;
+  reminder: string | null | undefined;
+  prAttention: PullRequestAttention | undefined;
+  tags: RowTagsEntry | undefined;
+  menu: TicketListMenu;
+  listed: BrowseTicket[];
+  rowAction: ((ticket: BrowseTicket) => ReactNode) | undefined;
+  arriving: boolean;
+  order: string;
+  cascades: boolean;
+  cascadeIndex: number;
+  still: boolean;
+  hidden: boolean;
+  tokens: RowTokens;
+};
+
+function sameRowTokens(a: RowTokens, b: RowTokens): boolean {
+  return (
+    a === b ||
+    (a.rise === b.rise &&
+      a.blurIn === b.blurIn &&
+      a.blurOut === b.blurOut &&
+      a.enter.duration === b.enter.duration &&
+      a.exit.duration === b.exit.duration &&
+      a.springs.glide.duration === b.springs.glide.duration &&
+      a.springs.smooth.duration === b.springs.smooth.duration &&
+      a.springs.travel.duration === b.springs.travel.duration)
+  );
+}
+
+function sameAgents(
+  a: readonly TicketAgent[],
+  b: readonly TicketAgent[],
+): boolean {
+  return (
+    a === b ||
+    (a.length === b.length && a.every((item, index) => item === b[index]))
+  );
+}
+
+function sameMenu(
+  a: TicketListMenu,
+  b: TicketListMenu,
+  wasChecked: boolean,
+  isChecked: boolean,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.projects !== b.projects || a.plans !== b.plans) return false;
+  if (Boolean(a.bulk) !== Boolean(b.bulk)) return false;
+  if (!a.bulk || !b.bulk) return true;
+  // Unchecked rows never open BulkActions; checked rows follow the selection's state.
+  if (!wasChecked && !isChecked) return true;
+  return (
+    a.bulk.selection === b.bulk.selection &&
+    a.bulk.pending === b.bulk.pending &&
+    a.bulk.failure === b.bulk.failure &&
+    a.bulk.notice === b.bulk.notice
+  );
+}
+
+function sameTicketRow(
+  before: TicketListRowProps,
+  after: TicketListRowProps,
+): boolean {
+  const {
+    scope: scopeA,
+    menu: menuA,
+    agents: agentsA,
+    tokens: tokensA,
+    ...restA
+  } = before;
+  const {
+    scope: scopeB,
+    menu: menuB,
+    agents: agentsB,
+    tokens: tokensB,
+    ...restB
+  } = after;
+  return (
+    scopeA.showPlan === scopeB.showPlan &&
+    scopeA.showProject === scopeB.showProject &&
+    scopeA.plans === scopeB.plans &&
+    scopeA.projects === scopeB.projects &&
+    sameMenu(menuA, menuB, before.checked, after.checked) &&
+    sameAgents(agentsA, agentsB) &&
+    sameRowTokens(tokensA, tokensB) &&
+    (Object.keys(restA) as (keyof typeof restA)[]).every(
+      (key) => restA[key] === restB[key],
+    )
+  );
+}
+
+/**
+ * One row of the list, including its roving Tab stop subscription. Memoized so
+ * moving selection with arrow keys or clicks redraws only the rows that changed.
+ */
+const TicketListRow = memo(function TicketListRow({
+  ticket,
+  focus,
+  handlers,
+  isSelected,
+  checked,
+  selectable,
+  selectionDisabled,
+  grouped,
+  unreadUpdate,
+  scope,
+  hideContext,
+  simple,
+  navigator,
+  trashView,
+  needsReview,
+  agents,
+  workWarning,
+  chat,
+  reminder,
+  prAttention,
+  tags,
+  menu,
+  listed,
+  rowAction,
+  arriving,
+  order,
+  cascades,
+  cascadeIndex,
+  still,
+  hidden,
+  tokens,
+}: TicketListRowProps) {
   const present = useIsPresent();
   const subscribe = useCallback(
-    (notify: () => void) => focus.subscribe(id, notify),
-    [focus, id],
+    (notify: () => void) => focus.subscribe(ticket.id, notify),
+    [focus, ticket.id],
   );
-  const keyboard = useSyncExternalStore(subscribe, () => focus.isTabStop(id));
-  return renderRow(present && keyboard, () => {
-    if (present) focus.focus(id);
-  });
-}
+  const tabStop = useSyncExternalStore(subscribe, () =>
+    focus.isTabStop(ticket.id),
+  );
+  const keyboard = present && tabStop;
+  const onFocusCapture = () => {
+    if (present) focus.focus(ticket.id);
+  };
+  const primaryTag = tags?.primary;
+  const hasAgentSignal = agents.length > 0;
+  const warningId = `ticket-work-warning-${ticket.id}`;
+  const descriptionId = `ticket-pr-attention-${ticket.id}`;
+  const details = {
+    ticket,
+    scope,
+    hideContext,
+    simple,
+    navigator,
+    trashView,
+    needsReview,
+    hasAgentSignal,
+    chat,
+    prAttention,
+    reminder,
+  };
+  const action = useMemo(() => rowAction?.(ticket), [rowAction, ticket]);
+  // A row released from its hold travels to its new group. Memoized so an
+  // exiting row or a focus-only Tab-stop update does not re-measure layout.
+  const motion = useMemo(
+    () => ({
+      ...glide(order, arriving ? "travel" : "smooth", tokens),
+      ...arrival(cascadeIndex, { space: !cascades }, tokens),
+      // What leaves while the list is hidden is gone when it is back.
+      ...(!hidden && departure({ space: true }, tokens)),
+      // Below the first screen of a cascade: there, not arriving.
+      ...(still && { initial: false as const }),
+    }),
+    [order, arriving, tokens, cascadeIndex, cascades, hidden, still],
+  );
+  const workPicker = hasAgentSignal && (
+    <TicketAgentPicker
+      agents={agents}
+      reference={ticket.reference}
+      keyboard={keyboard}
+      warning={workWarning}
+    />
+  );
+  const openTicket = useCallback(
+    () => handlers.open(ticket.reference),
+    [handlers, ticket.reference],
+  );
+  return (
+    <Item variant={navigator ? "navigator" : "ledger"} asChild>
+      <m.li
+        {...motion}
+        data-arrive="row"
+        {...(hasAgentSignal &&
+          !navigator && {
+            style: {
+              "--ticket-agent-count": agents.length,
+            } as MotionStyle,
+          })}
+        data-primary-tag={(!!primaryTag && !primaryTag.icon) || undefined}
+        data-arrival-fill={arriving || undefined}
+        onAnimationEnd={(event) => {
+          if (
+            event.target instanceof HTMLElement &&
+            event.target.dataset.slot === "arrival"
+          )
+            handlers.arrivalEnd(ticket.id);
+        }}
+        onFocusCapture={onFocusCapture}
+        onPointerEnter={() => handlers.pointerEnter(ticket.id)}
+        onPointerLeave={handlers.pointerLeave}
+      >
+        {!selectable && (
+          // Keeps rows aligned with lists that have a selection column.
+          <span className="ticket-select" aria-hidden="true" />
+        )}
+        {selectable && (
+          <label className="ticket-select">
+            <input
+              type="checkbox"
+              tabIndex={-1}
+              aria-label={`Select ${ticket.reference}`}
+              checked={checked}
+              disabled={selectionDisabled}
+              onClick={(event) => handlers.checkboxClick(event, ticket)}
+              onChange={() => handlers.checkboxChange(ticket)}
+            />
+          </label>
+        )}
+        <RowMenu
+          menu={menu}
+          ticket={ticket}
+          open={isSelected}
+          listed={listed}
+          onOpen={openTicket}
+        >
+          <button
+            ref={(node) => handlers.bindRow(ticket.id, node)}
+            type="button"
+            className="ticket-row"
+            data-ticket-reference={ticket.reference}
+            data-rows={simple ? "simple" : "detailed"}
+            data-status={ticket.status}
+            aria-pressed={isSelected}
+            aria-describedby={
+              prAttention
+                ? descriptionId
+                : navigator
+                  ? `ticket-caption-${ticket.id}`
+                  : hasAgentSignal && workWarning
+                    ? warningId
+                    : undefined
+            }
+            tabIndex={keyboard ? 0 : -1}
+            onClick={(event) => {
+              if (event.detail <= 1) {
+                if (isPromoteClick(event)) {
+                  handlers.open(ticket.reference, {
+                    promote: true,
+                    title: ticket.title,
+                  });
+                } else {
+                  handlers.open(ticket.reference);
+                }
+              }
+            }}
+            onFocus={(event) => {
+              event.currentTarget.scrollIntoView?.({
+                block: "nearest",
+              });
+            }}
+            onKeyDown={(event) => handlers.rowKeyDown(event, ticket)}
+            onKeyUp={handlers.rowKeyUp}
+            aria-keyshortcuts={
+              selectable
+                ? "Space Enter Shift+ArrowDown Shift+ArrowUp Meta+A Control+A"
+                : undefined
+            }
+          >
+            <RowFace
+              {...details}
+              grouped={grouped}
+              unreadUpdate={unreadUpdate}
+            />
+            {prAttention && (
+              <span hidden id={descriptionId}>
+                {prAttention.description}
+              </span>
+            )}
+          </button>
+        </RowMenu>
+        {navigator && (
+          <RowDetails
+            {...details}
+            workPicker={workPicker}
+            primaryTag={primaryTag}
+            icons={tags?.icons}
+            keyboard={keyboard}
+          />
+        )}
+        {!navigator && hasAgentSignal && (
+          <span
+            className="ticket-row-work"
+            data-warning={workWarning ? "" : undefined}
+          >
+            {workPicker}
+            {workWarning && (
+              <span className="ticket-row-work-warning" id={warningId}>
+                <StatusDot tone="attention" size={6} />
+                <span className="ticket-row-work-warning-label">
+                  {workWarning}
+                </span>
+              </span>
+            )}
+          </span>
+        )}
+        {!navigator && primaryTag?.icon && (
+          <span className="ticket-list-primary-icon ticket-primary-icon">
+            <Reference aria-hidden data-tag-reference="" />
+            <TicketTagPill
+              tag={primaryTag}
+              iconSurface="list"
+              disclosure="focus"
+              keyboard={keyboard}
+            />
+          </span>
+        )}
+        {!navigator && !!tags?.lane.length && (
+          <span className="ticket-row-tags-lane">
+            <RowTags tags={tags.lane} ledger keyboard={keyboard} />
+          </span>
+        )}
+        {rowAction && <span className="ticket-row-action">{action}</span>}
+        {isSelected && (
+          // The open ticket's highlight glides between rows.
+          <Glide id="ticket-list-open" />
+        )}
+        {arriving && <Arrival at={1} />}
+      </m.li>
+    </Item>
+  );
+}, sameTicketRow);
 
 export function TicketList({
   tickets,
@@ -439,21 +811,151 @@ export function TicketList({
     () => rowFocus.reconcile(ordered, selected),
     [rowFocus, ordered, selected],
   );
-  const focusRow = (ticket: BrowseTicket | undefined) => {
-    if (ticket) rows.current.get(ticket.id)?.focus();
-  };
   // Where a Shift range starts: the ticket last toggled by itself.
   const anchor = useRef<string | null>(null);
   // A Shift-click already applied its range; its change event must not toggle.
   const ranged = useRef(false);
-  const range = (to: BrowseTicket) => {
-    const from = ordered.findIndex((item) => item.reference === anchor.current);
-    const end = ordered.indexOf(to);
-    if (from < 0 || end < 0) return [to.reference];
-    const [low, high] = from < end ? [from, end] : [end, from];
-    return ordered.slice(low, high + 1).map((item) => item.reference);
-  };
   const canSelect = selectable && !selectionDisabled;
+  const latest = useRef({
+    ordered,
+    selected,
+    selectable,
+    selectionDisabled,
+    canSelect,
+    onOpen,
+    onToggle,
+    onSelectMany,
+    sticky,
+  });
+  useLayoutEffect(() => {
+    latest.current = {
+      ordered,
+      selected,
+      selectable,
+      selectionDisabled,
+      canSelect,
+      onOpen,
+      onToggle,
+      onSelectMany,
+      sticky,
+    };
+  });
+  const [rowHandlers] = useState<RowHandlers>(() => {
+    const focusTicket = (ticket: BrowseTicket | undefined) => {
+      if (ticket) rows.current.get(ticket.id)?.focus();
+    };
+    const rangeTo = (to: BrowseTicket) => {
+      const items = latest.current.ordered;
+      const from = items.findIndex((item) => item.reference === anchor.current);
+      const end = items.findIndex((item) => item.id === to.id);
+      if (from < 0 || end < 0) return [to.reference];
+      const [low, high] = from < end ? [from, end] : [end, from];
+      return items.slice(low, high + 1).map((item) => item.reference);
+    };
+    return {
+      bindRow(id, node) {
+        if (node) rows.current.set(id, node);
+        else rows.current.delete(id);
+      },
+      open(reference, options) {
+        latest.current.onOpen(reference, options);
+      },
+      arrivalEnd(id) {
+        latest.current.sticky.onArrivalEnd(id);
+      },
+      pointerEnter(id) {
+        latest.current.sticky.onPointerEnter(id);
+      },
+      pointerLeave() {
+        latest.current.sticky.onPointerLeave();
+      },
+      checkboxClick(event, ticket) {
+        // Shift-click selects the range from the last ticket toggled.
+        if (event.shiftKey && anchor.current && latest.current.onSelectMany) {
+          event.preventDefault();
+          ranged.current = true;
+          window.setTimeout(() => (ranged.current = false), 0);
+          latest.current.onSelectMany(rangeTo(ticket));
+        }
+      },
+      checkboxChange(ticket) {
+        if (ranged.current) {
+          ranged.current = false;
+          return;
+        }
+        anchor.current = ticket.reference;
+        latest.current.onToggle(ticket.reference);
+      },
+      rowKeyDown(event, ticket) {
+        const {
+          ordered: items,
+          selected: currentSelected,
+          selectable: isSelectable,
+          selectionDisabled: isSelectionDisabled,
+          canSelect: allowSelect,
+          onOpen: openRow,
+          onToggle: toggleRow,
+          onSelectMany: selectMany,
+        } = latest.current;
+        const index = items.findIndex((item) => item.id === ticket.id);
+        const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
+        if (
+          allowSelect &&
+          selectMany &&
+          event.shiftKey &&
+          (event.key === "ArrowDown" || event.key === "ArrowUp")
+        ) {
+          // Shift+↑/↓ extends the selection as focus moves.
+          event.preventDefault();
+          const next = items[index + (event.key === "ArrowDown" ? 1 : -1)];
+          if (!next) return;
+          anchor.current ??= ticket.reference;
+          selectMany(rangeTo(next));
+          focusTicket(next);
+        } else if (
+          allowSelect &&
+          selectMany &&
+          (event.metaKey || event.ctrlKey) &&
+          !event.altKey &&
+          event.key.toLowerCase() === "a"
+        ) {
+          // Mod+A selects every listed ticket.
+          event.preventDefault();
+          selectMany(items.map((item) => item.reference));
+        } else if (
+          event.key === "ArrowDown" ||
+          event.key === "ArrowUp" ||
+          (plain && (event.key === "j" || event.key === "k"))
+        ) {
+          event.preventDefault();
+          const down = event.key === "ArrowDown" || event.key === "j";
+          const next = items[index + (down ? 1 : -1)];
+          focusTicket(next);
+          if (!isSelectable && currentSelected && next) openRow(next.reference);
+        } else if (event.key === "Home" || event.key === "End") {
+          event.preventDefault();
+          focusTicket(event.key === "Home" ? items[0] : items.at(-1));
+        } else if (event.key === "Enter") {
+          event.preventDefault();
+          openRow(ticket.reference);
+        } else if (event.key === " " && isSelectable && !isSelectionDisabled) {
+          // Space selects for bulk actions; Enter opens.
+          event.preventDefault();
+          anchor.current = ticket.reference;
+          toggleRow(ticket.reference);
+        }
+      },
+      rowKeyUp(event) {
+        // Stop the native Space-click that would open the ticket.
+        if (
+          event.key === " " &&
+          latest.current.selectable &&
+          !latest.current.selectionDisabled
+        )
+          event.preventDefault();
+      },
+    };
+  });
   const keyOf = (entry: (typeof entries)[number]) =>
     "header" in entry ? `group-${entry.header.status}` : entry.ticket.id;
   // Rows are measured for a glide only when the order changes, not on every
@@ -520,23 +1022,26 @@ export function TicketList({
           } as CSSProperties
         }
       >
-        <Presence initial={mounted.cascading.size > 0}>
+        <Presence
+          initial={mounted.cascading.size > 0}
+          presenceAffectsLayout={false}
+        >
           {entries.map((entry, position) => {
             const key = keys[position]!;
             const cascades = mounted.cascading.has(key);
-            const rowMotion = (name: "smooth" | "travel", gap?: number) => {
-              const shape = { space: !cascades, gap };
-              return {
-                ...glide(order, name, tokens),
+            if ("header" in entry) {
+              const shape = { space: !cascades, gap: position === 0 ? 0 : 6 };
+              const headerMotion = {
+                ...glide(order, "smooth", tokens),
                 ...arrival(cascades ? position : 0, shape, tokens),
-                ...departure({ space: true, gap }, tokens),
+                // What leaves while the list is hidden is gone when it is back.
+                ...(!hidden &&
+                  departure({ space: true, gap: shape.gap }, tokens)),
                 // Below the first screen of a cascade: there, not arriving.
                 ...((revealed || mounted.still.has(key)) && {
                   initial: false as const,
                 }),
               };
-            };
-            if ("header" in entry) {
               const { status, count, tickets: shown } = entry.header;
               const done = status === "Done" ? grouping?.done : undefined;
               // Ready is summarised here, not repeated on every row (list R-10);
@@ -552,7 +1057,7 @@ export function TicketList({
                     className="ticket-group-header"
                     data-status={status}
                     // The gap above a group opens and closes with its header.
-                    {...rowMotion("smooth", position === 0 ? 0 : 6)}
+                    {...headerMotion}
                   >
                     {done ? (
                       <h2>
@@ -616,13 +1121,14 @@ export function TicketList({
               );
             }
             const { ticket } = entry;
-            const index = ordered.indexOf(ticket);
             const arriving = sticky.arrivals.has(ticket.id);
             const tags = rowTags.get(ticket.id);
-            const primaryTag = tags?.primary;
-            const agents = ticket.trashed
-              ? []
-              : liveTicketAgents(digest?.get(ticket.id));
+            const rawAgents = ticket.trashed
+              ? undefined
+              : digest?.get(ticket.id);
+            const agents = rawAgents?.length
+              ? liveTicketAgents(rawAgents)
+              : EMPTY_AGENTS;
             const hasAgentSignal = agents.length > 0;
             const needsSyncReview = needsReview.has(ticket.id);
             const workWarning = needsSyncReview
@@ -630,7 +1136,6 @@ export function TicketList({
               : externalSource(ticket)?.unavailable
                 ? "Source unavailable"
                 : null;
-            const warningId = `ticket-work-warning-${ticket.id}`;
             const chat = ticketChats.get(ticket.reference);
             const projectedAttention = pullRequestAttention.get(
               ticket.reference,
@@ -643,295 +1148,42 @@ export function TicketList({
               !externalSource(ticket)?.unavailable
                 ? projectedAttention
                 : undefined;
-            const descriptionId = `ticket-pr-attention-${ticket.id}`;
-            const details = {
-              ticket,
-              scope,
-              hideContext,
-              simple,
-              navigator,
-              trashView,
-              needsReview: needsSyncReview,
-              hasAgentSignal,
-              chat,
-              prAttention,
-              reminder: attention?.reminders.get(ticket.reference),
-            };
-            const action = rowAction?.(ticket);
-            // A row released from its hold travels to its new group.
-            const motion = rowMotion(arriving ? "travel" : "smooth");
-            const workPicker = (keyboard: boolean) =>
-              hasAgentSignal && (
-                <TicketAgentPicker
-                  agents={agents}
-                  reference={ticket.reference}
-                  keyboard={keyboard}
-                  warning={workWarning}
-                />
-              );
-            const renderRow = (keyboard: boolean, onFocus: () => void) => (
-              <Item variant={navigator ? "navigator" : "ledger"} asChild>
-                <m.li
-                  {...motion}
-                  data-arrive="row"
-                  {...(hasAgentSignal &&
-                    !navigator && {
-                      style: {
-                        "--ticket-agent-count": agents.length,
-                      } as MotionStyle,
-                    })}
-                  data-primary-tag={
-                    (!!primaryTag && !primaryTag.icon) || undefined
-                  }
-                  data-arrival-fill={arriving || undefined}
-                  onAnimationEnd={(event) => {
-                    if (
-                      event.target instanceof HTMLElement &&
-                      event.target.dataset.slot === "arrival"
-                    )
-                      sticky.onArrivalEnd(ticket.id);
-                  }}
-                  onFocusCapture={onFocus}
-                  onPointerEnter={() => sticky.onPointerEnter(ticket.id)}
-                  onPointerLeave={sticky.onPointerLeave}
-                >
-                  {!selectable && (
-                    // Keeps rows aligned with lists that have a selection column.
-                    <span className="ticket-select" aria-hidden="true" />
-                  )}
-                  {selectable && (
-                    <label className="ticket-select">
-                      <input
-                        type="checkbox"
-                        tabIndex={-1}
-                        aria-label={`Select ${ticket.reference}`}
-                        checked={bulkSelection.includes(ticket.reference)}
-                        disabled={selectionDisabled}
-                        onClick={(event) => {
-                          // Shift-click selects the range from the last ticket toggled.
-                          if (
-                            event.shiftKey &&
-                            anchor.current &&
-                            onSelectMany
-                          ) {
-                            event.preventDefault();
-                            ranged.current = true;
-                            window.setTimeout(
-                              () => (ranged.current = false),
-                              0,
-                            );
-                            onSelectMany(range(ticket));
-                          }
-                        }}
-                        onChange={() => {
-                          if (ranged.current) {
-                            ranged.current = false;
-                            return;
-                          }
-                          anchor.current = ticket.reference;
-                          onToggle(ticket.reference);
-                        }}
-                      />
-                    </label>
-                  )}
-                  <RowMenu
-                    menu={menu}
-                    ticket={ticket}
-                    open={ticket.reference === selected}
-                    listed={sticky.tickets}
-                    onOpen={() => onOpen(ticket.reference)}
-                  >
-                    <button
-                      ref={(node) => {
-                        if (node) rows.current.set(ticket.id, node);
-                        else rows.current.delete(ticket.id);
-                      }}
-                      type="button"
-                      className="ticket-row"
-                      data-ticket-reference={ticket.reference}
-                      data-rows={simple ? "simple" : "detailed"}
-                      data-status={ticket.status}
-                      aria-pressed={ticket.reference === selected}
-                      aria-describedby={
-                        prAttention
-                          ? descriptionId
-                          : navigator
-                            ? `ticket-caption-${ticket.id}`
-                            : hasAgentSignal && workWarning
-                              ? warningId
-                              : undefined
-                      }
-                      tabIndex={keyboard ? 0 : -1}
-                      onClick={(event) => {
-                        if (event.detail <= 1) {
-                          if (isPromoteClick(event)) {
-                            onOpen(ticket.reference, {
-                              promote: true,
-                              title: ticket.title,
-                            });
-                          } else {
-                            onOpen(ticket.reference);
-                          }
-                        }
-                      }}
-                      onFocus={(event) => {
-                        event.currentTarget.scrollIntoView?.({
-                          block: "nearest",
-                        });
-                      }}
-                      onKeyDown={(event) => {
-                        const plain =
-                          !event.metaKey && !event.ctrlKey && !event.altKey;
-                        if (
-                          canSelect &&
-                          onSelectMany &&
-                          event.shiftKey &&
-                          (event.key === "ArrowDown" || event.key === "ArrowUp")
-                        ) {
-                          // Shift+↑/↓ extends the selection as focus moves.
-                          event.preventDefault();
-                          const next =
-                            ordered[
-                              index + (event.key === "ArrowDown" ? 1 : -1)
-                            ];
-                          if (!next) return;
-                          anchor.current ??= ticket.reference;
-                          onSelectMany(range(next));
-                          focusRow(next);
-                        } else if (
-                          canSelect &&
-                          onSelectMany &&
-                          (event.metaKey || event.ctrlKey) &&
-                          !event.altKey &&
-                          event.key.toLowerCase() === "a"
-                        ) {
-                          // Mod+A selects every listed ticket.
-                          event.preventDefault();
-                          onSelectMany(ordered.map((item) => item.reference));
-                        } else if (
-                          event.key === "ArrowDown" ||
-                          event.key === "ArrowUp" ||
-                          (plain && (event.key === "j" || event.key === "k"))
-                        ) {
-                          event.preventDefault();
-                          const down =
-                            event.key === "ArrowDown" || event.key === "j";
-                          const next = ordered[index + (down ? 1 : -1)];
-                          focusRow(next);
-                          if (!selectable && selected && next)
-                            onOpen(next.reference);
-                        } else if (
-                          event.key === "Home" ||
-                          event.key === "End"
-                        ) {
-                          event.preventDefault();
-                          focusRow(
-                            event.key === "Home" ? ordered[0] : ordered.at(-1),
-                          );
-                        } else if (event.key === "Enter") {
-                          event.preventDefault();
-                          onOpen(ticket.reference);
-                        } else if (
-                          event.key === " " &&
-                          selectable &&
-                          !selectionDisabled
-                        ) {
-                          // Space selects for bulk actions; Enter opens.
-                          event.preventDefault();
-                          anchor.current = ticket.reference;
-                          onToggle(ticket.reference);
-                        }
-                      }}
-                      onKeyUp={(event) => {
-                        // Stop the native Space-click that would open the ticket.
-                        if (
-                          event.key === " " &&
-                          selectable &&
-                          !selectionDisabled
-                        )
-                          event.preventDefault();
-                      }}
-                      aria-keyshortcuts={
-                        selectable
-                          ? "Space Enter Shift+ArrowDown Shift+ArrowUp Meta+A Control+A"
-                          : undefined
-                      }
-                    >
-                      <RowFace
-                        {...details}
-                        grouped={Boolean(grouping && !singleStatus)}
-                        unreadUpdate={
-                          !ticket.trashed && unreadUpdates.has(ticket.reference)
-                        }
-                      />
-                      {prAttention && (
-                        <span hidden id={descriptionId}>
-                          {prAttention.description}
-                        </span>
-                      )}
-                    </button>
-                  </RowMenu>
-                  {navigator && (
-                    <RowDetails
-                      {...details}
-                      workPicker={workPicker(keyboard)}
-                      primaryTag={primaryTag}
-                      icons={tags?.icons}
-                      keyboard={keyboard}
-                    />
-                  )}
-                  {!navigator && hasAgentSignal && (
-                    <span
-                      className="ticket-row-work"
-                      data-warning={workWarning ? "" : undefined}
-                    >
-                      {workPicker(keyboard)}
-                      {workWarning && (
-                        <span
-                          className="ticket-row-work-warning"
-                          id={warningId}
-                        >
-                          <StatusDot tone="attention" size={6} />
-                          <span className="ticket-row-work-warning-label">
-                            {workWarning}
-                          </span>
-                        </span>
-                      )}
-                    </span>
-                  )}
-                  {!navigator && primaryTag?.icon && (
-                    <span className="ticket-list-primary-icon ticket-primary-icon">
-                      <Reference aria-hidden data-tag-reference="" />
-                      <TicketTagPill
-                        tag={primaryTag}
-                        iconSurface="list"
-                        disclosure="focus"
-                        keyboard={keyboard}
-                      />
-                    </span>
-                  )}
-                  {!navigator && !!tags?.lane.length && (
-                    <span className="ticket-row-tags-lane">
-                      <RowTags tags={tags.lane} ledger keyboard={keyboard} />
-                    </span>
-                  )}
-                  {rowAction && (
-                    <span className="ticket-row-action">{action}</span>
-                  )}
-                  {ticket.reference === selected && (
-                    // The open ticket's highlight glides between rows.
-                    <Glide id="ticket-list-open" />
-                  )}
-                  {arriving && <Arrival at={1} />}
-                </m.li>
-              </Item>
-            );
             return (
-              <TicketRowFocus
+              <TicketListRow
                 key={ticket.id}
-                id={ticket.id}
+                ticket={ticket}
                 focus={rowFocus}
-                renderRow={renderRow}
+                handlers={rowHandlers}
+                isSelected={ticket.reference === selected}
+                checked={bulkSelection.includes(ticket.reference)}
+                selectable={selectable}
+                selectionDisabled={selectionDisabled}
+                grouped={Boolean(grouping && !singleStatus)}
+                unreadUpdate={
+                  !ticket.trashed && unreadUpdates.has(ticket.reference)
+                }
+                scope={scope}
+                hideContext={hideContext}
+                simple={simple}
+                navigator={navigator}
+                trashView={trashView}
+                needsReview={needsSyncReview}
+                agents={agents}
+                workWarning={workWarning}
+                chat={chat}
+                reminder={attention?.reminders.get(ticket.reference)}
+                prAttention={prAttention}
+                tags={tags}
+                menu={menu}
+                listed={sticky.tickets}
+                rowAction={rowAction}
+                arriving={arriving}
+                order={order}
+                cascades={cascades}
+                cascadeIndex={cascades ? position : 0}
+                still={revealed || mounted.still.has(key)}
+                hidden={hidden}
+                tokens={tokens}
               />
             );
           })}

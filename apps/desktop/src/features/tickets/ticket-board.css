@@ -6,7 +6,7 @@
   flex-direction: column;
   overflow: hidden;
 }
-.ticket-list:has(.ticket-board) > :not(.ticket-board) {
+.ticket-list[data-view="board"] > :not(.ticket-board) {
   flex-shrink: 0;
 }
 /* Said only while something narrows the columns (BD-04). */
