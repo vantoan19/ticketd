@@ -66,44 +66,53 @@ function ownerFolder(path: string, branch: string) {
 function WorktreeChoices({
   label,
   worktrees,
+  recent,
   selected,
   pick,
 }: {
   label: string;
   worktrees: readonly WorktreeFolder[];
+  /** Folders a Chat started in, most recent first. */
+  recent: readonly string[];
   selected: string | null;
   pick: (worktree: WorktreeFolder) => void;
 }) {
   if (!worktrees.length) return null;
+  const lastUse = ({ path }: WorktreeFolder) => {
+    const at = recent.indexOf(path);
+    return at < 0 ? recent.length : at;
+  };
   return (
     <DropdownMenuGroup aria-label={label}>
       <GroupLabel count={worktrees.length}>{label}</GroupLabel>
-      {worktrees.map((worktree) => {
-        const shown = withoutVerbatim(worktree.path);
-        return (
-          <DropdownMenuItem
-            key={worktree.id}
-            className="items-start"
-            aria-label={`${worktree.branch} ${shown}`}
-            aria-current={shown === selected || undefined}
-            textValue={worktree.branch}
-            onSelect={() => pick(worktree)}
-          >
-            <GitBranch aria-hidden="true" className="mt-0.5" />
-            <FolderOption
-              name={worktreeName(worktree.branch)}
-              detail={
-                <PathText
-                  path={ownerFolder(worktree.path, worktree.branch)}
-                  tooltip={worktree.path}
-                  layout="folder"
-                />
-              }
-              current={shown === selected}
-            />
-          </DropdownMenuItem>
-        );
-      })}
+      {[...worktrees]
+        .sort((a, b) => lastUse(a) - lastUse(b))
+        .map((worktree) => {
+          const shown = withoutVerbatim(worktree.path);
+          return (
+            <DropdownMenuItem
+              key={worktree.id}
+              className="items-start"
+              aria-label={`${worktree.branch} ${shown}`}
+              aria-current={shown === selected || undefined}
+              textValue={worktree.branch}
+              onSelect={() => pick(worktree)}
+            >
+              <GitBranch aria-hidden="true" className="mt-0.5" />
+              <FolderOption
+                name={worktreeName(worktree.branch)}
+                detail={
+                  <PathText
+                    path={ownerFolder(worktree.path, worktree.branch)}
+                    tooltip={worktree.path}
+                    layout="folder"
+                  />
+                }
+                current={shown === selected}
+              />
+            </DropdownMenuItem>
+          );
+        })}
     </DropdownMenuGroup>
   );
 }
@@ -170,6 +179,7 @@ export function ChatFolderChoices({
                   <WorktreeChoices
                     label={`Linked to ${reference}`}
                     worktrees={linked}
+                    recent={draft.recent}
                     selected={selected}
                     pick={draft.onWorktree}
                   />
@@ -273,6 +283,7 @@ export function ChatFolderChoices({
                 ({ ticket_id }) =>
                   !draft.tickets.some(({ id }) => id === ticket_id),
               )}
+              recent={draft.recent}
               selected={selected}
               pick={draft.onWorktree}
             />

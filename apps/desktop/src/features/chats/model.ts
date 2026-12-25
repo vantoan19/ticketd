@@ -1333,10 +1333,11 @@ export function contextLabel(chat: ChatState) {
     .join(", ");
 }
 
-/** Waits for the person: approval, question, or a failure not yet seen. */
+/** Waits for the person: approval, question, a block, or a failure not yet seen. */
 export const needsYou = (status: ChatStatus) =>
   status.rank === "approval" ||
   status.rank === "question" ||
+  status.rank === "blocked" ||
   status.rank === "failed";
 
 /** The row's one emphasis (title weight 500): it waits, or holds something unseen. */

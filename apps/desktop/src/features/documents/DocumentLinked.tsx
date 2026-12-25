@@ -5,11 +5,10 @@ import { Reference } from "@/components/ui/reference";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import type { DocumentSummary } from "./api";
 import { formatCount } from "@/lib/format";
+import { openFirst } from "./linked-order";
 
 /** How many records a list shows before "Show n more". */
 const FIRST_FEW = 6;
-const finished = ["Done", "Canceled", "Duplicate"];
-
 /**
  * What a Document belongs to: its Plans (Archived ones included, each with the Document's role in
  * it) and its tickets with their status. The same list serves the end of a Document and, later,
@@ -31,13 +30,7 @@ export function LinkedItems({
 }) {
   const [all, setAll] = useState(false);
   if (plans.length + tickets.length === 0) return null;
-  const ordered = limited
-    ? [...tickets].sort(
-        (a, b) =>
-          Number(finished.includes(a.status)) -
-          Number(finished.includes(b.status)),
-      )
-    : tickets;
+  const ordered = limited ? openFirst(tickets) : tickets;
   // One left over is shown: "Show 1 more" would take the same room.
   const cut = limited && !all && plans.length + tickets.length > FIRST_FEW + 1;
   const listedPlans = cut ? plans.slice(0, FIRST_FEW) : plans;

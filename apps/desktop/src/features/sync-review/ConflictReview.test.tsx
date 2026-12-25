@@ -384,6 +384,48 @@ test("values that changed during the review are loaded again and nothing is save
   );
 });
 
+test("a value that changed loses its pick and an unchanged one keeps it", async () => {
+  const second = {
+    ...conflict.fields[0]!,
+    field: "title",
+    local: "Mine",
+    remote: "Theirs",
+  };
+  const fields = [conflict.fields[0]!, second];
+  vi.mocked(syncReview.conflict).mockResolvedValue({ ...conflict, fields });
+  vi.mocked(syncReview.resolve).mockRejectedValueOnce(
+    new BridgeFailure("review_changed", "the values to review changed"),
+  );
+  open();
+  fireEvent.click(
+    await screen.findByRole("radio", {
+      name: "Status from Studio desktop: Done",
+    }),
+  );
+  fireEvent.click(
+    screen.getByRole("radio", { name: "Title from Studio desktop: Theirs" }),
+  );
+  vi.mocked(syncReview.conflict).mockResolvedValue({
+    ...conflict,
+    fields: [{ ...fields[0]!, remote: "Canceled" }, second],
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await screen.findByRole("radio", {
+    name: "Status from Studio desktop: Canceled",
+  });
+  expect(
+    screen
+      .getByRole("radio", { name: "Title from Studio desktop: Theirs" })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
+  expect(
+    screen
+      .getByRole("radio", { name: "Status from this desktop: In review" })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
+});
+
 test("a failed refresh keeps the proposed description and requires refreshing the comparison before saving", async () => {
   vi.mocked(syncReview.resolve).mockRejectedValueOnce(
     new BridgeFailure("review_changed", "the values to review changed"),
@@ -627,3 +669,31 @@ test.each([
     );
   },
 );
+
+test("values that changed on one record leave the picks on another", async () => {
+  const other = { ...conflict, id: "guid-13", reference: "T-KQ13" };
+  vi.mocked(syncReview.conflicts).mockResolvedValue([
+    summary,
+    { ...summary, id: other.id, reference: other.reference },
+  ]);
+  vi.mocked(syncReview.conflict).mockImplementation(async ({ id }) =>
+    id === other.id ? other : conflict,
+  );
+  vi.mocked(syncReview.resolve).mockRejectedValueOnce(
+    new BridgeFailure("review_changed", "the values to review changed"),
+  );
+  open();
+  const done = { name: "Status from Studio desktop: Done" };
+  fireEvent.click(await screen.findByRole("radio", done));
+  fireEvent.click(await screen.findByRole("button", { name: "Next record" }));
+  await screen.findByText("2 of 2");
+  fireEvent.click(await screen.findByRole("radio", done));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "Previous record" }));
+
+  await screen.findByText("1 of 2");
+  expect(
+    (await screen.findByRole("radio", done)).getAttribute("aria-checked"),
+  ).toBe("true");
+});

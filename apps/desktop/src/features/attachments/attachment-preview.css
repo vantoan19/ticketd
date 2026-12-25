@@ -1347,7 +1347,6 @@
   overflow: auto;
   padding-bottom: 72px; /* room under the last row for the view bar */
   background: var(--background);
-  scrollbar-width: thin;
 }
 .attachment-sheet ~ .view-bar-dock {
   position: absolute;

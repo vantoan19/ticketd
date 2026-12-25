@@ -37,11 +37,6 @@
       "count": 7
     }
   },
-  "src/components/ui/switch.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 1
-    }
-  },
   "src/features/tickets/Duplicates.tsx": {
     "shadcn/no-restyle": {
       "count": 1

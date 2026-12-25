@@ -8,13 +8,12 @@ const SECOND = {
   side: ["38%", "46%", "30%"],
   wide: ["30%", "42%", "36%"],
   inbox: WIDTHS,
-  plan: WIDTHS,
 };
 
 /**
  * Gray rows in the real row height of a page whose data is still coming, after
  * 300ms and six at most. `side` is a two-line list pane, `wide` a page of rows
- * with a cover square, `inbox` an Inbox row and `plan` a Plan row. A read that
+ * with a cover square and `inbox` an Inbox row. A read that
  * failed is a `FailureState` instead.
  */
 export function LoadingRows({
@@ -63,16 +62,6 @@ export function LoadingRows({
                   />
                   <Skeleton className="h-2.5" style={{ width: second }} />
                 </div>
-              </>
-            )}
-            {kind === "plan" && (
-              <>
-                <Skeleton
-                  className="h-3.5"
-                  style={{ width: NARROW[index % 3] }}
-                />
-                <Skeleton className="h-3" style={{ width }} />
-                <Skeleton className="h-1.25 w-full" />
               </>
             )}
           </div>

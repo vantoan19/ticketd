@@ -257,7 +257,7 @@ test("full width shows one set of labelled properties and returns them to the co
 });
 
 test.each([true, false])(
-  "reviewing a Plan move keeps the original Plan until confirmed (rail: %s)",
+  "a Plan picked from the property moves at once and can be tried again (rail: %s)",
   async (rail) => {
     const item = { ...ticket, plan_id: "plan" };
     const defaultInvoke = bridge.invoke.getMockImplementation()!;
@@ -275,28 +275,13 @@ test.each([true, false])(
     const property = await screen.findByRole("button", {
       name: "Plan: Launch",
     });
-    async function choose() {
-      fireEvent.click(property);
-      fireEvent.click(await screen.findByRole("option", { name: "No Plan" }));
-      return screen.findByRole("button", { name: "Remove from Plan" });
-    }
-    await choose();
-    expect(
-      screen.getByText("T-KQ1 will no longer appear in Launch."),
-    ).toBeTruthy();
-    expect(save).not.toHaveBeenCalled();
-    const cancel = screen.getByRole("button", { name: "Cancel" });
-    await waitFor(() => expect(document.activeElement).toBe(cancel));
-    fireEvent.click(cancel);
-    await waitFor(() => expect(document.activeElement).toBe(property));
-    expect(save).not.toHaveBeenCalled();
-
-    fireEvent.click(await choose());
+    fireEvent.click(property);
+    fireEvent.click(await screen.findByRole("option", { name: "No Plan" }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(property.isConnected).toBe(true);
     fail = false;
-    fireEvent.click(screen.getByRole("button", { name: "Remove from Plan" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(property.isConnected).toBe(false));
   },

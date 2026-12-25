@@ -32,7 +32,11 @@ import { TicketAgentSignal } from "./TicketAgentSignal";
 import { linkedTicketSignal } from "./ticket-agent-state";
 import { useNearStill } from "@/features/attachments/attachment-still";
 import { useInboxAttention } from "./use-inbox-attention";
-import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
+import {
+  ariaKeyShortcuts,
+  matchesShortcut,
+  shortcutLabel,
+} from "@/lib/shortcuts";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
@@ -165,6 +169,21 @@ export function TicketBoard({
   const digest = useTicketAgentDigest();
   const agentsFor = (ticket: BrowseTicket) =>
     digest ? (digest.get(ticket.id) ?? NO_AGENTS) : undefined;
+  const attention = useInboxAttention();
+  // Waiting for a person: an approval or a question, read as the card reads it.
+  const waits = (ticket: BrowseTicket) => {
+    const agents = agentsFor(ticket);
+    if (agents) return ticketAgentRequests(liveTicketAgents(agents)).length > 0;
+    return Boolean(
+      attention?.chats.some((chat) => {
+        const signal = linkedTicketSignal(chat);
+        return (
+          (signal === "approval" || signal === "question") &&
+          chat.tickets.some((item) => item.reference === ticket.reference)
+        );
+      }),
+    );
+  };
   const boardTickets = useMemo(
     () => workspace.board.columns.flatMap((column) => column.tickets),
     [workspace.board.columns],
@@ -677,9 +696,24 @@ export function TicketBoard({
             : [
                 ...new Map([...settlingSlots, ...statusAction.moves]).entries(),
               ].filter(([, move]) => move.status === status);
+          // Cards that wait for a person come first; the rest keep their order.
+          const waiting = items.filter(waits);
+          const ordered = [
+            ...waiting,
+            ...items.filter((ticket) => !waiting.includes(ticket)),
+          ];
+          // A slot's index counts the core's order; this is its place here.
+          const slotPlace = (reference: string, move: BoardMove) => {
+            const moved = boardTickets.find((t) => t.reference === reference);
+            const before = items.slice(0, move.index);
+            const ahead = before.filter((t) => waiting.includes(t)).length;
+            return moved && waits(moved)
+              ? ahead
+              : waiting.length + before.length - ahead;
+          };
           const cards = isFolded
             ? []
-            : items.map((ticket, index) => (
+            : ordered.map((ticket, index) => (
                 <BoardCard
                   key={`${ticket.id}:${entering.serials.get(ticket.reference) ?? 0}`}
                   ticket={ticket}
@@ -724,11 +758,15 @@ export function TicketBoard({
                   menu={menu}
                 />
               ));
-          for (const [reference, move] of slots.sort(
-            ([, a], [, b]) => b.index - a.index,
-          ))
+          for (const { reference, move, at } of slots
+            .map(([reference, move]) => ({
+              reference,
+              move,
+              at: slotPlace(reference, move),
+            }))
+            .sort((a, b) => b.at - a.at))
             cards.splice(
-              Math.min(move.index, cards.length),
+              Math.min(at, cards.length),
               0,
               <Card
                 variant="slot"
@@ -1383,22 +1421,32 @@ const BoardCard = memo(function BoardCard({
                 .filter(Boolean)
                 .join(" ") || undefined
             }
-            {...(blocker && {
-              onPointerEnter: (event: React.PointerEvent) => {
-                if (event.pointerType !== "touch")
-                  actions.highlight("pointer", blocker);
-              },
-              onPointerLeave: () => actions.highlight("pointer", null),
-              onFocus: () => actions.highlight("focus", blocker),
-              onBlur: () => actions.highlight("focus", null),
-            })}
+            // Leaving always clears: the blocker may go while the card is
+            // under the pointer or focused.
+            onPointerEnter={(event: React.PointerEvent) => {
+              if (blocker && event.pointerType !== "touch")
+                actions.highlight("pointer", blocker);
+            }}
+            onPointerLeave={() => actions.highlight("pointer", null)}
+            onFocus={() => {
+              if (blocker) actions.highlight("focus", blocker);
+            }}
+            onBlur={() => actions.highlight("focus", null)}
             onPointerDown={(event) => actions.pointerDown(event, ticket)}
             onDragStart={(event) => event.preventDefault()}
-            aria-keyshortcuts={ariaKeyShortcuts("board-move")}
+            aria-keyshortcuts={[
+              ariaKeyShortcuts("board-move"),
+              cover && ariaKeyShortcuts("board-quick-look"),
+            ]
+              .filter(Boolean)
+              .join(" ")}
             {...(cover &&
               !copy && {
                 onKeyDown: (event: React.KeyboardEvent) => {
-                  if (event.key !== " " || event.target !== event.currentTarget)
+                  if (
+                    !matchesShortcut(event, "board-quick-look") ||
+                    event.target !== event.currentTarget
+                  )
                     return;
                   event.preventDefault();
                   setLooking(true);
@@ -1584,7 +1632,9 @@ const BoardCard = memo(function BoardCard({
           </span>
         )}
         {cover && !copy && (
-          <Tooltip content="Quick Look (Space)">
+          <Tooltip
+            content={`Quick Look (${shortcutLabel("board-quick-look")})`}
+          >
             <button
               type="button"
               className="board-card-look"
@@ -1626,6 +1676,7 @@ const BoardCard = memo(function BoardCard({
             <DropdownMenuContent
               align="end"
               data-board-status-menu=""
+              data-menu-inset="tight"
               aria-label={`Change status of ${ticket.reference}`}
             >
               <DropdownMenuLabel>Status</DropdownMenuLabel>

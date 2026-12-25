@@ -24,7 +24,7 @@ type Group = keyof typeof groups;
 function groupFor(name: string): Group {
   if (/^--(text-|font-)/.test(name)) return "Type";
   if (
-    /^--(reading-|outline-|scrollbar-size|header-control-height|control-height|pane-header-height|target-coarse|scrim-blur)/.test(
+    /^--(reading-|outline-|scrollbar-size|header-control-height|control-height|pane-header-height|target-coarse)/.test(
       name,
     )
   )

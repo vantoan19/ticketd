@@ -7,11 +7,16 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { FailureAlert } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useStill } from "@/features/attachments/attachment-still";
 import { attachments, type Attachment } from "@/lib/api/attachments";
 import type { BrowseTicket } from "@/lib/api/client";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
 import { coverAttachment, type CoverImage } from "./board-cover";
 import "./board-quick-look.css";
 
@@ -53,23 +58,30 @@ export function BoardQuickLook({
   const [files, setFiles] = useState<Attachment[]>(() => [
     coverAttachment(cover),
   ]);
+  const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const { reference } = ticket;
   useEffect(() => {
     let active = true;
     // Without the list the cover still shows; only its neighbours are missing.
-    void attachments.forTicket(reference).then(
+    attachments.forTicket(reference).then(
       (found) => {
         const pictures = found.filter((file) =>
           /\.(png|jpe?g|gif|webp|bmp)$/i.test(file.original_filename),
         );
-        if (active && pictures.length) setFiles(pictures);
+        if (!active) return;
+        setFailure(null);
+        if (pictures.length) setFiles(pictures);
       },
-      () => {},
+      (reason: unknown) => {
+        if (active)
+          setFailure(describeFailure(reason, "load the other pictures"));
+      },
     );
     return () => {
       active = false;
     };
-  }, [reference]);
+  }, [reference, attempt]);
   const index = Math.max(
     0,
     files.findIndex((file) => file.id === current),
@@ -117,6 +129,13 @@ export function BoardQuickLook({
             </button>
           </Tooltip>
         </div>
+        {failure && (
+          <FailureAlert
+            size="compact"
+            failure={failure}
+            onRetry={() => setAttempt(attempt + 1)}
+          />
+        )}
         <footer className="board-look-footer">
           <div className="board-look-pager">
             <IconButton

@@ -73,7 +73,8 @@ export function buildFlowMap(
         status: member.status,
         group:
           member.status === "Todo"
-            ? (member.availability ?? "Ready")
+            ? // Neither Ready nor Blocked: its source holds it.
+              (member.availability ?? "Held by source")
             : member.status,
         column,
         up: [],
@@ -324,5 +325,5 @@ export function flowWhy(item: FlowItem) {
     return `Needs ${first.reference}${more.length ? ` +${more.length}` : first.inside_plan ? "" : " outside Plan"}`;
   if (item.down.length)
     return `Unlocks ${item.down.length === 1 ? item.down[0]!.reference : `${item.down.length} tickets`}`;
-  return item.status === "Todo" ? "Can start now" : "No open blockers";
+  return item.group === "Ready" ? "Can start now" : "No open blockers";
 }

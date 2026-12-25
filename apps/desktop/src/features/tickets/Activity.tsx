@@ -100,7 +100,11 @@ import { z } from "zod";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { editedUpdateFills, useOpenTicket } from "./open-ticket";
 import { UpdatePictures } from "./UpdatePictures";
-import { lonePictureCount, updateClampLines } from "./update-clamp";
+import {
+  lonePictureCount,
+  splitGallery,
+  updateClampLines,
+} from "./update-clamp";
 import { dayHeadings } from "./update-days";
 import { NewUpdateDot } from "./NewUpdateDot";
 import { LatestUpdateSpineNode } from "./LatestUpdate";
@@ -1480,14 +1484,17 @@ function RecoveredActivity({
                     },
                   )}
                 >
-                  <UpdateBody brief={item.note.brief}>
-                    <MarkdownDocument
-                      source={item.note.brief}
-                      select={select}
-                      revision={revision}
-                      attachmentCards
-                    />
-                  </UpdateBody>
+                  <UpdateBody
+                    brief={item.note.brief}
+                    render={(source) => (
+                      <MarkdownDocument
+                        source={source}
+                        select={select}
+                        revision={revision}
+                        attachmentCards
+                      />
+                    )}
+                  />
                 </div>
               )}
               {detailsFor(item.note.supporting_document_id, "strip")}
@@ -1675,28 +1682,42 @@ function RecoveredActivity({
   );
 }
 
-/** An update's text: clamped, or folded by its pictures. */
+/** An update's text, clamped; three pictures or more also fold into a grid. */
 function UpdateBody({
   brief,
-  children,
+  render,
 }: {
   brief: string;
-  children: ReactNode;
+  render: (source: string) => ReactNode;
 }) {
-  const pictures = lonePictureCount(brief);
-  if (pictures >= 3)
-    return <UpdatePictures count={pictures}>{children}</UpdatePictures>;
-  return (
+  const clamped = (source: string, children: ReactNode) => (
+    <Clamp
+      lines={updateClampLines(source, 4)}
+      variant="quiet-disclosure"
+      expandLabel="Show full update"
+      revealFocused={revealFocusedInDetail}
+    >
+      {children}
+    </Clamp>
+  );
+  const note = (source: string, children: ReactNode) => (
     <div className="markdown-preview activity-note">
-      <Clamp
-        lines={updateClampLines(brief, 4)}
-        variant="quiet-disclosure"
-        expandLabel="Show full update"
-        revealFocused={revealFocusedInDetail}
-      >
-        {children}
-      </Clamp>
+      {clamped(source, children)}
     </div>
+  );
+  const pictures = lonePictureCount(brief);
+  if (pictures < 3) return note(brief, render(brief));
+  const split = splitGallery(brief);
+  const grid = (source: string) => (
+    <UpdatePictures count={pictures}>{render(source)}</UpdatePictures>
+  );
+  // Text after a picture cannot be taken apart: the whole update clamps.
+  if (!split) return clamped(brief, grid(brief));
+  return (
+    <>
+      {split.text && note(split.text, render(split.text))}
+      {grid(split.gallery)}
+    </>
   );
 }
 

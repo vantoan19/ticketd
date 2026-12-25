@@ -9,7 +9,7 @@ Canonical hex, pixel, shadow, and spring definitions live in [`apps/desktop/src/
 - **Approved deviations from the Vercel reference:**
   - The sidebar is 260px wide. Its rows are 30px high with a 1px gap, in 14px/20px Geist ink at weight 400, current or not. Group labels (`Projects`, `Plans`, `Context`) are 14px/20px secondary text. Counts are 13px/18px secondary text, search hints 12px, and icons use `--icon-foreground`.
   - Single-status views (e.g. `Ready` or a single-status filter) omit status group headers and render a one-line caption under the pane title.
-  - Tag pills carry a shadow-boundary ring (`--shadow-border-base`) so they remain distinct in dark mode; links use `--link-foreground`.
+  - Tag pills carry a shadow-boundary ring (`--shadow-border-base`) so they remain distinct in dark mode; links use `--link-foreground`, and a link inside reading text or a form the quieter `--quiet-link-foreground`.
   - Selected option tiles use a 2px edge rather than a fill change.
   - The unlinked project choice is always labeled **"No project"** (never "None" or "Unassigned").
 
@@ -18,7 +18,7 @@ Canonical hex, pixel, shadow, and spring definitions live in [`apps/desktop/src/
 - **Surface hierarchy.** Use `--background` and `--surface` for the shared canvas and docked panels. Both resolve to white or #101010. Divide neighboring panes with `--border` and use `--hairline` between related rows. `--recessed` identifies editable fields and quiet wells. `--card` identifies a card in a collection. `--popover` and `--shadow-menu` separate floating layers from the docked surface. `--hover` marks a transient highlight and `--accent` marks selection.
 - **Text hierarchy.** Use `--foreground` for titles and prose, `--muted-foreground` for labels and metadata, and `--disabled-foreground` for disabled labels. Use `--placeholder` for example input. Keep informative text at or above 4.5:1 against its surface. `--faint` is decorative.
 - **Semantic actions and Paper & Dot.** The primary action uses `--primary` and `--primary-foreground`. Use `--destructive` on neutral surfaces and `--error-foreground` on `--error-surface`. Pair small status dots with words. Use `--icon-positive` and `--icon-caution` for informative leading icons in both themes.
-- **Automation canvas exception:** Step cards use colored 28px icon tiles to distinguish step kinds (`--interactive` trigger, `--foreground` Run agent, `--violet` If / Taken over, `--teal` Change ticket, `--pink` Notify me) and step run states, always paired with visible text labels.
+- **Automation canvas exception:** Step cards use a quiet icon tile for each step kind, with If in `--violet` and Change ticket in `--teal`, and step run states are always paired with visible text labels.
 - **Theme switching and startup:** Theme preference (`System` default, `Light`, `Dark`) applies at `:root` (`data-theme="dark"`) immediately without reload; `[data-theme-preview="light"|"dark"]` scopes preview subtrees using tokens (never `dark:` utilities inside previews). A blocking startup script applies the stored theme before modules load while the native window stays hidden until painted (with a 5s native watchdog fallback).
 
 ## Status, Plan progress, and Sync indicators
@@ -26,12 +26,13 @@ Canonical hex, pixel, shadow, and spring definitions live in [`apps/desktop/src/
 - **`StatusIcon`:** Custom 16-unit SVG family (16px rows/headers, 14px cards/chips, 12px min; never uses Lucide stroke): empty circle (`Todo`), right-half pie (`In progress`), three-quarter pie (`In review`), solid disc with surface check (`Done`), circle with slash (`Canceled`), circle with equals (`Duplicate`, always naming its canonical ticket). Moving states use `--foreground`, Todo/Done use `--muted-foreground`, Canceled/Duplicate use `--disabled-foreground`. Status changes sweep clockwise (`--dur-4`); Done fills and draws its check (`--dur-settle`, `--motion-swift`); initial mounts and history stay still.
 - **Status dots (one meaning everywhere, never shown without words):**
   - **Green (`--status-ready`):** Ready, synced, open external source.
-  - **Orange (`--status-blocked`):** Blocked, Needs you, Source unavailable, unrecognized tracker state, unresolved publication.
+  - **Orange (`--status-blocked`):** Needs you, Source unavailable, unrecognized tracker state, unresolved publication: a person is needed.
+  - **Red (`--error-foreground`):** Blocked and failed, as a small dot with gray words.
   - **Blue (`--status-unread`):** Unread item or unseen finished Chat.
   - **Teal (`--teal`):** Monitoring (Chat waiting on finite background tasks).
   - Transient or settled states (`Refreshing GitHub…`, `Closed on GitHub`) use words without a dot. Current PR check failures use a red cross + word; historical check failures use a neutral cross.
 - **`PlanRing` and `PlanSplitBar` (`features/plans`):** Consume whole-Plan `PlanCounts` across non-trashed countable tickets (`Todo + In progress + In review + Done`; `Canceled` and `Duplicate` excluded). Announce `"<Plan>, <done> of <countable> done, <moving> moving"`.
-- **Sync status indicator:** 6px corner dot prioritizes Needs attention (`--status-blocked`) → Offline (`--status-neutral`) → Syncing/pending uploads → Synced (`--status-ready`) → Setup (`--status-neutral`); arrows rotate whenever sync or refresh is active (still under reduced motion).
+- **Sync status indicator:** 6px corner dot prioritizes Needs attention (`--status-blocked`) → Offline (`--status-neutral`) → Syncing/pending uploads → Synced (`--status-ready`) → Setup (`--status-neutral`); arrows rotate whenever sync or refresh is active (still under reduced motion). The sidebar footer draws no dot for a neutral state (Offline, Setup); the button's accessible name carries it.
 
 ## Typography
 
@@ -49,7 +50,7 @@ Canonical hex, pixel, shadow, and spring definitions live in [`apps/desktop/src/
   | Settings                                            | 24/32 regular                                         | 13/18                                                       | 13/18                                |
   | First run and recovery                              | 28/36 regular (`--text-hero`)                         | 14/20                                                       | 13/18                                |
 
-- **One line, one size.** Separate the parts of a line with color, not size. Selected, hovered and current rows never change weight.
+- **One line, one size.** Separate the parts of a line with color, not size. Selected, hovered and current rows never change weight, except the current row of the All tabs menu, which is medium.
 - **Inline code:** Use regular Geist Mono 13/20 with the recessed fill and inset tray hairline. Each wrapped fragment keeps the same inset edge and corner radius in reading and rich editing.
 - **Shortcuts in text:** Use boxless Geist Mono `ButtonKeyHint` (`12px`) inside buttons; reserve boxed `<Kbd>` chips for tooltips, standalone shortcut tables, and palette/capture footers.
 
@@ -65,9 +66,9 @@ Canonical hex, pixel, shadow, and spring definitions live in [`apps/desktop/src/
 
 ## Shadows, overlays, and focus
 
-- **Shadow-based boundaries:** Use shadow rings (`--shadow-border-base`, `--shadow-panel`, `--shadow-card`, `--shadow-card-lift`, `--shadow-tray`, `--shadow-sheet`, `--shadow-sheet-hover`, `--shadow-paper-button`, `--shadow-menu`, `--shadow-large`, `--shadow-modal`) instead of stacking CSS borders with matching shadows. Every portaled overlay must declare an explicit opaque background and foreground (`--popover` or `--surface`), and no stylesheet may strip an overlay's shadow.
+- **Shadow-based boundaries:** Use shadow rings (`--shadow-border-base`, `--shadow-card`, `--shadow-card-lift`, `--shadow-tray`, `--shadow-sheet`, `--shadow-sheet-hover`, `--shadow-paper-button`, `--shadow-menu`, `--shadow-large`, `--shadow-modal`) instead of stacking CSS borders with matching shadows. Every portaled overlay must declare an explicit opaque background and foreground (`--popover` or `--surface`), and no stylesheet may strip an overlay's shadow.
 - **Quiet overlay scrollbars (`.q-scroll`):** Opt scrolling panes into `.q-scroll` so the thumb stays transparent at rest (`--scrollbar-thumb-idle`) and reveals only on container hover, `.is-scrolling` (`--scrollbar-thumb-hover`), or direct thumb hover (`--scrollbar-thumb-active`). Implement `.q-scroll` using `::-webkit-scrollbar*` rules only — never set `scrollbar-width` or `scrollbar-color`, which turn custom WebKit scrollbars off in Chromium.
-- **Outline-only focus.** Use `--focus-outline-width` with `--ring` and the matching offset. Use `--focus-outline-inset` for scrolling rows and `--focus-field-outline-width` with `--input-focus` for fields. Preserve elevation on pointer focus and keep system-visible outlines under forced colors. The retired `--focus-ring` treatment retains its two-layer shadow value for compatibility reads.
+- **Outline-only focus.** Use `--focus-outline-width` with `--ring` and the matching offset. Use `--focus-outline-inset` for scrolling rows and `--focus-field-outline-width` with `--input-focus` for fields. The Chat message box marks focus with its caret and a stronger `--control-boundary` edge instead. Preserve elevation on pointer focus and keep system-visible outlines under forced colors. The retired `--focus-ring` treatment retains its two-layer shadow value for compatibility reads.
 
 ## Tag appearance, groups, and icons
 

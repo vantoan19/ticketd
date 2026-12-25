@@ -134,8 +134,8 @@ const POPUP_DEDUP_WINDOW_MS = 500;
 /** After this long, a page that has not answered says how long you have waited. */
 const SLOW_PAGE_SECONDS = 10;
 
-/** Whole seconds the current load has taken; 0 when nothing loads. */
-function useLoadingSeconds(loading: boolean): number {
+/** Whole seconds the load numbered `load` has taken; 0 when nothing loads. */
+function useLoadingSeconds(loading: boolean, load: number): number {
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
     if (!loading) return;
@@ -148,7 +148,7 @@ function useLoadingSeconds(loading: boolean): number {
       window.clearInterval(timer);
       setSeconds(0);
     };
-  }, [loading]);
+  }, [loading, load]);
   return seconds;
 }
 
@@ -236,7 +236,11 @@ export function BrowserTabView({
   const [draftUrl, setDraftUrl] = useState(initialUrl);
   const [editingUrl, setEditingUrl] = useState(!hasInitialUrl);
   const [loading, setLoading] = useState(hasInitialUrl);
-  const waited = useLoadingSeconds(loading);
+  // Each new address, reload or history step starts the waiting count again.
+  const [load, setLoad] = useState(0);
+  /** The load whose page has begun to arrive: it draws itself from here on. */
+  const [answered, setAnswered] = useState<number | null>(null);
+  const waited = useLoadingSeconds(loading, load);
   const [canGoBack, setCanGoBack] = useState(false);
   const [canGoForward, setCanGoForward] = useState(false);
   const [loadError, setLoadError] = useState<LoadFailure | null>(null);
@@ -280,6 +284,15 @@ export function BrowserTabView({
   const initialUrlRef = useLatestRef(initialUrl);
   const openedRef = useLatestRef(opened);
   const loadErrorRef = useLatestRef(loadError);
+  const loadRef = useLatestRef(load);
+  // The native page covers HTML, so it steps aside for the waiting line, but only
+  // until the site answers: a page still fetching its pictures stays in view.
+  const waiting =
+    loading &&
+    loadError === null &&
+    answered !== load &&
+    waited >= SLOW_PAGE_SECONDS;
+  const coveredRef = useLatestRef(waiting || loadError !== null);
   const editingUrlRef = useLatestRef(editingUrl);
   const onOpenNewTabRef = useLatestRef(onOpenNewTab);
   const onTabChangeRef = useLatestRef(onTabChange);
@@ -401,7 +414,7 @@ export function BrowserTabView({
   // fighting the overlay screenshot-swap coordinator.
   useEffect(() => {
     if (!supported || !opened) return;
-    const baseVisible = active && loadError === null;
+    const baseVisible = active && loadError === null && !waiting;
     if (!baseVisible) {
       void client.setVisible(tabId, false).catch(() => {});
       return;
@@ -409,7 +422,7 @@ export function BrowserTabView({
     if (!coordinatorRef.current?.isOverlapped()) {
       void client.setVisible(tabId, true).catch(() => {});
     }
-  }, [supported, opened, active, loadError, tabId, client]);
+  }, [supported, opened, active, loadError, waiting, tabId, client]);
 
   // Keep native bounds synchronized with viewport resize, scroll, and notice changes.
   useLayoutEffect(() => {
@@ -444,13 +457,13 @@ export function BrowserTabView({
 
     const coordinator = createBrowserOverlayCoordinator({
       getTargetRect: () => {
-        if (!activeRef.current || loadErrorRef.current !== null) return null;
+        if (!activeRef.current || coveredRef.current) return null;
         return viewportRef.current?.getBoundingClientRect() ?? null;
       },
       captureScreenshot: () => client.captureScreenshot(tabId),
       setVisible: (visible) => {
         if (!openedRef.current) return;
-        if (visible && (!activeRef.current || loadErrorRef.current !== null)) {
+        if (visible && (!activeRef.current || coveredRef.current)) {
           return;
         }
         return client.setVisible(tabId, visible);
@@ -476,14 +489,14 @@ export function BrowserTabView({
     scheduleFrame,
     cancelFrame,
     activeRef,
-    loadErrorRef,
+    coveredRef,
     openedRef,
   ]);
 
-  // Re-evaluate overlay state when active/loadError flips.
+  // Re-evaluate overlay state when active, loadError or waiting flips.
   useEffect(() => {
     coordinatorRef.current?.checkNow();
-  }, [active, loadError]);
+  }, [active, loadError, waiting]);
 
   // Subscribe to backend browser events for this tab.
   useEffect(() => {
@@ -511,6 +524,7 @@ export function BrowserTabView({
         case "navigation-state": {
           if (event.tabId !== tabId) return;
           setUrl(event.url);
+          setAnswered(loadRef.current);
           if (!editingUrlRef.current) {
             setDraftUrl(event.url);
           }
@@ -658,6 +672,7 @@ export function BrowserTabView({
   }, [
     supported,
     client,
+    loadRef,
     setRequests,
     tabId,
     editingUrlRef,
@@ -693,6 +708,7 @@ export function BrowserTabView({
       setLoadError(null);
       setDetailsOpen(false);
       setLoading(true);
+      setLoad((count) => count + 1);
       try {
         let info;
         if (!openedRef.current) {
@@ -778,6 +794,7 @@ export function BrowserTabView({
     }
     setNotice(null);
     setLoading(true);
+    setLoad((count) => count + 1);
     void client.reload(tabId).catch((reason: unknown) => {
       const described = describeFailure(reason, "reload this page");
       setLoading(false);
@@ -881,6 +898,7 @@ export function BrowserTabView({
           disabled={!canGoBack}
           onClick={() => {
             setNotice(null);
+            setLoad((count) => count + 1);
             void client.goBack(tabId).catch(() => {});
           }}
         >
@@ -893,6 +911,7 @@ export function BrowserTabView({
           disabled={!canGoForward}
           onClick={() => {
             setNotice(null);
+            setLoad((count) => count + 1);
             void client.goForward(tabId).catch(() => {});
           }}
         >
@@ -977,6 +996,10 @@ export function BrowserTabView({
         className={cn("browser-page", loadError !== null && "blank")}
         data-slot="browser-viewport"
       >
+        {/* Said once: the counting time stays outside the live region. */}
+        <span className="sr-only" aria-live="polite" aria-atomic="true">
+          {waiting ? `Waiting for ${extractNoticeHost(url)}` : ""}
+        </span>
         {loadError ? (
           <EmptyState
             role="alert"
@@ -1020,8 +1043,8 @@ export function BrowserTabView({
                 }
               : {})}
           />
-        ) : loading && waited >= SLOW_PAGE_SECONDS ? (
-          <p className="browser-wait" role="status">
+        ) : waiting ? (
+          <p className="browser-wait">
             Waiting for {extractNoticeHost(url)} ·{" "}
             <span className="browser-wait-time">{waited}s</span>
           </p>

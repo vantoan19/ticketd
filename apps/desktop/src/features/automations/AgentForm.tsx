@@ -554,6 +554,7 @@ export function AgentForm({
                     control={
                       <Switch
                         aria-label={tool}
+                        size="compact"
                         checked={draft.tools[key]}
                         disabled={
                           key === "run_commands" &&

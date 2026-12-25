@@ -110,6 +110,8 @@ export type AttachmentCommands = {
   open: (() => void) | null;
   more: (() => void) | null;
   back: (() => void) | null;
+  /** Opens a file's preview while Files is on screen. */
+  show: (file: Attachment) => void;
 };
 
 type Selection = {
@@ -290,8 +292,17 @@ function Library({
   const returnTo = useRef<readonly (string | undefined)[] | "search" | null>(
     null,
   );
+  /** Set once Current work is read: it unfolds the group holding the row to return to. */
+  const revealRow = useRef<(rows: readonly (string | undefined)[]) => void>(
+    () => {},
+  );
   const closePreview = useCallback(() => {
     if (!selection) return;
+    revealRow.current([
+      selection.openingRow,
+      selection.anchor,
+      selection.stackId,
+    ]);
     returnTo.current =
       selection.kind === "sheet"
         ? [selection.stackId, selection.anchor, selection.openingRow]
@@ -342,8 +353,22 @@ function Library({
       open: previewCommands?.open ?? null,
       more: previewCommands?.more ?? null,
       back: selection ? closePreview : null,
+      show: (file) =>
+        setSelection({
+          kind: "file",
+          file,
+          anchor: file.id,
+          renameRequest: 0,
+        }),
     }),
-    [previewCommands, selection, closePreview, openSearch, setPicker],
+    [
+      previewCommands,
+      selection,
+      closePreview,
+      openSearch,
+      setPicker,
+      setSelection,
+    ],
   );
   useEffect(() => {
     onCommandsChange?.(commands);
@@ -449,6 +474,9 @@ function Library({
     groupedByTag,
     Boolean(openedContactSet || sheet),
   );
+  useLayoutEffect(() => {
+    revealRow.current = current.reveal;
+  });
   const browse = useBrowseFiles(
     { fileType, sort, quarantined, tagFilter },
     showBrowse && readNavigator,

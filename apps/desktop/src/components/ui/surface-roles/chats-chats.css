@@ -912,6 +912,9 @@ button.chat-steps:hover .chat-step-command {
   .chat-queue-card {
     outline: 1px solid CanvasText;
   }
+  .chat-composer:has(textarea:focus) {
+    outline: 2px solid Highlight;
+  }
 }
 .chat-new [data-send-mode="start"] {
   font-size: var(--text-ui);

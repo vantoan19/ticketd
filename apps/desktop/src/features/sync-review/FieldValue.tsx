@@ -1,6 +1,6 @@
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { diffLines, diffWords, foldLines } from "./text-diff";
-import { Fragment } from "react";
+import { Fragment, useMemo } from "react";
 import { plural } from "@/lib/format";
 
 /**
@@ -30,6 +30,17 @@ export function FieldValue({
    */
   comparing?: { full: boolean };
 }) {
+  // A long text that is read, not compared, shows its changed lines. The
+  // comparison is quadratic, so it runs once for a pair of texts.
+  const byLine =
+    field === "body" &&
+    !comparing &&
+    against !== undefined &&
+    value.split("\n").length > foldFrom;
+  const lines = useMemo(
+    () => (byLine ? diffLines(value, against).before : null),
+    [byLine, value, against],
+  );
   // Choosing an empty value clears the other side's text: say so, never a blank card.
   if (!value.trim())
     return <span className="sync-value text-muted-foreground">Empty</span>;
@@ -93,14 +104,10 @@ export function FieldValue({
       </span>
     );
   }
-  if (
-    !comparing &&
-    against !== undefined &&
-    value.split("\n").length > foldFrom
-  ) {
+  if (lines) {
     return (
       <span className="sync-body" data-lines="">
-        {diffLines(value, against).before.map((line, index) =>
+        {lines.map((line, index) =>
           line.kind === "same" ? (
             <span key={index} className="sync-same">
               {plural(line.count, "line")} the same

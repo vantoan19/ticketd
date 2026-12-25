@@ -362,8 +362,8 @@
   box-shadow: none;
 }
 .plan-record-column .activity-composer:focus-within {
-  border-color: var(--ring);
-  outline: 1px solid var(--ring);
+  border-color: var(--input-focus);
+  outline: var(--focus-field-outline-width) solid var(--input-focus);
 }
 .plan-record-column .activity-composer kbd {
   font-size: var(--text-caption);
