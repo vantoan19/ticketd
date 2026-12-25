@@ -5224,7 +5224,10 @@ async fn restore_does_not_replace_the_workspace_while_a_harness_is_still_opening
     settle().await;
     assert!(matches!(f.fake.written().as_slice(), [Written::Close(_)]));
     f.chats.resume_queue(&chat).await.unwrap();
-    settle().await;
+    wait_until("the held message has been sent", || {
+        !f.submitted().is_empty()
+    })
+    .await;
     assert_eq!(f.submitted(), ["first"]);
 }
 
