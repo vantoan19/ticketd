@@ -1,10 +1,13 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { use, useContext, useEffect, useRef, useState } from "react";
 import {
   useStatusLine,
   type StatusLine,
 } from "@/components/ui/use-status-line";
 import { BridgeFailure } from "@/lib/api/bridge-failure";
-import { useChatFeature } from "@/features/chats/use-chats";
+import {
+  ChatFeatureContext,
+  useChatRequests,
+} from "@/features/chats/use-chats";
 import { client, type ReviewDelivery, type Ticket } from "@/lib/api/client";
 import { describeFailure } from "@/lib/api/describe-failure";
 import {
@@ -12,10 +15,10 @@ import {
   useDraftRecovery,
 } from "@/lib/draft-recovery-context";
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
+import { keepUnchanged } from "@/lib/workspace-reads";
 import { plural } from "@/lib/format";
 import { useKnownTicket, useOpenTicket } from "./open-ticket";
-import { AgentContext } from "./ticket-agent-context";
-import { showsTrackedWork } from "./ticket-agent-state";
+import { useRequestedTicket } from "./ticket-agent-context";
 import { externalSource } from "./ticket-source";
 import {
   keepTicketUpdateDraft,
@@ -134,11 +137,7 @@ export function useTicketReviewDecision(
   const knownTicket = useKnownTicket();
   const { id, reference } = ticket;
   const reviewNumber = ticket.status_history_number ?? 0;
-  const agent = useContext(AgentContext);
-  const requestShowing =
-    agent?.reference === reference &&
-    agent.state?.kind === "request" &&
-    (agent.openedWithCard || (agent.ready && showsTrackedWork(agent.state)));
+  const requestShowing = useRequestedTicket() === reference;
   const reviewVisible =
     !ticket.trashed &&
     ticket.status === "In review" &&
@@ -146,7 +145,7 @@ export function useTicketReviewDecision(
     (!inbox || inbox.reviewNumber === reviewNumber);
   const paneLine = useStatusLine();
   const line = inbox?.line ?? paneLine;
-  const { revision: chatRevision, requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const blocked = editingBlockedReason(useWorkspaceState()) !== null;
   const recovery = useDraftRecovery();
   const recoveryReady = useContext(DraftRecoveryReadyContext);
@@ -161,6 +160,9 @@ export function useTicketReviewDecision(
     (deliveryKind === "queued" || deliveryKind === "sending")
       ? decision?.requestId
       : undefined;
+  // Only a handoff on its way follows the Chats; the page is otherwise not
+  // drawn again with each of their steps.
+  const chatRevision = watchHandoff ? use(ChatFeatureContext).revision : 0;
   useEffect(() => {
     if (!watchHandoff) return;
     let current = true;
@@ -172,7 +174,7 @@ export function useTicketReviewDecision(
         if (current)
           setDecision((prior) =>
             prior?.kind === "sent back" && prior.requestId === requestId
-              ? { ...prior, delivery }
+              ? keepUnchanged(prior, { ...prior, delivery })
               : prior,
           );
       } catch {

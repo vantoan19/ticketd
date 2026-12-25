@@ -224,6 +224,68 @@ function PropertyMenu({
   );
 }
 
+function PropertyRow({
+  label,
+  rail,
+  tone,
+  children,
+}: {
+  label: string;
+  rail: boolean;
+  tone?: "muted" | undefined;
+  children: ReactNode;
+}) {
+  return rail ? (
+    <div className="ticket-rail-property" data-tone={tone}>
+      <span className="ticket-rail-label" aria-hidden="true">
+        {label}
+      </span>
+      {children}
+    </div>
+  ) : (
+    <span className="ticket-context-property">{children}</span>
+  );
+}
+
+/** Follows the ticket's Chats by itself: an agent's step redraws this row, not the whole line. */
+function ChatsRow({
+  ticket,
+  folder,
+  rail,
+}: {
+  ticket: ComponentProps<typeof LinkedChats>["ticket"];
+  folder: string | null;
+  rail: boolean;
+}) {
+  const linked = useLinkedChats({ kind: "ticket", id: ticket.id });
+  const count = linked.list?.chats.length ?? 0;
+  if (count === 0 && !linked.list?.error) return null;
+  const { id, reference, title, status, trashed } = ticket;
+  const chats = (
+    <LinkedChats
+      ticket={{ id, reference, title, status, trashed }}
+      folder={folder}
+      chip
+      hideEmpty
+      linked={linked}
+    />
+  );
+  return (
+    <PropertyRow label="Chats" rail={rail} tone={rail ? "muted" : undefined}>
+      {count > 0 ? (
+        <span className="ticket-rail-chat-row">
+          <span className="ticket-rail-chat-icon">
+            <DesktopIcon name="MessageSquare" size={14} />
+          </span>
+          {chats}
+        </span>
+      ) : (
+        chats
+      )}
+    </PropertyRow>
+  );
+}
+
 export function TicketContextLine({
   projects,
   plans,
@@ -289,10 +351,6 @@ export function TicketContextLine({
     : ticket.plan_id;
   const assignmentName = [projectName, planName].filter(Boolean).join(" / ");
   const projectFolder = project && !project.archived ? project.path : null;
-  const linkedChats = useLinkedChats({
-    kind: "ticket",
-    id: ticket.id,
-  });
   const blockers = orderBlockers(work);
   const unresolved = blockers.filter((row) => row.unresolved);
   const firstBlocker = unresolved[0] ?? (rail ? blockers[0] : undefined);
@@ -307,18 +365,9 @@ export function TicketContextLine({
   const chips: ReactElement[] = [];
   const addRow = (label: string, control: ReactElement, tone?: "muted") => {
     chips.push(
-      rail ? (
-        <div key={label} className="ticket-rail-property" data-tone={tone}>
-          <span className="ticket-rail-label" aria-hidden="true">
-            {label}
-          </span>
-          {control}
-        </div>
-      ) : (
-        <span key={label} className="ticket-context-property">
-          {control}
-        </span>
-      ),
+      <PropertyRow key={label} label={label} rail={rail} tone={tone}>
+        {control}
+      </PropertyRow>,
     );
   };
 
@@ -487,35 +536,10 @@ export function TicketContextLine({
       ),
     );
   }
-  const chatCountValue = linkedChats.list?.chats.length ?? 0;
-  const chatsNode =
-    chatCountValue > 0 || linkedChats.list?.error ? (
-      <LinkedChats
-        ticket={{
-          id: ticket.id,
-          reference: ticket.reference,
-          title: ticket.title,
-          status: ticket.status,
-          trashed: ticket.trashed,
-        }}
-        folder={projectFolder}
-        chip
-        hideEmpty
-        linked={linkedChats}
-      />
-    ) : null;
-  const chatsRow =
-    chatCountValue > 0 ? (
-      <span className="ticket-rail-chat-row">
-        <span className="ticket-rail-chat-icon">
-          <DesktopIcon name="MessageSquare" size={14} />
-        </span>
-        {chatsNode}
-      </span>
-    ) : (
-      chatsNode
-    );
-  if (rail && chatsRow) addRow("Chats", chatsRow, "muted");
+  const chatsRow = (
+    <ChatsRow key="Chats" ticket={ticket} folder={projectFolder} rail={rail} />
+  );
+  if (rail) chips.push(chatsRow);
   if (firstBlocker) {
     // While something is open only that is worth a number; the rail still names
     // finished blockers once nothing is.
@@ -594,7 +618,7 @@ export function TicketContextLine({
       </RailRow>,
     );
   }
-  if (!rail && !openPlan && chatsRow) addRow("Chats", chatsRow);
+  if (!rail && !openPlan) chips.push(chatsRow);
   if (otherTags.length > 0) {
     const hiddenCount = Math.max(0, otherTags.length - visibleTagLimit);
     addRow(

@@ -1,5 +1,10 @@
-import { useEffect, useState } from "react";
-import type { ThumbnailAvailability } from "@/features/sync-review/availability";
+import { use, useEffect, useState } from "react";
+import {
+  StorageChecks,
+  THUMBNAIL_AWAY,
+  THUMBNAIL_HERE,
+  type ThumbnailAvailability,
+} from "@/features/sync-review/availability";
 import { useVisible } from "@/lib/workspace-reads";
 import { useWorkspaceScope } from "@/lib/workspace-change";
 import { attachments, type Attachment } from "@/lib/api/attachments";
@@ -8,6 +13,8 @@ import { fileType, purged } from "./file-words";
 import { renderPdfFirstPage } from "./pdf-document";
 import { cardWorkspace, readCardPreview } from "./card-preview";
 import { useNearViewport } from "./use-near-viewport";
+
+export { StorageChecks, THUMBNAIL_AWAY, THUMBNAIL_HERE };
 
 /** A picture's still is the picture itself, up to the inline limit. */
 const IMAGE_LIMIT = 5 * 1024 * 1024;
@@ -284,7 +291,7 @@ export function useStill(
   file: Attachment | undefined,
   wanted: boolean,
   formats: "all" | "all-with-text" | "picture" | "picture-or-pdf" = "all",
-  current = true,
+  confirmed = true,
 ): Still | null {
   const candidate = file ? stillKind(file) : null;
   const canReadExcerpt =
@@ -321,8 +328,11 @@ export function useStill(
     setRequest({ scope, id, kind, locator });
     setStill(null);
   }
-  const visible = useVisible();
   const painted = still?.kind === "image" ? still.loaded : Boolean(still);
+  // Asked only while it waits: a still on screen is not drawn again for a check.
+  const checking = id && kind && !painted ? use(StorageChecks).has(id) : false;
+  const current = confirmed && !checking;
+  const visible = useVisible();
   useEffect(() => {
     if (!visible || !current || !id || !kind || painted) return;
     if (kind === "image") return loadPicture(id, locator, setStill);

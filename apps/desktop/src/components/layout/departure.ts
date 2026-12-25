@@ -25,6 +25,24 @@ export function copyPage(page: HTMLElement, pane: DOMRectReadOnly) {
         return image;
       }
     }
+    if (
+      node instanceof HTMLElement &&
+      image instanceof HTMLElement &&
+      node.firstElementChild &&
+      // The list has already left out the Tickets outside the pane.
+      !node.parentElement?.matches(".ticket-rows")
+    ) {
+      const box = node.getBoundingClientRect();
+      if (box.height > 0 && (box.bottom < pane.top || box.top > pane.bottom)) {
+        Object.assign(image.style, {
+          boxSizing: "border-box",
+          flex: "none",
+          width: `${box.width}px`,
+          height: `${box.height}px`,
+        });
+        return image;
+      }
+    }
     for (const child of node.childNodes) image.append(copyNode(child));
     return image;
   }

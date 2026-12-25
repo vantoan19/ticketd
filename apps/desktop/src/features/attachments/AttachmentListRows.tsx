@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
+import { memo, useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Count } from "@/components/ui/count";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -7,15 +7,17 @@ import { Item } from "@/components/ui/item";
 import { Reference } from "@/components/ui/reference";
 import { SearchHighlight } from "@/components/ui/search-highlight";
 import { Tooltip } from "@/components/ui/tooltip";
-import type {
-  GroupedListItemProps,
-  useGroupFolds,
+import {
+  sameRowProps,
+  type GroupedListItemProps,
+  type useGroupFolds,
 } from "@/components/ui/use-grouped-list";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import type { AttachmentBrowseRow } from "@/lib/api/attachments";
 import type { ThumbnailAvailability } from "@/features/sync-review/availability";
-import { formatDateTime, listTime } from "@/lib/format";
+import { formatDateTime, listTime, startOfLocalDay } from "@/lib/format";
 import { ariaKeyShortcuts, matchesShortcut } from "@/lib/shortcuts";
+import { useSteady } from "@/lib/steady";
 import { FileUnreadDot } from "./AttachmentRow";
 import { AttachmentThumbnail } from "./AttachmentThumbnail";
 import { applyAttachmentOpens } from "./attachment-opens";
@@ -67,35 +69,79 @@ export function AttachmentListRows({
   onStackSettled?: () => void;
   onStackMembers?: StackMembersChanged;
 }) {
+  const setOpen = useSteady(folds.setOpen);
+  const select = useSteady((stack: AttachmentStack) => onSelectStack?.(stack));
+  const settle = useSteady(() => onStackSettled?.());
+  const today = startOfLocalDay(new Date());
   return (
     <ul className="attachment-rows" aria-label={label}>
-      {entries.map((entry) =>
-        "id" in entry ? (
+      {entries.map((entry) => {
+        if (!("id" in entry)) return renderRow(entry);
+        const open = folds.isOpen(entry.id, false);
+        return (
           <AttachmentStackRow
             key={entry.id}
             stack={entry}
-            open={folds.isOpen(entry.id, false)}
+            open={open}
             selected={selectedStackId === entry.id}
-            onOpenChange={(open) => folds.setOpen(entry.id, open)}
+            onOpenChange={setOpen}
             roving={item(entry.id)}
-            renderRow={renderRow}
+            // Only an open stack draws its Files.
+            renderRow={open ? renderRow : undefined}
             thumbnailStorage={thumbnailStorage}
-            onSelect={onSelectStack}
+            onSelect={select}
             query={query}
-            openedHere={openedHere}
-            defer={defer}
-            onStackSettled={onStackSettled}
+            openedHere={open ? openedHere : undefined}
+            defer={open && defer}
+            onStackSettled={settle}
             onStackMembers={onStackMembers}
+            today={today}
           />
-        ) : (
-          renderRow(entry)
-        ),
-      )}
+        );
+      })}
     </ul>
   );
 }
 
-function AttachmentStackRow({
+type StackRowProps = {
+  stack: AttachmentStack;
+  open: boolean;
+  selected: boolean;
+  onOpenChange: (id: string, open: boolean) => void;
+  roving: GroupedListItemProps;
+  renderRow:
+    | ((
+        row: AttachmentBrowseRow,
+        homeInSet?: boolean,
+        stack?: AttachmentStack,
+      ) => ReactNode)
+    | undefined;
+  thumbnailStorage: ThumbnailStorage;
+  onSelect: (stack: AttachmentStack) => void;
+  query: string;
+  openedHere: ReadonlyMap<string, string> | undefined;
+  defer: boolean;
+  onStackSettled: () => void;
+  onStackMembers: StackMembersChanged | undefined;
+  /** Its time reads differently tomorrow. */
+  today: number;
+};
+
+/** Draws again only when something it shows changed; for its stills that is their storage answer. */
+const AttachmentStackRow = memo(
+  StackRow,
+  (before, after) =>
+    sameRowProps(
+      { ...before, thumbnailStorage: after.thumbnailStorage },
+      after,
+    ) &&
+    attachmentStackThumbnails(after.stack).every(
+      ({ attachment: { id } }) =>
+        before.thumbnailStorage(id) === after.thumbnailStorage(id),
+    ),
+);
+
+function StackRow({
   stack,
   open,
   selected,
@@ -109,25 +155,7 @@ function AttachmentStackRow({
   defer,
   onStackSettled,
   onStackMembers,
-}: {
-  stack: AttachmentStack;
-  open: boolean;
-  selected: boolean;
-  onOpenChange: (open: boolean) => void;
-  roving: GroupedListItemProps;
-  renderRow: (
-    row: AttachmentBrowseRow,
-    homeInSet?: boolean,
-    stack?: AttachmentStack,
-  ) => ReactNode;
-  thumbnailStorage: ThumbnailStorage;
-  onSelect: ((stack: AttachmentStack) => void) | undefined;
-  query: string;
-  openedHere: ReadonlyMap<string, string> | undefined;
-  defer: boolean;
-  onStackSettled: (() => void) | undefined;
-  onStackMembers: StackMembersChanged | undefined;
-}) {
+}: StackRowProps) {
   const main = useRef<HTMLButtonElement>(null);
   const listId = useId();
   const captionId = useId();
@@ -144,7 +172,7 @@ function AttachmentStackRow({
         ? "Spec"
         : null;
   const renderMember = (row: AttachmentBrowseRow) =>
-    renderRow(
+    renderRow?.(
       row,
       source.kind === row.home?.kind && source.id === row.home.id,
       stack,
@@ -170,13 +198,13 @@ function AttachmentStackRow({
             aria-label={`${source.title}, ${count}`}
             aria-describedby={captionId}
             aria-keyshortcuts={`${roving["aria-keyshortcuts"]} Enter ${ariaKeyShortcuts("attachments-fold")}`}
-            onClick={() => onSelect?.(stack)}
+            onClick={() => onSelect(stack)}
             onKeyDown={(event) => {
               if (matchesShortcut(event, "attachments-fold")) {
                 event.preventDefault();
                 event.stopPropagation();
                 const next = event.key === "ArrowRight";
-                if (next !== open) onOpenChange(next);
+                if (next !== open) onOpenChange(stack.id, next);
               } else {
                 roving.onKeyDown(event);
               }
@@ -229,7 +257,7 @@ function AttachmentStackRow({
               aria-controls={open ? listId : undefined}
               onClick={() => {
                 main.current?.focus();
-                onOpenChange(!open);
+                onOpenChange(stack.id, !open);
               }}
             >
               <DesktopIcon

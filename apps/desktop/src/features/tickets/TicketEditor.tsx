@@ -1,4 +1,5 @@
-import { Check, Circle, LoaderCircle } from "@/lib/icons";
+import { Check, Circle } from "@/lib/icons";
+import { Spinner } from "@/components/ui/spinner";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { ticketDraftKey } from "./ticket-draft";
 import { TITLE_MAX_LENGTH } from "@/lib/limits";
@@ -835,10 +836,7 @@ function RecoveredTicketEditor({
                   aria-hidden="true"
                 />
               ) : !blockedReason && !conflict && (saving || unsent) ? (
-                <LoaderCircle
-                  className="size-3 animate-spin"
-                  aria-hidden="true"
-                />
+                <Spinner size={12} aria-hidden="true" />
               ) : state === "saved" ? (
                 <Check className="size-3" aria-hidden="true" />
               ) : null}

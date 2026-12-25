@@ -1,11 +1,4 @@
-import {
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-  type ReactNode,
-  useContext,
-} from "react";
+import { useEffect, useRef, useState, type ReactNode, useContext } from "react";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { PlanEmptyState } from "../PlanEmptyState";
 import { Plus } from "@/lib/icons";
@@ -35,7 +28,6 @@ export type PlanRecordColumnProps = {
   start?: boolean;
   visible: boolean;
   shortcutsActive: boolean;
-  onUnreadChange?: (unread: boolean) => void;
 };
 
 type Visit = { planId: string; through: string | null; unread: boolean };
@@ -55,7 +47,6 @@ export function PlanRecordColumn({
   start = false,
   visible,
   shortcutsActive,
-  onUnreadChange,
 }: PlanRecordColumnProps) {
   const planId = view.plan.id;
   const wrote = useWrote();
@@ -69,7 +60,15 @@ export function PlanRecordColumn({
   // Start the feed together with the record before `record` settles; fold away if empty.
   usePlanFeed(planId, false, !record || !activityEmpty);
   const slow = useWaitingDelay(loading, planId);
-  const [visit, setVisit] = useState<Visit | null>(null);
+  const [visit, setVisit] = useState<Visit | null>(() =>
+    record
+      ? {
+          planId,
+          through: record.seen_through,
+          unread: record.unread,
+        }
+      : null,
+  );
   const [cardRead, setCardRead] = useState<string | null>(null);
   const [composeRequest, setComposeRequest] = useState(0);
   const openDocument = useContext(DocumentNavigation);
@@ -103,10 +102,6 @@ export function PlanRecordColumn({
         marked.current = null;
       });
   }, [visible, unread, latestId, latestAt, planId, reload]);
-  const report = useEffectEvent((next: boolean) => onUnreadChange?.(next));
-  useEffect(() => {
-    if (record) report(record.unread);
-  }, [record?.unread]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const isNew = (update: PlanUpdate) =>
     visit !== null &&

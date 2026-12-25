@@ -1,4 +1,10 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { type BatchedRead, useReadMany } from "@/lib/workspace-reads";
 import { syncReview, type Availability } from "@/lib/sync-review-api";
 import { useWorkspaceScope } from "@/lib/workspace-change";
@@ -23,6 +29,21 @@ const availabilityRead: BatchedRead<Availability> = {
 export type ThumbnailAvailability = {
   available: boolean;
   current: boolean;
+};
+
+/**
+ * The Files whose storage a list is checking again. Every change starts a check of all
+ * of them, so a list says it here, to the thumbnails that still wait for their picture,
+ * and gives its rows `THUMBNAIL_HERE` or `THUMBNAIL_AWAY`, which a check does not move.
+ */
+export const StorageChecks = createContext<ReadonlySet<string>>(new Set());
+export const THUMBNAIL_HERE: ThumbnailAvailability = {
+  available: true,
+  current: true,
+};
+export const THUMBNAIL_AWAY: ThumbnailAvailability = {
+  available: false,
+  current: true,
 };
 
 export function storageWord(availability: Availability | undefined): string {

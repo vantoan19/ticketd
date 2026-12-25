@@ -2,6 +2,10 @@ import { Component, createRef, type ReactNode } from "react";
 import { exitDuration } from "@/lib/motion-tokens";
 import { arrivePage, leave, ownsEntrance } from "./arrive";
 import { copyPage } from "./departure";
+import {
+  PageLeaveContext,
+  type PageLeaveSubscribe,
+} from "@/components/ui/page-leave";
 
 type Props = {
   /** Names the page on show; a new value is a switch of pages. */
@@ -38,6 +42,13 @@ type Departing = {
 export class ViewRegion extends Component<Props> {
   private region = createRef<HTMLDivElement>();
   private pictures = new Set<HTMLElement>();
+  private leaveListeners = new Set<() => void>();
+  private subscribeLeave: PageLeaveSubscribe = (listener) => {
+    this.leaveListeners.add(listener);
+    return () => {
+      this.leaveListeners.delete(listener);
+    };
+  };
 
   getSnapshotBeforeUpdate(previous: Props): Departing[] | null {
     const region = this.region.current;
@@ -70,13 +81,15 @@ export class ViewRegion extends Component<Props> {
   ) {
     const region = this.region.current;
     if (previous.page === this.props.page || !region) return;
+    for (const listener of [...this.leaveListeners]) listener();
     const panel = region.parentElement;
     if (!departing) this.clearPictures();
     if (panel && departing) {
       for (const picture of departing) {
         const frame = show(panel, picture);
         this.pictures.add(frame);
-        region.setAttribute("data-departing", "");
+        if (region.querySelector("[data-own-entrance]"))
+          region.setAttribute("data-departing", "");
         leave(frame, () => {
           frame.remove();
           this.pictures.delete(frame);
@@ -112,7 +125,9 @@ export class ViewRegion extends Component<Props> {
   render() {
     return (
       <div ref={this.region} data-slot="view-region" className="view-region">
-        {this.props.children}
+        <PageLeaveContext value={this.subscribeLeave}>
+          {this.props.children}
+        </PageLeaveContext>
       </div>
     );
   }

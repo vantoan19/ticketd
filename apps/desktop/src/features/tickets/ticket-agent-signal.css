@@ -13,7 +13,7 @@
   gap: 2px;
 }
 
-.ticket-agent-signal > :is(svg, [data-slot="status-dot"]) {
+.ticket-agent-signal > :is(svg, .ui-spin, [data-slot="status-dot"]) {
   flex: none;
 }
 

@@ -20,6 +20,7 @@ import {
   type HtmlPreviewArchiveFallback,
 } from "@/lib/api/attachments";
 import { syncApi } from "@/lib/sync-api";
+import { useVisible } from "@/lib/workspace-reads";
 import { DriveAccessRecovery } from "./DriveAccessRecovery";
 import { HtmlStage, type HtmlStageCommands } from "./HtmlStage";
 import { ImageStage } from "./ImageStage";
@@ -53,6 +54,10 @@ function Media({
   onError: () => void;
 }) {
   const media = useRef<HTMLMediaElement>(null);
+  const visible = useVisible();
+  useEffect(() => {
+    if (!visible) media.current?.pause();
+  }, [visible]);
   useEffect(() => {
     const element = media.current;
     // Strict Mode rehearses cleanup/setup; restore the source on each setup too.

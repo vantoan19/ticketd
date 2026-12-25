@@ -2,6 +2,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useRef,
@@ -1417,10 +1418,12 @@ function ViewerContactSheet({
  */
 export function AttachmentPreviewPane({
   file: initial,
+  active = true,
   onClose,
   onChanged,
   menuItems,
   renameRequest = 0,
+  onRenameRequestHandled,
   onCommandsChange,
   onOpenHome,
   onOpenPlan,
@@ -1433,6 +1436,8 @@ export function AttachmentPreviewPane({
   onRenamed,
 }: {
   file: Attachment;
+  /** False while Files is hidden in a kept page; pauses preview side effects without unmounting drafts. */
+  active?: boolean;
   onClose: () => void;
   onChanged: () => void;
   /** The file no longer exists: the pane drops out without a word. */
@@ -1442,6 +1447,8 @@ export function AttachmentPreviewPane({
   menuItems?: ReactNode;
   /** Bumped by the list's "Rename…" to start renaming in the header. */
   renameRequest?: number;
+  /** Clears a handled rename request so returning to Files never restarts a completed rename. */
+  onRenameRequestHandled?: () => void;
   onOpenHome?: (home: AttachmentHome) => void;
   onOpenPlan?: ((id: string) => void) | undefined;
   initialHome?: AttachmentHome | null | undefined;
@@ -1451,11 +1458,11 @@ export function AttachmentPreviewPane({
   notice?: ReactNode;
   onCommandsChange?: (commands: AttachmentPreviewCommands | null) => void;
 }) {
-  const preview = usePreview({ id: initial.id, initial });
+  const preview = usePreview({ id: initial.id, initial }, undefined, active);
   useRecordAttachmentOpen(
     preview.workspace,
     initial.id,
-    preview.info !== null && !preview.gone,
+    active && preview.info !== null && !preview.gone,
   );
   const missingFile =
     preview.info === null && preview.error?.code === "not_found";
@@ -1475,12 +1482,23 @@ export function AttachmentPreviewPane({
   const compact = useCompact();
   const [renaming, setRenaming] = useState(renameRequest > 0);
   const [mergeSource, setMergeSource] = useState<Attachment>();
-  const renameTarget = `${initial.id}:${renameRequest}`;
-  const [seenRenameTarget, setSeenRenameTarget] = useState(renameTarget);
-  if (seenRenameTarget !== renameTarget) {
-    setSeenRenameTarget(renameTarget);
+  const [seenRename, setSeenRename] = useState({
+    id: initial.id,
+    request: renameRequest,
+  });
+  if (seenRename.id !== initial.id) {
+    setSeenRename({ id: initial.id, request: renameRequest });
     setRenaming(renameRequest > 0);
+  } else if (seenRename.request !== renameRequest) {
+    setSeenRename({ id: initial.id, request: renameRequest });
+    if (renameRequest > 0) setRenaming(true);
   }
+  const handleRenameRequestHandled = useEffectEvent(() =>
+    onRenameRequestHandled?.(),
+  );
+  useEffect(() => {
+    if (renameRequest > 0) handleRenameRequestHandled();
+  }, [initial.id, renameRequest]);
   if (mergeSource && mergeSource.id !== initial.id) setMergeSource(undefined);
   const { file, info } = preview;
   const canMerge =
@@ -1517,13 +1535,17 @@ export function AttachmentPreviewPane({
     stage.current.scrollTop = 0;
     stage.current.scrollLeft = 0;
   }, [initial.id]);
-  useLayoutEffect(() => {
-    const active = document.activeElement;
+  const focusHeadingIfActive = useEffectEvent(() => {
+    if (!active) return;
+    const focused = document.activeElement;
     if (
-      active === document.body ||
-      (active instanceof HTMLButtonElement && active.disabled)
+      focused === document.body ||
+      (focused instanceof HTMLButtonElement && focused.disabled)
     )
       heading.current?.focus({ preventScroll: true });
+  });
+  useLayoutEffect(() => {
+    focusHeadingIfActive();
   }, [initial.id, paneWidth?.expanded]);
   return (
     <section
@@ -1636,6 +1658,7 @@ export function AttachmentPreviewPane({
           ) : null
         }
         renaming={renaming}
+        htmlPreviewActive={active}
         stageRef={stage}
         notice={notice}
         onHtmlEscape={onClose}
