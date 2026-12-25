@@ -14,9 +14,9 @@ use crate::{
     ApprovalDecision, BackgroundTaskStopper, DeliveryEvidence, EventKind, HarnessCommand,
     InteractionAnswer, InteractionKind, InteractionRequest, InteractionResolution, NativeItemId,
     NativeRequestId, NativeSessionId, NativeSubAgentId, NativeTurnId, NoticeKind, Problem,
-    ProblemKind, ProviderDetail, Question, Refusal, SettingKey, SubAgentOutcome, SubAgentStart,
-    SubAgentStopper, SubmissionId, ToolStatus, TurnEvidence, TurnOrigin, TurnOutcome, TurnStarter,
-    reset_time,
+    ProblemKind, ProviderDetail, Question, QuestionOption, Refusal, SettingKey, SubAgentOutcome,
+    SubAgentStart, SubAgentStopper, SubmissionId, ToolStatus, TurnEvidence, TurnOrigin,
+    TurnOutcome, TurnStarter, reset_time,
 };
 
 use super::background::{Polls, Tasks};
@@ -1251,8 +1251,12 @@ impl Session {
                     options: options
                         .into_iter()
                         .flatten()
-                        .filter_map(|option| text(option, "label"))
-                        .map(str::to_owned)
+                        .filter_map(|option| {
+                            Some(QuestionOption {
+                                label: text(option, "label")?.to_owned(),
+                                description: text(option, "description").map(str::to_owned),
+                            })
+                        })
                         .collect(),
                     multi_select: question["multiSelect"] == true,
                 })

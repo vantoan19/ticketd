@@ -1571,7 +1571,8 @@ export type NoticeAction =
   | "discard"
   | "pick-folder"
   | "start-fresh"
-  | "resume";
+  | "resume"
+  | "stop";
 
 export type Notice = {
   /**
@@ -1748,12 +1749,12 @@ export function problemNotice(problem: Problem, harness: string): Notice {
         actions: ["check"],
       };
     case "stop_unconfirmed":
-      // A retry, when available, is the composer's Stop.
+      // Nothing to decide, so no amber dot; Stop again shows while it can work.
       return {
-        tone: "attention",
+        tone: "neutral",
         title: problem.title,
-        body: `${harness} may still be running.`,
-        actions: [],
+        body: `ticketd asked ${harness} to stop and got no answer. It may still be running and changing files. Nothing new is sent until it stops.`,
+        actions: ["stop"],
       };
     case "failed":
       return {
