@@ -1967,6 +1967,7 @@ function RecoveredDocumentEditor({
       </PopoverAnchor>
       <PopoverContent
         align="end"
+        {...(panel === "link" && { sideOffset: 14 })}
         variant={
           panel === "link"
             ? "list"

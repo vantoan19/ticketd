@@ -1390,6 +1390,7 @@
   min-width: 56px;
   color: var(--muted-foreground);
   font-weight: 400;
+  font-variant-numeric: normal;
   text-align: right;
 }
 .attachment-sheet tr > :nth-child(2) {

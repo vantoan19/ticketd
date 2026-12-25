@@ -891,6 +891,7 @@ function Library({
       titleEditor={
         searching ? (
           <NavigatorSearch
+            clearIconSize={16}
             aria-label="Search files"
             placeholder="Search files…"
             value={search}

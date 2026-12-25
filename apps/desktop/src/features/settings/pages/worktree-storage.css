@@ -451,9 +451,6 @@
     column-gap: 12px;
     row-gap: 0;
   }
-  .ui-dialog:has(.worktree-removal-details) .dialog-shell-note:not(:empty) {
-    flex: 1 1 100%;
-  }
 }
 /* The heading's Refresh and the column sorts answer the pointer on the darker
    step, which still shows on the recessed table head. */
