@@ -761,3 +761,7 @@
 .agent-results-row [data-review] > svg:first-child {
   color: var(--muted-foreground);
 }
+.agent-results > form {
+  align-self: stretch;
+  gap: 8px;
+}
