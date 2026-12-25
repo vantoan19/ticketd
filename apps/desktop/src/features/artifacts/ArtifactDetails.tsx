@@ -16,7 +16,7 @@ import { artifacts, type ArtifactView } from "@/lib/api/artifacts";
 import { compactAgo } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { fileIcon, roleLabel, typeNames } from "./artifact-words";
-import { ArtifactThumb } from "./ArtifactThumb";
+import { ArtifactThumb, type ThumbSource } from "./ArtifactThumb";
 import { useArtifactWrite } from "./use-artifact-write";
 
 function Section({ name, children }: { name: string; children: ReactNode }) {
@@ -98,6 +98,7 @@ function Rename({
 
 export function ArtifactDetails({
   view,
+  cover,
   member,
   knownTags,
   retrying,
@@ -109,6 +110,8 @@ export function ArtifactDetails({
   onClose,
 }: {
   view: ArtifactView;
+  /** The picture the library shows for this Artifact. */
+  cover: ThumbSource;
   member: string | null;
   knownTags: string[];
   retrying: boolean;
@@ -124,10 +127,6 @@ export function ArtifactDetails({
   const { write, failure } = useArtifactWrite();
   const age = compactAgo(view.updated_at, now);
   const missing = view.files.filter((file) => file.missing !== null);
-  const picture =
-    view.files.find((file) =>
-      /\.(png|jpe?g|gif|webp|svg)$/i.test(file.filename),
-    ) ?? view.files.find((file) => file.primary);
   const tags = [...new Set([...view.tags, ...knownTags])].sort();
   return (
     <aside className="artifacts-details" aria-label="Artifact details">
@@ -145,15 +144,7 @@ export function ArtifactDetails({
           <ArtifactThumb
             type={view.artifact_type}
             primary={view.files.find((file) => file.primary)?.filename}
-            thumbnail={
-              picture
-                ? {
-                    attachment_id: picture.file_id,
-                    target: picture.target,
-                    locator: picture.locator,
-                  }
-                : null
-            }
+            thumbnail={cover}
           />
           <div>
             <button type="button" onClick={() => setRenaming(true)}>
@@ -178,7 +169,7 @@ export function ArtifactDetails({
                     <span className="truncate">
                       {view.tags.join(", ") || "None"}
                     </span>
-                    <DesktopIcon name="ChevronDown" size={12} />
+                    <DesktopIcon name="ChevronDown" size={13} />
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start">

@@ -151,6 +151,10 @@ export function ArtifactsPage({
       {place.details && view.value && showViewer && (
         <ArtifactDetails
           view={view.value}
+          cover={
+            list.value?.entries.find((entry) => entry.id === view.value?.id)
+              ?.thumbnail ?? null
+          }
           member={member}
           knownTags={[
             ...new Set(list.value?.entries.flatMap((entry) => entry.tags)),
