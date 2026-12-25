@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useState } from "react";
 import {
   act,
   cleanup,
@@ -9,8 +10,9 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import type { Ticket } from "@/lib/api/client";
+import type { Project, Ticket } from "@/lib/api/client";
 import type { Entry } from "@/lib/api/inbox";
+import type { PlanChoice } from "./ticket-actions-support";
 import { TicketList } from "./TicketList";
 import { InboxAttentionContext } from "./use-inbox-attention";
 import type { RowScope } from "./ticket-row";
@@ -25,9 +27,23 @@ import {
 } from "@/features/chats/use-chats";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
+const rowDraws = vi.hoisted(() => [] as string[]);
 vi.mock("@tauri-apps/api/core", () => bridge);
+vi.mock("./TicketContextTarget", async (original) => {
+  const actual = await original<typeof import("./TicketContextTarget")>();
+  return {
+    ...actual,
+    TicketContextTarget: (
+      props: Parameters<typeof actual.TicketContextTarget>[0],
+    ) => {
+      rowDraws.push(props.ticket.reference);
+      return actual.TicketContextTarget(props);
+    },
+  };
+});
 afterEach(() => {
   cleanup();
+  rowDraws.length = 0;
   bridge.invoke.mockReset();
 });
 
@@ -1025,4 +1041,65 @@ test("widens the time column for a date, the same for every row", () => {
   expect(list().style.getPropertyValue("--time-chars")).toBe(
     String(date.length),
   );
+});
+
+test("moving selection with ArrowDown and ArrowUp in a 50-row list redraws only the changed rows, and pointer entry redraws none", () => {
+  const fifty = Array.from({ length: 50 }, (_, index) =>
+    ticket({
+      id: String(index + 1),
+      reference: `T-KQ${index + 1}`,
+      title: `Ticket ${index + 1}`,
+    }),
+  );
+  const emptyProjects: Project[] = [];
+  const emptyPlans: PlanChoice[] = [];
+  function SplitList() {
+    const [selected, setSelected] = useState<string | null>("T-KQ1");
+    return (
+      <TestReads>
+        <TicketList
+          tickets={fifty}
+          selected={selected}
+          onOpen={(reference) => setSelected(reference)}
+          bulkSelection={[]}
+          onToggle={vi.fn()}
+          selectable={false}
+          menu={{ projects: emptyProjects, plans: emptyPlans }}
+          scope={{ ...scope }}
+        />
+      </TestReads>
+    );
+  }
+  const { container } = render(<SplitList />);
+  const firstRow = container.querySelector<HTMLButtonElement>(
+    '[data-ticket-reference="T-KQ1"]',
+  )!;
+  firstRow.focus();
+  rowDraws.length = 0;
+
+  // Pointer entering and leaving rows draws nothing.
+  for (const reference of ["T-KQ5", "T-KQ12", "T-KQ40"]) {
+    const row = container
+      .querySelector(`[data-ticket-reference="${reference}"]`)!
+      .closest("li")!;
+    fireEvent.pointerEnter(row);
+    fireEvent.pointerLeave(row);
+  }
+  expect(rowDraws).toEqual([]);
+
+  // ArrowDown moves selection and focus from T-KQ1 to T-KQ2: only those two rows redraw.
+  fireEvent.keyDown(firstRow, { key: "ArrowDown" });
+  const secondRow = container.querySelector<HTMLButtonElement>(
+    '[data-ticket-reference="T-KQ2"]',
+  )!;
+  expect(secondRow.getAttribute("aria-pressed")).toBe("true");
+  expect(document.activeElement).toBe(secondRow);
+  expect(new Set(rowDraws)).toEqual(new Set(["T-KQ1", "T-KQ2"]));
+
+  // ArrowUp returns to T-KQ1: again only T-KQ2 and T-KQ1 redraw.
+  rowDraws.length = 0;
+  fireEvent.keyDown(secondRow, { key: "ArrowUp" });
+  expect(firstRow.getAttribute("aria-pressed")).toBe("true");
+  expect(document.activeElement).toBe(firstRow);
+  expect(new Set(rowDraws)).toEqual(new Set(["T-KQ1", "T-KQ2"]));
 });
