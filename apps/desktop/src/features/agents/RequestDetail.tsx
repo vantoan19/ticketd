@@ -245,9 +245,13 @@ function Approval({
     <>
       <p className="agent-request-from">
         In{" "}
-        <Button variant="link" size="inline" onClick={onOpenChat}>
+        <button
+          type="button"
+          className="agent-request-chat"
+          onClick={onOpenChat}
+        >
           {chatTitle}
-        </Button>
+        </button>
         .{request.reason && ` ${request.reason}`}
       </p>
       {request.command &&

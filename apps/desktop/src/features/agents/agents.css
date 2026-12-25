@@ -735,6 +735,10 @@
   font-size: var(--text-body);
   line-height: var(--text-body-line);
 }
+.agent-request-chat {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .agent-request-command {
   margin-bottom: 16px;
   padding: 12px 16px;
