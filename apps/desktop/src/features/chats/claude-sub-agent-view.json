@@ -58,6 +58,7 @@
           "text": "Review src/limiter.ts and have the tests checked.",
           "source": "main_agent"
         },
+        "background": false,
         "capabilities": {
           "brief": true,
           "text": true,
@@ -89,6 +90,7 @@
           "text": "Read the limiter tests.",
           "source": "sub_agent"
         },
+        "background": false,
         "capabilities": {
           "brief": true,
           "text": true,

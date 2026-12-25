@@ -298,6 +298,46 @@ test("changed files below the response open their report's diff and can open ext
   expect(path?.querySelector(".chat-path-dir")?.textContent).toBe("src/");
 });
 
+test("during a live turn, the changed files row waits until the turn ends", async () => {
+  await open({
+    chat: chatState({
+      id: "c-live-files",
+      title: "Live files",
+      activity: "working",
+      folder: { path: "/work", name: "work" },
+    }),
+    items: [
+      { ...you, turn_id: "t1" },
+      {
+        id: "turn:t1",
+        at,
+        kind: "turn",
+        turn_id: "t1",
+        started_at: at,
+        outcome: "active",
+      },
+      {
+        id: "files-live",
+        at,
+        kind: "files",
+        turn_id: "t1",
+        state: "ended",
+        files: [
+          {
+            path: "src/limiter.ts",
+            open_path: "/work/src/limiter.ts",
+            kind: "modified",
+            added_lines: 4,
+            removed_lines: 1,
+            confirmed: true,
+          },
+        ],
+      },
+    ],
+  });
+  expect(screen.queryByRole("button", { name: /1 file changed/ })).toBeNull();
+});
+
 test("the context count stays hidden in the composer below 80%, stays visible in Details, and shows from 80% with an amber dot", async () => {
   const context = (used: number) => ({
     used,

@@ -978,7 +978,7 @@ function StepDetail({
                       toolId={step.toolId}
                     />
                   ) : (
-                    <PathCode path={target.text} />
+                    <PathCode path={target.text} nameOnly />
                   )}
                   {target.lines && <small>{targetLines(target)}</small>}
                 </li>
@@ -1015,7 +1015,12 @@ function StepDetail({
                         toolId={step.toolId}
                       />
                     ) : pathKind ? (
-                      <PathCode path={target.text} />
+                      <PathCode
+                        path={target.text}
+                        nameOnly={
+                          step.kind !== "read" || step.variant !== "list"
+                        }
+                      />
                     ) : (
                       <code>{target.text}</code>
                     )}
@@ -1750,13 +1755,14 @@ function KeptRows({
   }
   return groups.map((group) =>
     group[0]?.kind === "sub_agent" ? (
-      <div
-        key={group[0].key}
-        className="chat-turn-rows chat-subagent-kept"
-        role="group"
-        aria-label="Sub-agents"
-      >
-        {each(group)}
+      <div key={group[0].key} className="chat-turn-rows chat-subagent-kept">
+        <div
+          className="chat-subagent-group"
+          role="group"
+          aria-label="Sub-agents"
+        >
+          {each(group)}
+        </div>
       </div>
     ) : (
       <div
@@ -1915,17 +1921,30 @@ const TurnView = memo(function TurnView({
     const rows = run.blocks.flatMap((block) =>
       block.kind === "stretch" ? block.rows : [block],
     );
-    if (!run.kind || rows.length <= CROWD) return run.blocks.map(blockView);
+    const inner =
+      !run.kind || rows.length <= CROWD ? (
+        run.blocks.map(blockView)
+      ) : (
+        <TranscriptCrowd
+          key={rows[0]!.key}
+          id={`${chatId}:crowd:${rows[0]!.key}`}
+          kind={run.kind}
+          rows={rows}
+          searched={Boolean(searched)}
+        >
+          {row}
+        </TranscriptCrowd>
+      );
+    if (run.kind !== "sub-agents") return inner;
     return (
-      <TranscriptCrowd
+      <div
         key={rows[0]!.key}
-        id={`${chatId}:crowd:${rows[0]!.key}`}
-        kind={run.kind}
-        rows={rows}
-        searched={Boolean(searched)}
+        className="chat-subagent-group"
+        role="group"
+        aria-label="Sub-agents"
       >
-        {row}
-      </TranscriptCrowd>
+        {inner}
+      </div>
     );
   });
   const stepCount = useMemo(() => visibleStepCount(turn.rows), [turn.rows]);
@@ -2063,7 +2082,7 @@ const TurnView = memo(function TurnView({
           />
         </div>
       )}
-      {turn.files && (
+      {!turn.live && turn.files && (
         <div className="chat-changed" data-anchor={turn.files.id}>
           <FilesSummary
             item={turn.files}
@@ -2725,13 +2744,18 @@ export function Transcript({
   // Words are streaming in now: the newest thing in the Chat is a response still arriving.
   const newest = lastOf(items, (item) => item.kind !== "turn");
   const writing = newest?.kind === "response" && newest.state === "streaming";
-  const agentsRun = parts.some(
+  const waitingOnForegroundAgent = parts.some(
     (part) =>
       part.kind === "turn" &&
       part.turn.live &&
-      part.turn.rows.some(
-        (row) => row.kind === "sub_agent" && row.item.status === "running",
-      ),
+      part.turn.rows.some((row) => {
+        if (row.kind !== "sub_agent" || row.item.status !== "running")
+          return false;
+        const record = chat.sub_agents.find(
+          (one) => one.id === row.item.sub_agent,
+        );
+        return !record?.background;
+      }),
   );
   const empty = items.length === 0 && !chat.catching_up && !isLive(chat);
   const asking = items.some(
@@ -2871,7 +2895,7 @@ export function Transcript({
                             label="Writing"
                             fromShown
                           />
-                        ) : agentsRun ? null : chat.doing ? ( // The main agent only waits on sub-agents: their rows spin and the strip counts them, so no second line.
+                        ) : waitingOnForegroundAgent ? null : chat.doing ? ( // Foreground sub-agent holds the turn: no second line; background sub-agents run beside the main agent.
                           <WorkingLine
                             label={chat.doing.label}
                             since={chat.doing.since}

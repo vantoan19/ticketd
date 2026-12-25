@@ -82,16 +82,18 @@ test("a sub-agent row keeps its bot icon when the run finishes", async () => {
   const fixtures = subAgentFixtures();
   const client = await open(fixtures.running);
   const running = row(/^Sub-agent Find limiter bypasses, working/);
-  const bots = running.querySelectorAll(".lucide-bot");
-  const spinners = running.querySelectorAll(".lucide-loader-circle");
-  const clock = within(running).getByText(/^\d+m(?: \d+s)?$/);
+  const runningContainer = running.closest(".chat-subagent-row") as HTMLElement;
+  const bots = runningContainer.querySelectorAll(".lucide-bot");
+  const spinners = runningContainer.querySelectorAll(".lucide-loader-circle");
+  const clock = within(runningContainer).getByText(/^\d+m(?: \d+s)?$/);
   expect(bots).toHaveLength(1);
   expect(spinners).toHaveLength(1);
   expect(bots[0]?.compareDocumentPosition(clock)).toBe(
     Node.DOCUMENT_POSITION_FOLLOWING,
   );
-  expect(spinners[0]?.compareDocumentPosition(clock)).toBe(
-    Node.DOCUMENT_POSITION_PRECEDING,
+  // Right side order: time, state, ›.
+  expect(clock.compareDocumentPosition(spinners[0]!)).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
   );
 
   const completed = fixtures.finished.items?.find(
@@ -103,8 +105,11 @@ test("a sub-agent row keeps its bot icon when the run finishes", async () => {
   const finished = await screen.findByRole("button", {
     name: /^Sub-agent Find limiter bypasses, finished/,
   });
-  expect(finished.querySelectorAll(".lucide-bot")).toHaveLength(1);
-  expect(finished.querySelector(".lucide-loader-circle")).toBeNull();
+  const finishedContainer = finished.closest(
+    ".chat-subagent-row",
+  ) as HTMLElement;
+  expect(finishedContainer.querySelectorAll(".lucide-bot")).toHaveLength(1);
+  expect(finishedContainer.querySelector(".lucide-loader-circle")).toBeNull();
 });
 
 test("a Chat shows one row per direct sub-agent, with its state, and none of its work", async () => {
@@ -120,44 +125,48 @@ test("a Chat shows one row per direct sub-agent, with its state, and none of its
 });
 
 test("running, failed, stopped, lost and resumed rows say so in their suffix", async () => {
+  const rowText = (name: RegExp) =>
+    row(name).closest(".chat-subagent-row")?.textContent ?? "";
   await open(subAgentFixtures().running);
   const running = row(/^Sub-agent Find limiter bypasses, working, 2m/);
   expect(running.getAttribute("data-running")).toBe("");
-  expect(running.textContent).toMatch(/Find limiter bypasses.* · 2m \d+s/);
+  expect(rowText(/^Sub-agent Find limiter bypasses, working, 2m/)).toMatch(
+    /Find limiter bypasses.*2m \d+s/,
+  );
   cleanup();
   await open(subAgentFixtures().stopped);
-  expect(row(/^Sub-agent Find limiter bypasses, stopped/).textContent).toMatch(
+  expect(rowText(/^Sub-agent Find limiter bypasses, stopped/)).toMatch(
     /Find limiter bypasses.* · Stopped/,
   );
   cleanup();
   await open(subAgentFixtures().lost);
-  expect(
-    row(/^Sub-agent Find limiter bypasses, contact lost/).textContent,
-  ).toMatch(/Find limiter bypasses.* · Contact lost/);
+  expect(rowText(/^Sub-agent Find limiter bypasses, contact lost/)).toMatch(
+    /Find limiter bypasses.* · Contact lost/,
+  );
   cleanup();
   await open(subAgentFixtures().resumed);
   expect(
     screen
       .getAllByRole("button", { name: /^Sub-agent Find limiter bypasses/ })
-      .map((one) => one.textContent),
+      .map((one) => one.closest(".chat-subagent-row")?.textContent),
   ).toEqual([
     expect.stringMatching(/^Find limiter bypasses.* · Contact lost$/),
-    expect.stringMatching(
-      /^Find limiter bypasses.* · Resumed · \d+sStarting…$/,
-    ),
+    expect.stringMatching(/^Find limiter bypasses.*Starting…\d+s · Resumed$/),
   ]);
   cleanup();
   await open(failedChat());
-  expect(
-    row(/^Sub-agent Review the retry backoff, failed/).textContent,
-  ).toMatch(/Review the retry backoff.* · Failed/);
+  expect(rowText(/^Sub-agent Review the retry backoff, failed/)).toMatch(
+    /Review the retry backoff.* · Failed/,
+  );
 });
 
 test("Antigravity's sub-agent shows its duration when it finishes", async () => {
   await open(antigravityChat());
   expect(
-    row(/^Sub-agent Scan the session routes, finished, 2m/).textContent,
-  ).toMatch(/Scan the session routes.* · 2m/);
+    row(/^Sub-agent Scan the session routes, finished, 2m/).closest(
+      ".chat-subagent-row",
+    )?.textContent,
+  ).toMatch(/Scan the session routes.*2m/);
 });
 
 test("only direct sub-agents are rows in Main Chat and their count includes every descendant", async () => {
@@ -396,7 +405,9 @@ test("a harness declaring no sub-agent text or end shows its limits banner and t
   };
   await open(limited);
   expect(
-    row(/^Sub-agent Scan the session routes, ended with the turn/).textContent,
+    row(/^Sub-agent Scan the session routes, ended with the turn/).closest(
+      ".chat-subagent-row",
+    )?.textContent,
   ).toMatch(/Scan the session routes.* · Ended with the turn/);
   fireEvent.click(row(/^Sub-agent Scan the session routes/));
   await screen.findByRole("heading", { name: "Scan the session routes" });
