@@ -159,7 +159,7 @@ export function AgentFace({
   size = 24,
 }: {
   agent: { id: string; avatar: string };
-  size?: 20 | 24 | 28 | 48 | 64;
+  size?: 18 | 20 | 24 | 28 | 48 | 64;
 }) {
   const key = faceOf(agent);
   const face = key && ART[key];

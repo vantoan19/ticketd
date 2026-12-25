@@ -74,6 +74,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { useTicketSearch } from "@/features/tickets/useTicketSearch";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
+import { AgentResults } from "@/features/agents/AgentResults";
 import type { GoTo } from "./use-command-keys";
 
 const targets: {
@@ -126,6 +127,7 @@ export function CommandPalette({
   go,
   ticket,
   openFile,
+  openAgent,
   returnFocus,
   resolveReturnFocus,
   reference,
@@ -177,6 +179,8 @@ export function CommandPalette({
   ticket: (reference: string, trashed: boolean) => void;
   /** Open a stored file in Files. */
   openFile: (file: Attachment) => void;
+  /** Open a saved Agent's Chat. */
+  openAgent?: ((agentId: string) => void) | undefined;
 }) {
   const navigateSettings = useContext(SettingsNavigation);
   const openGraph = useContext(ContextGraphNavigation);
@@ -982,6 +986,12 @@ export function CommandPalette({
                 )}
               {!scope && !commandsOnly && !referencesOnly && query.trim() && (
                 <>
+                  {openAgent && (
+                    <AgentResults
+                      query={query}
+                      onOpen={(id) => run(() => openAgent(id))}
+                    />
+                  )}
                   <ChatResults query={query} run={run} />
                   <FileResults
                     query={query}

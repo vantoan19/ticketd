@@ -6,10 +6,6 @@ import {
 import { cn } from "cn";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import {
-  describeFailure,
-  type FailureDescription,
-} from "@/lib/api/describe-failure";
-import {
   Fragment,
   useCallback,
   useEffect,
@@ -75,6 +71,7 @@ import {
   type PendingRequest,
   type RecordName,
 } from "@/features/chats/model";
+import { useRequestAnswer } from "@/features/chats/use-request-answer";
 
 type Queued = ChatState["queue"][number];
 
@@ -259,9 +256,7 @@ function Request({
     }
     onPagerFocusRestored?.(request.id);
   }, [restorePagerFocus, onPagerFocusRestored, request.id]);
-  const sending = answerDraft?.pending ?? null;
   const text = answerDraft?.text ?? "";
-  const [error, setError] = useState<FailureDescription | null>(null);
   const [showCommand, setShowCommand] = useState(false);
   const question = request.request === "question";
   const compactApproval = question ? undefined : approvalHeading;
@@ -280,43 +275,36 @@ function Request({
   const answeredParts = parts
     ? answeredCount(parts, answerDraft?.parts)
     : undefined;
-  const submit = (answer: RequestAnswer) => {
-    if (!questionDrafts.begin(request.id, answer, answerInComposer)) return;
-    const origin = document.activeElement;
-    setError(null);
-    onAnswer(answer).then(
-      (result) => {
-        if (result === false) {
-          questionDrafts.settle(request.id, answer, false);
-          return;
+  const {
+    submit,
+    sending,
+    error: refused,
+  } = useRequestAnswer(request.id, questionDrafts, {
+    onAnswer,
+    answerInComposer,
+    onSent: (origin, settle) => {
+      // The main Chat closes the draft when the request leaves pending,
+      // including when live state projects it as expired before a receipt.
+      if (onAnswered) {
+        onAnswered(request.id, origin);
+        return;
+      }
+      settle();
+      if (
+        document.activeElement === origin ||
+        document.activeElement === document.body
+      )
+        onLeave();
+    },
+  });
+  // Picking again is the retry.
+  const error =
+    refused && question && "option_id" in refused.answer
+      ? {
+          ...refused.failure,
+          sentence: `${refused.failure.sentence} Pick again to retry.`,
         }
-        // The main Chat closes the draft when the request leaves pending,
-        // including when live state projects it as expired before a receipt.
-        if (onAnswered) {
-          onAnswered(request.id, origin);
-          return;
-        }
-        questionDrafts.settle(request.id, answer, true);
-        if (
-          document.activeElement === origin ||
-          document.activeElement === document.body
-        )
-          onLeave();
-      },
-      (reason: unknown) => {
-        questionDrafts.settle(request.id, answer, false);
-        const failure = describeFailure(reason, "send your answer");
-        // Picking again is the retry.
-        setError({
-          ...failure,
-          sentence:
-            question && "option_id" in answer
-              ? `${failure.sentence} Pick again to retry.`
-              : failure.sentence,
-        });
-      },
-    );
-  };
+      : (refused?.failure ?? null);
   const pick = (option_id: string) => submit({ option_id });
   const selected = sending && "option_id" in sending ? sending.option_id : null;
   const commandDisclosure = exact ? (

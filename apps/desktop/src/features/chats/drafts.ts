@@ -436,5 +436,11 @@ export function draftOf(client: ChatClient, id: string): ComposerDraft {
   return draft;
 }
 
+/** Whether a Chat's composer holds unsent words or files; never makes a draft. */
+export function hasDraft(client: ChatClient, id: string): boolean {
+  const state = drafts.get(client)?.get(id)?.snapshot();
+  return !!state && (state.text.trim() !== "" || state.items.length > 0);
+}
+
 /** Why a first message was carried into a Chat, shown once when it opens. */
 export const arrivals = new Map<string, string>();

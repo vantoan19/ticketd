@@ -1,6 +1,7 @@
 /** The reads every Agent surface shares: the sidebar, the pages and the pickers. */
 import { agentsClient } from "@/features/agents/client";
 import { proposalsClient } from "@/features/agents/proposals-client";
+import { automationsClient } from "@/features/automations/client";
 import { agentWork } from "@/lib/api/agent-work";
 import { read } from "@/lib/workspace-reads";
 
@@ -29,6 +30,13 @@ export const agentWorkRead = read({
   key: "agent-work",
   call: () => agentWork.list(),
   failure: "list what the Agents were asked",
+});
+
+/** Automations, to name the ones that run an Agent and when. */
+export const agentAutomationsRead = read({
+  key: "agent-automations",
+  call: () => automationsClient.automations(),
+  failure: "list the Automations",
 });
 
 export const agentHomeRead = read({

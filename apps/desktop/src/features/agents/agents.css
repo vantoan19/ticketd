@@ -18,6 +18,13 @@
   width: 100%;
   height: 100%;
 }
+.agent-face[data-size="18"] {
+  width: 18px;
+  height: 18px;
+  padding: 1px;
+  --agent-face-radius: var(--radius-segment);
+  margin-inline: -1px;
+}
 .agent-face[data-size="20"] {
   width: 20px;
   height: 20px;
@@ -42,6 +49,7 @@
   font-size: 32px;
 }
 .agent-page-frame {
+  position: relative;
   display: flex;
   flex: 1;
   min-width: 0;
@@ -112,6 +120,13 @@
   line-height: var(--text-agent-name-line);
   letter-spacing: var(--text-agent-name-tracking);
 }
+.agent-job {
+  margin: 16px 0;
+  color: var(--icon-foreground);
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+  overflow-wrap: anywhere;
+}
 .agent-page .agent-tabs {
   margin: 24px 0 32px;
 }
@@ -164,4 +179,737 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
+}
+
+/* Lists of Agents, their work and their requests share one row language. */
+.agent-cut,
+.agent-row-text > *,
+.agent-row-identity > * {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.agent-row-text {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.agent-row-text strong {
+  font-size: var(--text-row);
+  font-weight: 500;
+  line-height: var(--text-row-line);
+}
+.agent-row-text small {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-row-state {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-spin {
+  display: inline-flex;
+  flex: none;
+  color: var(--icon-foreground);
+}
+.agent-row-you {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  color: var(--icon-foreground);
+}
+.agent-group-head {
+  padding: 8px;
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.agent-group-head span {
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.agent-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 8px 0;
+}
+.agent-section-head h2,
+.agent-ideas h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+}
+.agent-section-head h2 span {
+  margin-left: 4px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.agent-section-head > :last-child:not(h2) {
+  margin-right: -8px;
+}
+
+/* Directory: identity, what it does now and the ways in, in stable columns. */
+.agent-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+.agent-tools h1 {
+  margin: 0;
+  font-size: var(--text-title);
+  font-weight: 500;
+  line-height: var(--text-title-line);
+}
+.agent-count {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+}
+.agent-tools-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.agent-find {
+  display: flex;
+  width: 232px;
+}
+.agent-find > * {
+  width: 100%;
+}
+.agent-groups {
+  margin: 0 -8px;
+}
+.agent-groups > section + section {
+  margin-top: 24px;
+}
+.agent-groups .agent-group-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--background);
+}
+.agent-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 4px;
+  border-radius: var(--radius);
+}
+.agent-row + .agent-row::before {
+  content: "";
+  position: absolute;
+  inset: 0 8px auto 44px;
+  border-top: 1px solid var(--hairline);
+}
+.agent-row-open {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 12px;
+  min-width: 0;
+  height: 52px;
+  padding-left: 8px;
+  border-radius: var(--radius);
+  text-align: left;
+}
+.agent-row-identity {
+  display: flex;
+  align-items: baseline;
+  flex: none;
+  gap: 8px;
+  width: 220px;
+  min-width: 0;
+}
+.agent-row-identity strong {
+  flex: 0 0 auto;
+  max-width: 100%;
+  font-size: var(--text-row);
+  font-weight: 500;
+  line-height: var(--text-row-line);
+}
+.agent-row-identity small {
+  flex: 0 1000 auto;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-row-line {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 8px;
+  min-width: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-row-line[data-live] {
+  color: var(--foreground);
+}
+.agent-row-line strong {
+  flex: none;
+  font-weight: 500;
+}
+.agent-more {
+  flex: none;
+  color: var(--muted-foreground);
+}
+.agent-row-draft {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  color: var(--icon-foreground);
+  font-size: var(--text-ui);
+  font-weight: 500;
+}
+.agent-row-time {
+  flex: none;
+  width: 72px;
+  text-align: right;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+}
+.agent-row-launch {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  min-width: 70px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  font-size: var(--text-ui);
+}
+.agent-row-launch svg {
+  width: 14px;
+  height: 14px;
+}
+.agent-row:is(:hover, :focus-within) .agent-row-launch {
+  box-shadow: var(--shadow-paper-button);
+}
+.agent-section-head:has(+ .agent-recents) {
+  margin-top: 8px;
+}
+.agent-ledger > .agent-section-head {
+  margin: 56px 0 12px;
+}
+.agent-recents {
+  margin: 0 -8px;
+}
+.agent-recents li {
+  position: relative;
+}
+.agent-recents li + li::before,
+.agent-now li + li::before {
+  content: "";
+  position: absolute;
+  inset: 0 8px auto 44px;
+  border-top: 1px solid var(--hairline);
+}
+.agent-recent,
+.agent-running {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 8px;
+  min-height: 68px;
+  border-radius: var(--radius);
+  text-align: left;
+}
+.agent-recent:hover,
+.agent-running:hover {
+  background: var(--hover);
+}
+.agent-row-lead {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  color: var(--muted-foreground);
+}
+.agent-recent time,
+.agent-running time {
+  flex: none;
+  min-width: 64px;
+  text-align: right;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Overview. */
+.agent-now,
+.agent-ideas {
+  margin: 40px 0;
+}
+.agent-ideas {
+  margin: 48px 0;
+}
+.agent-ideas > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.agent-now ul {
+  margin: 0 -8px;
+}
+.agent-now li {
+  position: relative;
+}
+.agent-running {
+  min-height: 56px;
+  padding-block: 8px;
+}
+/* The button's own padding puts its words under the titles. */
+.agent-more-rows {
+  margin-left: 26px;
+}
+.agent-waiting {
+  margin-top: 16px;
+}
+.agent-waiting summary {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  min-height: var(--sidebar-row-height);
+  margin-left: -8px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  list-style: none;
+  cursor: pointer;
+}
+.agent-waiting summary::-webkit-details-marker {
+  display: none;
+}
+.agent-waiting summary:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+.agent-waiting summary span {
+  margin-left: 8px;
+}
+.agent-waiting summary span + span {
+  margin-left: 12px;
+}
+.agent-waiting summary svg {
+  margin-left: 8px;
+}
+.agent-waiting[open] summary svg {
+  transform: rotate(90deg);
+}
+
+/* Agent details, beside the Overview. */
+.agent-facts {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: var(--record-inspector-width);
+  min-height: 0;
+  border-left: 1px solid var(--border);
+  background: var(--background);
+}
+.agent-facts .agent-scroll {
+  padding: 0 16px 24px;
+}
+.agent-facts section {
+  padding: 12px 0;
+}
+.agent-facts section + section {
+  border-top: 1px solid var(--hairline);
+}
+.agent-facts h3 {
+  margin: 0 0 4px;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+}
+.agent-facts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.agent-facts-head h3 {
+  margin: 0;
+}
+.agent-facts p {
+  margin: 4px 0 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-facts p[data-folded] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 8;
+  overflow: hidden;
+}
+.agent-facts p + button {
+  margin: 4px 0 0 -10px;
+}
+.agent-fact {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% + 16px);
+  min-height: var(--sidebar-row-height);
+  margin: 0 -8px 1px;
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  text-align: left;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-fact:not(:disabled):hover {
+  background: var(--hover);
+}
+.agent-fact > svg {
+  flex: none;
+  color: var(--muted-foreground);
+}
+.agent-fact > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.agent-fact-value {
+  flex: 1;
+  overflow: hidden;
+  text-align: right;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted-foreground);
+}
+.agent-fact-tall {
+  align-items: flex-start;
+}
+.agent-fact-tall > span {
+  flex: 1;
+}
+.agent-fact-tall small {
+  display: block;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
+.agent-facts-show {
+  display: none;
+}
+.agent-facts-show[data-state="closed"] {
+  display: inline-flex;
+}
+
+/* Requests: the list beside the one that is open. */
+.agent-requests {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+.agent-request-list {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: var(--record-inspector-width);
+  min-height: 0;
+  border-right: 1px solid var(--border);
+}
+.agent-request-list .agent-scroll {
+  padding: 8px 8px 24px;
+}
+.agent-request-list .agent-scroll > section {
+  margin-top: 16px;
+}
+.agent-request-list [data-slot="select-trigger"] {
+  width: 100%;
+}
+.agent-request {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 56px;
+  margin-bottom: 1px;
+  padding: 8px;
+  border-radius: var(--radius);
+  text-align: left;
+}
+.agent-request:hover {
+  background: var(--hover);
+}
+.agent-request[aria-current] {
+  background: var(--accent);
+}
+.agent-request .agent-row-text strong {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-request small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.agent-request time {
+  align-self: flex-start;
+  flex: none;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+}
+.agent-request-back {
+  display: none;
+}
+.agent-request-detail .agent-bar [data-slot="status-dot"] {
+  flex: none;
+}
+.agent-request-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-request-detail .agent-column {
+  display: block;
+}
+.agent-request-detail .agent-request-back + * {
+  margin-left: -8px;
+}
+.agent-request-detail h1 {
+  margin: 8px 0 16px;
+  overflow-wrap: anywhere;
+  font-size: var(--text-title);
+  font-weight: 500;
+  line-height: var(--text-title-line);
+}
+.agent-request-quote {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 24px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-crumb-now,
+.agent-request-who {
+  font-weight: 500;
+}
+.agent-request-who {
+  font-size: var(--text-row);
+}
+.agent-request-from {
+  margin: 0 0 16px;
+  overflow-wrap: anywhere;
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
+.agent-request-chat {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.agent-request-command {
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border-radius: var(--radius-card);
+  background: var(--hover);
+}
+.agent-request-command pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: "Geist Mono", ui-monospace, monospace;
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
+}
+.agent-request-command button {
+  margin: 4px 0 -4px -10px;
+}
+.agent-request-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.agent-request-message {
+  display: grid;
+  grid-template-columns: 24px auto 1fr;
+  align-items: center;
+  column-gap: 8px;
+  margin-bottom: 24px;
+}
+.agent-request-message strong {
+  font-size: var(--text-ui);
+  font-weight: 500;
+}
+.agent-request-message time {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
+.agent-request-message p {
+  grid-column: 2 / -1;
+  grid-row: 2;
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
+.agent-request-card {
+  margin-bottom: 16px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+.agent-request-card h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: var(--text-row);
+  font-weight: 500;
+  line-height: var(--text-row-line);
+}
+.agent-request-card pre {
+  max-height: 160px;
+  margin: 12px 0 0;
+  padding: 12px 16px;
+  overflow: auto;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: "Geist Mono", ui-monospace, monospace;
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
+}
+.agent-request-card p {
+  margin: 12px 0 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+/* Narrow panes (measured, see lib/width-queries). */
+:where([data-width~="max-760"]) .agent-page .agent-column {
+  padding: 24px 16px 32px;
+}
+:where([data-width~="max-760"]) .agent-tools h1 {
+  font-size: var(--text-agent-name);
+  line-height: var(--text-agent-name-line);
+}
+:where([data-width~="max-760"]) .agent-request-list > .agent-scroll {
+  width: 100%;
+  max-width: 640px;
+  margin-inline: auto;
+}
+:where([data-width~="max-760"]) .agent-row-identity {
+  width: 172px;
+}
+:where([data-width~="max-760"]) .agent-request-list {
+  flex: 1;
+  width: auto;
+  border-right: 0;
+}
+:where([data-width~="max-760"]) .agent-request-detail {
+  display: none;
+}
+:where([data-width~="max-760"])
+  .agent-requests[data-chosen]
+  .agent-request-list {
+  display: none;
+}
+:where([data-width~="max-760"])
+  .agent-requests[data-chosen]
+  .agent-request-detail {
+  display: flex;
+}
+:where([data-width~="max-760"]) .agent-request-back {
+  display: inline-flex;
+}
+:where([data-width~="max-860"]) .agent-facts {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 3;
+  box-shadow: var(--shadow-card-lift);
+}
+:where([data-width~="max-860"]) .agent-facts[data-state="auto"] {
+  display: none;
+}
+:where([data-width~="max-860"]) .agent-facts-show[data-state="auto"] {
+  display: inline-flex;
+}
+:where([data-width~="max-619"]) .agent-ledger {
+  padding: 24px 16px 32px;
+}
+:where([data-width~="max-619"]) .agent-ledger > .agent-section-head {
+  margin-top: 40px;
+}
+:where([data-width~="max-619"]) .agent-row-open {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto auto;
+  grid-template-rows: 20px 18px;
+  align-content: center;
+  gap: 2px 12px;
+  height: 68px;
+}
+:where([data-width~="max-619"]) .agent-row-open > .agent-face {
+  grid-row: 1 / 3;
+}
+:where([data-width~="max-619"]) .agent-row-identity {
+  width: auto;
+}
+:where([data-width~="max-619"]) .agent-row-line {
+  grid-column: 2;
+  grid-row: 2;
+}
+:where([data-width~="max-619"]) .agent-row-time,
+:where([data-width~="max-619"]) .agent-row-draft {
+  grid-column: 3;
+  grid-row: 1 / 3;
+}
+:where([data-width~="max-619"]) .agent-row-launch {
+  grid-column: 4;
+  grid-row: 1 / 3;
+  min-width: 0;
+}
+:where([data-width~="max-619"]) .agent-more,
+:where([data-width~="max-619"]) .agent-recent time {
+  display: none;
+}
+:where([data-width~="max-580"]) .agent-bar-wide {
+  display: none;
+}
+:where([data-width~="max-580"]) .agent-ledger .agent-find {
+  width: 160px;
 }

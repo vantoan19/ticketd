@@ -504,8 +504,11 @@ function AppContent() {
     // Agents in the sidebar is always the directory, as Projects is its list.
     nav.goTo(next, next === "agents" ? { key: "directory" } : {});
   };
-  const openAgents = (route: AgentRoute) =>
+  const openAgents = (route: AgentRoute) => {
+    // The sidebar lists the Agents opened here most recently first.
+    if ("agentId" in route && route.agentId) rememberOpened(route.agentId);
     nav.openRecord("agents", { key: agentRouteKey(route) });
+  };
   function reviewProjectSource(projectId: string, connection?: string) {
     setProjectSource({
       mode: "review",
@@ -1621,6 +1624,9 @@ function AppContent() {
                                 resolveReturnFocus={resolvePaletteFocus}
                                 onOpenChange={setPaletteOpen}
                                 go={goTo}
+                                openAgent={(agentId) =>
+                                  openAgents({ page: "home", agentId })
+                                }
                                 workspaceNotice={
                                   deferredWorkspaceLabel
                                     ? {
@@ -1707,6 +1713,12 @@ function AppContent() {
                                   (counts?.total ?? 0) > 0
                                 }
                                 view={view}
+                                agentRoute={
+                                  view === "agents"
+                                    ? agentRouteOf(nav.place.key)
+                                    : null
+                                }
+                                onOpenAgents={openAgents}
                                 workspaceGraphOpen={
                                   graphOrigin === WORKSPACE_GRAPH
                                 }
@@ -2246,6 +2258,12 @@ function AppContent() {
                                                 nav.place.key,
                                               )}
                                               onRoute={openAgents}
+                                              onOpenChats={() =>
+                                                openView("chats")
+                                              }
+                                              onOpenAutomations={() =>
+                                                openView("automations")
+                                              }
                                             />
                                           </ChatPresentationVisible>
                                         </div>

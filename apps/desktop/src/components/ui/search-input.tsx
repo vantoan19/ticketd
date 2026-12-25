@@ -19,6 +19,7 @@ function SearchInput({
   value,
   onValueChange,
   size = "sm",
+  variant = "default",
   fill = false,
   count,
   clearable = true,
@@ -30,6 +31,8 @@ function SearchInput({
   value: string;
   onValueChange: (value: string) => void;
   size?: "sm" | "default";
+  /** `filled` is a 28px field with no outline, for a title row or a list pane. */
+  variant?: "default" | "filled";
   fill?: boolean;
   /** How many things match, shown inside the field before the clear button. */
   count?: number | string | undefined;
@@ -42,6 +45,7 @@ function SearchInput({
     <span
       data-slot="search-input"
       data-fill={fill || undefined}
+      data-variant={variant === "default" ? undefined : variant}
       className={cn("ui-search-input", className)}
     >
       <DesktopIcon name="Search" />

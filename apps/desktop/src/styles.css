@@ -1075,6 +1075,10 @@
   font-weight: 400;
   line-height: 20px;
 }
+.ui-select[data-variant="filled"] {
+  background: var(--hover);
+  box-shadow: none;
+}
 .ui-select > svg:last-child {
   opacity: 0.5;
 }
