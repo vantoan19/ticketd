@@ -76,7 +76,7 @@ function Choice({
         <button type="button" className={`artifact-pick is-${variant}`}>
           <span className="sr-only">{label}: </span>
           {value === "" && variant === "filter" ? label : text}
-          <DesktopIcon name="ChevronDown" size={12} />
+          <DesktopIcon name="ChevronDown" size={13} />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
@@ -380,6 +380,7 @@ export function ArtifactLibrary({
                   <ArtifactThumb
                     type={entry.artifact_type}
                     thumbnail={entry.thumbnail}
+                    primary={entry.primary_filename}
                   />
                   <span className="artifact-entry-text">
                     <span className="artifact-entry-head">

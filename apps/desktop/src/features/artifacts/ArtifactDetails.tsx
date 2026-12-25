@@ -29,7 +29,7 @@ function Section({ name, children }: { name: string; children: ReactNode }) {
           aria-expanded={open}
           onClick={() => setOpen((value) => !value)}
         >
-          <DesktopIcon name={open ? "ChevronDown" : "ChevronRight"} size={12} />
+          <DesktopIcon name={open ? "ChevronDown" : "ChevronRight"} size={13} />
           {name}
         </button>
       </h3>
@@ -144,6 +144,7 @@ export function ArtifactDetails({
         <div className="artifact-info-title">
           <ArtifactThumb
             type={view.artifact_type}
+            primary={view.files.find((file) => file.primary)?.filename}
             thumbnail={
               picture
                 ? {

@@ -194,7 +194,7 @@ fn pictures(filename: &str) -> bool {
         .extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {
-            ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif"]
+            ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif", "pdf"]
                 .iter()
                 .any(|picture| extension.eq_ignore_ascii_case(picture))
         })
