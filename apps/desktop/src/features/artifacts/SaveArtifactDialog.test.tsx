@@ -33,6 +33,7 @@ test("the suggested type can be corrected before the File is saved", async () =>
       source={{ kind: "file", id: "file-1" }}
       onClose={() => {}}
       onSaved={onSaved}
+      onConflict={() => {}}
     />,
     { wrapper: TestReads },
   );

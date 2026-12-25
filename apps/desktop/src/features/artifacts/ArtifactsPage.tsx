@@ -59,6 +59,11 @@ export function ArtifactsPage({
   const [member, setMember] = useState<string | null>(null);
   const [dialog, setDialog] = useState<HistoryDialog | null>(null);
   const [saving, setSaving] = useState<ArtifactSource | null>(null);
+  const shownDialog: HistoryDialog | null =
+    dialog ??
+    (place.draft
+      ? { kind: "newer", draftId: place.draft, reopened: false }
+      : null);
   const [retrying, setRetrying] = useState(false);
 
   const { write, failure } = useArtifactWrite();
@@ -227,9 +232,9 @@ export function ArtifactsPage({
           }}
         />
       )}
-      {dialog && view.value && (
+      {shownDialog && view.value && (
         <HistoryDialogs
-          dialog={dialog}
+          dialog={shownDialog}
           view={view.value}
           cover={
             list.value?.entries.find((entry) => entry.id === view.value?.id)
@@ -237,7 +242,10 @@ export function ArtifactsPage({
           }
           onVersion={(version) => show(view.value!.id, version)}
           onOpenArtifact={(id) => show(id)}
-          onClose={() => setDialog(null)}
+          onClose={() => {
+            setDialog(null);
+            change({ draft: undefined });
+          }}
         />
       )}
       {saving && (

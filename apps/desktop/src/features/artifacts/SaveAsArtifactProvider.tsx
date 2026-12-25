@@ -12,7 +12,11 @@ export function SaveAsArtifactProvider({
   onSaved,
   children,
 }: {
-  onSaved: (view: ArtifactView) => void;
+  /** `overtaken` is a save kept aside because a newer version took current. */
+  onSaved: (
+    view: ArtifactView,
+    overtaken?: { draftId: string; baseId: string },
+  ) => void;
   children: ReactNode;
 }) {
   const [fileId, setFileId] = useState<string | null>(null);
@@ -27,6 +31,10 @@ export function SaveAsArtifactProvider({
             onSaved={(view) => {
               setFileId(null);
               onSaved(view);
+            }}
+            onConflict={(view, draftId, baseId) => {
+              setFileId(null);
+              onSaved(view, { draftId, baseId });
             }}
           />
         </Suspense>

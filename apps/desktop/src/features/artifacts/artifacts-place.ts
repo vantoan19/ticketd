@@ -12,6 +12,8 @@ export interface ArtifactsPlace {
   /** Version history takes the details' place; only one is ever open. */
   history: boolean;
   expanded: boolean;
+  /** A save from another page that a newer version overtook. */
+  draft?: string | undefined;
 }
 
 export const ARTIFACTS_PLACE_KEY = "artifacts";

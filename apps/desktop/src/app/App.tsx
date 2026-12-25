@@ -1271,10 +1271,12 @@ function AppContent() {
     >
       <RunNavigation value={openRun}>
         <SaveAsArtifactProvider
-          onSaved={(saved) => {
+          onSaved={(saved, overtaken) => {
             nav.places.remember("artifacts", ARTIFACTS_PLACE_KEY, {
               ...freshArtifactsPlace,
-              open: { id: saved.id, version: null },
+              open: { id: saved.id, version: overtaken?.baseId ?? null },
+              expanded: Boolean(overtaken),
+              draft: overtaken?.draftId,
             });
             openView("artifacts");
           }}
