@@ -495,7 +495,7 @@
   .chat-context-name {
   display: none;
 }
-/* The composer's context count: quiet tokens, words from 80%. */
+/* The composer's context count: hidden below 80%, percentage and amber dot from 80%. */
 [data-context-count] {
   height: 28px;
   min-height: 28px;
@@ -1566,6 +1566,7 @@ button.web-source-pill {
   white-space: nowrap;
 }
 .chat-control-label {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1587,9 +1588,12 @@ button.web-source-pill {
     min-width: 28px;
   }
 }
-/* The effort's word beside its bars ("Medium"). */
+/* The effort's word beside its bars ("Medium"); yields room before the model name. */
 .chat-control-effort {
-  flex: none;
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* Held places while the harness or its models are still being asked: still,
    not pulsing, since nothing moves unless the person moved it. */
@@ -1614,14 +1618,12 @@ button.web-source-pill {
   width: 10px;
   height: 10px;
 }
-/* As the composer narrows the controls give way in order: first Permissions
-   drops its label and keeps its shield; then, below 460px, the effort's word
-   gives way to its bars ("✳ ▂▄▆ ⌄"), so one row holds picker, Permissions,
-   Stop and Send. The composer is measured by the Chat tray (a query container)
-   or, outside one, by its pane (data-width). The label goes just before the
-   widest usual row would truncate: "✳ Extra high" beside "Ask before edits"
-   needs a 506px tray ("Full access" beside "✳ Medium" needs 462px), so the
-   label goes at 510px. */
+/* As the composer narrows the controls give way in order: first, at 719px
+   (1280px laptop width with the sidebar and Chat list open), the effort's word
+   gives way to its bars ("✳ ▂▄▆ ⌄") so the model name stays readable; then,
+   at 510px, Permissions drops its label and keeps its shield, so one row holds
+   picker, Permissions, Stop and Queue/Send. The composer is measured by the
+   Chat tray (a query container) or, outside one, by its pane (data-width). */
 [data-control] .effort-glyph {
   display: block;
   flex: none;
@@ -1632,7 +1634,7 @@ button.web-source-pill {
 [data-control="model"]:has(.chat-control-effort:not(:empty)) > .effort-glyph {
   display: none;
 }
-@container (max-width: 460px) {
+@container (max-width: 719px) {
   [data-control="model"]:has(.chat-control-effort:not(:empty)) > .effort-glyph {
     display: block;
   }
@@ -1640,12 +1642,12 @@ button.web-source-pill {
     display: none;
   }
 }
-:where([data-width~="max-460"])
+:where([data-width~="max-719"])
   [data-control="model"]:has(.chat-control-effort:not(:empty))
   > .effort-glyph {
   display: block;
 }
-:where([data-width~="max-460"]) [data-control] .chat-control-effort {
+:where([data-width~="max-719"]) [data-control] .chat-control-effort {
   display: none;
 }
 .chat-pick-option {

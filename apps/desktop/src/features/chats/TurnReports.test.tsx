@@ -298,7 +298,7 @@ test("changed files below the response open their report's diff and can open ext
   expect(path?.querySelector(".chat-path-dir")?.textContent).toBe("src/");
 });
 
-test("the context count sits before Stop, reads as tokens, and turns to a percentage from 80%", async () => {
+test("the context count stays hidden in the composer below 80%, stays visible in Details, and shows from 80% with an amber dot", async () => {
   const context = (used: number) => ({
     used,
     window: 200_000,
@@ -315,22 +315,48 @@ test("the context count sits before Stop, reads as tokens, and turns to a percen
     }),
     items: [you],
   });
-  const count = screen.getByRole("button", {
-    name: "Context window: 62% used, 124k of 200k tokens",
+  // Below 80%, hidden in the composer.
+  expect(screen.queryByRole("button", { name: /^Context window:/ })).toBeNull();
+  // Details still shows it below 80%.
+  const detailsToggle = screen.queryAllByRole("button", {
+    name: /^Details/,
+  })[0];
+  if (detailsToggle?.getAttribute("aria-pressed") === "false") {
+    fireEvent.click(detailsToggle);
+  }
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
   });
-  expect(count.textContent).toBe("124k");
-  // Fixed before Stop, so Send leads the row.
+  expect(within(rail).getByText("124k / 200k")).toBeTruthy();
+
+  // At 80%, appears before Stop with the amber/orange attention StatusDot.
+  act(() => client.patch("c1", { context: context(160_000) }));
+  const atEighty = await screen.findByRole("button", {
+    name: "Context window: 80% used, 160k of 200k tokens",
+  });
+  expect(atEighty.textContent).toBe("80% context");
+  expect(
+    atEighty.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
+  ).not.toBeNull();
   const stop = screen.getByRole("button", { name: "Stop" });
   expect(
-    count.compareDocumentPosition(stop) & Node.DOCUMENT_POSITION_FOLLOWING,
+    atEighty.compareDocumentPosition(stop) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
-  // It opens the Chat's one context popover, at its Context group.
+
+  // Opens the Chat's one context popover, at its Context group, and Esc returns focus.
+  act(() => client.patch("c1", { context: context(164_000) }));
+  const count = await screen.findByRole("button", {
+    name: "Context window: 82% used, 164k of 200k tokens",
+  });
+  expect(count.textContent).toBe("82% context");
+  expect(
+    count.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
+  ).not.toBeNull();
   fireEvent.click(count);
   const popover = await screen.findByRole("dialog", { name: "Chat context" });
   const group = within(popover).getByRole("group", { name: "Context" });
-  expect(group.textContent).toContain("124k / 200k");
-  expect(group.textContent).toContain("62% used · Compacts near 167k");
-  // Esc closes it and the person is back in the message box.
+  expect(group.textContent).toContain("164k / 200k");
+  expect(group.textContent).toContain("82% used · Compacts near 167k");
   fireEvent.keyDown(popover, { key: "Escape" });
   await waitFor(() =>
     expect(screen.queryByRole("dialog", { name: "Chat context" })).toBeNull(),
@@ -338,12 +364,6 @@ test("the context count sits before Stop, reads as tokens, and turns to a percen
   expect(document.activeElement).toBe(
     screen.getByRole("textbox", { name: /Codex$/ }),
   );
-
-  act(() => client.patch("c1", { context: context(164_000) }));
-  expect(
-    (await screen.findByRole("button", { name: /^Context window: 82%/ }))
-      .textContent,
-  ).toBe("82% context");
 });
 
 test("while reasoning runs it is the turn's one spinner: no working line under it", async () => {
@@ -874,7 +894,7 @@ test("StepDetail reports fileDiff rejections, notes baseline_missing and binary 
           title: "Diff Notes",
           activity: "working",
           context: {
-            used: 124_000,
+            used: 164_000,
             window: 200_000,
             categories: [{ name: "Messages", tokens: 100_000 }],
             compacts_at: 167_000,
@@ -940,6 +960,17 @@ test("StepDetail reports fileDiff rejections, notes baseline_missing and binary 
   expect(
     composerForm.querySelector("[data-context-count]")?.getAttribute("type"),
   ).toBe("button");
+  expect(
+    within(composerForm as HTMLElement)
+      .getByRole("button", { name: "Stop" })
+      .getAttribute("type"),
+  ).toBe("button");
+  fireEvent.change(
+    within(composerForm as HTMLElement).getByRole("textbox", {
+      name: /Queue for/,
+    }),
+    { target: { value: "Follow up" } },
+  );
   expect(
     within(composerForm as HTMLElement)
       .getByRole("button", { name: "More ways to send" })

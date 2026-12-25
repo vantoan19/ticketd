@@ -41,7 +41,7 @@ import {
   quotedMessage,
   useQuotes,
 } from "@/features/chats/quotes";
-import { lastAsk } from "@/features/chats/reports";
+import { lastAsk, lastUserMessageText } from "@/features/chats/reports";
 
 export type InspectorComposerBridge = {
   onSend: (
@@ -209,6 +209,7 @@ export function FloatingComposerPill({
   const questionPending = bridge?.questionPending ?? false;
   const denied = bridge?.denied ?? false;
   const stopping = bridge?.stopping ?? chat.stopping;
+  const recalledMessage = lastUserMessageText(items);
   const showStop =
     Boolean(bridge?.onStop) ||
     (!bridge &&
@@ -303,6 +304,11 @@ export function FloatingComposerPill({
             client.sendQueuedNow(chat.id, head.id),
           ).catch(() => {});
         }}
+        {...(!answering &&
+          draftFiles.length === 0 &&
+          recalledMessage !== undefined && {
+            onArrowUpFromEmpty: () => draft.setText(recalledMessage, []),
+          })}
         {...(showStop && { onStop: handleStop })}
         stopLabel={stopWords(chat)}
         stopKey={false}
@@ -326,11 +332,11 @@ export function FloatingComposerPill({
           ),
         })}
       />
-      {codex && (
+      {codex && chat.codex_account?.name && (
         <span className="chat-fine inline-flex min-w-0 items-center gap-2 px-1">
           <UserRound size={14} aria-hidden className="shrink-0" />
           <span className="wrap-anywhere">
-            Account: {chat.codex_account?.name ?? "System login"}
+            Account: {chat.codex_account.name}
           </span>
         </span>
       )}

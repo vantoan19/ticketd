@@ -18,7 +18,9 @@ import {
   X,
 } from "@/lib/icons";
 import { formatSize } from "@/features/attachments/format-size";
+import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
+import { Tooltip } from "@/components/ui/tooltip";
 import type { LinkRef } from "@/features/chats/client";
 import { linksOf, type Token } from "@/features/chats/composer-mentions";
 import {
@@ -76,7 +78,9 @@ function fileFacts({ name, dataUrl }: ChatAttachmentInput, size?: number) {
  * says (Queue while a turn runs), Shift+Enter adds a line, and Cmd/Ctrl+Enter
  * steers the running turn where the harness can: the draft, or with an empty
  * box the top queued message (`onSteerHead`).
- * Stop shows whenever `onStop` is given, whatever is typed.
+ * Stop shows whenever `onStop` is given, with its visible label. While a turn
+ * runs and the box is empty, Stop takes Queue's place; typing or attaching a
+ * file brings Queue back beside Stop.
  */
 export function Composer({
   placeholder,
@@ -147,7 +151,7 @@ export function Composer({
   beforeStop?: ReactNode;
   /** The row's start: the harness's model and permission triggers (#368). */
   leading?: ReactNode;
-  /** ↑ in an empty box: what is above it (a request's options) takes focus. */
+  /** ↑ in an empty box: a waiting request takes focus, or the last sent message is recalled. */
   onArrowUpFromEmpty?: () => void;
   inputRef?: Ref<HTMLTextAreaElement>;
   autoFocus?: boolean;
@@ -264,6 +268,9 @@ export function Composer({
     )
       submit(onSend);
   });
+  const hasInput = text.trim() !== "" || items.length > 0;
+  const replaceQueueWithStop =
+    Boolean(onStop) && state.send === "queue" && !hasInput;
   const primary = state.send === "queue" ? onQueue : onSend;
   const submitQueue = () => {
     if (state.queues) submit(onQueue);
@@ -420,7 +427,12 @@ export function Composer({
             event.key === "ArrowUp" &&
             onArrowUpFromEmpty &&
             text === "" &&
-            !event.shiftKey
+            items.length === 0 &&
+            !busy &&
+            !event.shiftKey &&
+            !event.metaKey &&
+            !event.ctrlKey &&
+            !event.altKey
           ) {
             event.preventDefault();
             onArrowUpFromEmpty();
@@ -496,30 +508,38 @@ export function Composer({
             </>
           )}
           {onStop && (
-            <IconButton
-              type="button"
-              variant="ghost"
-              size="icon-compact"
-              label={stopLabel}
+            <Tooltip
+              content={stopLabel}
+              fallbackSide="bottom"
               {...(stopKey && { shortcut: "Esc" })}
-              {...(stopKey && { "aria-keyshortcuts": "Escape" })}
-              disabled={stopping}
-              onClick={onStop}
             >
-              {/* Filled and small, the stop sign does not read as a checkbox. */}
-              <Square
-                className="chat-stop-mark"
-                fill="currentColor"
-                aria-hidden
-              />
-            </IconButton>
+              <Button
+                type="button"
+                variant={replaceQueueWithStop ? "secondary" : "ghost"}
+                size="compact"
+                aria-label={stopLabel}
+                {...(stopKey && { "aria-keyshortcuts": "Escape" })}
+                disabled={stopping}
+                onClick={onStop}
+              >
+                {/* Filled and small, the stop sign does not read as a checkbox. */}
+                <Square
+                  className="chat-stop-mark"
+                  fill="currentColor"
+                  aria-hidden
+                />
+                Stop
+              </Button>
+            </Tooltip>
           )}
-          <SendButton
-            controls={state}
-            busy={busy}
-            onSteer={() => submit(onSend)}
-            onQueue={submitQueue}
-          />
+          {!replaceQueueWithStop && (
+            <SendButton
+              controls={state}
+              busy={busy}
+              onSteer={() => submit(onSend)}
+              onQueue={submitQueue}
+            />
+          )}
         </div>
       </div>
     </form>
