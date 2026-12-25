@@ -310,6 +310,9 @@ pub(crate) fn protection_cte(ids: &str) -> String {
             JOIN artifact_versions version ON version.id = held.version_id
             WHERE held.version_id NOT IN ({released})
             UNION ALL
+            SELECT DISTINCT held.attachment_id, 'artifact_attempt', held.attempt_id, NULL, 0
+            FROM {ids} f JOIN artifact_attempt_files held ON held.attachment_id = f.attachment_id
+            UNION ALL
             SELECT a.attachment_id, d.kind, d.owner, NULL, 0
             FROM {ids} f JOIN attachment_draft_references a ON a.attachment_id = f.attachment_id
             JOIN attachment_drafts d ON d.owner = a.owner

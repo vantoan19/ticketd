@@ -13,7 +13,7 @@ use crate::{Error, Workspace};
 /// The member name that declares a Design's destinations.
 pub const ARTIFACT_DESIGN_MEMBER: &str = "ticketd-design.json";
 
-const MANIFEST_BYTES: u64 = 256 * 1024;
+pub(super) const MANIFEST_BYTES: u64 = 256 * 1024;
 const MAX_SCREENS: usize = 200;
 const MAX_STATES: usize = 200;
 const MAX_FLOWS: usize = 50;
@@ -164,7 +164,7 @@ impl Workspace {
             self.open_member(member)?
                 .take(MANIFEST_BYTES)
                 .read_to_end(&mut bytes)?;
-            parse(&bytes, &self.version_pages(version)?)
+            parse(&bytes, Some(&self.version_pages(version)?))
         };
         match checked() {
             Ok(design) => ArtifactDesignStatus::Ready { design },
@@ -182,8 +182,9 @@ fn problem(what: impl std::fmt::Display) -> Error {
     Error::Artifact(format!("{ARTIFACT_DESIGN_MEMBER} {what}"))
 }
 
-/// Check the list and complete the parts it may leave out.
-fn parse(bytes: &[u8], pages: &[String]) -> Result<ArtifactDesign, Error> {
+/// Check the list and complete the parts it may leave out. A version that is still being
+/// written has no `pages` to check against.
+pub(super) fn parse(bytes: &[u8], pages: Option<&[String]>) -> Result<ArtifactDesign, Error> {
     let manifest: Manifest = serde_json::from_slice(bytes)
         .map_err(|error| problem(format_args!("is not a list of screens: {error}")))?;
     if manifest.screens.is_empty() {
@@ -199,7 +200,7 @@ fn parse(bytes: &[u8], pages: &[String]) -> Result<ArtifactDesign, Error> {
         }
     }
     let destination = |owner: &str, file: String, query: String, hash: String| {
-        if !pages.contains(&file) {
+        if pages.is_some_and(|pages| !pages.contains(&file)) {
             return Err(problem(format_args!(
                 "sends '{owner}' to '{file}', which is not a page of this version"
             )));

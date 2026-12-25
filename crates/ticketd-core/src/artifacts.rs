@@ -10,6 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) mod attempts;
 pub(crate) mod grouping;
 pub(crate) mod older;
 mod suggest;
@@ -31,6 +32,11 @@ pub(crate) mod release;
 mod review;
 pub(crate) mod view;
 mod view_history;
+pub use attempts::{
+    ArtifactAttempt, ArtifactAttemptAdd, ArtifactAttemptDetail, ArtifactAttemptFinish,
+    ArtifactAttemptPart, ArtifactAttemptReason, ArtifactAttemptState, ArtifactAttemptTarget,
+    NewArtifactAttempt,
+};
 pub use design::{
     ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, DesignDestination, DesignFlow,
     DesignScreen, DesignState,
@@ -140,6 +146,7 @@ pub(crate) const STORAGE: Storage = Storage {
         },
         review::ACCEPTANCES,
         release::RELEASES,
+        attempts::ATTEMPTS,
     ],
 };
 
@@ -174,7 +181,7 @@ impl ArtifactType {
 }
 
 /// Where a member's contents come from.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ArtifactSource {
     /// A file on disk, stored as a new managed File.
     Path(PathBuf),
@@ -187,7 +194,7 @@ pub enum ArtifactSource {
     Member(String),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NewArtifactMember {
     /// Unique within the version; the source filename when omitted.
     pub name: Option<String>,
@@ -417,13 +424,15 @@ enum Staged {
     },
     /// A member of the starting version, reused as it is.
     Kept(Box<ArtifactMember>),
+    /// Contents an attempt stored that have no File row yet.
+    Held(Box<ArtifactMember>),
 }
 
 impl Staged {
     fn sha256(&self) -> &str {
         match self {
             Self::New { sha256, .. } | Self::Existing { sha256, .. } => sha256,
-            Self::Kept(member) => &member.sha256,
+            Self::Kept(member) | Self::Held(member) => &member.sha256,
         }
     }
 }
@@ -450,9 +459,18 @@ pub(crate) fn protected_payloads(
         } else {
             "SELECT payload_id FROM artifact_members WHERE attachment_id=?1"
         })?;
-    Ok(statement
+    let mut pinned: BTreeSet<String> = statement
         .query_map([attachment_id], |row| row.get(0))?
-        .collect::<Result<_, _>>()?)
+        .collect::<Result<_, _>>()?;
+    if backup::table_exists(connection, "artifact_attempt_files")? {
+        let mut statement = connection.prepare_cached(
+            "SELECT payload_id FROM artifact_attempt_files WHERE attachment_id=?1",
+        )?;
+        for payload in statement.query_map([attachment_id], |row| row.get(0))? {
+            pinned.insert(payload?);
+        }
+    }
+    Ok(pinned)
 }
 
 /// The locator and size of every payload a version needs, for backup validation.
@@ -474,6 +492,11 @@ pub(crate) fn retained_locators(connection: &Connection) -> Result<Vec<(String, 
     }
     if backup::table_exists(connection, "artifact_awaited_payloads")? {
         sql.push_str(" AND payload_id NOT IN (SELECT payload_id FROM artifact_awaited_payloads)");
+    }
+    if backup::table_exists(connection, "artifact_attempt_files")? {
+        sql.push_str(
+            " UNION SELECT attachment_id, payload_id, filename, size_bytes FROM artifact_attempt_files",
+        );
     }
     let mut statement = connection.prepare(&sql)?;
     Ok(statement
@@ -540,6 +563,30 @@ fn normalize_members(
     primary: Option<&str>,
     base_primary: Option<&str>,
 ) -> Result<String, Error> {
+    name_members(members)?;
+    let named = |wanted: &str| {
+        members
+            .iter()
+            .filter_map(|member| member.name.as_ref())
+            .find(|name| *name == wanted)
+            .cloned()
+    };
+    match primary {
+        Some(primary) => {
+            named(primary).ok_or_else(|| invalid(format!("no member is named '{primary}'")))
+        }
+        None => base_primary
+            .and_then(named)
+            .or_else(|| match members {
+                [only] => only.name.clone(),
+                _ => None,
+            })
+            .ok_or_else(|| invalid("name the primary member that opens first")),
+    }
+}
+
+/// Name and check every member. Names are unique, whatever their case.
+fn name_members(members: &mut [NewArtifactMember]) -> Result<(), Error> {
     if members.is_empty() {
         return Err(invalid("add at least one member"));
     }
@@ -578,25 +625,7 @@ fn normalize_members(
             )));
         }
     }
-    let named = |wanted: &str| {
-        members
-            .iter()
-            .filter_map(|member| member.name.as_ref())
-            .find(|name| *name == wanted)
-            .cloned()
-    };
-    match primary {
-        Some(primary) => {
-            named(primary).ok_or_else(|| invalid(format!("no member is named '{primary}'")))
-        }
-        None => base_primary
-            .and_then(named)
-            .or_else(|| match members {
-                [only] => only.name.clone(),
-                _ => None,
-            })
-            .ok_or_else(|| invalid("name the primary member that opens first")),
-    }
+    Ok(())
 }
 
 fn source_text(source: &ArtifactSource) -> Result<String, Error> {
@@ -724,19 +753,7 @@ impl Workspace {
                 unresolved: None,
                 version,
             };
-            tx.execute(
-                "INSERT INTO artifacts(id, title, summary, type, origin, current_version_id, alternative_of_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![
-                    artifact.id,
-                    artifact.title,
-                    artifact.summary,
-                    artifact.artifact_type.as_str(),
-                    serde_json::to_string(&artifact.origin)?,
-                    artifact.current_version_id,
-                    artifact.alternative_of
-                ],
-            )?;
+            insert_artifact(tx, &artifact)?;
             insert_version(tx, &artifact.id, &artifact.version)?;
             Ok(artifact)
         })
@@ -824,11 +841,15 @@ impl Workspace {
                 commit_members(tx, &root, &revision.members, &staged, &origin, published)?;
             let version = ArtifactVersion {
                 id: Uuid::new_v4().to_string(),
-                number: if stale {
-                    base.number
-                } else {
-                    current.version.number
-                } + 1,
+                number: next_number(
+                    tx,
+                    artifact_id,
+                    if stale {
+                        base.number
+                    } else {
+                        current.version.number
+                    },
+                )?,
                 predecessor_id: Some(expected.clone()),
                 starting_version_id: Some(expected.clone()),
                 restored_from_id: None,
@@ -912,7 +933,7 @@ impl Workspace {
             let time = provenance::now(tx)?;
             let version = ArtifactVersion {
                 id: Uuid::new_v4().to_string(),
-                number: current.version.number + 1,
+                number: next_number(tx, artifact_id, current.version.number)?,
                 predecessor_id: Some(expected_version_id.to_owned()),
                 starting_version_id: Some(expected_version_id.to_owned()),
                 note: None,
@@ -1401,6 +1422,14 @@ fn commit_member(
             role,
             ..(**kept).clone()
         }),
+        Staged::Held(held) => {
+            attempts::register(tx, held, origin)?;
+            Ok(ArtifactMember {
+                name,
+                role,
+                ..(**held).clone()
+            })
+        }
         Staged::New {
             folder,
             file,
@@ -1410,12 +1439,7 @@ fn commit_member(
             fs::rename(folder.path(), &destination)?;
             published.push(destination);
             attachments::sync_directory(root)?;
-            tx.execute(
-                "INSERT INTO attachments(id, display_name, original_filename, size_bytes, kind, locator, added_at)
-                 VALUES (?1, ?2, ?3, ?4, 'local_snapshot', ?5, ?6)",
-                params![file.id, file.display_name, file.original_filename, file.size_bytes, file.locator, origin.created_at],
-            )?;
-            provenance::save(tx, Kind::Attachment, &file.id, None, origin, None)?;
+            insert_file(tx, file, origin)?;
             Ok(ArtifactMember {
                 name,
                 role,
@@ -1454,6 +1478,38 @@ fn commit_member(
             })
         }
     }
+}
+
+fn insert_artifact(tx: &Connection, artifact: &Artifact) -> Result<(), Error> {
+    tx.execute(
+        "INSERT INTO artifacts(id, title, summary, type, origin, current_version_id, alternative_of_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            artifact.id,
+            artifact.title,
+            artifact.summary,
+            artifact.artifact_type.as_str(),
+            serde_json::to_string(&artifact.origin)?,
+            artifact.current_version_id,
+            artifact.alternative_of
+        ],
+    )?;
+    Ok(())
+}
+
+/// The File row of contents that a save stored.
+fn insert_file(tx: &Connection, file: &Attachment, origin: &RecordOrigin) -> Result<(), Error> {
+    tx.execute(
+        "INSERT INTO attachments(id, display_name, original_filename, size_bytes, kind, locator, added_at)
+         VALUES (?1, ?2, ?3, ?4, 'local_snapshot', ?5, ?6)",
+        params![file.id, file.display_name, file.original_filename, file.size_bytes, file.locator, origin.created_at],
+    )?;
+    provenance::save(tx, Kind::Attachment, &file.id, None, origin, None)
+}
+
+/// The number after `latest` that no attempt holds. Numbers are labels only.
+fn next_number(tx: &Connection, artifact_id: &str, latest: u32) -> Result<u32, Error> {
+    Ok(attempts::reserved_number(tx, artifact_id)?.max(latest) + 1)
 }
 
 pub(crate) fn insert_version(
@@ -1516,7 +1572,7 @@ pub(crate) fn read_artifact(
     id: &str,
     version: Option<&str>,
 ) -> Result<Artifact, Error> {
-    let (title, summary, artifact_type, origin, current_version_id, alternative_of, marks) = tx
+    let found = tx
         .query_row(
             "SELECT title, summary, type, origin, current_version_id, alternative_of_id,
                     archived, EXISTS(SELECT 1 FROM artifact_favorites WHERE artifact_id=?1)
@@ -1534,12 +1590,16 @@ pub(crate) fn read_artifact(
                 ))
             },
         )
-        .optional()?
-        .ok_or_else(|| {
+        .optional()?;
+    let Some((title, summary, artifact_type, origin, current_version_id, alternative_of, marks)) =
+        found
+    else {
+        return Err(attempts::refusal(tx, id)?.unwrap_or_else(|| {
             invalid(format!(
                 "'{id}' was not found; use artifact list to find an Artifact ID"
             ))
-        })?;
+        }));
+    };
     let version = read_version(tx, id, version.unwrap_or(&current_version_id))?;
     let heads = artifact_heads::heads(tx, id)?;
     let unresolved = if heads.contenders.is_empty() {
@@ -1581,7 +1641,7 @@ pub(crate) fn read_version(
     id: &str,
     version_id: &str,
 ) -> Result<ArtifactVersion, Error> {
-    let mut version = tx
+    let version = tx
         .query_row(
             "SELECT id, number, predecessor_id, origin, primary_member, starting_version_id,
                     restored_from_id, note
@@ -1601,8 +1661,11 @@ pub(crate) fn read_version(
                 })
             },
         )
-        .optional()?
-        .ok_or_else(|| invalid(format!("Artifact {id} has no version '{version_id}'")))?;
+        .optional()?;
+    let Some(mut version) = version else {
+        return Err(attempts::refusal(tx, version_id)?
+            .unwrap_or_else(|| invalid(format!("Artifact {id} has no version '{version_id}'"))));
+    };
     let mut statement = tx.prepare(
         "SELECT name, role, attachment_id, revision_id, payload_id, filename, size_bytes, sha256
          FROM artifact_members WHERE version_id=?1 ORDER BY position",

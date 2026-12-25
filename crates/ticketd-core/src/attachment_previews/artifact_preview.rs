@@ -142,6 +142,109 @@ impl Workspace {
     }
 }
 
+/// A preview of the screens an attempt has delivered: one session, exactly these members.
+pub struct ArtifactAttemptHtmlSession {
+    workspace: String,
+    workspace_generation: String,
+    attempt_id: String,
+    members: Vec<ArtifactMember>,
+}
+
+impl Workspace {
+    /// Authorize a preview of the finished screens of a Design attempt, as they are now.
+    pub fn open_artifact_attempt_html_preview(
+        &self,
+        attempt_id: &str,
+    ) -> Result<(AttachmentHtmlBundle, ArtifactAttemptHtmlSession), Error> {
+        let (design, members) = self.attempt_files(attempt_id)?;
+        let pages: Vec<String> = members
+            .iter()
+            .filter(|member| is_html_name(&member.name))
+            .map(|member| member.name.clone())
+            .collect();
+        let default_entry = design
+            .screens
+            .iter()
+            .map(|screen| &screen.destination.file)
+            .find(|page| pages.contains(page))
+            .or_else(|| pages.first())
+            .cloned()
+            .ok_or_else(|| Error::Artifact(NO_PAGES.into()))?;
+        let session = ArtifactAttemptHtmlSession {
+            workspace: self.attachment_workspace_id()?,
+            workspace_generation: crate::chats::journal::workspace_generation(&self.connection)?,
+            attempt_id: attempt_id.to_owned(),
+            members,
+        };
+        Ok((
+            AttachmentHtmlBundle {
+                default_entry,
+                pages,
+            },
+            session,
+        ))
+    }
+}
+
+impl ArtifactAttemptHtmlSession {
+    /// Read one page or asset of the delivered screens.
+    pub fn read(&self, workspace: &Workspace, path: &str) -> Result<AttachmentHtmlEntry, Error> {
+        let member = self.check(workspace, path)?;
+        if member.size_bytes > HTML_PREVIEW_BYTES {
+            return Err(Error::Attachment(
+                "This file is larger than the 50 MiB preview limit.".into(),
+            ));
+        }
+        let mut bytes = Vec::new();
+        workspace
+            .open_attempt_member(member)?
+            .take(HTML_PREVIEW_BYTES)
+            .read_to_end(&mut bytes)?;
+        if is_html_name(path) && std::str::from_utf8(&bytes).is_err() {
+            return Err(Error::Attachment(HTML_UTF8_MESSAGE.into()));
+        }
+        Ok(AttachmentHtmlEntry {
+            bytes,
+            media_type: zip_bundle::media_type(path),
+        })
+    }
+
+    /// Serialize a nonblocking response write with Discard and with replaced screens.
+    pub fn with_delivery<T>(
+        &self,
+        workspace: &Workspace,
+        path: &str,
+        write_ready: impl FnOnce() -> T,
+    ) -> Result<T, Error> {
+        let _guard = crate::write_scope::begin_immediate(&workspace.connection)?;
+        self.check(workspace, path)?;
+        Ok(write_ready())
+    }
+
+    /// The member at `path`, while the attempt still holds exactly those contents.
+    fn check(&self, workspace: &Workspace, path: &str) -> Result<&ArtifactMember, Error> {
+        let changed = || Error::Attachment(CHANGED_VERSION.into());
+        if crate::chats::journal::workspace_generation(&workspace.connection)?
+            != self.workspace_generation
+            || workspace.attachment_workspace_id()? != self.workspace
+        {
+            return Err(changed());
+        }
+        let member = self
+            .members
+            .iter()
+            .find(|member| member.name == path)
+            .ok_or_else(no_entry)?;
+        let (_, now) = workspace
+            .attempt_files(&self.attempt_id)
+            .map_err(|_| changed())?;
+        if !now.contains(member) {
+            return Err(changed());
+        }
+        Ok(member)
+    }
+}
+
 impl ArtifactHtmlSession {
     /// Read one page or asset of the version.
     pub fn read(&self, workspace: &Workspace, path: &str) -> Result<AttachmentHtmlEntry, Error> {

@@ -276,6 +276,7 @@ fn candidates(tx: &Connection, read_contents: bool) -> Result<Vec<FileCandidate>
            AND NOT EXISTS(SELECT 1 FROM drive_upload_operations u WHERE u.attachment_id=a.id)
            AND NOT EXISTS(SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id)
            AND NOT EXISTS(SELECT 1 FROM artifact_members h WHERE h.attachment_id=a.id)
+           AND NOT EXISTS(SELECT 1 FROM artifact_attempt_files t WHERE t.attachment_id=a.id)
          ORDER BY a.added_at, a.rowid",
         attachments::ATTACHMENT_COLUMNS,
     ))?;
