@@ -35,6 +35,7 @@ import {
   TicketNavigation,
 } from "@/features/tickets/navigation";
 import { DiscussionCrumb } from "@/features/discussions/DiscussionCrumb";
+import { useDiscussionReturn } from "@/features/discussions/use-discussion-return";
 import { AgentSourceQuote } from "@/features/chats/AgentSourceQuote";
 import { useDiscussionSource } from "@/features/discussions/use-discussion-source";
 import { ChatTicketPane } from "@/features/chats/ChatTicketPane";
@@ -458,6 +459,7 @@ export function ChatsView({
   // list's place until the ticket closes. The shell's own navigation is still
   // for the crumb back to a ticket and for Expand, which leave this view.
   const openInShell = useContext(TicketNavigation);
+  const discussionReturn = useDiscussionReturn(openInShell);
   const [ownBeside, setOwnBeside] = useState<string | null>(null);
   const beside = onBeside
     ? besideRecord && (!besideChat || openChatId === besideChat)
@@ -1084,11 +1086,15 @@ export function ChatsView({
               openTicket={openInShell}
             />
           ),
+          onDiscussion: () => discussionReturn.back(discussionSource),
           quote: (
-            <AgentSourceQuote
-              discussionId={discussionSource.discussion_id}
-              openTicket={openInShell}
-            />
+            <>
+              <AgentSourceQuote
+                discussionId={discussionSource.discussion_id}
+                openTicket={openInShell}
+              />
+              {discussionReturn.viewer}
+            </>
           ),
         })}
         {...(open.from && {

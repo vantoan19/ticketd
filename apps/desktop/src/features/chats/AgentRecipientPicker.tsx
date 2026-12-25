@@ -21,6 +21,7 @@ export function AgentRecipientPicker({
   elsewhereRefused,
   disabled,
   onPick,
+  onAttach,
 }: {
   recipient: AgentChoice;
   /** The person picked this Agent, so the pick can be taken back. */
@@ -31,6 +32,8 @@ export function AgentRecipientPicker({
   elsewhereRefused: boolean;
   disabled: boolean;
   onPick: (agent: AgentChoice | null) => void;
+  /** Set where the composer draws no attach button of its own. */
+  onAttach?: () => void;
 }) {
   const profile = useAgentProfile(recipient);
   const handle = profile.handle ?? recipient.handle;
@@ -40,7 +43,7 @@ export function AgentRecipientPicker({
         <Button
           type="button"
           variant="ghost-foreground"
-          size="sm"
+          size="control"
           className="max-w-2/5 min-w-0 shrink-0"
           disabled={disabled}
           aria-label={`Sending to ${profile.name}. Choose an Agent`}
@@ -76,6 +79,14 @@ export function AgentRecipientPicker({
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => onPick(null)}>
               Stop asking {recipient.name}
+            </DropdownMenuItem>
+          </>
+        )}
+        {onAttach && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={onAttach}>
+              Attach files…
             </DropdownMenuItem>
           </>
         )}
