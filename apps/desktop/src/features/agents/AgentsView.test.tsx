@@ -10,6 +10,7 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { AgentsView } from "@/features/agents/AgentsView";
 import { LONG_LIST } from "@/features/agents/Requests";
+import { SETTLE_MS } from "@/features/agents/use-deliberate-press";
 import type { Agent, AgentHome } from "@/features/agents/client";
 import { ChatClientContext } from "@/features/chats/client";
 import { ChatProvider } from "@/features/chats/ChatProvider";
@@ -120,6 +121,7 @@ beforeEach(() => {
   bridge.calls = [];
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   cleanup();
   localStorage.clear();
 });
@@ -496,4 +498,62 @@ test("a long list answers a plain approval where it is shown", async () => {
   expect(document.activeElement).toBe(
     screen.getByRole("heading", { level: 1 }),
   );
+});
+
+/** Answers the first of a long list and waits for the next one to open. */
+async function answerFirst() {
+  let time = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => time);
+  await waiting(LONG_LIST + 1);
+  const answer = vi.spyOn(client, "answer");
+  await screen.findByRole("button", { name: "Allow once" });
+  const before = screen.getByRole("heading", { level: 1 });
+  fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+  await waitFor(() => {
+    const heading = screen.getByRole("heading", { level: 1 });
+    expect(heading).not.toBe(before);
+    expect(document.activeElement).toBe(heading);
+  });
+  const next = await screen.findByRole("button", { name: "Allow once" });
+  return { answer, next, wait: (ms: number) => (time += ms) };
+}
+
+test("a double click answers one request only", async () => {
+  const { answer, next, wait } = await answerFirst();
+
+  // The second click of the pair, however late it lands.
+  wait(SETTLE_MS * 2);
+  fireEvent.pointerDown(next);
+  fireEvent.click(next, { detail: 2 });
+  expect(answer).toHaveBeenCalledOnce();
+});
+
+test("two quick clicks at the same spot answer one request only", async () => {
+  const { answer, next, wait } = await answerFirst();
+
+  wait(SETTLE_MS - 1);
+  fireEvent.pointerDown(next);
+  fireEvent.click(next, { detail: 1 });
+  // Nor a click that did not begin on this button.
+  wait(SETTLE_MS);
+  fireEvent.click(next, { detail: 1 });
+  expect(answer).toHaveBeenCalledOnce();
+});
+
+test("a repeated Enter answers one request only", async () => {
+  const { answer, next, wait } = await answerFirst();
+
+  wait(SETTLE_MS * 2);
+  expect(fireEvent.keyDown(next, { key: "Enter", repeat: true })).toBe(false);
+  fireEvent.click(next);
+  expect(answer).toHaveBeenCalledOnce();
+});
+
+test("a deliberate press on the next request answers it", async () => {
+  const { answer, next, wait } = await answerFirst();
+
+  wait(SETTLE_MS);
+  fireEvent.keyDown(next, { key: "Enter" });
+  fireEvent.click(next);
+  await waitFor(() => expect(answer).toHaveBeenCalledTimes(2));
 });

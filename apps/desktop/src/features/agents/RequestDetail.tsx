@@ -8,6 +8,7 @@ import type { AgentItem } from "@/features/agents/activity";
 import { AgentFace } from "@/features/agents/AgentFace";
 import type { Agent } from "@/features/agents/client";
 import type { OpenAgents } from "@/features/agents/route";
+import { useDeliberatePress } from "@/features/agents/use-deliberate-press";
 import { useOpenItem } from "@/features/agents/use-open-item";
 import {
   ChatError,
@@ -61,6 +62,9 @@ export function RequestDetail({
       : undefined;
   const approval =
     busy && pending && answerableHere(pending) ? pending : undefined;
+  // A later approval here stands where the first one's buttons were pressed.
+  const [firstApproval, setFirstApproval] = useState(approval?.id);
+  if (approval && !firstApproval) setFirstApproval(approval.id);
   // A reply in a Chat on another Agent's question answers that one.
   const reply = item.shared
     ? undefined
@@ -126,6 +130,10 @@ export function RequestDetail({
               chatId={item.chatId}
               chatTitle={item.title}
               request={approval}
+              replaced={
+                arrived ||
+                (firstApproval !== undefined && firstApproval !== approval.id)
+              }
               onOpenChat={() => openItem(item)}
               onSent={(choice) => {
                 // Nothing moves if the person already went elsewhere.
@@ -228,12 +236,15 @@ function Approval({
   chatId,
   chatTitle,
   request,
+  replaced,
   onOpenChat,
   onSent,
 }: {
   chatId: string;
   chatTitle: string;
   request: PendingRequest;
+  /** These buttons stand where answered ones were. */
+  replaced: boolean;
   onOpenChat: () => void;
   onSent: (choice: string) => void;
 }) {
@@ -241,6 +252,7 @@ function Approval({
   const [closed, setClosed] = useState(false);
   const [unfolded, setUnfolded] = useState(false);
   const choice = useRef("");
+  const { takes, ...press } = useDeliberatePress(replaced);
   const { submit, sending, error } = useRequestAnswer(
     request.id,
     draftOf(client, chatId).questions,
@@ -317,7 +329,9 @@ function Approval({
             variant={option === primary ? "default" : "edge"}
             size="sm"
             busy={sending !== null}
-            onClick={() => {
+            {...press}
+            onClick={(event) => {
+              if (!takes(event)) return;
               choice.current = option.label;
               submit({ option_id: option.id });
             }}
