@@ -659,3 +659,21 @@
   overflow: hidden;
   clip-path: inset(50%);
 }
+
+/* A narrow pane: smaller titles and faces, as drawn at 760. */
+:where([data-width~="max-760"]) .agent-creator h1,
+:where([data-width~="max-760"]) .agent-review-head h1 {
+  font-size: var(--text-agent-name);
+  line-height: var(--text-agent-name-line);
+}
+:where([data-width~="max-760"]) :is(.agent-avatar-row, .agent-avatars) {
+  gap: 4px;
+}
+:where([data-width~="max-760"])
+  .agent-profile-form
+  .agent-avatar-row
+  > .agent-face {
+  width: 40px;
+  height: 40px;
+  margin-right: 4px;
+}
