@@ -122,7 +122,7 @@
   line-height: var(--text-body-line);
 }
 .agent-column .ui-input::placeholder {
-  color: var(--placeholder);
+  color: var(--disabled-foreground);
 }
 .agent-column .ui-input:is(:hover, :focus) {
   box-shadow: inset 0 0 0 1px var(--input);
@@ -1417,6 +1417,15 @@
   padding-top: 0;
   border-top: 0;
   margin-top: -8px;
+}
+
+/* The header's switch keeps its off thumb while setup still holds it. */
+.chats-workspace
+  .auto-editor
+  > .detail-header
+  [data-slot="switch"][data-state="unchecked"]:disabled
+  [data-slot="switch-thumb"] {
+  background: var(--control-boundary);
 }
 [data-management-pane] .flow-condition {
   align-items: start;
