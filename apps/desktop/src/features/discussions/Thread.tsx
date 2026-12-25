@@ -13,7 +13,7 @@ import { FailureAlert } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { AgentFace } from "@/features/agents/AgentFace";
 import type { Agent } from "@/features/agents/client";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { agentRequests, type AgentRequest } from "@/lib/api/agent-requests";
 import {
   describeFailure,
@@ -112,7 +112,7 @@ export function Thread({
   const [reply, setReply] = useKept(`reply:${id}`, "");
   // The person chose to answer a discussion whose Chat is not on this computer.
   const [continued, setContinued] = useKept(`continue:${id}`, "");
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const agents = useAgents() ?? [];
   const changed = state.state === "ambiguous" || state.state === "missing";
 
