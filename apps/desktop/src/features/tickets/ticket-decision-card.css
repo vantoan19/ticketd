@@ -539,7 +539,10 @@
   .ui-button[data-variant="default"] {
   font-weight: 400;
 }
-.ticket-decision-card .ticket-report-meta .ui-button:not([data-complete]) > svg {
+.ticket-decision-card
+  .ticket-report-meta
+  .ui-button:not([data-complete])
+  > svg {
   color: var(--muted-foreground);
 }
 .ticket-decision-card .ticket-review-ribbon-actions .ui-button kbd {
