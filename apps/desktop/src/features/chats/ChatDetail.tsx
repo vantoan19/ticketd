@@ -2194,6 +2194,8 @@ function Conversation({
                           words === `Message ${name}` ||
                           words === `Queue for ${name}`;
                         if (!plain) return words;
+                        // An Agent's Home is one running Chat, not replies.
+                        if (homeAgentId) return `Message ${name}…`;
                         if (discussion && chat.activity === "failed")
                           return `Write to ${name}…`;
                         return lastInput
@@ -2380,8 +2382,12 @@ function Conversation({
                     />
                     {(() => {
                       const whisper: ReactNode[] = [];
-                      // A discussion's Chat names the account in its menu.
-                      if (chat.harness.id === "codex" && !discussion) {
+                      // An Agent's Chat names the account in its menu.
+                      if (
+                        chat.harness.id === "codex" &&
+                        !discussion &&
+                        !homeAgentId
+                      ) {
                         whisper.push(
                           <span
                             key="account"
@@ -3572,7 +3578,7 @@ export function ChatDetail({
                 chat={chat}
                 label="Chat actions"
                 onResult={setFailure}
-                {...(onDiscussion && {
+                {...((onDiscussion || homeAgentId) && {
                   extra: (
                     <AgentSettingsMenu
                       chat={chat}

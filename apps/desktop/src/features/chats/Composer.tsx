@@ -14,6 +14,7 @@ import {
   File,
   LoaderCircle,
   Paperclip,
+  Plus,
   RotateCcw,
   Square,
   X,
@@ -559,6 +560,18 @@ export function Composer({
               })}
           />
         )}
+        {homeAgentId && attachments !== NO_ATTACHMENTS && (
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="icon-compact"
+            label="Attach files"
+            disabled={busy}
+            onClick={() => filePicker.current?.click()}
+          >
+            <Plus aria-hidden />
+          </IconButton>
+        )}
         {leading}
         <div className="chat-composer-end">
           {items.length > files.length && (
@@ -612,8 +625,9 @@ export function Composer({
                   />
                 </>
               )}
-              {/* A discussion's box attaches from its Agent menu. */}
-              {!(discussion && shownRecipient) && (
+              {/* A discussion's box attaches from its Agent menu, and an
+                  Agent's Home from the plus that leads the row. */}
+              {!homeAgentId && !(discussion && shownRecipient) && (
                 <IconButton
                   type="button"
                   variant="ghost"
@@ -649,6 +663,7 @@ export function Composer({
           <SendButton
             controls={state}
             busy={busy}
+            iconOnly={Boolean(homeAgentId)}
             onSteer={() => submit(onSend)}
             onQueue={submitQueue}
           />

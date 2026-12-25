@@ -565,19 +565,56 @@
   content: "· ";
 }
 
-/* A discussion's box: the permission trigger at the control's own size. */
-.chat-composer[data-discussion]
+/* A discussion's box and an Agent's Home: the permission trigger at the
+   control's own size. */
+.chat-composer:is([data-discussion], [data-home])
   .chat-controls
   [data-slot="dropdown-menu-trigger"] {
   gap: 8px;
 }
-.chat-composer[data-discussion] .chat-controls svg:first-child {
+.chat-composer:is([data-discussion], [data-home])
+  .chat-controls
+  [data-slot="dropdown-menu-trigger"]
+  svg:first-child {
   width: 16px;
   height: 16px;
 }
-.chat-composer[data-discussion] .chat-controls svg:last-child {
+.chat-composer:is([data-discussion], [data-home])
+  .chat-controls
+  [data-slot="dropdown-menu-trigger"]
+  svg:last-child {
   width: 14px;
   height: 14px;
+}
+
+/* An Agent's Home draws the harness by its mark alone; the trigger keeps its
+   name for reading aloud and still opens model and effort. */
+.chat-composer[data-home]
+  .chat-controls
+  :is(.chat-control-label:not(.chat-permission-label), .chat-control-effort) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.chat-composer[data-home]
+  .chat-controls
+  [data-slot="popover-trigger"]
+  > svg:last-child {
+  display: none;
+}
+/* The design dates no line in an Agent's Home Chat. */
+.chat-pane:has(.chat-composer[data-home]) .agent-author .chat-turn-time {
+  display: none;
+}
+.agent-home-head .agent-home-name {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.agent-home-head .agent-handle {
+  font-weight: 400;
 }
 
 .chat-turn-unit[data-cut] .chat-line {

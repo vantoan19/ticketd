@@ -17,6 +17,7 @@ import {
   ShieldOff,
 } from "@/lib/icons";
 import { RadioGroup } from "radix-ui";
+import { useAgentChat } from "@/features/chats/agent-chat-context";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -712,6 +713,8 @@ function PermissionPicker({
 }) {
   const [open, setOpen] = useState(false);
   useImperativeHandle(openFromComposer, () => () => setOpen(true), []);
+  // An Agent's Home draws the discussion box's checked shield.
+  const { homeAgentId } = useAgentChat();
   const shown =
     value ?? setting.options.find((option) => option.is_default)?.id ?? null;
   const label = shown ? labelOf(setting, shown) : "Permissions";
@@ -721,7 +724,7 @@ function PermissionPicker({
   const Mark = fullAccess ? ShieldOff : Shield;
   const face = (
     <>
-      {discussion && !fullAccess ? (
+      {(discussion || homeAgentId) && !fullAccess ? (
         <DesktopIcon name="ShieldCheck" />
       ) : (
         <Mark aria-hidden />
