@@ -33,7 +33,7 @@ import "./ticket-files.css";
 const cardWidth = 184;
 const listPreviewLimit = 5;
 /** Below this column width a third card is too narrow to read. */
-const threeCardWidth = 560;
+const threeCardWidth = 480;
 
 export type FilesView = "grid" | "list";
 export type FileAddRequest = { kind: "file" | "document"; key: number };

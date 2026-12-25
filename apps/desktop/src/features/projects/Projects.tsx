@@ -87,7 +87,7 @@ function projectMeta(project: Project, count: TicketCount | undefined) {
   return (
     [
       count && plural(count.total, "ticket"),
-      count && count.total > 0 && `${count.open} open`,
+      count && count.total > 0 && `${count.open.toLocaleString("en-US")} open`,
       plural(project.paths.length, "checkout"),
     ]
       .filter(Boolean)

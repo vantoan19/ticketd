@@ -346,7 +346,10 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
       ? [
           {
             label: "Checks",
-            value: `Every ${details.settings.poll_interval_secs} s`,
+            value:
+              status.recovery === "authorization_expired"
+                ? "Paused until you sign in"
+                : `Every ${details.settings.poll_interval_secs} s`,
           },
         ]
       : []),

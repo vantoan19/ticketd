@@ -28,6 +28,7 @@ describe("counts", () => {
   it("writes one plural and one filtered-of-total form", () => {
     expect(plural(1, "comment")).toBe("1 comment");
     expect(plural(3, "comment")).toBe("3 comments");
+    expect(plural(1284, "ticket")).toBe("1,284 tickets");
     expect(plural(2, "match", "matches")).toBe("2 matches");
     expect(ofTotal(3, 12)).toBe("3 of 12");
     expect([0, 1318, 9999, 10_612, 12_480].map(formatCount)).toEqual([
