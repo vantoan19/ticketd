@@ -141,7 +141,6 @@ import {
 } from "@/features/chats/ChatActionsMenu";
 import { ChatFolderChoices } from "@/features/chats/ChatFolderChoices";
 import { ChatContext, ContextCount } from "@/features/chats/ChatContext";
-import { SubAgentHeaderContext } from "@/features/chats/SubAgentHeaderContext";
 import { ComposerControls } from "@/features/chats/ComposerControls";
 import {
   labelOf,
@@ -3140,6 +3139,7 @@ export function ChatDetail({
           {view ? (
             <ChatBreadcrumbs
               crumb={crumb}
+              chatTitle={chat?.title ?? (title || "Chat")}
               ancestors={view.ancestors}
               agent={view.agent}
               onSelect={goToAncestor}
@@ -3206,19 +3206,6 @@ export function ChatDetail({
           )}
         </div>
         <div className="detail-actions">
-          {view && chat && (
-            <SubAgentHeaderContext
-              chat={chat}
-              view={view}
-              onSelectParent={goToAncestor}
-              {...(!beside && compactHeader && { onCloseChat: onClose })}
-              onStop={() =>
-                retain(`stop ${view.agent.title}`, () =>
-                  client.stopSubAgent(id, view.agent.id),
-                )
-              }
-            />
-          )}
           {/* Bringing a Chat back is the pane's one primary, archived or
             trashed alike (CH-07). */}
           {!view && chat?.retention === "archived" && (
@@ -3441,7 +3428,6 @@ export function ChatDetail({
               tray={{
                 items: snapshot.items,
                 target: requestTarget,
-                onBack: () => goToAncestor(null),
                 onReview: (agent, requestId) => {
                   if (agent)
                     openers.current.set(agent, { from, row: "needs-you" });

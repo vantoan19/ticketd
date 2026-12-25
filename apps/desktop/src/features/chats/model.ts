@@ -588,8 +588,8 @@ export type TurnRow =
       items: ItemOf<"marker">[];
       kept?: false;
     }
-  /** One run of a direct sub-agent, kept visible under a folded turn like a receipt. */
-  | { kind: "sub_agent"; key: string; item: ItemOf<"sub_agent">; kept: true }
+  /** One run of a direct sub-agent; folds when finished, stays visible while running or waiting. */
+  | { kind: "sub_agent"; key: string; item: ItemOf<"sub_agent">; kept?: false }
   /** #367: a reasoning row, and a plan that finished every step. */
   | { kind: "reasoning"; key: string; item: ItemOf<"reasoning">; kept?: false }
   | { kind: "plan"; key: string; item: ItemOf<"plan">; kept?: false };
@@ -611,6 +611,10 @@ export type Turn = {
   unconfirmed: boolean;
   /** "Worked for 2m 13s · 1 failed". */
   label: string;
+  /** Duration/outcome phrase without failed-step count (main Chat counts failed sub-agents separately). */
+  summaryLabel?: string;
+  /** Elapsed phrase alone (used in Summary detail mode). */
+  summarySpan?: string;
   rows: TurnRow[];
   /**
    * What the turn changed in ticketd as its records row says it: the host's netted
@@ -842,7 +846,7 @@ function rowsOf(
     // The host told the decision on the step it was asked for.
     if (item.kind === "request" && item.folded) continue;
     if (item.kind === "sub_agent")
-      rows.push({ kind: "sub_agent", key: item.id, item, kept: true });
+      rows.push({ kind: "sub_agent", key: item.id, item });
     else if (item.kind === "response") {
       const previous = rows.at(-1);
       if (previous?.kind === "response")
@@ -1111,6 +1115,7 @@ export function turns(
       const n = steps.filter((step) => step.state === state).length;
       return n ? [`${n} ${word}`] : [];
     });
+    const summaryCounts = counts.filter((text) => !text.endsWith(" failed"));
     const timed =
       started !== undefined && ended !== undefined && ended >= started;
     // Time the turn waited on the person is not time it worked.
@@ -1131,6 +1136,8 @@ export function turns(
       live: ongoing && !unconfirmed,
       unconfirmed,
       label: [span, ...waitWords, ...counts].join(" · "),
+      summaryLabel: [span, ...waitWords, ...summaryCounts].join(" · "),
+      summarySpan: span,
       rows: turnRows,
       changes:
         net ??
@@ -1188,7 +1195,15 @@ function sayHowItEnded(
     const ending = limit ? "usage_limit" : "go_on";
     turn = {
       ...last.turn,
-      ...(limit && { label: last.turn.label.replace(/^Failed/, "Stopped") }),
+      ...(limit && {
+        label: last.turn.label.replace(/^Failed/, "Stopped"),
+        ...(last.turn.summaryLabel !== undefined && {
+          summaryLabel: last.turn.summaryLabel.replace(/^Failed/, "Stopped"),
+        }),
+        ...(last.turn.summarySpan !== undefined && {
+          summarySpan: last.turn.summarySpan.replace(/^Failed/, "Stopped"),
+        }),
+      }),
       marker: { ...marker, ending } as TurnMarker,
     };
     reworded.set(last.turn, turn);

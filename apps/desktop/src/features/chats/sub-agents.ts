@@ -9,11 +9,26 @@ import {
   turns,
   type TranscriptPart,
 } from "@/features/chats/model";
+import { isContextInjectionStep } from "@/features/chats/stretch";
+import { plural } from "@/lib/format";
 
 /** How a sub-agent's last run ended, when it did not simply finish or fail. */
 export type Ending =
   | { kind: "stopped"; by: SubAgent["stopped_by"]; reason: string | null }
   | { kind: "lost"; resumable: boolean };
+
+/** Folded steps plus the final Result or Failure card for an ended sub-agent. */
+export type SubAgentEndedSummary = (
+  | { kind: "result"; text: string }
+  | { kind: "failed"; reason: string | null }
+  | { kind: "none" }
+) & {
+  foldLabel: string;
+  hasFold: boolean;
+  foldedParts: TranscriptPart[];
+  resultItemId?: string | undefined;
+  failureMarkerId?: string | undefined;
+};
 
 /** What the sub-agent's view derives from its Chat and transcript. */
 export type SubAgentViewData = {
@@ -25,11 +40,129 @@ export type SubAgentViewData = {
   /** The sub-agent's own items, in order. */
   items: TranscriptItem[];
   parts: TranscriptPart[];
-  brief: { source: string; text: string | null; reported: boolean };
+  brief: {
+    source: string;
+    fromSubAgent: boolean;
+    text: string | null;
+    reported: boolean;
+  };
   ending: Ending | null;
+  endedSummary: SubAgentEndedSummary | null;
   /** ticketd's note on what the harness does not report. */
   limits: boolean;
 };
+
+function buildEndedSummary(
+  agent: SubAgent,
+  own: TranscriptItem[],
+  parts: TranscriptPart[],
+): SubAgentEndedSummary | null {
+  if (
+    !agent.capabilities.end ||
+    (agent.status !== "completed" && agent.status !== "failed")
+  ) {
+    return null;
+  }
+  const transcriptSteps = parts.reduce(
+    (sum, part) =>
+      part.kind === "turn"
+        ? sum +
+          part.turn.rows.filter(
+            (row) => row.kind === "step" && !isContextInjectionStep(row.step),
+          ).length
+        : sum,
+    0,
+  );
+  const stepsCount = Math.max(agent.steps_count, transcriptSteps);
+  const foldParts = [
+    stepsCount > 0 ? plural(stepsCount, "step") : null,
+    agent.files_changed > 0
+      ? `${plural(agent.files_changed, "file")} changed`
+      : null,
+  ].filter(Boolean);
+  const foldLabel = foldParts.length > 0 ? foldParts.join(" · ") : "Steps";
+
+  let resultItemId: string | undefined;
+  let failureMarkerId: string | undefined;
+  let outcome:
+    | { kind: "result"; text: string }
+    | { kind: "failed"; reason: string | null }
+    | { kind: "none" } = { kind: "none" };
+
+  if (agent.status === "completed") {
+    const lastResponse = [...own]
+      .reverse()
+      .find(
+        (item): item is Extract<TranscriptItem, { kind: "response" }> =>
+          item.kind === "response" && item.state === "complete",
+      );
+    const resultText =
+      agent.result?.trim() || lastResponse?.text.trim() || null;
+    if (resultText) {
+      outcome = { kind: "result", text: resultText };
+      if (lastResponse && lastResponse.text.trim() === resultText) {
+        resultItemId = lastResponse.id;
+      }
+    }
+  } else {
+    const lastFailure = [...own]
+      .reverse()
+      .find(
+        (item): item is Extract<TranscriptItem, { kind: "marker" }> =>
+          item.kind === "marker" && item.reason === "failed",
+      );
+    const reason = agent.detail?.trim() || lastFailure?.message?.trim() || null;
+    outcome = { kind: "failed", reason };
+    failureMarkerId = lastFailure?.id;
+  }
+
+  const foldedParts: TranscriptPart[] = [];
+  for (const part of parts) {
+    if (part.kind === "item") {
+      if (part.item.id === resultItemId || part.item.id === failureMarkerId) {
+        continue;
+      }
+      foldedParts.push(part);
+      continue;
+    }
+    if (part.kind === "turn") {
+      const { final: turnFinal, marker: turnMarker, ...rest } = part.turn;
+      const final = turnFinal?.id === resultItemId ? undefined : turnFinal;
+      const marker =
+        turnMarker?.id === failureMarkerId ? undefined : turnMarker;
+      if (
+        rest.rows.length === 0 &&
+        !final &&
+        !marker &&
+        !rest.plan &&
+        !rest.files &&
+        rest.changes.length === 0
+      ) {
+        continue;
+      }
+      foldedParts.push({
+        ...part,
+        turn: {
+          ...rest,
+          ...(final && { final }),
+          ...(marker && { marker }),
+        },
+      });
+      continue;
+    }
+    foldedParts.push(part);
+  }
+
+  return {
+    ...outcome,
+    foldLabel,
+    hasFold:
+      foldedParts.length > 0 || stepsCount > 0 || agent.files_changed > 0,
+    foldedParts,
+    resultItemId,
+    failureMarkerId,
+  };
+}
 
 /** The sub-agent's own items split by run, oldest first, in the order each run began. */
 function runsOf(items: TranscriptItem[]) {
@@ -88,10 +221,13 @@ export function subAgentView(
     parts.push(...turns(run, viewChat, now, words));
   });
   const parent = ancestors.at(-1);
-  const asked =
-    agent.brief?.source === "sub_agent" || agent.parent
-      ? `Asked by the sub-agent ${parent?.title ?? "that started it"}`
-      : "Asked by the main agent";
+  const fromSubAgent =
+    agent.brief?.source === "sub_agent" || Boolean(agent.parent);
+  const asked = fromSubAgent
+    ? parent?.title
+      ? `Asked by ${parent.title}`
+      : "Asked by another sub-agent"
+    : "Asked by the main agent";
   const text = agent.brief?.text?.trim() || null;
   const reported = agent.capabilities.brief;
   return {
@@ -102,6 +238,7 @@ export function subAgentView(
     parts,
     brief: {
       source: asked,
+      fromSubAgent,
       text:
         text ??
         (reported
@@ -119,6 +256,7 @@ export function subAgentView(
         : agent.status === "lost"
           ? { kind: "lost", resumable: agent.capabilities.resume }
           : null,
+    endedSummary: buildEndedSummary(agent, own, parts),
     limits: !agent.capabilities.text && !agent.capabilities.end,
   };
 }
