@@ -340,6 +340,9 @@
   flex-wrap: wrap;
   column-gap: 8px;
 }
+.chat-queue-main[data-to] > .chat-queue-note:first-child {
+  font-size: inherit;
+}
 .chat-queue-main[data-to] > .chat-queue-text {
   flex: 1;
 }
