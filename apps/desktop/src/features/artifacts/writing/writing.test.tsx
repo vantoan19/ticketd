@@ -119,8 +119,8 @@ describe("a Design while it is written", () => {
       />
     );
     const places = () =>
-      [...document.querySelectorAll(".design-places > li")].map((place) =>
-        place.textContent.replace(/Being written|Not written/g, ""),
+      [...document.querySelectorAll(".design-places .design-thumb-name")].map(
+        (name) => name.textContent,
       );
     const { rerender } = renderWithReads(board({ Bag: "writing" }));
     const before = places();
