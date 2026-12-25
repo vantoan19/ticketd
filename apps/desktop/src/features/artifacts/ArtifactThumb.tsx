@@ -8,7 +8,17 @@ export type ThumbSource = ArtifactLibraryEntry["thumbnail"];
 
 const PICTURE = /\.(png|jpe?g|gif|webp|bmp|svg|pdf)$/i;
 
-/** The picture of an Artifact: its own picture or first page, else its kind's mark. */
+/** A drawn waveform: the same for every audio Artifact, not a reading of its sound. */
+const WAVE = Array.from(
+  { length: 44 },
+  (_, bar) =>
+    `${12 + Math.abs(70 * Math.sin(bar * 0.32) * Math.cos(bar * 0.97))}%`,
+);
+
+/**
+ * The picture of an Artifact: its own picture or first page. A kind without one
+ * gets a drawn cover that shows no content, or its kind's mark.
+ */
 export function ArtifactThumb({
   type,
   thumbnail,
@@ -32,9 +42,30 @@ export function ArtifactThumb({
         }
       : null;
   return (
-    <span className="artifact-thumb" aria-hidden="true">
+    <span
+      className="artifact-thumb"
+      data-page={/\.pdf$/i.test(primary ?? filename ?? "") || undefined}
+      aria-hidden="true"
+    >
       {file ? (
         <AttachmentThumbnail file={file} size="navigator" />
+      ) : type === "video" ? (
+        <span className="artifact-cover is-video">
+          <DesktopIcon name="CirclePlay" size={18} />
+        </span>
+      ) : type === "audio" ? (
+        <span className="artifact-cover is-wave">
+          {WAVE.map((height, bar) => (
+            <i key={bar} style={{ height }} />
+          ))}
+        </span>
+      ) : type === "spreadsheet" ? (
+        <span className="artifact-cover is-sheet" />
+      ) : type === "presentation" ? (
+        <span className="artifact-cover is-slide">
+          <i />
+          <i />
+        </span>
       ) : (
         <DesktopIcon
           name={

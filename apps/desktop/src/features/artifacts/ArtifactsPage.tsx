@@ -1,5 +1,5 @@
 import { open as chooseFile } from "@tauri-apps/plugin-dialog";
-import { useDeferredValue, useEffect, useState } from "react";
+import { useDeferredValue, useEffect, useRef, useState } from "react";
 import type { Places } from "@/app/navigation";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { useContainerWidth } from "@/features/tabs/use-container-width";
@@ -60,6 +60,7 @@ export function ArtifactsPage({
   const [retrying, setRetrying] = useState(false);
 
   const { write, failure } = useArtifactWrite();
+  const main = useRef<HTMLDivElement>(null);
   const filters = useDeferredValue(place.filters);
   const list = usePagedRead(artifactLibraryRead, filters, {
     keepPreviousData: true,
@@ -115,7 +116,11 @@ export function ArtifactsPage({
         />
       )}
       {showViewer && (
-        <div className="artifacts-main">
+        <div
+          ref={main}
+          className="artifacts-main"
+          inert={narrow && place.details}
+        >
           {failure && <FailureAlert size="compact" failure={failure} />}
           {view.value ? (
             <ArtifactViewer
@@ -168,7 +173,16 @@ export function ArtifactsPage({
             setRetrying(true);
             void view.retry().finally(() => setRetrying(false));
           }}
-          onClose={() => change({ details: false })}
+          narrow={narrow}
+          onClose={() => {
+            change({ details: false });
+            // The panel covered its own button when the page is one pane wide.
+            requestAnimationFrame(() =>
+              main.current
+                ?.querySelector<HTMLElement>('[aria-label="Artifact details"]')
+                ?.focus(),
+            );
+          }}
         />
       )}
       {saving && (

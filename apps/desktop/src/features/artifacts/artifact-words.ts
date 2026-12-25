@@ -33,7 +33,7 @@ export function kindLabel(type: ArtifactType, filename: string | undefined) {
 
 const fileIcons: [RegExp, DesktopIconName][] = [
   [/\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i, "Image"],
-  [/\.(html?|js|jsx|ts|tsx|css|json|rs|py|go)$/i, "FileCode"],
+  [/\.(html?|js|jsx|ts|tsx|css|json|rs|py|go)$/i, "FileCodeCorner"],
   [/\.(mp4|mov|webm)$/i, "FilePlay"],
   [/\.(mp3|wav|m4a)$/i, "FileHeadphone"],
   [/\.(xlsx?|csv|numbers)$/i, "FileSpreadsheet"],
