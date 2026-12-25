@@ -672,6 +672,7 @@ export function BrowserTabView({
   }, [
     supported,
     client,
+    loadRef,
     setRequests,
     tabId,
     editingUrlRef,
