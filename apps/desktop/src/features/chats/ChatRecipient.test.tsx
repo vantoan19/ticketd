@@ -101,18 +101,25 @@ const input = (message_id: string) => ({
   agent_name: reviewer.name,
 });
 
+/** Chooses Reviewer by their handle, the way an ordinary Chat asks an Agent. */
+async function ask() {
+  const box = screen.getByRole("textbox", { name: /^Message / });
+  fireEvent.change(box, { target: { value: "@rev", selectionStart: 4 } });
+  fireEvent.mouseDown(await screen.findByRole("option", { name: /Reviewer/ }));
+}
+
+function sendWords(text: string) {
+  const box = screen.getByRole("textbox", { name: /^Message / });
+  fireEvent.change(box, { target: { value: text } });
+  fireEvent.keyDown(box, { key: "Enter" });
+}
+
 test("sends to the Agent chosen in the composer", async () => {
   const { send } = await open({
     chat: chatState({ id: "c1", title: "Checkout" }),
   });
-  fireEvent.keyDown(
-    await screen.findByRole("button", { name: "Ask an Agent" }),
-    { key: "Enter" },
-  );
-  fireEvent.click(screen.getByRole("menuitem", { name: /Reviewer/ }));
-  const box = screen.getByLabelText("Message Codex");
-  fireEvent.change(box, { target: { value: "Is it safe?" } });
-  fireEvent.keyDown(box, { key: "Enter" });
+  await ask();
+  sendWords("Is it safe?");
   await waitFor(() =>
     expect(send).toHaveBeenCalledWith(
       "c1",
@@ -155,7 +162,7 @@ test("says who was asked and who answered, and who a queued message is for", asy
     [input("u1"), input("q1")],
   );
   expect(await screen.findAllByText("To Reviewer")).toHaveLength(2);
-  expect(screen.getByText("Reviewer", { selector: "p" })).toBeTruthy();
+  expect(screen.getByText("Reviewer", { selector: "strong" })).toBeTruthy();
 });
 
 test("editing a queued message keeps who it was for", async () => {
@@ -174,36 +181,24 @@ test("editing a queued message keeps who it was for", async () => {
     screen.getByRole("button", { name: "Edit in the message box" }),
   );
   expect(
-    await screen.findByRole("button", { name: "Stop asking Reviewer" }),
+    await screen.findByRole("button", {
+      name: "Sending to Reviewer. Choose an Agent",
+    }),
   ).toBeTruthy();
 });
-
-function ask() {
-  fireEvent.keyDown(screen.getByRole("button", { name: "Ask an Agent" }), {
-    key: "Enter",
-  });
-  fireEvent.click(screen.getByRole("menuitem", { name: /Reviewer/ }));
-}
 
 async function skipMemory() {
   fireEvent.click(await screen.findByRole("button", { name: "Context" }));
   fireEvent.click(await screen.findByRole("checkbox", { name: memory.body }));
 }
 
-function sendWords(text: string) {
-  const box = screen.getByLabelText("Message Codex");
-  fireEvent.change(box, { target: { value: text } });
-  fireEvent.keyDown(box, { key: "Enter" });
-}
-
 test("shows the chosen Agent's saved memory and leaves out what is unticked", async () => {
   const { send, previewContext } = await open({
     chat: chatState({ id: "c1", title: "Checkout" }),
   });
-  await screen.findByRole("button", { name: "Ask an Agent" });
   expect(screen.queryByRole("button", { name: "Context" })).toBeNull();
   expect(previewContext).not.toHaveBeenCalled();
-  ask();
+  await ask();
   await skipMemory();
   sendWords("Is it safe?");
   await waitFor(() =>
@@ -299,7 +294,9 @@ test("editing a queued message keeps what it left out", async () => {
   fireEvent.click(
     screen.getByRole("button", { name: "Edit in the message box" }),
   );
-  await screen.findByRole("button", { name: "Stop asking Reviewer" });
+  await screen.findByRole("button", {
+    name: "Sending to Reviewer. Choose an Agent",
+  });
   fireEvent.click(screen.getByRole("button", { name: "Context" }));
   expect(
     await screen.findByRole("checkbox", { name: memory.body }),
