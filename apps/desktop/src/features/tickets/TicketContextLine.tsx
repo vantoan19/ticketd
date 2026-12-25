@@ -9,7 +9,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { Bell, Check, ChevronDown, X } from "lucide-react";
+import { Bell, Check, X } from "lucide-react";
 import { TicketTagPill, TicketTagsOverflowPopover } from "./TicketTagPill";
 import { useTicketTagDisplay } from "./ticket-tag-display";
 import { tagGlyph } from "@/features/settings/tags/tag-glyphs";
@@ -340,8 +340,9 @@ export function TicketContextLine({
             trailing: rail ? (
               <DesktopIcon name="ChevronDown" size={12} />
             ) : (
-              <ChevronDown
-                aria-hidden="true"
+              <DesktopIcon
+                name="ChevronDown"
+                size={12}
                 className="ticket-context-chevron"
               />
             ),
