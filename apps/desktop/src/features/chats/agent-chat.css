@@ -752,3 +752,6 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
+.agent-results-row [data-review] > svg:first-child {
+  color: var(--muted-foreground);
+}
