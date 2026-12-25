@@ -33,7 +33,7 @@ export function AgentSourceQuote({
     SOURCE_WORDS[place.source.kind].name;
   return (
     <>
-      <div className="agent-source">
+      <div className="agent-source" data-paused={paused ? "" : undefined}>
         <button
           type="button"
           aria-label={`Show in source · ${name}`}
