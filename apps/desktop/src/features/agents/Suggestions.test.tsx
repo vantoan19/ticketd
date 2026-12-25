@@ -62,12 +62,7 @@ afterEach(cleanup);
 const onDecided = vi.fn();
 const show = (item: Proposal = proposal) =>
   render(
-    <Suggestions
-      proposals={[item]}
-      names={names}
-      onDecided={onDecided}
-      onBack={() => {}}
-    />,
+    <Suggestions proposals={[item]} names={names} onDecided={onDecided} />,
   );
 const sent = (command: string) =>
   bridge.calls.filter(([name]) => name === command).map(([, args]) => args);

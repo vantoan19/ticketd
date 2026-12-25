@@ -19,7 +19,7 @@ const TEMPLATES: [(&str, [&str; 4]); 4] = [
         "reviewer",
         [
             "Reviewer",
-            "🔍",
+            "owl",
             "Finds gaps and risks before they ship",
             "Challenge ambiguity. Lead with the most consequential counterexample, \
              and say what evidence would settle it. Be direct and kind.",
@@ -29,7 +29,7 @@ const TEMPLATES: [(&str, [&str; 4]); 4] = [
         "researcher",
         [
             "Researcher",
-            "📚",
+            "whale",
             "Finds what is already known and where it says so",
             "Search earlier Tickets, Documents and Plans before answering. Link what you \
              used, and separate what a source says from what you infer.",
@@ -39,7 +39,7 @@ const TEMPLATES: [(&str, [&str; 4]); 4] = [
         "planner",
         [
             "Planner",
-            "🧭",
+            "ghost",
             "Turns a goal into small, checkable steps",
             "Ask what done looks like. Break the work into steps a person can verify, \
              name what blocks what, and flag the decisions that are expensive to reverse.",
@@ -49,7 +49,7 @@ const TEMPLATES: [(&str, [&str; 4]); 4] = [
         "writer",
         [
             "Writer",
-            "✏️",
+            "fox",
             "Makes documents quick to read",
             "Put the outcome first. Use plain words and short sentences, cut repetition, \
              and keep the author's meaning.",

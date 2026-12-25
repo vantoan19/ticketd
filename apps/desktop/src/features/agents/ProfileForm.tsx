@@ -1,9 +1,7 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { ArrowLeft, X } from "@/lib/icons";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
-import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -20,14 +18,12 @@ import {
   type AgentChanges,
   type AgentSaved,
 } from "@/features/agents/client";
-import { MemoryList } from "@/features/agents/MemoryList";
 import { useChatClient, type HarnessOptions } from "@/features/chats/client";
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
-import type { Project } from "@/lib/api/client";
 
 const DEFAULT_MODEL = "default";
 
@@ -133,10 +129,7 @@ function Advisers({
 /** An Agent's settings: who it is, what it is told, and what it runs with. */
 export function ProfileForm({
   agent,
-  projects,
   onSaved,
-  onBack,
-  children,
   initial,
   above,
   onEdit,
@@ -145,15 +138,11 @@ export function ProfileForm({
   onEdit?: (changes: AgentChanges) => void;
   /** null creates one. */
   agent: Agent | null;
-  projects?: readonly Project[] | undefined;
   /** A proposed profile to review; none of it is saved until the person saves. */
   initial?: AgentChanges;
   /** Shown before the fields. */
   above?: ReactNode;
-  onSaved: (saved: AgentSaved) => void;
-  /** Shown under the settings. */
-  children?: ReactNode;
-  onBack: () => void;
+  onSaved?: ((saved: AgentSaved) => void) | undefined;
 }) {
   const [saved, setSaved] = useState(() => draftOfAgent(agent));
   const [draft, setDraft] = useState<Draft>(() => ({
@@ -226,7 +215,7 @@ export function ProfileForm({
         setSaved(next);
         setDraft(next);
         setKept(result.automations.length ? result.unattended_kept : null);
-        onSaved(result);
+        onSaved?.(result);
       },
       (error: unknown) => {
         setSaving(false);
@@ -235,192 +224,153 @@ export function ProfileForm({
     );
   };
 
-  const title = agent?.name ?? "New Agent";
   return (
-    <section
-      className="ticket-detail chat-pane"
-      aria-label={`${title} profile`}
+    <form
+      className="agent-fields"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (draft.name.trim() && dirty && !saving) save();
+      }}
     >
-      <div className="detail-header">
-        <div className="detail-title-group">
-          <IconButton label="Back" onClick={onBack}>
-            <ArrowLeft aria-hidden />
-          </IconButton>
-          <h2 className="chat-head-title">{title}</h2>
-        </div>
-        <div className="detail-actions">
-          <IconButton label="Close profile" onClick={onBack}>
-            <X aria-hidden />
-          </IconButton>
-        </div>
-      </div>
-      <div className="agent-form">
-        <div className="agent-column">
-          <form
-            className="agent-fields"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (draft.name.trim() && dirty && !saving) save();
-            }}
-          >
-            {above}
-            {failure && <FailureAlert size="compact" failure={failure} />}
-            {agent?.handle_ambiguous && (
-              <Alert tone="attention" size="compact">
-                <AlertDescription>
-                  Another Agent also uses @{agent.handle}. Change one of them.
-                </AlertDescription>
-              </Alert>
-            )}
-            <Field label="Name">
-              {(field) => (
-                <Input
-                  id={field}
-                  value={draft.name}
-                  onChange={(event) => set({ name: event.target.value })}
-                />
-              )}
-            </Field>
-            {agent && (
-              <Field label="Handle" hint="Used to mention this Agent.">
-                {(field) => (
-                  <Input
-                    id={field}
-                    value={draft.handle}
-                    onChange={(event) => set({ handle: event.target.value })}
-                  />
-                )}
-              </Field>
-            )}
-            <Field label="Avatar" hint="An emoji or two letters.">
-              {(field) => (
-                <Input
-                  id={field}
-                  value={draft.avatar}
-                  onChange={(event) => set({ avatar: event.target.value })}
-                />
-              )}
-            </Field>
-            <Field label="Description">
-              {(field) => (
-                <Input
-                  id={field}
-                  value={draft.description}
-                  onChange={(event) => set({ description: event.target.value })}
-                />
-              )}
-            </Field>
-            <Field label="Instructions">
-              {(field) => (
-                <Textarea
-                  id={field}
-                  value={draft.instructions}
-                  onChange={(event) =>
-                    set({ instructions: event.target.value })
-                  }
-                />
-              )}
-            </Field>
-            <Field
-              label="Preferences"
-              hint="For your own Chats. Automations don’t see these."
-            >
-              {(field) => (
-                <Textarea
-                  id={field}
-                  value={draft.preferences}
-                  onChange={(event) => set({ preferences: event.target.value })}
-                />
-              )}
-            </Field>
-            <Field label="Runs with">
-              {(field) => (
-                <Select
-                  value={draft.harness}
-                  onValueChange={(harness) => set({ harness, model: null })}
-                >
-                  <SelectTrigger id={field}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {catalog.map((entry) => (
-                      <SelectItem key={entry.id} value={entry.id}>
-                        {entry.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-            </Field>
-            <Field label="Model">
-              {(field) => (
-                <Select
-                  value={draft.model ?? DEFAULT_MODEL}
-                  onValueChange={(model) =>
-                    set({ model: model === DEFAULT_MODEL ? null : model })
-                  }
-                >
-                  <SelectTrigger id={field}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={DEFAULT_MODEL}>Default</SelectItem>
-                    {draft.model &&
-                      !models?.some((model) => model.id === draft.model) && (
-                        <SelectItem value={draft.model}>
-                          {draft.model}
-                        </SelectItem>
-                      )}
-                    {models
-                      ?.filter((model) => model.id !== DEFAULT_MODEL)
-                      .map((model) => (
-                        <SelectItem key={model.id} value={model.id}>
-                          {model.label}
-                        </SelectItem>
-                      ))}
-                  </SelectContent>
-                </Select>
-              )}
-            </Field>
-            {agent && (
-              <Advisers
-                self={agent.id}
-                chosen={draft.advisers}
-                onChange={(advisers) => set({ advisers })}
-              />
-            )}
-            {shared && automations.length > 0 && (
-              <p className="agent-hint" role="status">
-                Also changes {automations.join(", ")} from its next run.
-              </p>
-            )}
-            {kept && (
-              <Alert tone="attention" size="compact">
-                <AlertDescription>
-                  Automations keep the Chat app they had. {kept}
-                </AlertDescription>
-              </Alert>
-            )}
-            <div>
-              <Button
-                type="submit"
-                disabled={!draft.name.trim() || !dirty || saving}
-              >
-                {agent ? "Save" : "Create"}
-              </Button>
-            </div>
-          </form>
-          {agent && (
-            <MemoryList
-              agentId={agent.id}
-              name={agent.name}
-              harness={agent.runs_with.harness}
-              projects={projects}
+      {above}
+      {failure && <FailureAlert size="compact" failure={failure} />}
+      {agent?.handle_ambiguous && (
+        <Alert tone="attention" size="compact">
+          <AlertDescription>
+            Another Agent also uses @{agent.handle}. Change one of them.
+          </AlertDescription>
+        </Alert>
+      )}
+      <Field label="Name">
+        {(field) => (
+          <Input
+            id={field}
+            value={draft.name}
+            onChange={(event) => set({ name: event.target.value })}
+          />
+        )}
+      </Field>
+      {agent && (
+        <Field label="Handle" hint="Used to mention this Agent.">
+          {(field) => (
+            <Input
+              id={field}
+              value={draft.handle}
+              onChange={(event) => set({ handle: event.target.value })}
             />
           )}
-          {children}
-        </div>
+        </Field>
+      )}
+      <Field label="Avatar" hint="An emoji or two letters.">
+        {(field) => (
+          <Input
+            id={field}
+            value={draft.avatar}
+            onChange={(event) => set({ avatar: event.target.value })}
+          />
+        )}
+      </Field>
+      <Field label="Description">
+        {(field) => (
+          <Input
+            id={field}
+            value={draft.description}
+            onChange={(event) => set({ description: event.target.value })}
+          />
+        )}
+      </Field>
+      <Field label="Instructions">
+        {(field) => (
+          <Textarea
+            id={field}
+            value={draft.instructions}
+            onChange={(event) => set({ instructions: event.target.value })}
+          />
+        )}
+      </Field>
+      <Field
+        label="Preferences"
+        hint="For your own Chats. Automations don’t see these."
+      >
+        {(field) => (
+          <Textarea
+            id={field}
+            value={draft.preferences}
+            onChange={(event) => set({ preferences: event.target.value })}
+          />
+        )}
+      </Field>
+      <Field label="Runs with">
+        {(field) => (
+          <Select
+            value={draft.harness}
+            onValueChange={(harness) => set({ harness, model: null })}
+          >
+            <SelectTrigger id={field}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {catalog.map((entry) => (
+                <SelectItem key={entry.id} value={entry.id}>
+                  {entry.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+      </Field>
+      <Field label="Model">
+        {(field) => (
+          <Select
+            value={draft.model ?? DEFAULT_MODEL}
+            onValueChange={(model) =>
+              set({ model: model === DEFAULT_MODEL ? null : model })
+            }
+          >
+            <SelectTrigger id={field}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={DEFAULT_MODEL}>Default</SelectItem>
+              {draft.model &&
+                !models?.some((model) => model.id === draft.model) && (
+                  <SelectItem value={draft.model}>{draft.model}</SelectItem>
+                )}
+              {models
+                ?.filter((model) => model.id !== DEFAULT_MODEL)
+                .map((model) => (
+                  <SelectItem key={model.id} value={model.id}>
+                    {model.label}
+                  </SelectItem>
+                ))}
+            </SelectContent>
+          </Select>
+        )}
+      </Field>
+      {agent && (
+        <Advisers
+          self={agent.id}
+          chosen={draft.advisers}
+          onChange={(advisers) => set({ advisers })}
+        />
+      )}
+      {shared && automations.length > 0 && (
+        <p className="agent-hint" role="status">
+          Also changes {automations.join(", ")} from its next run.
+        </p>
+      )}
+      {kept && (
+        <Alert tone="attention" size="compact">
+          <AlertDescription>
+            Automations keep the Chat app they had. {kept}
+          </AlertDescription>
+        </Alert>
+      )}
+      <div>
+        <Button type="submit" disabled={!draft.name.trim() || !dirty || saving}>
+          {agent ? "Save" : "Create"}
+        </Button>
       </div>
-    </section>
+    </form>
   );
 }

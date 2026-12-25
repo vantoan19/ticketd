@@ -93,7 +93,7 @@ impl ContextSectionKind {
         }
     }
 
-    fn parse(value: &str) -> Result<Self, Error> {
+    pub(crate) fn parse(value: &str) -> Result<Self, Error> {
         match value {
             "agent_defaults" => Ok(Self::AgentDefaults),
             "memory" => Ok(Self::Memory),

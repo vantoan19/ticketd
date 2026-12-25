@@ -6,10 +6,11 @@ import { IconButton } from "@/components/ui/icon-button";
 import {
   agentsClient,
   type AgentChanges,
-  type AgentSaved,
   type AgentTemplate,
 } from "@/features/agents/client";
+import { AgentPage } from "@/features/agents/AgentPage";
 import { ProfileForm } from "@/features/agents/ProfileForm";
+import type { OpenAgents } from "@/features/agents/route";
 import {
   describeJobRequest,
   proposedProfile,
@@ -37,14 +38,10 @@ const EMPTY: {
  */
 export function NewAgent({
   projects,
-  single,
-  onSaved,
-  onBack,
+  go,
 }: {
   projects?: readonly Project[] | undefined;
-  single: boolean;
-  onSaved: (saved: AgentSaved) => void;
-  onBack: () => void;
+  go: OpenAgents;
 }) {
   const [templates, setTemplates] = useState<AgentTemplate[]>([]);
   const [held, hold] = useKept("agent:new", EMPTY);
@@ -78,7 +75,6 @@ export function NewAgent({
       <DraftChat
         chatId={chatId}
         projects={projects}
-        single={single}
         onStarted={(chatId) => hold({ ...held, chatId })}
         onReview={propose}
         onBack={() => setDrafting(false)}
@@ -86,60 +82,63 @@ export function NewAgent({
     );
 
   return (
-    <ProfileForm
-      key={held.version}
-      agent={null}
-      initial={held.profile}
-      onEdit={(profile) => hold({ ...held, profile })}
-      onSaved={(saved) => {
-        discard();
-        onSaved(saved);
-      }}
-      onBack={onBack}
-      above={
-        <div className="agent-starts" role="group" aria-label="Start from">
-          <span className="agent-hint">Start from</span>
-          {templates.map((template) => (
+    <AgentPage
+      label="New Agent"
+      back={{ label: "Agents", onClick: () => go({ page: "directory" }) }}
+      title={<strong>New Agent</strong>}
+    >
+      <ProfileForm
+        key={held.version}
+        agent={null}
+        initial={held.profile}
+        onEdit={(profile) => hold({ ...held, profile })}
+        onSaved={(saved) => {
+          discard();
+          go({ page: "overview", agentId: saved.agent.id });
+        }}
+        above={
+          <div className="agent-starts" role="group" aria-label="Start from">
+            <span className="agent-hint">Start from</span>
+            {templates.map((template) => (
+              <Button
+                key={template.id}
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => propose(template.profile as AgentChanges)}
+              >
+                {template.profile.name}
+              </Button>
+            ))}
             <Button
-              key={template.id}
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => propose(template.profile as AgentChanges)}
+              onClick={() => setDrafting(true)}
             >
-              {template.profile.name}
+              {chatId ? "Back to the Chat" : "Describe the job"}
             </Button>
-          ))}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setDrafting(true)}
-          >
-            {chatId ? "Back to the Chat" : "Describe the job"}
-          </Button>
-          {begun && (
-            <Button type="button" variant="ghost" size="sm" onClick={discard}>
-              Discard
-            </Button>
-          )}
-        </div>
-      }
-    />
+            {begun && (
+              <Button type="button" variant="ghost" size="sm" onClick={discard}>
+                Discard
+              </Button>
+            )}
+          </div>
+        }
+      />
+    </AgentPage>
   );
 }
 
 function DraftChat({
   chatId,
   projects,
-  single,
   onStarted,
   onReview,
   onBack,
 }: {
   chatId: string | null;
   projects?: readonly Project[] | undefined;
-  single: boolean;
   onStarted: (chatId: string) => void;
   onReview: (profile: AgentChanges) => void;
   onBack: () => void;
@@ -152,11 +151,9 @@ function DraftChat({
     onClose: onBack,
     crumb: (
       <div className="agent-home-head">
-        {single && (
-          <IconButton label="Back to the profile" onClick={onBack}>
-            <ArrowLeft aria-hidden />
-          </IconButton>
-        )}
+        <IconButton label="Back to the profile" onClick={onBack}>
+          <ArrowLeft aria-hidden />
+        </IconButton>
         <span className="agent-home-name">New Agent</span>
       </div>
     ),

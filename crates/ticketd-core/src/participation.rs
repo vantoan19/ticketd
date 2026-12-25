@@ -18,7 +18,9 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
 pub(crate) mod chat;
+mod work;
 pub use chat::{ChatAgentChoice, ChatAgentElsewhere, ChatAgentInput, ChatAgents, ChatInputSkips};
+pub use work::{AgentWork, MessageReference, MessageReferences};
 
 use crate::format::{
     ChangeToken::Unchanged, Storage, Table, add_column_if_missing, named::Migration,

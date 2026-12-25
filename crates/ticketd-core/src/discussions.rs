@@ -737,6 +737,21 @@ fn find(conn: &Connection, id: &str) -> Result<Discussion, Error> {
     .ok_or_else(|| Error::DiscussionNotFound(id.to_owned()))
 }
 
+/// The record a discussion is on and the words it is about, without reading the record.
+pub(crate) fn asked_place(
+    conn: &Connection,
+    id: &str,
+) -> Result<Option<(DiscussionSource, Option<String>)>, Error> {
+    match find(conn, id) {
+        Ok(found) => Ok(Some((
+            found.source,
+            found.anchor.map(|anchor| anchor.quote),
+        ))),
+        Err(Error::DiscussionNotFound(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 fn get(conn: &Connection, id: &str) -> Result<Discussion, Error> {
     let mut discussion = find(conn, id)?;
     let view = view(conn, &discussion.source)?;

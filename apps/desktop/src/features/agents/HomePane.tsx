@@ -20,13 +20,14 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { AgentMark } from "@/features/agents/AgentMark";
+import { AgentFace } from "@/features/agents/AgentFace";
 import {
   agentsClient,
   type Agent,
   type AgentHome,
 } from "@/features/agents/client";
 import { memoryClient } from "@/features/agents/memory";
+import type { OpenAgents } from "@/features/agents/route";
 import { MemoryForm } from "@/features/agents/MemoryForm";
 import { HomeSuggestions } from "@/features/agents/MemoryList";
 import { ChatDetail } from "@/features/chats/ChatDetail";
@@ -53,17 +54,15 @@ const ignore = () => {};
  */
 export function HomePane({
   agent,
-  single,
   projects,
-  onProfile,
-  onBack,
+  go,
 }: {
   agent: Agent;
-  single: boolean;
   projects?: readonly Project[] | undefined;
-  onProfile: () => void;
-  onBack: () => void;
+  go: OpenAgents;
 }) {
+  const onBack = () => go({ page: "directory" });
+  const onProfile = () => go({ page: "overview", agentId: agent.id });
   const [home, setHome] = useState<AgentHome | null>(null);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [over, setOver] = useState<Over | null>(null);
@@ -89,12 +88,10 @@ export function HomePane({
 
   const head = (
     <div className="agent-home-head">
-      {single && (
-        <IconButton label="Back to Agents" onClick={onBack}>
-          <ArrowLeft aria-hidden />
-        </IconButton>
-      )}
-      <AgentMark agent={agent} />
+      <IconButton label="Back to Agents" onClick={onBack}>
+        <ArrowLeft aria-hidden />
+      </IconButton>
+      <AgentFace agent={agent} size={20} />
       <span className="agent-home-name">{agent.name}</span>
       <IconButton label={`${agent.name} profile`} onClick={onProfile}>
         <SlidersHorizontal aria-hidden />

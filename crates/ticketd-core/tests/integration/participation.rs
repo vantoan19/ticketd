@@ -1760,3 +1760,92 @@ fn the_preview_of_typed_words_says_the_source_changed_and_names_the_advisers_as_
     assert!(preview.iter().any(|s| s.id.ends_with(":source-changed")));
     assert!(preview.iter().any(|s| s.id.ends_with(":advisers")));
 }
+
+#[test]
+fn agent_work_names_the_place_and_the_question_newest_first() {
+    let mut f = fixture();
+    let first = f.ask("request-1", "Can it charge twice?");
+    let second = f.ask("request-2", "And if it succeeded?");
+
+    let work = f.workspace.agent_work(10).unwrap();
+
+    let listed: Vec<(&str, &str)> = work
+        .iter()
+        .map(|item| (item.request.id.as_str(), item.question.as_str()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (second.id.as_str(), "And if it succeeded?"),
+            (first.id.as_str(), "Can it charge twice?"),
+        ]
+    );
+    assert_eq!(work[0].source, DiscussionSource::document(&f.document));
+    assert_eq!(work[0].title.as_deref(), Some("Spec"));
+    assert_eq!(work[0].passage.as_deref(), Some("retry automatically"));
+    assert_eq!(work[0].ticket_reference, None);
+    assert_eq!(f.workspace.agent_work(1).unwrap().len(), 1);
+}
+
+#[test]
+fn agent_work_on_a_ticket_carries_its_reference() {
+    let mut f = fixture();
+    let ticket = f.ticket();
+    f.discuss(&DiscussionSource::ticket(&ticket.id), None);
+    f.ask("request-1", "What is missing?");
+
+    let work = f.workspace.agent_work(10).unwrap();
+
+    assert_eq!(work[0].title.as_deref(), Some(ticket.title.as_str()));
+    assert_eq!(
+        work[0].ticket_reference.as_deref(),
+        Some(ticket.reference.as_str())
+    );
+    assert_eq!(work[0].passage, None);
+}
+
+#[test]
+fn a_message_lists_what_it_supplied_and_a_changed_memory_loses_its_words() {
+    let mut f = fixture();
+    let memory = f.teach("Use USD in payment examples.");
+    let sent = f.deliver("request-1", Vec::new());
+    let chat = f.workspace.agent_work(1).unwrap()[0]
+        .request
+        .chat_id
+        .clone();
+
+    let listed = f.workspace.chat_message_references(&chat).unwrap();
+
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].agent_id, f.agent);
+    let ids = |items: &[ticketd_core::MessageReference]| -> Vec<String> {
+        items.iter().map(|item| item.section_id.clone()).collect()
+    };
+    let expected: Vec<String> = sent
+        .sections
+        .iter()
+        .map(|section| section.id.clone())
+        .collect();
+    assert_eq!(ids(&listed[0].items), expected);
+    let words = |items: &[ticketd_core::MessageReference]| {
+        items
+            .iter()
+            .find(|item| item.kind == ContextSectionKind::Memory)
+            .and_then(|item| item.memory.clone())
+    };
+    assert_eq!(
+        words(&listed[0].items).as_deref(),
+        Some("Use USD in payment examples.")
+    );
+
+    f.workspace
+        .edit_agent_memory(
+            &memory,
+            "Use EUR in payment examples.",
+            MemoryScope::AllProjects,
+        )
+        .unwrap();
+    let after = f.workspace.chat_message_references(&chat).unwrap();
+    assert_eq!(ids(&after[0].items), expected);
+    assert_eq!(words(&after[0].items), None);
+}

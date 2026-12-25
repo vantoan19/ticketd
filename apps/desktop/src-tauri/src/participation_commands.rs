@@ -6,13 +6,16 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use ticketd_core::{
-    AgentRequest, ChangeRequest, ChangeTarget, ChatAgents, ChatLink, ContextSection,
-    DiscussionHistory, DiscussionOutcome, DiscussionSource, NewSelection,
+    AgentRequest, AgentWork, ChangeRequest, ChangeTarget, ChatAgents, ChatLink, ContextSection,
+    DiscussionHistory, DiscussionOutcome, DiscussionSource, MessageReferences, NewSelection,
 };
 
 use super::{BridgeFailure, open_workspace};
 use crate::chat_commands::ChatBridge;
 use crate::chats::{AgentSend, ChatFailure, FileAsk, LinkRef, asked_on};
+
+/// Enough recent questions to fill every list; older ones are found in their discussion.
+const AGENT_WORK: u32 = 200;
 
 /// The discussion a Chat answers, and the record it leads back to.
 #[derive(Debug, Clone, Serialize)]
@@ -73,6 +76,22 @@ fn agent_context_preview(
 fn discussion_agent_requests(discussion_id: String) -> Result<Vec<AgentRequest>, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| workspace.agent_requests(&discussion_id))
+        .map_err(BridgeFailure::from)
+}
+
+/// What saved Agents were asked from discussions on this computer, newest first.
+#[tauri::command]
+fn agent_work() -> Result<Vec<AgentWork>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.agent_work(AGENT_WORK))
+        .map_err(BridgeFailure::from)
+}
+
+/// What each addressed message of a Chat supplied.
+#[tauri::command]
+fn chat_message_references(chat_id: String) -> Result<Vec<MessageReferences>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.chat_message_references(&chat_id))
         .map_err(BridgeFailure::from)
 }
 
@@ -200,6 +219,8 @@ command_family![
     discussion_agent_requests: blocking,
     discussion_history: blocking,
     chat_source: blocking,
+    agent_work: blocking,
+    chat_message_references: blocking,
     discussion_change_requests: blocking,
     discussion_record_change: blocking,
     chat_agents: blocking,

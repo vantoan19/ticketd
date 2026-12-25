@@ -148,6 +148,11 @@ import {
 } from "@/features/tabs";
 import { useNativeTabsShortcut } from "@/features/tabs/use-tabs-shortcuts";
 import { ChatPresentationVisible } from "@/features/chats/use-arrivals";
+import {
+  agentRouteKey,
+  agentRouteOf,
+  type AgentRoute,
+} from "@/features/agents/route";
 import { RunNavigation } from "@/features/automations/navigation";
 import { useAutomationNotifications } from "@/features/automations/useAutomationNotifications";
 import { useChatFeature } from "@/features/chats/use-chats";
@@ -496,8 +501,11 @@ function AppContent() {
         }),
       );
     }
-    nav.goTo(next);
+    // Agents in the sidebar is always the directory, as Projects is its list.
+    nav.goTo(next, next === "agents" ? { key: "directory" } : {});
   };
+  const openAgents = (route: AgentRoute) =>
+    nav.openRecord("agents", { key: agentRouteKey(route) });
   function reviewProjectSource(projectId: string, connection?: string) {
     setProjectSource({
       mode: "review",
@@ -2232,7 +2240,13 @@ function AppContent() {
                                           <ChatPresentationVisible
                                             value={graphOrigin === null}
                                           >
-                                            <AgentsView projects={projects} />
+                                            <AgentsView
+                                              projects={projects}
+                                              route={agentRouteOf(
+                                                nav.place.key,
+                                              )}
+                                              onRoute={openAgents}
+                                            />
                                           </ChatPresentationVisible>
                                         </div>
                                       )}

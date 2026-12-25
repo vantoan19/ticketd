@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft } from "@/lib/icons";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureAlert } from "@/components/ui/failure-alert";
-import { IconButton } from "@/components/ui/icon-button";
 import { changeLines, type Names } from "@/features/agents/change-lines";
 import {
   proposalsClient,
@@ -176,38 +174,24 @@ export function Suggestions({
   proposals,
   names,
   onDecided,
-  onBack,
 }: {
   proposals: readonly Proposal[];
   names: Names;
   onDecided: () => void;
-  onBack: () => void;
 }) {
   return (
-    <section className="ticket-detail chat-pane" aria-label="Suggestions">
-      <div className="detail-header">
-        <div className="detail-title-group">
-          <IconButton label="Back" onClick={onBack}>
-            <ArrowLeft aria-hidden />
-          </IconButton>
-          <h2 className="chat-head-title">Suggestions</h2>
-        </div>
-      </div>
-      <div className="agent-form">
-        <div className="agent-column">
-          {proposals.length === 0 && (
-            <EmptyState size="hint" description="Nothing waits for you." />
-          )}
-          {proposals.map((proposal) => (
-            <Suggestion
-              key={proposal.id}
-              proposal={proposal}
-              names={names}
-              onDecided={onDecided}
-            />
-          ))}
-        </div>
-      </div>
+    <section aria-label="Suggestions">
+      {proposals.length === 0 && (
+        <EmptyState size="hint" description="Nothing waits for you." />
+      )}
+      {proposals.map((proposal) => (
+        <Suggestion
+          key={proposal.id}
+          proposal={proposal}
+          names={names}
+          onDecided={onDecided}
+        />
+      ))}
     </section>
   );
 }
