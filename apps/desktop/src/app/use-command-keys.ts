@@ -8,6 +8,7 @@ export type GoTo =
   | "chats"
   | "automations"
   | "documents"
+  | "artifacts"
   | "attachments"
   | "projects"
   | "plans"

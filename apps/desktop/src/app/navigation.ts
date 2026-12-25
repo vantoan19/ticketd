@@ -8,6 +8,7 @@ import {
   FILES_PLACE_KEY,
   type FilesPlace,
 } from "@/features/attachments/files-place";
+import type { ArtifactsPlace } from "@/features/artifacts/artifacts-place";
 import {
   ALL_TICKETS,
   type InboxPlace,
@@ -42,6 +43,7 @@ const DESTINATION_NAMES = {
   settings: "Settings",
   inbox: "Inbox",
   documents: "Documents",
+  artifacts: "Artifacts",
   attachments: "Files",
   chats: "Chats",
   automations: "Automations",
@@ -78,7 +80,8 @@ export interface WayBack extends Origin {
  */
 export interface Places {
   tickets: TicketsPlace;
-  /** Files: the sidebar item is named `attachments`. */
+  artifacts: ArtifactsPlace;
+  /** Files: the destination is named `attachments`. */
   attachments: FilesPlace;
   documents: DocumentsPlace;
   inbox: InboxPlace;

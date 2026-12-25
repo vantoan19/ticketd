@@ -9,7 +9,11 @@ import type { Preview } from "./use-attachment-preview";
 
 export function useHistoricalPreview(
   preview: Preview,
-  selection: AttachmentRevision | undefined,
+  selection:
+    | (Pick<AttachmentRevision, "id" | "filename"> & {
+        label?: AttachmentRevision["label"];
+      })
+    | undefined,
   active = true,
 ) {
   const scope = useWorkspaceScope();

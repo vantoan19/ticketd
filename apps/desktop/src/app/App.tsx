@@ -171,6 +171,11 @@ const WorkspaceGraph = lazyView(() =>
 const Documents = lazyView(() =>
   import("@/features/documents/Documents").then((module) => module.Documents),
 );
+const ArtifactsPage = lazyView(() =>
+  import("@/features/artifacts/ArtifactsPage").then(
+    (module) => module.ArtifactsPage,
+  ),
+);
 const AttachmentLibrary = lazyView(() =>
   import("@/features/attachments/AttachmentLibrary").then(
     (module) => module.AttachmentLibrary,
@@ -1952,6 +1957,35 @@ function AppContent() {
                                                 nav.back();
                                               },
                                             })}
+                                          />
+                                        )}
+                                      {view === "artifacts" &&
+                                        graphOrigin === null && (
+                                          <ArtifactsPage
+                                            places={nav.places}
+                                            links={{
+                                              ticket: (reference) => {
+                                                openExternal(reference);
+                                                nav.openRecord("tickets", {
+                                                  key: ticketsKey,
+                                                  record: reference,
+                                                  from: placeName,
+                                                });
+                                              },
+                                              plan: (id) => {
+                                                scope("all", "all", id);
+                                                nav.goTo("tickets");
+                                              },
+                                              document: (id) => {
+                                                setDocumentTarget({
+                                                  id,
+                                                  key: ++documentTargetKey.current,
+                                                });
+                                                nav.openRecord("documents", {
+                                                  record: id,
+                                                });
+                                              },
+                                            }}
                                           />
                                         )}
                                       {view === "attachments" &&

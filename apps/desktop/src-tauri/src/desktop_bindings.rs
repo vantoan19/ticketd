@@ -13,10 +13,10 @@ use ticketd_core as core;
 use ts_rs::{Config, ExportError, TS};
 
 use crate::{
-    BridgeFailure, attachment_commands, automation_commands, browser, chat_commands, chat_view,
-    chats, drive_commands, folder_probe, quick_capture, quick_capture_prefs, restore_points,
-    review_commands, screen_capture, source_commands, sync_commands, terminal, ticket_agents,
-    upgrade_progress, worktree_storage_commands,
+    BridgeFailure, artifact_commands, attachment_commands, automation_commands, browser,
+    chat_commands, chat_view, chats, drive_commands, folder_probe, quick_capture,
+    quick_capture_prefs, restore_points, review_commands, screen_capture, source_commands,
+    sync_commands, terminal, ticket_agents, upgrade_progress, worktree_storage_commands,
 };
 
 fn export_bindings(config: &Config) -> Result<(), ExportError> {
@@ -87,6 +87,17 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::PlanFeedEntry,
         core::PlanUpdate,
         core::PlanTicketMove,
+    );
+
+    // Artifacts.
+    export!(
+        core::ArtifactView,
+        core::ArtifactViewVersion,
+        core::ArtifactSaveOptions,
+        artifact_commands::ArtifactSourceInput,
+        artifact_commands::ArtifactSaveInput,
+        artifact_commands::ArtifactEditInput,
+        artifact_commands::ArtifactVersionSave,
     );
 
     // Sources, GitHub, and refresh events.

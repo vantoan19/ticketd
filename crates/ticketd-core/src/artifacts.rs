@@ -27,12 +27,17 @@ use crate::{
 
 pub(crate) mod release;
 mod review;
+mod view;
 pub use release::{
     ArtifactCleanup, ArtifactCleanupStatus, ArtifactKeptMember, ArtifactProtection,
     ArtifactProtectionCode, ArtifactRelease, ArtifactReleaseOutcome, ArtifactReleaseStatus,
     ArtifactVersionCleanup,
 };
 pub use review::{ArtifactAcceptance, ArtifactAvailability, ArtifactReview, MissingArtifactMember};
+pub use view::{
+    ArtifactContinuation, ArtifactSaveOptions, ArtifactView, ArtifactViewApproval,
+    ArtifactViewFile, ArtifactViewLink, ArtifactViewVersion,
+};
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
@@ -131,6 +136,7 @@ pub(crate) const STORAGE: Storage = Storage {
 };
 
 /// What the whole deliverable is. A member's own format selects its viewer.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ArtifactType {

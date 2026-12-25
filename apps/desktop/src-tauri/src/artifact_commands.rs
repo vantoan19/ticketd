@@ -1,0 +1,172 @@
+//! Artifacts: deliverables saved as complete versions of exact Files.
+
+use crate::{BridgeFailure, open_workspace};
+use serde::{Deserialize, Serialize};
+use ticketd_core::{
+    ArtifactEdit, ArtifactSaveOptions, ArtifactSaveStatus, ArtifactSource, ArtifactType,
+    ArtifactView, ArtifactViewVersion, NewArtifact, NewArtifactMember,
+};
+
+/// Where a saved File comes from: one the Workspace already manages, or one chosen on disk.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum ArtifactSourceInput {
+    File { id: String },
+    Path { path: String },
+}
+
+impl From<ArtifactSourceInput> for ArtifactSource {
+    fn from(source: ArtifactSourceInput) -> Self {
+        match source {
+            ArtifactSourceInput::File { id } => Self::File { id, revision: None },
+            ArtifactSourceInput::Path { path } => Self::Path(path.into()),
+        }
+    }
+}
+
+/// A new Artifact of one File.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Deserialize)]
+pub(crate) struct ArtifactSaveInput {
+    title: String,
+    artifact_type: ArtifactType,
+    source: ArtifactSourceInput,
+}
+
+/// A change to an Artifact that adds no version.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Deserialize)]
+pub(crate) struct ArtifactEditInput {
+    title: Option<String>,
+    summary: Option<String>,
+    #[serde(default)]
+    add_tags: Vec<String>,
+    #[serde(default)]
+    remove_tags: Vec<String>,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Serialize)]
+pub(crate) struct ArtifactVersionSave {
+    /// `saved`, `unchanged`, or `conflict` when a newer version is current.
+    #[cfg_attr(test, ts(type = "\"saved\" | \"unchanged\" | \"conflict\""))]
+    status: ArtifactSaveStatus,
+    view: ArtifactView,
+}
+
+#[tauri::command]
+fn artifact_open(id: String, version_id: Option<String>) -> Result<ArtifactView, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.artifact_view(&id, version_id.as_deref()))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn artifact_versions(id: String) -> Result<Vec<ArtifactViewVersion>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.artifact_view_versions(&id))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn artifact_save_options(
+    source: ArtifactSourceInput,
+) -> Result<ArtifactSaveOptions, BridgeFailure> {
+    match source {
+        ArtifactSourceInput::File { id } => open_workspace()
+            .and_then(|w| w.artifact_save_options(&id))
+            .map_err(BridgeFailure::from),
+        ArtifactSourceInput::Path { path } => {
+            let filename = std::path::Path::new(&path)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .ok_or_else(|| BridgeFailure::plain("Choose a file."))?;
+            Ok(ArtifactSaveOptions {
+                suggested_type: ArtifactType::suggest(&filename),
+                filename,
+                owner: None,
+                continuations: Vec::new(),
+            })
+        }
+    }
+}
+
+#[tauri::command]
+fn save_artifact(
+    request_id: String,
+    input: ArtifactSaveInput,
+) -> Result<ArtifactView, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| {
+            let saved = w.save_artifact(
+                &request_id,
+                NewArtifact {
+                    title: input.title,
+                    summary: None,
+                    artifact_type: input.artifact_type,
+                    members: vec![NewArtifactMember {
+                        name: None,
+                        role: "primary".into(),
+                        source: input.source.into(),
+                    }],
+                    primary: None,
+                    agent: None,
+                    alternative_of: None,
+                },
+            )?;
+            w.artifact_view(&saved.id, None)
+        })
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn add_artifact_version(
+    request_id: String,
+    id: String,
+    expected_version_id: String,
+    source: ArtifactSourceInput,
+) -> Result<ArtifactVersionSave, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| {
+            let save = w.replace_artifact_primary(
+                &request_id,
+                &id,
+                &expected_version_id,
+                source.into(),
+                None,
+            )?;
+            Ok(ArtifactVersionSave {
+                status: save.status,
+                view: w.artifact_view(&id, None)?,
+            })
+        })
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn edit_artifact(id: String, edit: ArtifactEditInput) -> Result<ArtifactView, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| {
+            w.edit_artifact(
+                &id,
+                ArtifactEdit {
+                    title: edit.title,
+                    summary: edit.summary,
+                    add_tags: edit.add_tags,
+                    remove_tags: edit.remove_tags,
+                },
+            )?;
+            w.artifact_view(&id, None)
+        })
+        .map_err(BridgeFailure::from)
+}
+
+command_family![
+    artifact_open: blocking,
+    artifact_versions: blocking,
+    artifact_save_options: blocking,
+    save_artifact: blocking,
+    add_artifact_version: blocking,
+    edit_artifact: blocking,
+];
