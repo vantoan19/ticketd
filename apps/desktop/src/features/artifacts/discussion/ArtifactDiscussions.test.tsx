@@ -427,3 +427,53 @@ describe("Artifact discussions", () => {
     expect(screen.queryByRole("button", { name: "Show place" })).toBeNull();
   });
 });
+
+const DESIGN_PLACE = {
+  kind: "design" as const,
+  screen: "payment",
+  state: "checking",
+  flow: "slow",
+  step: 2,
+  title: "Checking payment",
+  selector: "button",
+  words: "Pay again",
+  control: true,
+  x: 8000,
+  y: 9200,
+  width: 0,
+  height: 0,
+};
+const SLIDE = { kind: "slide" as const, number: 2, id: 257, title: "Coast" };
+const CELLS = {
+  kind: "cells" as const,
+  sheet_id: 1,
+  sheet: "Orders",
+  range: "D2:D4",
+};
+
+describe("comments on a Design, a slide and cells", () => {
+  test.each([
+    [
+      DESIGN_PLACE,
+      { kind: "screen", id: "checking", flow: "slow", focus: true },
+    ],
+    [SLIDE, { kind: "slide", number: 2, id: 257 }],
+    [CELLS, { kind: "range", sheet: "Orders", range: "D2:D4" }],
+  ])(
+    "opens the reviewed place on the way back from a Chat",
+    async (locator, place) => {
+      listed(discussion("d1", "Why?", {}, locator));
+      render(<Harness version={2} />);
+
+      returnToDiscussion({ sourceId: "artifact-1", discussionId: "d1" });
+
+      await waitFor(() =>
+        expect(onShowPlace).toHaveBeenCalledWith({
+          versionId: "version-1",
+          member: "cover.png",
+          place,
+        }),
+      );
+    },
+  );
+});

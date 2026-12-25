@@ -404,10 +404,16 @@
 }
 .design-bar > span + span::before {
   width: 1px;
-  height: 15px;
-  margin: 0 6px;
-  background: var(--input);
+  height: 28px;
+  margin: 0 6px 0 8px;
+  background: var(--border);
   content: "";
+}
+/* Fit stands closer to the zoom than the tools do. */
+.design-bar > span + span + span::before {
+  height: 15px;
+  margin: 0 2px 0 4px;
+  background: var(--input);
 }
 .design-bar .ui-button {
   color: var(--icon-foreground);
