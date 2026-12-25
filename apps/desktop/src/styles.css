@@ -4881,8 +4881,13 @@ kbd,
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* A narrow palette gives the words around a match a second line. */
+/* A narrow palette wraps a long title and gives the words around a match a
+   second line. */
 @media (max-width: 540px) {
+  [data-variant="palette"] [data-slot="command-item"] > .truncate {
+    text-overflow: clip;
+    white-space: normal;
+  }
   .ui-palette-passage {
     display: -webkit-box;
     -webkit-box-orient: vertical;
