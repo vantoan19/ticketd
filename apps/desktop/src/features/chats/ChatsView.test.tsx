@@ -3904,7 +3904,13 @@ test("usage limit waiting card lets you opt in to continue once, hides Continue 
     const card = await screen.findByRole("alert");
     expect(card.textContent).toContain("Codex reached your usage limit");
     expect(card.textContent).toContain(`Resets at ${sameClock}`);
-    // Fact appears once on the card.
+    // Fact appears once on the card, in WaitingCardHead's right-aligned time slot.
+    expect(card.querySelector(".chat-request-age")?.textContent).toBe(
+      `Resets at ${sameClock}`,
+    );
+    expect(
+      card.querySelector('[data-slot="alert-description"]')?.textContent,
+    ).not.toContain("Resets ");
     expect(card.textContent?.split(`Resets at ${sameClock}`)).toHaveLength(2);
     const buttons = within(card).getAllByRole("button");
     expect(buttons.map((b) => b.textContent)).toEqual([

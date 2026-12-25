@@ -1631,6 +1631,7 @@ export function createMockChatClient(
             chat_id: source.chat.id,
             title: source.chat.title,
             message_id: sourceMsg.id,
+            retention: source.chat.retention,
             available: source.chat.retention !== "trashed",
           },
         }),

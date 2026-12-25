@@ -10640,7 +10640,19 @@ async fn branch_from_message_copies_setup_links_and_attachments_without_copying_
         .expect("continued_from populated");
     assert_eq!(continued.chat_id, source_id);
     assert_eq!(continued.message_id, u2.id);
+    assert_eq!(continued.retention, "active");
     assert!(continued.available);
+    // Archiving the source keeps `available: true` and reports `retention: "archived"`.
+    f.core().set_chat_archived(&source_id, true).unwrap();
+    let (archived_opened, _) = f.open(&branched.chat_id).await;
+    let archived_continued = archived_opened
+        .snapshot
+        .chat
+        .continued_from
+        .expect("continued_from populated for archived source");
+    assert!(archived_continued.available);
+    assert_eq!(archived_continued.retention, "archived");
+    f.core().set_chat_archived(&source_id, false).unwrap();
     // Earlier messages are NOT copied.
     assert!(
         !opened

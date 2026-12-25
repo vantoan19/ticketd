@@ -386,6 +386,7 @@ export function discardChatDrafts(client: ChatClient) {
   discardSubAgentDrafts(client);
   discardSubAgentLinkWrites(client);
   arrivals.clear();
+  arrivalFailures.clear();
   clearQuoteDrafts();
 }
 
@@ -404,3 +405,5 @@ export function draftOf(client: ChatClient, id: string): ComposerDraft {
 
 /** Why a first message was carried into a Chat, shown once when it opens. */
 export const arrivals = new Map<string, string>();
+/** Structured send failure carried into a newly branched Chat, shown once with Details. */
+export const arrivalFailures = new Map<string, FailureDescription>();

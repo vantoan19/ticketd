@@ -757,15 +757,23 @@ test("editing an earlier message branches into a new Chat, restores drafts on ca
     screen.getByRole<HTMLTextAreaElement>("textbox", { name: /Codex$/ }).value,
   ).toBe("My unsent draft");
 
-  // Re-open Edit, simulate failure -> keeps edited text & kept attachments and shows reason in WaitingCard.
+  // Re-open Edit, simulate failure -> keeps edited text & kept attachments and shows reason in WaitingCard with Details toggle.
   fireEvent.click(screen.getByRole("button", { name: "Edit message" }));
   const editedBox = screen.getByRole<HTMLTextAreaElement>("textbox", {
     name: /Codex$/,
   });
   fireEvent.change(editedBox, { target: { value: "Second prompt edited" } });
-  branchSpy.mockRejectedValueOnce(new Error("Fork point unavailable"));
+  branchSpy.mockRejectedValueOnce(
+    new Error("workspace database error: Fork point unavailable"),
+  );
   fireEvent.click(screen.getByRole("button", { name: "Send in new Chat" }));
   expect(await screen.findByText(/Fork point unavailable/)).toBeTruthy();
+  const errorCard = screen.getByRole("alert");
+  expect(errorCard.textContent).not.toContain("workspace database error:");
+  fireEvent.click(within(errorCard).getByRole("button", { name: "Details" }));
+  expect(errorCard.textContent).toContain(
+    "workspace database error: Fork point unavailable",
+  );
   expect(
     within(screen.getByRole("list", { name: "Kept attachments" })).getByText(
       "spec.txt",
@@ -800,4 +808,81 @@ test("editing an earlier message branches into a new Chat, restores drafts on ca
   await waitFor(() => {
     expect(document.activeElement?.getAttribute("data-chat-search")).toBe("u2");
   });
+});
+
+test("partial branch failure surfaces send_error with Details and draft recovery, and archived Continues from preserves Archived scope", async () => {
+  const archivedSource = {
+    chat: chatState({
+      id: "archived-src",
+      title: "Archived retries",
+      retention: "archived",
+      editable_message_ids: ["u1"],
+    }),
+    items: [
+      {
+        id: "u1",
+        at,
+        kind: "user" as const,
+        text: "Original archived prompt",
+        delivery: "delivered" as const,
+        turn_id: "t1",
+      },
+    ],
+  };
+  const client = createMockChatClient({ chats: [archivedSource] });
+  const originalBranch = client.branchFromMessage!.bind(client);
+  vi.spyOn(client, "branchFromMessage").mockImplementationOnce(
+    async (input) => {
+      const created = await originalBranch(input);
+      return {
+        ...created,
+        send_error: "storage: could not queue first turn",
+      };
+    },
+  );
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads>
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+  // Open Archived scope and select the source Chat.
+  fireEvent.keyDown(screen.getByRole("button", { name: /^Chats/ }), {
+    key: "Enter",
+  });
+  fireEvent.click(
+    await screen.findByRole("menuitemradio", { name: "Archived Chats" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Archived retries/ }),
+  );
+  await screen.findByRole("heading", { name: "Archived retries" });
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit message" }));
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: /Codex$/,
+  });
+  fireEvent.change(box, { target: { value: "Edited archived prompt" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send in new Chat" }));
+
+  const notice = await screen.findByRole("alert");
+  expect(notice.textContent).toContain("Couldn’t send the first message");
+  expect(notice.textContent).toContain("Could not queue first turn.");
+  expect(notice.textContent).not.toContain("storage:");
+  fireEvent.click(within(notice).getByRole("button", { name: "Details" }));
+  expect(notice.textContent).toContain("storage: could not queue first turn");
+  expect(
+    screen.getByRole<HTMLTextAreaElement>("textbox", { name: /Codex$/ }).value,
+  ).toBe("Edited archived prompt");
+
+  // Following "Continues from Archived retries" keeps the Archived list scope.
+  const backLink = screen.getByRole("button", {
+    name: "Continues from Archived retries",
+  });
+  fireEvent.click(backLink);
+  await screen.findByRole("heading", { name: "Archived retries" });
+  expect(screen.getByRole("button", { name: "Archived Chats" })).toBeTruthy();
 });

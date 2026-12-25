@@ -1109,7 +1109,7 @@ fn surroundings(
         chat.continued_from_message_id.as_deref(),
     ) {
         (Some(source_id), Some(message_id)) => {
-            let (title, available) = match workspace.chat(source_id) {
+            let (title, retention, available) = match workspace.chat(source_id) {
                 Ok(source) => {
                     let source_links = links(workspace, source_id).unwrap_or_default();
                     let source_around = Surroundings {
@@ -1118,15 +1118,17 @@ fn surroundings(
                     };
                     (
                         chat_view::display_title(&source, &source_around),
+                        chat_view::retention(&source),
                         !source.trashed,
                     )
                 }
-                Err(_) => ("an earlier Chat".to_owned(), false),
+                Err(_) => ("an earlier Chat".to_owned(), "active", false),
             };
             Some(chat_view::ContinuedFromView {
                 chat_id: source_id.to_owned(),
                 title,
                 message_id: message_id.to_owned(),
+                retention,
                 available,
             })
         }
@@ -2910,13 +2912,15 @@ impl Chats {
             chats.check_new_chat_generation(generation)?;
             let chat = chats.workspace()?.create_chat_for_branch(
                 &create,
-                new_chat,
-                &source_chat_id,
-                &source_message_id,
-                forked_id.as_deref(),
-                codex_account.as_ref(),
-                effective_settings.as_deref(),
-                worktree_id,
+                ticketd_core::NewBranchChat {
+                    chat: new_chat,
+                    source_chat_id: &source_chat_id,
+                    source_message_id: &source_message_id,
+                    forked_native_session_id: forked_id.as_deref(),
+                    codex_account: codex_account.as_ref(),
+                    effective_settings: effective_settings.as_deref(),
+                    worktree_id,
+                },
             )?;
             Ok(chat)
         })

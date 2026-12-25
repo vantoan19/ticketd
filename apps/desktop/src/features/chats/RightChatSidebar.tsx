@@ -350,6 +350,7 @@ function SubAgentTicketsSection({
                   named={named}
                   beside={beside}
                   backLabel={`Back to ${chatTitle}`}
+                  trashed={ticket.trashed}
                   beforeOpenTicket={beforeOpenTicket}
                   onClosePopover={onClosePopover}
                   onRemove={canRemove ? () => void unlink(ticket) : undefined}
@@ -381,7 +382,8 @@ function SubAgentTicketsSection({
                 {undone.confirmed ? (
                   <>
                     Removed the link to{" "}
-                    <Reference>{undone.ticket.reference}</Reference>
+                    <Reference>{undone.ticket.reference}</Reference> ·
+                    Auto-relink suppressed
                   </>
                 ) : (
                   <>
@@ -425,6 +427,7 @@ function RailRecordRow({
   named,
   beside,
   backLabel,
+  trashed = false,
   beforeOpenTicket,
   onClosePopover,
   onRemove,
@@ -435,6 +438,7 @@ function RailRecordRow({
   named: boolean;
   beside: string | null;
   backLabel: string;
+  trashed?: boolean | undefined;
   beforeOpenTicket: (reference: string) => void;
   onClosePopover?: (() => void) | undefined;
   onRemove?: (() => void) | undefined;
@@ -460,9 +464,13 @@ function RailRecordRow({
       <FileText size={14} aria-hidden />
     );
   // A ticket is named by its ID, the rest by title. Only a
-  // Document's source ticket stays as a note.
-  const rightMeta =
-    record.kind === "document" ? record.origin_ticket?.trim() : undefined;
+  // Document's source ticket stays as a note (or a trashed ticket marker).
+  const gone = trashed ? goneWords("trashed") : "";
+  const rightMeta = trashed
+    ? gone.trim()
+    : record.kind === "document"
+      ? record.origin_ticket?.trim()
+      : undefined;
   const rowLabel =
     record.kind !== "ticket" ? (
       record.title
@@ -476,7 +484,7 @@ function RailRecordRow({
     );
   const name =
     record.kind === "ticket"
-      ? `${record.reference} ${record.title}`
+      ? `${record.reference} ${record.title}${gone}`
       : record.kind === "project"
         ? `the Project ${record.title}`
         : record.kind === "plan"
@@ -592,6 +600,7 @@ function RailRecordRow({
         type="button"
         className="rail-row"
         aria-label={`Open ${name}`}
+        data-trashed={trashed ? "" : undefined}
         data-chat-ticket-link={
           record.kind === "ticket" ? record.reference : undefined
         }
@@ -606,7 +615,7 @@ function RailRecordRow({
         </span>
         <span className="rail-row-label truncate">{rowLabel}</span>
         {rightMeta && (
-          <span className="rail-row-meta" data-mono="">
+          <span className="rail-row-meta" data-mono={trashed ? undefined : ""}>
             {rightMeta}
           </span>
         )}
@@ -806,14 +815,14 @@ export function RightChatSidebar({
     [items, visible],
   );
   const { files, attachments, images, links } = conversation;
-  const worker = selected ? selectedBranch(branches, selected) : undefined;
-  const workerFiles = useMemo(
-    () => (worker ? subAgentFileEntries(worker.agent, items) : []),
-    [items, worker],
+  const subAgent = selected ? selectedBranch(branches, selected) : undefined;
+  const subAgentFiles = useMemo(
+    () => (subAgent ? subAgentFileEntries(subAgent.agent, items) : []),
+    [items, subAgent],
   );
-  const shownFiles = worker ? workerFiles : files;
-  const shownAttachments = worker ? [] : attachments;
-  const shownImages = worker ? [] : images;
+  const shownFiles = subAgent ? subAgentFiles : files;
+  const shownAttachments = subAgent ? [] : attachments;
+  const shownImages = subAgent ? [] : images;
   const [workspace, setWorkspace] = useState<string>();
   const needsWorkspace = !!(images.length && links.length);
   useEffect(() => {
@@ -833,7 +842,7 @@ export function RightChatSidebar({
     () => filterLinkedFiles(links, images, workspace),
     [images, links, workspace],
   );
-  const shownLinkedFiles = worker ? [] : linkedFiles;
+  const shownLinkedFiles = subAgent ? [] : linkedFiles;
   const [allFiles, setAllFiles] = useState(false);
   const [allLinks, setAllLinks] = useState(false);
   const names = shownFiles.map(({ file }) => baseName(file.path));
@@ -1081,11 +1090,11 @@ export function RightChatSidebar({
             state={tree}
             setState={setTree}
           />
-          {worker && (
+          {subAgent && (
             <SubAgentAboutSection
-              key={`${chatOwnerKey}:${worker.agent.id}:about`}
+              key={`${chatOwnerKey}:${subAgent.agent.id}:about`}
               ownerKey={chatOwnerKey}
-              agent={worker.agent}
+              agent={subAgent.agent}
               chatFolder={chat.folder.path}
             />
           )}
@@ -1313,14 +1322,14 @@ export function RightChatSidebar({
               )}
             </section>
           )}
-          {worker && (
+          {subAgent && (
             <SubAgentTicketsSection
-              key={`${workspaceGeneration}:${chat.id}:${worker.agent.id}:tickets`}
+              key={`${workspaceGeneration}:${chat.id}:${subAgent.agent.id}:tickets`}
               ownerKey={chatOwnerKey}
               chatId={chat.id}
               chatTitle={chat.title}
-              agentId={worker.agent.native_id ?? worker.agent.id}
-              tickets={worker.agent.linked_tickets ?? []}
+              agentId={subAgent.agent.native_id ?? subAgent.agent.id}
+              tickets={subAgent.agent.linked_tickets ?? []}
               canRemove={chat.retention !== "trashed"}
               beside={besideRef}
               beforeOpenTicket={(reference) => {
@@ -1330,7 +1339,7 @@ export function RightChatSidebar({
               onClosePopover={detailsMode === "popover" ? close : undefined}
             />
           )}
-          {!worker && plan && hasPlan && planCounts && (
+          {!subAgent && plan && hasPlan && planCounts && (
             <section className="rail-section" aria-label="Plan">
               <button
                 type="button"
@@ -1377,7 +1386,7 @@ export function RightChatSidebar({
               )}
             </section>
           )}
-          {!worker && hasContext && (
+          {!subAgent && hasContext && (
             <section className="rail-section" aria-label="Context">
               <button
                 type="button"

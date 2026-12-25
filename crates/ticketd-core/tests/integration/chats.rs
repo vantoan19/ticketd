@@ -7634,8 +7634,20 @@ fn branch_points_respect_harness_support_inclusive_turns_fresh_sessions_and_stee
     use ticketd_core::{ChatBranchTarget, ChatMessageNote, ChatMessageNoteKind, harnesses};
 
     assert!(harnesses::CLAUDE_CODE.can_branch);
+    assert_eq!(
+        harnesses::CLAUDE_CODE.branch_point_source,
+        harnesses::BranchPointSource::BranchPointId
+    );
     assert!(harnesses::CODEX.can_branch);
+    assert_eq!(
+        harnesses::CODEX.branch_point_source,
+        harnesses::BranchPointSource::NativeTurnId
+    );
     assert!(!harnesses::ANTIGRAVITY.can_branch);
+    assert_eq!(
+        harnesses::ANTIGRAVITY.branch_point_source,
+        harnesses::BranchPointSource::None
+    );
 
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
@@ -7824,19 +7836,21 @@ fn branch_points_respect_harness_support_inclusive_turns_fresh_sessions_and_stee
     let branched = workspace
         .create_chat_for_branch(
             "branch-cmd-1",
-            NewChat {
-                title: Some("Two edited".into()),
-                harness: "claude-code".into(),
-                execution_folder: "/work/app".into(),
-                folder_managed: false,
-                links: Vec::new(),
+            ticketd_core::NewBranchChat {
+                chat: NewChat {
+                    title: Some("Two edited".into()),
+                    harness: "claude-code".into(),
+                    execution_folder: "/work/app".into(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+                source_chat_id: &claude_chat.id,
+                source_message_id: &cu3.id,
+                forked_native_session_id: Some("claude-sess-fork"),
+                codex_account: None,
+                effective_settings: claude_chat.effective_settings.as_deref(),
+                worktree_id: None,
             },
-            &claude_chat.id,
-            &cu3.id,
-            Some("claude-sess-fork"),
-            None,
-            claude_chat.effective_settings.as_deref(),
-            None,
         )
         .unwrap();
     assert_eq!(

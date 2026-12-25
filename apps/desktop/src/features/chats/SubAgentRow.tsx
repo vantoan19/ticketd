@@ -172,17 +172,22 @@ export const SubAgentRow = memo(function SubAgentRow({
   const model = record?.capabilities.model ? record.model : undefined;
   const nested = branch?.descendantCount ?? 0;
   const latest = record?.runs === item.run;
-  const waiting =
-    latest && Boolean(branch?.needsApproval || branch?.needsReply);
+  const selfWaiting = latest && Boolean(branch?.approval || branch?.question);
+  const descendantWaiting =
+    latest &&
+    !selfWaiting &&
+    Boolean(branch?.needsApproval || branch?.needsReply);
+  const waiting = selfWaiting || descendantWaiting;
   const secondLine = subAgentSecondLine(item, record, {
-    needsApproval: Boolean(branch?.needsApproval),
-    needsReply: Boolean(branch?.needsReply),
+    needsApproval: Boolean(branch?.approval),
+    needsReply: Boolean(branch?.question),
   });
   const detail = secondLine.text;
   const hasRightText = Boolean(clock || suffix.length > 0);
   const description = [
     model && `${detailId}-model`,
     nested > 0 && `${detailId}-nested`,
+    descendantWaiting && `${detailId}-nested-wait`,
     detail && detailId,
     hasRightText && `${detailId}-right`,
   ]
@@ -223,6 +228,16 @@ export const SubAgentRow = memo(function SubAgentRow({
                 <span className="chat-subagent-nested">
                   <span aria-hidden> · </span>
                   <span id={`${detailId}-nested`}>{nested} nested</span>
+                  {descendantWaiting && (
+                    <>
+                      <span aria-hidden> · </span>
+                      <span id={`${detailId}-nested-wait`}>
+                        {branch?.needsApproval
+                          ? "Needs your approval"
+                          : "Needs your answer"}
+                      </span>
+                    </>
+                  )}
                 </span>
               )}
             </span>

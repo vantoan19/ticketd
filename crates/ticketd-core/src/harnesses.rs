@@ -81,6 +81,14 @@ pub enum ResumePolicy {
     NativeOnly,
 }
 
+/// Which stored turn field identifies a harness's inclusive branch point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BranchPointSource {
+    None,
+    NativeTurnId,
+    BranchPointId,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnattendedSupport {
     Unsupported { reason: &'static str },
@@ -171,6 +179,8 @@ pub struct HarnessDescriptor {
     pub supports_usage: bool,
     /// Whether this harness supports branching a new Chat from an earlier message.
     pub can_branch: bool,
+    /// Stored turn column used as the inclusive fork cursor when branching.
+    pub branch_point_source: BranchPointSource,
     pub resume: ResumePolicy,
     pub unattended: UnattendedSupport,
     pub permissions: &'static [PermissionChoice],
@@ -250,6 +260,7 @@ pub static CLAUDE_CODE: HarnessDescriptor = HarnessDescriptor {
     sync_status_mark_id: None,
     supports_usage: true,
     can_branch: true,
+    branch_point_source: BranchPointSource::BranchPointId,
     resume: ResumePolicy::NativeOrReplay,
     unattended: UnattendedSupport::Supported(UnattendedCapabilities {
         commands: CommandControl::AllowlistOrAny,
@@ -340,6 +351,7 @@ pub static CODEX: HarnessDescriptor = HarnessDescriptor {
     sync_status_mark_id: Some("openai"),
     supports_usage: true,
     can_branch: true,
+    branch_point_source: BranchPointSource::NativeTurnId,
     resume: ResumePolicy::NativeOrReplay,
     unattended: UnattendedSupport::Supported(UnattendedCapabilities {
         commands: CommandControl::OffOrAny,
@@ -415,6 +427,7 @@ pub static ANTIGRAVITY: HarnessDescriptor = HarnessDescriptor {
     sync_status_mark_id: Some("terminal"),
     supports_usage: false,
     can_branch: false,
+    branch_point_source: BranchPointSource::None,
     resume: ResumePolicy::NativeOnly,
     unattended: UnattendedSupport::Unsupported {
         reason: "Antigravity is available only for Chats you drive.",

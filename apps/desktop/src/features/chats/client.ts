@@ -1227,6 +1227,7 @@ export const chatStateSchema = z.object({
       chat_id: z.string(),
       title: z.string(),
       message_id: z.string(),
+      retention: z.enum(["active", "archived", "trashed"]),
       available: z.boolean(),
     })
     .nullish(),
