@@ -9,6 +9,7 @@ import {
   discussions,
   type Discussion,
   type DiscussionSource,
+  type NewSelection,
 } from "@/lib/api/discussions";
 import { agentRequests } from "@/lib/api/agent-requests";
 import { useChatFeature } from "@/features/chats/use-chats";
@@ -17,7 +18,13 @@ import { DiscussionIndex } from "./DiscussionIndex";
 import { quotedWords } from "./row-words";
 import { DiscussionPanel, type PanelView } from "./DiscussionPanel";
 import { useKept } from "./kept";
-import { headingOf, showPassage, useChips, useMarks } from "./marks";
+import {
+  headingOf,
+  showPassage,
+  useChips,
+  useMarks,
+  type Marked,
+} from "./marks";
 import { NewDiscussion } from "./NewDiscussion";
 import { PassageChips } from "./PassageChips";
 import type { PanelChrome, Quote } from "./PanelShell";
@@ -43,6 +50,16 @@ function isAt(selection: Selection, range: Range) {
     now.endOffset === range.endOffset
   );
 }
+
+/** A new comment's passage, marked before its discussion exists. */
+const unstarted = (source: DiscussionSource, anchor: NewSelection): Marked => ({
+  id: "new",
+  source,
+  anchor,
+  anchor_state: { state: "attached", occurrence: 0 },
+  resolved_at: null,
+  entry_count: 0,
+});
 
 export function useDocumentDiscussions({
   documentId,
@@ -201,8 +218,20 @@ export function useDiscussions({
     return () => owner.removeEventListener("selectionchange", read);
   }, [root, surface, open, written, lost, setTarget]);
 
-  useMarks(root, items, surface.elementOf);
-  const chips = useChips(root, items, surface.elementOf);
+  // The words a new comment is about are marked like the commented ones.
+  const starting =
+    open && (view === "new" || (view === null && !items.length))
+      ? target
+      : null;
+  const marked = useMemo<Marked[]>(
+    () =>
+      starting?.selection
+        ? [...items, unstarted(starting.source, starting.selection)]
+        : items,
+    [items, starting],
+  );
+  useMarks(root, marked, surface.elementOf);
+  const chips = useChips(root, marked, surface.elementOf);
 
   // Coming back from the Chat: the panel opens at the passage it is about.
   if (back && back !== focus) {
@@ -328,14 +357,24 @@ export function useDiscussions({
       chrome={chrome}
       quote={
         target?.selection
-          ? { label: "Selected passage", text: target.selection.quote }
+          ? {
+              label:
+                headingOf(
+                  surface.elementOf(target.source),
+                  unstarted(target.source, target.selection),
+                ) ?? "Selected passage",
+              text: target.selection.quote,
+            }
           : { label: elsewhere ? "On an update" : `Whole ${whole}` }
       }
       clear={
         target && (target.selection || elsewhere)
           ? {
-              label: `Comment on the ${whole === "Document" ? "whole Document" : whole} instead`,
-              run: () => setTarget(null),
+              label: "Back",
+              run: () => {
+                setTarget(null);
+                setView(null);
+              },
             }
           : null
       }

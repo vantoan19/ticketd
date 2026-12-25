@@ -602,7 +602,10 @@ export function ContextList({
           {excluded.length ? `Context · ${excluded.length} skipped` : "Context"}
         </Button>
       </PopoverTrigger>
-      <PopoverContent {...(name && { "aria-label": "Message context" })}>
+      <PopoverContent
+        align="end"
+        {...(name && { "aria-label": "Message context" })}
+      >
         <div className="document-discussions-context">
           {name && (
             <header>

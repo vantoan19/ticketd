@@ -35,7 +35,7 @@ export function NewDiscussion({
                 size="icon-compact"
                 onClick={clear.run}
               >
-                <DesktopIcon name="X" />
+                <DesktopIcon name="ArrowLeft" />
               </IconButton>
             )}
           </>

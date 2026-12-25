@@ -22,11 +22,15 @@ export function PassageChips({
           type="button"
           className="discussion-chip"
           style={{ top: chip.top, left: chip.left }}
-          aria-label={`Open discussion, ${chip.count} ${chip.count === 1 ? "message" : "messages"}`}
+          aria-label={
+            chip.count
+              ? `Open discussion, ${chip.count} ${chip.count === 1 ? "message" : "messages"}`
+              : "New discussion on this passage"
+          }
           onClick={() => onOpen(chip.id)}
         >
           <DesktopIcon name="MessageSquare" size={13} />
-          {chip.count}
+          {chip.count || "+"}
         </button>
       ))}
     </div>,

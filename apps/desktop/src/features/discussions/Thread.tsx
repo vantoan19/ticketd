@@ -280,6 +280,20 @@ export function Thread({
       chrome={chrome}
       actions={
         <>
+          {!readOnly && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <IconButton label="More actions" size="icon-compact">
+                  <DesktopIcon name="Ellipsis" />
+                </IconButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => setCreating(true)}>
+                  Create ticket
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           {!readOnly && !resolved && (
             <IconButton
               label="Resolve discussion"
@@ -436,23 +450,7 @@ export function Thread({
         readOnly={readOnly}
         onRecorded={onSaved}
       />
-      <div className="discussion-results">
-        <Outcomes outcomes={discussion.outcomes} onOpenTicket={onOpenTicket} />
-        {!readOnly && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <IconButton label="More actions" size="icon-compact">
-                <DesktopIcon name="Ellipsis" />
-              </IconButton>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuItem onSelect={() => setCreating(true)}>
-                Create ticket
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
-      </div>
+      <Outcomes outcomes={discussion.outcomes} onOpenTicket={onOpenTicket} />
       {creating && !readOnly && (
         <CreateTicketForm
           discussionId={id}

@@ -1,6 +1,6 @@
 /** The marks on commented passages, painted with the CSS Custom Highlight API. */
 import { useEffect, useState } from "react";
-import type { Discussion } from "@/lib/api/discussions";
+import type { Discussion, NewSelection } from "@/lib/api/discussions";
 import type { Surface } from "./surface";
 import { findPassage } from "./passage";
 
@@ -16,7 +16,13 @@ function highlights(): HighlightRegistry | null {
     : null;
 }
 
-function passageOf(body: HTMLElement, discussion: Discussion) {
+/** What it takes to mark a passage; one still being commented on has no discussion yet. */
+export type Marked = Pick<
+  Discussion,
+  "id" | "source" | "anchor_state" | "resolved_at" | "entry_count"
+> & { anchor: NewSelection | null };
+
+function passageOf(body: HTMLElement, discussion: Marked) {
   const { anchor, anchor_state: state } = discussion;
   if (!anchor || state.state !== "attached") return null;
   return findPassage(body, {
@@ -42,7 +48,7 @@ function blockOf(range: Range) {
 }
 
 /** The heading a passage sits under, if it has one. */
-export function headingOf(body: HTMLElement | null, discussion: Discussion) {
+export function headingOf(body: HTMLElement | null, discussion: Marked) {
   const range = body && passageOf(body, discussion);
   if (!body || !range) return null;
   const headings = Array.from(body.querySelectorAll("h1, h2, h3, h4, h5, h6"));
@@ -62,7 +68,7 @@ export function headingOf(body: HTMLElement | null, discussion: Discussion) {
  */
 export function useChips(
   root: HTMLElement | null,
-  items: Discussion[],
+  items: Marked[],
   elementOf: Surface["elementOf"],
 ) {
   const [chips, setChips] = useState<Chip[]>([]);
@@ -131,7 +137,7 @@ export function useChips(
 /** Marks the passages of open discussions, again whenever the texts redraw. */
 export function useMarks(
   root: HTMLElement | null,
-  items: Discussion[],
+  items: Marked[],
   elementOf: Surface["elementOf"],
 ) {
   useEffect(() => {

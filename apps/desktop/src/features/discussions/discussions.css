@@ -305,19 +305,9 @@
   gap: 8px;
   margin-top: 12px;
 }
-.discussion-results {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding-left: 32px;
-}
-.discussion-results > .ui-button {
-  margin-left: auto;
-}
 .document-discussion-outcomes {
-  flex: 1;
   min-width: 0;
-  margin: 0;
+  margin: 0 0 0 32px;
   padding: 0;
   list-style: none;
 }
@@ -475,8 +465,8 @@
   padding-top: 8px;
   border-top: 1px solid var(--border);
 }
-.discussion-recipients {
-  width: min(348px, calc(100vw - 40px));
+.ui-popover[data-variant="list"]:has(> .discussion-recipients) {
+  width: min(356px, calc(100vw - 32px));
 }
 .discussion-recipients [data-slot="command-item"] {
   align-items: center;
@@ -485,6 +475,9 @@
 }
 
 /* What goes with the next message */
+.ui-popover[data-slot="popover-content"]:has(> .document-discussions-context) {
+  width: min(368px, calc(100vw - 32px));
+}
 .document-discussions-context {
   display: flex;
   flex-direction: column;
