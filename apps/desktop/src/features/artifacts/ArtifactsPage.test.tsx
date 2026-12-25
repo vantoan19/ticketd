@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, test } from "vitest";
 import type { ArtifactLibraryEntry } from "@/lib/api/artifacts";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -31,7 +31,6 @@ const entry = (id: string): ArtifactLibraryEntry => ({
   unresolved: false,
   incomplete: false,
   member_count: 1,
-  primary: "notes.bin",
   primary_filename: "notes.bin",
   thumbnail: null,
 });
