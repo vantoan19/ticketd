@@ -776,8 +776,12 @@ export type TurnOrigin = z.infer<typeof turnOriginSchema>;
  * that lost contact when ticketd quit, and the exact `text` it told the harness.
  */
 export const messageNoteSchema = z.object({
-  /** `lost_background_tasks` when only background tasks lost contact. */
-  kind: z.enum(["lost_sub_agents", "lost_background_tasks"]),
+  /** `lost_background_tasks` when only background tasks lost contact; `branched_files_changed` when branched from an earlier message. */
+  kind: z.enum([
+    "lost_sub_agents",
+    "lost_background_tasks",
+    "branched_files_changed",
+  ]),
   /** `SubAgent.id`s the note names, in the order it names them. */
   sub_agents: z.array(z.string()).default([]),
   /** `BackgroundTask.id`s the note names, in the order it names them. */
@@ -1217,6 +1221,17 @@ export const chatStateSchema = z.object({
     .nullish(),
   /** RFC 3339 UTC time when ticketd will continue this Chat after a usage limit resets. */
   continue_at: z.string().nullish(),
+  /** Source Chat and message when this Chat branched from an earlier message. */
+  continued_from: z
+    .object({
+      chat_id: z.string(),
+      title: z.string(),
+      message_id: z.string(),
+      available: z.boolean(),
+    })
+    .nullish(),
+  /** Main-lane turn-starting user message IDs that currently offer Edit. */
+  editable_message_ids: z.array(z.string()).optional(),
 });
 export type ChatState = z.infer<typeof chatStateSchema>;
 
@@ -1521,6 +1536,19 @@ export interface ChatClient {
     message: string;
     attachments?: ChatAttachmentInput[];
     /** New Chat's picks: option ids the harness offered. Unset keeps its own setting. */
+    model?: string;
+    effort?: string;
+    permission?: string;
+  }): Promise<CreatedChat>;
+  /** Branches an earlier turn-starting message into a new Chat without modifying the source Chat. */
+  branchFromMessage?(input: {
+    command_id: string;
+    source_chat_id: string;
+    message_id: string;
+    message: string;
+    links?: LinkRef[];
+    source_attachment_ids?: string[];
+    attachments?: ChatAttachmentInput[];
     model?: string;
     effort?: string;
     permission?: string;

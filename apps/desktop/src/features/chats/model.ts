@@ -1453,6 +1453,8 @@ export function effectiveChat(
  */
 export type ComposerControls = {
   send: "start" | "send" | "queue";
+  /** Optional explicit button label override (e.g. "Send in new Chat"). */
+  label?: string;
   /** Enter, or a click, does what the word says. */
   enabled: boolean;
   /** The message can queue. Only while a turn runs. */

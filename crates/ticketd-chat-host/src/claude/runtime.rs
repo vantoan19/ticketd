@@ -447,7 +447,10 @@ impl Connection {
             // Nor does Claude Code's own `defaultMode` decide for a Chat that already
             // ran when its record names no mode ticketd offers: it asks before edits.
             let reopened = request.recorded_settings.is_some()
-                || matches!(request.session, SessionStart::Resume(_));
+                || matches!(
+                    request.session,
+                    SessionStart::Resume(_) | SessionStart::Branch { .. }
+                );
             if reopened {
                 picks
                     .permission
@@ -478,6 +481,11 @@ impl Connection {
             SessionStart::New => false,
             SessionStart::Resume(session) => {
                 open["resume_session_id"] = json!(session.0);
+                true
+            }
+            SessionStart::Branch { session, up_to } => {
+                open["branch_from_session_id"] = json!(session.0);
+                open["up_to_message_id"] = json!(up_to);
                 true
             }
         };
@@ -604,8 +612,17 @@ impl Connection {
                     );
                 }
             }
-            // The SDK object exists; Claude Code has not answered yet.
-            "session_opened" => {}
+            // The SDK object exists; Claude Code has not answered yet. A forked open
+            // reports its newly created session ID immediately so the host can bind it.
+            "session_opened" => {
+                let mut identified = Vec::new();
+                state
+                    .session
+                    .identify_from_event(event["session_id"].as_str(), &mut identified);
+                if !identified.is_empty() {
+                    return events(identified);
+                }
+            }
             "session_initialized" => {
                 state.settle(
                     |_, kind| matches!(kind, Kind::Open),
@@ -615,6 +632,9 @@ impl Connection {
             }
             "input_handed_to_sdk" => {
                 let submission = event["submission_id"].as_str().unwrap_or_default();
+                state
+                    .session
+                    .input_handed_to_sdk(submission, event["uuid"].as_str());
                 let wanted =
                     |_: &str, kind: &Kind| matches!(kind, Kind::Submit(id) if id.0 == submission);
                 state.settle(wanted, Reply::Event(event.clone()));

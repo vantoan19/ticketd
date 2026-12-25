@@ -169,6 +169,8 @@ pub struct HarnessDescriptor {
     pub sync_status_mark_id: Option<&'static str>,
     /// The adapter can read account usage outside a Chat.
     pub supports_usage: bool,
+    /// Whether this harness supports branching a new Chat from an earlier message.
+    pub can_branch: bool,
     pub resume: ResumePolicy,
     pub unattended: UnattendedSupport,
     pub permissions: &'static [PermissionChoice],
@@ -247,6 +249,7 @@ pub static CLAUDE_CODE: HarnessDescriptor = HarnessDescriptor {
     mark_id: "claude-code",
     sync_status_mark_id: None,
     supports_usage: true,
+    can_branch: true,
     resume: ResumePolicy::NativeOrReplay,
     unattended: UnattendedSupport::Supported(UnattendedCapabilities {
         commands: CommandControl::AllowlistOrAny,
@@ -336,6 +339,7 @@ pub static CODEX: HarnessDescriptor = HarnessDescriptor {
     mark_id: "codex",
     sync_status_mark_id: Some("openai"),
     supports_usage: true,
+    can_branch: true,
     resume: ResumePolicy::NativeOrReplay,
     unattended: UnattendedSupport::Supported(UnattendedCapabilities {
         commands: CommandControl::OffOrAny,
@@ -410,6 +414,7 @@ pub static ANTIGRAVITY: HarnessDescriptor = HarnessDescriptor {
     mark_id: "antigravity",
     sync_status_mark_id: Some("terminal"),
     supports_usage: false,
+    can_branch: false,
     resume: ResumePolicy::NativeOnly,
     unattended: UnattendedSupport::Unsupported {
         reason: "Antigravity is available only for Chats you drive.",

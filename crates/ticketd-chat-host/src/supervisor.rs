@@ -110,6 +110,7 @@ pub(crate) enum Command {
         mode: SendMode,
         attachments: Vec<ChatAttachmentContent>,
         change: Option<ChatInputChange>,
+        note: Option<ChatMessageNote>,
         reply: Reply<ChatInputReceipt>,
     },
     ScheduleSaved {
@@ -330,6 +331,7 @@ struct UserInput {
     text: String,
     attachments: Vec<ChatAttachmentContent>,
     change: Option<ChatInputChange>,
+    note: Option<ChatMessageNote>,
 }
 
 /// Submissions ticketd itself makes to wake the main agent are named `wake-N`; the
@@ -1222,6 +1224,7 @@ impl Supervisor {
                 mode,
                 attachments,
                 change,
+                note,
                 reply,
             } => {
                 let input = Arc::new(UserInput {
@@ -1229,6 +1232,7 @@ impl Supervisor {
                     text,
                     attachments,
                     change,
+                    note,
                 });
                 let result = self.send(mode, input).await;
                 let _ = reply.send(result);
@@ -1701,6 +1705,9 @@ impl Supervisor {
                     &input.attachments,
                     input.change.as_ref(),
                 )?;
+                if let Some(note) = &input.note {
+                    core.record_chat_message_note(&chat, &receipt.id, note)?;
+                }
                 let older = auto
                     && receipt.message.as_ref().is_some_and(|message| {
                         Self::older_input_waits(core, &chat, &message.id).unwrap_or(false)
@@ -2744,7 +2751,7 @@ impl Supervisor {
         let generation = RuntimeGeneration(NEXT_RUNTIME_GENERATION.fetch_add(1, Ordering::Relaxed));
         let native_session = match &session {
             SessionStart::Resume(id) => Some(id.clone()),
-            SessionStart::New => None,
+            SessionStart::New | SessionStart::Branch { .. } => None,
         };
         let mut request = OpenRequest {
             generation,
@@ -4679,6 +4686,15 @@ impl Supervisor {
                 self.turn_by(&turn, origin, &mut observations);
                 self.record(observations);
             }
+            EventKind::TurnBranchPoint { turn, branch_point } => {
+                if let Some(turn_id) = self.turn(&turn, &mut observations) {
+                    observations.push(ChatObservation::TurnBranchPoint {
+                        turn_id,
+                        branch_point_id: branch_point,
+                    });
+                    self.record(observations);
+                }
+            }
             EventKind::TextDelta { turn, item, text } => {
                 let Some(turn_id) = self.turn(&turn, &mut observations) else {
                     return;
@@ -5581,6 +5597,7 @@ mod tests {
                 mode: SendMode::Auto,
                 attachments: Vec::new(),
                 change: None,
+                note: None,
                 reply,
             })
             .await
@@ -5616,6 +5633,7 @@ mod tests {
                     mode: SendMode::Auto,
                     attachments: Vec::new(),
                     change: None,
+                    note: None,
                     reply,
                 })
                 .await
@@ -6209,6 +6227,7 @@ mod tests {
             text: "one queued input".into(),
             attachments: Vec::new(),
             change: None,
+            note: None,
         });
         let first = input.clone();
         let pending = tokio::spawn(async move {
@@ -6264,6 +6283,7 @@ mod tests {
                     text: text.to_owned(),
                     attachments: Vec::new(),
                     change: None,
+                    note: None,
                 }),
             )
             .await
@@ -7542,6 +7562,7 @@ mod tests {
                     text: "keep this".into(),
                     attachments: Vec::new(),
                     change: None,
+                    note: None,
                 }),
             )
             .await

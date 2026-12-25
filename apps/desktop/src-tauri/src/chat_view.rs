@@ -621,6 +621,16 @@ pub struct CodexAccountView {
 
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ContinuedFromView {
+    pub chat_id: String,
+    pub title: String,
+    pub message_id: String,
+    /// `false` when the source Chat is trashed or missing.
+    pub available: bool,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChatState {
     pub id: String,
     pub title: String,
@@ -645,6 +655,14 @@ pub struct ChatState {
     /// usage limit resets.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub continue_at: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    /// The earlier Chat and message this Chat branched from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub continued_from: Option<ContinuedFromView>,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
+    /// Main-lane turn-starting user message IDs that can open a new branched Chat.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub editable_message_ids: Vec<String>,
     pub problem: Option<Problem>,
     #[cfg_attr(test, ts(optional))]
     /// A storage failure when another problem already has the main notice.
@@ -987,6 +1005,10 @@ pub struct Surroundings {
     pub background_restart_notice: Vec<String>,
     /// Tickets linked to each sub-agent, keyed by sub-agent `native_id` in link order.
     pub sub_agent_links: HashMap<String, Vec<SubAgentLinkedTicket>>,
+    /// Source Chat and message when this Chat branched from an earlier message.
+    pub continued_from: Option<ContinuedFromView>,
+    /// Turn-starting user message IDs that currently offer Edit.
+    pub editable_message_ids: Vec<String>,
 }
 
 /// A submission waiting for the person's decision about whether it arrived.
@@ -3553,6 +3575,8 @@ pub fn chat_state(
         }),
         problem,
         continue_at: chat.continue_at.clone(),
+        continued_from: around.continued_from.clone(),
+        editable_message_ids: around.editable_message_ids.clone(),
         storage_problem,
         doing: chat
             .active_turn
@@ -4045,6 +4069,7 @@ mod tests {
                 started_at: String::new(),
                 ended_at: None,
                 origin: None,
+                branch_point_id: None,
             }),
             seen_through: 0,
             read_through: None,
@@ -4053,6 +4078,8 @@ mod tests {
             pinned: false,
             restart_notice: Vec::new(),
             continue_at: None,
+            continued_from_chat_id: None,
+            continued_from_message_id: None,
             created_at: String::new(),
         }
     }
@@ -5153,6 +5180,7 @@ mod tests {
                 started_at: "2026-11-10T10:00:00Z".to_owned(),
                 ended_at: Some("2026-11-10T10:00:40Z".to_owned()),
                 origin: None,
+                branch_point_id: None,
             })
         };
         let outcome = |record: &ChatItem| match items(
@@ -5245,6 +5273,7 @@ mod tests {
                 started_at: "2026-11-10T10:00:00Z".to_owned(),
                 ended_at: Some("2026-11-10T10:00:40Z".to_owned()),
                 origin: None,
+                branch_point_id: None,
             })
         };
         for (reason, expected) in [
@@ -5882,6 +5911,7 @@ mod tests {
             started_at: "2026-11-24T22:00:00Z".to_owned(),
             ended_at: None,
             origin: None,
+            branch_point_id: None,
         };
         let message = ChatMessage {
             id: "m".to_owned(),
@@ -5948,6 +5978,7 @@ mod tests {
             started_at: String::new(),
             ended_at: None,
             origin: None,
+            branch_point_id: None,
         };
         let mut tracker = Tracker::default();
         assert_eq!(tracker.files_changed(), None);
@@ -6043,6 +6074,7 @@ mod tests {
                 by: ChatTurnStarter::Harness,
                 sub_agent: sub_agent.map(str::to_owned),
             }),
+            branch_point_id: None,
         })
     }
 

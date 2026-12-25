@@ -4335,3 +4335,104 @@ mod background_tasks {
         assert!(peer.try_written().await.unwrap().is_none());
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn branching_opens_claude_bridge_with_branch_fields_and_tracks_main_chain_uuids() {
+    let (mut peer, io) = pipes();
+    let request = OpenRequest {
+        generation: GENERATION,
+        chat_id: "chat-branch".into(),
+        working_directory: PathBuf::from("/work/chat-1"),
+        session: SessionStart::Branch {
+            session: NativeSessionId::new("sess-source"),
+            up_to: "uuid-prev-end".into(),
+        },
+        unattended: None,
+        ticketd_cli: None,
+        codex_account: None,
+        taken_over: false,
+        recorded_settings: None,
+        settings: StartSettings::default(),
+    };
+    let (opened, ()) = tokio::join!(
+        open_over(io, &request, Path::new(CLAUDE), Options::default()),
+        async {
+            let hello = peer.written().await;
+            peer.send(&format!(
+                "{}\n",
+                json!({"v":1,"event":"hello","id":hello["id"],"protocol":1,"managed_process_markers":2,"sdk_version":"0.3.322","sdk_claude_code_version":"2.1.322"})
+            ))
+            .await;
+            let inspect = peer.written().await;
+            peer.send(&format!(
+                "{}\n",
+                json!({"v":1,"event":"inspection","id":inspect["id"],"claude_executable":CLAUDE,"claude_version":"2.1.322","sdk_version":"0.3.322","sdk_claude_code_version":"2.1.322","pairing":"matched","error":null})
+            ))
+            .await;
+            let open = peer.written().await;
+            assert_eq!(open["cmd"], "open");
+            assert_eq!(open["branch_from_session_id"], "sess-source");
+            assert_eq!(open["up_to_message_id"], "uuid-prev-end");
+            assert!(open.get("resume_session_id").is_none());
+            peer.send(&format!(
+                "{}\n",
+                json!({"v":1,"event":"session_opened","id":open["id"],"generation":7,"session_id":"sess-forked"})
+            ))
+            .await;
+            peer.send(&format!(
+                "{}\n",
+                json!({"v":1,"event":"session_initialized","generation":7,"claude_code_version":"2.1.322","models":[],"commands":[]})
+            ))
+            .await;
+        }
+    );
+    let mut opened = opened.expect("claude branch open succeeds");
+    let seen = drain(&mut opened.events).await;
+    assert!(seen.iter().any(|event| matches!(
+        event,
+        EventKind::SessionIdentified { native_session } if native_session.0 == "sess-forked"
+    )));
+
+    // Verify Session tracks latest main-agent non-sidechain UUID across input, assistant, and tool_result.
+    let mut session = super::session::Session::default();
+    session.input_handed_to_sdk("sub-1", Some("uuid-user-1"));
+    let (ev, _) = session
+        .event("input_processing", &json!({"submission_ids": ["sub-1"]}))
+        .unwrap();
+    assert!(ev.iter().any(|event| matches!(
+        event,
+        EventKind::TurnBranchPoint { branch_point, .. } if branch_point == "uuid-user-1"
+    )));
+    let (ev, _) = session
+        .event(
+            "assistant_content",
+            &json!({"uuid": "uuid-asst-1", "parent_tool_use_id": null, "blocks": [{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "ls"}}]}),
+        )
+        .unwrap();
+    assert!(ev.iter().any(|event| matches!(
+        event,
+        EventKind::TurnBranchPoint { branch_point, .. } if branch_point == "uuid-asst-1"
+    )));
+    // Sidechain assistant frame must NOT advance branch point.
+    let (ev, _) = session
+        .event(
+            "assistant_content",
+            &json!({"uuid": "uuid-sidechain", "parent_tool_use_id": "toolu_agent", "blocks": []}),
+        )
+        .unwrap();
+    assert!(
+        !ev.iter()
+            .any(|event| matches!(event, EventKind::TurnBranchPoint { .. }))
+    );
+    // Main-agent tool_result advances branch point.
+    let (ev, _) = session
+        .event(
+            "tool_result",
+            &json!({"uuid": "uuid-tool-res-1", "tool_use_id": "toolu_1", "parent_tool_use_id": null, "is_error": false, "text": "ok", "truncated": false, "outcome": null}),
+        )
+        .unwrap();
+    assert!(ev.iter().any(|event| matches!(
+        event,
+        EventKind::TurnBranchPoint { branch_point, .. } if branch_point == "uuid-tool-res-1"
+    )));
+}

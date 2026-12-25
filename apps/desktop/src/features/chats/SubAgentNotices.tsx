@@ -59,6 +59,10 @@ const noteWords = (note: MessageNote) =>
 export function NoteCaption({ note }: { note: MessageNote }) {
   const [open, setOpen] = useState(false);
   const id = useId();
+  const label =
+    note.kind === "branched_files_changed"
+      ? "With a note that files may have changed"
+      : `With a note on ${noteWords(note)}`;
   return (
     <>
       <div className="chat-caption">
@@ -70,7 +74,7 @@ export function NoteCaption({ note }: { note: MessageNote }) {
           onClick={() => setOpen(!open)}
         >
           <Info size={14} aria-hidden />
-          {`With a note on ${noteWords(note)}`}
+          {label}
           <ChevronDown size={14} aria-hidden />
         </button>
       </div>

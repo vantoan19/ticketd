@@ -105,6 +105,7 @@ export function Composer({
   inputRef,
   autoFocus = false,
   framed = true,
+  allowEmptySubmit = false,
   retryRef,
   attachments: initialAttachments = NO_ATTACHMENTS,
   draft: sharedDraft,
@@ -114,6 +115,8 @@ export function Composer({
    * which draws the one ring for the notice, the dock and the box (CH-22).
    */
   framed?: boolean;
+  /** Allows submitting when external kept attachments satisfy the message even if text is empty. */
+  allowEmptySubmit?: boolean;
   /** Repeats the refused action with the current draft, including Queue. */
   retryRef?: Ref<() => void>;
   placeholder: string;
@@ -238,7 +241,7 @@ export function Composer({
       receivingClipboardFiles ||
       current.items.length !== selected.length ||
       (answeringQuestion && (action !== onSend || current.items.length > 0)) ||
-      (!message && !selected.length)
+      (!allowEmptySubmit && !message && !selected.length)
     )
       return;
     const links = linksOf(

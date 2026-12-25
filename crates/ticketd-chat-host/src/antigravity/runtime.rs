@@ -835,6 +835,7 @@ impl Session {
                     .ok()
                     .map(|reply| (acp::SessionId::new(session.0), reply.config_options))
             }
+            SessionStart::Branch { .. } => None,
         };
         let Some((session, configs)) = response.filter(|(session, _)| !session.0.is_empty()) else {
             return Vec::new();
@@ -2358,6 +2359,12 @@ impl AcpRuntime {
                     Call::Open(request.session),
                 )
                 .await?;
+            }
+            SessionStart::Branch { .. } => {
+                return Err(problem(
+                    ProblemKind::Other,
+                    "Antigravity does not support branching from an earlier message yet.",
+                ));
             }
         }
         let (session_id, brain_root) = {

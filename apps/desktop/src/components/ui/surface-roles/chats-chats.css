@@ -192,8 +192,42 @@
   opacity: 0;
 }
 .chat-you-box:hover .chat-you-actions,
+.chat-you-part:hover .chat-you-actions-alone,
 .chat-you-actions:focus-within {
   opacity: 1;
+}
+.chat-continued-from {
+  border-radius: var(--radius-segment);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+button.chat-continued-from {
+  cursor: pointer;
+}
+button.chat-continued-from:hover {
+  color: var(--foreground);
+  background: var(--accent);
+}
+button.chat-continued-from:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.chat-branch-banner {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.chat-branch-file {
+  border-radius: var(--radius-segment);
+  background: var(--surface);
+  box-shadow: var(--shadow-border-base);
+  color: var(--foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
 }
 .chat-tile {
   border-radius: var(--radius);

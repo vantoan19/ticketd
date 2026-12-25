@@ -4,6 +4,7 @@ import type { ChatWorkflowGuideStatus } from "./ChatWorkflowGuideStatus";
 import type { CodexAccountView } from "./CodexAccountView";
 import type { CommandView } from "./CommandView";
 import type { ContextView } from "./ContextView";
+import type { ContinuedFromView } from "./ContinuedFromView";
 import type { Doing } from "./Doing";
 import type { EffectiveGuideSource } from "./EffectiveGuideSource";
 import type { Folder } from "./Folder";
@@ -30,7 +31,15 @@ restart_notice?: RestartNotice,
  * RFC 3339 UTC time when the person asked ticketd to continue this Chat after a
  * usage limit resets.
  */
-continue_at?: string, problem: Problem | null,
+continue_at?: string,
+/**
+ * The earlier Chat and message this Chat branched from.
+ */
+continued_from?: ContinuedFromView,
+/**
+ * Main-lane turn-starting user message IDs that can open a new branched Chat.
+ */
+editable_message_ids?: Array<string>, problem: Problem | null,
 /**
  * A storage failure when another problem already has the main notice.
  */

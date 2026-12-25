@@ -788,6 +788,41 @@
   align-items: center;
   padding-right: 4px;
 }
+.chat-you-actions-alone {
+  position: static;
+  padding-right: 0;
+}
+.chat-continued-from {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  min-height: 28px;
+  padding: 0 8px;
+  margin: 0 0 8px -8px;
+  border: 0;
+}
+.chat-branch-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px 8px 16px;
+}
+.chat-branch-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 8px 16px 0;
+}
+.chat-branch-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0 4px 0 10px;
+}
 .chat-you-part .chat-caption {
   margin-top: 0;
 }
