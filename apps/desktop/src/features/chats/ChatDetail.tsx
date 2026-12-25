@@ -168,6 +168,7 @@ import {
 } from "@/features/chats/recipient-context";
 import {
   addressedItems,
+  onlyAgent,
   recipientsByMessage,
   type ChatAgents,
   type ComposerContext,
@@ -2385,6 +2386,7 @@ function Conversation({
                       leading={
                         <ComposerControls
                           hideModel={discussion}
+                          agentName={onlyAgent(chatAgents)}
                           chat={chat}
                           inputRef={messageBox}
                           openers={openers}

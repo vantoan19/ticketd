@@ -21,6 +21,16 @@ export type ChatAgents = {
   followed_by?: FollowedChat[] | undefined;
 };
 
+/**
+ * The Agent a Chat is with, when it is with one. Agents that share a Chat share
+ * its session and so its settings: none of them is named alone.
+ */
+export function onlyAgent(agents: ChatAgents | undefined) {
+  const asked = new Set(agents?.inputs.map((input) => input.agent_id));
+  if (agents?.answering) asked.add(agents.answering.id);
+  return asked.size === 1 ? agents?.answering?.name : undefined;
+}
+
 export type FollowedChat = {
   chat_id: string;
   title: string;

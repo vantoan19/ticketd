@@ -6983,7 +6983,7 @@ test("a Chat's picker changes model on its own harness; a refusal is one dock li
   );
 });
 
-test("Full access is one pick away in a Chat and shows on the trigger once in effect", async () => {
+test("Full access asks first in a Chat and shows on the trigger once in effect", async () => {
   const permission = (current: string): HarnessSetting => ({
     current,
     options: [
@@ -7018,6 +7018,11 @@ test("Full access is one pick away in a Chat and shows on the trigger once in ef
   // What it means is said where it is chosen.
   expect(full.textContent).toContain("Runs tools and commands without asking");
   fireEvent.click(full);
+  const allow = await screen.findByRole("button", {
+    name: "Allow full access",
+  });
+  expect(asked).toEqual([]);
+  fireEvent.click(allow);
   await waitFor(() => expect(asked).toEqual(["permission=bypassPermissions"]));
 
   act(() =>
@@ -7056,6 +7061,9 @@ test("a follow-up queues while Full access is waiting for the next turn", async 
   openMenu("Permissions: Codex settings");
   fireEvent.click(
     await screen.findByRole("menuitemradio", { name: "Full access" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Allow full access" }),
   );
   expect(await screen.findByRole("button", { name: "Queue" })).toHaveProperty(
     "disabled",
