@@ -14,6 +14,8 @@ import {
   type ArtifactsPlace,
 } from "./artifacts-place";
 import { ArtifactViewer } from "./ArtifactViewer";
+import { HistoryDialogs, type HistoryDialog } from "./history/HistoryDialogs";
+import { VersionHistory } from "./history/VersionHistory";
 import { RefreshFailed } from "./RefreshFailed";
 import { SaveArtifactDialog } from "./SaveArtifactDialog";
 import { useArtifactWrite } from "./use-artifact-write";
@@ -55,8 +57,13 @@ export function ArtifactsPage({
   const narrow = width > 0 && width < ONE_PANE;
   const byProject = place.byProject ?? false;
   const [member, setMember] = useState<string | null>(null);
-  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [dialog, setDialog] = useState<HistoryDialog | null>(null);
   const [saving, setSaving] = useState<ArtifactSource | null>(null);
+  const shownDialog: HistoryDialog | null =
+    dialog ??
+    (place.draft
+      ? { kind: "newer", draftId: place.draft, reopened: false }
+      : null);
   const [retrying, setRetrying] = useState(false);
 
   const { write, failure } = useArtifactWrite();
@@ -76,7 +83,7 @@ export function ArtifactsPage({
     setMember(null);
     change({
       open: id ? { id, version } : null,
-      ...(id === null && { details: false, expanded: false }),
+      ...(id === null && { details: false, history: false, expanded: false }),
     });
   };
   const showLibrary = narrow ? !place.open : !place.expanded;
@@ -119,7 +126,7 @@ export function ArtifactsPage({
         <div
           ref={main}
           className="artifacts-main"
-          inert={narrow && place.details}
+          inert={narrow && (place.details || place.history)}
         >
           {failure && <FailureAlert size="compact" failure={failure} />}
           {view.value ? (
@@ -129,8 +136,11 @@ export function ArtifactsPage({
               details={place.details}
               expanded={place.expanded}
               narrow={narrow}
-              versionsOpen={versionsOpen}
-              onVersionsOpen={setVersionsOpen}
+              history={place.history}
+              onHistory={() =>
+                change({ history: !place.history, details: false })
+              }
+              onDialog={setDialog}
               onBack={() => show(null)}
               onVersion={(version) => show(view.value!.id, version)}
               onMember={setMember}
@@ -145,11 +155,13 @@ export function ArtifactsPage({
                   open: { id: view.value!.id, version: null },
                 })
               }
-              onDetails={() => change({ details: !place.details })}
+              onDetails={() =>
+                change({ details: !place.details, history: false })
+              }
               onExpanded={() =>
                 change({
                   expanded: !place.expanded,
-                  ...(place.expanded && { details: false }),
+                  ...(place.expanded && { details: false, history: false }),
                   ...(openId && { open: { id: openId, version: null } }),
                 })
               }
@@ -182,7 +194,7 @@ export function ArtifactsPage({
           }
           onMember={setMember}
           onVersion={(version) => show(view.value!.id, version)}
-          onHistory={() => setVersionsOpen(true)}
+          onHistory={() => change({ history: true, details: false })}
           onRetry={() => {
             setRetrying(true);
             void view.retry().finally(() => setRetrying(false));
@@ -199,6 +211,43 @@ export function ArtifactsPage({
           }}
         />
       )}
+      {place.history && view.value && showViewer && (
+        <VersionHistory
+          view={view.value}
+          retrying={retrying}
+          onVersion={(version) => show(view.value!.id, version)}
+          onDialog={setDialog}
+          onRetry={() => {
+            setRetrying(true);
+            void view.retry().finally(() => setRetrying(false));
+          }}
+          narrow={narrow}
+          onClose={() => {
+            change({ history: false });
+            requestAnimationFrame(() =>
+              main.current
+                ?.querySelector<HTMLElement>(".artifact-bar-button.is-version")
+                ?.focus(),
+            );
+          }}
+        />
+      )}
+      {shownDialog && view.value && (
+        <HistoryDialogs
+          dialog={shownDialog}
+          view={view.value}
+          cover={
+            list.value?.entries.find((entry) => entry.id === view.value?.id)
+              ?.thumbnail ?? null
+          }
+          onVersion={(version) => show(view.value!.id, version)}
+          onOpenArtifact={(id) => show(id)}
+          onClose={() => {
+            setDialog(null);
+            change({ draft: undefined });
+          }}
+        />
+      )}
       {saving && (
         <SaveArtifactDialog
           source={saving}
@@ -206,6 +255,13 @@ export function ArtifactsPage({
           onSaved={(saved) => {
             setSaving(null);
             show(saved.id);
+          }}
+          onConflict={(saved, draftId, baseId) => {
+            setSaving(null);
+            // Back on the version the person worked from, with the viewer whole.
+            show(saved.id, baseId);
+            change({ expanded: true, details: false, history: false });
+            setDialog({ kind: "newer", draftId, reopened: false });
           }}
         />
       )}

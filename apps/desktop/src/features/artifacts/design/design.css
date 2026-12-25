@@ -24,6 +24,7 @@
 }
 .design-toolbar > [aria-label="Design outline"][aria-pressed="true"] {
   background: var(--accent);
+  color: var(--foreground);
 }
 .design-toolbar > [data-icon-action] {
   color: var(--icon-foreground);
@@ -63,6 +64,10 @@
 .design-picker > .ui-select > svg:first-child {
   color: var(--foreground);
 }
+.design-toolbar > .design-picker > .ui-select > svg:last-child {
+  color: var(--foreground);
+  opacity: 1;
+}
 .design-picker-label {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -91,8 +96,9 @@
   border-right: 1px solid var(--border);
   background: var(--background);
 }
+/* The pane's edge counts in the design's width. */
 .design-outline {
-  width: 206px;
+  width: 205px;
   overflow-y: auto;
   padding: 0 8px;
 }
@@ -155,7 +161,7 @@
   white-space: nowrap;
 }
 .design-outline-large {
-  width: 232px;
+  width: 231px;
   padding-bottom: 16px;
 }
 .design-outline-large section {
@@ -238,6 +244,10 @@
 /* Playback has no bar under it. */
 .design-row-of-frames[data-play] {
   padding-bottom: 18px;
+}
+/* One focused screen stands clear of the floating zoom bar. */
+.design-row-of-frames[data-single]:not([data-play]) {
+  padding-bottom: 66px;
 }
 .design-connector {
   display: flex;

@@ -38,8 +38,9 @@ pub use artifacts::{
     ArtifactListing, ArtifactMember, ArtifactProtection, ArtifactProtectionCode, ArtifactRelease,
     ArtifactReleaseOutcome, ArtifactReleaseStatus, ArtifactReview, ArtifactRevision, ArtifactSave,
     ArtifactSaveOptions, ArtifactSaveStatus, ArtifactSource, ArtifactStart, ArtifactType,
-    ArtifactVersion, ArtifactVersionCleanup, ArtifactView, ArtifactViewApproval, ArtifactViewFile,
-    ArtifactViewLink, ArtifactViewVersion, MissingArtifactMember, NewArtifact, NewArtifactMember,
+    ArtifactVersion, ArtifactVersionCleanup, ArtifactView, ArtifactViewAcceptance,
+    ArtifactViewApproval, ArtifactViewFile, ArtifactViewLink, ArtifactViewVersion,
+    MissingArtifactMember, NewArtifact, NewArtifactMember,
 };
 pub use office::{
     Deck, DeckCrop, DeckFill, DeckLine, DeckParagraph, DeckPicture, DeckRun, DeckShape, DeckSlide,

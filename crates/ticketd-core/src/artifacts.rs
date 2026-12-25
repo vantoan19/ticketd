@@ -29,6 +29,7 @@ pub(crate) mod design;
 pub(crate) mod release;
 mod review;
 pub(crate) mod view;
+mod view_history;
 pub use design::{
     ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, DesignDestination, DesignFlow,
     DesignScreen, DesignState,
@@ -41,8 +42,9 @@ pub use release::{
 pub use review::{ArtifactAcceptance, ArtifactAvailability, ArtifactReview, MissingArtifactMember};
 pub use view::{
     ArtifactContinuation, ArtifactSaveOptions, ArtifactView, ArtifactViewApproval,
-    ArtifactViewFile, ArtifactViewLink, ArtifactViewVersion,
+    ArtifactViewFile, ArtifactViewLink,
 };
+pub use view_history::{ArtifactViewAcceptance, ArtifactViewVersion};
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
