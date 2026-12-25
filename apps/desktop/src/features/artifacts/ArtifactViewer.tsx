@@ -53,8 +53,10 @@ export function ArtifactViewer({
   onExpanded: () => void;
   onFavorite: () => void;
   onRestored: () => void;
-  /** An attempt shown in the version's place. */
-  /** `number` is given when the header names the attempt, not current. */
+  /**
+   * An attempt shown in the version's place. `number` is given when the header
+   * names the attempt, not current.
+   */
   attempt?: { number?: number | undefined; stage: ReactNode } | undefined;
 }) {
   const file = view.files.find((each) => each.name === member && !each.primary);

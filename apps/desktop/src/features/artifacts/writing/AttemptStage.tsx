@@ -144,6 +144,7 @@ export function AttemptStage({
           attempt={attempt}
           view={newer}
           onClose={() => setNewer(null)}
+          onMoved={async () => setNewer(await artifacts.open(newer.id))}
           onSaved={(saved) => {
             setNewer(null);
             actions.onSaved(saved.artifact_id, saved.version_id);

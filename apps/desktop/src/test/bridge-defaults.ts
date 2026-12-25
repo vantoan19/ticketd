@@ -55,6 +55,8 @@ export function bridgeDefault(
     case "artifact_library_attempts":
     case "chat_artifacts":
       return [];
+    case "artifact_library":
+      return { entries: [], total: 0 };
     case "artifact_card":
       return null;
     case "retry_workspace_open":

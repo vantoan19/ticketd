@@ -155,41 +155,57 @@ describe("a version that wasn’t saved", () => {
 });
 
 describe("the library", () => {
-  it("groups what is being written and not saved above the days, with counts", () => {
-    const now = Date.parse("2026-12-01T12:00:00Z");
-    const writing = {
-      ...attempt,
-      id: "w",
-      artifact_id: null,
-      state: "writing" as const,
-      reason: null,
-    };
-    const sections = librarySections({
-      entries: [],
-      attempts: [
-        { attempt: writing, entry: null },
-        {
-          attempt: { ...attempt, id: "s", artifact_id: null },
-          entry: null,
-        },
-        {
-          attempt: {
-            ...attempt,
-            id: "u",
-            artifact_id: null,
-            reason: "stopped",
-          },
-          entry: null,
-        },
-      ],
-      byProject: false,
-      more: false,
-      now,
-    });
-    expect(sections.map(({ name, count }) => ({ name, count }))).toEqual([
-      { name: "Being written", count: 1 },
-      { name: "Not saved", count: 1 },
-      { name: "Today", count: 1 },
+  const now = Date.parse("2026-12-01T12:00:00Z");
+  const created = (id: string, change: Partial<ArtifactAttempt>) => ({
+    attempt: { ...attempt, id, artifact_id: null, ...change },
+    entry: null,
+  });
+  const read = {
+    entries: [
+      ["yesterday", "2026-11-30T11:00:00Z"],
+      ["days", "2026-11-28T11:00:00Z"],
+      ["weeks", "2026-11-10T11:00:00Z"],
+    ].map(([id, changed_at]) => ({
+      id,
+      changed_at,
+      projects: [],
+    })) as unknown as Parameters<typeof librarySections>[0]["entries"],
+    attempts: [
+      created("w", { state: "writing", reason: null }),
+      created("s", {}),
+      created("u", { reason: "stopped" }),
+    ],
+    byProject: false,
+    more: true,
+    now,
+  };
+
+  it("starts a long library with what is being written and not saved, and counts what is loaded", () => {
+    expect(
+      librarySections({ ...read, total: 200 }).map(({ name, count }) => [
+        name,
+        count,
+      ]),
+    ).toEqual([
+      ["Being written", 1],
+      ["Not saved", 1],
+      ["Today", 1],
+      ["Yesterday", 1],
+      ["This week", 1],
+      ["Earlier", undefined],
+    ]);
+  });
+
+  it("leaves them among the others in a short library", () => {
+    expect(
+      librarySections({ ...read, more: false, total: 6 }).map((section) => [
+        section.name,
+        section.count,
+        section.rows.length,
+      ]),
+    ).toEqual([
+      ["Today", undefined, 3],
+      ["Earlier", undefined, 3],
     ]);
   });
 });

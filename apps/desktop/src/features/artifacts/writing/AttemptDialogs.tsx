@@ -75,12 +75,15 @@ export function NewerDialog({
   attempt,
   view,
   onSaved,
+  onMoved,
   onClose,
 }: {
   attempt: ArtifactAttempt;
   /** The Artifact at its current version. */
   view: ArtifactView;
   onSaved: (saved: ArtifactAttemptSaved) => void;
+  /** Current moved again: show what is current now. */
+  onMoved: () => Promise<void>;
   onClose: () => void;
 }) {
   const wrote = useWrote();
@@ -98,8 +101,8 @@ export function NewerDialog({
       );
       await wrote();
       if (saved.status !== "conflict") return onSaved(saved);
-      // Current moved again: ask anew against what is current now.
       request.current = crypto.randomUUID();
+      await onMoved();
       setBusy(false);
     } catch (reason) {
       setFailure(describeFailure(reason, `save v${attempt.number}`));

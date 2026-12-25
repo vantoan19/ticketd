@@ -169,6 +169,8 @@
   min-height: 0;
   overflow: auto;
   padding: 8px 8px 16px;
+  /* A row reached with the keyboard stops below the heading that stays. */
+  scroll-padding-top: 30px;
 }
 .artifacts-ledger[data-gallery] {
   display: grid;
@@ -181,11 +183,15 @@
   display: contents;
 }
 .artifacts-day {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
   grid-column: 1 / -1;
   align-items: center;
   min-height: 30px;
-  margin: 0 8px;
+  padding: 0 8px;
+  background: var(--background);
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   font-weight: 400;
@@ -196,6 +202,12 @@
 }
 .artifacts-group + .artifacts-group > .artifacts-day {
   margin-top: 32px;
+}
+.artifacts-ledger[data-long]
+  .artifacts-group
+  + .artifacts-group
+  > .artifacts-day {
+  margin-top: 16px;
 }
 .artifact-entry {
   display: flex;

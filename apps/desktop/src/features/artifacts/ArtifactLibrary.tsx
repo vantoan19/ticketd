@@ -11,6 +11,7 @@ import {
 import { FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader } from "@/components/ui/list-header";
+import { Tooltip } from "@/components/ui/tooltip";
 import type { ArtifactLibraryAttempt } from "@/lib/api/artifact-attempts";
 import { artifactTypes, type ArtifactLibraryView } from "@/lib/api/artifacts";
 import { compactAgo, startOfLocalDay } from "@/lib/format";
@@ -26,7 +27,7 @@ import { kindLabel, typeNames } from "./artifact-words";
 import { OlderFooter } from "./grouping/OlderFooter";
 import { ArtifactThumb } from "./ArtifactThumb";
 import { AttemptAge, AttemptLine } from "./writing/AttemptLine";
-import { librarySections } from "./writing/library-sections";
+import { isLongLibrary, librarySections } from "./writing/library-sections";
 
 const views: [ArtifactLibraryView | "projects", string][] = [
   ["all", "All"],
@@ -72,6 +73,9 @@ function Choice({
   );
 }
 
+/** A cut name shows in full when its row has the keyboard, too. */
+const rowOf = (name: HTMLElement) => name.closest("button");
+
 export function ArtifactLibrary({
   list,
   attempts,
@@ -106,15 +110,17 @@ export function ArtifactLibrary({
   const now = useNow();
   const [filtering, setFiltering] = useState(false);
   const entries = list.value?.entries ?? [];
+  const created = attempts.filter((each) => !each.entry).length;
+  const total = (list.value?.total ?? 0) + created;
   const grouped = librarySections({
     entries,
     attempts,
     byProject,
+    total,
     more: Boolean(list.more),
     now,
   });
   const rows = grouped.flatMap((section) => section.rows);
-  const created = attempts.filter((each) => !each.entry).length;
   const filtered =
     filters.types.length > 0 ||
     filters.tags.length > 0 ||
@@ -159,13 +165,7 @@ export function ArtifactLibrary({
       <PaneHeader
         title="Artifacts"
         titleId="artifacts-title"
-        count={
-          list.value && (
-            <span className="artifacts-count">
-              {list.value.total + created}
-            </span>
-          )
-        }
+        count={list.value && <span className="artifacts-count">{total}</span>}
         actions={
           <>
             <IconButton
@@ -353,6 +353,7 @@ export function ArtifactLibrary({
       <div
         className="artifacts-ledger"
         data-gallery={gallery || undefined}
+        data-long={isLongLibrary(total) || undefined}
         onKeyDown={(event) => {
           if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
           const rows = [
@@ -401,6 +402,7 @@ export function ArtifactLibrary({
               const age = entry
                 ? (compactAgo(entry.changed_at, now) ?? "")
                 : "";
+              const title = entry?.title ?? attempt!.title;
               const open = !entry
                 ? selectedAttempt === attempt!.id
                 : !selectedAttempt && entry.id === selected;
@@ -431,9 +433,9 @@ export function ArtifactLibrary({
                   />
                   <span className="artifact-entry-text">
                     <span className="artifact-entry-head">
-                      <span className="artifact-entry-title">
-                        {entry?.title ?? attempt!.title}
-                      </span>
+                      <Tooltip overflowOnly content={title} focusTarget={rowOf}>
+                        <span className="artifact-entry-title">{title}</span>
+                      </Tooltip>
                       {entry?.favorite && (
                         <DesktopIcon name="Star" size={12} label="Favorite" />
                       )}
