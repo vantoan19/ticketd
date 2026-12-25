@@ -335,3 +335,22 @@
 .scratch-browser .browser-url-display {
   padding-inline: 6px;
 }
+
+.scratch-browser .bt .scratch-move {
+  gap: 8px;
+  margin-inline: 4px;
+  padding-inline: 8px 12px;
+  box-shadow: inset 0 0 0 1px var(--input);
+  color: var(--foreground);
+}
+
+.scratch-browser .bt .scratch-move svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* The panel opens to the right of the page it came from. */
+.scratch-move-icon {
+  display: flex;
+  transform: scaleX(-1);
+}
