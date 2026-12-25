@@ -1232,6 +1232,7 @@ export function createMockChatClient(
     const { chat } = get(id);
     if (chat.retention === "trashed")
       throw new ChatError("failed", "This Chat is in Trash.");
+    if (chat.continue_at != null) patch(id, { continue_at: null });
     if (!turnRuns(chat)) startTurn(id, text, files);
     else if (
       canSteer(
@@ -1915,9 +1916,11 @@ export function createMockChatClient(
       if (!live(entry.chat)) {
         if (entry.chat.background_tasks.some((one) => one.state === "running"))
           commit(entry, endTasks);
+        if (entry.chat.continue_at != null) patch(id, { continue_at: null });
         return;
       }
       commit(entry, () => {
+        if (entry.chat.continue_at != null) patch(id, { continue_at: null });
         endTasks();
         const agents = runningAgents(id);
         if (entry.chat.turn_running === false) {
@@ -2066,6 +2069,20 @@ export function createMockChatClient(
       const harness = harnesses.find((item) => item.id === chat.harness.id);
       if (harness?.usable) patch(id, { activity: "idle", problem: null });
     },
+    async scheduleContinue(id, continueAt) {
+      const entry = get(id);
+      if (entry.chat.retention === "trashed")
+        throw new ChatError("failed", "This Chat is in Trash.");
+      const parsed = Date.parse(continueAt);
+      if (Number.isNaN(parsed))
+        throw new ChatError("failed", "The reset time could not be read.");
+      if (parsed <= Date.now())
+        throw new ChatError("failed", "That reset time has already passed.");
+      patch(id, { continue_at: new Date(parsed).toISOString() });
+    },
+    async cancelContinue(id) {
+      patch(id, { continue_at: null });
+    },
     async setFolder(id, path) {
       const { chat } = get(id);
       patch(id, {
@@ -2101,7 +2118,7 @@ export function createMockChatClient(
         // Trash stops running background tasks first, with the Chat idle or not.
         stopTasks(id, () => true, { reason: "trashed" });
         if (live(entry.chat)) halt(id, "stopped");
-        patch(id, { retention: "trashed" });
+        patch(id, { retention: "trashed", continue_at: null });
       });
     },
     // Restoring changes where the Chat is listed and nothing else.

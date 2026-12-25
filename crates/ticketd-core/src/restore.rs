@@ -159,6 +159,24 @@ fn pause_restored_chat_queues(staged: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+fn clear_restored_chat_continuations(staged: &Connection) -> Result<(), Error> {
+    if !backup::table_exists(staged, "chats")? {
+        return Ok(());
+    }
+    let has_continue_at: bool = staged.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('chats') WHERE name = 'continue_at')",
+        [],
+        |row| row.get(0),
+    )?;
+    if has_continue_at {
+        staged.execute(
+            "UPDATE chats SET continue_at = NULL WHERE continue_at IS NOT NULL",
+            [],
+        )?;
+    }
+    Ok(())
+}
+
 /// Called under the exclusive workspace lock, before opening any connection.
 pub(crate) fn recover(workspace: &Path) -> Result<(), Error> {
     let marker = sibling(workspace, ".restore.json");
@@ -408,6 +426,7 @@ impl Workspace {
         // A failed pause leaves the live Workspace alone, and an installed copy is
         // safe even if the desktop is interrupted before reconciling its Chats.
         pause_restored_chat_queues(&restored)?;
+        clear_restored_chat_continuations(&restored)?;
         crate::chats::journal::renew_generation(&restored)?;
         drop(restored);
         staged.as_file().sync_all()?;

@@ -555,6 +555,23 @@ test("a turn ticketd just started shows why before any of its work", async () =>
   ).toBeTruthy();
 });
 
+test("a turn ticketd continued after a usage limit reset says so instead of looking like user words", async () => {
+  const base = fixtures().wakeStarting;
+  const continued = {
+    ...base,
+    items: (base.items ?? []).map((item) =>
+      item.kind === "turn" && item.origin
+        ? { ...item, origin: { by: "ticketd_continue" as const } }
+        : item,
+    ),
+  };
+  await open(continued);
+  expect(
+    screen.getByText("Continued by ticketd after your usage limit reset"),
+  ).toBeTruthy();
+  expect(screen.queryByText(/Started by ticketd/)).toBeNull();
+});
+
 test("a turn the person started has no such line", async () => {
   await open(subAgentPartFixtures().reply);
   expect(screen.queryByText(/^Started by/)).toBeNull();

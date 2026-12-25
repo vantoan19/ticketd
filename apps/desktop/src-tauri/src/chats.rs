@@ -1602,6 +1602,13 @@ impl Chats {
             .is_ok_and(|workspace| workspace.any_automation_on().unwrap_or(false))
     }
 
+    /// Whether any non-trashed user Chat waits to continue after a usage limit resets.
+    /// Keeps ticketd in the tray when the window closes, just like an Automation that is on.
+    pub fn continues_scheduled(&self) -> bool {
+        self.workspace()
+            .is_ok_and(|workspace| workspace.any_chat_continue_scheduled().unwrap_or(false))
+    }
+
     /// Stops running Chats and refuses requests from existing clones of the host.
     async fn stop_for_restore(&self) -> Result<Vec<UnconfirmedCleanup>, UnconfirmedCleanup> {
         match self.started_host() {
@@ -4145,6 +4152,71 @@ impl Chats {
             self.resync(chat_id);
         }
         Ok(host.notify_changed(chat_id).await?)
+    }
+
+    /// Schedules one automatic continuation after a usage limit resets (`RFC 3339` in the future).
+    pub async fn schedule_continue(
+        self: &Arc<Self>,
+        chat_id: &str,
+        continue_at: &str,
+    ) -> Outcome<()> {
+        let parsed = chrono::DateTime::parse_from_rfc3339(continue_at.trim())
+            .map_err(|_| failed("The reset time could not be read.".to_owned()))?
+            .with_timezone(&chrono::Utc);
+        if parsed <= chrono::Utc::now() {
+            return Err(failed("That reset time has already passed.".to_owned()));
+        }
+        let normalized = parsed.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let (host, _) = self
+            .save_workspace_change(chat_id, move |_, workspace, id| {
+                Ok(workspace.set_chat_continue_at(id, Some(&normalized))?)
+            })
+            .await?;
+        crate::wake::CHANGED.notify();
+        Ok(host.notify_changed(chat_id).await?)
+    }
+
+    /// Cancels a scheduled continuation for `chat_id`.
+    pub async fn cancel_continue(self: &Arc<Self>, chat_id: &str) -> Outcome<()> {
+        let (host, _) = self
+            .save_workspace_change(chat_id, |_, workspace, id| {
+                Ok(workspace.set_chat_continue_at(id, None)?)
+            })
+            .await?;
+        crate::wake::CHANGED.notify();
+        Ok(host.notify_changed(chat_id).await?)
+    }
+
+    /// How long until the earliest scheduled continuation comes due.
+    pub fn next_continue_due_in(&self) -> Outcome<Option<Duration>> {
+        Ok(self.workspace()?.next_chat_continue_due_in()?)
+    }
+
+    /// Atomically claims and starts every scheduled continuation due now.
+    pub async fn continue_due(self: &Arc<Self>) -> Outcome<usize> {
+        self.continue_due_at(chrono::Utc::now()).await
+    }
+
+    /// Atomically claims and starts every scheduled continuation due at or before `now`.
+    pub async fn continue_due_at(
+        self: &Arc<Self>,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Outcome<usize> {
+        if self.workspace()?.next_chat_continue_due_in_at(now)? != Some(Duration::ZERO) {
+            return Ok(0);
+        }
+        let host = self.host()?;
+        let ids = self.workspace()?.take_due_chat_continues_at(now)?;
+        for chat_id in &ids {
+            if let Err(error) = host.continue_after_limit(chat_id).await {
+                tracing::warn!(
+                    chat_id = chat_id.as_str(),
+                    error = %error,
+                    "could not continue Chat after usage limit reset"
+                );
+            }
+        }
+        Ok(ids.len())
     }
 
     /// "Pick another folder": the Chat keeps its history and runs there from now on.

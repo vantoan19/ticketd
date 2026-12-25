@@ -7467,3 +7467,164 @@ fn noop_and_attribution_only_evidence_plan_and_ticket_writes_do_not_auto_link() 
         }]
     );
 }
+
+#[test]
+fn a_scheduled_continue_survives_reopen_fires_once_and_respects_all_cancel_rules() {
+    use chrono::{DateTime, Duration as ChronoDuration, Utc};
+    use std::time::Duration;
+    use ticketd_core::{ChatTurnOrigin, ChatTurnStarter};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let chat = workspace.create_chat(None, new_chat()).unwrap();
+    let base: DateTime<Utc> = "2026-12-25T12:00:00Z".parse().unwrap();
+    let due_str = "2026-12-25T12:31:00Z";
+
+    assert_eq!(workspace.chat(&chat.id).unwrap().continue_at, None);
+    assert!(!workspace.any_chat_continue_scheduled().unwrap());
+    assert_eq!(workspace.next_chat_continue_due_in_at(base).unwrap(), None);
+
+    // Persists across reopen and reports remaining wait accurately.
+    let saved = workspace
+        .set_chat_continue_at(&chat.id, Some(due_str))
+        .unwrap();
+    assert_eq!(saved.continue_at.as_deref(), Some(due_str));
+    assert!(workspace.any_chat_continue_scheduled().unwrap());
+    drop(workspace);
+
+    let mut workspace = Workspace::open(&path).unwrap();
+    assert_eq!(
+        workspace.chat(&chat.id).unwrap().continue_at.as_deref(),
+        Some(due_str)
+    );
+    let wait = workspace
+        .next_chat_continue_due_in_at(base)
+        .unwrap()
+        .unwrap();
+    assert!(
+        wait >= Duration::from_secs(1859) && wait <= Duration::from_secs(1861),
+        "{wait:?}"
+    );
+    assert!(
+        workspace
+            .take_due_chat_continues_at(base)
+            .unwrap()
+            .is_empty()
+    );
+
+    // Fires atomically once when due (and immediately if overdue).
+    let overdue = base + ChronoDuration::minutes(35);
+    assert_eq!(
+        workspace.next_chat_continue_due_in_at(overdue).unwrap(),
+        Some(Duration::ZERO)
+    );
+    assert_eq!(
+        workspace.take_due_chat_continues_at(overdue).unwrap(),
+        vec![chat.id.clone()]
+    );
+    assert_eq!(workspace.chat(&chat.id).unwrap().continue_at, None);
+    assert!(!workspace.any_chat_continue_scheduled().unwrap());
+    assert!(
+        workspace
+            .take_due_chat_continues_at(overdue)
+            .unwrap()
+            .is_empty()
+    );
+
+    // Cancel rule 1: explicit cancel.
+    workspace
+        .set_chat_continue_at(&chat.id, Some(due_str))
+        .unwrap();
+    assert_eq!(
+        workspace
+            .set_chat_continue_at(&chat.id, None)
+            .unwrap()
+            .continue_at,
+        None
+    );
+
+    // Cancel rule 2: a message the person sends.
+    workspace
+        .set_chat_continue_at(&chat.id, Some(due_str))
+        .unwrap();
+    workspace
+        .save_chat_input(Some("cmd-cancel-continue"), &chat.id, "hello")
+        .unwrap();
+    assert_eq!(workspace.chat(&chat.id).unwrap().continue_at, None);
+
+    // Cancel rule 3: Stop (queue paused).
+    workspace
+        .set_chat_continue_at(&chat.id, Some(due_str))
+        .unwrap();
+    workspace.set_chat_queue_paused(&chat.id, true).unwrap();
+    assert_eq!(workspace.chat(&chat.id).unwrap().continue_at, None);
+
+    // Cancel rule 4: Trash clears continue_at, refuses scheduling while trashed, and Restore leaves it cleared.
+    workspace
+        .set_chat_continue_at(&chat.id, Some(due_str))
+        .unwrap();
+    assert_eq!(
+        workspace
+            .set_chat_trashed(&chat.id, true)
+            .unwrap()
+            .continue_at,
+        None
+    );
+    assert!(!workspace.any_chat_continue_scheduled().unwrap());
+    assert!(matches!(
+        workspace.set_chat_continue_at(&chat.id, Some(due_str)),
+        Err(Error::ChatTrashed(_))
+    ));
+    assert_eq!(
+        workspace
+            .set_chat_trashed(&chat.id, false)
+            .unwrap()
+            .continue_at,
+        None
+    );
+
+    // Cancel rule 5: backup restore does not bring back a scheduled continue_at.
+    workspace
+        .set_chat_continue_at(&chat.id, Some(due_str))
+        .unwrap();
+    let backup_path = dir.path().join("backup.zip");
+    workspace.backup(&backup_path).unwrap();
+    drop(workspace);
+
+    Workspace::restore(&path, &backup_path).unwrap();
+    let mut restored = Workspace::open(&path).unwrap();
+    assert_eq!(restored.chat(&chat.id).unwrap().continue_at, None);
+    assert!(!restored.any_chat_continue_scheduled().unwrap());
+
+    // Turn origin TicketdContinue round-trips through chat_turns.origin_by.
+    restored
+        .record_chat_observations(
+            &chat.id,
+            vec![ChatObservation::TurnStarted {
+                turn_id: "cont-turn-1".into(),
+                native_turn_id: Some("native-cont-1".into()),
+                origin: Some(ChatTurnOrigin {
+                    by: ChatTurnStarter::TicketdContinue,
+                    sub_agent: None,
+                }),
+            }],
+        )
+        .unwrap();
+    let snapshot = restored.chat_snapshot(&chat.id, 50).unwrap();
+    let turn = snapshot
+        .items
+        .iter()
+        .find_map(|item| match item {
+            ChatItem::Turn(turn) if turn.id == "cont-turn-1" => Some(turn),
+            _ => None,
+        })
+        .expect("continued turn");
+    assert_eq!(
+        turn.origin,
+        Some(ChatTurnOrigin {
+            by: ChatTurnStarter::TicketdContinue,
+            sub_agent: None,
+        })
+    );
+}

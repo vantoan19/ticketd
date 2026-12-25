@@ -843,8 +843,10 @@ pub struct TurnOrigin {
 pub enum TurnStarter {
     /// The harness resumed the main agent by itself.
     Harness,
-    /// ticketd sent the message that woke the main agent.
+    /// ticketd sent the message that woke the main agent after a sub-agent finished.
     Ticketd,
+    /// ticketd continued the Chat after a usage limit reset, as the person asked.
+    TicketdContinue,
 }
 
 /// A sub-agent run beginning.

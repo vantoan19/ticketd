@@ -177,6 +177,7 @@ import {
   lastUserMessageText,
   runningPlan,
 } from "@/features/chats/reports";
+import { useNow } from "@/features/chats/use-now";
 import { PlanPill } from "@/features/chats/TurnReports";
 import { LinkPicker, RecordChip } from "@/features/chats/LinkPicker";
 import {
@@ -195,6 +196,10 @@ import {
   stopWords,
   turnRuns,
   problemNotice,
+  canScheduleContinue,
+  continueButtonLabel,
+  limitWhenLabel,
+  scheduledContinueText,
   resetTime,
   requestLabel,
   turns,
@@ -279,6 +284,7 @@ type ButtonAction = Exclude<NoticeAction, "help" | "pick-folder">;
 
 const ACTION_LABEL: Record<ButtonAction, string> = {
   check: "Check again",
+  continue: "Continue",
   "copy-command": "Copy command",
   resend: "Send again",
   discard: "Don't send",
@@ -321,33 +327,51 @@ export function ProblemNotice({
     harness,
   );
   const { copied, error, copy } = useCopy();
+  const limitTick = useNow(
+    !inPicker && problem.kind === "usage_limit" && problem.resets_at != null,
+  );
+  const canContinue = !inPicker && canScheduleContinue(problem, limitTick);
   const hasCommandBox = flat && Boolean(problem.command);
   const actionSize = inPicker ? "compact" : "sm";
   const copyLabel = inPicker ? "Copy" : ACTION_LABEL["copy-command"];
-  const leadingActions = notice.actions.filter(
-    (action): action is "help" | "copy-command" | "discard" =>
-      (action === "copy-command" && !hasCommandBox) ||
-      action === "discard" ||
-      (action === "help" && Boolean(problem.help_url)),
-  );
-  const trailingActions = notice.actions.filter(
-    (
-      action,
-    ): action is Exclude<
-      (typeof notice.actions)[number],
-      "help" | "copy-command" | "discard"
-    > =>
-      action !== "help" &&
-      action !== "copy-command" &&
-      action !== "discard" &&
-      (action !== "stop" || canStop),
-  );
+  const leadingActions: ("check" | "help" | "copy-command" | "discard")[] =
+    canContinue
+      ? ["check"]
+      : notice.actions.filter(
+          (action): action is "help" | "copy-command" | "discard" =>
+            (action === "copy-command" && !hasCommandBox) ||
+            action === "discard" ||
+            (action === "help" && Boolean(problem.help_url)),
+        );
+  const trailingActions = canContinue
+    ? (["continue"] as const)
+    : notice.actions.filter(
+        (
+          action,
+        ): action is Exclude<
+          (typeof notice.actions)[number],
+          "help" | "copy-command" | "discard"
+        > =>
+          action !== "help" &&
+          action !== "copy-command" &&
+          action !== "discard" &&
+          (action !== "stop" || canStop),
+      );
   const hasFooter =
     leadingActions.length > 0 ||
     trailingActions.length > 0 ||
     Boolean(alternativeAction || error);
   const limitReset =
     problem.kind === "usage_limit" ? resetTime(problem.resets_at) : "";
+  const bodyText =
+    canContinue && problem.resets_at != null
+      ? [
+          `Resets ${limitWhenLabel(problem.resets_at, limitTick)}`,
+          problem.message?.trim() || "",
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : notice.body;
   const content = (
     <>
       {inPicker ? (
@@ -358,12 +382,12 @@ export function ProblemNotice({
           dataSlot="alert-title"
           className="ui-notice-title"
           title={notice.title}
-          time={limitReset ? `Resets ${limitReset}` : undefined}
+          time={!canContinue && limitReset ? `Resets ${limitReset}` : undefined}
         />
       )}
       <AlertDescription>
         <NoticeText
-          text={notice.body}
+          text={bodyText}
           {...(problem.path && { path: problem.path })}
         />
       </AlertDescription>
@@ -434,6 +458,15 @@ export function ProblemNotice({
                     >
                       {copied ? "Copied" : ACTION_LABEL[action]}
                     </Button>
+                  ) : action === "check" ? (
+                    <Button
+                      key={action}
+                      variant="outline"
+                      size={actionSize}
+                      onClick={() => onAction(action)}
+                    >
+                      {ACTION_LABEL[action]}
+                    </Button>
                   ) : (
                     <Button
                       key={action}
@@ -467,7 +500,9 @@ export function ProblemNotice({
                       ref={action === "resume" ? resumeButton : undefined}
                       onClick={() => onAction(action)}
                     >
-                      {ACTION_LABEL[action]}
+                      {action === "continue" && problem.resets_at != null
+                        ? continueButtonLabel(problem.resets_at, limitTick)
+                        : ACTION_LABEL[action]}
                     </Button>
                   ),
                 )}
@@ -1571,6 +1606,14 @@ function Conversation({
   const trashed = chat.retention === "trashed";
   const onNotice = (action: Exclude<ButtonAction, "copy-command">) => {
     if (action === "check") quietly(client.checkAgain(id), "check again");
+    else if (action === "continue" && problem?.resets_at != null)
+      quietly(
+        client.scheduleContinue(
+          id,
+          new Date(problem.resets_at * 1000).toISOString(),
+        ),
+        "schedule continuation",
+      );
     else if (action === "stop") stop();
     else if (action === "start-fresh") {
       void run(client.resume(id, { kind: "none" }), "start a fresh session")
@@ -1832,7 +1875,30 @@ function Conversation({
                 );
               })()}
               <DockSlot className="chat-tray-top">
-                {!problem && !recoverAccount && (
+                {chat.continue_at && (
+                  <div
+                    className="chat-line chat-continue-line"
+                    role="status"
+                    data-continue-scheduled=""
+                  >
+                    <span>{scheduledContinueText(chat.continue_at)}</span>
+                    <span className="chat-spacer" />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        quietly(
+                          client.cancelContinue(id),
+                          "cancel scheduled continuation",
+                        )
+                      }
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                )}
+                {!problem && !recoverAccount && !chat.continue_at && (
                   <ChatUsageProblem
                     harnessId={chat.harness.id}
                     accountId={accountId}
@@ -1842,17 +1908,19 @@ function Conversation({
                     )}
                   />
                 )}
-                {problem && !needsCodexSignIn && (
-                  <ProblemNotice
-                    flat
-                    problem={problem}
-                    harness={harness}
-                    onAction={onNotice}
-                    resumeButton={resumeButton}
-                    canStop={canStopFromComposer}
-                    folderPicker={folderPicker}
-                  />
-                )}
+                {problem &&
+                  !needsCodexSignIn &&
+                  !(chat.continue_at && problem.kind === "usage_limit") && (
+                    <ProblemNotice
+                      flat
+                      problem={problem}
+                      harness={harness}
+                      onAction={onNotice}
+                      resumeButton={resumeButton}
+                      canStop={canStopFromComposer}
+                      folderPicker={folderPicker}
+                    />
+                  )}
                 <ActivityDock
                   chat={chat}
                   showQueue={false}

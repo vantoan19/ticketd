@@ -2405,12 +2405,14 @@ const Item = memo(function Item({
 function StartedLine({
   by,
   finished,
+  continued,
   agent,
   opener,
   onOpen,
 }: {
   by: string;
   finished: boolean;
+  continued: boolean;
   agent: SubAgent | undefined;
   opener: string;
   onOpen: ShowSubAgent | undefined;
@@ -2427,9 +2429,11 @@ function StartedLine({
           <CornerDownRight size={16} />
         </span>
         <span>
-          {finished
-            ? `Started by ${by}: sub-agent finished`
-            : `Started by ${by}`}
+          {continued
+            ? "Continued by ticketd after your usage limit reset"
+            : finished
+              ? `Started by ${by}: sub-agent finished`
+              : `Started by ${by}`}
         </span>
         {agent && (
           <>
@@ -2946,7 +2950,13 @@ export function Transcript({
                           return (
                             <StartedLine
                               key={part.key}
-                              by={part.by === "ticketd" ? "ticketd" : harness}
+                              by={
+                                part.by === "ticketd" ||
+                                part.by === "ticketd_continue"
+                                  ? "ticketd"
+                                  : harness
+                              }
+                              continued={part.by === "ticketd_continue"}
                               finished={
                                 part.by === "ticketd" ||
                                 part.subAgent !== undefined

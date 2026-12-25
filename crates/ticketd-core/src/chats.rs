@@ -6,9 +6,76 @@
 //! terminal outcome are separate writes, so a saved message is never mistaken for a
 //! delivered or completed one. Nothing here dispatches work.
 
-use crate::format::{ChangeToken::Unchanged, Storage, Table};
+use crate::format::{
+    ChangeToken::Unchanged, Storage, Table, add_column_if_missing, named::Migration,
+};
 
-pub(crate) const STORAGE: Storage = Storage::baseline(&[
+const CHATS_EXPORTED_COLUMNS: &str = "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, muted, effective_settings, created_at, automation_run_id, restart_notice, background_restart_notice, workflow_guide, title_is_custom";
+
+const CHATS_BASELINE_TABLE: Table = Table::exported_with_omissions(
+    "chats",
+    CHATS_EXPORTED_COLUMNS,
+    &[
+        (
+            "changes_trimmed_through",
+            "bookkeeping of the Chat change feed",
+        ),
+        (
+            "silent_link_change_seq",
+            "bookkeeping of silent Chat link changes for live session context",
+        ),
+        (
+            "codex_account",
+            "the Codex profile ID and label belong to this device",
+        ),
+        ("marked_unread", "what this device's person has read"),
+        ("pinned", "this device's Chat list preference"),
+        ("read_through", "what this device's person has read"),
+        (
+            "read_through_position",
+            "what this device's person has read",
+        ),
+        ("seen_through", "what this device's person has read"),
+    ],
+    Unchanged,
+)
+.legacy_export_order(54);
+
+const CHATS_WITH_CONTINUE_TABLE: Table = Table::exported_with_omissions(
+    "chats",
+    CHATS_EXPORTED_COLUMNS,
+    &[
+        (
+            "changes_trimmed_through",
+            "bookkeeping of the Chat change feed",
+        ),
+        (
+            "silent_link_change_seq",
+            "bookkeeping of silent Chat link changes for live session context",
+        ),
+        (
+            "codex_account",
+            "the Codex profile ID and label belong to this device",
+        ),
+        (
+            "continue_at",
+            "this device's scheduled continuation after a usage limit reset",
+        ),
+        ("marked_unread", "what this device's person has read"),
+        ("pinned", "this device's Chat list preference"),
+        ("read_through", "what this device's person has read"),
+        (
+            "read_through_position",
+            "what this device's person has read",
+        ),
+        ("seen_through", "what this device's person has read"),
+    ],
+    Unchanged,
+)
+.legacy_export_order(54);
+
+pub(crate) const STORAGE: Storage = Storage {
+    baseline: &[
     Table::omitted(
         "chat_changes",
         "a change feed the interface polls, not content",
@@ -75,34 +142,15 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[
         "id, chat_id, position, native_turn_id, state, detail, problem, problem_resets_at, ending, started_at, ended_at, origin_by, origin_sub_agent",
         Unchanged,
     ).legacy_export_order(60),
-    Table::exported_with_omissions(
-        "chats",
-        "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, muted, effective_settings, created_at, automation_run_id, restart_notice, background_restart_notice, workflow_guide, title_is_custom",
-        &[
-            (
-                "changes_trimmed_through",
-                "bookkeeping of the Chat change feed",
-            ),
-            (
-                "silent_link_change_seq",
-                "bookkeeping of silent Chat link changes for live session context",
-            ),
-            (
-                "codex_account",
-                "the Codex profile ID and label belong to this device",
-            ),
-            ("marked_unread", "what this device's person has read"),
-            ("pinned", "this device's Chat list preference"),
-            ("read_through", "what this device's person has read"),
-            (
-                "read_through_position",
-                "what this device's person has read",
-            ),
-            ("seen_through", "what this device's person has read"),
-        ],
-        Unchanged,
-    ).legacy_export_order(54),
-]);
+    CHATS_BASELINE_TABLE,
+    ],
+    migrations: &[Migration {
+        id: "chats.continue-after-usage-limit",
+        requires: &[],
+        apply: |transaction| add_column_if_missing(transaction, "chats", "continue_at", "TEXT"),
+        tables: &[CHATS_WITH_CONTINUE_TABLE],
+    }],
+};
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -643,6 +691,11 @@ pub struct Chat {
     /// told the harness about yet: ticketd holds a note for it. Empty when there is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restart_notice: Vec<String>,
+    /// RFC 3339 UTC time when the person asked ticketd to continue this Chat after a
+    /// usage limit resets. Device-local and cleared on cancel, send, Stop, Trash, claim,
+    /// or backup restore.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continue_at: Option<String>,
     pub created_at: String,
 }
 
@@ -990,8 +1043,10 @@ pub struct ChatTurnOrigin {
 pub enum ChatTurnStarter {
     /// The harness resumed the main agent by itself.
     Harness,
-    /// ticketd sent the message that woke it.
+    /// ticketd sent the message that woke it after a sub-agent finished.
     Ticketd,
+    /// ticketd continued the Chat after a usage limit reset, as the person asked.
+    TicketdContinue,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1646,7 +1701,7 @@ const TURN: &str = "SELECT id, position, native_turn_id, state, detail, started_
 /// A Chat's own columns, for `FROM chats`, in the order [`chat_from_row`] reads them.
 const CHAT_COLUMNS: &str = "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, created_at, effective_settings,
     (SELECT native_session_id FROM chat_sessions WHERE chat_id = chats.id ORDER BY position DESC LIMIT 1),
-    seen_through, muted, read_through, marked_unread, restart_notice, title_is_custom, pinned, codex_account";
+    seen_through, muted, read_through, marked_unread, restart_notice, title_is_custom, pinned, codex_account, continue_at";
 
 /// A Chat from [`CHAT_COLUMNS`], without its links and active turn.
 fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
@@ -1684,6 +1739,7 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
                 })
             })
             .transpose()?,
+        continue_at: row.get(19)?,
         links: Vec::new(),
         active_turn: None,
     })
@@ -3575,7 +3631,28 @@ fn set_queue_paused(connection: &Connection, id: &str, paused: bool) -> Result<(
         "UPDATE chats SET queue_paused = ?2 WHERE id = ?1",
         params![id, paused],
     )?;
+    if paused {
+        clear_continue_at(connection, id)?;
+    }
     Ok(())
+}
+
+fn clear_continue_at(connection: &Connection, id: &str) -> Result<(), Error> {
+    connection.execute(
+        "UPDATE chats SET continue_at = NULL WHERE id = ?1 AND continue_at IS NOT NULL",
+        [id],
+    )?;
+    Ok(())
+}
+
+fn normalize_continue_at(raw: &str) -> Result<String, Error> {
+    let parsed = chrono::DateTime::parse_from_rfc3339(raw.trim())
+        .map_err(|_| invalid("continue time must be an RFC 3339 timestamp"))?
+        .with_timezone(&chrono::Utc);
+    if !(0..=CHAT_RESET_TIME_MAX).contains(&parsed.timestamp()) {
+        return Err(invalid("continue time is out of range"));
+    }
+    Ok(parsed.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
 }
 
 fn read_sub_agent_link_pairs(
@@ -4266,7 +4343,108 @@ impl Workspace {
                 "UPDATE chats SET trashed = ?2 WHERE id = ?1",
                 params![id, trashed],
             )?;
+            if trashed {
+                clear_continue_at(connection, id)?;
+            }
             Ok(())
+        })
+    }
+
+    /// Saves or clears a scheduled continuation time (`RFC 3339`) for a non-trashed Chat.
+    pub fn set_chat_continue_at(
+        &mut self,
+        id: &str,
+        continue_at: Option<&str>,
+    ) -> Result<Chat, Error> {
+        let normalized = continue_at.map(normalize_continue_at).transpose()?;
+        self.update_chat(id, |connection| {
+            if let Some(at) = normalized.as_deref() {
+                if read_chat(connection, id)?.trashed {
+                    return Err(Error::ChatTrashed(id.to_owned()));
+                }
+                connection.execute(
+                    "UPDATE chats SET continue_at = ?2 WHERE id = ?1",
+                    params![id, at],
+                )?;
+            } else {
+                clear_continue_at(connection, id)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Whether any non-trashed user Chat has a pending scheduled continuation.
+    pub fn any_chat_continue_scheduled(&self) -> Result<bool, Error> {
+        Ok(self.connection.prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM chats WHERE trashed = 0 AND automation_run_id IS NULL AND continue_at IS NOT NULL)",
+        )?.query_row([], |row| row.get(0))?)
+    }
+
+    /// How long until the earliest scheduled Chat continuation comes due: zero when one
+    /// is already due or overdue, `None` when none is scheduled.
+    pub fn next_chat_continue_due_in(&self) -> Result<Option<std::time::Duration>, Error> {
+        self.next_chat_continue_due_in_at(chrono::Utc::now())
+    }
+
+    pub fn next_chat_continue_due_in_at(
+        &self,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Option<std::time::Duration>, Error> {
+        let now_str = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let seconds: Option<f64> = self
+            .connection
+            .prepare_cached(
+                "SELECT MIN((julianday(continue_at) - julianday(?1)) * 86400.0)
+                 FROM chats
+                 WHERE trashed = 0 AND automation_run_id IS NULL AND continue_at IS NOT NULL",
+            )?
+            .query_row([now_str], |row| row.get(0))?;
+        Ok(seconds.map(|seconds| std::time::Duration::from_secs_f64(seconds.max(0.0))))
+    }
+
+    /// Atomically claims and clears every scheduled continuation due at or before `now`,
+    /// guaranteeing each scheduled continuation fires at most once.
+    pub fn take_due_chat_continues(&mut self) -> Result<Vec<String>, Error> {
+        self.take_due_chat_continues_at(chrono::Utc::now())
+    }
+
+    pub fn take_due_chat_continues_at(
+        &mut self,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Vec<String>, Error> {
+        let now_str = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let due: bool = self
+            .connection
+            .prepare_cached(
+                "SELECT EXISTS(
+                    SELECT 1 FROM chats
+                    WHERE trashed = 0 AND automation_run_id IS NULL
+                      AND continue_at IS NOT NULL
+                      AND julianday(continue_at) <= julianday(?1)
+                 )",
+            )?
+            .query_row([&now_str], |row| row.get(0))?;
+        if !due {
+            return Ok(Vec::new());
+        }
+        self.chat_write(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT id FROM chats
+                 WHERE trashed = 0 AND automation_run_id IS NULL
+                   AND continue_at IS NOT NULL
+                   AND julianday(continue_at) <= julianday(?1)
+                 ORDER BY julianday(continue_at), id",
+            )?;
+            let ids: Vec<String> = statement
+                .query_map([&now_str], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            drop(statement);
+            for id in &ids {
+                connection.execute("UPDATE chats SET continue_at = NULL WHERE id = ?1", [id])?;
+                log(connection, id, "chat", id)?;
+                trim(connection, id)?;
+            }
+            Ok(ids)
         })
     }
 
@@ -4744,6 +4922,9 @@ impl Workspace {
                 "INSERT INTO chat_messages (id, chat_id, position, role, text, complete, requires_link_context) VALUES (?1, ?2, ?3, 'user', ?4, 1, ?5)",
                 params![id, chat_id, position, text, requires_link_context],
             )?;
+            if !matches!(source, InputSource::AutomationPrompt(_)) {
+                clear_continue_at(connection, chat_id)?;
+            }
             if !files.is_empty() {
                 attachments::save(connection, &id, files)?;
             }
