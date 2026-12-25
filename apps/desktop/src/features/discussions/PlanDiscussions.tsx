@@ -2,7 +2,8 @@
  * Comments on a Plan, with those on its spec Document beside them: a requirement keeps
  * one discussion, owned by the spec, wherever it is read from.
  */
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useChatFeature } from "@/features/chats/use-chats";
@@ -15,6 +16,7 @@ import { DiscussionPanel, type PanelView } from "./DiscussionPanel";
 import { NewDiscussion } from "./NewDiscussion";
 import type { Quote } from "./PanelShell";
 import { useKept } from "./kept";
+import { PlanSideContext } from "./plan-side";
 import { returned, useReturnedDiscussion } from "./return-to";
 import { askOn } from "./surface";
 import { Thread } from "./Thread";
@@ -43,6 +45,12 @@ export function PlanDiscussions({
   onOpenTicket?: ((reference: string) => void) | undefined;
 }) {
   const [open, setOpen] = useState(false);
+  const side = useContext(PlanSideContext);
+  const host = side?.host ?? null;
+  const claim = side?.claim;
+  useEffect(() => {
+    if (open && host && claim) return claim(() => setOpen(false));
+  }, [open, host, claim]);
   const target: AskTarget = {
     discussionId: null,
     ...askOn({ kind: "plan", id: planId }),
@@ -140,6 +148,102 @@ export function PlanDiscussions({
   };
   const failure = onPlan.failure ? onPlan : onSpec;
 
+  const panel = open && (
+    <DiscussionPanel
+      className="plan-discussions-panel"
+      takesFocus
+      groups={[
+        { label: "On the Plan", items: onPlan.items },
+        ...(spec
+          ? [
+              {
+                label: `On ${spec.heading}`,
+                items: onSpec.items,
+                action: (
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="inline"
+                    onClick={onOpenSpec}
+                  >
+                    Open spec
+                  </Button>
+                ),
+              },
+            ]
+          : []),
+      ]}
+      words={quotedWords}
+      view={view}
+      onView={setView}
+      failure={failure.failure}
+      onRetry={failure.reload}
+      resolved={resolved}
+      onResolved={toggleResolved}
+      more={
+        more
+          ? () => {
+              void onPlan.loadMore();
+              void onSpec.loadMore();
+            }
+          : undefined
+      }
+      onClose={() => {
+        setOpen(false);
+        toggle.current?.focus();
+      }}
+      fresh={
+        readOnly
+          ? null
+          : (chrome) => (
+              <NewDiscussion
+                chrome={chrome}
+                quote={{ label: name, text: "Whole Plan" }}
+                composer={(contextSlot) => (
+                  <AskComposer
+                    keptKey={`plan:${planId}`}
+                    target={target}
+                    label="New comment"
+                    comment="Comment"
+                    value={draft}
+                    onChange={setDraft}
+                    onComment={start}
+                    onAsk={ask}
+                    contextSlot={contextSlot}
+                    quotedFrom="About this Plan"
+                  />
+                )}
+              />
+            )
+      }
+      thread={(item, chrome) => {
+        const list = listOf(item);
+        const onSpecItem = list === onSpec;
+        return (
+          <Thread
+            discussion={item}
+            chrome={chrome}
+            readOnly={readOnly || (onSpecItem && !!spec?.trashed)}
+            // A passage can only be picked where it is on screen: in the spec.
+            selection={null}
+            canSelect={false}
+            whole={onSpecItem ? "Document" : "Plan"}
+            quote={quoteOf(item)}
+            reloadKey={`${list.reloadKey}:${revision}`}
+            write={list.write}
+            onResolved={() => {
+              onPlan.setResolved(true);
+              onSpec.setResolved(true);
+              setView(item.id);
+            }}
+            onSaved={list.reload}
+            onOpenTicket={onOpenTicket}
+          />
+        );
+      }}
+    />
+  );
+
   return (
     <div className="plan-discussions">
       <Button
@@ -157,100 +261,7 @@ export function PlanDiscussions({
         <DesktopIcon name="MessagesSquare" />
         Discussion{unresolved > 0 && ` ${count}`}
       </Button>
-      {open && (
-        <DiscussionPanel
-          className="plan-discussions-panel"
-          groups={[
-            { label: "On the Plan", items: onPlan.items },
-            ...(spec
-              ? [
-                  {
-                    label: `On ${spec.heading}`,
-                    items: onSpec.items,
-                    action: (
-                      <Button
-                        type="button"
-                        variant="link"
-                        size="inline"
-                        onClick={onOpenSpec}
-                      >
-                        Open spec
-                      </Button>
-                    ),
-                  },
-                ]
-              : []),
-          ]}
-          words={quotedWords}
-          view={view}
-          onView={setView}
-          failure={failure.failure}
-          onRetry={failure.reload}
-          resolved={resolved}
-          onResolved={toggleResolved}
-          more={
-            more
-              ? () => {
-                  void onPlan.loadMore();
-                  void onSpec.loadMore();
-                }
-              : undefined
-          }
-          onClose={() => {
-            setOpen(false);
-            toggle.current?.focus();
-          }}
-          fresh={
-            readOnly
-              ? null
-              : (chrome) => (
-                  <NewDiscussion
-                    chrome={chrome}
-                    quote={{ label: name, text: "Whole Plan" }}
-                    composer={(contextSlot) => (
-                      <AskComposer
-                        keptKey={`plan:${planId}`}
-                        target={target}
-                        label="New comment"
-                        comment="Comment"
-                        value={draft}
-                        onChange={setDraft}
-                        onComment={start}
-                        onAsk={ask}
-                        contextSlot={contextSlot}
-                        quotedFrom="About this Plan"
-                      />
-                    )}
-                  />
-                )
-          }
-          thread={(item, chrome) => {
-            const list = listOf(item);
-            const onSpecItem = list === onSpec;
-            return (
-              <Thread
-                discussion={item}
-                chrome={chrome}
-                readOnly={readOnly || (onSpecItem && !!spec?.trashed)}
-                // A passage can only be picked where it is on screen: in the spec.
-                selection={null}
-                canSelect={false}
-                whole={onSpecItem ? "Document" : "Plan"}
-                quote={quoteOf(item)}
-                reloadKey={`${list.reloadKey}:${revision}`}
-                write={list.write}
-                onResolved={() => {
-                  onPlan.setResolved(true);
-                  onSpec.setResolved(true);
-                  setView(item.id);
-                }}
-                onSaved={list.reload}
-                onOpenTicket={onOpenTicket}
-              />
-            );
-          }}
-        />
-      )}
+      {panel && host ? createPortal(panel, host) : panel}
     </div>
   );
 }

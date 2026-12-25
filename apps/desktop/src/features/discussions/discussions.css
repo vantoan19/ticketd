@@ -670,6 +670,25 @@
   display: none;
 }
 
+/* A Plan's side column, in place of Details while its discussion is open. */
+.plan-discussion-column {
+  display: flex;
+  flex: 0 0 min(464px, 42%);
+  min-width: 0;
+  min-height: 0;
+  border-inline-start: 1px solid var(--border);
+}
+.plan-discussion-column:empty {
+  display: none;
+}
+.plan-discussion-column > .document-discussions {
+  flex: 1;
+}
+/* The panel itself takes focus only to hand the keyboard to what is in it. */
+.document-discussions:focus {
+  outline: none;
+}
+
 .ticket-origins {
   margin: 0;
   padding: 0;

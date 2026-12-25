@@ -3,7 +3,7 @@
  * discuss, what a new comment would be on and how to show one discussion; nothing here
  * knows what a Document, Ticket, Plan or File is.
  */
-import { useEffect, type ReactNode } from "react";
+import { useEffect, type ReactNode, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
@@ -43,7 +43,10 @@ export function DiscussionPanel({
   fresh,
   thread,
   active = true,
+  takesFocus = false,
 }: {
+  /** Opened away from the button that asked for it, so focus follows. */
+  takesFocus?: boolean;
   /** False while the source is kept mounted out of view, where nothing is read. */
   active?: boolean;
   className?: string;
@@ -79,6 +82,11 @@ export function DiscussionPanel({
     if (read) discussions.seen([read.id]).catch(() => {});
   }, [read]);
 
+  const frame = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (takesFocus) frame.current?.focus({ preventScroll: true });
+  }, [takesFocus]);
+
   const chrome: PanelChrome = {
     onClose,
     back: !indexed && (
@@ -97,6 +105,8 @@ export function DiscussionPanel({
 
   return (
     <aside
+      ref={frame}
+      tabIndex={-1}
       className={
         className ? `document-discussions ${className}` : "document-discussions"
       }
