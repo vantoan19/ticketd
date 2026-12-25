@@ -14,6 +14,13 @@ export type AgentChat = {
   adviceByAnswer?: ReadonlyMap<string, Advice[]> | undefined;
   /** The answer was cut off, not stopped by the person. */
   cutOff?: boolean | undefined;
+  /** The Chat answers a discussion on a record. */
+  discussion?: boolean | undefined;
+  /** What stands where the composer was, while the Chat waits on the person. */
+  paused?: string | undefined;
+  /** Where the composer draws its Context in a discussion's Chat. */
+  contextSlot?: HTMLElement | null | undefined;
+  setContextSlot?: ((slot: HTMLElement | null) => void) | undefined;
   /** Reads the advice again after the person acted on it. */
   onAdviceChange?: (() => void) | undefined;
 };

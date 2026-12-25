@@ -17,6 +17,7 @@
   font-weight: 500;
 }
 .agent-author small {
+  line-height: var(--text-ui-line);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -130,7 +131,14 @@
 .agent-line strong {
   font-weight: 500;
 }
+.agent-line-name {
+  font-weight: 500;
+}
+.agent-line-name:hover {
+  text-decoration: underline;
+}
 .agent-line small {
+  line-height: var(--text-ui-line);
   margin-inline-start: 8px;
   color: var(--muted-foreground);
   font-size: var(--text-ui);
@@ -219,19 +227,42 @@
   top: 0;
   z-index: 1;
   display: flex;
+  align-items: center;
+  gap: 8px;
   padding-block: 6px;
   margin-bottom: 24px;
   background: var(--background);
 }
-.agent-source button {
-  display: block;
+.agent-source > button {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   min-width: 0;
-  max-width: 100%;
-  padding: 2px 8px 2px 12px;
-  border-inline-start: 2px solid var(--tag-yellow-mark);
+  padding: 8px 8px 8px 12px;
+  border-radius: var(--radius-card);
   text-align: start;
 }
-.agent-source span {
+.agent-source > button::before {
+  position: absolute;
+  inset-block: 8px;
+  inset-inline-start: 0;
+  width: 2px;
+  background: var(--tag-yellow-mark);
+  content: "";
+}
+.agent-source > button:enabled:hover {
+  background: var(--hover);
+}
+.agent-source > button > svg {
+  flex: none;
+}
+.agent-source-words {
+  min-width: 0;
+}
+.agent-source-words span {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -240,7 +271,7 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.agent-source strong {
+.agent-source-words strong {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -248,6 +279,163 @@
   font-size: var(--text-row);
   font-weight: 400;
   line-height: var(--text-row-line);
+}
+/* The composer's Context, drawn beside what the Chat is about. */
+.agent-source-context:empty {
+  display: none;
+}
+.agent-source-context button {
+  gap: 4px;
+  height: auto;
+  padding: 6px 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-source-context button svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* A comment made on the record before the Agent was asked. */
+.agent-comment {
+  margin-bottom: 40px;
+}
+.agent-comment .agent-author {
+  margin-bottom: 2px;
+}
+.agent-comment .agent-author time {
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+}
+.agent-comment-face {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--secondary);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--muted-foreground);
+}
+.agent-comment p {
+  padding-inline-start: 32px;
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The header of a discussion's Chat: the way back, a seam, then the Chat. */
+.detail-title-group > [data-agent-crumb] {
+  max-width: 47%;
+  color: var(--muted-foreground);
+  margin-inline-start: -8px;
+}
+.agent-seam {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+}
+.detail-title-group:has(> .agent-seam) {
+  gap: 8px;
+}
+.detail-title-group > .agent-seam ~ .chat-head-mark {
+  width: 16px;
+  height: 16px;
+  color: var(--icon-foreground);
+}
+.detail-title-group > .agent-seam ~ .chat-head-mark svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* What needs the person, in the reading. */
+.agent-issue {
+  margin-block: 16px 24px;
+  padding: 16px;
+  border-radius: var(--radius-card);
+  box-shadow: inset 0 0 0 1px var(--border);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  overflow-wrap: anywhere;
+}
+.agent-issue-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.agent-issue-title svg {
+  flex: none;
+}
+.agent-issue[data-tone="warning"] .agent-issue-title svg {
+  color: var(--icon-caution);
+}
+.agent-issue[data-tone="failed"] .agent-issue-title svg {
+  color: var(--destructive);
+}
+.agent-issue-title strong {
+  font-weight: 500;
+}
+.agent-issue > p {
+  margin-block: 8px 12px;
+  color: var(--muted-foreground);
+}
+.agent-issue-folder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted-foreground);
+}
+.agent-issue > code {
+  display: block;
+  margin-block: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--well);
+  font-family: var(--font-mono);
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
+  white-space: pre-wrap;
+}
+.agent-issue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+.agent-discard {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-discard-words {
+  margin-top: 8px;
+  padding-inline-start: 8px;
+  border-inline-start: 2px solid var(--border);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  overflow-wrap: anywhere;
+}
+
+/* Where the composer was, while the Chat waits on the person. */
+.agent-paused {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 8px 16px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-paused button {
+  color: var(--foreground);
 }
 
 /* The recipient in the composer and in the header. */
@@ -313,10 +501,6 @@
   gap: 6px;
 }
 
-.agent-advice-open:not(:empty) {
-  margin-top: 12px;
-}
-
 /* Said once, above the box, while Send would start a new Chat. */
 .agent-continues {
   padding: 8px 12px 0;
@@ -349,4 +533,19 @@
 }
 .chat-queue[data-single] .chat-queue-main[data-to] > :first-child::before {
   content: "· ";
+}
+
+/* A discussion's box: the permission trigger at the control's own size. */
+.chat-composer[data-discussion]
+  .chat-controls
+  [data-slot="dropdown-menu-trigger"] {
+  gap: 8px;
+}
+.chat-composer[data-discussion] .chat-controls svg:first-child {
+  width: 16px;
+  height: 16px;
+}
+.chat-composer[data-discussion] .chat-controls svg:last-child {
+  width: 14px;
+  height: 14px;
 }

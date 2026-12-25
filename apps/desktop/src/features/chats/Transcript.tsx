@@ -3,6 +3,7 @@ import {
   useCanSendQueued,
 } from "@/features/chats/recipient-context";
 import { useAgentChat } from "@/features/chats/agent-chat-context";
+import { AgentReplyMenu } from "@/features/chats/AgentReplyMenu";
 import { AdviceFold } from "@/features/chats/AdviceFold";
 import {
   AgentAuthor,
@@ -707,7 +708,26 @@ function ReplyActions({
   actions: TranscriptActions;
 }) {
   const quoteTarget = useContext(ChatQuoteContext);
+  const { discussion } = useAgentChat();
   if (item.state !== "complete") return null;
+  const quote =
+    !readOnly && quoteTarget
+      ? () =>
+          addQuote(quoteTarget.chatId, {
+            source: quoteTarget.source,
+            text: item.text.trim(),
+            record: null,
+          })
+      : undefined;
+  // A discussion's answer keeps its actions behind one control.
+  if (discussion)
+    return (
+      <AgentReplyMenu
+        text={item.text}
+        onSave={readOnly ? undefined : () => actions.saveAsDocument(item)}
+        onQuote={quote}
+      />
+    );
   return (
     <div className="turn-actions-bar">
       <CopyButton
@@ -728,18 +748,8 @@ function ReplyActions({
           <span className="chat-turn-save-compact">Save Document</span>
         </Button>
       )}
-      {!readOnly && quoteTarget && (
-        <Button
-          variant="ghost"
-          size="compact-caption"
-          onClick={() =>
-            addQuote(quoteTarget.chatId, {
-              source: quoteTarget.source,
-              text: item.text.trim(),
-              record: null,
-            })
-          }
-        >
+      {quote && (
+        <Button variant="ghost" size="compact-caption" onClick={quote}>
           <MessageSquare aria-hidden /> Quote
         </Button>
       )}

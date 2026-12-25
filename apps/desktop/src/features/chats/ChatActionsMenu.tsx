@@ -1,4 +1,4 @@
-import { useRef, type RefObject } from "react";
+import { useRef, type ReactNode, type RefObject } from "react";
 import {
   Archive,
   ArrowUpRight,
@@ -137,6 +137,7 @@ export function ChatMoreMenu({
   onReturn,
   onClose,
   rowAction = false,
+  extra,
 }: {
   actions: ChatActions;
   /** "Actions for {title}" in rows, "Chat actions" in the header. */
@@ -152,6 +153,8 @@ export function ChatMoreMenu({
   onReturn?: (() => void) | undefined;
   onClose?: (() => void) | undefined;
   rowAction?: boolean;
+  /** Rows of this Chat's own, over the actions every Chat has. */
+  extra?: ReactNode;
 }) {
   const detail = useTranscriptDetail();
   const fallbackTrigger = useRef<HTMLButtonElement>(null);
@@ -245,6 +248,7 @@ export function ChatMoreMenu({
             <DropdownMenuSeparator />
           </>
         )}
+        {extra}
         <ChatActionRows actions={actions} />
         {showClose && (
           <>
@@ -364,6 +368,7 @@ export function ChatActionsMenu({
   onReturn,
   onClose,
   rowAction,
+  extra,
 }: {
   chat: ActionTarget;
   /** "Chat actions" in the header. */
@@ -377,6 +382,7 @@ export function ChatActionsMenu({
   onReturn?: (() => void) | undefined;
   onClose?: (() => void) | undefined;
   rowAction?: boolean | undefined;
+  extra?: ReactNode;
   onResult: (failure: ChatFailureNotice | null) => void;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
@@ -399,6 +405,7 @@ export function ChatActionsMenu({
         {...(onReturn && { onReturn })}
         {...(onClose && { onClose })}
         {...(rowAction !== undefined && { rowAction })}
+        extra={extra}
       />
       {actions.dialog}
     </>

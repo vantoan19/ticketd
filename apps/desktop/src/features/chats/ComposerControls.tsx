@@ -18,6 +18,7 @@ import {
 } from "@/lib/icons";
 import { RadioGroup } from "radix-ui";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -694,7 +695,10 @@ function PermissionPicker({
   inputRef,
   before = false,
   held = false,
+  discussion = false,
 }: {
+  /** A discussion's box draws the checked shield. */
+  discussion?: boolean;
   /** The change waits for the turn to end: a clock and a tooltip (CH-19). */
   held?: boolean;
   setting: HarnessSetting;
@@ -717,7 +721,11 @@ function PermissionPicker({
   const Mark = fullAccess ? ShieldOff : Shield;
   const face = (
     <>
-      <Mark aria-hidden />
+      {discussion && !fullAccess ? (
+        <DesktopIcon name="ShieldCheck" />
+      ) : (
+        <Mark aria-hidden />
+      )}
       <span className="chat-control-label chat-permission-label">{label}</span>
     </>
   );
@@ -816,7 +824,10 @@ export function ComposerControls({
   onChange,
   inputRef,
   openers,
+  hideModel = false,
 }: {
+  /** A discussion's box leaves model and effort to the Chat's menu. */
+  hideModel?: boolean;
   chat: ChatState;
   onChange: (setting: Setting, value: string) => void;
   inputRef: RefObject<HTMLTextAreaElement | null>;
@@ -842,39 +853,43 @@ export function ComposerControls({
   const starting = `${chat.harness.name} lists its models once the Chat's session starts.`;
   return (
     <div className="chat-controls" role="group" aria-label="Harness settings">
-      <HarnessPicker
-        harnesses={tabs}
-        harnessId={chat.harness.id}
-        locked
-        models={model?.options ?? start?.options.models ?? []}
-        model={model ? shownOf(model) : (start?.pick.model ?? null)}
-        efforts={
-          effort?.options ?? (start ? effortsOf(start.options, start.pick) : [])
-        }
-        effort={effort ? shownOf(effort) : (start?.pick.effort ?? null)}
-        onModel={(id) => onChange("model", id)}
-        onEffort={(id) => id && onChange("effort", id)}
-        changeable={changeable}
-        reason={
-          model || effort
-            ? changeable
-              ? null
-              : (model?.reason ??
-                effort?.reason ??
-                `Set in ${chat.harness.name}'s settings`)
-            : starting
-        }
-        empty={
-          model ? null : `${chat.harness.name} hasn't reported its model yet.`
-        }
-        pending={changePending(model) || changePending(effort)}
-        note={NEXT_MESSAGE}
-        held={changeHeld(model) || changeHeld(effort)}
-        inputRef={inputRef}
-        openFromComposer={openers.model}
-      />
+      {!hideModel && (
+        <HarnessPicker
+          harnesses={tabs}
+          harnessId={chat.harness.id}
+          locked
+          models={model?.options ?? start?.options.models ?? []}
+          model={model ? shownOf(model) : (start?.pick.model ?? null)}
+          efforts={
+            effort?.options ??
+            (start ? effortsOf(start.options, start.pick) : [])
+          }
+          effort={effort ? shownOf(effort) : (start?.pick.effort ?? null)}
+          onModel={(id) => onChange("model", id)}
+          onEffort={(id) => id && onChange("effort", id)}
+          changeable={changeable}
+          reason={
+            model || effort
+              ? changeable
+                ? null
+                : (model?.reason ??
+                  effort?.reason ??
+                  `Set in ${chat.harness.name}'s settings`)
+              : starting
+          }
+          empty={
+            model ? null : `${chat.harness.name} hasn't reported its model yet.`
+          }
+          pending={changePending(model) || changePending(effort)}
+          note={NEXT_MESSAGE}
+          held={changeHeld(model) || changeHeld(effort)}
+          inputRef={inputRef}
+          openFromComposer={openers.model}
+        />
+      )}
       {permission && permissionId && (
         <PermissionPicker
+          discussion={hideModel}
           setting={permission}
           held={changeHeld(permission)}
           value={permissionId}

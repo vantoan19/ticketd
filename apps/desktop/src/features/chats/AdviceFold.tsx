@@ -1,23 +1,19 @@
 /** What an Agent asked other Agents while it answered, and what to do when one did not reply. */
 import { Tooltip } from "@/components/ui/tooltip";
 import { useState } from "react";
-import {
-  Alert,
-  AlertActions,
-  AlertDescription,
-  AlertTitle,
-} from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { StatusDot } from "@/components/ui/status-dot";
 import { AgentFace } from "@/features/agents/AgentFace";
+import { IssueButton, IssueCard } from "@/features/chats/AgentIssueCard";
 import {
   useAgentChat,
   useAgentProfile,
 } from "@/features/chats/agent-chat-context";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { adviceClient, type Advice } from "@/lib/api/advice";
+import { agentRequests } from "@/lib/api/agent-requests";
 import {
   describeFailure,
   type FailureDescription,
@@ -64,16 +60,27 @@ function Face({ advice }: { advice: Advice }) {
 function Line({
   agent,
   children,
+  onOpen,
 }: {
   agent: { id: string; name: string };
   children: string;
+  /** Opens the Chat where this was said. */
+  onOpen?: (() => void) | undefined;
 }) {
   const profile = useAgentProfile(agent);
   return (
     <div className="agent-line">
       <AgentFace agent={profile} />
       <div>
-        <strong>{profile.name}</strong>
+        {onOpen ? (
+          <Tooltip content="Open Chat">
+            <button type="button" className="agent-line-name" onClick={onOpen}>
+              {profile.name}
+            </button>
+          </Tooltip>
+        ) : (
+          <strong>{profile.name}</strong>
+        )}
         {profile.handle && <small>@{profile.handle}</small>}
         <p>{children}</p>
       </div>
@@ -94,11 +101,14 @@ function Exchange({ advice, lead }: { advice: Advice; lead: Lead }) {
     <div className="agent-exchange-log">
       <Line agent={lead}>{advice.question}</Line>
       {advice.answer && (
-        <Line agent={{ id: advice.adviser_id, name: advice.adviser_name }}>
+        <Line
+          agent={{ id: advice.adviser_id, name: advice.adviser_name }}
+          onOpen={advice.chat_id ? () => open(advice.chat_id ?? "") : undefined}
+        >
           {advice.answer}
         </Line>
       )}
-      {advice.chat_id && (
+      {!advice.answer && advice.chat_id && (
         <Button
           type="button"
           variant="ghost"
@@ -245,7 +255,6 @@ export function AdviceCard({
   onChange: () => void;
 }) {
   const leadName = useAgentProfile(lead).name;
-  const open = useOpenAdvice();
   const { failure, run } = useAdviceAction(onChange);
   const [only] = advice;
   if (!only || advice.length > 1) return null;
@@ -255,45 +264,50 @@ export function AdviceCard({
   if (!retry && !resume) return null;
   const saved = only.answer !== null;
   return (
-    <Alert presentation="card" tone="attention" role="status">
-      <AlertTitle>
-        {only.state === "timed_out"
-          ? `${only.adviser_name} didn’t reply in time`
-          : only.state === "failed"
-            ? `${only.adviser_name} couldn’t answer`
-            : "Interrupted"}
-      </AlertTitle>
-      <AlertDescription>
-        {retry
-          ? `${leadName} carries on without it. Ask again to try once more.`
-          : saved
-            ? `${leadName} stopped ${quit ? "when ticketd closed" : "before it finished"}. Resume to use the saved reply.`
-            : `${leadName} stopped before ${only.adviser_name} replied. Resume to ask again.`}
-      </AlertDescription>
-      <AlertActions>
-        <Button
-          type="button"
-          size="control"
-          onClick={() =>
-            retry
-              ? run(adviceClient.retry(only.id), "ask for advice again")
-              : run(adviceClient.resume(only.lead_chat_id), "resume")
-          }
-        >
-          {retry ? "Ask again" : saved ? "Resume with reply" : "Resume"}
-        </Button>
-        {only.chat_id && (
-          <Button
-            type="button"
-            variant="outline"
-            size="control"
-            onClick={() => open(only.chat_id ?? "")}
-          >
-            Open Chat
-          </Button>
-        )}
-      </AlertActions>
+    <>
+      <IssueCard
+        title={
+          only.state === "timed_out"
+            ? `${only.adviser_name} didn’t reply in time`
+            : only.state === "failed"
+              ? `${only.adviser_name} couldn’t answer`
+              : "Interrupted"
+        }
+        text={
+          retry
+            ? `${leadName} carries on without it. Ask again to try once more.`
+            : saved
+              ? `${leadName} stopped ${quit ? "when ticketd closed" : "before it finished"}. Resume to use the saved reply.`
+              : `${leadName} stopped before ${only.adviser_name} replied. Resume to ask again.`
+        }
+        actions={
+          <>
+            <IssueButton
+              primary
+              onClick={() =>
+                retry
+                  ? run(adviceClient.retry(only.id), "ask for advice again")
+                  : run(adviceClient.resume(only.lead_chat_id), "resume")
+              }
+            >
+              {retry ? "Ask again" : saved ? "Resume with reply" : "Resume"}
+            </IssueButton>
+            {only.discussion_request_id && (
+              <IssueButton
+                onClick={() =>
+                  run(
+                    agentRequests.stop(only.discussion_request_id ?? ""),
+                    "stop the request",
+                  )
+                }
+              >
+                Stop
+              </IssueButton>
+            )}
+          </>
+        }
+      />
       {failure && <FailureAlert size="compact" failure={failure} />}
-    </Alert>
+    </>
   );
 }
