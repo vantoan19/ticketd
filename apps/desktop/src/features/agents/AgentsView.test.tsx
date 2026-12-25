@@ -153,7 +153,7 @@ test("a directory row opens the Home Chat, and its first message starts it", asy
 
   const box = await screen.findByRole("textbox", { name: "Message Scout…" });
   fireEvent.change(box, { target: { value: "Where is the limiter?" } });
-  const send = screen.getByRole("button", { name: "Start Chat" });
+  const send = screen.getByRole("button", { name: "Send" });
   await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
   fireEvent.click(send);
 
@@ -188,12 +188,18 @@ test("the first words of a Home Chat show saved memory and leave out what is unt
   client.previewContext = async () => [memory];
   show();
   await openScout();
-  fireEvent.click(await screen.findByRole("button", { name: "Context" }));
+  fireEvent.keyDown(
+    await screen.findByRole("button", { name: "Attach a source" }),
+    { key: "Enter" },
+  );
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "What this message sends" }),
+  );
   fireEvent.click(await screen.findByRole("checkbox", { name: memory.body }));
   fireEvent.change(screen.getByRole("textbox", { name: "Message Scout…" }), {
     target: { value: "Where is the limiter?" },
   });
-  const send = screen.getByRole("button", { name: "Start Chat", hidden: true });
+  const send = screen.getByRole("button", { name: "Send", hidden: true });
   await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
   fireEvent.click(send);
 

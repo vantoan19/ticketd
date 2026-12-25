@@ -542,8 +542,18 @@
   gap: 8px;
   padding: 4px 8px;
   background: var(--hover);
+  color: var(--foreground);
 }
 .agent-starts > button svg {
+  width: 14px;
+  height: 14px;
+  color: var(--icon-foreground);
+}
+.chat-composer[data-home] textarea {
+  min-height: 56px;
+}
+.chat-new[data-home] .chat-composer-row button,
+.detail-header:has(.agent-home-head) button {
   color: var(--icon-foreground);
 }
 .chat-composer[data-home] .chat-composer-end button[type="submit"] {

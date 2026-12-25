@@ -1042,7 +1042,7 @@ export function NewChat({
                     <ComposerQuotes quotes={quotes} onRemove={removeQuote} />
                   }
                   controls={(text, hasAttachments) => ({
-                    send: "start",
+                    send: home ? "send" : "start",
                     enabled:
                       ready &&
                       (!worktreeEnabled ||
