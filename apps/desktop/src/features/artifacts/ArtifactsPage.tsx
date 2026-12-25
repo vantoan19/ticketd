@@ -169,7 +169,10 @@ export function ArtifactsPage({
           links={links}
           onKeepOpen={() =>
             change({
-              open: { id: view.value!.id, version: place.open?.version ?? null },
+              open: {
+                id: view.value!.id,
+                version: place.open?.version ?? null,
+              },
             })
           }
           onMember={setMember}

@@ -19,7 +19,6 @@ test("a Restore that fails keeps the strip and Retry restores", async () => {
     if (command !== "set_artifact_archived") return undefined;
     if (busy) {
       busy = false;
-      // eslint-disable-next-line @typescript-eslint/only-throw-error -- the bridge rejects with a plain object
       throw { code: "workspace_busy", message: "The Workspace is busy." };
     }
     return { ...artifactView, archived: false };

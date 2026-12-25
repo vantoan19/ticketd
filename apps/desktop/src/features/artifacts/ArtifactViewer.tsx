@@ -146,9 +146,7 @@ export function ArtifactViewer({
           onVersion={onVersion}
         />
       </PaneHeader>
-      {view.archived && (
-        <ArchivedStrip view={view} onRestored={onRestored} />
-      )}
+      {view.archived && <ArchivedStrip view={view} onRestored={onRestored} />}
       {file ? (
         <div className="artifact-member">
           <div className="artifact-member-bar">
