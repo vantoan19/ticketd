@@ -84,6 +84,7 @@ export function bridgeDefault(
         files: [],
       };
     case "plan_record_feed":
+    case "linked_artifacts":
       return [];
     case "plan_evidence_page":
       return { items: [], total: 0, proof: [], pull_requests: [] };
