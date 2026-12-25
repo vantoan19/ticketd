@@ -71,21 +71,23 @@ export function scopeName(
   projects: readonly Project[] | undefined,
 ): string {
   if (!scope) return "Unknown Project";
-  if (scope.kind === "all_projects") return "All Projects";
+  if (scope.kind === "all_projects") return "Across Projects";
   return (
     projects?.find((project) => project.id === scope.project_id)?.name ??
     "Project not on this computer"
   );
 }
 
+const NONE: AgentMemory[] = [];
+
 /** One Agent's memories, reread after every change, and the failure of the last action. */
 export function useAgentMemories(agentId: string) {
-  const [memories, setMemories] = useState<AgentMemory[]>([]);
+  const [read, setRead] = useState<AgentMemory[] | null>(null);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const load = useCallback(() => {
     memoryClient
       .list(agentId)
-      .then(setMemories, (error: unknown) =>
+      .then(setRead, (error: unknown) =>
         setFailure(describeFailure(error, "list the memories")),
       );
   }, [agentId]);
@@ -108,5 +110,5 @@ export function useAgentMemories(agentId: string) {
     },
     [load],
   );
-  return { memories, failure, change };
+  return { memories: read ?? NONE, loaded: read !== null, failure, change };
 }
