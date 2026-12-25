@@ -21,7 +21,14 @@ export function ArtifactFilePreview({
   focusable?: boolean;
 }) {
   const [fileId, revision] = file.target?.split("~") ?? [];
-  if (!fileId || !revision || file.missing !== null)
+  const unavailable = !fileId || !revision || file.missing !== null;
+  const onFacts = useContext(PreviewDiscussionContext)?.onFacts;
+  // Nothing of a missing File can hold a new place.
+  useEffect(() => {
+    if (unavailable)
+      onFacts?.({ member: file.name, picture: false, places: null });
+  }, [onFacts, unavailable, file.name]);
+  if (!fileId || !revision || unavailable)
     return (
       <div className="artifact-unavailable">
         <DesktopIcon name={fileIcon(file.filename)} size={24} />

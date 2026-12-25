@@ -177,10 +177,9 @@ fn restored_live_database_does_not_retain_packaged_byte_copies() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");
     let source = dir.path().join("large.bin");
-    fs::File::create(&source)
-        .unwrap()
-        .set_len(2 * 1024 * 1024)
-        .unwrap();
+    // Well above the size of an empty Workspace, which grows with every table.
+    let size = 16 * 1024 * 1024;
+    fs::File::create(&source).unwrap().set_len(size).unwrap();
     let mut workspace = Workspace::open(&path).unwrap();
     let file = workspace.import_attachment("large", &source, None).unwrap();
     let backup = dir.path().join("large.sqlite3");
@@ -193,7 +192,7 @@ fn restored_live_database_does_not_retain_packaged_byte_copies() {
     );
     let output = dir.path().join("export.bin");
     restored.export_attachment(&file.id, &output).unwrap();
-    assert_eq!(fs::metadata(output).unwrap().len(), 2 * 1024 * 1024);
+    assert_eq!(fs::metadata(output).unwrap().len(), size);
 }
 
 #[test]

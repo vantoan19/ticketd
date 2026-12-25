@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DiscussionPanel } from "@/features/discussions/DiscussionPanel";
 import type { Quote } from "@/features/discussions/PanelShell";
-import { placeWords } from "@/features/discussions/place-words";
+import { placeName, placeWords } from "@/features/discussions/place-words";
 import {
   returned,
   useReturnedDiscussion,
@@ -323,6 +323,8 @@ export function useArtifactDiscussions({
             }
           >
             Original location · v{file.original_version_number}
+            {file.original.locator.kind !== "whole" &&
+              ` · ${placeName(file.original.locator)}`}
           </Button>
         )}
         {preview.reference(item)}
@@ -338,6 +340,7 @@ export function useArtifactDiscussions({
       variant="ghost"
       size="control"
       aria-pressed={open}
+      data-artifact-discussion
       onClick={found.toggleOpen}
     >
       <DesktopIcon name="MessagesSquare" />

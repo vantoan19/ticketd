@@ -1,4 +1,7 @@
 /* The Discussion panel beside an open Artifact, and its list of every discussion. */
+.artifacts-page [data-artifact-discussion] {
+  color: var(--foreground);
+}
 .artifacts-page > .artifact-discussions {
   flex: none;
   width: clamp(356px, 34%, 444px);
@@ -126,21 +129,11 @@
   border-radius: var(--radius);
   color: var(--muted-foreground);
 }
-/* The reviewed place above its thread, and why its pin is not on screen. */
-.artifact-discussions .discussion-body:not(:has(> .artifact-notes)) {
-  padding-top: 16px;
+/* What can be done at the pinned place stands under its words. */
+.artifact-discussions .discussion-quote-row + .document-discussions-target {
+  margin-block: -16px 16px;
 }
-.artifact-discussions .discussion-quote-row {
-  top: -16px;
-  padding-block: 0;
-}
-.artifact-discussions .discussion-quote {
-  padding-block: 0;
-  border-left-color: var(--border);
-}
-.artifact-discussions .discussion-quote[data-lost] {
-  border-left-color: var(--status-blocked);
-}
+/* Why a pin is not on screen. */
 .artifact-discussions .discussion-issue {
   padding: 12px;
   border: 0;
