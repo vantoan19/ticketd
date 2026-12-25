@@ -336,14 +336,6 @@ function PlanWorkspaceHarness() {
   const panelState = useMainObjectPanelState(mainTabs);
   const store = useMainObjectTabStore("plan", samplePlan.id);
   const panelWidth = clampTabsPanelWidth(panelState.width, width);
-  const { detailsDocked, detailsOpen, toggleDetails, closeDetails } =
-    useMainObjectDetailsState({
-      canvasWidth: width,
-      tabsPanelOpen: panelState.open,
-      panelWidth,
-      defaultOpen: false,
-      enabled: true,
-    });
   const mainRef = useRef<HTMLDivElement>(null);
   const tabsLayout = useRecordTabsLayout({
     store,
@@ -351,8 +343,17 @@ function PlanWorkspaceHarness() {
     canvasWidth: width,
     panelWidth,
     mainRef,
-    closePanel: () => mainTabs.registry.setPanelOpen(false),
+    setPanelOpen: mainTabs.registry.setPanelOpen,
   });
+  const tabsPanelOpen = tabsLayout.open;
+  const { detailsDocked, detailsOpen, toggleDetails, closeDetails } =
+    useMainObjectDetailsState({
+      canvasWidth: width,
+      tabsPanelOpen,
+      panelWidth,
+      defaultOpen: false,
+      enabled: true,
+    });
   const planHeaderState = usePlanHeaderState(samplePlan.id);
   const planState = {
     view: planViewData,
@@ -390,8 +391,8 @@ function PlanWorkspaceHarness() {
             detailsOpen={detailsOpen}
             detailsId="plan-details-panel"
             onToggleDetails={toggleDetails}
-            tabsOpen={panelState.open}
-            onToggleTabs={() => mainTabs.registry.togglePanel()}
+            tabsOpen={tabsPanelOpen}
+            onToggleTabs={tabsLayout.togglePanel}
           />
           <PlanOverview
             plan={samplePlan}
@@ -404,9 +405,7 @@ function PlanWorkspaceHarness() {
             paneRef={{ current: null }}
             activityVisible
             onActivitySeen={() => {}}
-            narrow={
-              width > 0 && width - (panelState.open ? panelWidth : 0) < 800
-            }
+            narrow={width > 0 && width - (tabsPanelOpen ? panelWidth : 0) < 800}
           />
         </MainObjectAttachmentOpenerContext.Provider>
         {detailsOpen && detailsDocked && (
@@ -433,7 +432,7 @@ function PlanWorkspaceHarness() {
       <MainObjectTabsPanel
         owner={{ kind: "plan", id: samplePlan.id, label: samplePlan.name }}
         store={store}
-        open={panelState.open}
+        open={tabsPanelOpen}
         width={panelWidth}
         canvasWidth={width}
         expanded={tabsLayout.expanded}
@@ -441,7 +440,7 @@ function PlanWorkspaceHarness() {
         onWidthChange={mainTabs.registry.setPanelWidth}
         onToggleExpand={tabsLayout.toggle}
         onRestoreExpanded={tabsLayout.restore}
-        onOpenPanel={() => mainTabs.registry.setPanelOpen(true)}
+        onOpenPanel={tabsLayout.openPanel}
       />
     </div>
   );
