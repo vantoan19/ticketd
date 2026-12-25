@@ -237,7 +237,8 @@
   border-radius: inherit;
 }
 .chat-ai [data-chat-file-opener] .file-card-frame {
-  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  --frame-corner: calc(var(--radius-card) + 1px);
+  border-radius: var(--frame-corner) var(--frame-corner) 0 0;
   box-shadow: none;
 }
 .chat-ai [data-chat-file-opener] .file-card-band::after {
@@ -755,6 +756,12 @@ button.chat-steps:hover .chat-step-command {
   font-size: var(--text-row);
   line-height: var(--text-row-line);
   font-weight: 500;
+}
+.chat-request-title .ui-record-link {
+  text-decoration-color: var(--control-boundary);
+}
+.chat-request-title .ui-record-link:hover {
+  text-decoration-color: currentColor;
 }
 .chat-request-title code {
   font-weight: 500;

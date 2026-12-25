@@ -1278,9 +1278,6 @@ export function TicketWorkspaceView({
                   <ResizablePanel
                     id="list"
                     panelRef={listPanelRef}
-                    // A narrower window takes the room from the ticket, so the
-                    // list keeps the width it was designed or dragged to.
-                    groupResizeBehavior="preserve-pixel-size"
                     minSize={inboxMode ? 360 : 300}
                     maxSize={
                       !inboxMode &&

@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useId,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -605,10 +606,8 @@ export function PlanFlow({
         left + card.offsetWidth > scroll.scrollLeft + scroll.clientWidth - 8 ||
         left < scroll.scrollLeft + 8
       )
-        scroll.scrollLeft = Math.max(
-          0,
-          left - (scroll.clientWidth - card.offsetWidth) / 2,
-        );
+        // Its column starts where the first one does.
+        scroll.scrollLeft = Math.max(0, left - 20);
       card.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     },
     [],
@@ -635,6 +634,19 @@ export function PlanFlow({
       scrollRef.current.scrollLeft = saved.left ?? 0;
     }
   }, [active, snapshot, readPlace]);
+  // A pane opening beside Flow keeps the selected card in view.
+  useEffect(() => {
+    const scroll = scrollRef.current;
+    const reference = current?.reference;
+    if (!active || !scroll || !reference) return;
+    let width = scroll.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (scroll.clientWidth < width) reveal(reference);
+      width = scroll.clientWidth;
+    });
+    observer.observe(scroll);
+    return () => observer.disconnect();
+  }, [active, current?.reference, reveal]);
   // With no scroll saved, the selected card starts in view, once it has its place.
   useLayoutEffect(() => {
     if (!layout.cards.size || revealed.current) return;
