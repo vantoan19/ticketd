@@ -22,7 +22,7 @@
   display: flex;
   flex: none;
   flex-direction: column;
-  width: 340px;
+  width: 320px;
   min-height: 0;
   min-width: 0;
 }
@@ -41,11 +41,11 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding-block: 4px 16px;
+  padding-block: 8px 16px;
 }
-.attachment-list-pane > [data-slot="pane-header"] {
+.attachment-workspace .attachment-list-pane > [data-slot="pane-header"] {
   gap: 8px;
-  padding-inline: 10px;
+  padding-inline: 16px 12px;
 }
 .attachment-workspace[data-narrow]
   .attachment-list-pane
@@ -65,14 +65,12 @@
   [role="radio"] {
   padding-inline: 6px;
 }
-.attachment-workspace[data-narrow]
-  .attachment-list-pane
-  > [data-slot="pane-header"][data-collapsed]
-  .ui-shell-notice-slot:empty {
+/* An empty notice slot takes no room, and the shell's own buttons are the pane's size. */
+.attachment-workspace .ui-pane-header .ui-shell-notice-slot:empty {
   display: none;
 }
-.attachment-list-pane > [data-slot="pane-header"][data-title-editor] {
-  padding-inline: 8px;
+.attachment-workspace .shell-nav .ui-button {
+  min-width: 28px;
 }
 /* Search takes the space used by the notice and its gap while the slot is empty. */
 .attachment-list-pane
@@ -96,6 +94,49 @@
 .attachment-list-pane > [data-slot="pane-header"] [data-slot="search-input"] {
   width: 100%;
   min-width: 0;
+  height: 28px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: none;
+}
+.attachment-list-pane
+  > [data-slot="pane-header"]
+  [data-slot="search-input"]
+  [data-slot="input"] {
+  height: 28px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.attachment-list-pane
+  > [data-slot="pane-header"]
+  [data-slot="search-input"]:focus-within {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+.attachment-list-pane > [data-slot="pane-header"] input:focus-visible {
+  outline: 0;
+  box-shadow: none;
+}
+.attachment-view-bar {
+  flex: none;
+  padding: 10px 8px;
+}
+.attachment-view-bar + .attachment-list-scroll {
+  border-top: 1px solid var(--hairline);
+}
+.attachment-view-bar > [data-slot="segmented-control"] {
+  width: 100%;
+  height: 28px;
+}
+.attachment-view-bar .ui-glide {
+  border-radius: var(--radius-segment);
+}
+.attachment-view-bar [role="radio"] {
+  height: 24px;
+  color: var(--muted-foreground);
+}
+.attachment-view-bar [role="radio"][aria-checked="true"] {
+  color: var(--foreground);
 }
 .attachment-chip-row {
   display: flex;
@@ -106,38 +147,53 @@
 }
 .attachment-list-heading {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
+  min-height: 30px;
   margin: 0;
-  padding: 14px 18px 6px;
+  padding: 0 16px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.attachment-list-heading .ui-count {
+  font: inherit;
 }
 .attachment-search-section
   + .attachment-search-section
   .attachment-list-heading {
-  padding-top: 18px;
+  margin-top: 16px;
 }
-.attachment-work-group {
-  margin-block-start: 2px;
-}
-.attachment-work-group:not([data-open])
-  + .attachment-work-group:not(.attachment-finished-group) {
-  margin-block-start: 0;
-}
+.attachment-work-group[data-open] + .attachment-work-group,
 .attachment-work-group.attachment-finished-group {
-  margin-block-start: 10px;
+  margin-block-start: 16px;
 }
 .attachment-list-scroll .ui-group-header {
   padding: 0 8px;
 }
 .attachment-list-scroll .ui-group-toggle {
-  min-height: 32px;
-  padding: 6px 10px;
+  gap: 8px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
 }
-.attachment-list-scroll .ui-group-toggle svg {
+.attachment-workspace .attachment-list-scroll .ui-group-toggle svg {
+  width: 12px;
+  height: 12px;
   margin: 0;
 }
 .attachment-list-scroll .ui-group-name {
   display: block;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .attachment-list-scroll .attachment-finished-group .ui-group-header {
   position: relative;
@@ -152,6 +208,7 @@
 .attachment-rows {
   display: flex;
   flex-direction: column;
+  gap: 1px;
   margin: 0;
   padding: 0 8px;
 }
@@ -160,6 +217,12 @@
   position: relative;
   min-height: 0;
   padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+/* Rows stand apart by their space, without a ledger line. */
+.attachment-rows .ui-item::before {
+  content: none;
 }
 .attachment-mrow-main {
   display: grid;
@@ -170,13 +233,16 @@
   padding: 8px 10px;
 }
 .attachment-mrow.ui-item {
-  --library-row-tags-width: min(58%, 176px);
+  --library-row-tags-width: 152px;
   display: grid;
   grid-template-columns: 48px minmax(0, 1fr) auto;
   grid-template-rows: auto auto;
   gap: 0 8px;
   align-content: center;
   padding: 8px 10px;
+}
+.attachment-mrow.ui-item:has(.attachment-mrow-tag-lane) {
+  grid-template-columns: 48px minmax(0, 1fr) minmax(0, auto) auto;
 }
 .attachment-mrow > .attachment-mrow-main {
   grid-area: 1 / 1 / -1 / -1;
@@ -194,22 +260,30 @@
 .attachment-mrow .attachment-mrow-name {
   grid-area: 1 / 2 / 2 / 3;
 }
+.attachment-mrow:has(.attachment-mrow-tag-lane) .attachment-mrow-name {
+  grid-area: 1 / 2 / 2 / 4;
+}
 .attachment-mrow .attachment-mrow-caption {
   grid-area: 2 / 2 / 3 / -1;
   align-self: center;
 }
 .attachment-mrow:has(.attachment-mrow-tag-lane) .attachment-mrow-caption {
-  max-width: calc(100% - var(--library-row-tags-width));
+  grid-area: 2 / 2 / 3 / 3;
 }
 .attachment-mrow-time {
   grid-area: 1 / 3 / 2 / 4;
   align-self: start;
 }
+.attachment-mrow:has(.attachment-mrow-tag-lane) .attachment-mrow-time {
+  grid-area: 1 / 4 / 2 / 5;
+}
 .attachment-mrow-tag-lane {
   display: flex;
-  grid-area: 2 / 2 / 3 / -1;
+  grid-area: 2 / 3 / 3 / -1;
+  justify-self: end;
   align-items: center;
   min-width: 0;
+  max-width: var(--library-row-tags-width);
   pointer-events: none;
 }
 .attachment-mrow-tag-lane > * {
@@ -237,7 +311,7 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  height: 16px;
+  height: 18px;
 }
 .attachment-mrow-caption > * {
   flex: none;
@@ -258,6 +332,7 @@
 }
 .attachment-stack-header:not([data-expanded]) .attachment-mrow-main {
   grid-template-columns: 48px minmax(0, 1fr) 16px;
+  padding-inline: 8px;
 }
 .attachment-stack-toggle {
   position: absolute;
@@ -304,6 +379,7 @@
 }
 .attachment-stack-stills .file-thumb {
   position: absolute;
+  border-radius: var(--tag-radius);
 }
 .attachment-stack-stills .file-thumb:nth-child(1) {
   top: 0;
@@ -339,42 +415,133 @@
 .attachment-workspace > [hidden] {
   display: none;
 }
-/* Clean up: one list with the choice on the left. */
-.attachment-cleanup-files {
-  margin: 0;
-  padding: 0;
+.attachment-workspace .attachment-rows .attachment-mrow.ui-item {
+  gap: 0 12px;
+  min-height: 64px;
+  padding: 12px 8px;
+  border-radius: var(--radius);
 }
-.attachment-cleanup-files > li {
+.attachment-workspace .attachment-rows .attachment-mrow .attachment-mrow-name {
+  font-size: var(--text-row);
+  font-weight: 500;
+  line-height: var(--text-row-line);
+}
+.attachment-workspace
+  .attachment-mrow
+  :is(.attachment-mrow-caption, .attachment-mrow-facts, .attachment-mrow-time) {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.attachment-workspace .attachment-mrow .file-thumb {
+  overflow: hidden;
+  border-radius: var(--radius-segment);
+  background: var(--recessed);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  color: var(--muted-foreground);
+}
+.attachment-list-pane > [data-slot="pane-header"] button {
+  color: var(--muted-foreground);
+}
+
+/* A name is one line, cut in the middle: the first part gives way and the ending stays. */
+.attachment-mrow .attachment-name-line {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 0;
-}
-.attachment-cleanup-files label {
-  display: grid;
-  grid-template-columns: 16px 24px minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
-}
-.attachment-cleanup-files label > span {
-  display: flex;
-  flex-direction: column;
   min-width: 0;
+  overflow: hidden;
+  white-space: pre;
 }
-.attachment-cleanup-files small,
-.attachment-cleanup-reason {
-  overflow-wrap: anywhere;
+.attachment-name-line > [data-part="keep"],
+.attachment-name-line > mark {
+  flex: none;
 }
-.attachment-cleanup-reason,
-.attachment-cleanup-files [data-slot="disclosure"] {
-  margin-inline-start: 52px;
+.attachment-name-line > [data-part="cut"] {
+  flex: 0 1 auto;
+  min-width: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.attachment-cleanup-files input {
-  margin: 0;
+.attachment-workspace
+  .attachment-stack-header:not([data-expanded])
+  .attachment-mrow-name {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
 }
-.attachment-cleanup-all {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 4px 0 8px;
+.attachment-workspace .attachment-stack-header .attachment-mrow-caption {
+  height: var(--text-caption-line);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+/* The open row shows its whole name, over two lines; the others keep to one. */
+.attachment-workspace
+  .attachment-stack-header:not([data-expanded], [data-open])
+  .attachment-mrow-name,
+.attachment-workspace
+  .attachment-stack-header:not([data-expanded])
+  .attachment-mrow-name[data-long],
+.attachment-workspace
+  [data-crowded]
+  .attachment-stack-header:not([data-expanded])
+  .attachment-mrow-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachment-mrow .attachment-mrow-copy {
+  color: var(--foreground);
+}
+.attachment-mrow .attachment-mrow-copy[data-tone="bad"] {
+  color: var(--error-foreground);
+}
+.attachment-mrow .attachment-mrow-retry {
+  position: absolute;
+  right: 4px;
+  bottom: 8px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.attachment-mrow .attachment-mrow-retry:hover {
+  background: var(--accent);
+}
+.attachment-mrow:has(.attachment-mrow-retry) .attachment-mrow-caption {
+  padding-right: 56px;
+}
+.attachment-work-group > .attachment-more > .ui-button {
+  justify-content: flex-start;
+  width: calc(100% - 16px);
+  height: 30px;
+  margin: 0 8px;
+  padding: 0 8px 0 68px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.attachment-list-scroll .ui-search-match {
+  border-radius: var(--tag-radius);
+}
+
+/* A row's still is cropped about its middle; a drawing is shown whole. */
+/* Out of the grid's flow: a tall photo would otherwise stretch past its box
+   and show only its top. */
+.attachment-workspace .attachment-mrow .file-thumb {
+  position: relative;
+}
+.attachment-workspace .attachment-mrow .file-thumb img {
+  position: absolute;
+  inset: 0;
+  object-position: 50% 50%;
+}
+.attachment-workspace .attachment-mrow .file-thumb img[data-paper] {
+  object-position: top left;
+}
+.attachment-workspace .file-thumb img[src^="data:image/svg"] {
+  object-fit: contain;
+  background: var(--recessed);
 }

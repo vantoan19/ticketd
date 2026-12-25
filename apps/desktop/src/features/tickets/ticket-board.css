@@ -1,6 +1,7 @@
 @import "../../components/ui/surface-roles/tickets-ticket-board.css";
 
 .ticket-list:has(.ticket-board) {
+  container: ticketboard / inline-size;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -16,32 +17,34 @@
   margin: 0;
   padding: 0 16px;
 }
-/* Columns share the width between 220 and 320px (S5); the board scrolls
-   sideways only below that. */
+/* Columns share the available width. The board scrolls below their minimum. */
 .ticket-board {
+  --board-gutter: 16px;
+  --board-lane-gap: 12px;
   display: flex;
   flex: 1;
-  gap: 10px;
+  gap: var(--board-lane-gap);
   min-height: 0;
-  padding: 12px 12px 12px 16px;
+  padding: var(--board-gutter);
+  scroll-padding-inline: var(--board-gutter);
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
 }
 .board-column {
-  padding: 4px 4px 8px;
+  container: boardcolumn / inline-size;
+  padding: 4px 8px 8px;
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
-  min-width: 220px;
-  max-width: 320px;
+  min-width: 216px;
   min-height: 0;
 }
-/* A folded terminal column: a 40px vertical header that opens it. */
+/* A folded terminal column opens from its vertical header. */
 .board-column[data-folded] {
-  flex: 0 0 40px;
-  min-width: 40px;
-  max-width: 40px;
+  flex: 0 0 36px;
+  min-width: 36px;
+  padding: 0;
 }
 .board-column-fold {
   display: flex;
@@ -50,7 +53,7 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 12px 0;
+  padding: 15px 0 12px;
 }
 .board-column-fold-label {
   writing-mode: vertical-rl;
@@ -60,8 +63,8 @@
   flex: none;
   align-items: center;
   gap: 8px;
-  height: 36px;
-  padding: 0 4px 0 8px;
+  height: 40px;
+  padding-inline: 14px 8px;
 }
 .board-column-header h2 {
   flex: none;
@@ -78,28 +81,40 @@
   display: flex;
   margin-left: auto;
 }
+.board-column-actions [data-slot="button"] {
+  width: 28px;
+  height: 28px;
+}
+.board-column-actions [data-slot="button"] svg {
+  width: 16px;
+  height: 16px;
+}
 /* While a card is dragged a header holds only its title, count and refusal:
    Add and Fold would crowd them, and nothing is clicked mid-drag. */
 .ticket-board[data-dragging] .board-column-actions {
   display: none;
 }
-/* Add and Fold are revealed on the header's hover or focus (P12). */
 .board-column-body {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   min-height: 0;
-  padding: 6px 0 8px;
+  margin-inline: -4px;
+  padding: 4px 4px 0;
+  scroll-padding-block: 4px;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
 }
 .board-column-note {
-  padding: 4px 8px;
+  padding: 8px 14px;
 }
 /* Drag feedback: allowed columns take a hairline, the target the ring; a
    refused column says so in its header. */
 .board-card-container {
-  --board-reference-inset: 19px;
+  --board-reference-inset: 22px;
+  --board-thumb-height: clamp(90px, calc(50cqw - 14px), 170px);
+  container-type: inline-size;
   position: relative;
   /* Cards out of view skip layout and paint; a column holds hundreds. The
      margin keeps the card's focus ring and lift unclipped. */
@@ -109,6 +124,29 @@
   /* An entering card is overflow: hidden, which lets a flex item shrink to 0
      in a column whose cards overflow; its height must open by animation. */
   flex-shrink: 0;
+}
+/* A card with a picture or several tags keeps its real size out of view. */
+.board-card-container:has(.board-card-media, .board-card-tags[data-multi]) {
+  content-visibility: visible;
+}
+/* The card's content action. */
+.ui-button-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  height: auto;
+  padding: 12px 14px 0;
+  white-space: normal;
+  text-align: left;
+  user-select: none;
+}
+.board-card-highlight {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
 }
 /* The card being dragged leaves a dashed slot; so does a card that moved
    at once, until the core confirms it. */
@@ -125,8 +163,8 @@
   flex-wrap: wrap;
   gap: 4px 6px;
   min-width: 0;
-  min-height: 20px;
-  padding-inline-start: var(--board-reference-inset);
+  min-height: 16px;
+  padding-inline: var(--board-reference-inset) 24px;
 }
 .board-card-top .ui-badge-source {
   flex: none;
@@ -158,7 +196,7 @@
 .board-card-primary-icon {
   position: absolute;
   inset-block-start: 8px;
-  inset-inline-start: calc(12px + var(--board-reference-inset));
+  inset-inline-end: 10px;
   display: flex;
   gap: 6px;
   align-items: center;
@@ -185,54 +223,219 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px 10px;
+  gap: 4px 8px;
   min-width: 0;
 }
 .board-card-meta:empty {
   display: none;
+}
+/* The first picture; its caption below is a sibling that opens Quick Look. */
+.board-card-media {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: var(--board-thumb-height);
+  margin-bottom: 24px;
+  overflow: hidden;
+  position: relative;
+}
+.board-card-media > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.board-card-media::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--well-ring);
+}
+.board-card-look {
+  position: absolute;
+  inset-block-end: 36px;
+  inset-inline: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  height: 24px;
+  padding: 0;
+  white-space: nowrap;
+}
+.board-card-look > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.board-card-media-name {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+}
+/* A long file name keeps its end, so the extension stays. */
+.board-card-media-name > span {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.board-card-media-name > span:not(:only-child):last-child {
+  flex: none;
+}
+.board-card-media-name > span:not(:last-child) {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.board-card-media-count {
+  flex: none;
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+.board-card-expand {
+  position: absolute;
+  inset-block-start: calc(4px - var(--board-thumb-height));
+  inset-inline-end: 8px;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  opacity: 0;
+  pointer-events: none;
+}
+.board-card-container:is(:hover, :focus-within) .board-card-expand {
+  opacity: 1;
+  pointer-events: auto;
 }
 .board-card-state,
 .board-card-context {
   display: inline-flex;
   flex: 0 1 auto;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
   min-width: 0;
 }
-.board-card-context > span {
+.board-card-state {
+  min-height: 16px;
+}
+.board-card-state > svg {
+  flex: none;
+  margin-inline: -1px;
+}
+.board-card-state > [data-slot="status-dot"] {
+  margin-inline: 4px;
+}
+.board-card-context > span,
+.board-card-plan > button > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .board-card-context svg {
   flex: none;
-  width: 12px;
-  height: 12px;
+  margin-inline: 0.5px;
 }
 /* The leading status glyph is the one 24px status menu target. */
 .board-card-status {
   position: absolute;
   top: 8px;
-  left: 4px;
+  inset-inline-start: 9px;
   display: flex;
 }
 .board-card-footer {
   display: flex;
   align-items: center;
   min-width: 0;
-  min-height: 28px;
-  margin: 0 -12px -11px;
-  padding: 2px 12px;
+  min-height: 32px;
+  margin: 0 -14px;
+  padding: 0 14px 12px;
+}
+.board-card-container:has(.board-card-tags[data-multi]) .board-card-footer {
+  min-height: 60px;
+  padding-bottom: 40px;
 }
 .board-card-footer[data-tags] > .board-card-context {
-  max-width: 50%;
+  max-width: calc(100% - 62px);
+}
+.board-card-context[data-plan-placeholder] {
+  visibility: hidden;
+}
+.board-card-plan {
+  position: absolute;
+  inset-block-end: 10px;
+  inset-inline-start: 14px;
+  max-width: calc(100% - 28px);
+}
+.board-card-plan > button {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  gap: 8px;
+  height: 24px;
+  justify-content: start;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0;
+}
+.board-card-container:has(.board-card-tags) > .board-card-plan {
+  max-width: calc(100% - 90px);
+}
+.board-unlocks-content {
+  display: grid;
+  max-height: calc(var(--radix-popover-content-available-height) - 32px);
+  overflow: auto;
+}
+[data-slot="popover-content"]:has(> .board-unlocks-content) {
+  padding: 12px 8px 8px;
+}
+.board-unlocks-content > :not(ul) {
+  padding-inline: 8px;
+}
+.board-unlocks-content > p {
+  margin: 2px 0 8px;
+}
+.board-unlocks-group {
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+}
+.board-unlocks-group:last-child {
+  padding-bottom: 0;
+}
+.board-unlocks-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px;
+  text-align: start;
+}
+.board-unlocks-group > li + li > .board-unlocks-row {
+  padding-inline-start: 32px;
+}
+.board-unlocks-row > svg {
+  flex: none;
+}
+.board-unlocks-row:not(:hover, :focus-visible) > svg:last-child {
+  opacity: 0;
+}
+.board-unlocks-row > span {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
 }
 .board-card-tags {
   position: absolute;
   pointer-events: none;
-  bottom: 2px;
-  right: 12px;
-  left: 12px;
+  bottom: 10px;
+  right: 14px;
+  left: 14px;
 }
 .board-card-tags .ticket-row-tags {
   justify-content: flex-end;
@@ -312,13 +515,106 @@
 }
 .ticket-workspace[data-peek] {
   position: relative;
+  --ticket-peek-width: clamp(460px, 39vw, 620px);
 }
-.ticket-workspace[data-peek]::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 15;
-  pointer-events: none;
+@media (width < 1110px) {
+  .ticket-workspace[data-peek] {
+    --ticket-peek-width: clamp(420px, 46vw, 480px);
+  }
+}
+@media (width < 836px) {
+  .ticket-workspace[data-peek] {
+    --ticket-peek-width: 100%;
+  }
+}
+/* The Board ends where the peek begins. The title keeps Filters and the view on
+   its line; Ready, Blocked and Unlocks take the second. */
+.ticket-workspace[data-peek] {
+  /* The peek lies over this room, so the Board ends where it begins. */
+  padding-inline-end: var(--ticket-peek-width);
+}
+@media (width < 836px) {
+  .ticket-workspace[data-peek] {
+    padding-inline-end: 0;
+  }
+}
+/* A narrow list already has its own two rows. */
+.ticket-workspace[data-peek]
+  .ticket-list:not([data-width~="max-640"])
+  header:has(#tickets-heading) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-auto-flow: row dense;
+  align-items: center;
+  column-gap: 4px;
+  row-gap: 10px;
+  height: auto;
+  padding: 10px 12px 8px;
+}
+/* Empty slots go; the strokes inside an icon are empty elements too. */
+.ticket-workspace[data-peek]
+  .ticket-list:not([data-width~="max-640"])
+  header:has(#tickets-heading)
+  :empty:not(svg *) {
+  display: none;
+}
+.ticket-workspace[data-peek]
+  .ticket-list:not([data-width~="max-640"])
+  header:has(#tickets-heading)
+  :is(.ui-pane-header-action-row, .ui-pane-header-actions) {
+  display: contents;
+}
+.ticket-workspace[data-peek]
+  .ticket-list:not([data-width~="max-640"])
+  header:has(#tickets-heading)
+  .ticket-availability {
+  grid-area: 2 / 1;
+  justify-self: start;
+  margin: 0 0 0 -8px;
+  padding: 0;
+}
+.ticket-workspace[data-peek]
+  .ticket-list:not([data-width~="max-640"])
+  header:has(#tickets-heading)
+  .ticket-availability::before {
+  display: none;
+}
+.ticket-workspace[data-peek]
+  .ticket-list:not([data-width~="max-640"])
+  header:has(#tickets-heading)
+  [data-unlocks] {
+  grid-area: 2 / 2 / 3 / -1;
+  justify-self: end;
+  margin-right: -8px;
+}
+.ticket-workspace[data-peek]
+  .ticket-list:not([data-width~="max-640"])
+  header:has(#tickets-heading)
+  .ui-pane-header-title {
+  grid-area: 1 / 1;
+}
+.ticket-workspace[data-peek]
+  .ticket-list:not([data-width~="max-640"])
+  header:has(#tickets-heading)
+  .list-controls {
+  grid-area: 1 / 2;
+}
+.ticket-workspace[data-peek]
+  .ticket-list:not([data-width~="max-640"])
+  header:has(#tickets-heading)
+  [aria-label^="Display"] {
+  grid-area: 1 / 3;
+  min-width: 74px;
+  margin-left: 2px;
+}
+@container ticketboard (width < 706px) {
+  .ticket-workspace[data-peek] .ticket-board {
+    gap: 8px;
+    padding: 12px;
+  }
+  .ticket-workspace[data-peek] .board-column:not([data-folded]) {
+    min-width: calc((100cqw - 32px) / 2);
+  }
 }
 .ticket-workspace[data-peek] :is(#detail, [data-view-id="detail"]) {
   /* The panel library supplies flex inline; an overlay owns its own width. */
@@ -328,23 +624,14 @@
   right: 0;
   bottom: 0;
   z-index: 20;
-  width: min(728px, 100%) !important;
+  width: var(--ticket-peek-width) !important;
   flex: none !important;
-}
-.ticket-peek-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  margin-top: 24px;
-}
-.ticket-peek-footer > [data-slot="button"]:last-child {
-  margin-inline-start: auto;
 }
 /* Card status glyphs keep the 14px specimen size inside shared buttons. */
 .board-card-status .status-glyph {
   width: 14px;
   height: 14px;
+  color: inherit;
 }
 
 .board-column[data-folded] {
@@ -374,6 +661,10 @@
 /* Touch reserves a 44px metadata row and status lane from first paint. Pending
    and failure replace that row rather than changing a card's geometry. */
 @media (pointer: coarse) {
+  .board-column[data-folded] {
+    flex-basis: 44px;
+    min-width: 44px;
+  }
   .board-card-container {
     --board-reference-inset: 40px;
   }
@@ -404,4 +695,158 @@
     left: 52px;
     height: 44px;
   }
+}
+
+/* In a narrow pane keep a complete set of two or three columns in sight. */
+@container ticketboard (width < 1050px) {
+  .ticket-board {
+    --board-lane-gap: 8px;
+  }
+  .board-column:not([data-folded]) {
+    min-width: 208px;
+  }
+}
+@container ticketboard (width < 980px) {
+  .ticket-board {
+    scroll-snap-type: x proximity;
+  }
+  .board-column:not([data-folded]) {
+    min-width: calc(
+      (100cqw - 2 * var(--board-gutter) - 2 * var(--board-lane-gap)) / 3
+    );
+    scroll-snap-align: start;
+  }
+}
+.ticket-workspace[data-peek]
+  header:has(#tickets-heading)
+  [aria-label^="Display"] {
+  grid-area: 1 / 3;
+  min-width: 74px;
+  margin-left: 2px;
+}
+@container ticketboard (width < 706px) {
+  .board-column:not([data-folded]) {
+    min-width: calc(
+      (100cqw - 2 * var(--board-gutter) - var(--board-lane-gap)) / 2
+    );
+  }
+}
+@container ticketboard (width < 680px) {
+  .ticket-board {
+    --board-gutter: 12px;
+  }
+}
+@container ticketboard (width < 450px) {
+  .board-column:not([data-folded]) {
+    min-width: clamp(210px, calc(100cqw - 68px), 326px);
+  }
+}
+@container boardcolumn (width < 210px) {
+  .board-column-actions [data-slot="button"] {
+    width: 24px;
+    height: 24px;
+  }
+}
+
+/* Several tags take their own row; the context moves up above them. */
+.board-card-container:has(.board-card-tags[data-multi]) > .board-card-plan {
+  inset-block-end: 38px;
+  max-width: calc(100% - 28px);
+}
+.board-card-tags[data-multi] .ticket-row-tags {
+  justify-content: flex-start;
+}
+
+.board-skeleton {
+  display: grid;
+  gap: 8px;
+}
+.board-skeleton-card {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  padding: 14px;
+}
+.board-skeleton-card [data-slot="skeleton"] {
+  max-width: 100%;
+}
+
+/* Tracing a blocker: the ticket that clears it and the one waiting stay, the
+   other cards recede, and a folded column holding the blocker is ringed. */
+.ticket-board[data-relations]
+  .board-card-container:not([data-emphasis])
+  [data-board-reference] {
+  background: color-mix(in srgb, var(--card) 38%, var(--column));
+  box-shadow: none;
+  color: var(--muted-foreground);
+}
+.ticket-board[data-relations]
+  .board-card-container:not([data-emphasis])
+  :is(.board-card-title, .board-card-primary-icon, .board-card-primary-icon *) {
+  color: var(--muted-foreground);
+}
+.ticket-board[data-relations]
+  .board-card-container:not([data-emphasis])
+  .board-card-media {
+  opacity: 0.57;
+}
+.ticket-board[data-relations]
+  .board-card-container[data-emphasis]
+  [data-board-reference] {
+  box-shadow: inset 0 0 0 1.5px var(--foreground);
+}
+/* The ticket that clears the blocker has its corner turned. */
+.ticket-board[data-relations] .board-card-container[data-prerequisite]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 2;
+  width: 12px;
+  height: 12px;
+  clip-path: polygon(0 0, 100% 100%, 0 100%);
+  border-bottom-left-radius: var(--tag-radius);
+  background: var(--foreground);
+  pointer-events: none;
+}
+.ticket-board[data-relations]
+  .board-card-container[data-prerequisite]
+  [data-board-reference] {
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%);
+}
+.ui-card-well.board-column[data-folded]:has([data-prerequisite]) {
+  box-shadow: inset 0 0 0 1.5px var(--foreground);
+}
+.board-column-fold[data-prerequisite] [data-slot="reference"] {
+  display: inline-block;
+  padding: 8px 3px;
+  font-size: var(--text-caption);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--text-caption-line);
+  border-radius: var(--radius-segment);
+  background: var(--foreground);
+  color: var(--background);
+}
+
+.board-card-meta .ticket-agent-signal {
+  gap: 6px;
+}
+/* Several tags take their own row below the context, so the caption sits higher. */
+.board-card-container:has(.board-card-tags[data-multi]) > .board-card-look {
+  inset-block-end: 64px;
+}
+.ui-menu[data-board-status-menu] {
+  min-width: 184px;
+  padding: 4px;
+}
+.ui-menu[data-board-status-menu] [data-slot="dropdown-menu-label"] {
+  padding-block: 4px;
+}
+
+.ticket-board
+  .board-card-status
+  .ui-button:is(:hover, :focus-visible, [data-state="open"]) {
+  background: var(--hover);
+  color: var(--foreground);
+  border-radius: var(--radius-segment);
 }

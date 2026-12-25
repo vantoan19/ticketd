@@ -66,3 +66,171 @@ export function diffWords(
   }
   return { before: parts(a, changedA), after: parts(b, changedB) };
 }
+
+export type DiffLine =
+  { kind: "same"; count: number } | { kind: "line"; parts: DiffPart[] };
+
+/** The marks that open a list item, heading, quote or table row, and the ones
+ *  that only set text bold or as code. A changed line is read as words. */
+function plainLine(line: string): string {
+  return line
+    .replace(/^[-#>| ]+|\*\*|`/g, "")
+    .replace(/ {2,}/g, " ")
+    .replace(/ \| /g, " · ")
+    .replace(/ \|$/, "");
+}
+
+/** What two lines share at both ends, and the one passage between that differs. */
+function passage(line: string, other: string): DiffPart[] {
+  const a = line.split(" ");
+  const b = other.split(" ");
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let end = 0;
+  while (
+    end < a.length - start &&
+    end < b.length - start &&
+    a[a.length - 1 - end] === b[b.length - 1 - end]
+  )
+    end++;
+  const head = a.slice(0, start).join(" ");
+  const tail = a.slice(a.length - end).join(" ");
+  return [
+    { text: head && `${head} `, changed: false },
+    { text: a.slice(start, a.length - end).join(" "), changed: true },
+    { text: end ? ` ${tail}` : "", changed: false },
+  ];
+}
+
+/**
+ * Line-by-line comparison of two long texts: unchanged runs become a count,
+ * and a changed line marks the passage that differs from the line replacing it.
+ */
+export function diffLines(
+  before: string,
+  after: string,
+): { before: DiffLine[]; after: DiffLine[] } {
+  const a = before.split("\n").filter(Boolean);
+  const b = after.split("\n").filter(Boolean);
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA--;
+    endB--;
+  }
+  const rows = endA - start;
+  const columns = endB - start;
+  const width = columns + 1;
+  // Longest common subsequence of the differing middle. A very large rewrite
+  // gets no table and is marked as replaced whole, as in diffWords.
+  const table =
+    rows * columns <= MAX_CELLS
+      ? new Uint32Array((rows + 1) * width)
+      : undefined;
+  if (table)
+    for (let i = rows - 1; i >= 0; i--)
+      for (let j = columns - 1; j >= 0; j--)
+        table[i * width + j] =
+          a[start + i] === b[start + j]
+            ? (table[(i + 1) * width + j + 1] ?? 0) + 1
+            : Math.max(
+                table[(i + 1) * width + j] ?? 0,
+                table[i * width + j + 1] ?? 0,
+              );
+  /** How much stays equal from these two lines on. */
+  const shared = (i: number, j: number) =>
+    table?.[(i - start) * width + j - start] ?? 0;
+  const sides: { before: DiffLine[]; after: DiffLine[] } = {
+    before: [],
+    after: [],
+  };
+  let removed: string[] = [];
+  let added: string[] = [];
+  let same = start;
+  const changed = (parts: DiffPart[]): DiffLine => ({
+    kind: "line",
+    parts: parts.filter((part) => part.text),
+  });
+  const read = (lines: string[], others: string[]) =>
+    lines.map((line, index) => {
+      const other = others[index];
+      const plain = plainLine(line);
+      const against = other === undefined ? undefined : plainLine(other);
+      // A line whose only change is its Markdown is marked whole, or nothing
+      // on it would be.
+      return changed(
+        against === undefined || (against === plain && other !== line)
+          ? [{ text: plain, changed: true }]
+          : passage(plain, against),
+      );
+    });
+  const flushChanged = () => {
+    sides.before.push(...read(removed, added));
+    sides.after.push(...read(added, removed));
+    removed = [];
+    added = [];
+  };
+  const flushSame = () => {
+    if (!same) return;
+    sides.before.push({ kind: "same", count: same });
+    sides.after.push({ kind: "same", count: same });
+    same = 0;
+  };
+  let i = start;
+  let j = start;
+  while (i < endA || j < endB) {
+    if (table && i < endA && j < endB && a[i] === b[j]) {
+      flushChanged();
+      same++;
+      i++;
+      j++;
+    } else {
+      flushSame();
+      if (j >= endB || (i < endA && shared(i + 1, j) >= shared(i, j + 1)))
+        removed.push(a[i++] ?? "");
+      else added.push(b[j++] ?? "");
+    }
+  }
+  flushChanged();
+  same += a.length - endA;
+  flushSame();
+  return sides;
+}
+
+/** A marked line, or a run of equal lines that is folded to its count. */
+export type FoldedLine =
+  { kind: "folded"; count: number } | { kind: "line"; parts: DiffPart[] };
+
+/**
+ * One side of a comparison, line by line: three or more unmarked lines in a row
+ * become their count. Null where there is nothing to fold.
+ */
+export function foldLines(value: string, against: string): FoldedLine[] | null {
+  const lines: DiffPart[][] = [[]];
+  for (const { text, changed } of diffWords(value, against).before)
+    text.split("\n").forEach((piece, index) => {
+      if (index) lines.push([]);
+      if (piece) lines.at(-1)!.push({ text: piece, changed });
+    });
+  const out: FoldedLine[] = [];
+  let same: DiffPart[][] = [];
+  let folded = false;
+  const flush = () => {
+    const count = same.filter((line) => line.length).length;
+    if (count >= 3) {
+      out.push({ kind: "folded", count });
+      folded = true;
+    } else out.push(...same.map((parts) => ({ kind: "line" as const, parts })));
+    same = [];
+  };
+  for (const parts of lines) {
+    if (parts.some((part) => part.changed && part.text.trim())) {
+      flush();
+      out.push({ kind: "line", parts });
+    } else same.push(parts);
+  }
+  flush();
+  return folded ? out : null;
+}

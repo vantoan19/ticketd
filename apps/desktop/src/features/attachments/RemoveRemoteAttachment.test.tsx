@@ -138,7 +138,7 @@ test("remote removal is explicit, keeps a Drive link and retries the same reques
   expect(removeButton.querySelector("svg")).not.toBeNull();
   await waitFor(() => expect(removeButton.disabled).toBe(false));
   expect(
-    screen.getByText(/including for copies ticketd uploaded/i),
+    screen.getByText(/sharing settings stay in Google Drive/i),
   ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(requests).toHaveLength(0);

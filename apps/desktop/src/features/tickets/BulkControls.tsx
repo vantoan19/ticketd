@@ -13,7 +13,7 @@ import {
   Tag,
   Unlink,
   X,
-} from "lucide-react";
+} from "@/lib/icons";
 import { m } from "motion/react";
 import { CrossfadeText, Presence } from "@/components/ui/motion";
 import {

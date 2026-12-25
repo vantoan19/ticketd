@@ -264,7 +264,7 @@ test("Documents keeps pin grouping under keyboard focus, exposes exact times and
   const list = () =>
     within(document.querySelector<HTMLElement>(".documents-list-view")!);
   fireEvent.pointerDown(
-    await list().findByRole("button", { name: "Display" }),
+    await list().findByRole("button", { name: /^Display/ }),
     {
       button: 0,
       ctrlKey: false,
@@ -865,6 +865,9 @@ test("Files folds search in its header and shares the Documents navigator keys a
   fireEvent.change(palette, { target: { value: "attachments" } });
   expect(screen.getByRole("option", { name: /Back to Files/ })).toBeTruthy();
   fireEvent.keyDown(palette, { key: "Escape" });
+  expect(palette).toHaveProperty("value", "");
+  expect(document.activeElement).toBe(palette);
+  fireEvent.keyDown(palette, { key: "Escape" });
   await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(
     within(reopened)
@@ -967,6 +970,10 @@ test.each(["missing", "quarantined", "unavailable"])(
           restored = true;
           return file();
         }
+        if (command === "quarantine_attachment") {
+          restored = false;
+          return file();
+        }
         return bridgeDefault(command, args);
       },
       bridge.invoke,
@@ -1006,6 +1013,13 @@ test.each(["missing", "quarantined", "unavailable"])(
       );
       expect(bridge.invoke).toHaveBeenCalledWith(
         "restore_attachment",
+        expect.objectContaining({ id: "attachment-state" }),
+      );
+      await screen.findByText("Restored notes.txt");
+      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      await within(pane).findByRole("button", { name: "Restore file" });
+      expect(bridge.invoke).toHaveBeenCalledWith(
+        "quarantine_attachment",
         expect.objectContaining({ id: "attachment-state" }),
       );
     } else {
@@ -1399,7 +1413,7 @@ test("Linked shows a blocking subticket once and the scrolled title reuses its h
   ).toBeNull();
 });
 
-test("an empty Ticket folds Activity and R opens its existing composer without losing its draft", async () => {
+test("an empty Ticket shows its empty Activity and R opens its composer without losing its draft", async () => {
   const current = bulkTicket(99, { title: "Quiet outcome" });
   bridge.invoke.mockImplementation((command: string) => {
     if (command === "find_tickets") return [current];
@@ -1409,9 +1423,9 @@ test("an empty Ticket folds Activity and R opens its existing composer without l
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: /Quiet outcome/ }));
   await screen.findByRole("button", { name: "Add ticket property" });
-  await vi.waitFor(() =>
-    expect(screen.queryByRole("heading", { name: "Activity" })).toBeNull(),
-  );
+  expect(
+    await screen.findByText("No updates or recorded changes yet."),
+  ).toBeTruthy();
   expect(
     screen.getAllByRole("group", { name: "Ticket properties" }),
   ).toHaveLength(1);
@@ -1614,9 +1628,174 @@ test.each([
   },
 );
 
+test("Inbox shows one preview for an update that is also the ticket's latest report", async () => {
+  const ticket = bulkTicket(1, { status: "In progress" });
+  const timestamp = "2026-11-15T00:00:00Z";
+  const brief = "The checkout receipt matches the charge.";
+  const update = {
+    id: "receipt",
+    ticket_id: ticket.id,
+    brief,
+    reported_at: timestamp,
+    updated_at: timestamp,
+    editing_agent: "codex",
+    supporting_document_id: null,
+  };
+  await renderBulk({
+    find_tickets: () => [ticket],
+    show_ticket: () => ticket,
+    latest_update: () => ({
+      ...update,
+      activity_id: update.id,
+      brief: { text: brief, truncated: false },
+    }),
+    get_activity: () => update,
+    activity_update_count: () => 1,
+    activity_feed: () => [{ type: "authored", activity: update }],
+    inbox_attention: () => ({
+      entries: [
+        {
+          id: 11,
+          reference: ticket.reference,
+          title: ticket.title,
+          kind: "activity",
+          from_value: update.id,
+          to_value: brief,
+          timestamp,
+          editing_agent: "codex",
+          read: true,
+        },
+      ],
+      reviews: [],
+      reminders: [],
+    }),
+  });
+  const flush = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  fireEvent.click(screen.getByRole("button", { name: /^Inbox/ }));
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: /T-KQ1.*First/ }));
+  await flush();
+  expect(screen.queryByRole("region", { name: "Latest update" })).toBeNull();
+  expect(
+    within(screen.getByRole("region", { name: "Inbox triage" })).getByText(
+      brief,
+    ),
+  ).toBeTruthy();
+  expect(
+    within(screen.getByRole("region", { name: "Activity" })).getByText(brief),
+  ).toBeTruthy();
+});
+
+test("Inbox can send back the original review, cancel without a decision, and retry the same reason", async () => {
+  let ticket = {
+    ...bulkTicket(1, { status: "In review" }),
+    status_history_number: 12,
+  };
+  const timestamp = "2026-11-15T00:00:00Z";
+  const entry = {
+    id: 201,
+    reference: ticket.reference,
+    title: ticket.title,
+    kind: "status",
+    from_value: "In progress",
+    to_value: "In review",
+    timestamp,
+    editing_agent: "codex",
+    read: true,
+  };
+  const report = {
+    activity_id: "original-review",
+    brief: { text: "Verified the original payment report.", truncated: false },
+    reported_at: timestamp,
+    updated_at: timestamp,
+    editing_agent: "codex",
+    supporting_document_id: null,
+  };
+  const reason = "Please verify the receipt on the second retry.";
+  const sendBack = vi
+    .fn()
+    .mockRejectedValueOnce({ code: "failed", message: "Disconnected" })
+    .mockImplementationOnce(() => {
+      ticket = { ...ticket, status: "In progress", status_history_number: 13 };
+      return ticket;
+    });
+  await renderBulk({
+    find_tickets: () => [ticket],
+    show_ticket: () => ticket,
+    latest_review_report: () => report,
+    latest_update: () => ({
+      ...report,
+      activity_id: "later",
+      brief: { text: "Later update", truncated: false },
+    }),
+    inbox_attention: () => ({
+      entries: [entry],
+      reviews: [
+        {
+          reference: ticket.reference,
+          status: ticket.status,
+          status_history_number: ticket.status_history_number,
+          latest_status_change: entry,
+          current_review_entry_id: entry.id,
+        },
+      ],
+      reminders: [],
+    }),
+    send_back: sendBack,
+  });
+  const flush = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  fireEvent.click(screen.getByRole("button", { name: /^Inbox/ }));
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: /waiting for you/ }));
+  await flush();
+  const card = within(screen.getByRole("region", { name: "Inbox triage" }));
+  const open = () =>
+    fireEvent.click(card.getByRole("button", { name: "Send back" }));
+  expect(card.getByText(report.brief.text)).toBeTruthy();
+  open();
+  const field = card.getByRole("textbox", { name: "What needs to change?" });
+  expect(document.activeElement).toBe(field);
+  fireEvent.click(card.getByRole("button", { name: "Cancel" }));
+  expect(sendBack).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(
+    card.getByRole("button", { name: "Send back" }),
+  );
+  open();
+  fireEvent.change(
+    card.getByRole("textbox", { name: "What needs to change?" }),
+    { target: { value: reason } },
+  );
+  fireEvent.click(card.getByRole("button", { name: "Send back" }));
+  await flush();
+  expect(
+    card.getByRole("textbox", { name: "What needs to change?" }),
+  ).toHaveProperty("value", reason);
+  const failure = screen.getByText(/Couldn't send T-KQ1 back/);
+  fireEvent.click(
+    within(failure.closest('[role="alert"]') as HTMLElement).getByRole(
+      "button",
+      { name: "Retry" },
+    ),
+  );
+  await flush();
+  expect(card.getByText(reason)).toBeTruthy();
+  expect(sendBack).toHaveBeenCalledTimes(2);
+  expect(sendBack.mock.calls[1]).toEqual(sendBack.mock.calls[0]);
+  expect(ticket.status).toBe("In progress");
+});
+
 test("Inbox triage accepts review with Undo, keeps the reading queue still, and uses the folded Activity composer", async () => {
   await import("@/features/markdown/MarkdownEditor");
-  let first = bulkTicket(1, { status: "In review" });
+  let first = {
+    ...bulkTicket(1, { status: "In review" }),
+    status_history_number: 12,
+  };
   const second = bulkTicket(2);
   let due: string | null = "2020-01-01T00:00:00Z";
   const timestamp = "2026-11-15T00:00:00Z";
@@ -1671,6 +1850,8 @@ test("Inbox triage accepts review with Undo, keeps the reading queue still, and 
         {
           reference: "T-KQ1",
           status: first.status,
+          status_history_number: first.status_history_number,
+          current_review_entry_id: first.status === "In review" ? 201 : null,
           latest_status_change: {
             kind: "status",
             from_value: "In progress",
@@ -1713,7 +1894,7 @@ test("Inbox triage accepts review with Undo, keeps the reading queue still, and 
   ).toBeTruthy();
   expect(screen.getByText("1 of 2")).toBeTruthy();
   const order = () =>
-    [...document.querySelectorAll(".inbox-ticket")].map(
+    [...document.querySelectorAll(".inbox-title")].map(
       (row) => row.textContent,
     );
   const before = order();
@@ -1721,6 +1902,7 @@ test("Inbox triage accepts review with Undo, keeps the reading queue still, and 
   await flush();
   expect(first.status).toBe("Done");
   expect(order()).toEqual(before);
+  expect(review.textContent).toContain("Review resolved · Done");
   expect(review.closest("section")?.querySelector("h2")?.textContent).toContain(
     "Needs you",
   );
@@ -1766,6 +1948,7 @@ test("Inbox triage accepts review with Undo, keeps the reading queue still, and 
   fireEvent.keyDown(review, { key: "j" });
   await flush();
   expect(screen.getByText("2 of 2")).toBeTruthy();
+  expect(document.activeElement).toBe(reminder);
   fireEvent.keyDown(review, { key: "h" });
   await flush();
   fireEvent.click(screen.getByRole("menuitem", { name: /In 1 hour/ }));
@@ -1793,7 +1976,10 @@ test.for([
     const { ChatClientContext } = await import("@/features/chats/client");
     const { createMockChatClient, chatState } =
       await import("@/features/chats/mock-client");
-    let ticket = bulkTicket(1, { status: "In review" });
+    let ticket = {
+      ...bulkTicket(1, { status: "In review" }),
+      status_history_number: 12,
+    };
     const review = {
       id: 301,
       reference: "T-KQ1",
@@ -1844,7 +2030,9 @@ test.for([
               {
                 reference: "T-KQ1",
                 status: ticket.status,
+                status_history_number: ticket.status_history_number,
                 latest_status_change: review,
+                current_review_entry_id: review.id,
               },
             ],
             reminders: [],
@@ -2080,7 +2268,10 @@ test.for([
 );
 
 test("Inbox triage reports accepting a review as one write", async () => {
-  let first = bulkTicket(1, { status: "In review" });
+  let first = {
+    ...bulkTicket(1, { status: "In review" }),
+    status_history_number: 12,
+  };
   const timestamp = "2026-11-15T00:00:00Z";
   const entries = [
     {
@@ -2117,6 +2308,8 @@ test("Inbox triage reports accepting a review as one write", async () => {
         {
           reference: "T-KQ1",
           status: first.status,
+          status_history_number: first.status_history_number,
+          current_review_entry_id: first.status === "In review" ? 201 : null,
           latest_status_change: {
             kind: "status",
             from_value: "In progress",
@@ -2157,7 +2350,10 @@ test("Inbox triage reports accepting a review as one write", async () => {
 test.each([true, false])(
   "Inbox triage says a deleted Ticket no longer exists instead of loading for good (still listed: %s)",
   async (stillListed) => {
-    const first = bulkTicket(1, { status: "In review" });
+    const first = {
+      ...bulkTicket(1, { status: "In review" }),
+      status_history_number: 12,
+    };
     const timestamp = "2026-11-15T00:00:00Z";
     let gone = false;
     await renderBulk({
@@ -2197,6 +2393,8 @@ test.each([true, false])(
           {
             reference: "T-KQ1",
             status: first.status,
+            status_history_number: first.status_history_number,
+            current_review_entry_id: 301,
             latest_status_change: {
               kind: "status",
               from_value: "In progress",
@@ -2237,7 +2435,10 @@ test.each([true, false])(
 
 test("Inbox Retry preserves its operation identity and Undo restores Needs you after reload until a genuine later review", async () => {
   vi.useFakeTimers();
-  let first = bulkTicket(1, { status: "In review" });
+  let first = {
+    ...bulkTicket(1, { status: "In review" }),
+    status_history_number: 12,
+  };
   const second = bulkTicket(2);
   const original = {
     kind: "status",
@@ -2277,7 +2478,11 @@ test("Inbox Retry preserves its operation identity and Undo restores Needs you a
             {
               reference: "T-KQ1",
               status: first.status,
+              status_history_number: first.status_history_number,
               latest_status_change: transition,
+              current_review_entry_id:
+                first.status_history_number === 12 ? 401 : null,
+              current_review_transition: transition,
             },
           ],
           reminders: [],
@@ -2303,7 +2508,11 @@ test("Inbox Retry preserves its operation identity and Undo restores Needs you a
             timestamp: `2026-11-16T00:0${accepted.size}:00Z`,
             editing_agent: "local-person",
           };
-          first = { ...first, status };
+          first = {
+            ...first,
+            status,
+            status_history_number: first.status_history_number + 1,
+          };
         }
         if (lostReply) {
           lostReply = false;
@@ -2391,6 +2600,7 @@ test("Inbox Retry preserves its operation identity and Undo restores Needs you a
     from_value: "Done",
     timestamp: "2026-11-16T01:00:00Z",
   };
+  first = { ...first, status_history_number: first.status_history_number + 1 };
   await act(async () => {
     await vi.advanceTimersByTimeAsync(2000);
   });
@@ -2403,7 +2613,10 @@ test("Inbox Retry preserves its operation identity and Undo restores Needs you a
 
 test("Undo of a review with no agent reports the restored status at once and never says it failed", async () => {
   vi.useFakeTimers();
-  let first = bulkTicket(1, { status: "In review" });
+  let first = {
+    ...bulkTicket(1, { status: "In review" }),
+    status_history_number: 12,
+  };
   const second = bulkTicket(2);
   let transition = {
     kind: "status",
@@ -2430,7 +2643,11 @@ test("Undo of a review with no agent reports the restored status at once and nev
             {
               reference: "T-KQ1",
               status: first.status,
+              status_history_number: first.status_history_number,
               latest_status_change: transition,
+              current_review_entry_id:
+                first.status_history_number === 12 ? 401 : null,
+              current_review_transition: transition,
             },
           ],
           reminders: [],
@@ -2445,7 +2662,11 @@ test("Undo of a review with no agent reports the restored status at once and nev
           timestamp: "2026-11-16T00:00:00Z",
           editing_agent: null,
         };
-        first = { ...first, status };
+        first = {
+          ...first,
+          status,
+          status_history_number: first.status_history_number + 1,
+        };
         return first;
       }
       return bridgeDefault(command, args);
@@ -2470,14 +2691,30 @@ test("Undo of a review with no agent reports the restored status at once and nev
   fireEvent.keyDown(row, { key: "Enter", ctrlKey: true });
   await flush();
   expect(first.status).toBe("Done");
-  expect(moveToDone().disabled).toBe(true);
+  expect(
+    within(screen.getByRole("region", { name: "Inbox triage" })).getByText(
+      "Moved to Done",
+    ),
+  ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   await flush();
   expect(first.status).toBe("In review");
-  // The card shows the restored status without waiting for the next poll.
+  // The returned Undo revision authorizes the same card before the next poll.
   expect(moveToDone().disabled).toBe(false);
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  fireEvent.click(moveToDone());
+  await flush();
+  expect(bridge.invoke).toHaveBeenCalledWith(
+    "change_ticket",
+    expect.objectContaining({
+      patch: {
+        status: "Done",
+        expected_status: "In review",
+        expected_status_history_number: 14,
+      },
+    }),
+  );
 });
 
 test("Inbox opens an unlinked Chat directly and mark all read sends only real Inbox IDs", async () => {

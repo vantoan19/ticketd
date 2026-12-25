@@ -52,7 +52,8 @@ export function TicketTagPill({
       <TagChoiceIcon
         color={tag.color}
         icon={tag.icon}
-        size={iconSurface === "list" ? "ledger" : "small"}
+        size={iconSurface === "navigator" ? "small" : "ledger"}
+        glyphSize={iconSurface === "list" ? 15 : undefined}
       />
     );
     if (!named) {
@@ -63,7 +64,7 @@ export function TicketTagPill({
         <button
           type="button"
           className="ticket-tag-icon-only"
-          aria-label={label}
+          aria-label={tag.group === "Type" ? `Ticket type, ${tag.name}` : label}
           aria-description={tag.description ?? undefined}
           tabIndex={keyboard ? 0 : -1}
         >

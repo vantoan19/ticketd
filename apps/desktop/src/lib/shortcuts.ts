@@ -261,6 +261,13 @@ export const SHORTCUTS = [
     label: "Move between Documents",
   },
   {
+    id: "documents-find",
+    keys: [["Mod", "F"]],
+    scope: "Lists",
+    label: "Find in a Document",
+    note: "While a Document is open.",
+  },
+  {
     id: "documents-pin",
     keys: [["P"]],
     scope: "Lists",
@@ -278,6 +285,12 @@ export const SHORTCUTS = [
     keys: [["↑"], ["↓"], ["←"], ["→"]],
     scope: "Lists",
     label: "Move between cards and columns",
+  },
+  {
+    id: "board-quick-look",
+    keys: [["Space"]],
+    scope: "Lists",
+    label: "Quick Look at a card’s pictures",
   },
   {
     id: "workspace-graph-filter",
@@ -443,9 +456,16 @@ export const SHORTCUTS = [
   },
   {
     id: "flow-move",
-    keys: [["J"], ["K"], ["↑"], ["↓"], ["←"], ["→"]],
+    keys: [["J"], ["K"], ["↑"], ["↓"], ["←"], ["→"], ["Home"], ["End"]],
     scope: "Plans",
     label: "Select a Flow ticket",
+    note: "While a Flow card has focus.",
+  },
+  {
+    id: "flow-find",
+    keys: [["/"]],
+    scope: "Plans",
+    label: "Find in Flow",
     note: "While a Flow card has focus.",
   },
   {

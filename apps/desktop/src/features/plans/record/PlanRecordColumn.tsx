@@ -4,8 +4,11 @@ import {
   useRef,
   useState,
   type ReactNode,
+  useContext,
 } from "react";
-import { Plus } from "lucide-react";
+import { DocumentNavigation } from "@/features/documents/navigation";
+import { PlanEmptyState } from "../PlanEmptyState";
+import { Plus } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -28,6 +31,8 @@ export type PlanRecordColumnProps = {
   state: PlanViewState;
   head: ReactNode;
   wrapUp: ReactNode;
+  /** The Plan tab is alone on screen, so it says how to begin. */
+  start?: boolean;
   visible: boolean;
   shortcutsActive: boolean;
   onUnreadChange?: (unread: boolean) => void;
@@ -47,6 +52,7 @@ export function PlanRecordColumn({
   state,
   head,
   wrapUp,
+  start = false,
   visible,
   shortcutsActive,
   onUnreadChange,
@@ -66,7 +72,12 @@ export function PlanRecordColumn({
   const [visit, setVisit] = useState<Visit | null>(null);
   const [cardRead, setCardRead] = useState<string | null>(null);
   const [composeRequest, setComposeRequest] = useState(0);
+  const openDocument = useContext(DocumentNavigation);
+  const spec = view.documents.find(
+    (doc) => doc.id === view.plan.spec_document_id && !doc.trashed,
+  );
   const [evidenceRequest, setEvidenceRequest] = useState(0);
+  const evidenceTrigger = useRef<HTMLButtonElement>(null);
   const [fileRequest, setFileRequest] = useState(0);
   // The first read of a visit decides what is new; later reads never move it.
   if (record && visit?.planId !== planId)
@@ -141,6 +152,16 @@ export function PlanRecordColumn({
     >
       {head}
       {wrapUp}
+      {start && view.members.length === 0 && view.documents.length > 0 && (
+        <PlanEmptyState
+          variant="overview"
+          view={view}
+          onAdd={() => state.setAdding(true)}
+          onReadSpec={
+            spec && (() => openDocument?.(spec.id, `Back to ${view.plan.name}`))
+          }
+        />
+      )}
       {failure && (
         <FailureAlert size="compact" failure={failure} onRetry={reload} />
       )}
@@ -172,6 +193,7 @@ export function PlanRecordColumn({
           )}
           {evidenceEmpty && (
             <Button
+              ref={evidenceTrigger}
               variant="ghost"
               size="compact"
               onClick={() => setEvidenceRequest((count) => count + 1)}
@@ -195,10 +217,12 @@ export function PlanRecordColumn({
       {record && (
         <>
           <PlanEvidence
+            key={planId}
             planId={planId}
             evidence={record.evidence}
             folded={evidenceEmpty}
             addRequest={evidenceRequest}
+            addTrigger={evidenceTrigger}
             onChanged={refresh}
           />
           <PlanFiles

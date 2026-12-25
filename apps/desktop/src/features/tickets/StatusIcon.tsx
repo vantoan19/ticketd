@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
-import { Circle } from "lucide-react";
+import { Circle } from "@/lib/icons";
 import { statusIcons } from "./status-icons";
 
 /** The icon for a ticket status. Named by the status unless it sits beside the status word. */

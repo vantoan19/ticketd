@@ -845,6 +845,7 @@ describe("T-UB775: Edit a Document beside the main object", () => {
 
     const onKeepPreview = vi.fn();
     const onTitleChange = vi.fn();
+    const onUnsavedChange = vi.fn();
 
     const StageWrapper = ({ show }: { show: boolean }) => (
       <TooltipProvider>
@@ -859,6 +860,7 @@ describe("T-UB775: Edit a Document beside the main object", () => {
                   preview
                   onKeepPreview={onKeepPreview}
                   onTitleChange={onTitleChange}
+                  onUnsavedChange={onUnsavedChange}
                 />
               ) : (
                 <div>Tab closed</div>
@@ -924,6 +926,8 @@ describe("T-UB775: Edit a Document beside the main object", () => {
           .textContent,
       ).toContain("Not saved"),
     );
+    // The tab is marked while the text is not saved.
+    expect(onUnsavedChange).toHaveBeenLastCalledWith(true);
 
     // Close and reopen: DraftRecoveryProvider restores the unsaved draft automatically
     rerender(<StageWrapper show={false} />);
@@ -934,7 +938,7 @@ describe("T-UB775: Edit a Document beside the main object", () => {
     );
   });
 
-  test("concurrent-edit conflict shows 'Not saved — changed elsewhere' and supports both 'Reload saved content' (with Undo) and 'Save my draft'", async () => {
+  test("concurrent-edit conflict shows 'Unsaved draft' and supports both 'Reload saved content' (with Undo) and 'Compare and resolve'", async () => {
     const harness = createBridgeHarness([signInDoc]);
     harness.state.conflictOnce = true;
     harness.state.remoteDocOnConflict = {
@@ -974,15 +978,20 @@ describe("T-UB775: Edit a Document beside the main object", () => {
       expect(
         screen.getByRole("status", { name: "Document save status" })
           .textContent,
-      ).toBe("Not saved — changed elsewhere"),
+      ).toBe("Unsaved draft"),
     );
     expect(
       screen.getByRole("button", { name: "Reload saved content" }),
     ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Save my draft" })).toBeTruthy();
-
-    // First verify "Save my draft" saves local draft on top of the new revision
-    fireEvent.click(screen.getByRole("button", { name: "Save my draft" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Compare and resolve" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Compare your draft with the saved Document",
+    });
+    expect(dialog.textContent).toContain("Remote content from another device.");
+    expect(dialog.textContent).toContain("Local conflicting draft.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(
         screen.getByRole("status", { name: "Document save status" })
@@ -1010,7 +1019,7 @@ describe("T-UB775: Edit a Document beside the main object", () => {
       expect(
         screen.getByRole("status", { name: "Document save status" })
           .textContent,
-      ).toBe("Not saved — changed elsewhere"),
+      ).toBe("Unsaved draft"),
     );
 
     fireEvent.click(

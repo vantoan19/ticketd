@@ -3595,8 +3595,8 @@ async fn a_typed_failure_notices_and_reported_settings_reach_a_view_opened_after
         submissions: Vec::new(),
     })
     .await;
-    // A failed turn waits for the person until they have seen it.
-    assert_eq!(f.chats.overview().unwrap().needs_you, 1);
+    // A usage limit ends by itself, so it waits for nobody.
+    assert_eq!(f.chats.overview().unwrap().needs_you, 0);
 
     let (opened, _) = f.open(&id).await;
     let shown = opened.snapshot.chat.problem.unwrap();
@@ -3611,7 +3611,7 @@ async fn a_typed_failure_notices_and_reported_settings_reach_a_view_opened_after
     assert_eq!(
         f.chats.overview().unwrap().needs_you,
         0,
-        "opening it saw it"
+        "nor does opening it"
     );
     f.chats.close(opened.subscription);
 
@@ -7294,7 +7294,7 @@ async fn a_linked_sub_agents_question_in_the_digest_names_the_exact_live_request
             questions: vec![ticketd_chat_host::Question {
                 id: "build".to_owned(),
                 prompt: prompt.to_owned(),
-                options: vec!["Release candidate".to_owned()],
+                options: vec![choice("Release candidate", None)],
                 multi_select: false,
             }],
         },
@@ -9646,7 +9646,7 @@ async fn list_attention_builds_one_row_per_chat_across_mixed_active_and_archived
                     questions: vec![ticketd_chat_host::Question {
                         id: "q1".to_owned(),
                         prompt: "Choose target".to_owned(),
-                        options: vec!["A".to_owned()],
+                        options: vec![choice("A", None)],
                         multi_select: false,
                     }],
                 },
@@ -10284,4 +10284,138 @@ async fn follow_up_sent_while_a_setting_is_pending_queues_once_when_the_turn_sta
     });
     assert!(!steered, "nothing entered the running Turn");
     assert_eq!(f.submitted(), ["first", "second"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_question_with_one_choice_also_takes_written_words() {
+    let f = Fixture::new().await;
+    let id = f.chats.create(f.input("Plan")).await.unwrap().chat_id;
+    settle().await;
+    f.emit(EventKind::InteractionRequested(InteractionRequest {
+        request: NativeRequestId::new("one"),
+        turn: Some(turn()),
+        owner: None,
+        item: None,
+        kind: InteractionKind::Question {
+            questions: vec![ticketd_chat_host::Question {
+                id: "where".to_owned(),
+                prompt: "Where?".to_owned(),
+                options: vec![choice("Here", None), choice("There", None)],
+                multi_select: false,
+            }],
+        },
+        detail: None,
+    }))
+    .await;
+    let (opened, _seen) = f.open(&id).await;
+    let item = opened
+        .snapshot
+        .items
+        .iter()
+        .find(|item| matches!(item, Item::Request { .. }))
+        .unwrap();
+    let item = serde_json::to_value(item).unwrap();
+    assert_eq!(item["free_text"], true);
+    assert_eq!(item["options"][1]["id"], "There");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_question_in_parts_is_answered_part_by_part() {
+    let f = Fixture::new().await;
+    let id = f.chats.create(f.input("Plan")).await.unwrap().chat_id;
+    settle().await;
+    let part = |name: &str, options: &[&str], multi_select| ticketd_chat_host::Question {
+        id: name.to_owned(),
+        prompt: format!("{name}?"),
+        options: options
+            .iter()
+            .map(|&option| choice(option, (option == "A").then_some("The first")))
+            .collect(),
+        multi_select,
+    };
+    f.emit(EventKind::InteractionRequested(InteractionRequest {
+        request: NativeRequestId::new("parts"),
+        turn: Some(turn()),
+        owner: None,
+        item: None,
+        kind: InteractionKind::Question {
+            questions: vec![
+                part("where", &["Here", "There"], false),
+                part("show", &["A", "B"], true),
+            ],
+        },
+        detail: None,
+    }))
+    .await;
+    let (opened, _seen) = f.open(&id).await;
+    let item = opened
+        .snapshot
+        .items
+        .iter()
+        .find(|item| matches!(item, Item::Request { .. }))
+        .unwrap();
+    let item = serde_json::to_value(item).unwrap();
+    assert_eq!(item["free_text"], false);
+    assert_eq!(item["options"], json!([]));
+    assert_eq!(
+        item["parts"][1],
+        json!({"id": "show", "prompt": "show?", "multi_select": true,
+            "options": [{"id": "A", "label": "A", "description": "The first"},
+                {"id": "B", "label": "B"}]})
+    );
+    let request_id = item["id"].as_str().unwrap().to_owned();
+
+    let parts = |answers: &[(&str, &[&str])]| -> Answer {
+        serde_json::from_value(json!({
+            "answers": answers
+                .iter()
+                .map(|(id, values)| json!({"question_id": id, "values": values}))
+                .collect::<Vec<_>>()
+        }))
+        .unwrap()
+    };
+    let refused: [&[(&str, &[&str])]; 6] = [
+        &[("where", &["Here"])],
+        &[("where", &["Here"]), ("why", &["A"])],
+        &[("where", &["Here"]), ("where", &["There"])],
+        &[("where", &["Here", "There"]), ("show", &["A"])],
+        &[("where", &["Here"]), ("show", &[])],
+        &[("where", &["  "]), ("show", &["A"])],
+    ];
+    for answers in refused {
+        let outcome = f.chats.answer(&id, &request_id, parts(answers)).await;
+        assert_eq!(outcome.unwrap_err().code, "failed", "{answers:?}");
+    }
+    let text = Answer::Text {
+        text: "Both".to_owned(),
+    };
+    let outcome = f.chats.answer(&id, &request_id, text).await;
+    assert_eq!(outcome.unwrap_err().code, "failed");
+    assert_eq!(f.fake.respond_calls(), 0);
+
+    // A written answer may stand beside the choices of a part that allows several.
+    let full = parts(&[("show", &["A", "Something else"]), ("where", &["Here"])]);
+    f.chats.answer(&id, &request_id, full).await.unwrap();
+    settle().await;
+    let Some(Written::Respond(sent)) = f.fake.written().pop() else {
+        panic!("the answer reaches the harness");
+    };
+    let answer = |id: &str, values: &[&str]| QuestionAnswer {
+        question_id: id.to_owned(),
+        values: values.iter().map(|&value| value.to_owned()).collect(),
+    };
+    assert_eq!(
+        sent.answer,
+        InteractionAnswer::Answers(vec![
+            answer("where", &["Here"]),
+            answer("show", &["A", "Something else"]),
+        ])
+    );
+}
+
+fn choice(label: &str, description: Option<&str>) -> ticketd_chat_host::QuestionOption {
+    ticketd_chat_host::QuestionOption {
+        label: label.to_owned(),
+        description: description.map(str::to_owned),
+    }
 }

@@ -281,6 +281,18 @@ test("Storage compares owned worktrees and opens a checkout folder", async () =>
             },
           },
         ];
+      case "worktree_storage_preview_removal":
+        return {
+          path: "/workspace/moved",
+          branch: null,
+          commit: null,
+          size_bytes: null,
+          clean: null,
+          ignored_paths: [],
+          related_chats: [],
+          blocker: "moved",
+          review: null,
+        };
       case "attachment_upload_destination":
         return { kind: "local" };
       default:
@@ -303,7 +315,9 @@ test("Storage compares owned worktrees and opens a checkout folder", async () =>
     expect((await screen.findByRole("tooltip")).textContent).toBe(text);
     act(() => element.blur());
   };
-  const name = within(table).getByText("large-build");
+  const name = within(table)
+    .getByText("large-build")
+    .closest<HTMLElement>("[tabindex]")!;
   fireEvent.keyDown(document.body, { key: "Tab" });
   act(() => name.focus());
   const identity = await screen.findByRole("tooltip");
@@ -348,6 +362,20 @@ test("Storage compares owned worktrees and opens a checkout folder", async () =>
   });
   expect(disabled.getAttribute("aria-disabled")).toBe("true");
   expect(within(disabled).getByText("Folder moved")).toBeTruthy();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Review removal…" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Can’t remove moved-work",
+  });
+  expect(within(dialog).getByText("/workspace/moved")).toBeTruthy();
+  expect(
+    within(dialog).getByText("Recorded branch").nextElementSibling?.textContent,
+  ).toBe("moved-work");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      within(table).getByRole("button", { name: "Actions for moved-work" }),
+    ),
+  );
 });
 
 test("Storage keeps last readings during a refresh and identifies incomplete results", async () => {

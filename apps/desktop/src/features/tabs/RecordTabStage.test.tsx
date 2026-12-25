@@ -232,9 +232,9 @@ describe("RecordTabStage reader bars and narrow layout", () => {
     expect(bar.querySelector(".reader-bar-title")?.textContent).toBe("Plan");
     expect(bar.textContent).not.toContain("Account switching");
 
-    const icon = bar.querySelector<SVGSVGElement>(".reader-bar-icon");
-    expect(icon?.getAttribute("width")).toBe("15");
-    expect(icon?.getAttribute("height")).toBe("15");
+    const icon = bar.querySelector<SVGSVGElement>(".reader-bar-icon svg");
+    expect(icon?.style.width).toBe("15px");
+    expect(icon?.style.height).toBe("15px");
 
     const moreBtn = within(bar).getByRole("button", {
       name: "Actions for Account switching",

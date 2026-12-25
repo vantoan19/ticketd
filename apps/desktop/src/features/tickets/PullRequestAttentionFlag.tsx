@@ -1,4 +1,4 @@
-import { CircleX, MessageSquareWarning } from "lucide-react";
+import { CircleX, MessageSquareWarning } from "@/lib/icons";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { PullRequestAttention } from "./use-pull-request-attention";
 import "@/components/ui/surface-roles/tickets-pull-request-attention.css";

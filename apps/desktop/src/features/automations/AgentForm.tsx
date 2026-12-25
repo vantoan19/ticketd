@@ -6,14 +6,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import {
-  ArrowLeft,
-  Check,
-  Maximize2,
-  Minimize2,
-  Trash2,
-  X,
-} from "lucide-react";
+import { Check, Trash2 } from "@/lib/icons";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   Alert,
   AlertActions,
@@ -334,7 +328,7 @@ export function AgentForm({
           if (!deletionBlocked) setDeleting(true);
         }}
       >
-        <Trash2 data-icon="inline-start" aria-hidden="true" />
+        <DesktopIcon name="Trash2" data-icon="inline-start" />
         {isSheet ? "Delete" : "Delete…"}
       </Button>
     </Tooltip>
@@ -357,7 +351,7 @@ export function AgentForm({
         <div className="detail-title-group">
           {single && (
             <IconButton label="Back to Agents" onClick={onReturn}>
-              <ArrowLeft aria-hidden />
+              <DesktopIcon name="ArrowLeft" />
             </IconButton>
           )}
           <h2
@@ -372,18 +366,18 @@ export function AgentForm({
           {!isSheet && deleteAction}
           {expanded ? (
             <IconButton label="Show beside the list" onClick={onReturn}>
-              <Minimize2 aria-hidden />
+              <DesktopIcon name="Minimize2" />
             </IconButton>
           ) : (
             !single &&
             onExpand && (
               <IconButton label="Expand agent" onClick={onExpand}>
-                <Maximize2 aria-hidden />
+                <DesktopIcon name="Maximize2" />
               </IconButton>
             )
           )}
           <IconButton label="Close agent" disabled={creating} onClick={onClose}>
-            <X aria-hidden />
+            <DesktopIcon name="X" />
           </IconButton>
         </div>
       </div>
@@ -525,7 +519,6 @@ export function AgentForm({
           <div className="agent-field">
             <label className="agent-label" htmlFor={`${fieldId}-model`}>
               Model
-              <small>Leave empty for the harness default</small>
             </label>
             <Input
               id={`${fieldId}-model`}
@@ -561,6 +554,7 @@ export function AgentForm({
                     control={
                       <Switch
                         aria-label={tool}
+                        size="compact"
                         checked={draft.tools[key]}
                         disabled={
                           key === "run_commands" &&

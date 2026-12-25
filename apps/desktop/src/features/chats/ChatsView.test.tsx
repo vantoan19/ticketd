@@ -750,8 +750,9 @@ test("Stop waits while stopping and is the retry once the stop is not confirmed"
       problem: { kind: "stop_unconfirmed" },
     }),
   );
-  expect(await screen.findByText("Stop not confirmed")).toBeTruthy();
-  expect(screen.getByText("Codex may still be running.")).toBeTruthy();
+  expect(
+    await screen.findByText(/may still be running and changing files/),
+  ).toBeTruthy();
   noButton("Check again");
   expect(button("Stop")).toHaveProperty("disabled", false);
 });
@@ -773,15 +774,21 @@ test("Stop retries a pending harness shutdown after the Chat goes idle", async (
       can_retry_stop: true,
     }),
   );
-  expect(await screen.findByText("Stop not confirmed")).toBeTruthy();
+  expect(
+    await screen.findByText(/may still be running and changing files/),
+  ).toBeTruthy();
   expect(working()).toBeUndefined();
+  expect(button("Stop again")).toBeTruthy();
   fireEvent.click(button("Stop"));
   expect(stop).toHaveBeenCalledWith("c1");
   await waitFor(() => noButton("Stop"));
 
   act(() => client.patch("c1", { problem: { kind: "stop_unconfirmed" } }));
-  expect(await screen.findByText("Stop not confirmed")).toBeTruthy();
+  expect(
+    await screen.findByText(/may still be running and changing files/),
+  ).toBeTruthy();
   noButton("Stop");
+  noButton("Stop again");
 });
 
 test("Send now sends one queued message and keeps the other held for editing", async () => {
@@ -842,7 +849,8 @@ test("editing a queued message appends its text and saved files to the current d
   );
   fireEvent.keyDown(box(), { key: "Enter" });
   const queue = await screen.findByRole("list", { name: "Queued messages" });
-  expect(within(queue).getByText("Queued text · notes.txt")).toBeTruthy();
+  expect(within(queue).getByText("Queued text")).toBeTruthy();
+  expect(within(queue).getByRole("img", { name: "1 file" })).toBeTruthy();
   const queuedId = (await client.openChat("c1")).chat.queue[0]?.id;
   type("Existing draft", "Queue for Codex");
   fireEvent.change(screen.getByLabelText("Choose files to attach"), {
@@ -1190,7 +1198,8 @@ test("a saved queue edit reopens and a lost Remove reply leaves its draft usable
   });
   const queue = await screen.findByRole("list", { name: "Queued messages" });
   expect(within(queue).getByText("Editing")).toBeTruthy();
-  expect(within(queue).getByText("Original text · notes.txt")).toBeTruthy();
+  expect(within(queue).getByText("Original text")).toBeTruthy();
+  expect(within(queue).getByRole("img", { name: "1 file" })).toBeTruthy();
   expect(within(queue).queryByRole("button", { name: "Send now" })).toBeNull();
   expect(composer()).toHaveProperty("value", "");
   fireEvent.click(
@@ -1730,7 +1739,7 @@ test("New Chat blocks Start Chat while harnessOptions is pending", async () => {
   expect(create.mock.calls[0]?.[0].model).toBe("gpt-5.5-codex");
 });
 
-test("Force refresh in New Chat retries failed harnessOptions even when path and version are unchanged", async () => {
+test("Refresh models in New Chat retries failed harnessOptions even when path and version are unchanged", async () => {
   localStorage.clear();
   const client = await open([]);
   client.setHarnesses([
@@ -1755,7 +1764,10 @@ test("Force refresh in New Chat retries failed harnessOptions even when path and
   await waitFor(() => expect(optionsSpy).toHaveBeenCalled());
   const before = optionsSpy.mock.calls.length;
   failOptions = false;
-  fireEvent.click(await screen.findByRole("button", { name: "Force refresh" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Codex/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Refresh models" }),
+  );
   await waitFor(() =>
     expect(optionsSpy.mock.calls.length).toBeGreaterThan(before),
   );
@@ -1958,10 +1970,14 @@ test("an approval's reason sets its `code spans` in mono, without the backticks"
   );
 });
 
-test("a pending approval shows its command below the reason in the dock", async () => {
+test("a pending approval shows its command and working folder below the reason in the dock", async () => {
   await open(
     one({ id: "c1", title: "Limiter", activity: "waiting" }, [
-      { ...approval, reason: "Allow installing the PagerDuty client?" },
+      {
+        ...approval,
+        reason: "Allow installing the PagerDuty client?",
+        folder: "/workspace/payment-retries/checks",
+      },
     ]),
   );
   const request = screen.getByRole("group", {
@@ -1969,6 +1985,9 @@ test("a pending approval shows its command below the reason in the dock", async 
   });
   const command = within(request).getByText("npm install @pagerduty/pdjs");
   expect(command.closest("pre")).toBeTruthy();
+  expect(
+    within(request).getByText("Working folder").parentElement?.textContent,
+  ).toContain("/workspace/payment-retries/checks");
   expect(
     within(request).getByRole("heading", {
       name: "Codex wants to run",
@@ -2177,7 +2196,7 @@ test("an approval preserves option focus order, numbered shortcuts, and retry", 
   const guidance = await screen.findByLabelText(
     "Tell Codex what to do instead",
   );
-  expect(document.activeElement).toBe(guidance);
+  await waitFor(() => expect(document.activeElement).toBe(guidance));
 });
 
 test.each(["answered", "expired"] as const)(
@@ -2308,6 +2327,29 @@ test("a question takes an option by key inside the request, or a typed answer", 
   ).toBeTruthy();
   const { items } = await client.openChat("c1");
   expect(items.filter((item) => item.kind === "user")).toEqual([]);
+});
+
+test("the message box leaves a question alone while another card shows", async () => {
+  const client = await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [
+      {
+        id: "a-1",
+        at,
+        kind: "request",
+        request: "approval",
+        title: "Codex wants to run a command",
+        options: [{ id: "allow", label: "Allow once" }],
+        free_text: false,
+        state: "pending",
+      },
+      question,
+    ]),
+  );
+  const answer = vi.spyOn(client, "answer");
+  expect(screen.queryByLabelText("Answer, or pick above")).toBeNull();
+  fireEvent.click(button("Next request"));
+  expect(await screen.findByLabelText("Answer, or pick above")).toBeTruthy();
+  expect(answer).not.toHaveBeenCalled();
 });
 
 test.each([false, true])(
@@ -2639,6 +2681,7 @@ test("an independent answer survives removing the last file and navigating durin
     await screen.findByRole("heading", { name: "Other" });
     fireEvent.click(button(/^Limiter/));
     await screen.findByRole("heading", { name: "Limiter" });
+    await screen.findByRole("textbox", { name: "Answer" });
   };
   fireEvent.change(screen.getByLabelText("Choose files to attach"), {
     target: {
@@ -2851,7 +2894,7 @@ test("failures say exactly what stopped the Chat and how to recover", async () =
     within(screen.getByRole("list", { name: "Chats" })).getByRole("button", {
       name: /^Limiter/,
     }).textContent,
-  ).toContain("Failed\u00a0· Codex reached your usage limit");
+  ).toContain("Usage limit reached");
 
   act(() =>
     client.patch("c1", {
@@ -3390,7 +3433,9 @@ test("archive keeps the work running; trash stops it and restore re-runs nothing
   }
   expect(trashItem.getAttribute("data-variant")).toBe("destructive");
   fireEvent.click(trashItem);
-  expect(await screen.findByText(/^In Trash\. It was stopped/)).toBeTruthy();
+  expect(
+    await screen.findByText(/^In Trash\. History, queued messages/),
+  ).toBeTruthy();
   expect(screen.queryByLabelText("Message Codex")).toBeNull();
   expect(screen.queryByRole("group", { name: "Linked records" })).toBeNull();
   fireEvent.click(button("Restore"));
@@ -3794,13 +3839,13 @@ test("Antigravity's native quota diagnostic is shown once with both failure stat
     ),
   );
 
-  const notice = screen.getByRole("alert");
+  const notice = await screen.findByRole("alert");
   const pane = notice.closest(".chat-body");
   expect(pane?.textContent?.split(diagnostic.trim())).toHaveLength(2);
   expect(conversation().getByText(diagnostic.trim())).toBeTruthy();
   expect(
     conversation().getByText(
-      "This turn failed. What it finished before that is kept.",
+      "Stopped at your usage limit. Edits already made are kept.",
     ),
   ).toBeTruthy();
   expect(notice.textContent).toContain("Antigravity reached your usage limit");
@@ -4071,6 +4116,9 @@ test("Copy and Save as Document belong to a turn's final response, not its progr
   const count = () =>
     names.map((name) => screen.queryAllByRole("button", { name }).length);
   expect(count()).toEqual([1, 1]);
+  expect(
+    conversation().getByText("Codex", { selector: ".chat-reply-author" }),
+  ).toBeTruthy();
   // Opening the work shows the progress note, and it still has no actions.
   fireEvent.click(button("Worked for 2m 13s"));
   expect(conversation().getByText("Reading the limiter first.")).toBeTruthy();
@@ -6069,9 +6117,17 @@ test("reopening the New Chat account picker refreshes its list and keeps an expl
   );
   fireEvent.click(await screen.findByRole("menuitemradio", { name: "Work" }));
 
-  catalog.mockRejectedValue(new Error("Catalog unavailable"));
+  catalog.mockRejectedValue(
+    new Error("Could not read the Codex accounts on this computer."),
+  );
   fireEvent.keyDown(button("Account: Work"), { key: "ArrowDown" });
-  await screen.findByText(/couldn.t list Codex accounts/i);
+  const catalogAlert = await screen.findByText(/couldn.t list Codex accounts/i);
+  expect(catalogAlert.closest('[role="alert"]')?.textContent).toContain(
+    "Could not read the Codex accounts on this computer.",
+  );
+  expect(catalogAlert.closest('[role="alert"]')?.textContent).not.toContain(
+    "Check the saved state",
+  );
   await userEvent.setup().keyboard("{Escape}");
 
   catalog.mockResolvedValue([work, personal]);
@@ -6102,6 +6158,17 @@ test("reopening the New Chat account picker refreshes its list and keeps an expl
     ).toBeNull(),
   );
   expect(screen.getByText(/couldn.t choose the folder/i)).toBeTruthy();
+});
+
+test("New Chat hides the orphan Force refresh icon when no usage controls apply", async () => {
+  const client = await open([]);
+  rememberHarness("claude-code");
+  client.setHarnesses([
+    { id: "claude-code", name: "Claude Code", status: "not_installed" },
+  ]);
+  fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+  await screen.findByText(/isn.t installed/i);
+  expect(screen.queryByRole("button", { name: "Force refresh" })).toBeNull();
 });
 
 test("a ready named account offers Codex models when System login is signed out", async () => {
@@ -7393,10 +7460,10 @@ test("the notice, the request and the message box are one tray; options carry no
   expect(tray).not.toBeNull();
   expect(within(tray).getByText(/^It didn't say when it resets/)).toBeTruthy();
   expect(within(tray).getByLabelText(/^Answer/)).toBeTruthy();
-  // It needs the person, so its title wears the attention dot (CH-35).
+  // A usage limit ends by itself, so its title has no attention dot (CH-35).
   expect(
     within(tray).getByRole("alert").querySelector('[data-slot="status-dot"]'),
-  ).not.toBeNull();
+  ).toBeNull();
   const option = within(tray).getByRole("button", { name: /^Fail open/ });
   expect(option.textContent).toBe(
     "Fail openLet logins through and log a warning",
@@ -7964,7 +8031,7 @@ test("New Chat resolves the first-message guide again as Project links change", 
   );
   const popover = await screen.findByRole("dialog", { name: "Workflow guide" });
   expect(
-    within(popover).getByText("Set for Storefront (from linked Project)"),
+    within(popover).getByText("Storefront · Matched by linked Project"),
   ).toBeTruthy();
   expect(
     within(popover).queryByRole("button", { name: "Open guide" }),
@@ -8700,7 +8767,7 @@ test("T-UB709: groups Pinned, Needs you & Active (including Monitoring), and Set
   ]);
 });
 
-test("calm row weight discipline: selected, attention, and unread rows carry 500 weight while calm Working, Monitoring, and Settled stay 400", async () => {
+test("row titles keep one weight; only rows that need the reader are marked for attention", async () => {
   const client = createMockChatClient({
     chats: [
       {
@@ -8795,21 +8862,19 @@ test("calm row weight discipline: selected, attention, and unread rows carry 500
     "utf8",
   ).replace(/\/\*[\s\S]*?\*\//g, "");
   expect(chatsRolesCss).toMatch(
-    /\.chat-row-title\s*\{[^}]*font-weight:\s*400;/,
-  );
-  expect(chatsRolesCss).toMatch(
-    /\.chat-row\[data-attention\]\s+\.chat-row-title,\s*\.chat-row\[aria-current="true"\]\s+\.chat-row-title\s*\{[^}]*font-weight:\s*500;/,
+    /\.chat-row-title\s*\{[^}]*font-weight:\s*500;/,
   );
 });
 
-test("248px pure-surface Chats list, 48px collapsed rail, 16px-inset group hairlines, and < 780px single-pane stack with ReturnCrumb", async () => {
+test("272px Chats list, 48px collapsed rail, and < 780px single-pane stack with ReturnCrumb", async () => {
   const chatsViewSource = readFileSync(
     join(__dirname, "ChatsView.tsx"),
     "utf8",
   );
   expect(chatsViewSource).toMatch(/const STACK_MIN_WIDTH = 780;/);
+  expect(chatsViewSource).toContain("const CHAT_LIST_DEFAULT_WIDTH = 272;");
   expect(chatsViewSource).toMatch(
-    /<ResizablePanel\s+id="chat-list"\s+minSize=\{248\}\s+defaultSize=\{248\}/,
+    /<ResizablePanel\s+id="chat-list"\s+minSize=\{248\}\s+defaultSize=\{CHAT_LIST_DEFAULT_WIDTH\}/,
   );
 
   const chatsRolesCss = readFileSync(
@@ -8830,7 +8895,7 @@ test("248px pure-surface Chats list, 48px collapsed rail, 16px-inset group hairl
     /\.chat-list-group:not\(:first-child\)::before\s*\{[^}]*background:\s*var\(--group-hairline\);/,
   );
   expect(chatsLayoutCss).toMatch(
-    /\.chat-list-group\s*\{[^}]*margin:\s*0 8px 0 16px;/,
+    /\.chat-list-group\s*\{[^}]*padding:\s*8px 16px;/,
   );
 
   // Narrow (< 780px) stacks to single pane with ReturnCrumb.
@@ -8934,4 +8999,19 @@ test("ChatsView reads single-scope lists through listChats without calling listA
   await screen.findByRole("button", { name: /^Archived Chat/ });
   expect(listChats).toHaveBeenCalledWith("archived");
   expect(listAttentionChats).not.toHaveBeenCalled();
+});
+
+test("the Chat you answered keeps its row under Needs you until another is opened", async () => {
+  await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [question]),
+  );
+  fireEvent.click(screen.getByRole("radio", { name: "Needs you" }));
+
+  fireEvent.click(await screen.findByRole("button", { name: /^Fail open/ }));
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: /^Fail open/ })).toBeNull(),
+  );
+
+  const list = within(screen.getByRole("list", { name: "Chats" }));
+  expect(list.getByRole("button", { name: /^Limiter/ })).toBeTruthy();
 });

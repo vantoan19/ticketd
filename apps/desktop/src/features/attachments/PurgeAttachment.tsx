@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Trash2 } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -13,6 +13,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { usageContext } from "./usage-context";
+import "./file-dialog.css";
 
 /**
  * Delete a quarantined file permanently (shell AT-15, P7): DialogShell sm
@@ -32,6 +33,7 @@ export function PurgeAttachment({
   onPurged?: () => void;
 }) {
   const [review, setReview] = useState<AttachmentCleanupReview | null>(null);
+  const [reviewAttempt, setReviewAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FailureDescription | null>(null);
   const pending = (review?.attachment ?? file).purge_state === "pending";
@@ -49,8 +51,9 @@ export function PurgeAttachment({
     return () => {
       current = false;
     };
-  }, [file.id]);
+  }, [file.id, reviewAttempt]);
   async function purge() {
+    if (!review?.purge_eligible) return;
     setBusy(true);
     setError(null);
     try {
@@ -61,7 +64,7 @@ export function PurgeAttachment({
       try {
         setReview(await attachments.cleanupReview(file.id));
       } catch {
-        // Keep the original failure and allow the same explicit action to retry.
+        setReview(null);
       }
       setError(describeFailure(reason, "delete the file"));
     } finally {
@@ -69,12 +72,12 @@ export function PurgeAttachment({
       onChanged();
     }
   }
-  const protectedBy =
-    review && !review.purge_eligible
-      ? review.usage.protections.length
-        ? `Still used: ${usageContext(review.usage)}.`
-        : review.reason
-      : null;
+  const retained = review !== null && !review.purge_eligible;
+  const retainedReason = retained
+    ? review.usage.protections.length
+      ? usageContext(review.usage)
+      : review.reason
+    : null;
   return (
     <DialogShell
       open
@@ -83,31 +86,52 @@ export function PurgeAttachment({
       }}
       size="sm"
       title={
-        pending
-          ? `Finish deleting ${file.display_name}?`
-          : `Delete ${file.display_name} permanently?`
+        retained
+          ? `${file.display_name} is still in use`
+          : pending
+            ? `Finish deleting ${file.display_name}?`
+            : `Delete ${file.display_name} permanently?`
       }
       description={
-        pending
-          ? "Deleting it didn't finish. This can't be undone."
-          : "Its name stays in ticketd. The file itself can only come back from an older backup. This can't be undone."
+        // The mark gives this dialog the look of a dialog about one file.
+        <span data-file-dialog={retained ? "retained" : "delete"}>
+          {retained
+            ? review.usage.protections.length
+              ? "You can delete this file once all references are removed."
+              : "The file stays in Quarantine."
+            : pending
+              ? "Deleting it didn't finish. This can't be undone."
+              : "Its name stays in ticketd. The file itself can only come back from an older backup. This can't be undone."}
+        </span>
       }
       primaryLabel={
-        protectedBy ? null : pending ? "Finish deleting" : "Delete permanently"
+        retained ? null : pending ? "Finish deleting" : "Delete permanently"
       }
-      primaryIcon={<Trash2 />}
+      primaryIcon={<DesktopIcon name="Trash2" size={14} />}
       primaryVariant="destructive"
-      cancelLabel={protectedBy ? "Close" : "Cancel"}
+      cancelLabel={retained ? "Close" : "Cancel"}
       blockedReason={
-        busy ? "Deleting…" : review ? null : error ? null : "Checking…"
+        busy
+          ? "Deleting…"
+          : review
+            ? null
+            : error
+              ? "Review file usage before deleting."
+              : "Checking…"
       }
       busy={busy}
       error={
         error && (
           <FailureAlert
             size="compact"
+            {...(!review && {
+              onRetry: () => {
+                setError(null);
+                setReviewAttempt((value) => value + 1);
+              },
+            })}
             failure={
-              pending
+              pending && review?.purge_eligible
                 ? {
                     ...error,
                     sentence:
@@ -120,9 +144,9 @@ export function PurgeAttachment({
       }
       onSubmit={() => void purge()}
     >
-      {protectedBy && (
-        <Alert tone="attention" size="compact">
-          <AlertDescription>{protectedBy}</AlertDescription>
+      {retainedReason && (
+        <Alert size="compact">
+          <AlertDescription>{retainedReason}</AlertDescription>
         </Alert>
       )}
     </DialogShell>

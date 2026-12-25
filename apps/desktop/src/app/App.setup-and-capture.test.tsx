@@ -58,6 +58,7 @@ import {
   renderBulk,
   setupAppTestLifecycle,
 } from "./app-test-harness";
+import { watchPlanHeaderWidth } from "@/test/narrow-plan-header";
 
 setupAppTestLifecycle();
 
@@ -377,17 +378,17 @@ test("first run reads completed steps and opens the exact existing Settings sect
   const guide = await screen.findByRole("region", {
     name: "Your workspace is ready",
   });
-  expect(await within(guide).findByText(/Let your agents in/)).toBeTruthy();
+  expect(await within(guide).findByText(/Work with your agents/)).toBeTruthy();
   await act(async () => {});
   expect(
     within(guide)
-      .getByText(/Let your agents in/)
+      .getByText(/Work with your agents/)
       .closest('[data-slot="step"]')
       ?.getAttribute("data-state"),
   ).toBe("done");
   expect(
     within(guide)
-      .getByText(/Keep it on every computer/)
+      .getByText(/Sync across computers/)
       .closest('[data-slot="step"]')
       ?.getAttribute("data-state"),
   ).toBe("done");
@@ -401,7 +402,7 @@ test("first run reads completed steps and opens the exact existing Settings sect
   fireEvent.click(
     within(
       await screen.findByRole("region", { name: "Your workspace is ready" }),
-    ).getByRole("button", { name: "Set up" }),
+    ).getByRole("button", { name: "Workspace sync" }),
   );
   expect(
     await screen.findByRole("heading", { level: 1, name: "Workspace sync" }),
@@ -839,8 +840,14 @@ test("New ticket blocker search retains its selection and query through failure 
   });
   expect(screen.getByRole("alert")).toHaveProperty(
     "textContent",
-    expect.stringContaining("Couldn't search blockers"),
+    expect.stringContaining("Couldn't search tickets"),
   );
+  expect(search).toHaveProperty("value", "missing");
+  expect(
+    screen
+      .getByRole("option", { name: /T-KQ1.*Selected blocker/ })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
   expect(screen.queryByText("No matches")).toBeNull();
   expect(
     screen.getByRole("button", { name: "Blocked by: T-KQ1" }),
@@ -1359,19 +1366,31 @@ test("Chat Retry repeats a failed steer and removes only the refused queued item
   expect(input).toHaveProperty("value", "Keep the uncertain draft");
 });
 
-test("Export Retry remembers the failed path and asks the save chooser again before writing", async () => {
+test("Export Retry saves to the failed path and cancelling a new export keeps that result", async ({
+  onTestFinished,
+}) => {
+  const path = "/synthetic/export.json";
   const { workspaceClient } = await import("@/lib/api/workspace");
   const choose = vi
     .spyOn(workspaceClient, "chooseSavePath")
-    .mockResolvedValueOnce("/synthetic/export.json")
+    .mockResolvedValueOnce(path)
     .mockResolvedValueOnce(null);
+  onTestFinished(() => choose.mockRestore());
+  let destinationFull = true;
   bridge.invoke.mockImplementation(
     async (command: string, args?: Record<string, unknown>) => {
-      if (command === "export_workspace")
-        throw new Error("Synthetic export failure");
+      if (command === "export_workspace") {
+        if (destinationFull) throw new Error("Synthetic export failure");
+        return;
+      }
       return bridgeDefault(command, args);
     },
   );
+  const exportWrites = () =>
+    bridge.invoke.mock.calls.filter(
+      ([command]) => command === "export_workspace",
+    );
+  const write = ["export_workspace", { path }];
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
   fireEvent.click(
@@ -1380,15 +1399,27 @@ test("Export Retry remembers the failed path and asks the save chooser again bef
     ).getByRole("button", { name: "Backups & export" }),
   );
   fireEvent.click(screen.getByRole("button", { name: "Export…" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
-  await vi.waitFor(() => expect(choose).toHaveBeenCalledTimes(2));
-  expect(choose.mock.calls[1]?.[0].defaultPath).toBe("/synthetic/export.json");
-  expect(
-    bridge.invoke.mock.calls.filter(
-      ([command]) => command === "export_workspace",
-    ),
-  ).toEqual([["export_workspace", { path: "/synthetic/export.json" }]]);
-  choose.mockRestore();
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(exportWrites()).toEqual([write]);
+  expect(screen.queryByText("Export saved")).toBeNull();
+  destinationFull = false;
+  fireEvent.click(retry);
+  expect((await screen.findByText("Export saved")).textContent).toBe(
+    `Export saved to ${path}`,
+  );
+  expect(choose).toHaveBeenCalledTimes(1);
+  expect(exportWrites()).toEqual([write, write]);
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Export…" }));
+  });
+  expect(choose).toHaveBeenCalledTimes(2);
+  expect(choose.mock.calls[1]?.[0].defaultPath).toBe(path);
+  expect(exportWrites()).toEqual([write, write]);
+  expect(screen.getByText("Export saved").textContent).toBe(
+    `Export saved to ${path}`,
+  );
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
 test("a delayed Linked read keeps loading feedback until relationships resolve", async () => {
@@ -1744,20 +1775,35 @@ test.each([
     fireEvent.click(await screen.findByRole("button", { name }));
     const heading = await screen.findByRole("heading", { name });
     const header = heading.closest("header")!;
+    const count = () =>
+      name === "All tickets"
+        ? heading.parentElement!.querySelector(':scope > [data-slot="count"]')
+        : header.parentElement!.querySelector('[data-slot="count"]');
     await vi.waitFor(() =>
       expect(
         bridge.invoke.mock.calls.some(([command]) => command === read),
       ).toBe(true),
     );
-    expect(header.querySelector('[data-slot="count"]')).toBeNull();
+    if (name === "All tickets")
+      await within(header).findByRole("button", {
+        name: "Filter by Ready, 0 tickets",
+      });
+    expect(count()).toBeNull();
+    if (name === "All tickets")
+      expect(screen.queryByText("No tickets yet")).toBeNull();
     await act(async () => rejectRead?.(new Error("initial unavailable")));
     const retry = await screen.findByRole("button", { name: "Retry" });
-    expect(header.querySelector('[data-slot="count"]')).toBeNull();
+    expect(count()).toBeNull();
+    if (name === "All tickets")
+      expect(screen.queryByText("No tickets yet")).toBeNull();
     recovered = true;
     fireEvent.click(retry);
-    await vi.waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull(),
-    );
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+      if (name === "All tickets")
+        expect(screen.getByText("No tickets yet")).toBeTruthy();
+      else expect(count()?.textContent).toBe("0");
+    });
   },
 );
 
@@ -1924,7 +1970,9 @@ test("Workspace graph filters count matching records while retaining structural 
   expect(within(graph).getByText("2 tickets, 0 Documents")).toBeTruthy();
   await user.keyboard("{Escape}");
   await user.click(within(graph).getByRole("radio", { name: "List" }));
-  expect(within(graph).getByText(/Showing 2 of 2 items/)).toBeTruthy();
+  // A graph shown whole is counted once, by the header.
+  expect(within(graph).getByText("2 items · 1 connection")).toBeTruthy();
+  expect(within(graph).queryByText(/Showing 2 of 2 items/)).toBeNull();
   expect(
     graph.querySelectorAll(".cgraph-scroll .cgraph-rows > li"),
   ).toHaveLength(2);
@@ -1935,7 +1983,6 @@ test("Workspace graph filters count matching records while retaining structural 
   await vi.waitFor(() =>
     expect(within(graph).getByText("1 item · 0 connections")).toBeTruthy(),
   );
-  expect(within(graph).getByText(/Showing 1 of 1 item/)).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Search"), { target: { value: "" } });
   for (const [before, next] of [
     ["Tickets", "Documents"],
@@ -1949,7 +1996,6 @@ test("Workspace graph filters count matching records while retaining structural 
     await vi.waitFor(() =>
       expect(within(graph).getByText("1 item · 0 connections")).toBeTruthy(),
     );
-    expect(within(graph).getByText(/Showing 1 of 1 item/)).toBeTruthy();
     expect(
       graph.querySelectorAll(".cgraph-scroll .cgraph-rows > li"),
     ).toHaveLength(1);
@@ -2121,14 +2167,16 @@ test.each(["All tickets", "Plans", "Documents", "Files"] as const)(
     fireEvent.click(screen.getByRole("button", { name }));
     await act(async () => {});
     const header = screen.getByRole("heading", { name }).closest("header")!;
-    expect(header.querySelector('[data-slot="count"]')?.textContent).toMatch(
+    const countHost =
+      name === "Documents" || name === "Files" ? header.parentElement! : header;
+    expect(countHost.querySelector('[data-slot="count"]')?.textContent).toMatch(
       /^1/,
     );
     fail = true;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2000);
     });
-    expect(header.querySelector('[data-slot="count"]')?.textContent).toMatch(
+    expect(countHost.querySelector('[data-slot="count"]')?.textContent).toMatch(
       /^1/,
     );
     expect(
@@ -2164,7 +2212,9 @@ test("Plan Add tickets returns focus to its opener after keyboard dismissal", as
   await vi.waitFor(() => expect(document.activeElement).toBe(add));
 });
 
-test("a Plan's header sits over its list pane, folded, while a ticket is open beside it", async () => {
+test("a Plan's header sits over its list pane, folded, while a ticket is open beside it", async ({
+  onTestFinished,
+}) => {
   const user = userEvent.setup();
   const plan = { id: "P-beside", name: "Beside Plan", archived: false };
   const tickets = [1, 2].map((index) =>
@@ -2183,6 +2233,8 @@ test("a Plan's header sits over its list pane, folded, while a ticket is open be
       };
     return bridgeDefault(command, args as undefined);
   });
+  const planHeader = watchPlanHeaderWidth();
+  onTestFinished(planHeader.restore);
   render(<App />);
   await user.click(await screen.findByRole("button", { name: /^Beside Plan/ }));
   await user.click(await screen.findByRole("radio", { name: "List" }));
@@ -2198,7 +2250,8 @@ test("a Plan's header sits over its list pane, folded, while a ticket is open be
   expect(
     await screen.findByRole("button", { name: "Open T-KQ1 as main view" }),
   ).toBeTruthy();
-  // With Tabs open the Plan's view switch folds into a menu in the same row.
+  // Beside the Tabs panel the Plan's view switch folds into a menu in the same row.
+  act(() => planHeader.narrow());
   const header = screen
     .getByRole("button", { name: "Plan actions" })
     .closest("header") as HTMLElement;
@@ -2888,14 +2941,26 @@ test("bulk selection exposes actions and offers only active Project destinations
 
 test("workspace failure defers the band while editing, recovers through its header notice and retains a vacated slot until navigation", async () => {
   const tickets = paletteTickets();
+  let savedTicket = tickets[1]!;
+  const draftTitle = "Keep my draft";
+  const change = [
+    "change_ticket",
+    {
+      reference: savedTicket.reference,
+      patch: { title: draftTitle, expected_title: savedTicket.title },
+    },
+  ];
+  const titleWrites = () =>
+    bridge.invoke.mock.calls.filter(([command]) => command === "change_ticket");
   let locked = true;
   bridge.invoke.mockImplementation((command: string, args) => {
-    if (command === "find_tickets") return tickets;
-    if (command === "show_ticket") return tickets[1];
+    if (command === "find_tickets") return [tickets[0], savedTicket];
+    if (command === "show_ticket") return savedTicket;
     if (command === "change_ticket") {
       if (locked)
         throw { code: "workspace_locked", message: "private lock cause" };
-      return { ...tickets[1], ...args.patch };
+      savedTicket = { ...savedTicket, ...args.patch };
+      return savedTicket;
     }
     return bridgeDefault(command, args);
   });
@@ -2907,10 +2972,15 @@ test("workspace failure defers the band while editing, recovers through its head
   const main = screen.getByRole("main");
   fireEvent.pointerEnter(main);
   title.focus();
-  fireEvent.change(title, { target: { value: "Keep my draft" } });
+  fireEvent.change(title, { target: { value: draftTitle } });
   const message =
     "Another ticketd operation is using this workspace. Changes can't be saved right now.";
   const [notice] = await screen.findAllByRole("button", { name: message });
+  expect(titleWrites()).toEqual([change]);
+  expect(title).toHaveProperty("value", draftTitle);
+  expect(title).toHaveProperty("disabled", true);
+  expect(within(main).getByText("Pending save")).toBeTruthy();
+  expect(within(main).queryByRole("button", { name: "Retry" })).toBeNull();
   expect(document.querySelector(".workspace-band-slot")).toBeNull();
   // The disabled field's automatic loss of focus must not commit a reflow.
   fireEvent.focusIn(document.body);
@@ -2932,12 +3002,22 @@ test("workspace failure defers the band while editing, recovers through its head
   expect(details.textContent).toContain("private lock cause");
   fireEvent.keyDown(details, { key: "Escape" });
   locked = false;
+  const callsBeforeRetry = bridge.invoke.mock.calls.length;
   fireEvent.click(within(popup).getByRole("button", { name: "Retry" }));
   await vi.waitFor(() =>
     expect(screen.queryByRole("button", { name: message })).toBeNull(),
   );
-  expect(title).toHaveProperty("value", "Keep my draft");
-  expect(screen.getByText(/not saved/i)).toBeTruthy();
+  await within(main).findByText("Title saved");
+  expect(title).toHaveProperty("value", draftTitle);
+  expect(title).toHaveProperty("disabled", false);
+  expect(titleWrites()).toEqual([change, change]);
+  const recoveryCommands = bridge.invoke.mock.calls
+    .slice(callsBeforeRetry)
+    .map(([command]) => command);
+  expect(recoveryCommands).toContain("sidebar_counts");
+  expect(recoveryCommands.indexOf("sidebar_counts")).toBeLessThan(
+    recoveryCommands.indexOf("change_ticket"),
+  );
   expect(document.querySelector(".workspace-band-slot")).toBeNull();
   // A later failure settles at navigation, then successful Retry clears its wording immediately.
   act(() => reportWorkspaceFailure("workspace_locked", "later lock cause"));

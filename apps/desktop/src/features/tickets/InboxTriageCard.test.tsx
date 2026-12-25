@@ -21,6 +21,7 @@ import {
 import { TicketNavigation } from "./navigation";
 import { AgentContext } from "./ticket-agent-context";
 import type { Entry } from "./inboxModel";
+import { InboxAttentionContext, type Attention } from "./use-inbox-attention";
 import { onTicketUpdate } from "./activity-composer-request";
 import { ariaKeyShortcuts } from "@/lib/shortcuts";
 import type { StatusLine } from "@/components/ui/use-status-line";
@@ -68,11 +69,33 @@ const entry = (over: Partial<Entry>): Entry => ({
   ...over,
 });
 
+function attentionFor(selected: Entry, record: Ticket): Attention {
+  return {
+    entries: [selected],
+    waitingChats: [],
+    chats: [],
+    needsCount: 0,
+    loading: false,
+    error: null,
+    statuses: new Map([[record.reference, record.status]]),
+    reminders: new Map(),
+    latestStatusChanges: new Map([[record.reference, selected]]),
+    reviewEntryIds: new Map([[record.reference, selected.id]]),
+    reviewHistoryNumbers: new Map(
+      record.status_history_number === undefined
+        ? []
+        : [[record.reference, record.status_history_number]],
+    ),
+    reload: vi.fn(),
+  };
+}
+
 function card(
   selected: Entry,
   record: Ticket,
   update: LatestUpdate | null = null,
   show: StatusLine["show"] = () => {},
+  attention = attentionFor(selected, record),
 ): ReactNode {
   const selection: TriageSelection = { kind: "entry", entry: selected };
   return (
@@ -99,7 +122,9 @@ function card(
             choose: () => {},
           }}
         >
-          <InboxTriageCard />
+          <InboxAttentionContext value={attention}>
+            <InboxTriageCard />
+          </InboxAttentionContext>
         </InboxTriageContext>
       </AgentContext>
     </TestReads>
@@ -118,6 +143,9 @@ test("a due reminder on a Ticket in Trash can be cleared, but not replied to", a
   );
   render(card(entry({}), ticket(true)));
   const clear = await screen.findByRole("button", { name: /Clear reminder/ });
+  expect(
+    clear.closest('[data-slot="card-footer"]')?.getAttribute("data-size"),
+  ).toBe("wide");
   expect((clear as HTMLButtonElement).disabled).toBe(false);
   expect(
     (screen.getByRole("button", { name: /Snooze/ }) as HTMLButtonElement)
@@ -245,6 +273,7 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
     const markRead = within(region).getByRole("button", { name: "Mark read" });
     const remind = within(region).getByRole("button", { name: "Remind" });
     const reply = within(region).getByRole("button", { name: "Reply" });
+    const sendBack = within(region).getByRole("button", { name: "Send back" });
     const done = within(region).getByRole("button", { name: "Move to Done" });
 
     expect(markRead.getAttribute("aria-keyshortcuts")).toBe(
@@ -264,7 +293,22 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
     expect(footer).not.toBeNull();
     expect(footer?.getAttribute("data-size")).toBe("wide");
     const footerButtons = within(footer as HTMLElement).getAllByRole("button");
-    expect(footerButtons).toEqual([markRead, remind, reply, done]);
+    expect(footerButtons).toEqual([markRead, remind, reply, sendBack, done]);
+
+    sendBack.focus();
+    fireEvent.keyDown(sendBack, { key: "b" });
+    const reason = within(region).getByRole("textbox", {
+      name: "What needs to change?",
+    });
+    expect(document.activeElement).toBe(reason);
+    fireEvent.change(reason, { target: { value: "Check the retry." } });
+    fireEvent.keyDown(reason, { key: "Escape" });
+    expect(document.activeElement).toBe(
+      within(region).getByRole("button", { name: "Send back" }),
+    );
+    expect(
+      bridge.invoke.mock.calls.some(([command]) => command === "send_back"),
+    ).toBe(false);
 
     // Existing keyboard shortcuts (R, H, Mod+Enter, E) continue to work.
     fireEvent.keyDown(document.body, { key: "r" });
@@ -290,7 +334,9 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
     );
 
     await vi.waitFor(() =>
-      expect((markRead as HTMLButtonElement).disabled).toBe(false),
+      expect(
+        within(region).getByRole("button", { name: "Mark read" }),
+      ).toHaveProperty("disabled", false),
     );
     fireEvent.keyDown(document.body, { key: "e" });
     await vi.waitFor(() =>
@@ -302,6 +348,164 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
   } finally {
     offReply();
   }
+});
+
+test("an earlier Inbox review keeps its own event and cannot act on the next review", async () => {
+  const first = entry({
+    id: 1,
+    kind: "status",
+    from_value: "In progress",
+    to_value: "In review",
+    timestamp: "2026-12-01T10:00:00Z",
+    editing_agent: "codex",
+  });
+  const second = {
+    ...first,
+    id: 2,
+    timestamp: "2026-12-01T11:00:00Z",
+    editing_agent: "claude-code",
+  };
+  const currentTicket = ticket(false, {
+    status: "In review",
+    status_history_number: 42,
+  });
+  const secondReport: LatestUpdate = {
+    activity_id: "update-2",
+    brief: { text: "Report for the second review", truncated: false },
+    reported_at: "2026-12-01T10:59:00Z",
+    updated_at: "2026-12-01T10:59:00Z",
+    editing_agent: "claude-code",
+    supporting_document_id: null,
+  };
+  const attention = {
+    ...attentionFor(second, currentTicket),
+    entries: [second, first],
+  };
+  bridge.invoke.mockImplementation(async (command: string) => {
+    if (command === "latest_review_report") return secondReport;
+    if (command === "show_ticket") return currentTicket;
+    return null;
+  });
+  const view = render(
+    card(first, currentTicket, secondReport, undefined, attention),
+  );
+  expect(await screen.findByText("In review")).toBeTruthy();
+  expect(screen.queryByText("Report for the second review")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Send back" })).toBeNull();
+  fireEvent.keyDown(document.body, { key: "b" });
+  fireEvent.keyDown(document.body, { key: "Enter", ctrlKey: true });
+  expect(
+    screen.queryByRole("textbox", { name: "What needs to change?" }),
+  ).toBeNull();
+  expect(screen.getByRole("button", { name: "Move to Done" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  expect(
+    bridge.invoke.mock.calls.some(([command]) => command === "change_ticket"),
+  ).toBe(false);
+
+  // The Ticket may refresh before Inbox does. The older Inbox projection
+  // cannot authorize a write against the newer Ticket's number.
+  const staleAttention = attentionFor(first, {
+    ...currentTicket,
+    status_history_number: 41,
+  });
+  view.rerender(
+    card(first, currentTicket, secondReport, undefined, staleAttention),
+  );
+  expect(screen.getByRole("button", { name: "Move to Done" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  fireEvent.keyDown(document.body, { key: "b" });
+  expect(
+    screen.queryByRole("textbox", { name: "What needs to change?" }),
+  ).toBeNull();
+
+  view.rerender(card(second, currentTicket, null, undefined, attention));
+  expect(await screen.findByText("Report for the second review")).toBeTruthy();
+  fireEvent.keyDown(document.body, { key: "b" });
+  expect(
+    await screen.findByRole("textbox", { name: "What needs to change?" }),
+  ).toBeTruthy();
+});
+
+test("an unbound Inbox entry cannot use the current status history guard", async () => {
+  const selection = entry({
+    kind: "status",
+    from_value: "In progress",
+    to_value: "In review",
+  });
+  const current = ticket(false, {
+    status: "In review",
+    status_history_number: 42,
+  });
+  const ambiguous = {
+    ...attentionFor(selection, current),
+    reviewEntryIds: new Map(),
+  };
+  bridge.invoke.mockResolvedValue(null);
+  render(card(selection, current, null, undefined, ambiguous));
+  const done = await screen.findByRole("button", { name: "Move to Done" });
+  expect(done).toHaveProperty("disabled", true);
+  expect(screen.queryByRole("button", { name: "Send back" })).toBeNull();
+  fireEvent.keyDown(document.body, { key: "b" });
+  fireEvent.keyDown(document.body, { key: "Enter", ctrlKey: true });
+  expect(
+    screen.queryByRole("textbox", { name: "What needs to change?" }),
+  ).toBeNull();
+  expect(
+    bridge.invoke.mock.calls.some(([command]) => command === "change_ticket"),
+  ).toBe(false);
+});
+
+test("a current status-only review keeps decisions without borrowing an earlier note", async () => {
+  const selection = entry({
+    kind: "status",
+    from_value: "In progress",
+    to_value: "In review",
+    editing_agent: "codex",
+    timestamp: "2026-12-01T12:00:00Z",
+  });
+  const current = ticket(false, {
+    status: "In review",
+    status_history_number: 42,
+  });
+  const earlier: LatestUpdate = {
+    activity_id: "earlier-cycle",
+    brief: { text: "Report from the earlier review", truncated: false },
+    reported_at: "2026-12-01T10:00:00Z",
+    updated_at: "2026-12-01T10:00:00Z",
+    editing_agent: "claude-code",
+    supporting_document_id: null,
+  };
+  bridge.invoke.mockImplementation(
+    async (
+      command: string,
+      input?: { expectedStatusHistoryNumber?: number },
+    ) => {
+      if (command === "latest_review_report")
+        return input?.expectedStatusHistoryNumber === 42 ? null : earlier;
+      if (command === "show_ticket") return current;
+      if (command === "list_evidence") return [];
+      return null;
+    },
+  );
+
+  render(card(selection, current, earlier));
+  await waitFor(() =>
+    expect(bridge.invoke).toHaveBeenCalledWith("latest_review_report", {
+      reference: current.reference,
+      expectedStatusHistoryNumber: 42,
+    }),
+  );
+  expect(screen.queryByText("Report from the earlier review")).toBeNull();
+  const region = screen.getByRole("region", { name: "Inbox triage" });
+  expect(region.querySelector("time")?.dateTime).toBe(selection.timestamp);
+  expect(
+    within(region).getByRole("button", { name: "Move to Done" }),
+  ).toHaveProperty("disabled", false);
 });
 
 test("an already-resolved review disables Move to Done while keeping Reply and Mark read available", async () => {
@@ -366,11 +570,12 @@ test("Undo of Inbox completion is guarded by the returned completion revision", 
   );
 });
 
-test("T-UB731: In review entry uses paper for Move to Done while blockers remain and promotes once resolved", async () => {
+test("T-UB731: In review entry keeps Move to Done as the main button while blockers remain", async () => {
   const signal = fakeChangeSignal();
   const openTicket = vi.fn();
   const blockedTicket = ticket(false, {
     status: "In review",
+    status_history_number: 42,
     prerequisites: [
       {
         reference: "T-KQ2",
@@ -423,7 +628,11 @@ test("T-UB731: In review entry uses paper for Move to Done while blockers remain
               choose: () => {},
             }}
           >
-            <InboxTriageCard />
+            <InboxAttentionContext
+              value={attentionFor(reviewEntry, blockedTicket)}
+            >
+              <InboxTriageCard />
+            </InboxAttentionContext>
           </InboxTriageContext>
         </AgentContext>
       </TicketNavigation>
@@ -431,7 +640,7 @@ test("T-UB731: In review entry uses paper for Move to Done while blockers remain
   );
 
   const done = await screen.findByRole("button", { name: "Move to Done" });
-  expect(done.getAttribute("data-variant")).toBe("paper");
+  expect(done.getAttribute("data-variant")).toBe("default");
   expect((done as HTMLButtonElement).disabled).toBe(false);
 
   const blockerBtn = screen.getByRole("button", {
@@ -475,8 +684,26 @@ test("T-UB731: In review entry uses paper for Move to Done while blockers remain
 });
 
 test("6D slim review triage strips Open checks prose from the preview summary", async () => {
-  bridge.invoke.mockResolvedValue([]);
-
+  const report: LatestUpdate = {
+    activity_id: "upd-open-checks",
+    brief: {
+      text: [
+        "Implemented the tray framing and focus ring.",
+        "",
+        "## Open checks",
+        "",
+        "- [ ] Verify macOS build",
+      ].join("\n"),
+      truncated: false,
+    },
+    reported_at: "2026-11-28T03:00:00Z",
+    updated_at: "2026-11-28T03:00:00Z",
+    editing_agent: "codex",
+    supporting_document_id: null,
+  };
+  bridge.invoke.mockImplementation(async (command: string) =>
+    command === "latest_review_report" ? report : [],
+  );
   render(
     card(
       entry({
@@ -484,24 +711,7 @@ test("6D slim review triage strips Open checks prose from the preview summary", 
         from_value: "In progress",
         to_value: "In review",
       }),
-      ticket(false, { status: "In review" }),
-      {
-        activity_id: "upd-open-checks",
-        brief: {
-          text: [
-            "Implemented the tray framing and focus ring.",
-            "",
-            "## Open checks",
-            "",
-            "- [ ] Verify macOS build",
-          ].join("\n"),
-          truncated: false,
-        },
-        reported_at: "2026-11-28T03:00:00Z",
-        updated_at: "2026-11-28T03:00:00Z",
-        editing_agent: "codex",
-        supporting_document_id: null,
-      },
+      ticket(false, { status: "In review", status_history_number: 42 }),
     ),
   );
 
@@ -509,4 +719,26 @@ test("6D slim review triage strips Open checks prose from the preview summary", 
     await screen.findByText(/Implemented the tray framing and focus ring\./),
   ).toBeTruthy();
   expect(screen.queryByText(/Verify macOS build/)).toBeNull();
+});
+
+test("a report that could not load says why and is announced", async () => {
+  bridge.invoke.mockImplementation(async (command: string) => {
+    if (command === "latest_review_report")
+      throw { code: "failed", message: "the disk is full" };
+    return [];
+  });
+  render(
+    card(
+      entry({
+        kind: "status",
+        from_value: "In progress",
+        to_value: "In review",
+      }),
+      ticket(false, { status: "In review", status_history_number: 42 }),
+    ),
+  );
+
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Couldn't");
+  expect(within(alert).getByRole("button", { name: "Details" })).toBeTruthy();
 });

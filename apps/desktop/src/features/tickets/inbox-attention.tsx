@@ -6,7 +6,7 @@ import {
   writeReviewRestorations,
   restorationFor,
 } from "./inbox-review-restoration";
-import { historyClient, type Entry as HistoryEntry } from "@/lib/api/history";
+import type { Entry as HistoryEntry } from "@/lib/api/history";
 import { InboxAttentionContext, type Attention } from "./use-inbox-attention";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { inboxClient, type Entry } from "@/lib/api/inbox";
@@ -36,6 +36,8 @@ type TicketRead = {
   statuses: ReadonlyMap<string, string>;
   reminders: ReadonlyMap<string, string | null>;
   latestStatusChanges: ReadonlyMap<string, HistoryEntry>;
+  reviewHistoryNumbers: ReadonlyMap<string, number>;
+  reviewEntryIds: ReadonlyMap<string, number | null>;
   loading: boolean;
   error: FailureDescription | null;
 };
@@ -66,6 +68,8 @@ const emptyTicketRead: TicketRead = {
   statuses: new Map(),
   reminders: new Map(),
   latestStatusChanges: new Map(),
+  reviewHistoryNumbers: new Map(),
+  reviewEntryIds: new Map(),
   loading: true,
   error: null,
 };
@@ -85,6 +89,8 @@ function combineInboxRead(ticket: TicketRead, chat: ChatRead): InboxRead {
     statuses: ticket.statuses,
     reminders: ticket.reminders,
     latestStatusChanges: ticket.latestStatusChanges,
+    reviewHistoryNumbers: ticket.reviewHistoryNumbers,
+    reviewEntryIds: ticket.reviewEntryIds,
     waitingChats: chat.waitingChats,
     chats: chat.summaries?.active ?? [],
     loading: ticket.loading || chat.loading,
@@ -117,6 +123,12 @@ async function readTicket(
     ? await attachments.workspaceId()
     : null;
   const saved = workspaceId ? readReviewRestorations(workspaceId) : [];
+  const currentTransitions = new Map(
+    attention.reviews.map(({ reference, current_review_transition }) => [
+      reference,
+      current_review_transition,
+    ]),
+  );
   const current = saved.filter((restored) => {
     const entry = attention.entries.find(
       (item) =>
@@ -125,7 +137,7 @@ async function readTicket(
         item.timestamp === restored.originalTimestamp &&
         item.editing_agent === restored.originalAgent,
     );
-    const latestChange = latestStatusChanges.get(restored.reference);
+    const latestChange = currentTransitions.get(restored.reference);
     return (
       !!entry &&
       !!latestChange &&
@@ -142,6 +154,20 @@ async function readTicket(
     ),
     statuses,
     latestStatusChanges,
+    reviewHistoryNumbers: new Map(
+      attention.reviews.flatMap(({ reference, status_history_number }) =>
+        status_history_number === undefined
+          ? []
+          : [[reference, status_history_number] as const],
+      ),
+    ),
+    reviewEntryIds: new Map(
+      attention.reviews.flatMap(({ reference, current_review_entry_id }) =>
+        current_review_entry_id === undefined
+          ? []
+          : [[reference, current_review_entry_id] as const],
+      ),
+    ),
     reminders,
     loading: false,
     error: null,
@@ -345,15 +371,20 @@ export function InboxAttentionProvider({
             reload: () => setAttempt((value) => value + 1),
           };
         },
-        restoreReview: async (entry) => {
+        restoreReview: async (entry, statusHistoryNumber) => {
           // A review without an agent never needed you ("absence never
           // establishes a human", see `needsYou`), so there is nothing to
           // bring back and its Undo has nothing left to record.
           if (entry.editing_agent === null) return;
-          const latest = (await historyClient.list(entry.reference))
-            .filter((item) => item.kind === "status")
-            .at(-1);
-          if (!latest || latest.to_value !== "In review")
+          const review = (await inboxClient.attention()).reviews.find(
+            ({ reference }) => reference === entry.reference,
+          );
+          const latest = review?.current_review_transition;
+          if (
+            !latest ||
+            latest.to_value !== "In review" ||
+            review?.status_history_number !== statusHistoryNumber
+          )
             throw new Error(
               "The Ticket changed again. Reload the Inbox before retrying Undo.",
             );

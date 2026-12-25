@@ -12,8 +12,8 @@ export type InboxAttention = {
  */
 entries: Array<InboxEntry>,
 /**
- * Each ticket that an agent moved to In review in an entry: where it stands now, so
- * an Undo of the review can be checked and restored.
+ * Each ticket with an Inbox review entry: where it stands now, to guard decisions
+ * and to verify an Undo before restoring it to Needs you.
  */
 reviews: Array<ReviewState>,
 /**

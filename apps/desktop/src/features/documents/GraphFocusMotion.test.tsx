@@ -113,10 +113,10 @@ function canvas(props: Partial<Parameters<typeof ContextGraphCanvas>[0]> = {}) {
 const dim = (list: { id: string; className?: string }[]) =>
   list.filter((item) => item.className === "is-dim").map((item) => item.id);
 
-test("focusing a ticket dims everything else and lines that do not touch only it", () => {
+test("focusing a ticket keeps what it links to readable and dims the rest", () => {
   render(canvas({ focusId: "a" }));
-  expect(dim(flow.nodes)).toEqual(["b", "c"]);
-  expect(dim(flow.edges)).toEqual(["ab", "bc"]);
+  expect(dim(flow.nodes)).toEqual(["c"]);
+  expect(dim(flow.edges)).toEqual(["bc"]);
 });
 
 test("focusing an island keeps its cards and the lines between them", () => {

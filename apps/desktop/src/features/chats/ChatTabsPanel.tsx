@@ -1,5 +1,6 @@
-import { FileDiff, FileText, Image, Layers, Terminal } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
+  useContext,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -40,7 +41,11 @@ import {
 } from "@/features/chats/diff-review-drafts";
 import { draftOf } from "@/features/chats/drafts";
 import { DocumentTabStage } from "@/features/tabs/DocumentTabStage";
-import { TicketTabIcon } from "@/features/tabs/MainObjectTabsPanel";
+import {
+  TicketListName,
+  TicketTabIcon,
+} from "@/features/tabs/MainObjectTabsPanel";
+import { ReadsContext } from "@/lib/workspace-reads/reads-context";
 import { TabsPanel, type TabsPanelItem } from "@/features/tabs/TabsPanel";
 import { RecordTabStage } from "@/features/tabs/RecordTabStage";
 import { isEditablePanelTarget } from "@/features/tabs/tab-targets";
@@ -80,12 +85,12 @@ function tabIcon(
 ) {
   switch (tab.kind) {
     case "diff":
-      return <FileDiff size={15} />;
+      return <DesktopIcon name="FileDiff" size={15} />;
     case "image":
-      return <Image size={15} />;
+      return <DesktopIcon name="Image" size={15} />;
     case "output":
     case "background-task":
-      return <Terminal size={15} />;
+      return <DesktopIcon name="Terminal" size={15} />;
     case "record":
       if (tab.recordKind === "ticket") {
         const ref = tab.reference ?? tab.id;
@@ -96,12 +101,13 @@ function tabIcon(
           />
         );
       }
-      if (tab.recordKind === "plan") return <Layers size={15} />;
-      return <FileText size={15} />;
+      if (tab.recordKind === "plan")
+        return <DesktopIcon name="Layers" size={15} />;
+      return <DesktopIcon name="FileText" size={15} />;
     case "attachment":
     case "sent":
     case "document":
-      return <FileText size={15} />;
+      return <DesktopIcon name="FileText" size={15} />;
   }
 }
 
@@ -144,8 +150,11 @@ export function ChatTabsPanel({
   width,
   canvasWidth,
   expanded,
+  returnTo,
   onWidthChange,
   onToggleExpand,
+  onCloseTab = store.close,
+  onShowReviewDraft,
   besideTicket,
   allowFloatingComposer = false,
   canReview: canReviewProp,
@@ -163,8 +172,11 @@ export function ChatTabsPanel({
   width: number;
   canvasWidth: number;
   expanded: boolean;
+  returnTo?: string | undefined;
   onWidthChange: (width: number) => void;
   onToggleExpand: () => void;
+  onCloseTab?: (key: string) => void;
+  onShowReviewDraft?: (() => void) | undefined;
   besideTicket?: BesideTicketProps | undefined;
   allowFloatingComposer?: boolean | undefined;
   canReview?: boolean | undefined;
@@ -234,7 +246,8 @@ export function ChatTabsPanel({
     }
     return map;
   }, [chat.links]);
-  const { tabItem } = runtime;
+  const { tabItem, unsaved, setTabUnsaved } = runtime;
+  const hasReads = useContext(ReadsContext) !== null;
   const items = useMemo<TabsPanelItem[]>(() => {
     const list: TabsPanelItem[] = tabState.open.map((tab) => {
       const special = tabItem(tab);
@@ -255,6 +268,12 @@ export function ChatTabsPanel({
         title: tab.title,
         preview: tab.preview,
         icon: tabIcon(tab, ticketStatusByRef),
+        ...(unsaved[tab.key] && { mark: "unsaved" as const }),
+        ...(tab.kind === "record" &&
+          tab.recordKind === "ticket" &&
+          hasReads && {
+            listName: <TicketListName reference={tab.reference ?? tab.id} />,
+          }),
         ...(diskPath && {
           tooltip: diskPath,
           extraContextMenu: () => (
@@ -280,6 +299,8 @@ export function ChatTabsPanel({
   }, [
     tabState.open,
     tabItem,
+    unsaved,
+    hasReads,
     besideReference,
     ticketStatusByRef,
     chat.folder.path,
@@ -413,6 +434,10 @@ export function ChatTabsPanel({
     const nextTokens = trimmedBefore ? current.tokens : [];
     if (!draft.setText(nextText, nextTokens)) return;
     clearReviewComments(chat.id);
+    if (onShowReviewDraft) {
+      onShowReviewDraft();
+      return;
+    }
     const target = showFloatingComposer
       ? panelEl?.querySelector<HTMLTextAreaElement>(
           ".floating-composer-pill textarea",
@@ -464,6 +489,7 @@ export function ChatTabsPanel({
         width={width}
         canvasWidth={canvasWidth}
         expanded={expanded}
+        returnTo={returnTo}
         onToggleExpand={onToggleExpand}
         onResizeWidth={onWidthChange}
         newTabControl={newTabControl ?? runtime.newTabControl}
@@ -486,7 +512,7 @@ export function ChatTabsPanel({
             besideTicket?.onClose("dismiss");
             return;
           }
-          store.close(key);
+          onCloseTab(key);
         }}
         onCloseOtherTabs={(key) => {
           if (key === TICKET_TAB_KEY) {
@@ -554,6 +580,7 @@ export function ChatTabsPanel({
                       active={isTabActive}
                       preview={tab.preview}
                       onKeepPreview={() => store.keep(tab.key)}
+                      onUnsavedChange={(next) => setTabUnsaved(tab.key, next)}
                       onTitleChange={(nextTitle) =>
                         store.update(tab.key, retitled(nextTitle))
                       }

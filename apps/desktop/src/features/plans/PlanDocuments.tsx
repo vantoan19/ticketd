@@ -13,7 +13,7 @@ import {
   Star,
   StarOff,
   Unlink,
-} from "lucide-react";
+} from "@/lib/icons";
 import {
   ContextMenuTarget,
   type ContextRing,
@@ -38,6 +38,7 @@ import {
 import { RecordLink } from "@/components/ui/record-link";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { DocumentPicker } from "@/features/tickets/DocumentPicker";
+import "./plan-pickers.css";
 import { plansClient, type View } from "@/lib/api/plans";
 import { usePlanAction, type PlanViewState } from "./usePlanView";
 import "./plan-overview-panels.css";
@@ -272,31 +273,32 @@ export function PlanDocumentPicker({
       <PopoverContent
         align="end"
         variant="list"
-        className="w-80 max-w-(--radix-popover-content-available-width)"
         aria-label={`Link a Document to ${planName}`}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           anchor.current?.focus();
         }}
       >
-        <DocumentPicker
-          includeSupport
-          exclude={view.documents.map((doc) => doc.id)}
-          onPick={(doc) => {
-            onLinkingChange(false);
-            void act(
-              () => plansClient.setDocument(planId, doc.id, true),
-              `link ${doc.heading} to ${planName}`,
-              {
-                message: `Linked ${doc.heading} to ${planName}`,
-                undo: () =>
-                  state.apply(() =>
-                    plansClient.setDocument(planId, doc.id, false),
-                  ),
-              },
-            );
-          }}
-        />
+        <div className="plan-link-document">
+          <DocumentPicker
+            includeSupport
+            exclude={view.documents.map((doc) => doc.id)}
+            onPick={(doc) => {
+              onLinkingChange(false);
+              void act(
+                () => plansClient.setDocument(planId, doc.id, true),
+                `link ${doc.heading} to ${planName}`,
+                {
+                  message: `Linked ${doc.heading} to ${planName}`,
+                  undo: () =>
+                    state.apply(() =>
+                      plansClient.setDocument(planId, doc.id, false),
+                    ),
+                },
+              );
+            }}
+          />
+        </div>
       </PopoverContent>
     </Popover>
   );

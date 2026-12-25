@@ -1,5 +1,5 @@
-import { Check, Copy } from "lucide-react";
 import { cn } from "cn";
+import { DesktopIcon } from "./desktop-icon";
 import { IconButton } from "./icon-button";
 import { useCopy } from "./use-copy";
 
@@ -74,11 +74,11 @@ export function CommandBlock({
     <div
       data-slot="command-block"
       className={cn(
-        "flex min-h-10 min-w-0 items-center gap-2 rounded-(--radius) bg-(--recessed) py-1 pr-1 pl-3",
+        "grid min-h-10 min-w-0 grid-cols-1 content-center items-center gap-x-2 rounded-(--radius) bg-(--recessed) py-1 pr-1 pl-3",
         className,
       )}
     >
-      <code className="min-w-0 flex-1 font-mono text-(length:--text-code) leading-5 break-words">
+      <code className="font-mono text-(length:--text-code) leading-5 wrap-anywhere">
         {!plain && (
           <span
             aria-hidden="true"
@@ -89,20 +89,20 @@ export function CommandBlock({
         )}
         {plain ? command : tokens(command)}
       </code>
-      <span
-        role="status"
-        className="shrink-0 text-xs leading-4 text-muted-foreground"
-      >
-        {copied && "Copied"}
-        {error && "Copy unavailable. Select the text."}
-      </span>
       <IconButton
         type="button"
         label={copyLabel}
         onClick={() => void copy("command", command)}
       >
-        {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
+        <DesktopIcon name={copied ? "Check" : "Copy"} />
       </IconButton>
+      <span
+        role="status"
+        className="col-span-2 text-xs leading-4 text-muted-foreground"
+      >
+        {copied && "Copied"}
+        {error && "Copy unavailable. Select the text."}
+      </span>
     </div>
   );
 }

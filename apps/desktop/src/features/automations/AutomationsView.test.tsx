@@ -8,6 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { AutomationsView } from "@/features/automations/AutomationsView";
@@ -710,8 +711,22 @@ test("the Runs view lists every run under Now, Needs you and Earlier, naming its
 
   fireEvent.click(screen.getByRole("button", { name: /Login flickers/ }));
 
-  const heading = await screen.findByRole("heading", { name: /Run on T-2/ });
+  const heading = await screen.findByRole("heading", { name: /›\s*T-2/ });
   expect(heading.textContent).toContain("Triage new tickets");
+});
+
+test("the Runs view shows loading rows until the runs have been read", async () => {
+  automations = [TRIAGE];
+  const answer = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args) =>
+    command === "automation_run_list_all"
+      ? new Promise(() => {})
+      : answer(command, args),
+  );
+  show();
+  await selectAutomationView("Runs");
+
+  expect(screen.getByRole("status", { name: "Loading runs" })).toBeTruthy();
 });
 
 test("a run the person dismissed is listed under Earlier and leaves the Runs tab unmarked", async () => {
@@ -768,7 +783,11 @@ test("the empty page offers New Automation and three examples, and choosing one 
   );
 
   await screen.findByRole("heading", { name: "Example weekly_summary" });
-  expect(await screen.findByText("Needs an agent and a folder")).toBeTruthy();
+  expect(
+    await within(screen.getByRole("application", { name: "Steps" })).findByText(
+      "Needs an agent and a folder",
+    ),
+  ).toBeTruthy();
   expect(
     (
       screen.getByRole("switch", {
@@ -818,7 +837,7 @@ test("a run chosen in the Runs view goes through the page's run navigation and o
   expect(navigate).toHaveBeenCalledWith("2");
   rerender(page({ id: "2", key: 1 }));
 
-  await screen.findByRole("heading", { name: /Run on T-2/ });
+  await screen.findByRole("heading", { name: /›\s*T-2/ });
   expect(screen.getByRole("region", { name: "Run list" })).toBeTruthy();
 });
 
@@ -842,7 +861,46 @@ test("a list row says how the Automation's latest run stands, and Off for one th
   );
   const [on, off] = within(rows).getAllByRole("button");
   expect(on?.querySelector(".chat-row-time")?.textContent).not.toBe("");
-  expect(off?.querySelector(".chat-row-sub")?.textContent).toMatch(/^Off/);
+  expect(off?.querySelector(".chat-row-sub")?.textContent).toMatch(/Off$/);
+});
+
+test("the Automation library moves focus without opening and returns it after closing", async () => {
+  const user = userEvent.setup();
+  automations = [
+    { ...TRIAGE, name: "Route tickets for review" },
+    { ...TRIAGE, id: "release", name: "Verify a release" },
+  ];
+  show();
+
+  const route = await screen.findByRole("button", { name: /^Route tickets/ });
+  const release = screen.getByRole("button", { name: /^Verify a release/ });
+  route.focus();
+  await user.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(release);
+  expect(release.getAttribute("aria-current")).toBeNull();
+  await user.keyboard("{Enter}");
+  expect(release.getAttribute("aria-current")).toBe("true");
+
+  await user.click(screen.getByRole("button", { name: "Close Automation" }));
+  expect(document.activeElement).toBe(release);
+  await user.keyboard("k");
+  expect(document.activeElement).toBe(route);
+});
+
+test("the Automation library says why a draft is off before it is opened", async () => {
+  automations = [
+    {
+      ...TRIAGE,
+      problems: [{ step_id: "review", message: "Choose an agent" }],
+    },
+  ];
+  show();
+
+  const row = await screen.findByRole("button", {
+    name: /^Triage new tickets/,
+  });
+  expect(within(row).getByText("Needs setup")).toBeTruthy();
+  expect(within(row).getByText("ready-for-triage")).toBeTruthy();
 });
 
 test("a run asked for from elsewhere is opened once, and one whose Automation was deleted opens among all runs", async () => {
@@ -855,7 +913,7 @@ test("a run asked for from elsewhere is opened once, and one whose Automation wa
     </ChatClientContext>,
   );
 
-  await screen.findByRole("heading", { name: /Run on T-2/ });
+  await screen.findByRole("heading", { name: /›\s*T-2/ });
   expect(screen.getByRole("region", { name: "Run list" })).toBeTruthy();
   // The asker is told, so it forgets the run and a later visit shows the list.
   await waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
@@ -889,7 +947,7 @@ test("a read of the open run that fails says so only until that read works again
   fireEvent.click(
     await screen.findByRole("button", { name: /Login flickers/ }),
   );
-  await screen.findByRole("heading", { name: /Run on T-2/ });
+  await screen.findByRole("heading", { name: /›\s*T-2/ });
 
   // The Workspace changes while it is busy: the run cannot be read this once.
   runUnreadable = "the workspace is busy";
@@ -901,7 +959,7 @@ test("a read of the open run that fails says so only until that read works again
   runUnreadable = null;
   workspaceChanged();
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-  expect(screen.getByRole("heading", { name: /Run on T-2/ })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: /›\s*T-2/ })).toBeTruthy();
 });
 
 test("Run commands allows only the commands listed unless Any command is chosen", async () => {
@@ -1144,10 +1202,9 @@ test("a list row names a status trigger with what changes, and gives every name 
     await screen.findByRole("list", { name: "Automations" }),
   ).findByRole("button");
   expect(row.querySelector(".chat-row-title")?.textContent).toBe(long);
-  expect(row.querySelector(".auto-row-start")?.textContent).toBe(
+  expect(row.querySelector(".chat-row-sub > span")?.textContent).toBe(
     "Status → Done",
   );
-  expect(row.querySelector(".auto-row-start svg")).toBeTruthy();
 
   await selectAutomationView("Agents");
   const agent = await within(
@@ -1170,7 +1227,7 @@ test("New Automation while a run is open opens the new Automation, not the run",
       <AutomationsView openRun={{ id: "2", key: 1 }} />
     </ChatClientContext>,
   );
-  await screen.findByRole("heading", { name: /Run on T-2/ });
+  await screen.findByRole("heading", { name: /›\s*T-2/ });
 
   fireEvent.click(
     screen.getAllByRole("button", { name: "New Automation" })[0]!,

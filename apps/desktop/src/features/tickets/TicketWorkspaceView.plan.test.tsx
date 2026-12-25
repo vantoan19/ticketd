@@ -745,12 +745,12 @@ test("Plan Flow keeps its selected card and scroll across switching Plans withou
     handle.workspace!.scope("all", "all", plan.id);
     handle.workspace!.setPlanView("dependencies");
   });
-  const card = await screen.findByRole("button", { name: /Ready step/ });
+  const card = await screen.findByRole("button", { name: /^T-KQ1 Ready step/ });
   fireEvent.click(card);
   expect(card.getAttribute("aria-pressed")).toBe("true");
   expect(handle.workspace?.selected).toBeNull();
 
-  const scroller = document.querySelector<HTMLElement>(".plan-flow-scroll")!;
+  const scroller = document.querySelector<HTMLElement>(".plan-map-scroll")!;
   scroller.scrollTop = 185;
   fireEvent.scroll(scroller);
   expect(places.recall("tickets", `all:all:${plan.id}`)?.flow).toEqual({
@@ -764,12 +764,12 @@ test("Plan Flow keeps its selected card and scroll across switching Plans withou
   await waitFor(() => expect(handle.workspace?.navigation.plan).toBe(planB.id));
   act(() => handle.workspace!.scope("all", "all", plan.id));
   const restoredCard = await screen.findByRole("button", {
-    name: /Ready step/,
+    name: /^T-KQ1 Ready step/,
   });
   await waitFor(() => {
     expect(restoredCard.getAttribute("aria-pressed")).toBe("true");
     expect(
-      document.querySelector<HTMLElement>(".plan-flow-scroll")!.scrollTop,
+      document.querySelector<HTMLElement>(".plan-map-scroll")!.scrollTop,
     ).toBe(185);
   });
   expect(handle.workspace?.selected).toBeNull();
@@ -1271,7 +1271,7 @@ test("Board keeps saved column extent and delays scroll restore when a column re
     todoBody.scrollTop = 0;
     failTodoPage2 = true;
     act(() => handle.workspace!.scope("all"));
-    await screen.findByText(/Couldn't load Todo tickets/i);
+    await screen.findByText(/Couldn’t load Todo\./i);
     // Saved limit stays 100 and scroll offset is not prematurely applied to the failed column.
     expect(places.recall("tickets", "all:all:")?.board?.limits).toEqual({
       Todo: 100,
@@ -1450,10 +1450,11 @@ test("switching to Plan Flow highlights the open ticket and Escape closes it fro
 
   // Visible again: Escape from the Flow pane (outside #detail) closes the ticket.
   act(() => handle.show!(true));
-  card.focus();
   fireEvent.keyDown(card, { key: "Escape" });
   await waitFor(() => expect(handle.workspace?.selected).toBeNull());
   expect(card.getAttribute("aria-pressed")).toBe("true");
+  // Closing gives the keyboard back to its card.
+  expect(document.activeElement).toBe(card);
 });
 
 test("narrow Plan view switch after returning from a ticket stays on the chosen view instead of reopening the ticket", async () => {

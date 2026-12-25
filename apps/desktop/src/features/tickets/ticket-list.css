@@ -6,11 +6,21 @@
   contain: inline-size layout style;
   position: relative;
 }
+/* The workspace restores the offset after a stacked reader or Plan tab.
+   Wait for the width-dependent lanes without a second adjustment. */
+.ticket-workspace:where([data-narrow]) .ticket-list .ticket-scroll,
+.plan-workspace:where([data-plan]) .ticket-list .ticket-scroll {
+  overflow-anchor: none;
+}
 .ticket-rows {
+  --ticket-row-height: 44px;
   --ticket-tags-width: 140px;
   --ticket-select-width: 24px;
   --ticket-context-width: 152px;
   --ticket-state-width: 168px;
+  /* 44px as designed; wider when a row shows a date. Every row takes the same
+     width, so the lanes before it stay in line. */
+  --ticket-time-width: max(44px, calc(var(--time-chars, 0) * 8px + 14px));
   margin: 0;
   padding: 4px 0 64px;
   transition: padding var(--spring-smooth-t) var(--spring-smooth);
@@ -20,29 +30,31 @@
   align-items: flex-start;
   column-gap: 0;
   min-width: 0;
-  /* No height floor (the Item's 36px, and 44px for touch): a row closes its
-     space as it leaves (row-motion `space`), and a floor would hold it open.
-     The selection cell sets the height of a row, and a header has its own. */
+  /* Keep the wrapper free to collapse during row-motion departure. */
   min-height: 0;
-  margin: 0 8px;
-  padding: 0 10px 0 4px;
+  margin: 0;
+  padding: 0 16px 0 12px;
+}
+.ticket-rows > li:has(+ .ticket-group-header) {
+  margin-bottom: 32px;
 }
 /* Rows out of view skip layout and paint; the margin keeps focus rings unclipped. */
 .ticket-rows > li:not(.ticket-group-header) {
   content-visibility: auto;
-  contain-intrinsic-block-size: auto 36px;
+  contain-intrinsic-block-size: auto var(--ticket-row-height);
   overflow-clip-margin: 8px;
 }
 .ticket-list .ticket-row {
   display: grid;
   grid-template-columns:
-    26px minmax(62px, max-content) minmax(0, 1fr)
+    28px minmax(64px, max-content) minmax(0, 1fr)
     var(--ticket-state-width) var(--ticket-tags-width)
-    var(--ticket-context-width) 44px;
+    var(--ticket-context-width)
+    var(--ticket-time-width);
   align-items: center;
   width: 100%;
   min-width: 0;
-  height: 36px;
+  height: var(--ticket-row-height);
   padding: 0;
 }
 .ticket-row-status {
@@ -63,19 +75,20 @@
   gap: 6px;
   min-width: 0;
 }
-[data-primary-artwork] .ui-item-ledger .ticket-title-lane {
-  padding-inline-start: 30px;
-}
+/* The type icon takes the status glyph's lane. */
 .ticket-list-primary-icon {
   position: absolute;
-  inset-block-start: 6px;
-  inset-inline-start: calc(4px + var(--ticket-select-width) + 26px);
+  inset-block-start: 10px;
+  inset-inline-start: calc(12px + var(--ticket-select-width));
   display: flex;
   align-items: center;
   pointer-events: none;
 }
-.ui-item-ledger .ticket-list-primary-icon > [data-tag-reference] {
-  min-width: max(62px, calc(var(--reference-chars, 0) * 1ch + 6px));
+.ticket-list-primary-icon > [data-tag-reference] {
+  display: none;
+}
+.ticket-rows li:has(> .ticket-list-primary-icon) .ticket-row-status {
+  opacity: 0;
 }
 .ticket-title {
   flex: 1;
@@ -97,9 +110,10 @@
 /* The picker is beside the row button in the DOM and in its state lane. */
 .ticket-row-work {
   position: absolute;
-  inset-block-start: 6px;
+  inset-block-start: 10px;
   inset-inline-end: calc(
-    54px + var(--ticket-tags-width) + var(--ticket-context-width)
+    var(--ticket-time-width) + 10px + var(--ticket-tags-width) +
+      var(--ticket-context-width)
   );
   display: flex;
   align-items: center;
@@ -124,7 +138,7 @@
 .ticket-row-state-content {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 .ticket-row-state-label,
@@ -139,15 +153,15 @@
 .ticket-row-tags-lane {
   position: absolute;
   pointer-events: none;
-  top: 6px;
-  right: calc(54px + var(--ticket-context-width));
+  top: 10px;
+  right: calc(var(--ticket-time-width) + 8px + var(--ticket-context-width));
   width: calc(var(--ticket-tags-width) - 12px);
 }
 .ticket-row-context {
   grid-column: 6;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   margin-left: 20px;
 }
 .ticket-row-context svg {
@@ -165,7 +179,7 @@
   align-items: center;
   gap: 4px;
   padding-left: 0;
-  padding-right: 44px;
+  padding-right: var(--ticket-time-width);
 }
 .ticket-row-update .harness-mark {
   width: 12px;
@@ -176,12 +190,19 @@
   height: 12px;
 }
 .ticket-list .ticket-row[data-rows="detailed"] {
-  height: 56px;
-  grid-template-rows: 24px 16px;
-  padding-top: 6px;
-  padding-bottom: 10px;
+  height: 64px;
+  grid-template-rows: 20px 18px;
+  row-gap: 2px;
+  align-content: center;
 }
 .ticket-title-lane > [data-slot="badge"] {
+  flex: none;
+}
+.ticket-title-lane > .ui-badge-source {
+  font-family: inherit;
+}
+.ticket-row-unread {
+  display: inline-flex;
   flex: none;
 }
 /* Keep the title readable beside a long source label and a compact work cue. */
@@ -203,12 +224,13 @@
   place-items: center;
   flex: none;
   width: var(--ticket-select-width);
-  height: 36px;
+  height: var(--ticket-row-height);
 }
 .ticket-rows input[type="checkbox"] {
   width: 14px;
   height: 14px;
   margin: 0;
+  border-radius: var(--tag-radius);
 }
 .ticket-rows li.ticket-group-header {
   position: sticky;
@@ -219,7 +241,20 @@
   height: 36px;
   /* The 6px above a group is its margin-top, which the header's motion opens and
      closes with its height (row-motion `gap`); the first header has none. */
-  padding: 0 10px 0 12px;
+  padding: 0 10px 0 16px;
+}
+/* The header's height comes from its title, so the motion can still close it. */
+.ticket-group-header h2 {
+  padding-block: 8px;
+}
+/* A heading that folds its group is as tall as its button. */
+.ticket-group-header h2:has(> .ui-button) {
+  padding-block: 2px;
+}
+.ticket-group-header h2 > .ui-button {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 500;
 }
 .ticket-group-header svg {
   flex: none;
@@ -227,14 +262,35 @@
 .ticket-group-add {
   display: flex;
   margin-left: auto;
-  padding-inline: 2px;
+  margin-right: -2px;
+}
+.ticket-group-add [data-slot="button"],
+.ticket-group-add .ui-button {
+  width: 28px;
+  height: 28px;
 }
 .ticket-row-action {
   display: flex;
   flex: none;
   align-items: center;
-  height: 36px;
+  height: var(--ticket-row-height);
   padding-right: 4px;
+}
+/* Waiting rows keep a ledger row's height and rule. */
+.ticket-list .ticket-rows[data-loading] {
+  --ticket-row-height: 39px;
+}
+.ticket-rows[data-loading] > li {
+  position: relative;
+  align-items: center;
+  display: flex;
+}
+.ticket-rows[data-loading] > li::after {
+  content: "";
+  position: absolute;
+  inset-inline: 10px;
+  inset-block-end: 0;
+  height: 1px;
 }
 .ticket-skeleton-icon {
   width: 16px;
@@ -270,7 +326,7 @@
   display: none;
 }
 .ticket-list:where([data-width~="max-619"]) .ticket-rows {
-  --ticket-state-width: 32px;
+  --ticket-state-width: 24px;
   --ticket-tags-width: 0px;
 }
 .ticket-list:where([data-width~="max-619"]) [data-primary-tag] {
@@ -291,8 +347,22 @@
 :where([data-width~="max-619"]) .ticket-row-tags-lane {
   display: none;
 }
+.ticket-list:where([data-width~="max-619"]) .ui-item-ledger .ticket-row {
+  grid-template-columns:
+    28px minmax(60px, max-content) minmax(0, 1fr)
+    var(--ticket-state-width) 0 0 minmax(36px, max-content);
+}
+/* A row with nothing to say about its state gives the column to the title. */
+.ticket-list:where([data-width~="max-619"])
+  li.ui-item-ledger:not(:has(.ticket-row-work))
+  .ticket-row:not(:has(.ticket-row-state-content, .ticket-pr-attention-icon)) {
+  --ticket-state-width: 0px;
+}
+:where([data-width~="max-619"]) .ticket-row-time {
+  margin-left: 4px;
+}
 :where([data-width~="max-619"]) .ticket-row-state {
-  margin-left: 16px;
+  margin-left: 8px;
 }
 :where([data-width~="max-619"]) .ticket-row-work {
   padding-inline-start: 8px;
@@ -300,7 +370,9 @@
 :where([data-width~="max-619"])
   :is(
     .ticket-row-state-label,
-    .ticket-row-work .ticket-agent-signal-label,
+    .ticket-row-work
+      .ticket-agent-signal:not([data-waiting])
+      .ticket-agent-signal-label,
     .ticket-row-work-warning-label
   ),
 .ticket-row-work[data-warning] .ticket-agent-signal-label,
@@ -310,6 +382,58 @@
   height: 1px;
   clip-path: inset(50%);
   overflow: hidden;
+}
+
+/* At narrow widths an agent that waits says so in words, on a second line
+   under the title, like a blocker. */
+.ticket-list:where([data-width~="max-619"])
+  li.ui-item-ledger:has(.ticket-agent-signal[data-waiting])
+  .ticket-row {
+  --ticket-state-width: 0px;
+  height: 64px;
+  grid-template-rows: 20px 18px;
+  align-content: center;
+  row-gap: 2px;
+}
+.ticket-list:where([data-width~="max-619"])
+  li.ui-item-ledger:has(.ticket-agent-signal[data-waiting])
+  > .ticket-row-work {
+  inset: 31px 56px auto 126px;
+  inline-size: auto;
+  padding: 0;
+}
+
+/* At narrow widths, move the blocker below the title and give its column back. */
+.ticket-list:where([data-width~="max-619"])
+  .ui-item-ledger
+  .ticket-row:has(.ticket-row-state[data-blocker]) {
+  --ticket-state-width: 0px;
+  height: 64px;
+  grid-template-rows: 20px 18px;
+  align-content: center;
+  row-gap: 2px;
+}
+.ticket-list:where([data-width~="max-619"])
+  .ui-item-ledger
+  .ticket-row-state[data-blocker] {
+  grid-column: 3 / -1;
+  grid-row: 2;
+  margin-left: 0;
+}
+.ticket-list:where([data-width~="max-619"])
+  .ui-item-ledger
+  .ticket-row-state[data-blocker]
+  .ticket-row-state-label {
+  position: static;
+  width: auto;
+  height: auto;
+  clip-path: none;
+}
+.ticket-list:where([data-width~="max-619"])
+  .ui-item-ledger
+  .ticket-row-state[data-blocker]
+  ~ .ticket-row-update {
+  display: none;
 }
 
 /* The bulk bar floats 8px above the bottom of the list (S4): popover surface,
@@ -335,7 +459,7 @@
   align-items: center;
   gap: 4px;
   height: 40px;
-  padding: 0 6px 0 12px;
+  padding: 0 8px;
 }
 .bulk-bar [data-slot="button"] > svg {
   width: 14px;
@@ -373,7 +497,249 @@
 
 /* Source filter follows the inset canvas composition. */
 .source-filter {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 16px;
+}
+
+.ticket-availability {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.ui-pane-header .ticket-availability {
+  position: relative;
+  margin-inline-start: 8px;
+  padding-inline-start: 8px;
+}
+.ticket-list .ui-pane-header-title > .ui-count {
+  margin-inline-start: 2px;
+}
+.ui-pane-header .ticket-availability::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+}
+.ticket-availability .ui-button,
+.ticket-list .ui-pane-header-actions .ui-button,
+.ticket-list .filter-chips > .ui-button {
+  padding-inline: 8px;
+}
+.ticket-availability .ui-button {
+  gap: 8px;
+}
+.ticket-list .filter-chips-tail .ui-button {
+  height: 28px;
+  gap: 8px;
+  padding-inline: 10px;
+  color: var(--icon-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.ticket-availability .ui-button svg,
+.ticket-list .ui-pane-header-actions .ui-button > svg {
+  flex: none;
+}
+.ticket-availability .ui-button[aria-pressed="true"],
+.ticket-availability .ui-button:hover,
+.ticket-list .ui-pane-header-actions .ui-button:hover {
+  color: var(--foreground);
+}
+.ticket-list
+  .ui-pane-header-actions
+  .ui-button
+  > svg:not([data-view-picker] > svg:last-child) {
+  width: 16px;
+  height: 16px;
+}
+.ticket-list .ui-pane-header-actions [data-display-options] {
+  color: var(--muted-foreground);
+}
+/* The layout in use reads as a picker. */
+.ticket-list .ui-pane-header-actions [data-view-picker] {
+  min-width: 88px;
+  margin-inline-start: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--recessed);
+}
+[data-view-picker] > svg:last-child {
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+}
+
+.ticket-list > .ticket-availability {
   padding: 8px 8px 0;
+}
+
+/* A narrower List tightens its header buttons. */
+.ticket-workspace
+  .ticket-list:where([data-width~="max-719"])
+  .ui-pane-header-responsive
+  .ui-pane-header-actions
+  .ui-button {
+  gap: 4px;
+  padding-inline: 4px;
+}
+
+/* Below 640px the List header is one 48px row aligned with an adjacent Ticket
+   header, with the Availability shortcuts and Unlocks in a slim strip below its
+   hairline, in narrow windows too. */
+.ticket-workspace
+  .ticket-list:where([data-width~="max-640"])
+  > .ui-pane-header-responsive:has(
+    > .ui-pane-header-action-row > .ticket-availability
+  ) {
+  position: relative;
+  flex-wrap: nowrap;
+  height: var(--pane-header-height);
+  min-height: var(--pane-header-height);
+  padding-block: 0;
+  padding-inline: 12px;
+  margin-block-end: 36px;
+  box-shadow: none;
+}
+.ticket-workspace
+  .ticket-list:where([data-width~="max-640"])
+  > .ui-pane-header-responsive:has(
+    > .ui-pane-header-action-row > .ticket-availability
+  )
+  > .ui-pane-header-action-row {
+  display: contents;
+}
+.ticket-workspace
+  .ticket-list:where([data-width~="max-640"])
+  > .ui-pane-header-responsive:has(
+    > .ui-pane-header-action-row > .ticket-availability
+  )
+  > .ui-pane-header-action-row
+  > .ui-pane-header-actions {
+  flex-basis: auto;
+  justify-content: flex-end;
+  margin-inline-start: auto;
+}
+.ticket-workspace
+  .ticket-list:where([data-width~="max-640"])
+  > .ui-pane-header-responsive:has(
+    > .ui-pane-header-action-row > .ticket-availability
+  )
+  > .ui-pane-header-action-row
+  > .ticket-availability {
+  position: absolute;
+  inset-block-start: var(--pane-header-height);
+  inset-inline: 0;
+  height: 36px;
+  align-items: flex-start;
+  margin: 0;
+  padding: 0 4px;
+  box-shadow: inset 0 -1px 0 0 var(--header-boundary);
+}
+.ticket-workspace
+  .ticket-list:where([data-width~="max-640"])
+  .ui-pane-header
+  .ticket-availability::before {
+  content: none;
+}
+.ticket-workspace
+  .ticket-list:where([data-width~="max-640"])
+  > .ui-pane-header-responsive:has(
+    > .ui-pane-header-action-row > .ticket-availability
+  )
+  [data-unlocks] {
+  position: absolute;
+  inset-block-start: var(--pane-header-height);
+  inset-inline-end: 4px;
+  z-index: 1;
+}
+/* The strip has room for the word the icon stands for. */
+.ticket-workspace
+  .ticket-list:where([data-width~="max-640"])
+  .ui-pane-header-responsive
+  [data-unlocks][aria-label="Unlocks"] {
+  width: auto;
+  padding-inline: 4px;
+  gap: 4px;
+}
+.ticket-workspace
+  .ticket-list:where([data-width~="max-640"])
+  .ui-pane-header-responsive
+  [data-unlocks][aria-label="Unlocks"]::after {
+  content: "Unlocks";
+}
+.ticket-workspace
+  .ticket-list:where([data-width~="max-640"])
+  .ui-pane-header-actions
+  [data-view-picker] {
+  min-width: 74px;
+  margin-inline-start: 4px;
+}
+.ticket-workspace
+  .ticket-list:where([data-width~="max-640"])
+  [data-view-picker]
+  > svg:last-child {
+  margin-inline-start: 0;
+}
+@media (width < 660px) {
+  /* A one-row header, as in Trash. */
+  .ticket-list > .ui-pane-header:not(.ui-pane-header-responsive) {
+    padding-inline: 12px;
+  }
+  .ticket-list
+    > .ui-pane-header:not(.ui-pane-header-responsive)
+    .ui-pane-header-actions
+    .ui-button {
+    gap: 6px;
+    padding-inline: 6px;
+  }
+}
+/* Beside its reader the List names its layout by the icon alone. */
+.ticket-workspace
+  .ticket-list:where([data-width~="max-450"])
+  .ui-pane-header-actions
+  [data-view-picker] {
+  min-width: 30px;
+  width: 30px;
+  margin-inline-start: 4px;
+  padding: 0;
+}
+.ticket-list:where([data-width~="max-450"])
+  [data-view-picker]
+  > svg:last-child {
+  display: none;
+}
+
+.ticket-rows .ticket-tag-icon-only .ticket-tag-marker > svg {
+  stroke-width: var(--icon-stroke);
+}
+
+/* A shortcut in use is filled; an open header menu keeps the hover fill. */
+.ticket-availability .ui-button[aria-pressed="true"] {
+  background: var(--accent);
+  box-shadow: none;
+}
+.ticket-list .ui-pane-header-actions .ui-button[data-state="open"] {
+  background: var(--recessed);
+}
+
+.ticket-list:where(:not([data-width~="max-619"])) .ticket-row-work {
+  margin-inline-end: 6px;
+}
+.ticket-rows .ticket-row-work .ticket-agent-signal {
+  gap: 8px;
+  color: var(--muted-foreground);
+}
+.ticket-rows .ticket-row-work .ticket-agent-signal[data-waiting] {
+  color: var(--icon-caution);
+}
+.ticket-rows .ticket-row-state-content {
+  gap: 8px;
+}
+.ticket-rows .ticket-row-state-content > .harness-mark {
+  margin-inline: -2px;
 }
 
 .source-refresh {
@@ -413,6 +779,12 @@
 }
 :where([data-width~="max-600"]) .bulk-bar > .bulk-count {
   padding-inline: 0 4px;
+}
+/* Without their words the actions are 30px wide. */
+:where([data-width~="max-600"])
+  .bulk-bar
+  [data-slot="dropdown-menu-trigger"].ui-button {
+  min-width: 30px;
 }
 
 .ticket-list-overlays {
@@ -536,6 +908,7 @@
     top: 6px;
   }
   .ticket-rows {
+    --ticket-row-height: 44px;
     --ticket-select-width: 44px;
   }
   .ticket-rows li.ticket-group-header {
@@ -569,11 +942,56 @@
   visibility: hidden;
 }
 .ticket-rows [data-slot="glide"] {
-  background: var(--accent);
+  background: var(--hover);
 }
 /* The arrival fill waits for the glide to settle, then fades. */
 .ticket-rows .ui-arrival {
   opacity: 0;
   animation: ui-arrival var(--dur-arrival) var(--ease-out)
     var(--spring-travel-t) forwards;
+}
+.ticket-list > .ui-pane-header {
+  padding-inline-end: 16px;
+}
+
+/* Trash rows are one taller line, with room around each restore target. */
+.ticket-rows[data-trash] {
+  --ticket-row-height: 52px;
+}
+.ticket-rows[data-trash] .ticket-row-tags-lane,
+.ticket-rows[data-trash] .ticket-list-primary-icon {
+  top: 14px;
+}
+/* Phone widths trade the side gutters for the title. */
+.ticket-list:where([data-width~="max-619"]) .ticket-list-primary-icon {
+  inset-inline-start: calc(8px + var(--ticket-select-width));
+}
+.ticket-list:where([data-width~="max-450"]) .ticket-list-primary-icon {
+  inset-inline-start: calc(12px + var(--ticket-select-width));
+}
+.ticket-list:where([data-width~="max-450"]) .ticket-rows {
+  --ticket-select-width: 21px;
+}
+.ticket-list:where([data-width~="max-619"]) .ticket-rows > li.ui-item-ledger {
+  padding-inline: 8px 12px;
+}
+.ticket-list:where([data-width~="max-619"])
+  .ticket-rows
+  li.ticket-group-header {
+  padding-inline: 12px 6px;
+}
+.ticket-list:where([data-width~="max-619"]) .ui-item-ledger::before {
+  inset-inline: 12px;
+}
+
+/* Key caps are set in the interface face, as in the triage card. */
+.ticket-scroll .ui-empty-actions kbd {
+  font-family: inherit;
+}
+
+/* The hairline sits inside the 48px, so the header's controls stay on whole
+   pixels. */
+.ticket-list > .ui-pane-header {
+  border-bottom: 0;
+  box-shadow: inset 0 -1px 0 var(--header-boundary);
 }

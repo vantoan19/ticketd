@@ -347,7 +347,7 @@ test("the split moment: a Workspace in Drive is joined by default even when Star
   });
   expect(separate.getAttribute("aria-checked")).toBe("false");
   expect(separate.textContent).toContain(
-    "Your Drive then holds two Workspaces, and they can't be merged later.",
+    "The Workspaces in your Drive stay separate. You can’t merge them later.",
   );
   expect(screen.getByText("Your Drive already has a Workspace")).toBeTruthy();
   expect(
@@ -384,9 +384,10 @@ test("a download that replaces the Workspace asks once and reports any replaceme
   const dialog = await screen.findByRole("dialog", {
     name: "Replace this Workspace?",
   });
+  expect(dialog.textContent).toContain("Downloads “ticketd” from Drive.");
   const [consequence] = within(dialog).getAllByRole("note");
   expect(consequence?.textContent).toContain(
-    "This replaces everything in this Workspace on this computer",
+    "This replaces everything in the local Workspace",
   );
   expect(dialog.textContent).toContain("A safety backup is saved first.");
   expect(dialog.textContent).toContain(
@@ -419,6 +420,29 @@ test("a download that replaces the Workspace asks once and reports any replaceme
   ).toBeTruthy();
   expect(api.downloadWorkspace).toHaveBeenCalledWith("folder-1");
   expect(api.uploadWorkspace).not.toHaveBeenCalled();
+});
+
+test("the S3 replacement names its identity and complete destination before any write", async () => {
+  api.status.mockResolvedValue({
+    ...choosing(),
+    provider: "s3",
+    account: "Mori Studio role",
+    s3: {
+      bucket: "mori-studio",
+      prefix: "archive/",
+      profile: "mori-studio",
+      aws_cli_path: null,
+    },
+  });
+  show();
+  await radio(/Join “ticketd”/);
+  press("Join…");
+  const dialog = await screen.findByRole("dialog", {
+    name: "Replace this Workspace?",
+  });
+  expect(dialog.textContent).toContain("s3://mori-studio/archive/folder-1");
+  expect(dialog.textContent).toContain("Mori Studio role");
+  expect(api.downloadWorkspace).not.toHaveBeenCalled();
 });
 
 test("a replacement that cannot load offers its safety backup and keeps the underlying error in Details", async () => {

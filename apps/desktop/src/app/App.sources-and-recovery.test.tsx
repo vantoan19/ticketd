@@ -276,6 +276,11 @@ test("a legacy project offers the detected remote in its header and lets you dis
 
 test("setting up the source from a project pre-fills discovery and resumes backfill review after save", async () => {
   const project = { ...projectForRemote, remote: "github.com/acme/api" };
+  const projectSite = {
+    project: { id: project.id, name: project.name },
+    host: "github.com",
+    login: "project-bot",
+  };
   let saved = false;
   let archived = false;
   const rule = { repository: project.remote, assignee: null, labels: [] };
@@ -284,10 +289,11 @@ test("setting up the source from a project pre-fills discovery and resumes backf
     ...available.repositories[0]!,
     ...rule,
     project: { id: project.id, name: project.name },
+    project_login: projectSite.login,
   };
   const discovery = {
     provider: "github",
-    account: "octo",
+    account: "project-bot",
     matched: 1,
     complete: true,
     issues: [],
@@ -298,7 +304,7 @@ test("setting up the source from a project pre-fills discovery and resumes backf
     get_github_repositories: () => ({
       id: available.id,
       repositories: saved ? [configured] : [],
-      project_sites_without_rules: available.project_sites_without_rules,
+      project_sites_without_rules: saved ? [] : [projectSite],
       has_tracked_tickets: available.has_tracked_tickets,
     }),
     get_github_readiness: () => ({
@@ -343,8 +349,28 @@ test("setting up the source from a project pre-fills discovery and resumes backf
     await screen.findByRole("dialog", { name: "Add a repository" }),
   );
   expect(setup.getByText(project.remote)).toBeTruthy();
+  const scope = setup.getByRole("group", { name: "Repository scope" });
+  expect(scope.textContent).toContain(project.name);
+  expect(scope.textContent).toContain("project-bot");
+  const labels = setup.getByRole("textbox", { name: "Labels" });
+  fireEvent.change(labels, { target: { value: "bug" } });
+  await waitFor(() =>
+    expect(bridge.invoke).toHaveBeenCalledWith("source_options", {
+      provider: "github",
+      field: "labels",
+      query: "bug",
+      config: {
+        github_site: "github.com",
+        repositories: ["acme/api"],
+        account: "project-bot",
+      },
+    }),
+  );
+  fireEvent.change(labels, { target: { value: "" } });
   fireEvent.click(setup.getByRole("button", { name: "Preview matches" }));
-  await setup.findByRole("region", { name: "Preview" });
+  expect(
+    (await setup.findByRole("region", { name: "Preview" })).textContent,
+  ).toContain("Checked as project-bot");
   fireEvent.click(setup.getByRole("button", { name: "Add repository" }));
   const review = within(
     await screen.findByRole("dialog", { name: "Connect project to GitHub" }),
@@ -843,8 +869,13 @@ test.each(["Plan", "Workspace"])(
           await screen.findByRole("button", { name: /^Revision window/ }),
         );
         fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
-        fireEvent.click(
-          await screen.findByRole("button", { name: "Open the full graph" }),
+        // Flow draws no link of its own: ⇧G on a card opens the Plan's part of
+        // the Workspace graph, as the command palette's row does.
+        fireEvent.keyDown(
+          await screen.findByRole("button", {
+            name: "T-KQ1 Window member 1",
+          }),
+          { key: "G", shiftKey: true },
         );
       } else
         fireEvent.click(
@@ -1105,7 +1136,7 @@ test.each(["old first", "new first", "new focus"])(
       render(<App />);
       const nav = await screen.findByRole("button", { name: "Documents" });
       await user.click(nav);
-      await user.click(await screen.findByRole("button", { name: "Display" }));
+      await user.click(await screen.findByRole("button", { name: /^Display/ }));
       await user.click(await screen.findByRole("menuitem", { name: /^Trash/ }));
       await screen.findByRole("button", { name: "Restore Alpha" });
       version++;
@@ -1474,6 +1505,8 @@ test.each([false, true])(
 );
 
 test("scrolling Inbox group headings preserves the focused triage entry and keyboard navigation", async () => {
+  const user = userEvent.setup();
+  const setInboxRead = vi.fn();
   const due = "2020-01-01T00:00:00Z";
   await renderReviewApp({
     inbox_attention: {
@@ -1485,7 +1518,7 @@ test("scrolling Inbox group headings preserves the focused triage entry and keyb
         from_value: "",
         to_value: due,
         timestamp: due,
-        read: false,
+        read: true,
         editing_agent: null,
       })),
       reviews: [],
@@ -1495,7 +1528,7 @@ test("scrolling Inbox group headings preserves the focused triage entry and keyb
       })),
     },
     reminder: due,
-    set_inbox_read: () => null,
+    set_inbox_read: setInboxRead,
     find_tickets: [bulkTicket(1), bulkTicket(2)],
     show_ticket: ({ reference }: { reference: string }) =>
       bulkTicket(reference === "T-KQ1" ? 1 : 2),
@@ -1537,13 +1570,19 @@ test("scrolling Inbox group headings preserves the focused triage entry and keyb
         "true",
       );
     }
-    fireEvent.keyDown(first, { key: "j" });
-    await waitFor(() =>
+    await user.keyboard("j");
+    await waitFor(() => {
       expect(second.closest(".inbox-entry")?.getAttribute("aria-current")).toBe(
         "true",
+      );
+      expect(document.activeElement).toBe(second);
+    });
+    await user.keyboard("e");
+    await waitFor(() =>
+      expect(setInboxRead).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ ids: [2], read: false }),
       ),
     );
-    expect(document.activeElement).toBe(first);
   } finally {
     geometry.mockRestore();
   }
@@ -1595,7 +1634,7 @@ test.each(["unavailable", "mixed", "none"])(
     });
     fireEvent.click(screen.getByRole("button", { name: "Plans" }));
     const cards = await screen.findByRole("list", { name: "Active Plans" });
-    expect(within(cards).getByText(`0 of ${members.length}`)).toBeTruthy();
+    expect(within(cards).getByText(`0 of ${members.length} done`)).toBeTruthy();
     const stateLabel =
       state === "none" ? "1 blocked" : `${members.length} ready`;
     expect(await within(cards).findByText(stateLabel)).toBeTruthy();

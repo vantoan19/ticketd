@@ -19,12 +19,10 @@ import {
   Check,
   ChevronDown,
   Copy,
-  List,
   LoaderCircle,
-  PanelRight,
   Trash2,
   UserRound,
-} from "lucide-react";
+} from "@/lib/icons";
 import {
   Alert,
   AlertActions,
@@ -32,6 +30,7 @@ import {
   AlertTitle,
 } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { ChatUsageProblem } from "@/features/sync-status/AgentUsageSummary";
 import { useTrackedCodexAccounts } from "@/features/chats/harness-store";
@@ -50,9 +49,11 @@ import { RightChatSidebar } from "@/features/chats/RightChatSidebar";
 import type { AgentTreeState } from "@/features/chats/SubAgentTree";
 import {
   MainObjectDocumentNavigationProvider,
+  MIN_MAIN_WIDTH,
   clampTabsPanelWidth,
   isDetailsDockedPopover,
   readTabsPanelWidth,
+  remainingMainWidth,
   useMainObjectPanelState,
   useMainObjectTabs,
   useOptionalMainObjectTabs,
@@ -63,6 +64,7 @@ import {
   terminalShortcuts,
 } from "@/features/tabs/owner-tabs-runtime";
 import { useOwnerTerminals } from "@/features/tabs/terminal";
+import { useTabsPanelShown } from "@/features/tabs/use-record-tabs-layout";
 import { useTabsShortcuts } from "@/features/tabs/use-tabs-shortcuts";
 import { WebLinkNavigationProvider } from "@/features/tabs/web-link-routing";
 import type { MainObjectOwner } from "@/lib/api/terminal";
@@ -196,6 +198,9 @@ import {
   turnStatus,
   visibleChatProblem,
   prioritizeRequest,
+  shownRequestIndex,
+  REQUEST_WAIT,
+  type RequestSelection,
   type NoticeAction,
   type PendingRequest,
   type TranscriptPart,
@@ -275,6 +280,7 @@ const ACTION_LABEL: Record<ButtonAction, string> = {
   discard: "Don't send",
   "start-fresh": "Start fresh",
   resume: "Resume in a fresh session…",
+  stop: "Stop again",
 };
 
 /**
@@ -291,6 +297,7 @@ export function ProblemNotice({
   alternativeAction,
   flat = false,
   inPicker = false,
+  canStop = false,
 }: {
   problem: Problem;
   harness: string;
@@ -300,6 +307,8 @@ export function ProblemNotice({
   alternativeAction?: ReactNode;
   flat?: boolean;
   inPicker?: boolean;
+  /** Stop can still reach the agent. */
+  canStop?: boolean;
 }) {
   const notice = problemNotice(
     problem.path
@@ -323,7 +332,11 @@ export function ProblemNotice({
     ): action is Exclude<
       (typeof notice.actions)[number],
       "help" | "copy-command" | "discard"
-    > => action !== "help" && action !== "copy-command" && action !== "discard",
+    > =>
+      action !== "help" &&
+      action !== "copy-command" &&
+      action !== "discard" &&
+      (action !== "stop" || canStop),
   );
   const hasFooter =
     leadingActions.length > 0 ||
@@ -424,7 +437,7 @@ export function ProblemNotice({
                           ? "default"
                           : "outline"
                       }
-                      size={actionSize}
+                      size={action === "stop" ? "compact" : actionSize}
                       ref={action === "resume" ? resumeButton : undefined}
                       onClick={() => onAction(action)}
                     >
@@ -760,8 +773,18 @@ function Conversation({
     );
   const quietly = (action: Promise<unknown>, name: string) =>
     void run(action, name).catch(() => {});
+  // Filled in once the composer's draft is at hand, further down.
+  const messageAgain = useRef<{
+    send: (queuedId: string) => void;
+    edit: (queuedId: string) => void;
+  } | null>(null);
+  const takesMessages = chat.has_composer && chat.retention !== "trashed";
   const actions = useMemo<TranscriptActions>(
     () => ({
+      ...(takesMessages && {
+        sendAgain: (queuedId: string) => messageAgain.current?.send(queuedId),
+        editAgain: (queuedId: string) => messageAgain.current?.edit(queuedId),
+      }),
       saveAsDocument: setSaving,
       savePlan: setSaving,
       openFile: (path) => client.openFile(id, path),
@@ -770,7 +793,7 @@ function Conversation({
       openSubAgent,
       showSubAgent,
     }),
-    [client, id, openPreview, openSubAgent, showSubAgent],
+    [client, id, openPreview, openSubAgent, showSubAgent, takesMessages],
   );
   const problem = visibleChatProblem(chat.problem, parts);
   /** Running only in this view so far: Stop waits for the host to know of the turn. */
@@ -895,9 +918,31 @@ function Conversation({
   }, [picked]);
   const retrySend = useRef<(() => void) | null>(null);
   const dock = useRef<HTMLDivElement>(null);
+  // The transcript's items leave sub-agents' own out, so their requests are
+  // read from everything the Chat holds.
+  const agentRequests = useMemo(
+    () =>
+      all.filter(
+        (item) =>
+          item.kind === "request" && item.state === "pending" && !!item.owner,
+      ),
+    [all],
+  );
+  const waitingAgents = useMemo(() => {
+    const waits = new Map<string, string>();
+    for (const item of agentRequests)
+      // An approval is named first when one sub-agent has both.
+      if (
+        item.kind === "request" &&
+        item.owner &&
+        waits.get(item.owner) !== REQUEST_WAIT.approval
+      )
+        waits.set(item.owner, REQUEST_WAIT[item.request]);
+    return waits;
+  }, [agentRequests]);
+  const [tray, setTray] = useState<HTMLDivElement | null>(null);
   // The pane's status line rises from the transcript, 8px above the tray, so
   // it never covers the composer's controls (DESIGN.md section 12).
-  const [tray, setTray] = useState<HTMLDivElement | null>(null);
   useStatusLineAbove(tray);
   // Opening a Chat whose opener left (a list row re-sorted, a pane swapped)
   // must not strand the keyboard on the page: the message box takes it.
@@ -1031,9 +1076,19 @@ function Conversation({
   const [notifiedRequest] = useState(() =>
     focusRequest ? pending[0]?.id : undefined,
   );
-  const question = pending.find(
-    (item) => item.request === "question" && item.free_text,
-  );
+  const dockTarget =
+    requestTarget ??
+    (notifiedRequest !== undefined ? { id: notifiedRequest } : null);
+  const requestSelection = useState<RequestSelection>({
+    selectedId: null,
+    targetKey: null,
+  });
+  // The message box answers a question only while that question is the card on
+  // screen: an answer never reaches one the person cannot see.
+  const shown =
+    pending[shownRequestIndex(pending, requestSelection[0], dockTarget)];
+  const question =
+    shown?.request === "question" && shown.free_text ? shown : undefined;
   const draft = draftOf(client, id);
   const questionDrafts = draft.questions;
   const answerDrafts = useSyncExternalStore(
@@ -1306,6 +1361,27 @@ function Conversation({
     setAsked(null);
     return action;
   };
+  // Sends already on their way, so a second press sends nothing more.
+  const sendingQueued = useRef(new Map<string, Promise<void>>());
+  const sendQueued = (queuedId: string) => {
+    let sending = sendingQueued.current.get(queuedId);
+    if (!sending) {
+      sending = run(
+        client.sendQueuedNow(id, queuedId),
+        "send the queued message",
+      )
+        .then(() => {})
+        .finally(() => sendingQueued.current.delete(queuedId));
+      sendingQueued.current.set(queuedId, sending);
+    }
+    return sending;
+  };
+  useLayoutEffect(() => {
+    messageAgain.current = {
+      send: (queuedId) => void sent(sendQueued(queuedId)).catch(() => {}),
+      edit,
+    };
+  });
   const submitMessage = async (
     action: "send" | "queue",
     text: string,
@@ -1467,6 +1543,7 @@ function Conversation({
   const trashed = chat.retention === "trashed";
   const onNotice = (action: Exclude<ButtonAction, "copy-command">) => {
     if (action === "check") quietly(client.checkAgain(id), "check again");
+    else if (action === "stop") stop();
     else if (action === "start-fresh") {
       void run(client.resume(id, { kind: "none" }), "start a fresh session")
         .then(() => setFreshStarts((count) => count + 1))
@@ -1529,6 +1606,7 @@ function Conversation({
               <Transcript
                 chat={chat}
                 items={items}
+                requests={agentRequests}
                 parts={parts}
                 actions={actions}
                 newFrom={newFrom}
@@ -1566,6 +1644,7 @@ function Conversation({
           />
           <JumpToLatest
             shown={!following}
+            items={items}
             onJump={(fromKeyboard) => {
               follow();
               if (fromKeyboard) messageBox.current?.focus();
@@ -1644,11 +1723,11 @@ function Conversation({
               </Button>
             </div>
           ) : trashed ? (
-            <p className="chat-line">
-              <Trash2 size={14} aria-hidden />
+            <p className="chat-line chat-trash-notice">
+              <Trash2 size={16} aria-hidden />
               <span>
-                In Trash. It was stopped; its history, queued messages and files
-                are kept. Restoring never re-runs anything.
+                In Trash. History, queued messages and files are kept. Restoring
+                won’t restart any work.
               </span>
             </p>
           ) : !chat.has_composer ? (
@@ -1674,6 +1753,7 @@ function Conversation({
                 if (runningAgents(chat) > 0) {
                   running.push(
                     <SubAgentStrip
+                      waiting={waitingAgents}
                       key="strip"
                       agents={chat.sub_agents}
                       heldRef={stripFocus}
@@ -1741,18 +1821,15 @@ function Conversation({
                     harness={harness}
                     onAction={onNotice}
                     resumeButton={resumeButton}
+                    canStop={canStopFromComposer}
                     folderPicker={folderPicker}
                   />
                 )}
                 <ActivityDock
                   chat={chat}
                   showQueue={false}
-                  focusTarget={
-                    requestTarget ??
-                    (notifiedRequest !== undefined
-                      ? { id: notifiedRequest }
-                      : null)
-                  }
+                  focusTarget={dockTarget}
+                  selection={requestSelection}
                   focusFirst={
                     onRequestsAnswered && answeredRequestGone
                       ? claimAnswerFocus
@@ -1802,12 +1879,7 @@ function Conversation({
                 queue={
                   <ChatQueueSection
                     chat={chat}
-                    onSendNow={(queuedId) =>
-                      run(
-                        client.sendQueuedNow(id, queuedId),
-                        "send the queued message",
-                      ).then(() => {})
-                    }
+                    onSendNow={sendQueued}
                     onReorder={(expected, order) =>
                       run(
                         client.reorderQueued(id, expected, order),
@@ -1922,10 +1994,7 @@ function Conversation({
                 onSteerHead={() => {
                   const head = steerableQueued(chat);
                   if (!recoverAccount && head && turnRuns(chat))
-                    run(
-                      client.sendQueuedNow(id, head.id),
-                      "send the queued message",
-                    ).catch(() => {});
+                    void sendQueued(head.id).catch(() => {});
                 }}
                 {...(pending.length > 0 &&
                   !hasAttachments && {
@@ -1961,7 +2030,7 @@ function Conversation({
                   whisper.push(
                     <span
                       key="account"
-                      className="chat-fine inline-flex min-w-0 items-center gap-2 px-1"
+                      className="chat-fine inline-flex min-w-0 items-center gap-1.5"
                     >
                       <UserRound size={14} aria-hidden className="shrink-0" />
                       <span className="wrap-anywhere">
@@ -2096,10 +2165,33 @@ export function ChatDetail({
   const mainTabs = useOptionalMainObjectTabs();
   const sharedPanel = useMainObjectPanelState(mainTabs);
   const previewActive = tabsSnapshot.active !== null;
-  const tabsPanelOpen =
-    visible &&
-    ((mainTabs ? sharedPanel.open : tabsSnapshot.panelOpen) ||
-      Boolean(besideTicket?.reference));
+  const [layoutWidth, setLayoutWidth] = useState(0);
+  const [localPanelWidth, setLocalPanelWidth] =
+    useState<number>(readTabsPanelWidth);
+  const preferredPanelWidth = mainTabs ? sharedPanel.width : localPanelWidth;
+  const panelWidth = clampTabsPanelWidth(preferredPanelWidth, layoutWidth);
+  const pendingRestoreRef = useRef<
+    "back" | "close" | "return-from-tabs" | "review-draft" | null
+  >(null);
+  const ticketBeside = Boolean(besideTicket?.reference);
+  const ownTabs = useTabsPanelShown({
+    store: visible ? tabs : null,
+    open: visible && (mainTabs ? sharedPanel.open : tabsSnapshot.panelOpen),
+    canvasWidth: layoutWidth,
+    panelWidth,
+    // The Chats list folds as Tabs opens, so the width on arrival isn't final.
+    arriveOnTabs: true,
+    onHide: () => {
+      if (!ticketBeside && document.activeElement === document.body)
+        pendingRestoreRef.current = "return-from-tabs";
+    },
+  });
+  const setTabsPanelOpen = (open: boolean) => {
+    if (open) ownTabs.showHere();
+    tabs.setPanelOpen(open);
+    mainTabs?.registry.setPanelOpen(open);
+  };
+  const tabsPanelOpen = visible && (ticketBeside || ownTabs.shown);
   const inspecting = tabsPanelOpen;
   useLayoutEffect(() => {
     onInspectingChange?.(inspecting);
@@ -2133,35 +2225,6 @@ export function ChatDetail({
   const [composerBridge] = useState(createInspectorComposerBridge);
   const { snapshot, error, retry, history, loadEarlier } = useChat(id);
 
-  useTabsShortcuts({
-    enabled: visible && !beside && Boolean(snapshot),
-    panelOpen: tabsPanelOpen,
-    hasActiveTab:
-      tabsSnapshot.open.length > 0 || Boolean(besideTicket?.reference),
-    tabCount: tabsSnapshot.open.length + (besideTicket?.reference ? 1 : 0),
-    ...terminalShortcuts(tabs, {
-      folder: snapshot?.chat.folder.path,
-      openPanel: () => mainTabs?.registry.setPanelOpen(true),
-    }),
-    onCloseActiveTab: () => {
-      const current = tabs.snapshot();
-      const activeKey = current.active ?? current.open[0]?.key ?? null;
-      if (!activeKey) {
-        if (besideTicket?.reference) {
-          besideTicket.onClose("dismiss");
-        }
-        return;
-      }
-      tabs.close(activeKey);
-    },
-    onSelectTabIndex: (index) => {
-      const current = tabs.snapshot();
-      const target = current.open[index];
-      if (target) {
-        tabs.select(target.key);
-      }
-    },
-  });
   const historyControl = snapshot?.earlier && history && (
     <EarlierMessages history={history} loadEarlier={loadEarlier} />
   );
@@ -2192,10 +2255,6 @@ export function ChatDetail({
   const [layoutElement, setLayoutElement] = useState<HTMLDivElement | null>(
     null,
   );
-  const [layoutWidth, setLayoutWidth] = useState(0);
-  const [localPanelWidth, setLocalPanelWidth] =
-    useState<number>(readTabsPanelWidth);
-  const preferredPanelWidth = mainTabs ? sharedPanel.width : localPanelWidth;
   const setPreferredPanelWidth = useCallback(
     (nextWidth: number) => {
       if (mainTabs) mainTabs.registry.setPanelWidth(nextWidth);
@@ -2242,41 +2301,84 @@ export function ChatDetail({
     taskId?: string;
     transcript?: { element: HTMLElement; top: number };
   } | null>(null);
-  const restoreFileFocus = useCallback(() => {
-    const origin =
-      fileOpener.current?.chatId === id ? fileOpener.current : null;
-    if (origin?.transcript?.element.isConnected) {
-      origin.transcript.element.scrollTop = origin.transcript.top;
-    }
-    function focusOpener() {
-      const element = origin?.element?.isConnected
-        ? origin.element
-        : origin?.card?.querySelector<HTMLElement>("button, a[href]");
-      if (
-        !element?.isConnected ||
-        element.closest('[hidden], [inert], [aria-hidden="true"]')
-      ) {
-        return false;
+  const restoreFileFocus = useCallback(
+    (startFocus = document.activeElement) => {
+      const origin =
+        fileOpener.current?.chatId === id ? fileOpener.current : null;
+      if (origin?.transcript?.element.isConnected) {
+        origin.transcript.element.scrollTop = origin.transcript.top;
       }
-      element.focus({ preventScroll: true });
-      return document.activeElement === element;
-    }
-    if (focusOpener()) return true;
-    requestAnimationFrame(() => {
-      // The Sheet can still hide the transcript during the closing commit.
-      if (
-        fileOpener.current !== origin ||
-        document.activeElement?.closest(".chat-pane form.chat-composer") ||
-        focusOpener()
-      )
-        return;
-      layout.current
-        ?.querySelector<HTMLElement>("#chat-heading")
-        ?.focus({ preventScroll: true });
-    });
-    return false;
+      function focusMoved() {
+        const active = document.activeElement;
+        return (
+          active !== null &&
+          active !== document.body &&
+          active !== startFocus &&
+          !active.closest(
+            '[data-tabs-panel], .chat-inspector, [hidden], [inert], [aria-hidden="true"]',
+          )
+        );
+      }
+      function focusOpener() {
+        const element = origin?.element?.isConnected
+          ? origin.element
+          : origin?.card?.querySelector<HTMLElement>("button, a[href]");
+        if (
+          !element?.isConnected ||
+          element.closest('[hidden], [inert], [aria-hidden="true"]')
+        ) {
+          return false;
+        }
+        element.focus({ preventScroll: true });
+        return document.activeElement === element;
+      }
+      if (focusMoved()) return false;
+      if (focusOpener()) return true;
+      requestAnimationFrame(() => {
+        // The Sheet can still hide the transcript during the closing commit.
+        if (
+          fileOpener.current !== origin ||
+          focusMoved() ||
+          document.activeElement?.closest(".chat-pane form.chat-composer") ||
+          focusOpener()
+        )
+          return;
+        layout.current
+          ?.querySelector<HTMLElement>("#chat-heading")
+          ?.focus({ preventScroll: true });
+      });
+      return false;
+    },
+    [id],
+  );
+  const rememberRecordOpener = useCallback(() => {
+    const focused = document.activeElement;
+    const context = focused?.closest(
+      '[data-slot="popover-content"][aria-label="Chat context"]',
+    );
+    const trigger =
+      context &&
+      Array.from(
+        layout.current?.querySelectorAll<HTMLButtonElement>(
+          "[data-context][aria-controls]",
+        ) ?? [],
+      ).find((button) => button.getAttribute("aria-controls") === context.id);
+    const element = trigger || focused;
+    if (
+      !(element instanceof HTMLElement) ||
+      !layout.current?.contains(element) ||
+      element.closest("[data-tabs-panel]")
+    )
+      return;
+    const scroller = element.closest<HTMLElement>(".chat-scroll");
+    fileOpener.current = {
+      chatId: id,
+      element,
+      ...(scroller && {
+        transcript: { element: scroller, top: scroller.scrollTop },
+      }),
+    };
   }, [id]);
-  const panelWidth = clampTabsPanelWidth(preferredPanelWidth, layoutWidth);
   const detailsDocked = isDetailsDockedPopover(
     layoutWidth,
     tabsPanelOpen,
@@ -2335,6 +2437,7 @@ export function ChatDetail({
           }
           return;
         }
+        rememberRecordOpener();
         tabs.open(
           {
             kind: "record",
@@ -2350,7 +2453,14 @@ export function ChatDetail({
       }
       outerOpenTicket?.(reference, options);
     },
-    [chatRecordTabsEnabled, mainTabs, outerOpenInAll, outerOpenTicket, tabs],
+    [
+      chatRecordTabsEnabled,
+      mainTabs,
+      outerOpenInAll,
+      outerOpenTicket,
+      rememberRecordOpener,
+      tabs,
+    ],
   );
   const openPlanFromChat = useCallback(
     (planId: string, options?: RecordClickOptions) => {
@@ -2373,6 +2483,7 @@ export function ChatDetail({
           }
           return;
         }
+        rememberRecordOpener();
         tabs.open(
           {
             kind: "record",
@@ -2387,7 +2498,13 @@ export function ChatDetail({
       }
       outerOpenPlan?.(planId, options);
     },
-    [chatRecordTabsEnabled, mainTabs, outerOpenPlan, tabs],
+    [
+      chatRecordTabsEnabled,
+      mainTabs,
+      outerOpenPlan,
+      rememberRecordOpener,
+      tabs,
+    ],
   );
   const [treeStateChatId, setTreeStateChatId] = useState(id);
   const [treeState, setTreeState] = useState<AgentTreeState>(() => ({
@@ -2462,6 +2579,7 @@ export function ChatDetail({
       );
       const title =
         options?.title?.trim() || linked?.title?.trim() || "Document";
+      rememberRecordOpener();
       tabs.open(
         { kind: "document", id: documentId, title },
         {
@@ -2471,16 +2589,14 @@ export function ChatDetail({
       );
       mainTabs?.registry.setPanelOpen(true);
     },
-    [snapshot?.chat.links, tabs, mainTabs],
+    [snapshot?.chat.links, tabs, mainTabs, rememberRecordOpener],
   );
 
-  const activeChatDocumentId = useMemo(() => {
-    if (!tabsPanelOpen || !tabsSnapshot.active) return null;
-    const activeTab = tabsSnapshot.open.find(
-      (tab) => tab.key === tabsSnapshot.active,
-    );
-    return activeTab?.kind === "document" ? activeTab.id : null;
-  }, [tabsPanelOpen, tabsSnapshot.active, tabsSnapshot.open]);
+  const activeTab = tabsPanelOpen
+    ? tabsSnapshot.open.find((tab) => tab.key === tabsSnapshot.active)
+    : undefined;
+  const activeChatDocumentId =
+    activeTab?.kind === "document" ? activeTab.id : null;
 
   const compactLinks = useNarrowPane(layout, 561);
   const narrowLinksViewport = useNarrowLinksViewport();
@@ -2522,12 +2638,90 @@ export function ChatDetail({
   if (!tabsPanelOpen && inspectorMaximized) {
     setInspectorMaximized(false);
   }
-  const maximized = visible && tabsPanelOpen && inspectorMaximized;
-  const pendingRestoreRef = useRef<"back" | "close" | null>(null);
+  const singlePaneTabs =
+    tabsPanelOpen &&
+    remainingMainWidth(layoutWidth, true, panelWidth, 0) < MIN_MAIN_WIDTH;
+  const maximized = tabsPanelOpen && (singlePaneTabs || inspectorMaximized);
+  function returnFromTabs(
+    destination: "return-from-tabs" | "review-draft" = "return-from-tabs",
+  ) {
+    pendingRestoreRef.current =
+      besideTicket && destination === "return-from-tabs" ? null : destination;
+    setTabsPanelOpen(false);
+    besideTicket?.onClose("dismiss");
+  }
+  function toggleTabsLayout() {
+    if (singlePaneTabs) returnFromTabs();
+    else setInspectorMaximized((current) => !current);
+  }
+  function closeTab(key: string) {
+    tabs.close(key);
+    if (
+      tabsPanelOpen &&
+      !besideTicket?.reference &&
+      tabs.snapshot().open.length === 0
+    ) {
+      returnFromTabs();
+    }
+  }
+  useTabsShortcuts({
+    enabled: visible && !beside && Boolean(snapshot),
+    panelOpen: tabsPanelOpen,
+    hasActiveTab:
+      tabsSnapshot.open.length > 0 || Boolean(besideTicket?.reference),
+    tabCount: tabsSnapshot.open.length + (besideTicket?.reference ? 1 : 0),
+    ...terminalShortcuts(tabs, {
+      folder: snapshot?.chat.folder.path,
+      openPanel: () => mainTabs?.registry.setPanelOpen(true),
+    }),
+    onCloseActiveTab: () => {
+      const current = tabs.snapshot();
+      const activeKey = current.active ?? current.open[0]?.key ?? null;
+      if (!activeKey) {
+        if (besideTicket?.reference) {
+          besideTicket.onClose("dismiss");
+        }
+        return;
+      }
+      closeTab(activeKey);
+    },
+    onSelectTabIndex: (index) => {
+      const current = tabs.snapshot();
+      const target = current.open[index];
+      if (target) {
+        tabs.select(target.key);
+      }
+    },
+  });
   useLayoutEffect(() => {
     if (inspecting) return;
     const pendingRestore = pendingRestoreRef.current;
     if (!pendingRestore) return;
+    if (pendingRestore === "review-draft") {
+      pendingRestoreRef.current = null;
+      const composer = layout.current?.querySelector<HTMLTextAreaElement>(
+        ".chat-pane form.chat-composer textarea",
+      );
+      if (composer) {
+        composer.focus({ preventScroll: true });
+        composer.setSelectionRange(
+          composer.value.length,
+          composer.value.length,
+        );
+      }
+      return;
+    }
+    if (pendingRestore === "return-from-tabs") {
+      // The Chat list restores its split width on the first frame after Tabs closes.
+      const focusAtReturn = document.activeElement;
+      let frame = window.requestAnimationFrame(() => {
+        frame = window.requestAnimationFrame(() => {
+          pendingRestoreRef.current = null;
+          restoreFileFocus(focusAtReturn);
+        });
+      });
+      return () => window.cancelAnimationFrame(frame);
+    }
     if (pendingRestore === "back") {
       // The inspector drawer and the details rail use different breakpoints.
       const frame = window.requestAnimationFrame(() => {
@@ -2576,21 +2770,16 @@ export function ChatDetail({
     [chat, approvalCount],
   );
   const toggleSignal = !detailsOpen ? rawToggleSignal : null;
+  // The dot is for the person only: a question or an approval, never a failure.
   const anyNeedsAttention = Boolean(
     !detailsOpen &&
     chat &&
     (approvalCount > 0 ||
-      toggleSignal?.signal === "attention" ||
       chat.activity === "waiting" ||
-      chat.activity === "failed" ||
-      chat.activity === "interrupted" ||
+      chat.problem?.kind === "uncertain_delivery" ||
       items?.some(
         (item) => item.kind === "request" && item.state === "pending",
-      ) ||
-      agents?.some(
-        (agent) => agent.status === "failed" || agent.status === "lost",
-      ) ||
-      backgroundTasks?.some((task) => task.state === "failed")),
+      )),
   );
   function closeSidebar() {
     if (detailsDocked) setDockedPreference(false);
@@ -2767,7 +2956,7 @@ export function ChatDetail({
     () => {
       if (maximized) {
         if (dispatchInspectorEscape(layout.current)) return;
-        setInspectorMaximized(false);
+        toggleTabsLayout();
       } else if (drawerOpen) {
         closeSidebar();
       } else {
@@ -2794,7 +2983,7 @@ export function ChatDetail({
       event.preventDefault();
       if (maximized) {
         if (dispatchInspectorEscape(layout.current)) return;
-        setInspectorMaximized(false);
+        toggleTabsLayout();
       } else if (find.search !== null) {
         closeFind();
       }
@@ -2902,7 +3091,14 @@ export function ChatDetail({
                     className="chat-spin"
                     aria-hidden="true"
                   />
-                  <span>Working</span>
+                  <span>
+                    {chat?.problem?.kind === "stop_unconfirmed" &&
+                    !chat.problem.past
+                      ? "Stop not confirmed"
+                      : chat?.stopping
+                        ? "Stopping"
+                        : "Working"}
+                  </span>
                 </span>
               )}
               {/* A slow history save, beside the title where nothing moves;
@@ -2948,6 +3144,7 @@ export function ChatDetail({
           {!view && chat?.retention === "archived" && (
             <Button
               size="sm"
+              data-retention-action="unarchive"
               onClick={() =>
                 retain("unarchive the Chat", () => client.unarchive(id))
               }
@@ -2958,6 +3155,7 @@ export function ChatDetail({
           {!view && chat?.retention === "trashed" && (
             <Button
               size="sm"
+              data-retention-action="restore"
               onClick={() =>
                 retain("restore the Chat", () => client.restore(id))
               }
@@ -3059,7 +3257,7 @@ export function ChatDetail({
                     : setSidebarPreference(!detailsOpen)
                 }
               >
-                <List aria-hidden="true" />
+                <DesktopIcon name="List" />
                 {anyNeedsAttention && <StatusDot tone="attention" size={6} />}
               </IconButton>
               <IconButton
@@ -3096,11 +3294,10 @@ export function ChatDetail({
                   if (besideTicket && tabsPanelOpen) {
                     besideTicket.onClose("dismiss");
                   }
-                  tabs.setPanelOpen(nextOpen);
-                  mainTabs?.registry.setPanelOpen(nextOpen);
+                  setTabsPanelOpen(nextOpen);
                 }}
               >
-                <PanelRight aria-hidden="true" />
+                <DesktopIcon name="PanelRight" />
                 {(runningTerminals > 0 ||
                   mainTabs?.extensions.hasRunningTerminal?.({
                     kind: "chat",
@@ -3163,6 +3360,7 @@ export function ChatDetail({
               tray={{
                 items: snapshot.items,
                 target: requestTarget,
+                onBack: () => goToAncestor(null),
                 onReview: (agent, requestId) => {
                   if (agent)
                     openers.current.set(agent, { from, row: "needs-you" });
@@ -3291,10 +3489,16 @@ export function ChatDetail({
           width={panelWidth}
           canvasWidth={layoutWidth}
           expanded={maximized}
+          returnTo={singlePaneTabs ? snapshot.chat.title : undefined}
           onWidthChange={setPreferredPanelWidth}
-          onToggleExpand={() => setInspectorMaximized((current) => !current)}
+          onToggleExpand={toggleTabsLayout}
+          onCloseTab={closeTab}
+          onShowReviewDraft={
+            singlePaneTabs ? () => returnFromTabs("review-draft") : undefined
+          }
           besideTicket={besideTicket}
           allowFloatingComposer={
+            !singlePaneTabs &&
             !view &&
             Boolean(chat?.has_composer) &&
             chat?.retention !== "trashed"
@@ -3311,10 +3515,7 @@ export function ChatDetail({
               id,
               ...(chat?.title && { label: chat.title }),
             },
-            openPanel: () => {
-              tabs.setPanelOpen(true);
-              mainTabs.registry.setPanelOpen(true);
-            },
+            openPanel: () => setTabsPanelOpen(true),
           })}
           emptyState={mainTabs?.extensions.emptyState}
         />
@@ -3349,7 +3550,7 @@ export function ChatDetail({
                   if (dispatchInspectorEscape(layout.current)) {
                     return;
                   }
-                  setInspectorMaximized(false);
+                  toggleTabsLayout();
                 }
                 return;
               }

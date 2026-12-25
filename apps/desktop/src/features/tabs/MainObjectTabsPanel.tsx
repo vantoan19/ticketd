@@ -1,4 +1,4 @@
-import { FileText, Layers, Ticket } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   useCallback,
   useContext,
@@ -54,7 +54,7 @@ function LiveTicketTabIcon({
   if (status) {
     return <StatusIcon status={status} size={15} decorative />;
   }
-  return <Ticket size={15} aria-hidden="true" />;
+  return <DesktopIcon name="Ticket" />;
 }
 
 /** Ticket tab icon: shows the live ticket status glyph when available, falling back to a Ticket icon. */
@@ -77,22 +77,34 @@ export function TicketTabIcon({
   if (fallbackStatus) {
     return <StatusIcon status={fallbackStatus} size={15} decorative />;
   }
-  return <Ticket size={15} aria-hidden="true" />;
+  return <DesktopIcon name="Ticket" />;
+}
+
+/** A ticket's reference and its live title, for the All tabs list. */
+export function TicketListName({ reference }: { reference: string }) {
+  const title = useTicket(reference).value?.title;
+  return (
+    <>
+      <span className="tabs-list-ref">{reference}</span>
+      {title}
+    </>
+  );
 }
 
 function defaultTabIcon(tab: OwnerTab): ReactNode {
   switch (tab.kind) {
     case "attachment":
     case "file":
-      return <FileText size={15} />;
+      return <DesktopIcon name="FileText" size={15} />;
     case "record":
       if (tab.recordKind === "ticket") {
         return <TicketTabIcon reference={tab.reference ?? tab.id} />;
       }
-      if (tab.recordKind === "plan") return <Layers size={15} />;
-      return <FileText size={15} />;
+      if (tab.recordKind === "plan")
+        return <DesktopIcon name="Layers" size={15} />;
+      return <DesktopIcon name="FileText" size={15} />;
     default:
-      return <FileText size={15} />;
+      return <DesktopIcon name="FileText" size={15} />;
   }
 }
 
@@ -237,6 +249,7 @@ function renderTabStage(
   store: OwnerTabs,
   extensions: MainObjectTabsExtensions,
   runtimeStage: (tab: OwnerTab, active: boolean) => ReactNode,
+  setTabUnsaved: (key: string, unsaved: boolean) => void,
 ): ReactNode {
   if (tab.kind === "record" && tab.recordKind === "document") {
     return (
@@ -247,6 +260,7 @@ function renderTabStage(
         preview={tab.preview}
         currentTicket={owner.kind === "ticket" ? owner.id : null}
         onKeepPreview={() => store.keep(tab.key)}
+        onUnsavedChange={(next) => setTabUnsaved(tab.key, next)}
         onTitleChange={(nextTitle) => {
           store.update(tab.key, (current) =>
             current.title === nextTitle
@@ -294,6 +308,7 @@ export function MainObjectTabsPanel({
   width,
   canvasWidth,
   expanded,
+  returnTo,
   onWidthChange,
   onToggleExpand,
   onRestoreExpanded,
@@ -305,6 +320,7 @@ export function MainObjectTabsPanel({
   width: number;
   canvasWidth: number;
   expanded: boolean;
+  returnTo?: string | undefined;
   onWidthChange: (width: number) => void;
   onToggleExpand: () => void;
   onRestoreExpanded?: (() => void) | undefined;
@@ -337,7 +353,8 @@ export function MainObjectTabsPanel({
     },
   });
 
-  const { tabItem } = runtime;
+  const { tabItem, unsaved } = runtime;
+  const hasReads = useContext(ReadsContext) !== null;
   const items = useMemo<TabsPanelItem[]>(
     () =>
       tabState.open.map((tab) => {
@@ -347,14 +364,20 @@ export function MainObjectTabsPanel({
           title: tab.title,
           preview: tab.preview,
           icon: defaultTabIcon(tab),
+          ...(tab.kind === "record" &&
+            tab.recordKind === "ticket" &&
+            hasReads && {
+              listName: <TicketListName reference={tab.reference ?? tab.id} />,
+            }),
           ...(tooltip && {
             tooltip: tooltip.content,
             ...(tooltip.always && { tooltipAlways: true }),
           }),
           ...tabItem(tab),
+          ...(unsaved[tab.key] && { mark: "unsaved" as const }),
         };
       }),
-    [tabState.open, tabItem],
+    [tabState.open, tabItem, unsaved, hasReads],
   );
 
   const activeKey = tabState.active ?? items[0]?.key ?? null;
@@ -444,6 +467,8 @@ export function MainObjectTabsPanel({
         width={width}
         canvasWidth={canvasWidth}
         expanded={expanded}
+        returnTo={returnTo}
+        keepExpand
         onToggleExpand={onToggleExpand}
         onResizeWidth={onWidthChange}
         newTabControl={newTabControl}
@@ -485,6 +510,7 @@ export function MainObjectTabsPanel({
                     store,
                     extensions,
                     runtime.renderStage,
+                    runtime.setTabUnsaved,
                   )}
                 </div>
               );

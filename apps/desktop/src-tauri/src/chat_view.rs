@@ -9,9 +9,9 @@ use ticketd_chat_host::attention::{self, Asking, Facts, Rank, Status};
 use ticketd_chat_host::conditions::ChatProblemKind;
 use ticketd_chat_host::{
     AGENT_CHANGES_RECORD_NAME, Activity, ApprovalDecision, CONTEXT_RECORD_NAME, ChatLive,
-    ChatProblem, FileTargets, InteractionKind, OmittedFiles, ProblemKind, ReadAction, RunAction,
-    SearchScope, StepAction, StepOutcomeOverride, StopState, ToolEvidence, ToolStep, TurnEnding,
-    WebAction, read_tool_steps,
+    ChatProblem, FileTargets, InteractionKind, OmittedFiles, ProblemKind, QuestionOption,
+    ReadAction, RunAction, SearchScope, StepAction, StepOutcomeOverride, StopState, ToolEvidence,
+    ToolStep, TurnEnding, WebAction, read_tool_steps,
 };
 pub use ticketd_core::SubAgentLinkedTicket;
 use ticketd_core::harnesses::{ResumePolicy, descriptor};
@@ -262,7 +262,21 @@ pub struct RequestOption {
     pub label: String,
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+}
+
+/// One part of a question that has several, or that allows several answers.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RequestPart {
+    pub id: String,
+    pub prompt: String,
+    /// Empty when the answer is written.
+    pub options: Vec<RequestOption>,
+    pub multi_select: bool,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -370,6 +384,10 @@ pub enum Item {
         reason: Option<String>,
         options: Vec<RequestOption>,
         free_text: bool,
+        #[cfg_attr(test, ts(optional))]
+        /// A pending question's parts, when one choice or one text cannot answer it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        parts: Option<Vec<RequestPart>>,
         state: &'static str,
         outcome: Option<String>,
         /// For an answered question, the answer as given.
@@ -404,6 +422,10 @@ pub enum Item {
         /// For `sub_agents_stopped`: how many.
         #[serde(skip_serializing_if = "Option::is_none")]
         count: Option<i64>,
+        #[cfg_attr(test, ts(optional))]
+        /// A turn that failed at the provider's usage limit: a stop, not a failure.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        usage_limit: Option<bool>,
     },
     Session {
         id: String,
@@ -882,6 +904,10 @@ pub struct Summary {
     /// The current Main Chat Step, when the harness reports one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current_step: Option<String>,
+    /// When the usage limit behind the Chat's problem resets, in seconds since the Unix epoch.
+    #[cfg_attr(test, ts(as = "Option<u32>", optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit_resets_at: Option<i64>,
     pub muted: bool,
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1740,6 +1766,17 @@ fn approval_option(decision: ApprovalDecision) -> RequestOption {
     RequestOption {
         id: id.to_owned(),
         label: label.to_owned(),
+        description: None,
+        warning: None,
+    }
+}
+
+/// A question's choice: its words are its id.
+fn written_option(option: &QuestionOption) -> RequestOption {
+    RequestOption {
+        id: option.label.clone(),
+        label: option.label.clone(),
+        description: option.description.clone(),
         warning: None,
     }
 }
@@ -1924,30 +1961,39 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
                 .map(|option| RequestOption {
                     id: option.id.clone(),
                     label: option.label.clone(),
+                    description: None,
                     warning: option.warning.clone(),
                 })
                 .collect(),
             false,
         ),
         Some(InteractionKind::Question { questions }) => match questions.as_slice() {
-            [question] if !question.options.is_empty() => (
-                question
-                    .options
-                    .iter()
-                    .map(|option| RequestOption {
-                        id: option.clone(),
-                        label: option.clone(),
-                        warning: None,
-                    })
-                    .collect(),
-                false,
-            ),
-            // ponytail: several questions in one request are answered with one text,
-            // given as the answer to each. Give each question its own answer when the
-            // Chat screens can show more than one.
-            _ => (Vec::new(), true),
+            [question] if question.options.is_empty() => (Vec::new(), true),
+            // Both harnesses take written words where they offer choices.
+            [question] if !question.multi_select => {
+                (question.options.iter().map(written_option).collect(), true)
+            }
+            _ => (Vec::new(), false),
         },
         None => (Vec::new(), false),
+    };
+    let parts = match asked.map(|request| &request.kind) {
+        Some(InteractionKind::Question { questions }) => match questions.as_slice() {
+            [] => None,
+            [question] if question.options.is_empty() || !question.multi_select => None,
+            _ => Some(
+                questions
+                    .iter()
+                    .map(|question| RequestPart {
+                        id: question.id.clone(),
+                        prompt: question.prompt.clone(),
+                        options: question.options.iter().map(written_option).collect(),
+                        multi_select: question.multi_select,
+                    })
+                    .collect(),
+            ),
+        },
+        _ => None,
     };
     let response = interaction
         .response
@@ -1970,6 +2016,7 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
             .filter(|reason| !reason.is_empty()),
         options,
         free_text,
+        parts,
         state,
         outcome,
         answer: response.filter(|_| !approval).map(str::to_owned),
@@ -2310,6 +2357,7 @@ pub fn item(
                     turn_id: None,
                     owner: None,
                     count: None,
+                    usage_limit: None,
                 },
             }
         }
@@ -2395,7 +2443,16 @@ pub fn item(
             }
         }
         ChatItem::Turn(turn) => {
-            let (reason, message) = match TurnEnding::of(turn)? {
+            let ending = TurnEnding::of(turn)?;
+            let usage_limit = matches!(
+                ending,
+                TurnEnding::Failed {
+                    kind: ProblemKind::QuotaExhausted,
+                    ..
+                }
+            )
+            .then_some(true);
+            let (reason, message) = match ending {
                 TurnEnding::Completed => return None,
                 // ticketd stopped it, whether or not the harness reported the turn.
                 TurnEnding::StoppedByTicketd(stop) => (stop.marker(), None),
@@ -2420,6 +2477,7 @@ pub fn item(
                 turn_id: Some(turn.id.clone()),
                 owner: None,
                 count: None,
+                usage_limit,
             }
         }
         // The call that started a sub-agent is told by the sub-agent's own row.
@@ -2527,6 +2585,7 @@ pub fn item(
             turn_id: None,
             owner: None,
             count: notice.sub_agents_stopped,
+            usage_limit: None,
         },
         ChatItem::Notice(notice) => Item::Marker {
             id: notice.id.clone(),
@@ -2541,6 +2600,7 @@ pub fn item(
             turn_id: None,
             owner: None,
             count: None,
+            usage_limit: None,
         },
     })
 }
@@ -2757,6 +2817,7 @@ fn sub_agent_run_items(run: &ChatSubAgentRun, chat: &Chat, tracker: &Tracker) ->
             turn_id: Some(this_run),
             owner: Some(native.to_owned()),
             count: None,
+            usage_limit: None,
         });
     }
     items
@@ -3635,6 +3696,10 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         activity,
         needs_you: status.rank.needs_you(),
         problem_past: problem.as_ref().is_some_and(|problem| problem.past),
+        limit_resets_at: problem
+            .as_ref()
+            .filter(|problem| problem.kind == ChatProblemKind::UsageLimit)
+            .and_then(|problem| problem.resets_at),
         problem: problem.map(|problem| problem.kind),
         interruption,
         first_change,
@@ -3676,6 +3741,7 @@ pub fn sub_agent_summary<'a>(
     row.legacy_ticket_request = None;
     row.interruption = None;
     row.problem = None;
+    row.limit_resets_at = None;
     row.problem_past = false;
     row.status.unseen = false;
     row.status.detail = None;
@@ -3760,7 +3826,9 @@ mod tests {
     use serde_json::json;
     use ticketd_chat_host::Activity;
     use ticketd_chat_host::attention;
-    use ticketd_chat_host::{ApprovalDecision, STOPPED_BY_TICKETD, StopReason, TurnEnding};
+    use ticketd_chat_host::{
+        ApprovalDecision, ProblemKind, STOPPED_BY_TICKETD, StopReason, TurnEnding,
+    };
     use ticketd_core::{BackgroundTaskKind, ChatSessionOrigin};
     use ticketd_core::{ChatItem, ChatOwner, ChatTurnStarter};
 
@@ -5047,6 +5115,33 @@ mod tests {
             assert_eq!(marker(&record), expected);
             assert_eq!(outcome(&record), ("quit", 1));
         }
+
+        // The stored failure kind, not the wording, says a turn ran into a usage limit.
+        let mut limited = ended(&TurnEnding::Failed {
+            kind: ProblemKind::QuotaExhausted,
+            message: Some("Try again later.".to_owned()),
+            resets_at: None,
+        });
+        if let ChatItem::Turn(turn) = &mut limited {
+            turn.problem = Some("quota_exhausted".to_owned());
+        }
+        assert!(matches!(
+            items(
+                &limited,
+                &chat(None),
+                &ChatLive::idle(),
+                None,
+                &Tracker::default()
+            )
+            .as_slice(),
+            [
+                _,
+                Item::Marker {
+                    usage_limit: Some(true),
+                    ..
+                }
+            ]
+        ));
     }
 
     /// The marker names are a closed set shared with the frontend, which keeps its own

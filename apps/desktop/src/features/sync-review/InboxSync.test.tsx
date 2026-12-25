@@ -20,6 +20,7 @@ import {
   type Notice,
 } from "@/lib/sync-review-api";
 import { Inbox } from "@/features/tickets/Inbox";
+import type { PlaceStore } from "@/app/navigation";
 import { chatSummarySchema } from "@/features/chats/client";
 import { InboxTriageProvider } from "@/features/tickets/InboxTriageProvider";
 import {
@@ -113,6 +114,28 @@ test("a conflict is an Inbox entry that opens the comparison", async () => {
   expect(syncReview.setRead).toHaveBeenCalledWith(["guid-12"], true);
 });
 
+test("more than three conflicts share a group that opens the rest and reviews all", async () => {
+  vi.mocked(syncReview.conflicts).mockResolvedValue(
+    [1, 2, 3, 4].map((n) => ({
+      ...conflict,
+      id: `guid-${n}`,
+      title: `Record ${n}`,
+      detected_at: hours(n),
+    })),
+  );
+  open();
+  const group = within(
+    await screen.findByRole("region", {
+      name: /Changed on two computers/,
+    }),
+  );
+  expect(group.getAllByRole("listitem")).toHaveLength(3);
+  fireEvent.click(group.getByRole("button", { name: "Show 1 more" }));
+  expect(group.getAllByRole("listitem")).toHaveLength(4);
+  fireEvent.click(group.getByRole("button", { name: "Review all…" }));
+  expect(screen.getByRole("dialog", { name: "Review changes" })).toBeTruthy();
+});
+
 test.each([
   { outcome: "removes its row when no fields remain", newField: false },
   {
@@ -179,8 +202,13 @@ test.each([
     name: "Description from this desktop",
   });
   if (newField) conflicts = [conflict, other, arriving];
-  fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Save and next" }),
+  );
 
+  // The next record opens in the same dialog.
+  await within(dialog).findByText(new RegExp(other.title));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Later" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   if (newField) {
     expect(
@@ -326,12 +354,26 @@ test("a file notice opened during triage leaves no earlier entry's card or Chat 
       </>
     );
   }
-  render(
-    <InboxTriageProvider active>
-      <Inbox revision={0} select={select} onBrowse={vi.fn()} />
+  let saved: unknown;
+  const places: PlaceStore = {
+    recall: (() => saved) as PlaceStore["recall"],
+    remember: (_destination, _key, value) => {
+      saved = value;
+    },
+    forget: () => {
+      saved = undefined;
+    },
+  };
+  const view = () => (
+    <InboxTriageProvider
+      active
+      onDismiss={() => places.forget("inbox", "inbox")}
+    >
+      <Inbox revision={0} select={select} onBrowse={vi.fn()} places={places} />
       <Triage />
-    </InboxTriageProvider>,
+    </InboxTriageProvider>
   );
+  const opened = render(view());
   fireEvent.click(await screen.findByText("Ordinary"));
   expect(screen.getByLabelText("Triage selection").textContent).toBe("entry:1");
   fireEvent.click(screen.getByRole("button", { name: "Open its Chat" }));
@@ -343,6 +385,12 @@ test("a file notice opened during triage leaves no earlier entry's card or Chat 
   expect(select).toHaveBeenLastCalledWith("T-MW21");
   expect(screen.getByLabelText("Triage selection").textContent).toBe("none");
   expect(screen.getByLabelText("Triage Chat").textContent).toBe("none");
+
+  opened.unmount();
+  render(view());
+  await screen.findByText("Ordinary");
+  await act(async () => {});
+  expect(screen.getByLabelText("Triage selection").textContent).toBe("none");
 });
 
 test("a replaced file and a record too large to sync are worded as what they are", async () => {
@@ -503,18 +551,23 @@ test("file notices of an S3 binding name the object and the bucket, not Drive", 
   expect(document.body.textContent).not.toMatch(/drive/i);
 });
 
-test("pending initial sync review read never flashes caught up before settling", async () => {
+test("the Inbox shows its empty state only after both initial sync review reads settle", async () => {
   const conflicts = deferred<ConflictSummary[]>();
   const noticesDeferred = deferred<Notice[]>();
+  const settledMessage = "You're all caught up";
   vi.mocked(syncReview.conflicts).mockReturnValue(conflicts.promise);
   vi.mocked(syncReview.notices).mockReturnValue(noticesDeferred.promise);
 
   open();
   await act(async () => {});
-  expect(screen.queryByText("You're all caught up")).toBeNull();
+  expect(screen.queryByText(settledMessage)).toBeNull();
 
   await act(async () => {
     conflicts.resolve([]);
+  });
+  expect(screen.queryByText(settledMessage)).toBeNull();
+
+  await act(async () => {
     noticesDeferred.resolve([]);
   });
   expect(await screen.findByText("You're all caught up")).toBeTruthy();

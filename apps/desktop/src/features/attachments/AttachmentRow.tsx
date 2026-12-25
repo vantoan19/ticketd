@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { Ellipsis } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Badge } from "@/components/ui/badge";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import {
@@ -58,6 +58,7 @@ export function AttachmentRow({
   availabilityKnown,
   thumbnailStorage,
   open,
+  crowded = false,
   roving,
   onOpen,
   onRename,
@@ -79,6 +80,8 @@ export function AttachmentRow({
   availabilityKnown: boolean;
   thumbnailStorage: ThumbnailAvailability;
   open: boolean;
+  /** Hundreds of files: every row keeps to one line, the open one too. */
+  crowded?: boolean;
   roving: GroupedListItemProps;
   onOpen: () => void;
   onRename: () => void;
@@ -113,7 +116,16 @@ export function AttachmentRow({
       ? file.uploaded_copy
         ? "Uploaded copy"
         : "Google Drive"
-      : notDownloaded
+      : null;
+  const failed = notDownloaded && Boolean(availability?.failure);
+  // The state of this computer's copy comes first, so it is never the part cut off.
+  const copy = downloading
+    ? availability.progress === null
+      ? "Downloading"
+      : `Downloading ${availability.progress}%`
+    : failed
+      ? "Download failed"
+      : notDownloaded && file.kind !== "external_reference"
         ? "Not downloaded"
         : null;
   const thumbnail = useNearStill(file, "picture-or-pdf", thumbnailStorage);
@@ -124,12 +136,7 @@ export function AttachmentRow({
   const time = addedAt ? listTime(addedAt) : null;
   const family =
     "family" in row ? row.family : fileType(file.original_filename).family;
-  const facts = [
-    family !== "image" && fileCaption(file, pages),
-    downloading ? "Downloading…" : storage,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const facts = [fileCaption(file, pages), storage].filter(Boolean).join(" · ");
   const ticketHome = "home" in row && row.home?.kind === "ticket";
   const captionId = useId();
   const unread = !row.opened;
@@ -201,6 +208,8 @@ export function AttachmentRow({
             />
             <span className="attachment-mrow-text">
               <FittedFilename
+                single
+                wrap={open && !crowded}
                 className="attachment-mrow-name"
                 name={file.display_name}
                 query={query}
@@ -227,7 +236,20 @@ export function AttachmentRow({
                 )}
                 {time && (facts || context) ? " " : null}
                 {facts && (
-                  <span className="attachment-mrow-facts">{facts}</span>
+                  <span className="attachment-mrow-facts">
+                    {copy && (
+                      <>
+                        <span
+                          className="attachment-mrow-copy"
+                          data-tone={failed ? "bad" : undefined}
+                        >
+                          {copy}
+                        </span>
+                        {" · "}
+                      </>
+                    )}
+                    {facts}
+                  </span>
                 )}
                 {context && facts ? " " : null}
                 {context && (
@@ -259,6 +281,17 @@ export function AttachmentRow({
               <LibraryRowTags tags={tags} {...(sectionTag && { sectionTag })} />
             </span>
           )}
+          {failed && (
+            <button
+              type="button"
+              className="attachment-mrow-retry"
+              aria-label={`Retry ${file.display_name}`}
+              tabIndex={-1}
+              onClick={onDownload}
+            >
+              Retry
+            </button>
+          )}
           <span className="attachment-mrow-actions">
             <DropdownMenu open={actionsOpen} onOpenChange={setActionsOpen}>
               <DropdownMenuTrigger asChild>
@@ -269,7 +302,7 @@ export function AttachmentRow({
                   size="icon-row-action"
                   tabIndex={-1}
                 >
-                  <Ellipsis />
+                  <DesktopIcon name="Ellipsis" />
                 </IconButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent

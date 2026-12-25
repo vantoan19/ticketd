@@ -1,3 +1,4 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { quoteOf } from "./update-quote";
 import { providerName } from "@/lib/api/sources";
 import { useSources } from "@/features/settings/sources/use-sources";
@@ -31,6 +32,7 @@ import {
   useSyncExternalStore,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import { LazyMarkdownEditor } from "@/features/markdown/LazyMarkdownEditor";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
@@ -40,6 +42,7 @@ import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Card } from "@/components/ui/card";
 import { Kbd } from "@/components/ui/kbd";
+import { Count } from "@/components/ui/count";
 import { Clamp } from "@/components/ui/disclosure";
 import { Time } from "@/components/ui/time";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -64,22 +67,7 @@ import {
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { useCopyText } from "@/components/ui/use-copy-text";
-import {
-  ArrowUpRight,
-  Bot,
-  ChevronDown,
-  Copy,
-  FileText,
-  History,
-  Link2,
-  MessageSquare,
-  MoreHorizontal,
-  Pencil,
-  Plus,
-  Reply,
-  Trash2,
-  X,
-} from "lucide-react";
+import { Bot, MessageSquare } from "@/lib/icons";
 import { m } from "motion/react";
 import { Presence } from "@/components/ui/motion";
 import { exitTransition } from "@/lib/motion-tokens";
@@ -111,7 +99,13 @@ import { ActivityScrollSection } from "./ActivityScrollSection";
 import { z } from "zod";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { editedUpdateFills, useOpenTicket } from "./open-ticket";
-import { updateClampLines } from "./update-clamp";
+import { UpdatePictures } from "./UpdatePictures";
+import {
+  lonePictureCount,
+  splitGallery,
+  updateClampLines,
+} from "./update-clamp";
+import { dayHeadings } from "./update-days";
 import { NewUpdateDot } from "./NewUpdateDot";
 import { LatestUpdateSpineNode } from "./LatestUpdate";
 import { isNewUpdate } from "./ticket-seen-time";
@@ -132,11 +126,13 @@ type Draft = {
   details: string | null;
   /** The id of an existing Document attached to the update, or "". */
   support: string;
+  replyTo?: string | undefined;
 };
 const recoveryDraftSchema = z.object({
   brief: z.string(),
   details: z.string().nullable(),
   support: z.string(),
+  replyTo: z.string().optional(),
 });
 const editDraftSchema = z.object({
   id: z.string(),
@@ -201,11 +197,15 @@ function parseDraft(raw: string): Draft {
   try {
     const value: unknown = JSON.parse(raw);
     if (typeof value === "object" && value !== null && "brief" in value) {
-      const { brief, details, support } = value as Record<string, unknown>;
+      const { brief, details, support, replyTo } = value as Record<
+        string,
+        unknown
+      >;
       return {
         brief: typeof brief === "string" ? brief : "",
         details: typeof details === "string" ? details : null,
         support: typeof support === "string" ? support : "",
+        replyTo: typeof replyTo === "string" ? replyTo : undefined,
       };
     }
   } catch {
@@ -221,6 +221,7 @@ function loadDraft(reference: string): Draft {
     brief: base?.brief ?? "",
     details: base?.details ?? localValue(legacyDetailKey(reference)),
     support: base?.support || (localValue(legacySupportKey(reference)) ?? ""),
+    replyTo: base?.replyTo,
   };
 }
 
@@ -228,7 +229,6 @@ const hasDraft = (draft: Draft) =>
   draft.brief !== "" || draft.details !== null || draft.support !== "";
 
 type ActivityProps = {
-  foldEmpty?: boolean;
   /** The view shown until the person picks one: a Tab opens on All. */
   defaultView?: ActivityView;
   composeOnOpen?: boolean;
@@ -271,7 +271,6 @@ function RecoveredActivity({
   latestNoteId,
   representedUpdate,
   seenTime = null,
-  foldEmpty = false,
   composeOnOpen = false,
   defaultView = "updates",
 }: ActivityProps) {
@@ -408,7 +407,7 @@ function RecoveredActivity({
     };
   }, [ticketId, recovery]);
   function clearDraft() {
-    updateDraft({ brief: "", details: null, support: "" });
+    updateDraft({ brief: "", details: null, support: "", replyTo: undefined });
     if (recovery.active) {
       void recovery.put(requestKey, null, []).catch(() => {});
       return;
@@ -451,7 +450,16 @@ function RecoveredActivity({
   // Bumped to put the caret in the update editor / the new Details editor.
   const [focusUpdate, setFocusUpdate] = useState(composeOnOpen ? 1 : 0);
   const [focusDetails, setFocusDetails] = useState(false);
+  const [pending, setPending] = useState(false);
   const replied = useRef(false);
+  const replyTrigger = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (composing || pending || !active || !replyTrigger.current) return;
+    const trigger = replyTrigger.current;
+    replyTrigger.current = null;
+    if (trigger.isConnected) trigger.focus();
+    else composerRef.current?.querySelector("button")?.focus();
+  }, [active, composing, pending]);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const openDocument = useContext(DocumentNavigation);
   useEffect(() => {
@@ -481,30 +489,32 @@ function RecoveredActivity({
       .put(`activity-edit:${ticketId}`, edit, edit ? [edit.content] : [])
       .catch(() => {});
   }, [edit, recovery, ticketId]);
-  const [pending, setPending] = useState(false);
   const busy = useRef(false);
   function startDetails() {
     setDetails("");
     setPicking(false);
     setFocusDetails(true);
   }
-  /** Replies start from a quote of the update, in the same composer. */
-  function reply(brief: string) {
-    const base = hasVisibleText(draft) ? `${draft.trimEnd()}\n\n` : "";
+  function reply(brief: string, id?: string, trigger?: HTMLElement | null) {
+    if (busy.current) return;
+    if (!id || id !== saved.replyTo || !hasVisibleText(draft)) {
+      const base = hasVisibleText(draft) ? `${draft.trimEnd()}\n\n` : "";
+      updateDraft({ brief: `${base}> Re: ${quoteOf(brief)}\n\n`, replyTo: id });
+    }
+    replyTrigger.current =
+      trigger ?? (id ? (section.current?.replyButton(id) ?? null) : null);
     setComposing(true);
-    setDraft(`${base}> Re: ${quoteOf(brief)}\n\n`);
+    setFocusUpdate((count) => count + 1);
     replied.current = true;
-    // The composer may be far above the row replied to.
-    window.requestAnimationFrame(() => {
-      if (composerRef.current) revealInDetail(composerRef.current);
-    });
   }
   useEffect(() => {
     if (!active || trashed) return;
     return onTicketUpdate(reference, (quote) => {
       if (quote) reply(quote);
-      else setComposing(true);
-      setFocusUpdate((count) => count + 1);
+      else {
+        setComposing(true);
+        setFocusUpdate((count) => count + 1);
+      }
     });
   });
   const post = (event: FormEvent<HTMLFormElement>) => save(event, null);
@@ -749,13 +759,14 @@ function RecoveredActivity({
   ]);
   const displayedNotes =
     view === "all"
-      ? sortedNotes
+      ? remaining
       : earlierOpen
         ? remaining
         : remaining.filter(
             (note) =>
               recentNotes.includes(note) ||
               note.id === targetId ||
+              (composing && note.id === saved.replyTo) ||
               note.id === edit?.id,
           );
   const firstEarlierNote = displayedNotes.find(
@@ -814,6 +825,7 @@ function RecoveredActivity({
     revealedTarget.current = { id: targetId, key: targetKey };
   }, [active, targetId, targetKey, feed, targetNote]);
   const chronological = [
+    ...(stub ? [{ type: "report" as const, timestamp: stub.reported_at }] : []),
     ...displayedNotes.map((note) => ({
       type: "note" as const,
       timestamp: note.reported_at,
@@ -826,7 +838,7 @@ function RecoveredActivity({
       entry: item.event,
     })),
   ]
-    .filter((item) => view === "all" || item.type === "note")
+    .filter((item) => view === "all" || item.type !== "history")
     .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
   // Fold only adjacent recorded changes in the merged chronology. Authored
   // updates are boundaries, even when changes share a kind or timestamp.
@@ -837,9 +849,9 @@ function RecoveredActivity({
     changes: Entry[];
   };
   const entries = chronological.reduce<
-    (Extract<(typeof chronological)[number], { type: "note" }> | Group)[]
+    (Exclude<(typeof chronological)[number], { type: "history" }> | Group)[]
   >((rows, item) => {
-    if (item.type === "note") rows.push(item);
+    if (item.type !== "history") rows.push(item);
     else {
       const previous = rows.at(-1);
       if (previous?.type === "history") previous.changes.push(item.entry);
@@ -859,7 +871,11 @@ function RecoveredActivity({
   );
   // Rows glide only when this changes, not on every keystroke in the composer.
   const order = entries
-    .map((item) => (item.type === "note" ? `n${item.note.id}` : `h${item.id}`))
+    .map((item) => {
+      if (item.type === "note") return `n${item.note.id}`;
+      if (item.type === "history") return `h${item.id}`;
+      return `r${stub?.activity_id}`;
+    })
     .join();
   // An update newer than the newest already shown arrives with motion: yours
   // posted, or one an agent reports. The first list, older pages and a changed
@@ -884,6 +900,19 @@ function RecoveredActivity({
   // ⌘↵ / Ctrl+Enter posts from anywhere in the frame (DB-10).
   const submitKey = (event: KeyboardEvent<HTMLFormElement>) => {
     if (
+      saved.replyTo &&
+      event.key === "Escape" &&
+      !pending &&
+      !event.defaultPrevented &&
+      !event.nativeEvent.isComposing &&
+      !picking
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      setComposing(false);
+      return;
+    }
+    if (
       event.key === "Enter" &&
       (event.metaKey || event.ctrlKey) &&
       !event.shiftKey &&
@@ -907,20 +936,20 @@ function RecoveredActivity({
               label="Add details or a Document"
               disabled={pending}
             >
-              <Plus aria-hidden="true" />
+              <DesktopIcon name="Plus" />
             </IconButton>
           </DropdownMenuTrigger>
         </PopoverAnchor>
         <DropdownMenuContent align="end">
           <DropdownMenuItem onSelect={startDetails}>
-            <FileText aria-hidden="true" />
+            <DesktopIcon name="FileText" />
             Add details
           </DropdownMenuItem>
           <DropdownMenuItem
             // The picker opens once the menu has closed, under the same "+".
             onSelect={() => window.setTimeout(() => setPicking(true), 0)}
           >
-            <Link2 aria-hidden="true" />
+            <DesktopIcon name="Link2" />
             Use a Document as details…
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -1052,7 +1081,7 @@ function RecoveredActivity({
       />
     );
   const earlier = view === "updates" && earlierCount > 0 && (
-    <SpineRow key="earlier" icon={History} data-earlier="">
+    <SpineRow key="earlier" icon="History" data-earlier="">
       <button
         type="button"
         className="ui-spine-action"
@@ -1063,11 +1092,9 @@ function RecoveredActivity({
           {earlierOpen ? "Hide" : "Show"}{" "}
           {plural(earlierCount, "earlier update")}
         </span>
-        <ChevronDown
-          aria-hidden="true"
-          className="ui-spine-chevron"
-          data-open={earlierOpen || undefined}
-        />
+        <span className="ui-spine-chevron" data-open={earlierOpen || undefined}>
+          <DesktopIcon name="ChevronDown" size={14} />
+        </span>
       </button>
     </SpineRow>
   );
@@ -1082,9 +1109,206 @@ function RecoveredActivity({
       entry.note.id !== stub?.activity_id &&
       isNewUpdate(entry.note, seenTime),
   );
+  const replyRowId =
+    composing &&
+    (stub?.activity_id === saved.replyTo ||
+      displayedNotes.some((note) => note.id === saved.replyTo))
+      ? saved.replyTo
+      : undefined;
+
+  const composer = !trashed && (
+    // One frame from the first frame (P16): idle it is a one-line field;
+    // opened, it holds the editor and grows only downward as you type.
+    <Card asChild variant="composer">
+      <form
+        ref={composerRef}
+        className="activity-composer"
+        data-open={composing || undefined}
+        aria-label={replyRowId ? "Reply to update" : "Write an update"}
+        onFocusCapture={(event) => {
+          if (!(event.target instanceof HTMLElement)) return;
+          if (event.target.closest(".activity-details"))
+            setControlsOwner("details");
+          else if (event.target.closest(".markdown-editor"))
+            setControlsOwner("brief");
+        }}
+        onSubmit={(event) => void post(event)}
+        onKeyDown={submitKey}
+      >
+        {composing ? (
+          <>
+            <LazyMarkdownEditor
+              attachmentTicketReference={reference}
+              recoveryOwner={recoveryOwner}
+              label="New update"
+              placeholder={composerPrompt}
+              value={draft}
+              onChange={setDraft}
+              readOnly={pending}
+              focusRequest={focusUpdate}
+              chromeHost={controlsOwner === "brief" ? controlsHost : null}
+              controlsHidden={controlsOwner !== "brief"}
+              paragraphAfterQuote
+            />
+            {showDetails && (
+              <div className="activity-details">
+                <span className="activity-details-label">
+                  <span>Details</span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={pending}
+                    onClick={() => {
+                      setFocusDetails(false);
+                      setControlsOwner("brief");
+                      updateDraft({ details: null });
+                      try {
+                        localStorage.removeItem(requestKey);
+                      } catch {
+                        /* The retry id is best effort. */
+                      }
+                    }}
+                  >
+                    Remove details
+                  </Button>
+                </span>
+                <LazyMarkdownEditor
+                  attachmentTicketReference={reference}
+                  chromeHost={controlsOwner === "details" ? controlsHost : null}
+                  controlsHidden={controlsOwner !== "details"}
+                  label="Details"
+                  recoveryOwner={`${recoveryOwner}:details`}
+                  placeholder="Technical notes, logs or Markdown. Kept as a Document with this update."
+                  value={details}
+                  onChange={setDetails}
+                  readOnly={pending}
+                  autoFocus={focusDetails}
+                />
+              </div>
+            )}
+            {support && (
+              <div className="activity-attached">
+                <Badge variant="record">
+                  <DesktopIcon name="FileText" />
+                  <span className="truncate">{supportTitle || "Document"}</span>
+                  <button
+                    type="button"
+                    data-slot="badge-remove"
+                    aria-label="Remove attached Document"
+                    onClick={() => setSupport("")}
+                  >
+                    <DesktopIcon name="X" size={14} />
+                  </button>
+                </Badge>
+              </div>
+            )}
+            {error && (
+              <div className="activity-composer-feedback">
+                <FailureAlert
+                  size="compact"
+                  failure={error}
+                  onRetry={() => composerRef.current?.requestSubmit()}
+                />
+              </div>
+            )}
+            <div className="activity-composer-row">
+              <span className="activity-caption">
+                {hasDraft(saved) ? "Draft saved" : ""}
+              </span>
+              <span ref={setControlsHost} className="activity-controls" />
+              {plus}
+              <div className="activity-composer-actions">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="compact"
+                  disabled={pending}
+                  onClick={() => {
+                    setError(null);
+                    if (hasDraft(saved)) clearDraft();
+                    setPicking(false);
+                    setComposing(false);
+                  }}
+                >
+                  {hasDraft(saved) ? "Discard draft" : "Cancel"}
+                </Button>
+                <Button
+                  type="submit"
+                  size="compact"
+                  disabled={pending || !hasText}
+                  aria-describedby={!hasText ? postHintId : undefined}
+                >
+                  {pending ? "Saving…" : "Post update"}
+                  {!pending && <ButtonKeyHint>{submitHint}</ButtonKeyHint>}
+                </Button>
+              </div>
+              <span id={postHintId} className="sr-only">
+                Write an update to post.
+              </span>
+            </div>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="activity-composer-idle ticket-activity-composer-idle"
+            aria-keyshortcuts={ariaKeyShortcuts("ticket-update")}
+            onClick={() => {
+              setComposing(true);
+              setFocusUpdate((count) => count + 1);
+            }}
+          >
+            <span className="activity-composer-prompt">
+              <DesktopIcon name="MessageSquare" />
+              <span>{composerPrompt}</span>
+            </span>
+            <Kbd aria-hidden="true">{shortcutLabel("ticket-update")}</Kbd>
+          </button>
+        )}
+      </form>
+    </Card>
+  );
+  const stubAuthor =
+    stub &&
+    (updateAuthor(stub) ??
+      (stub.origin || stub.updated_at !== stub.reported_at ? null : "You"));
+  const stubNode = stub && (
+    <Fragment key={`stub-${stub.activity_id}`}>
+      <LatestUpdateSpineNode
+        update={stub}
+        author={stubAuthor}
+        confirming={confirmDelete === stub.activity_id}
+        details={detailsFor(stub.supporting_document_id)}
+        actions={
+          !trashed &&
+          stubNote && <UpdateActions {...updateActions} note={stubNote} />
+        }
+        onJump={(event) => {
+          const card = event.currentTarget
+            .closest(".detail-content, .ticket-detail")
+            ?.querySelector<HTMLElement>(".ticket-decision-card");
+          if (!card) return;
+          if (card.closest(".detail-scroll")) revealInDetail(card);
+          else card.scrollIntoView?.({ block: "nearest" });
+          card.focus({ preventScroll: true });
+        }}
+      />
+      {replyRowId === stub.activity_id && (
+        <li className="activity-spine-reply">{composer}</li>
+      )}
+    </Fragment>
+  );
+  const days =
+    view === "updates" && earlierOpen
+      ? dayHeadings(
+          entries.flatMap((entry) =>
+            entry.type === "note" ? [entry.note] : [],
+          ),
+        )
+      : undefined;
   const rows = entries.map((item, index) => {
+    if (item.type === "report") return stubNode;
     if (item.type === "note") {
-      if (item.note.id === stub?.activity_id) return null;
       const author = updateAuthor(item.note);
       const edited = wasEdited(item.note);
       // Design v4 reads "Claude Code  2m" in a Tab; the page keeps full names.
@@ -1098,8 +1322,16 @@ function RecoveredActivity({
           ? `edited by ${item.note.editing_agent}`
           : "edited"
         : null;
+      const day = days?.get(item.note.id);
       return (
         <Fragment key={`note-${item.note.id}`}>
+          {day && (
+            <li className="activity-day">
+              <h3>
+                {day.label} <Count>{day.count}</Count>
+              </h3>
+            </li>
+          )}
           {index === firstNewIndex && (
             <li className="activity-new-divider">
               <span>New since you last looked</span>
@@ -1135,7 +1367,16 @@ function RecoveredActivity({
                     name={author ?? ""}
                     decorative
                   />
-                ) : undefined
+                ) : (
+                  <DesktopIcon
+                    name={
+                      author && item.note.origin?.actor !== "Person"
+                        ? "Bot"
+                        : "MessageSquare"
+                    }
+                    size={14}
+                  />
+                )
               }
               label={
                 author
@@ -1243,24 +1484,21 @@ function RecoveredActivity({
                     },
                   )}
                 >
-                  <div className="markdown-preview activity-note">
-                    <Clamp
-                      lines={updateClampLines(item.note.brief, 4)}
-                      variant="quiet-disclosure"
-                      expandLabel="Show full update"
-                      revealFocused={revealFocusedInDetail}
-                    >
+                  <UpdateBody
+                    brief={item.note.brief}
+                    render={(source) => (
                       <MarkdownDocument
-                        source={item.note.brief}
+                        source={source}
                         select={select}
                         revision={revision}
                         attachmentCards
                       />
-                    </Clamp>
-                  </div>
+                    )}
+                  />
                 </div>
               )}
               {detailsFor(item.note.supporting_document_id, "strip")}
+              {replyRowId === item.note.id && composer}
             </CommentRow>
           </ContextMenuTarget>
         </Fragment>
@@ -1272,7 +1510,7 @@ function RecoveredActivity({
         chevron
         layoutDependency={order}
         transformTemplate={activityRowTransform}
-        icon={History}
+        icon="History"
         summary={changeSummary(item.changes)}
         time={<Time value={item.timestamp} format="compact" />}
       >
@@ -1309,32 +1547,6 @@ function RecoveredActivity({
       </EventGroup>
     );
   });
-  const stubAuthor =
-    stub &&
-    (updateAuthor(stub) ??
-      (stub.origin || stub.updated_at !== stub.reported_at ? null : "You"));
-  const stubNode = stub && (
-    <LatestUpdateSpineNode
-      key={`stub-${stub.activity_id}`}
-      update={stub}
-      author={stubAuthor}
-      confirming={confirmDelete === stub.activity_id}
-      details={detailsFor(stub.supporting_document_id)}
-      actions={
-        !trashed &&
-        stubNote && <UpdateActions {...updateActions} note={stubNote} />
-      }
-      onJump={(event) => {
-        const card = event.currentTarget
-          .closest(".detail-content, .ticket-detail")
-          ?.querySelector<HTMLElement>(".ticket-decision-card");
-        if (!card) return;
-        if (card.closest(".detail-scroll")) revealInDetail(card);
-        else card.scrollIntoView?.({ block: "nearest" });
-        card.focus({ preventScroll: true });
-      }}
-    />
-  );
   return (
     <ActivityScrollSection
       ref={section}
@@ -1343,19 +1555,6 @@ function RecoveredActivity({
       view={view}
       earlierOpen={earlierOpen}
       targetKey={targetKey}
-      hidden={
-        foldEmpty &&
-        !loading &&
-        notes.length === 0 &&
-        history.length === 0 &&
-        !composing &&
-        !edit &&
-        !error &&
-        !editError &&
-        !loadError &&
-        !targetMissing &&
-        !stub
-      }
     >
       <SectionHeader
         level={2}
@@ -1369,16 +1568,18 @@ function RecoveredActivity({
             : undefined
         }
         actions={
-          <SegmentedControl
-            aria-label="Show activity"
-            variant="section"
-            value={view}
-            onValueChange={chooseActivityView}
-            options={[
-              { value: "updates", label: "Updates" },
-              { value: "all", label: "All" },
-            ]}
-          />
+          (loading || notes.length > 0 || history.length > 0) && (
+            <SegmentedControl
+              aria-label="Show activity"
+              variant="section"
+              value={view}
+              onValueChange={chooseActivityView}
+              options={[
+                { value: "updates", label: "Updates" },
+                { value: "all", label: "All" },
+              ]}
+            />
+          )
         }
       />
       {targetMissing === targetId && targetId !== undefined && (
@@ -1418,162 +1619,7 @@ function RecoveredActivity({
           />
         )
       )}
-      {!trashed && (
-        // One frame from the first frame (P16): idle it is a one-line field;
-        // opened, it holds the editor and grows only downward as you type.
-        <Card asChild variant="composer">
-          <form
-            ref={composerRef}
-            className="activity-composer"
-            data-open={composing || undefined}
-            aria-label="Write an update"
-            onFocusCapture={(event) => {
-              if (!(event.target instanceof HTMLElement)) return;
-              if (event.target.closest(".activity-details"))
-                setControlsOwner("details");
-              else if (event.target.closest(".markdown-editor"))
-                setControlsOwner("brief");
-            }}
-            onSubmit={(event) => void post(event)}
-            onKeyDown={submitKey}
-          >
-            {composing ? (
-              <>
-                <LazyMarkdownEditor
-                  attachmentTicketReference={reference}
-                  recoveryOwner={recoveryOwner}
-                  label="New update"
-                  placeholder={composerPrompt}
-                  value={draft}
-                  onChange={setDraft}
-                  readOnly={pending}
-                  focusRequest={focusUpdate}
-                  chromeHost={controlsOwner === "brief" ? controlsHost : null}
-                  controlsHidden={controlsOwner !== "brief"}
-                  paragraphAfterQuote
-                />
-                {showDetails && (
-                  <div className="activity-details">
-                    <span className="activity-details-label">
-                      <span>Details</span>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        disabled={pending}
-                        onClick={() => {
-                          setFocusDetails(false);
-                          setControlsOwner("brief");
-                          updateDraft({ details: null });
-                          try {
-                            localStorage.removeItem(requestKey);
-                          } catch {
-                            /* The retry id is best effort. */
-                          }
-                        }}
-                      >
-                        Remove details
-                      </Button>
-                    </span>
-                    <LazyMarkdownEditor
-                      attachmentTicketReference={reference}
-                      chromeHost={
-                        controlsOwner === "details" ? controlsHost : null
-                      }
-                      controlsHidden={controlsOwner !== "details"}
-                      label="Details"
-                      recoveryOwner={`${recoveryOwner}:details`}
-                      placeholder="Technical notes, logs or Markdown. Kept as a Document with this update."
-                      value={details}
-                      onChange={setDetails}
-                      readOnly={pending}
-                      autoFocus={focusDetails}
-                    />
-                  </div>
-                )}
-                {support && (
-                  <div className="activity-attached">
-                    <Badge variant="record">
-                      <FileText aria-hidden="true" />
-                      <span className="truncate">
-                        {supportTitle || "Document"}
-                      </span>
-                      <button
-                        type="button"
-                        data-slot="badge-remove"
-                        aria-label="Remove attached Document"
-                        onClick={() => setSupport("")}
-                      >
-                        <X aria-hidden="true" />
-                      </button>
-                    </Badge>
-                  </div>
-                )}
-                {error && (
-                  <div className="activity-composer-feedback">
-                    <FailureAlert
-                      size="compact"
-                      failure={error}
-                      onRetry={() => composerRef.current?.requestSubmit()}
-                    />
-                  </div>
-                )}
-                <div className="activity-composer-row">
-                  <span className="activity-caption">
-                    {hasDraft(saved) ? "Draft saved" : ""}
-                  </span>
-                  <span ref={setControlsHost} className="activity-controls" />
-                  {plus}
-                  <div className="activity-composer-actions">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="compact"
-                      disabled={pending}
-                      onClick={() => {
-                        setError(null);
-                        if (hasDraft(saved)) clearDraft();
-                        setPicking(false);
-                        setComposing(false);
-                      }}
-                    >
-                      {hasDraft(saved) ? "Discard draft" : "Cancel"}
-                    </Button>
-                    <Button
-                      type="submit"
-                      size="compact"
-                      disabled={pending || !hasText}
-                      aria-describedby={!hasText ? postHintId : undefined}
-                    >
-                      {pending ? "Saving…" : "Post update"}
-                      {!pending && <ButtonKeyHint>{submitHint}</ButtonKeyHint>}
-                    </Button>
-                  </div>
-                  <span id={postHintId} className="sr-only">
-                    Write an update to post.
-                  </span>
-                </div>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="activity-composer-idle ticket-activity-composer-idle"
-                aria-keyshortcuts={ariaKeyShortcuts("ticket-update")}
-                onClick={() => {
-                  setComposing(true);
-                  setFocusUpdate((count) => count + 1);
-                }}
-              >
-                <span className="activity-composer-prompt">
-                  <MessageSquare aria-hidden="true" />
-                  <span>{composerPrompt}</span>
-                </span>
-                <Kbd aria-hidden="true">{shortcutLabel("ticket-update")}</Kbd>
-              </button>
-            )}
-          </form>
-        </Card>
-      )}
+      {!replyRowId && composer}
       {edit &&
         !displayedNotes.some((note) => note.id === edit.id) &&
         // A recovered edit of an update not on this page is never lost.
@@ -1609,12 +1655,14 @@ function RecoveredActivity({
           />
         )
       ) : (
-        (stubNode || rows.some(Boolean) || earlier) && (
+        (rows.length > 0 || earlier) && (
           <Timeline variant="spine" aria-label="Activity timeline">
-            {stubNode}
-            {rows.slice(0, earlierIndex)}
-            {earlier}
-            {rows.slice(earlierIndex)}
+            {/* Keep a linked update mounted when it moves past the Earlier divider. */}
+            {[
+              ...rows.slice(0, earlierIndex),
+              earlier,
+              ...rows.slice(earlierIndex),
+            ]}
           </Timeline>
         )
       )}
@@ -1631,6 +1679,45 @@ function RecoveredActivity({
         />
       )}
     </ActivityScrollSection>
+  );
+}
+
+/** An update's text, clamped; three pictures or more also fold into a grid. */
+function UpdateBody({
+  brief,
+  render,
+}: {
+  brief: string;
+  render: (source: string) => ReactNode;
+}) {
+  const clamped = (source: string, children: ReactNode) => (
+    <Clamp
+      lines={updateClampLines(source, 4)}
+      variant="quiet-disclosure"
+      expandLabel="Show full update"
+      revealFocused={revealFocusedInDetail}
+    >
+      {children}
+    </Clamp>
+  );
+  const note = (source: string, children: ReactNode) => (
+    <div className="markdown-preview activity-note">
+      {clamped(source, children)}
+    </div>
+  );
+  const pictures = lonePictureCount(brief);
+  if (pictures < 3) return note(brief, render(brief));
+  const split = splitGallery(brief);
+  const grid = (source: string) => (
+    <UpdatePictures count={pictures}>{render(source)}</UpdatePictures>
+  );
+  // Text after a picture cannot be taken apart: the whole update clamps.
+  if (!split) return clamped(brief, grid(brief));
+  return (
+    <>
+      {split.text && note(split.text, render(split.text))}
+      {grid(split.gallery)}
+    </>
   );
 }
 
@@ -1675,7 +1762,7 @@ function SubAgentCredit({
           })
         }
       >
-        <Bot aria-hidden="true" />
+        <DesktopIcon name="Bot" />
         <span>{credit.title}</span>
       </button>
     </>
@@ -1687,6 +1774,11 @@ export type UpdateActionsNote = Pick<
   AuthoredActivity,
   "id" | "brief" | "reported_at" | "supporting_document_id"
 >;
+type ReplyToUpdate = (
+  brief: string,
+  id?: string,
+  trigger?: HTMLElement | null,
+) => void;
 
 /**
  * An update's rows, written once for its "…" menu and its right-click menu:
@@ -1702,7 +1794,7 @@ function UpdateRows<Note extends UpdateActionsNote>({
 }: {
   note: Note;
   editing: boolean;
-  onReply: (brief: string) => void;
+  onReply: ReplyToUpdate;
   onEdit: (note: Note) => void;
   onDelete: () => void;
 }) {
@@ -1710,21 +1802,21 @@ function UpdateRows<Note extends UpdateActionsNote>({
   const copy = useCopyText();
   return (
     <>
-      <Item disabled={editing} onSelect={() => onReply(note.brief)}>
-        <Reply aria-hidden="true" />
+      <Item disabled={editing} onSelect={() => onReply(note.brief, note.id)}>
+        <DesktopIcon name="Reply" />
         Reply
       </Item>
       <Item disabled={editing} onSelect={() => onEdit(note)}>
-        <Pencil aria-hidden="true" />
+        <DesktopIcon name="Pencil" />
         Edit update
       </Item>
       <Item onSelect={() => copy("update text", note.brief)}>
-        <Copy aria-hidden="true" />
+        <DesktopIcon name="Copy" />
         Copy text
       </Item>
       <Separator />
       <Item variant="destructive" onSelect={onDelete}>
-        <Trash2 aria-hidden="true" />
+        <DesktopIcon name="Trash2" />
         Delete update…
       </Item>
     </>
@@ -1754,7 +1846,7 @@ export function UpdateActions<Note extends UpdateActionsNote>({
   directReply?: boolean;
   confirmingId: string | null;
   failure: FailureDescription | null;
-  onReply: (brief: string) => void;
+  onReply: ReplyToUpdate;
   onEdit: (note: Note) => void;
   onConfirm: (id: string, open: boolean) => void;
   onDelete: (note: Note) => void;
@@ -1776,13 +1868,14 @@ export function UpdateActions<Note extends UpdateActionsNote>({
           size="icon-row-action"
           tooltipSide="top"
           disabled={disabled || editing}
+          data-reply-trigger=""
           label={`Reply to update from ${formatDateTime(note.reported_at)}`}
-          onClick={() => {
-            onReply(note.brief);
+          onClick={(event) => {
+            onReply(note.brief, note.id, event.currentTarget);
             focusReplied();
           }}
         >
-          <Reply />
+          <DesktopIcon name="Reply" />
         </IconButton>
       )}
       <DropdownMenu>
@@ -1799,7 +1892,7 @@ export function UpdateActions<Note extends UpdateActionsNote>({
                 disabled={disabled}
                 label={`Actions for update from ${formatDateTime(note.reported_at)}`}
               >
-                <MoreHorizontal />
+                <DesktopIcon name="MoreHorizontal" />
               </IconButton>
             </DropdownMenuTrigger>
           }
@@ -1817,7 +1910,7 @@ export function UpdateActions<Note extends UpdateActionsNote>({
               ? "Its details stay in Documents."
               : "This can't be undone."
           }
-          icon={<Trash2 />}
+          icon={<DesktopIcon name="Trash2" />}
           confirmLabel="Delete update"
           confirmVariant="destructive"
           busy={disabled}
@@ -1840,7 +1933,7 @@ export function UpdateActions<Note extends UpdateActionsNote>({
           <UpdateRows
             note={note}
             editing={editing}
-            onReply={onReply}
+            onReply={(brief, id) => onReply(brief, id, trigger.current)}
             onEdit={onEdit}
             onDelete={() => {
               requested.current = true;
@@ -1884,7 +1977,7 @@ export function DetailsChip({
           onClick={open}
           aria-describedby={info?.trashed ? trashBadgeId : undefined}
         >
-          <FileText aria-hidden="true" />
+          <DesktopIcon name="FileText" />
           {info && (
             <span className="sr-only">
               {info.attached ? "Attached:" : "Details:"}
@@ -1893,7 +1986,7 @@ export function DetailsChip({
           <strong className="truncate">{info?.heading ?? "Details"}</strong>{" "}
           <span className="activity-details-kind">· Document</span>{" "}
           <span className="activity-details-open">
-            Open <ArrowUpRight aria-hidden="true" />
+            Open <DesktopIcon name="ArrowUpRight" />
           </span>
         </Button>
         {trashBadge}
@@ -1905,7 +1998,7 @@ export function DetailsChip({
     <span className="activity-details-chip">
       <Badge variant="record" asChild>
         <button type="button" onClick={open} aria-label={label}>
-          <FileText aria-hidden="true" />
+          <DesktopIcon name="FileText" />
           <span className="truncate">
             {info && headingOnly
               ? info.heading

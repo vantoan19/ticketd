@@ -131,7 +131,10 @@ test("Add ticket property menu gives every row a leading icon and uses DropdownM
 
   // Clicking "Blocked by…" still opens the blocker link dialog cleanly.
   fireEvent.click(within(menu).getByRole("menuitem", { name: "Blocked by…" }));
-  expect(openLink).toHaveBeenCalledWith("blocked_by");
+  expect(openLink).toHaveBeenCalledWith(
+    "blocked_by",
+    screen.getByRole("button", { name: "Add ticket property" }),
+  );
 });
 
 test("Project and Plan menu gives both choices leading icons and replaces raw Kbd with DropdownMenuShortcut", async () => {
@@ -168,6 +171,33 @@ test("Project and Plan menu gives both choices leading icons and replaces raw Kb
   );
   expect(shortcuts).toHaveLength(1);
   expect(shortcuts[0]?.textContent).toBe("L");
+});
+
+test("a ticket tab keeps its Plan link and can open the contextual move picker", async () => {
+  const ticket = makeTicket({ plan_id: "pl1" });
+  render(
+    <TestOpenTicket ticket={ticket}>
+      <StatusLineRegion>
+        <TicketContextLine
+          projects={projects}
+          plans={plans}
+          work={makeWork(ticket)}
+          select={vi.fn()}
+          onOpenSubtickets={vi.fn()}
+          openPlan={vi.fn()}
+        />
+      </StatusLineRegion>
+    </TestOpenTicket>,
+  );
+  expect(screen.getByRole("button", { name: "Open Plan Q3" })).toBeTruthy();
+  const add = screen.getByRole("button", { name: "Add ticket property" });
+  fireEvent.keyDown(add, { key: "Enter" });
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Move to Plan…" }),
+  );
+  expect(
+    await screen.findByRole("option", { name: "Q3", selected: true }),
+  ).toBeTruthy();
 });
 
 test("rail properties cap visible tags at 4 and open a portal 2-column tags popover on +N", async () => {
@@ -218,6 +248,19 @@ test("rail properties cap visible tags at 4 and open a portal 2-column tags popo
 
   const rail = screen.getByRole("group", { name: "Ticket properties" });
   expect(rail.classList.contains("ticket-rail-properties")).toBe(true);
+  expect(
+    within(rail).getByRole("heading", { name: "Properties" }),
+  ).toBeTruthy();
+  const toggle = within(rail).getByRole("button", {
+    name: "Properties",
+    expanded: true,
+  });
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(
+    within(rail).queryByRole("button", { name: /^Blocked by T-KQ9/ }),
+  ).toBeNull();
+  fireEvent.click(toggle);
   for (const visible of ["alpha", "beta", "gamma", "delta"]) {
     expect(within(rail).getByText(visible)).toBeTruthy();
   }

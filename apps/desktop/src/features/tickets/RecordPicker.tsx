@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { FileText, Folder, Layers, MessagesSquare } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { ChoiceList, type ChoiceGroup } from "@/components/ui/choice-list";
 import { StatusIcon } from "./StatusIcon";
 
@@ -59,6 +59,7 @@ export function RecordPicker<Record extends PickRecord>({
   search,
   onPick,
   things,
+  placeholder,
   exclude = [],
   empty,
   autoFocus = true,
@@ -69,6 +70,8 @@ export function RecordPicker<Record extends PickRecord>({
   onPick: (record: Record) => void;
   /** What is searched, for the placeholder and the list name: "Documents". */
   things: string;
+  /** Replaces the placeholder where the dialog's title already names what is searched. */
+  placeholder?: string;
   /** Keys already chosen; they are not offered again. */
   exclude?: readonly string[];
   /** The empty row's words for a query ("" while nothing is typed). */
@@ -133,13 +136,13 @@ export function RecordPicker<Record extends PickRecord>({
           record.kind === "ticket" ? (
             <StatusIcon status={record.status} decorative />
           ) : record.kind === "document" ? (
-            <FileText aria-hidden="true" />
+            <DesktopIcon name="FileText" size="inherit" />
           ) : record.kind === "plan" ? (
-            <Layers aria-hidden="true" />
+            <DesktopIcon name="Layers" size="inherit" />
           ) : record.kind === "chat" ? (
-            <MessagesSquare aria-hidden="true" />
+            <DesktopIcon name="MessagesSquare" size="inherit" />
           ) : (
-            <Folder aria-hidden="true" />
+            <DesktopIcon name="Folder" size="inherit" />
           ),
         ...(record.caption && { meta: record.caption }),
       })),
@@ -147,7 +150,9 @@ export function RecordPicker<Record extends PickRecord>({
   return (
     <ChoiceList
       label={things}
-      searchPlaceholder={`Search ${things} by title or reference`}
+      searchPlaceholder={
+        placeholder ?? `Search ${things} by title or reference`
+      }
       autoFocus={autoFocus}
       query={query}
       onQueryChange={setQuery}

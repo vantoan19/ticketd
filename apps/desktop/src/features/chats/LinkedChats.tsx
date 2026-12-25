@@ -5,7 +5,7 @@ import {
   LoaderCircle,
   MessageSquare,
   Plus,
-} from "lucide-react";
+} from "@/lib/icons";
 import { ContextMenuItem } from "@/components/ui/context-menu";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { Button } from "@/components/ui/button";

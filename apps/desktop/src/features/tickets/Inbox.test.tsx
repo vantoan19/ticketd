@@ -26,8 +26,13 @@ import type { PlaceStore } from "@/app/navigation";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { Inbox } from "./Inbox";
 import { InboxAttentionProvider } from "./inbox-attention";
-import { useInboxAttention, type Attention } from "./use-inbox-attention";
-import { InboxTriageContext } from "./inbox-triage-context";
+import {
+  InboxAttentionContext,
+  useInboxAttention,
+  type Attention,
+} from "./use-inbox-attention";
+import { InboxTriageContext, useInboxTriage } from "./inbox-triage-context";
+import { InboxTriageProvider } from "./InboxTriageProvider";
 import { needsYou, type Entry } from "./inboxModel";
 import type { Entry as HistoryEntry } from "@/lib/api/history";
 import type { TicketStatus } from "@/lib/statuses";
@@ -49,6 +54,8 @@ type ReviewStateFixture = {
   reference: string;
   status: TicketStatus;
   latest_status_change: HistoryEntry | null;
+  status_history_number?: number;
+  current_review_transition?: HistoryEntry;
 };
 
 type ReminderStateFixture = {
@@ -313,6 +320,18 @@ test("an empty Needs you group stays caught up while updates remain", async () =
   expect(screen.getByText("You're all caught up")).toBeTruthy();
   expect(screen.queryByRole("radio", { name: "Unread" })).toBeNull();
   expect(screen.getByRole("heading", { name: /Updates/ })).toBeTruthy();
+});
+
+test("an empty Inbox offers a way back to All tickets", async () => {
+  store = [];
+  const browse = vi.fn();
+  render(<Inbox revision={0} select={vi.fn()} onBrowse={browse} />);
+  expect(await screen.findByText("You're all caught up")).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: "Show read entries" }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Browse all tickets" }));
+  expect(browse).toHaveBeenCalledOnce();
 });
 
 test("loads older entries on request", async () => {
@@ -690,7 +709,7 @@ test("a failed Chat refresh keeps waiting Chats visible while new reminders arri
   listAttentionChats.mockRejectedValueOnce(new Error("Chat read failed"));
   rerender(view(2, 1, 1));
   expect(screen.queryByRole("button", { name: /^Run checks/ })).toBeNull();
-  expect(await screen.findByText("Couldn't load the Inbox.")).toBeTruthy();
+  expect(await screen.findByText("Couldn’t load the Inbox")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^Run checks/ })).toBeNull();
   expect(listChats).not.toHaveBeenCalled();
 });
@@ -868,6 +887,83 @@ test("Inbox lists exactly the Chats the Chat overview counts as needing you", as
   ).toContain(String(needs_you));
 });
 
+test.each([
+  { interaction: "dismisses the Chat", reject: false },
+  { interaction: "selects a different entry", reject: true },
+])(
+  "an abandoned Inbox walk is silent when the person $interaction",
+  async ({ reject }) => {
+    const chat = approvalSummary();
+    let finish!: (value: Attention) => void;
+    let fail!: (reason: Error) => void;
+    const readLatest = vi.fn(
+      () =>
+        new Promise<Attention>((resolve, reject) => {
+          finish = resolve;
+          fail = reject;
+        }),
+    );
+    const attention: Attention = {
+      entries: store,
+      waitingChats: [chat],
+      chats: [chat],
+      needsCount: 1,
+      loading: false,
+      error: null,
+      statuses: new Map(),
+      reminders: new Map(),
+      latestStatusChanges: new Map(),
+      reload: vi.fn(),
+      readLatest,
+    };
+    function Controls() {
+      const triage = useInboxTriage();
+      return (
+        <>
+          <output aria-label="Selected Inbox item">
+            {triage?.selection?.kind === "chat"
+              ? triage.selection.chat.id
+              : (triage?.selection?.entry.reference ?? "none")}
+          </output>
+          <button type="button" onClick={() => triage?.adjacent(1)}>
+            Next Inbox item
+          </button>
+          <button type="button" onClick={() => triage?.choose(null)}>
+            Close Inbox Chat
+          </button>
+        </>
+      );
+    }
+    render(
+      <InboxAttentionContext value={attention}>
+        <InboxTriageProvider active>
+          <Inbox revision={0} select={vi.fn()} onBrowse={vi.fn()} />
+          <Controls />
+        </InboxTriageProvider>
+      </InboxAttentionContext>,
+    );
+    const selection = () =>
+      screen.getByLabelText("Selected Inbox item").textContent;
+    fireEvent.click(await screen.findByRole("button", { name: /^Run checks/ }));
+    expect(selection()).toBe(chat.id);
+    fireEvent.click(screen.getByRole("button", { name: "Next Inbox item" }));
+    expect(readLatest).toHaveBeenCalledTimes(1);
+
+    if (reject) {
+      fireEvent.click(screen.getByRole("button", { name: /T-KQ2.*Finding/ }));
+      await act(async () => fail(new Error("Abandoned read failed")));
+      expect(selection()).toBe("T-KQ2");
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: "Close Inbox Chat" }));
+      await act(async () => finish(attention));
+      expect(selection()).toBe("none");
+    }
+    expect(
+      screen.queryByText("Couldn't load the next Inbox entry."),
+    ).toBeNull();
+  },
+);
+
 test("returning to the Inbox reselects an entry that sits beyond the first page", async () => {
   store = Array.from({ length: 60 }, (_, i) =>
     entry({ id: i + 1, timestamp: hours(i / 100) }),
@@ -884,6 +980,62 @@ test("returning to the Inbox reselects an entry that sits beyond the first page"
   await waitFor(() => expect(select).toHaveBeenCalledWith("T-KQ60"));
   // Its page is revealed so the row it selects is on screen.
   expect(screen.getAllByRole("listitem")).toHaveLength(60);
+});
+
+test("updates on one ticket share a row that opens and marks them all", async () => {
+  store[1] = { ...store[1]!, reference: "T-KQ1" };
+  render(
+    <InboxTriageProvider active>
+      <Inbox
+        revision={0}
+        select={vi.fn()}
+        selected="T-KQ1"
+        onBrowse={vi.fn()}
+      />
+    </InboxTriageProvider>,
+  );
+  const row = await screen.findByRole("button", { name: /T-KQ1.*1 more/ });
+  expect(screen.getAllByRole("button", { name: /T-KQ1.*Unread/ })).toHaveLength(
+    1,
+  );
+  fireEvent.click(row);
+  expect(row.closest(".inbox-entry")?.getAttribute("aria-current")).toBe(
+    "true",
+  );
+  await waitFor(() => expect(store.every((item) => item.read)).toBe(true));
+});
+
+test("returning after a removed event selects and focuses its next surviving neighbor", async () => {
+  // An hour apart: entries made in the same millisecond have no fixed order.
+  store[1] = { ...store[1]!, timestamp: hours(1) };
+  store.push(entry({ id: 3, title: "Neighbor", timestamp: hours(2) }));
+  const select = vi.fn();
+  let saved: unknown;
+  const places: PlaceStore = {
+    recall: (() => saved) as PlaceStore["recall"],
+    remember: (_destination, _key, value) => {
+      saved = value;
+    },
+    forget: vi.fn(),
+  };
+  const view = () => (
+    <InboxTriageProvider active>
+      <Inbox revision={0} select={select} onBrowse={vi.fn()} places={places} />
+    </InboxTriageProvider>
+  );
+  const { unmount } = render(view());
+  fireEvent.click(
+    await screen.findByRole("button", { name: /T-KQ2.*Finding/ }),
+  );
+  unmount();
+  store = store.filter((item) => item.id !== 2);
+  select.mockClear();
+  render(view());
+  const neighbor = await screen.findByRole("button", {
+    name: /T-KQ3.*Neighbor/,
+  });
+  await waitFor(() => expect(select).toHaveBeenCalledWith("T-KQ3"));
+  expect(document.activeElement).toBe(neighbor);
 });
 
 test("right-clicking a row opens its menu: Open, mark as read, Copy reference", async () => {
@@ -1172,6 +1324,8 @@ test("Undo matching restores Needs you, mismatched transitions clear it and dele
       reference: "T-KQ1",
       status: "In review",
       latest_status_change: restoredTransition,
+      current_review_transition: restoredTransition,
+      status_history_number: 50,
     },
   ];
 
@@ -1179,8 +1333,15 @@ test("Undo matching restores Needs you, mismatched transitions clear it and dele
   await waitFor(() => expect(harness.read()?.loading).toBe(false));
   expect(harness.read()?.needsCount).toBe(0);
 
+  await expect(
+    harness.read()?.restoreReview?.(reviewEntry, 49),
+  ).rejects.toThrow("The Ticket changed again");
+  expect(
+    localStorage.getItem("ticketd.inbox-review-undo:workspace"),
+  ).toBeNull();
+
   await act(async () => {
-    await harness.read()?.restoreReview?.(reviewEntry);
+    await harness.read()?.restoreReview?.(reviewEntry, 50);
   });
   await waitFor(() => expect(harness.read()?.needsCount).toBe(1));
   expect(
@@ -1575,4 +1736,78 @@ test("drops stale out-of-order reads and abandoned readLatest visits without pru
   expect(
     localStorage.getItem("ticketd.inbox-review-undo:workspace"),
   ).not.toBeNull();
+});
+
+test("an entry that arrives under the pointer waits behind a button in the header", async () => {
+  store = [entry({ id: 1 })];
+  const view = (revision: number) => (
+    <Inbox revision={revision} select={vi.fn()} onBrowse={vi.fn()} />
+  );
+  const { rerender } = render(view(0));
+  const first = await screen.findByText("Ticket 1");
+  fireEvent.pointerEnter(first.closest(".inbox")!);
+
+  store = [entry({ id: 2 }), ...store];
+  rerender(view(1));
+  const waiting = await screen.findByRole("button", {
+    name: "Show 1 new item.",
+  });
+  expect(screen.queryByText("Ticket 2")).toBeNull();
+
+  fireEvent.click(waiting);
+  expect(await screen.findByText("Ticket 2")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Show 1 new item." })).toBeNull();
+});
+
+test("a pointer resting on the Inbox before it loads holds nothing back", async () => {
+  store = [entry({ id: 1 })];
+  const view = render(
+    <Inbox revision={0} select={vi.fn()} onBrowse={vi.fn()} />,
+  );
+  fireEvent.pointerEnter(view.container.querySelector(".inbox")!);
+  expect(await screen.findByText("Ticket 1")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /new item/ })).toBeNull();
+});
+
+test("an open ticket keeps its row as updates arrive, and held ones stay held", async () => {
+  store = [entry({ id: 1 })];
+  const view = (revision: number) => (
+    <InboxTriageProvider active>
+      <Inbox revision={revision} select={vi.fn()} onBrowse={vi.fn()} />
+    </InboxTriageProvider>
+  );
+  const { rerender } = render(view(0));
+  const inbox = (await screen.findByText("Ticket 1")).closest(".inbox")!;
+  fireEvent.pointerEnter(inbox);
+  store = [entry({ id: 2 }), ...store];
+  rerender(view(1));
+  await screen.findByRole("button", { name: "Show 1 new item." });
+
+  fireEvent.click(screen.getByRole("button", { name: /T-KQ1.*Ticket 1/ }));
+  fireEvent.pointerLeave(inbox);
+  expect(screen.queryByText("Ticket 2")).toBeNull();
+
+  // A newer update of the open ticket takes over its row.
+  store = [entry({ id: 3, reference: "T-KQ1", title: "Newer" }), ...store];
+  rerender(view(2));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Show 2 new items." }),
+  );
+  const newer = await screen.findByText("Newer");
+  expect(newer.closest(".inbox-entry")?.getAttribute("aria-current")).toBe(
+    "true",
+  );
+});
+
+test("a page is fifty rows, however many updates each row holds", async () => {
+  store = Array.from({ length: 120 }, (_, i) =>
+    entry({ id: 200 - i, reference: `T-KQ${i % 60}` }),
+  );
+  render(<Inbox revision={0} select={vi.fn()} onBrowse={vi.fn()} />);
+  await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(50));
+  expect(screen.getByRole("heading", { name: /^Updates\s*120$/ })).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Show 10 more Inbox entries" }),
+  );
+  await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(60));
 });

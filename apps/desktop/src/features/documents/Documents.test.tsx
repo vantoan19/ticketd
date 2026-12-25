@@ -18,6 +18,13 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 
+window.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+Element.prototype.scrollIntoView ??= () => {};
+
 const render = (ui: ReactElement) => rtlRender(ui, { wrapper: TestReads });
 
 vi.mock("./api", async (importOriginal) => ({
@@ -40,6 +47,7 @@ vi.mock("./api", async (importOriginal) => ({
     pin: vi.fn(),
     version: vi.fn().mockResolvedValue(["now", false]),
     tag: vi.fn(),
+    setOrdinaryTag: vi.fn(),
     open: vi.fn(),
     show: vi.fn(),
     setTrashed: vi.fn(),
@@ -678,6 +686,58 @@ it("keeps the current tag filter when a delayed Document open finishes", async (
       .getAllByRole("button", { name: /^(Red|Blue) note$/ })
       .map((button) => button.textContent),
   ).toEqual(["Blue note"]);
+});
+
+it("keeps the library filter when a saved Document tag fails and is retried", async () => {
+  mockLibraryTags();
+  let savedTags = ["red"];
+  vi.mocked(documents.recent).mockImplementation(
+    async (_offset, _support, filter) =>
+      [{ ...redDocument, tags: savedTags }, blueDocument].filter(
+        (doc) =>
+          filter?.tag_ids?.every((tag) => doc.tags.includes(tag)) ?? true,
+      ),
+  );
+  vi.mocked(documents.open).mockResolvedValue(redReader);
+  vi.mocked(documents.row).mockImplementation(async () => ({
+    ...redDocument,
+    tags: savedTags,
+  }));
+  const write = vi.mocked(documents.setOrdinaryTag);
+  write.mockRejectedValueOnce(new Error("The write was interrupted."));
+  write.mockImplementation(async () => {
+    savedTags = ["red", "blue"];
+  });
+
+  const user = userEvent.setup();
+  renderDocuments();
+  await applyTag("red");
+  const filter = await screen.findByRole("button", {
+    name: "Remove tag filter red",
+  });
+  expect(write).not.toHaveBeenCalled();
+  await user.click(await screen.findByRole("button", { name: "Red note" }));
+  await user.click(await screen.findByRole("button", { name: "Edit tags" }));
+  const picker = within(
+    await screen.findByRole("dialog", { name: "Edit tags" }),
+  );
+  const blue = await picker.findByRole("option", { name: "blue" });
+  await user.click(blue);
+
+  const retry = await picker.findByRole("button", { name: "Retry" });
+  expect(blue.getAttribute("aria-checked")).toBe("false");
+  expect(write).toHaveBeenCalledExactlyOnceWith("red", "blue", true);
+  expect(filter.isConnected).toBe(true);
+  await user.click(retry);
+  await waitFor(() => expect(blue.getAttribute("aria-checked")).toBe("true"));
+  expect(write.mock.calls).toEqual([
+    ["red", "blue", true],
+    ["red", "blue", true],
+  ]);
+  expect(filter.isConnected).toBe(true);
+  expect(
+    screen.queryByRole("button", { name: "Remove tag filter blue" }),
+  ).toBeNull();
 });
 
 it("keeps the current Trash filter when a delayed Restore finishes", async () => {

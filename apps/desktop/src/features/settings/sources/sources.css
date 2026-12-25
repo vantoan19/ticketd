@@ -1,6 +1,8 @@
 /* Source pages: schema-rendered form, suggestions, and discovery preview. */
 .source-required {
-  font-size: var(--text-caption);
+  margin-inline-start: -4px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 400;
   color: var(--muted-foreground);
 }
@@ -8,8 +10,8 @@
 .source-field-note,
 .source-form-note {
   margin: 0;
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   color: var(--muted-foreground);
 }
 
@@ -19,33 +21,34 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  min-height: 40px;
-  padding: 4px 8px;
+  gap: 8px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 12px;
   border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: var(--shadow-border);
+  background: var(--recessed);
 }
-:root[data-theme="dark"] .source-chip-input {
-  box-shadow: inset 0 0 0 1px var(--control-boundary);
+.source-chip-input:has(.source-chips) {
+  padding-inline-start: 4px;
 }
 .source-chip-input:focus-within {
-  outline: 1px solid var(--input-focus);
-  box-shadow: none;
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
 }
 .source-chip-input:has(> input[aria-invalid="true"]) {
-  box-shadow: 0 0 0 1px var(--destructive);
+  box-shadow: inset 0 0 0 1px var(--destructive);
 }
-.source-chip-input > input {
+.source-chip-input > input.ui-input:where(*) {
   flex: 1 1 120px;
   width: auto;
-  min-width: 80px;
-  height: 30px;
+  min-width: 56px;
+  height: 20px;
+  min-height: 20px;
   padding: 0;
+  background: transparent;
   box-shadow: none;
-}
-.source-chip-input > input[aria-invalid="true"] {
-  box-shadow: none;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
 }
 .source-chip-input > input:focus-visible {
   outline: none;
@@ -53,26 +56,39 @@
 .source-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
-/* A chip is the tag Badge with its remove button beside it. */
+/* A chip is the tag Badge with its remove button inside one edge. */
 .source-chip {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
   min-width: 0;
+  border-radius: var(--tag-radius);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+.source-chip .ui-badge {
+  max-width: 100%;
+  padding: 2px 2px 2px 6px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--foreground);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .source-chip button {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
+  width: 24px;
   height: 20px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--tag-radius);
   color: var(--muted-foreground);
 }
 /* The button is 20px; the hit area still reaches 28px. */
@@ -133,7 +149,6 @@
 }
 .source-preview-ref {
   flex: none;
-  color: var(--muted-foreground);
 }
 /* A check under way has no dot: it is not a status yet. */
 .source-checking {
@@ -166,9 +181,12 @@
 .source-preview-heading {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   margin: 0;
-  padding: 14px 20px;
+  padding: 12px 0;
+}
+.settings-list > .source-preview > .source-preview-heading {
+  padding-inline: 16px;
 }
 .source-preview-title {
   flex: 1;
@@ -181,16 +199,23 @@
   line-height: var(--text-ui-line);
 }
 .source-preview-title p {
-  margin: 0;
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  margin: 4px 0 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   color: var(--muted-foreground);
+  overflow-wrap: anywhere;
 }
 .source-table-scroll {
   overflow-x: auto;
   margin: 0;
   border-radius: 0;
   box-shadow: none;
+}
+.source-preview .source-table-scroll {
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+.settings-list > .source-preview .source-table-scroll {
+  border-radius: 0;
 }
 .source-table {
   width: 100%;
@@ -200,30 +225,68 @@
   font-variant-numeric: tabular-nums;
 }
 .source-table :is(th, td) {
-  padding: 10px 20px;
+  padding: 12px 16px;
   text-align: left;
   box-shadow: inset 0 1px 0 var(--group-hairline);
 }
 .source-table thead th {
   background: var(--recessed);
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 400;
+  padding-block: 8px;
+  box-shadow: none;
+}
+/* Where a source's repositories go: the repository, then its Project. */
+.source-routes {
+  table-layout: fixed;
+}
+.source-routes th:first-child {
+  width: 48%;
+}
+.source-routes tbody th {
+  font-weight: 500;
+}
+.source-routes tbody td {
+  height: 52px;
+  color: var(--muted-foreground);
+}
+.source-preview .source-table tr > :is(th, td) {
+  padding: 8px 12px;
 }
 .source-preview .source-table :is(th, td):first-child {
   white-space: nowrap;
 }
-.source-preview thead th:last-child {
-  width: 150px;
+.source-preview thead th:first-child {
+  width: 84px;
 }
-.source-preview .source-preview-ref {
-  font-family: var(--font-mono);
-  font-size: var(--text-code);
+.source-preview thead th:last-child {
+  width: 136px;
+}
+.source-preview .source-table tbody td {
+  color: var(--muted-foreground);
+}
+.source-preview .source-table tbody td:nth-child(2) {
+  color: var(--foreground);
   font-weight: 500;
 }
+.source-preview .source-table [data-slot="status-label"] {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.source-preview .source-preview-ref {
+  gap: 4px;
+  color: var(--ring);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
 .source-preview .source-number {
-  font-family: var(--font-mono);
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 400;
 }
 
 /* The save bar sticks to the bottom of the Settings panel on source pages. */
@@ -258,5 +321,29 @@ p.source-save-message {
   .source-save-bar {
     flex-wrap: wrap;
     padding: 12px 16px;
+  }
+}
+
+@media (width < 640px) {
+  .source-routes tr > :is(th, td) {
+    padding-inline: 12px;
+  }
+  .source-routes th:first-child {
+    width: 44%;
+  }
+  .source-preview thead th:first-child {
+    width: 68px;
+  }
+  .source-preview .source-table tr > :is(th, td) {
+    padding-inline: 6px;
+  }
+  .source-preview td [data-slot="status-label"] {
+    gap: 2px 4px;
+  }
+  .source-preview thead th:last-child {
+    width: 120px;
+  }
+  .source-preview-heading {
+    align-items: flex-start;
   }
 }

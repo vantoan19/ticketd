@@ -6,7 +6,8 @@ import {
   useSyncExternalStore,
   type RefObject,
 } from "react";
-import { ChevronRight, RefreshCw } from "lucide-react";
+import { ChevronRight } from "@/lib/icons";
+import { RefreshCw } from "@/features/settings/icons";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { DialogShell } from "@/components/ui/dialog-shell";
@@ -24,6 +25,7 @@ import {
 } from "@/features/chats/harness-store";
 import { AgentUsageSummary, CodexAccountUsage } from "./AgentUsageSummary";
 import type { useAgentUsage } from "./agent-usage";
+import "./usage-dialog.css";
 
 type Usage = ReturnType<typeof useAgentUsage>;
 
@@ -181,7 +183,7 @@ export function UsageDialog({
       }}
       title={current ? `${current.name} usage` : "Codex usage"}
       primaryLabel={refreshState.busy ? "Refreshing…" : "Force refresh"}
-      primaryIcon={<RefreshCw aria-hidden />}
+      primaryIcon={<RefreshCw aria-hidden size={14} />}
       blockedReason={null}
       busy={refreshState.busy}
       onSubmit={() => {

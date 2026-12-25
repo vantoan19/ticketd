@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { X } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Reference } from "@/components/ui/reference";
@@ -157,7 +157,7 @@ export function DocumentMeta({
                         disabled={tagsLocked}
                         onClick={() => onRemoveTag(tag.name)}
                       >
-                        <X aria-hidden="true" />
+                        <DesktopIcon name="X" size={12} />
                       </Button>
                     }
                   />

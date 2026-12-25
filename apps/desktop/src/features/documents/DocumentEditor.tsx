@@ -9,30 +9,13 @@ import {
   useMemo,
   useRef,
   useState,
+  lazy,
+  Suspense,
   type ReactNode,
   type RefObject,
 } from "react";
-import {
-  CloudCheck,
-  ArrowLeft,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  FileText,
-  Info,
-  Layers,
-  Maximize2,
-  PanelLeftOpen,
-  CircleDashed,
-  Link2,
-  MoreHorizontal,
-  Pencil,
-  Pin,
-  RotateCcw,
-  Tag,
-  X,
-  type LucideIcon,
-} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   readCaptureTextDraft,
   keepCaptureTextDraft,
@@ -67,6 +50,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { Tooltip } from "@/components/ui/tooltip";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
+import { changedBlocks } from "./compare-passages";
+import { showNextChange } from "./reading-scroll";
 import {
   outlineOf,
   showsOutline,
@@ -74,6 +59,7 @@ import {
 } from "@/features/markdown/outline";
 import { flushSync } from "react-dom";
 import { DocumentOutline } from "./DocumentOutline";
+import { DocumentFind } from "./DocumentFind";
 import { DocumentRail } from "./DocumentRail";
 import { useSectionFolds } from "./section-folds";
 import { headingElement, useCurrentHeading } from "./use-current-heading";
@@ -104,7 +90,7 @@ import { DocumentMeta } from "./DocumentMeta";
 import { topicCopy } from "@/features/instructions/topic-copy";
 import { readingMinutes } from "./reading-time";
 import { DocumentDetails } from "./DocumentDetails";
-import { LinkedItems } from "./DocumentLinked";
+import { FirstFew, LinkedItems } from "./DocumentLinked";
 import {
   useOnWorkspaceChange,
   useWorkspaceChange,
@@ -123,6 +109,9 @@ import {
 } from "@/lib/draft-recovery-context";
 import { useRecordSyncState } from "@/features/sync/record-sync";
 import "./documents.css";
+
+// Its Markdown reader is the editor's, loaded only when two versions are compared.
+const CompareDialog = lazy(() => import("./CompareDialog"));
 
 /**
  * A Document reads in the workspace; Capture uses the shared shell's floating
@@ -373,6 +362,8 @@ type DocumentEditorProps = {
   compact?: boolean | undefined;
   /** Called synchronously on the first user edit so a preview tab can be kept immediately. */
   onDirtyEdit?: (() => void) | undefined;
+  /** Whether the last save failed and the text is still not saved. */
+  onUnsavedChange?: ((unsaved: boolean) => void) | undefined;
   children?: ReactNode | ((state: { trashed: boolean }) => ReactNode);
 };
 
@@ -407,6 +398,7 @@ function RecoveredDocumentEditor({
   preferReturnCrumb = false,
   compact = false,
   onDirtyEdit,
+  onUnsavedChange,
   children,
 }: DocumentEditorProps) {
   const workspaceRef = useRef<HTMLElement>(null);
@@ -514,7 +506,9 @@ function RecoveredDocumentEditor({
   const [status, setStatus] = useState(
     initial && !modalCapture?.newlyCreated
       ? "Saved on this computer"
-      : "Start writing. We’ll save as you go.",
+      : modalCapture
+        ? "Start writing. We’ll save as you go."
+        : "Autosaves",
   );
   const [savedDocument, setSavedDocument] = useState(initial);
   const latestDocument = useRef(initial);
@@ -528,6 +522,10 @@ function RecoveredDocumentEditor({
     null,
   );
   const [failed, setFailed] = useState(false);
+  const reportUnsaved = useEffectEvent((unsaved: boolean) =>
+    onUnsavedChange?.(unsaved),
+  );
+  useEffect(() => reportUnsaved(failed), [failed]);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [createError, setCreateError] = useState<FailureDescription | null>(
     null,
@@ -555,6 +553,12 @@ function RecoveredDocumentEditor({
   const [external, setExternal] = useState<Snapshot | null>(
     recovered?.external ?? null,
   );
+  const [compareEdits, setCompareEdits] = useState(false);
+  // What the Document said when the edit began, to tell who changed which passage.
+  const [compareBase, setCompareBase] = useState<Snapshot | null>(
+    recovered?.external ? (recovered.saved ?? null) : null,
+  );
+  const compareTrigger = useRef<HTMLButtonElement>(null);
   // The draft "Reload saved content" threw away, offered back for a few seconds.
   const [discarded, setDiscarded] = useState<Snapshot | null>(
     recovered?.discarded ?? null,
@@ -671,6 +675,7 @@ function RecoveredDocumentEditor({
         setSummary(snapshot.draft.summary);
         setSuggestion(snapshot.draft.suggestion);
         setExternal(snapshot.external);
+        setCompareBase(snapshot.external ? snapshot.saved : null);
         setDiscarded(snapshot.discarded);
         setStatus("Draft restored");
       })
@@ -946,6 +951,7 @@ function RecoveredDocumentEditor({
       // A resolved or merged outside change always clears the notice.
       externalRef.current = null;
       setExternal(null);
+      setCompareEdits(false);
       setBlockedLeaving(false);
     };
     if (
@@ -970,6 +976,17 @@ function RecoveredDocumentEditor({
         (next.body !== saved.current.body ||
           next.suggestion !== saved.current.suggestion));
     if (conflict || pending.current) {
+      const previous = externalRef.current;
+      if (
+        previous &&
+        ((titleDirty && next.title !== previous.title) ||
+          (summaryDirty && next.summary !== previous.summary) ||
+          (bodyDirty &&
+            (next.body !== previous.body ||
+              next.suggestion !== previous.suggestion)))
+      ) {
+        setCompareEdits(false);
+      }
       // Preserve unrelated saved-field changes when the person chooses to
       // save over a conflicting field.
       if (titleDirty || summaryDirty || bodyDirty) {
@@ -1001,10 +1018,14 @@ function RecoveredDocumentEditor({
       externalRef.current = next;
       externalRevision.current = document.updated_at;
       setExternal(next);
-      setStatus("Not saved — changed elsewhere");
+      setCompareBase(saved.current);
+      setStatus("Unsaved draft");
       return false;
     }
     // Nothing unsaved is at risk: refresh silently, keeping any unrelated dirty field.
+    const before = saved.current.body;
+    if (!writing && next.body !== before)
+      setOpenedBody((opened) => opened ?? before);
     draft.current = {
       title: titleDirty ? draft.current.title : next.title,
       body: bodyDirty ? draft.current.body : next.body,
@@ -1031,7 +1052,7 @@ function RecoveredDocumentEditor({
     // Links change when other Documents or tickets are edited, not only this one.
     refreshLinksRef.current();
     const polled = id.current;
-    void documents
+    return documents
       .version(polled)
       .then(async (version) => {
         // Only fetch the body when the stored Document actually changed.
@@ -1093,7 +1114,14 @@ function RecoveredDocumentEditor({
     deferredAction.current = { run: action, keepDraftOnFailure: true };
     void save();
   };
-  const navigate = (action: () => void) => leave(action);
+  const navigate = (action: () => void) =>
+    leave(() => {
+      if (panel) {
+        setPanel(null);
+        actionsTrigger.current?.focus({ preventScroll: true });
+      }
+      action();
+    });
   const runAfterSave: ModalCaptureAfterSave = (action) => {
     if (readOnlyReason || trashedRef.current || blockWhileConflicted()) return;
     deferredAction.current = {
@@ -1185,6 +1213,17 @@ function RecoveredDocumentEditor({
       : "",
   );
   const readSource = withoutOpeningTitle(body, title, savedDocument?.heading);
+  /** The text as this person last had it, once someone else saved over it. */
+  const [openedBody, setOpenedBody] = useState<string | null>(null);
+  if (writing && openedBody !== null) setOpenedBody(null);
+  const since = useMemo(() => {
+    if (openedBody === null) return null;
+    const changed = changedBlocks(
+      withoutOpeningTitle(openedBody, title, savedDocument?.heading),
+      readSource,
+    );
+    return changed.changes ? changed : null;
+  }, [openedBody, readSource, title, savedDocument?.heading]);
   const minutes = useMemo(() => readingMinutes(readSource), [readSource]);
   const outlineSource = writing ? sourceAtEdit : readSource;
   const outline = useMemo(
@@ -1328,6 +1367,7 @@ function RecoveredDocumentEditor({
       aria-label="Title"
       variant="capture-title"
       placeholder="Document title"
+      autoFocus={!modalCapture}
       readOnly={locked || restoringCapture}
       value={titleValue}
       onChange={(event) => changeTitle(event.target.value)}
@@ -1387,12 +1427,12 @@ function RecoveredDocumentEditor({
         </>
       ) : sync === "synced" ? (
         <>
-          <CloudCheck aria-hidden="true" />
+          <DesktopIcon name="CloudCheck" size={14} />
           Synced to Drive
         </>
       ) : (
         <>
-          {isSaved && !modalCapture && <Check aria-hidden="true" />}
+          {isSaved && !modalCapture && <DesktopIcon name="Check" size={14} />}
           {capture && isSaved ? "Saved" : status}
         </>
       )}
@@ -1482,6 +1522,23 @@ function RecoveredDocumentEditor({
     .sort((a, b) =>
       a.label.localeCompare(b.label, undefined, { numeric: true }),
     );
+  const detailsButton = useRef<HTMLButtonElement>(null);
+  // Details sits beside a reader of 760px or more; a narrower one opens it in a popover.
+  const [detailsSide, setDetailsSide] = useState(false);
+  useLayoutEffect(() => {
+    if (panel !== "details" || compact || !scroller) return;
+    const article = scroller.closest(".document-workspace") ?? scroller;
+    const measure = () => setDetailsSide(article.clientWidth >= 760);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(article);
+    return () => observer.disconnect();
+  }, [panel, compact, scroller]);
+  const sideDetails = panel === "details" && !compact && detailsSide;
+  const closePanel = () => {
+    setPanel(null);
+    detailsButton.current?.focus();
+  };
   const linkedPlans = row?.plans ?? [];
   const linkedTickets = row?.tickets ?? [];
   // The mentions stay unmounted until first opened: a long Document can have dozens of passages.
@@ -1627,6 +1684,7 @@ function RecoveredDocumentEditor({
           createdAt={createdAt}
           updatedAt={updatedAt}
           plans={row?.plans ?? []}
+          tickets={linkedTickets}
           onOpenTicket={(reference) =>
             navigate(() => onOpenTicket?.(reference))
           }
@@ -1634,6 +1692,7 @@ function RecoveredDocumentEditor({
       )}
       {panel === "link" && (
         <DocumentPicker
+          rows={0}
           exclude={[initial.id]}
           onPick={(picked) => {
             const link = documentLinkMarkdown(picked.id, picked.heading);
@@ -1739,16 +1798,27 @@ function RecoveredDocumentEditor({
       )}
     </>
   );
+  const saveOverExternal = () => {
+    if (!external || externalRef.current !== external) return;
+    saved.current = external;
+    revision.current = externalRevision.current;
+    pending.current = null;
+    externalRef.current = null;
+    setExternal(null);
+    setCompareEdits(false);
+    setBlockedLeaving(false);
+    void save();
+    refocusEditor();
+  };
   const editorFeedback = (
     <>
       {saveError}
       {external && (
         <Alert ref={noticeRef} tabIndex={-1} tone="attention">
           <AlertDescription>
-            Saved content changed while you were editing. Choose “Reload saved
-            content” to discard your draft, or “Save my draft” to replace the
-            saved content with it.
-            {blockedLeaving && " Choose Reload or Save my draft first."}
+            Saved content changed while you were editing. Your draft is still
+            here, and nothing is saved until you choose.
+            {blockedLeaving && " Resolve the conflict before leaving."}
           </AlertDescription>
           <AlertActions
             leading={
@@ -1779,20 +1849,14 @@ function RecoveredDocumentEditor({
             }
             trailing={
               <Button
+                ref={compareTrigger}
                 type="button"
                 size="sm"
-                onClick={() => {
-                  saved.current = external;
-                  revision.current = externalRevision.current;
-                  pending.current = null;
-                  externalRef.current = null;
-                  setExternal(null);
-                  setBlockedLeaving(false);
-                  void save();
-                  refocusEditor();
-                }}
+                onClick={
+                  modalCapture ? saveOverExternal : () => setCompareEdits(true)
+                }
               >
-                Save my draft
+                {modalCapture ? "Save my draft" : "Compare and resolve"}
               </Button>
             }
           />
@@ -1823,7 +1887,7 @@ function RecoveredDocumentEditor({
     capture && (saveError || external || discarded) && editorFeedback;
   const actionsMenu = reader && (
     <Popover
-      open={panel !== null}
+      open={panel !== null && !sideDetails}
       onOpenChange={(open) => {
         if (!open && !creatingTicket.current) setPanel(null);
       }}
@@ -1839,7 +1903,7 @@ function RecoveredDocumentEditor({
                 size={compact ? "icon-compact" : "icon-sm"}
                 disabled={transitioning || ticketCreationPending}
               >
-                <MoreHorizontal />
+                <DesktopIcon name="MoreHorizontal" />
               </IconButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent
@@ -1859,21 +1923,21 @@ function RecoveredDocumentEditor({
                 </>
               )}
               <DropdownMenuItem onSelect={() => setPanel("details")}>
-                <Info aria-hidden="true" />
+                <DesktopIcon name="Info" />
                 Details
               </DropdownMenuItem>
               <DropdownMenuItem
                 disabled={locked}
                 onSelect={() => setTagPickerOpen(true)}
               >
-                <Tag aria-hidden="true" />
+                <DesktopIcon name="Tag" />
                 Add tags…
               </DropdownMenuItem>
               <DropdownMenuItem
                 disabled={locked}
                 onSelect={() => setPanel("link")}
               >
-                <Link2 aria-hidden="true" />
+                <DesktopIcon name="Link2" />
                 Link a Document…
               </DropdownMenuItem>
               <DropdownMenuSeparator />
@@ -1903,6 +1967,7 @@ function RecoveredDocumentEditor({
       </PopoverAnchor>
       <PopoverContent
         align="end"
+        {...(panel === "link" && { sideOffset: 14 })}
         variant={
           panel === "link"
             ? "list"
@@ -1911,11 +1976,17 @@ function RecoveredDocumentEditor({
               : "form"
         }
         aria-label={panelLabel}
+        {...(panel === "link" && { className: "document-link-pick" })}
         onEscapeKeyDown={(event) => {
           if (creatingTicket.current) event.preventDefault();
         }}
         onInteractOutside={(event) => {
-          if (creatingTicket.current) event.preventDefault();
+          // The Details button closes its own panel: dismissing first would reopen it.
+          if (
+            creatingTicket.current ||
+            detailsButton.current?.contains(event.target as Node)
+          )
+            event.preventDefault();
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -1933,7 +2004,7 @@ function RecoveredDocumentEditor({
       className="document-reader-status"
       data-tone="attention"
     >
-      Not saved — changed elsewhere
+      Unsaved draft
     </span>
   ) : failed ? (
     <span
@@ -1991,7 +2062,7 @@ function RecoveredDocumentEditor({
       footer={
         suggestion ? (
           <Badge variant="linked">
-            <Link2 aria-hidden="true" />
+            <DesktopIcon name="Link2" />
             Linked to <Reference>{suggestion}</Reference>
             <IconButton
               type="button"
@@ -2003,7 +2074,7 @@ function RecoveredDocumentEditor({
                 refocusEditor();
               }}
             >
-              <X />
+              <DesktopIcon name="X" />
             </IconButton>
           </Badge>
         ) : null
@@ -2029,13 +2100,31 @@ function RecoveredDocumentEditor({
         )
       }
     >
+      {external && compareBase && compareEdits && (
+        <Suspense>
+          <CompareDialog
+            base={compareBase}
+            draft={{ title, summary, body }}
+            saved={external}
+            returnFocus={compareTrigger}
+            onClose={() => setCompareEdits(false)}
+            onSave={(merged) => {
+              draft.current = { ...draft.current, ...merged };
+              setTitle(merged.title);
+              setSummary(merged.summary);
+              setBody(merged.body);
+              saveOverExternal();
+            }}
+          />
+        </Suspense>
+      )}
       {reader && compact && (
         <header
           className="ui-reader-bar document-reader-bar"
           data-document-reader-bar=""
         >
           <span className="document-reader-bar-identity">
-            <FileText size={15} aria-hidden="true" />
+            <DesktopIcon name="FileText" size={15} />
             <span className="ui-reader-bar-title document-reader-bar-title">
               Document
             </span>
@@ -2074,7 +2163,7 @@ function RecoveredDocumentEditor({
                   disabled={transitioning || trashed}
                   onClick={() => setEditing(true)}
                 >
-                  <Pencil size={13} aria-hidden="true" />
+                  <DesktopIcon name="Pencil" size={14} />
                   Edit
                 </Button>
               ))}
@@ -2094,7 +2183,7 @@ function RecoveredDocumentEditor({
                   reading.onExpandedChange(false);
                 }}
               >
-                <PanelLeftOpen />
+                <DesktopIcon name="PanelLeftOpen" />
               </IconButton>
             </span>
           )}
@@ -2108,7 +2197,7 @@ function RecoveredDocumentEditor({
               aria-label={backLabel}
               onClick={requestClose}
             >
-              <ArrowLeft aria-hidden="true" />
+              <DesktopIcon name="ArrowLeft" size="inherit" />
               <span className="document-crumb-name">
                 {backLabel.replace(/^Back to /, "")}
               </span>
@@ -2122,7 +2211,7 @@ function RecoveredDocumentEditor({
                 aria-label={`Open Plan ${crumbPlan.name}`}
                 onClick={() => navigate(() => onOpenPlan?.(crumbPlan.id))}
               >
-                <Layers aria-hidden="true" />
+                <DesktopIcon name="Layers" size={14} />
                 <span className="document-plan-crumb-name">
                   {crumbPlan.name}
                 </span>
@@ -2147,7 +2236,7 @@ function RecoveredDocumentEditor({
                     reading.onExpandedChange(true);
                   }}
                 >
-                  <Maximize2 />
+                  <DesktopIcon name="Maximize2" />
                 </IconButton>
               </span>
             )}
@@ -2174,7 +2263,7 @@ function RecoveredDocumentEditor({
                     )
                   }
                 >
-                  <ChevronUp />
+                  <DesktopIcon name="ChevronUp" />
                 </IconButton>
                 <IconButton
                   ref={nextButton}
@@ -2185,7 +2274,7 @@ function RecoveredDocumentEditor({
                     navigate(() => reading.onStep(reading.next!, "next"))
                   }
                 >
-                  <ChevronDown />
+                  <DesktopIcon name="ChevronDown" />
                 </IconButton>
               </div>
             )}
@@ -2209,13 +2298,29 @@ function RecoveredDocumentEditor({
                 disabled={pinDisabled || instructionLocked}
                 onClick={onTogglePin}
               >
-                <Pin fill={pinned ? "currentColor" : "none"} />
+                <DesktopIcon name="Pin" />
               </IconButton>
             )}
+            <IconButton
+              ref={detailsButton}
+              label="Document details"
+              aria-pressed={panel === "details"}
+              disabled={transitioning || ticketCreationPending}
+              onClick={() => setPanel(panel === "details" ? null : "details")}
+            >
+              <DesktopIcon name="Info" />
+            </IconButton>
             {actionsMenu}
           </div>
           {markdownExport.element}
         </header>
+      )}
+      {reader && !writing && (
+        <DocumentFind
+          key={reader.id}
+          scroller={scroller}
+          onUnfold={() => keepPlace(folds.unfoldAll)}
+        />
       )}
       {reader && historyOpen && (
         <RecordHistory
@@ -2223,8 +2328,34 @@ function RecoveredDocumentEditor({
           id={reader.id}
           subtitle={heading}
           onClose={() => setHistoryOpen(false)}
-          onRestored={refreshStored}
+          // Their own restore is not news to them.
+          onRestored={() =>
+            void refreshStored()?.then(() => setOpenedBody(null))
+          }
         />
+      )}
+      {sideDetails && (
+        <aside
+          aria-label="Details"
+          className="knowledge-document-details"
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.stopPropagation();
+            closePanel();
+          }}
+        >
+          <div className="knowledge-document-details-header">
+            <h2>Details</h2>
+            <IconButton
+              label="Close Details"
+              size="icon-compact"
+              onClick={closePanel}
+            >
+              <DesktopIcon name="X" />
+            </IconButton>
+          </div>
+          {panelContent}
+        </aside>
       )}
       {/* The ticks come before the text in the tab order (right after the bar); they are positioned, so they stay where they are drawn. */}
       {reader &&
@@ -2232,6 +2363,7 @@ function RecoveredDocumentEditor({
         !writing &&
         scroller &&
         !railShown &&
+        !sideDetails &&
         showsOutline(outline) && (
           <DocumentOutline
             headings={outline}
@@ -2249,44 +2381,75 @@ function RecoveredDocumentEditor({
             }}
           />
         )}
+      {!compact && railShown && !sideDetails && scroller && (
+        <DocumentRail
+          headings={outline}
+          current={currentAnchor}
+          scroller={scroller}
+          folds={{
+            folded: folds.folded.size + folds.introFolded.size,
+            allFolded: folds.allFolded,
+            foldAll: () => keepPlace(folds.foldAll),
+            unfoldAll: () => keepPlace(folds.unfoldAll),
+          }}
+          onChoose={(heading) => {
+            // A folded section has nothing to scroll to until it is open.
+            flushSync(() => folds.reveal(heading.id));
+            goTo(heading.id);
+          }}
+        >
+          {(linkedPlans.length > 0 || linkedTickets.length > 0) && (
+            <section
+              aria-label="Linked"
+              className="document-rail-linked q-scroll"
+            >
+              <h2>Linked</h2>
+              <LinkedItems
+                limited
+                plans={linkedPlans}
+                tickets={linkedTickets}
+                onOpenPlan={(id) => navigate(() => onOpenPlan?.(id))}
+                onOpenTicket={(reference) =>
+                  navigate(() => onOpenTicket?.(reference))
+                }
+              />
+            </section>
+          )}
+        </DocumentRail>
+      )}
+      {since && !writing && !external && (
+        <div className="floating-edit-position">
+          <div className="floating-edit-bar document-live" role="status">
+            <span>
+              {since.changes} {since.changes === 1 ? "change" : "changes"}
+              <span className="document-live-since"> since you opened it</span>
+            </span>
+            <Button
+              variant="ghost"
+              size="compact"
+              onClick={() => showNextChange(scroller)}
+            >
+              Next change
+            </Button>
+            <IconButton
+              label="Dismiss changes"
+              size="icon-compact"
+              onClick={() => setOpenedBody(null)}
+            >
+              <DesktopIcon name="X" />
+            </IconButton>
+          </div>
+        </div>
+      )}
       <div
-        className="document-main"
+        className="document-main q-scroll"
         ref={setScroller}
-        data-rail={(!compact && railRoom && scroller) || undefined}
+        data-rail={
+          (!compact && railRoom && !sideDetails && scroller) || undefined
+        }
+        data-details={sideDetails || undefined}
         data-writing={writing || undefined}
       >
-        {!compact && railShown && scroller && (
-          <DocumentRail
-            headings={outline}
-            current={currentAnchor}
-            scroller={scroller}
-            folds={{
-              folded: folds.folded.size + folds.introFolded.size,
-              allFolded: folds.allFolded,
-              foldAll: () => keepPlace(folds.foldAll),
-              unfoldAll: () => keepPlace(folds.unfoldAll),
-            }}
-            onChoose={(heading) => {
-              // A folded section has nothing to scroll to until it is open.
-              flushSync(() => folds.reveal(heading.id));
-              goTo(heading.id);
-            }}
-          >
-            {(linkedPlans.length > 0 || linkedTickets.length > 0) && (
-              <section aria-label="Linked" className="document-rail-linked">
-                <h2>Linked</h2>
-                <LinkedItems
-                  plans={linkedPlans}
-                  tickets={linkedTickets}
-                  onOpenPlan={(id) => navigate(() => onOpenPlan?.(id))}
-                  onOpenTicket={(reference) =>
-                    navigate(() => onOpenTicket?.(reference))
-                  }
-                />
-              </section>
-            )}
-          </DocumentRail>
-        )}
         {reader && <NeedsReviewNotice kind="document" id={reader.id} />}
         {(readOnlyReason || instructionProject?.archived) && (
           <div className="document-trash-notice">
@@ -2307,11 +2470,11 @@ function RecoveredDocumentEditor({
                   trailing={
                     <Button
                       type="button"
-                      size="sm"
+                      size="compact"
                       disabled={transitioning}
                       onClick={toggleTrash}
                     >
-                      <RotateCcw aria-hidden="true" />
+                      <DesktopIcon name="RotateCcw" size={14} />
                       Restore
                     </Button>
                   }
@@ -2371,7 +2534,11 @@ function RecoveredDocumentEditor({
                         className="h-6"
                         disabled={locked}
                       >
-                        <Tag aria-hidden="true" data-icon="inline-start" />
+                        <DesktopIcon
+                          name="Tag"
+                          size={14}
+                          data-icon="inline-start"
+                        />
                         {row?.tags?.length ? "Edit tags" : "Add tags"}
                       </Button>
                     </SavedItemTagPicker>
@@ -2453,7 +2620,7 @@ function RecoveredDocumentEditor({
                 ) : isSaved ? (
                   fadedStatus === status ? null : (
                     <span role="status" aria-label="Document save status">
-                      <Check className="size-3" aria-hidden="true" />
+                      <DesktopIcon name="Check" size={12} />
                       Saved
                     </span>
                   )
@@ -2479,7 +2646,7 @@ function RecoveredDocumentEditor({
             />
           )}
         {!capture && suggestion && (
-          <p>
+          <p className="text-muted-foreground">
             Connected to {suggestion}{" "}
             <Button
               variant="ghost"
@@ -2550,9 +2717,7 @@ function RecoveredDocumentEditor({
               autoFocus={
                 compact
                   ? writing && active
-                  : modalCapture
-                    ? focusBodyOnLoad
-                    : capture
+                  : Boolean(modalCapture) && focusBodyOnLoad
               }
               chrome={capture ? "compact" : "floating"}
               chromeHost={sessionHost}
@@ -2582,10 +2747,13 @@ function RecoveredDocumentEditor({
               >
                 <MarkdownDocument
                   revision={workspaceRevision}
+                  changed={since?.offsets}
                   onChange={
                     locked
                       ? undefined
                       : (value) => {
+                          // Their own tick is not news to them.
+                          setOpenedBody(null);
                           const next =
                             body.slice(0, body.length - readSource.length) +
                             value;
@@ -2632,6 +2800,7 @@ function RecoveredDocumentEditor({
               <section aria-label="Linked">
                 <h2>Linked</h2>
                 <LinkedItems
+                  limited
                   plans={linkedPlans}
                   tickets={linkedTickets}
                   onOpenPlan={(id) => navigate(() => onOpenPlan?.(id))}
@@ -2644,6 +2813,7 @@ function RecoveredDocumentEditor({
             {mentions.length > 0 && (
               <section aria-label="Mentions">
                 <Disclosure
+                  iconSize={14}
                   label={mentionedLabel}
                   open={mentionsOpen}
                   onOpenChange={(open) => {
@@ -2656,26 +2826,34 @@ function RecoveredDocumentEditor({
                       {links.some((group) => group.length === 100) && (
                         <p>Showing the first 100 items in each direction.</p>
                       )}
-                      <ul className="document-mentions">
-                        {mentions.map((item) => connectionRow(item))}
-                      </ul>
+                      <FirstFew items={mentions}>
+                        {(shown) => (
+                          <ul className="document-mentions">
+                            {shown.map((item) => connectionRow(item))}
+                          </ul>
+                        )}
+                      </FirstFew>
                       {passages.length > 0 && (
-                        <ul className="document-passages">
-                          {passages.map((passage) => (
-                            <li key={passage}>
-                              <p className="document-passage-source">
-                                From{" "}
-                                {mentions
-                                  .filter((item) =>
-                                    item.passages.includes(passage),
-                                  )
-                                  .map((item) => item.label)
-                                  .join(", ")}
-                              </p>
-                              {passageView(passage)}
-                            </li>
-                          ))}
-                        </ul>
+                        <FirstFew items={passages}>
+                          {(shown) => (
+                            <ul className="document-passages">
+                              {shown.map((passage) => (
+                                <li key={passage}>
+                                  <p className="document-passage-source">
+                                    From{" "}
+                                    {mentions
+                                      .filter((item) =>
+                                        item.passages.includes(passage),
+                                      )
+                                      .map((item) => item.label)
+                                      .join(", ")}
+                                  </p>
+                                  {passageView(passage)}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </FirstFew>
                       )}
                     </>
                   )}
@@ -2779,7 +2957,7 @@ function ConnectedLabel({ item }: { item: Connection }) {
     <>
       {item.kind === "ticket" ? (
         ticket ? (
-          <StatusIcon status={ticket.status} decorative />
+          <StatusIcon status={ticket.status} size={14} decorative />
         ) : loading ? (
           <Skeleton
             aria-hidden="true"
@@ -2787,12 +2965,12 @@ function ConnectedLabel({ item }: { item: Connection }) {
             className="size-4 shrink-0"
           />
         ) : (
-          <CircleDashed aria-hidden="true" />
+          <DesktopIcon name="CircleDashed" size={14} />
         )
       ) : item.kind === "plan" ? (
-        <Layers aria-hidden="true" />
+        <DesktopIcon name="Layers" size={14} />
       ) : (
-        <FileText aria-hidden="true" />
+        <DesktopIcon name="FileText" size={14} />
       )}
       <Tooltip content={shown} overflowOnly>
         <span className="connected-label">{shown}</span>

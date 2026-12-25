@@ -1,5 +1,5 @@
 import { useState, type MouseEventHandler, type ReactNode } from "react";
-import { Bookmark } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import type { Attachment } from "@/lib/api/attachments";
 import type { Availability } from "@/lib/sync-review-api";
 import { formatSize } from "./format-size";
@@ -69,7 +69,6 @@ export function AttachmentCard({
   file,
   label,
   keptVersionLabel,
-  meta,
   storage,
   storageKnown = true,
   storageCurrent = true,
@@ -82,8 +81,6 @@ export function AttachmentCard({
   /** An authored label that differs from the file's name: it names the card. */
   label?: string | undefined;
   keptVersionLabel?: string | undefined;
-  /** Optional internal footer metadata rendered cleanly inside the card. */
-  meta?: ReactNode;
   storage?: Availability | undefined;
   /**
    * False until the first availability read answers: nothing is asked of the file
@@ -125,9 +122,10 @@ export function AttachmentCard({
       caption={
         keptVersionLabel ? (
           <>
-            <Bookmark
-              aria-hidden="true"
-              className="me-1 inline size-3 fill-current align-text-top"
+            <DesktopIcon
+              name="Bookmark"
+              size={12}
+              className="me-1 inline align-text-top"
             />
             <span className="sr-only">Kept version </span>
             {keptVersionLabel}
@@ -148,7 +146,6 @@ export function AttachmentCard({
         />
       }
       label={tileLabel(file, drive)}
-      meta={meta}
       still={
         still?.kind === "image" ? (
           <img

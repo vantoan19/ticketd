@@ -1,0 +1,8 @@
+/* New Plan is a little narrower than a confirm, and its note starts at the
+   left edge. */
+.ui-dialog[data-size="sm"]:has(#new-plan-name) {
+  width: min(460px, calc(100vw - 24px));
+}
+.ui-dialog:has(#new-plan-name) .dialog-shell-note {
+  text-align: left;
+}

@@ -1,5 +1,7 @@
 import {
   useId,
+  useLayoutEffect,
+  useRef,
   type CSSProperties,
   type MouseEventHandler,
   type ReactNode,
@@ -9,11 +11,33 @@ import { Tooltip } from "@/components/ui/tooltip";
 import "./file-card.css";
 
 const defaultWidth = 176;
+const reportViewport = { width: 1280, height: 800 };
 
 export function ReportCardStill({ srcdoc }: { srcdoc: string }) {
+  const report = useRef<HTMLIFrameElement>(null);
+  useLayoutEffect(() => {
+    const iframe = report.current;
+    const frame = iframe?.parentElement;
+    if (!iframe || !frame || typeof ResizeObserver === "undefined") return;
+
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      const scale = Math.max(
+        width / reportViewport.width,
+        height / reportViewport.height,
+      );
+      iframe.style.transform = `scale(${scale})`;
+    });
+    observer.observe(frame);
+    return () => observer.disconnect();
+  }, []);
+
   return (
     <iframe
+      ref={report}
       className="file-card-still"
+      style={reportViewport}
       aria-hidden="true"
       tabIndex={-1}
       inert
@@ -35,18 +59,14 @@ export function FileCardExcerpt({ text }: { text: string }) {
 }
 
 /**
- * One file or Document as a mat-framed card (10px sheet -> 4px mat -> 6px
- * preview frame), with one button that opens it. A 16:10 frame holds a labeled
- * tile (the family glyph over the extension) with the `still`, once there is
- * one, fading in over it, so nothing moves when it arrives. The name wraps
- * cleanly up to two lines via `overflow-wrap: anywhere` instead of awkward
- * middle truncation; `tooltip` shows the full name when different or clipped.
+ * One button opens the file or Document. Its 16:10 preview keeps the same
+ * size when a still replaces the fallback tile. The name wraps to two lines,
+ * with a tooltip for the full name when clipped or different.
  */
 export function FileCard({
   name,
   tooltip,
   caption,
-  meta,
   glyph,
   label,
   still,
@@ -58,8 +78,6 @@ export function FileCard({
   name: string;
   tooltip?: string | undefined;
   caption: ReactNode;
-  /** Optional internal footer metadata line (for example, Document origin). */
-  meta?: ReactNode;
   glyph: ReactNode;
   /** The tile's word: the extension, or "DOC". */
   label: string;
@@ -103,12 +121,6 @@ export function FileCard({
           </Tooltip>
           <small id={captionId} className="file-card-caption">
             <span>{caption}</span>
-            {meta && (
-              <>
-                <span aria-hidden="true"> · </span>
-                <span>{meta}</span>
-              </>
-            )}
           </small>
         </span>
       </button>

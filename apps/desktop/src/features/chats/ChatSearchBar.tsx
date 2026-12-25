@@ -1,5 +1,5 @@
-import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import type { Ref } from "react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 
@@ -21,15 +21,13 @@ export function ChatSearchBar({
   onClose: () => void;
 }) {
   return (
-    <div
-      className="flex h-10 shrink-0 items-center gap-1.5 border-b border-(--group-hairline) px-3"
-      role="search"
-      aria-label="Find in Chat"
-    >
-      <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+    <div className="chat-find" role="search" aria-label="Find in Chat">
+      <span className="chat-find-icon">
+        <DesktopIcon name="Search" size={14} />
+      </span>
       <Input
         ref={inputRef}
-        className="h-7 min-w-0 flex-1 [&::-webkit-search-cancel-button]:hidden"
+        className="min-w-0 flex-1"
         type="search"
         aria-label="Find in Chat"
         placeholder="Find in Chat…"
@@ -43,10 +41,7 @@ export function ChatSearchBar({
           onMove(event.shiftKey ? -1 : 1);
         }}
       />
-      <span
-        className="shrink-0 px-1 text-xs text-muted-foreground tabular-nums"
-        role="status"
-      >
+      <span className="chat-find-count" role="status">
         {query.trim() &&
           (count > 0 ? `${index + 1} of ${count}` : "No matches")}
       </span>
@@ -56,7 +51,7 @@ export function ChatSearchBar({
         disabled={count === 0}
         onClick={() => onMove(-1)}
       >
-        <ChevronUp aria-hidden />
+        <DesktopIcon name="ChevronUp" />
       </IconButton>
       <IconButton
         label="Next Chat match"
@@ -64,14 +59,14 @@ export function ChatSearchBar({
         disabled={count === 0}
         onClick={() => onMove(1)}
       >
-        <ChevronDown aria-hidden />
+        <DesktopIcon name="ChevronDown" />
       </IconButton>
       <IconButton
         label="Close Chat search"
         size="icon-compact"
         onClick={onClose}
       >
-        <X aria-hidden />
+        <DesktopIcon name="X" />
       </IconButton>
     </div>
   );

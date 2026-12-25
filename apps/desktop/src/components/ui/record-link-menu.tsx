@@ -1,12 +1,5 @@
 import type { ReactElement } from "react";
-import {
-  ArrowUpRight,
-  Columns2,
-  Copy,
-  ExternalLink,
-  Globe,
-  Link2,
-} from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   ContextMenuItem,
   ContextMenuSeparator,
@@ -45,25 +38,25 @@ export function RecordChipMenu({
       menu={() => (
         <>
           <ContextMenuItem onSelect={onOpen}>
-            <ArrowUpRight aria-hidden />
+            <DesktopIcon name="ArrowUpRight" size={14} />
             Open
             <ContextMenuShortcut>↵</ContextMenuShortcut>
           </ContextMenuItem>
           {onOpenBeside && (
             <ContextMenuItem onSelect={onOpenBeside}>
-              <Columns2 aria-hidden />
+              <DesktopIcon name="Columns2" size={14} />
               Open beside
             </ContextMenuItem>
           )}
           <ContextMenuSeparator />
           {reference && (
             <ContextMenuItem onSelect={() => copy("reference", reference)}>
-              <Copy aria-hidden />
+              <DesktopIcon name="Copy" size={14} />
               Copy reference
             </ContextMenuItem>
           )}
           <ContextMenuItem onSelect={() => copy("Markdown link", markdown)}>
-            <Link2 aria-hidden />
+            <DesktopIcon name="Link2" size={14} />
             Copy Markdown link
           </ContextMenuItem>
         </>
@@ -104,12 +97,12 @@ export function ExternalLinkMenu({
           {onOpenInApp ? (
             <>
               <ContextMenuItem onSelect={onOpenInApp}>
-                <Globe aria-hidden />
+                <DesktopIcon name="Globe" size={14} />
                 Open in ticketd
               </ContextMenuItem>
               {externalAction && (
                 <ContextMenuItem onSelect={externalAction}>
-                  <ArrowUpRight aria-hidden />
+                  <DesktopIcon name="ArrowUpRight" size={14} />
                   Open in your browser
                 </ContextMenuItem>
               )}
@@ -118,14 +111,14 @@ export function ExternalLinkMenu({
           ) : (
             externalAction && (
               <ContextMenuItem onSelect={externalAction}>
-                <ExternalLink aria-hidden />
+                <DesktopIcon name="ExternalLink" size={14} />
                 Open link
                 <ContextMenuShortcut>↵</ContextMenuShortcut>
               </ContextMenuItem>
             )
           )}
           <ContextMenuItem onSelect={() => copy("link address", href)}>
-            <Link2 aria-hidden />
+            <DesktopIcon name="Link2" size={14} />
             Copy link address
           </ContextMenuItem>
         </>

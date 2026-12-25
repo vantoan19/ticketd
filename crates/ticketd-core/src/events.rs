@@ -281,7 +281,9 @@ pub(crate) fn after(
     limit: u32,
 ) -> Result<Vec<WorkspaceEvent>, Error> {
     let mut statement = connection.prepare(
-        "SELECT id, type, at, ticket_id, previous, current, actor FROM workspace_events
+        "SELECT id, type, at, ticket_id, previous,
+                CASE WHEN type = 'ticket.status_changed' THEN json_remove(current, '$._inbox_review') ELSE current END,
+                actor FROM workspace_events
              WHERE id > ?1 ORDER BY id LIMIT ?2",
     )?;
     let rows = statement

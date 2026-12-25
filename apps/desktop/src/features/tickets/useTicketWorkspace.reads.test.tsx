@@ -1126,8 +1126,34 @@ test("Board refreshes visible card pages and grouped totals once, defers while h
   try {
     const signal = fakeChangeSignal();
     const listCalls: { status: string | null; offset: number }[] = [];
-    const countCalls: (string | null)[] = [];
+    const countCalls: FindFilter[] = [];
     let sourceCountCalls = 0;
+
+    const boardCountFilter: FindFilter = {
+      query: "",
+      project: null,
+      unlinked: false,
+      plan: null,
+      status: null,
+      tags: [],
+      availability: null,
+      family: null,
+      source: null,
+      order: "Workflow",
+      limit: 50,
+      offset: 0,
+    };
+    const expectCountFilters = () => {
+      expect(
+        [...countCalls].sort((a, b) =>
+          (a.availability ?? "").localeCompare(b.availability ?? ""),
+        ),
+      ).toStrictEqual([
+        boardCountFilter,
+        { ...boardCountFilter, availability: "Blocked" },
+        { ...boardCountFilter, availability: "Ready" },
+      ]);
+    };
 
     const resetCounters = () => {
       listCalls.length = 0;
@@ -1157,8 +1183,8 @@ test("Board refreshes visible card pages and grouped totals once, defers while h
             .map((ticket) => ({ ticket, latest_update: null }));
         }
         if (command === "count_tickets") {
-          const { filter } = args as { filter: { status: string | null } };
-          countCalls.push(filter.status);
+          const { filter } = args as { filter: FindFilter };
+          countCalls.push(filter);
           const matches = filter.status
             ? boardRows.filter((item) => item.status === filter.status)
             : boardRows;
@@ -1214,7 +1240,7 @@ test("Board refreshes visible card pages and grouped totals once, defers while h
     );
     expect(listCalls).toHaveLength(6);
     expect(listCalls.every((entry) => entry.status !== null)).toBe(true);
-    expect(countCalls).toEqual([null]);
+    expectCountFilters();
     expect(sourceCountCalls).toBe(1);
 
     // Workspace change refreshes each visible Board column once (never twice, never List).
@@ -1224,7 +1250,7 @@ test("Board refreshes visible card pages and grouped totals once, defers while h
     });
     expect(listCalls).toHaveLength(6);
     expect(listCalls.every((entry) => entry.status !== null)).toBe(true);
-    expect(countCalls).toEqual([null]);
+    expectCountFilters();
 
     // Explicit refresh / write report also refreshes each column once (no duplicate Board refresh).
     resetCounters();
@@ -1232,7 +1258,7 @@ test("Board refreshes visible card pages and grouped totals once, defers while h
       await workspaceRef!.refresh();
     });
     expect(listCalls).toHaveLength(6);
-    expect(countCalls).toEqual([null]);
+    expectCountFilters();
 
     // When hidden behind Visibility or inactive, workspace changes defer Board reads.
     resetCounters();
@@ -1272,7 +1298,7 @@ test("Board refreshes visible card pages and grouped totals once, defers while h
       </TestReads>,
     );
     await waitFor(() => expect(listCalls).toHaveLength(6));
-    expect(countCalls).toEqual([null]);
+    expectCountFilters();
   } finally {
     setPreference("ticketLayout", "list");
   }

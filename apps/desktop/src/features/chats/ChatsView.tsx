@@ -18,16 +18,14 @@ import {
   Archive,
   ArrowLeft,
   BellOff,
-  ChevronDown,
   MessagesSquare,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Search,
-  SquarePen,
   Trash2,
-  X,
-} from "lucide-react";
+  Search,
+  PanelLeftClose,
+  SquarePen,
+} from "@/lib/icons";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Reference } from "@/components/ui/reference";
 import {
   AllTicketsNavigation,
@@ -77,10 +75,17 @@ import { LinkPicker } from "@/features/chats/LinkPicker";
 import { Tooltip } from "@/components/ui/tooltip";
 import { tasksWords } from "@/features/chats/background-tasks";
 import { ChatStatus } from "@/features/chats/ChatStatus";
+import { RowTitle } from "@/features/chats/RowTitle";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
-import { chatTime, emphasised, isLive, needsYou } from "@/features/chats/model";
+import {
+  chatTime,
+  emphasised,
+  isLive,
+  needsYou,
+  rowStatus,
+} from "@/features/chats/model";
 import { NewChat } from "@/features/chats/NewChat";
 import { useChatFeature, useChatList } from "@/features/chats/use-chats";
 
@@ -98,6 +103,7 @@ const EMPTY = {
 } as const;
 /** Below 780px the Chat workspace stacks to a single pane with a ReturnCrumb. */
 const STACK_MIN_WIDTH = 780;
+const CHAT_LIST_DEFAULT_WIDTH = 272;
 /** The Chat's 480px plus the ticket's 520px: below this the ticket replaces the Chat. */
 const BESIDE_MIN_WIDTH = 1000;
 const PANEL_STYLE = {
@@ -125,6 +131,16 @@ function matchesChat(chat: ChatSummary, query: string, filter: ChatFilter) {
     ...chat.tickets.map((ticket) => ticket.reference),
   ].some((text) => text?.toLowerCase().includes(query));
 }
+
+/** Inside a group: waits for you, working, monitoring, then the rest. */
+function rowTier(chat: ChatSummary) {
+  if (needsYou(chat.status)) return 0;
+  if (isLive(chat)) return 1;
+  return chat.status.rank === "monitoring" ? 2 : 3;
+}
+
+/** The open Chat's row as it stood while it still waited for the person. */
+type HeldRow = { id: string; view: string; tier: number; at: string };
 
 /**
  * Monitors and long-running tasks keep running beside a Done or Idle Chat: a
@@ -212,6 +228,7 @@ function ChatRow({
   order,
   onOpen,
   onResult,
+  query,
 }: {
   chat: ChatSummary;
   active: boolean;
@@ -221,6 +238,7 @@ function ChatRow({
   /** Rows are measured for a glide only when the list's layout changes. */
   order: string;
   onOpen: () => void;
+  query: string;
   onResult: (failure: ChatFailureNotice | null) => void;
 }) {
   const row = useRef<HTMLButtonElement>(null);
@@ -270,26 +288,18 @@ function ChatRow({
               className="chat-row-mark"
               decorative
             />
-            <span className="chat-row-title">
-              {chat.title}
-              <span className="sr-only">, {chat.harness_name},</span>
-            </span>
+            <RowTitle
+              title={chat.title}
+              query={query}
+              harness={chat.harness_name}
+            />
             <span className="chat-row-time">
               {chat.muted && <BellOff size={14} aria-hidden="true" />}
               {chatTime(chat.updated_at, now)}
             </span>
             <span className="chat-row-sub">
               <ChatStatus
-                status={
-                  chat.current_step && chat.status.word === "Working"
-                    ? {
-                        ...chat.status,
-                        detail: [chat.status.detail, chat.current_step]
-                          .filter(Boolean)
-                          .join(" · "),
-                      }
-                    : chat.status
-                }
+                status={rowStatus(chat, now)}
                 activity={chat.activity}
                 spinner
               />
@@ -519,22 +529,56 @@ export function ChatsView({
   const list = useChatList(scope, active);
   const rootChats = (list?.chats ?? []).filter((chat) => !chat.sub_agent);
   const term = query.trim().toLowerCase();
+  // The open Chat keeps its row and place after it is answered or read, until
+  // another one is opened.
+  const openChat = rootChats.find((chat) => chat.id === openChatId);
+  const [held, setHeld] = useState<HeldRow | null>(null);
+  const holds =
+    !!held && held.id === openChatId && held.view === `${scope}:${filter}`;
+  if (
+    openChat &&
+    (needsYou(openChat.status) ||
+      (filter === "unread" && openChat.status.unseen)) &&
+    (!holds || held.at !== openChat.updated_at)
+  )
+    setHeld({
+      id: openChat.id,
+      view: `${scope}:${filter}`,
+      tier: rowTier(openChat),
+      at: openChat.updated_at,
+    });
+  else if (held && !holds) setHeld(null);
   const placed = rootChats
-    .filter((chat) => matchesChat(chat, term, filter))
+    .filter((chat) =>
+      matchesChat(chat, term, holds && chat.id === held.id ? "all" : filter),
+    )
     .map((chat) => {
+      const kept = holds && chat.id === held.id ? held : null;
+      const tier = Math.min(rowTier(chat), kept?.tier ?? 3);
       const group =
         chat.pinned && chat.retention === "active"
           ? (0 as const)
-          : needsYou(chat.status) ||
-              isLive(chat) ||
-              chat.status.rank === "monitoring"
+          : tier < 3
             ? (1 as const)
             : (2 as const);
-      return { chat, group: scope === "active" ? group : (2 as const) };
+      // Running rows keep the order they were made in, so they do not trade
+      // places each time an agent writes.
+      const at =
+        tier === 1 || tier === 2
+          ? chat.created_at
+          : (kept?.at ?? chat.updated_at);
+      return {
+        chat,
+        group: scope === "active" ? group : (2 as const),
+        tier,
+        at: Date.parse(at),
+      };
     })
     .sort(
       (a, b) =>
         a.group - b.group ||
+        a.tier - b.tier ||
+        b.at - a.at ||
         Date.parse(b.chat.created_at) - Date.parse(a.chat.created_at) ||
         a.chat.id.localeCompare(b.chat.id),
     );
@@ -566,7 +610,7 @@ export function ChatsView({
   const split = !single && !rail && !externalBeside;
   const listPanel = usePanelRef();
   const splitGroup = useRef<HTMLDivElement>(null);
-  const listWidth = useRef(248);
+  const listWidth = useRef(CHAT_LIST_DEFAULT_WIDTH);
   useEffect(() => {
     const group = splitGroup.current;
     if (!split || !group) return;
@@ -770,7 +814,7 @@ export function ChatsView({
             <DropdownMenuTrigger asChild>
               <Button data-chat-list-scope="" variant="ghost" size="compact">
                 <span className="truncate">{title}</span>
-                <ChevronDown aria-hidden />
+                <DesktopIcon name="ChevronDown" size={14} />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start">
@@ -831,7 +875,7 @@ export function ChatsView({
           <>
             {searchOpen ? (
               <IconButton label="Close search" onClick={closeSearch}>
-                <X aria-hidden />
+                <DesktopIcon name="X" size={15} />
               </IconButton>
             ) : (
               <IconButton
@@ -839,7 +883,7 @@ export function ChatsView({
                 label="Search Chats"
                 onClick={() => setSearchOpen(true)}
               >
-                <Search aria-hidden />
+                <Search size={15} />
               </IconButton>
             )}
             {!single && !beside && (
@@ -850,12 +894,12 @@ export function ChatsView({
                 aria-controls={listId}
                 onClick={toggleList}
               >
-                <PanelLeftClose aria-hidden />
+                <PanelLeftClose size={15} />
               </IconButton>
             )}
             {!searchOpen && (
               <IconButton label="New Chat" onClick={startNew}>
-                <SquarePen aria-hidden />
+                <SquarePen size={15} />
               </IconButton>
             )}
           </>
@@ -944,6 +988,7 @@ export function ChatsView({
                 tabStop={tabId === chat.id}
                 onOpen={() => show({ kind: "chat", id: chat.id })}
                 onResult={setFailure}
+                query={term}
               />
             </Fragment>
           ))}
@@ -973,12 +1018,13 @@ export function ChatsView({
     show(null);
   };
   const paneProps = {
-    expanded: expanded && !externalBeside,
+    // A narrow window has one pane, so expanded says nothing there.
+    expanded: expanded && !externalBeside && !narrow,
     single,
     onExpand: () => setExpanded(true),
     onReturn: () => {
       // Expanded returns to the split; a narrow window returns to the list.
-      if (expanded) setExpanded(false);
+      if (expanded && !narrow) setExpanded(false);
       else closeOpenChat();
     },
     onClose: closeOpenChat,
@@ -1059,10 +1105,10 @@ export function ChatsView({
               aria-controls={listId}
               onClick={toggleList}
             >
-              <PanelLeftOpen aria-hidden />
+              <DesktopIcon name="MessageSquareText" />
             </IconButton>
             <IconButton size="icon-compact" label="New Chat" onClick={startNew}>
-              <SquarePen aria-hidden />
+              <DesktopIcon name="MessageSquarePlus" />
             </IconButton>
           </div>
         )}
@@ -1082,7 +1128,7 @@ export function ChatsView({
           <ResizablePanel
             id="chat-list"
             minSize={248}
-            defaultSize={248}
+            defaultSize={CHAT_LIST_DEFAULT_WIDTH}
             groupResizeBehavior="preserve-pixel-size"
             panelRef={listPanel}
           >

@@ -1,0 +1,53 @@
+/* A Project's login: its one field with the label beside it. */
+.github-login-form {
+  padding: 4px 16px 12px;
+}
+.github-login-form [data-slot="field-group"] {
+  gap: 8px;
+}
+.github-login-form [data-slot="field"] {
+  display: grid;
+  grid-template-columns: 106px minmax(0, 1fr);
+  gap: 4px 8px;
+}
+.github-login-form [data-slot="field"] > [data-slot="field-label"] {
+  align-self: start;
+  padding-top: 7px;
+}
+.github-login-form [data-slot="field"] > :not(label) {
+  grid-column: 2;
+}
+@container cfg-column (width < 485px) {
+  /* A GitHub account row keeps its action at the end of the line. */
+  .settings-page
+    .settings-section:has(h2 .github-mark)
+    .settings-list-row:has(.settings-list-row-trailing):not(:has(code)) {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+    gap: 12px;
+    align-items: center;
+  }
+  .settings-page
+    .settings-section:has(h2 .github-mark)
+    .settings-list-row:not(:has(code))
+    > .settings-list-row-trailing:has(.ui-button) {
+    margin-inline-start: 0;
+  }
+}
+@container cfg-column (width < 452px) {
+  .github-login-form [data-slot="field"] {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+/* One Project's login keeps its button at the end of the line. */
+@container cfg-column (width < 544px) {
+  .settings-page
+    .settings-page-column
+    .settings-section
+    .settings-list-row:has([aria-label^="GitHub login for"]) {
+    flex-wrap: nowrap;
+    align-items: center;
+  }
+}

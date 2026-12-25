@@ -20,7 +20,7 @@ import {
   Shield,
   ShieldOff,
   X,
-} from "lucide-react";
+} from "@/lib/icons";
 import { RadioGroup } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import {
@@ -632,9 +632,8 @@ export function HarnessPicker({
               </span>
             ) : modelLabel ? (
               <span className="chat-control-label">{modelLabel}</span>
-            ) : (
-              loading &&
-              (waitingModels ? (
+            ) : loading ? (
+              waitingModels ? (
                 <span
                   className="chat-skeleton chat-control-skeleton"
                   aria-hidden
@@ -644,7 +643,11 @@ export function HarnessPicker({
                   className="block shrink-0 chat-control-skeleton"
                   aria-hidden
                 />
-              ))
+              )
+            ) : (
+              <span className="chat-control-label" data-harness-name="">
+                {harness?.name ?? harnessId}
+              </span>
             )}
             {/* The bars stand in for the word only when the composer is narrow. */}
             {bars && <EffortGlyph {...bars} />}
@@ -1003,7 +1006,6 @@ export function HarnessPicker({
               )}
             </div>
           </div>
-
           {!showingNotice && (
             <EffortSlider
               stops={effortStops}

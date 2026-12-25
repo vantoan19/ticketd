@@ -1,0 +1,195 @@
+/* A dialog about one file: it sits near the top and divides into header,
+   body and footer by hairlines. */
+.ui-dialog:has([data-file-dialog]) {
+  top: clamp(16px, 8dvh, 80px);
+  background: var(--popover);
+}
+/* Removing and deleting a file sit a little lower than a review. */
+.ui-dialog:has(
+  [data-file-dialog="remote"],
+  [data-file-dialog="delete"],
+  [data-file-dialog="retained"]
+) {
+  top: clamp(16px, 10dvh, 104px);
+}
+.ui-dialog:has([data-file-dialog="delete"])
+  .dialog-shell-footer
+  .ui-button-destructive {
+  font-weight: 500;
+}
+.ui-dialog:has([data-file-dialog]) .dialog-shell-header {
+  padding: 16px 44px 16px 16px;
+  gap: 4px;
+}
+.ui-dialog:has([data-file-dialog]) .dialog-shell-body {
+  gap: 12px;
+  margin: 0;
+  padding: 16px;
+  box-shadow: inset 0 1px var(--header-boundary);
+}
+/* Only the reason it stays: no second section to divide off. */
+.ui-dialog:has([data-file-dialog="retained"]) .dialog-shell-body {
+  padding-top: 0;
+  box-shadow: none;
+}
+.ui-dialog:has([data-file-dialog]) .dialog-shell-body:empty {
+  display: none;
+}
+.ui-dialog:has([data-file-dialog]) .dialog-shell-body .ui-notice {
+  padding: 12px;
+  border-radius: var(--radius-card);
+  box-shadow: none;
+}
+.ui-dialog:has([data-file-dialog]) .dialog-shell-footer {
+  min-height: 56px;
+  padding: 12px 16px;
+  border: 0;
+  background: var(--popover);
+  box-shadow: inset 0 1px var(--header-boundary);
+}
+.ui-dialog:has([data-file-dialog]) .dialog-shell-footer .ui-button {
+  height: 32px;
+  padding-inline: 12px;
+}
+.ui-dialog:has([data-file-dialog]) .dialog-shell-footer .ui-button-ghost {
+  color: var(--foreground);
+}
+.ui-dialog:has([data-file-dialog]) .dialog-shell-footer .ui-button-destructive {
+  color: var(--error-foreground);
+}
+.ui-dialog:has([data-file-dialog]) [data-slot="dialog-primary-icon"] svg {
+  width: 14px;
+  height: 14px;
+}
+.ui-dialog:has([data-file-dialog]) .dialog-shell-form > .absolute {
+  top: 14px;
+}
+
+/* A narrow or short window: a review fills it from the top with tighter rows. */
+@media (max-width: 560px), (max-height: 600px) {
+  .ui-dialog:has([data-file-dialog="export"], [data-file-dialog="remote"]) {
+    top: 12px;
+    width: min(640px, calc(100vw - 20px));
+    max-height: calc(100dvh - 24px);
+  }
+  .ui-dialog:has([data-file-dialog="export"], [data-file-dialog="remote"])
+    :is(.dialog-shell-header, .dialog-shell-body) {
+    padding-block: 12px;
+  }
+  .ui-dialog:has([data-file-dialog="export"], [data-file-dialog="remote"])
+    .dialog-shell-form
+    > .absolute {
+    top: 10px;
+  }
+  .ui-dialog:has([data-file-dialog="export"], [data-file-dialog="remote"])
+    .dialog-shell-footer
+    .ui-button {
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 680px) {
+  .ui-dialog.ui-dialog:has(
+      [data-file-dialog="delete"],
+      [data-file-dialog="retained"]
+    ) {
+    top: 12px;
+    width: min(480px, calc(100vw - 24px));
+  }
+}
+.ui-dialog:has([data-file-dialog]) .dialog-shell-note:empty {
+  display: none;
+}
+@media (max-width: 480px) {
+  .ui-dialog:has([data-file-dialog="export"]) .portable-export-summary {
+    column-gap: 12px;
+  }
+}
+
+/* What an export wrote: every result in the same lane as its file name. */
+.portable-export-files {
+  display: grid;
+  min-width: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.portable-export-files li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  padding-block: 12px;
+  border-bottom: 1px solid var(--hairline);
+  overflow-wrap: anywhere;
+  /* The design's rows take their line box from the 14px row size. */
+  font-size: var(--text-row);
+}
+.portable-export-files :is(strong, p) {
+  font-size: var(--text-ui);
+}
+.portable-export-files li:first-child {
+  padding-top: 0;
+}
+.portable-export-files svg {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  color: var(--icon-foreground);
+}
+.portable-export-files li[data-omitted] > svg {
+  color: var(--icon-caution);
+}
+.portable-export-files strong {
+  font-weight: 500;
+}
+.portable-export-files p {
+  margin-top: 2px;
+  color: var(--muted-foreground);
+}
+.portable-export-warning {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--caution-surface);
+  color: var(--icon-caution);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.portable-export-warning svg {
+  flex: none;
+  margin-top: 1px;
+}
+.portable-export-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.portable-export-summary div {
+  display: flex;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.ui-dialog:has([data-file-dialog="export"]) .dialog-shell-footer > button {
+  margin-left: -8px;
+  padding-inline: 8px;
+}
+.portable-export-summary dt,
+.portable-export-note {
+  color: var(--muted-foreground);
+}
+.portable-export-note {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.portable-export-location {
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  font-family: var(--font-mono);
+  font-size: var(--text-code);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}

@@ -1220,7 +1220,7 @@ async fn a_withdrawn_or_answered_request_refuses_later_answers() {
             "turn-started turn_1",
             "approval 20 \"Write outside the workspace\" None [Allow, AllowForSession, Deny]",
             "resolved 20 Withdrawn",
-            "question 21 q1 \"Which scope?\" [\"Small\", \"Large\"]",
+            "question 21 q1 \"Which scope?\" [\"Small: Only this file\", \"Large: The whole folder\"]",
             "approval 22 \"Fetch the changelog\" None [Allow, AllowForSession, Deny]",
         ]
     );

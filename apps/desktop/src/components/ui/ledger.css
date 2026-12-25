@@ -2,33 +2,66 @@
    Ticket features supply lane geometry and responsive collapse. */
 [data-slot="item"][data-variant="ledger"],
 [data-slot="item"][data-variant="ledger-group"] {
-  border-radius: var(--radius-card);
+  border-radius: 0;
+}
+.ui-item-ledger,
+.ui-item-navigator {
+  position: relative;
+}
+.ui-item-ledger:focus-within,
+.ui-item-navigator:focus-within {
+  background: transparent;
 }
 .ui-item-ledger:hover,
-.ui-item-ledger:focus-within {
+.ui-item-navigator:hover {
   background: var(--hover);
+}
+:is(
+  .ui-item-ledger + .ui-item-ledger,
+  .ui-item-navigator + .ui-item-navigator
+)::before {
+  position: absolute;
+  inset: 0 16px auto;
+  border-block-start: 1px solid var(--hairline);
+  content: "";
+  pointer-events: none;
+}
+.ui-item-ledger:has(.ticket-select input:checked),
+.ui-item-ledger:has(.ticket-row[aria-pressed="true"]),
+.ui-item-navigator:has(.ticket-row[aria-pressed="true"]) {
+  background: var(--accent);
+}
+/* Checked neighbours are one tint, so a full-width darker line separates them. */
+.ui-item-ledger:has(.ticket-select input:checked)
+  + .ui-item-ledger:has(.ticket-select input:checked) {
+  box-shadow: inset 0 1px
+    color-mix(in srgb, var(--foreground) 13%, var(--accent));
+}
+.ui-item-ledger:has(.ticket-select input:checked)
+  + .ui-item-ledger:has(.ticket-select input:checked)::before {
+  content: none;
+}
+.ticket-list
+  .ui-item-ledger:has(.ticket-select input:checked)
+  .ui-badge-ticket-tag {
+  background: var(--background);
 }
 .ticket-list .ticket-row {
   background: transparent;
-  border-radius: var(--radius-card);
 }
 .ticket-title {
   color: var(--foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.ticket-row[data-status="Done"] .ticket-title,
-.ticket-row[data-status="Canceled"] .ticket-title,
-.ticket-row[data-status="Duplicate"] .ticket-title {
-  color: var(--muted-foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 400;
 }
 .ticket-row-state,
 .ticket-row-context,
 .ticket-row-time,
 .ticket-row-update {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .ticket-row-time {
   font-variant-numeric: tabular-nums;
@@ -61,6 +94,17 @@
   opacity: 1;
 }
 @media (forced-colors: active) {
+  /* Forced colors flatten the open row's fill. Keep its cue inside the focus outline. */
+  :is(.ui-item-ledger, .ui-item-navigator):has(
+      .ticket-row[aria-pressed="true"]
+    )::after {
+    position: absolute;
+    inset-block: 8px;
+    inset-inline-start: 4px;
+    border-inline-start: 3px solid Highlight;
+    content: "";
+    pointer-events: none;
+  }
   .ticket-rows input[type="checkbox"] {
     border: 1px solid CanvasText;
   }
@@ -75,9 +119,9 @@
 .ticket-list .ticket-row:focus-visible {
   outline: none;
 }
-.ui-item-ledger:has(.ticket-row:focus-visible) {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
+:is(.ui-item-ledger, .ui-item-navigator):has(.ticket-row:focus-visible) {
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-inset);
 }
 .ui-item-ledger-group,
 .ui-item-ledger-group:hover {
@@ -85,23 +129,27 @@
   box-shadow: inset 0 -1px var(--header-boundary);
 }
 .ticket-group-header h2 {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 500;
+}
+.ticket-group-header [data-slot="count"],
+.ticket-group-meta {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
-  font-weight: 500;
 }
 .ticket-group-header svg {
   color: var(--muted-foreground);
 }
 .ticket-group-meta {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
 }
 .ticket-skeleton-icon {
   border-radius: var(--radius-pill);
 }
 
 .ui-item-ledger .ui-reference {
+  font-size: var(--text-ui);
   font-weight: 400;
   line-height: var(--text-ui-line);
 }
@@ -125,8 +173,7 @@
 }
 .bulk-count {
   font-size: var(--text-ui);
-  font-weight: 500;
-  line-height: 20px;
+  line-height: var(--text-ui-line);
 }
 .bulk-menu-count {
   color: var(--muted-foreground);
@@ -178,16 +225,8 @@
 .ui-item-navigator {
   border-radius: var(--radius-card);
 }
-.ui-item-navigator:hover,
-.ui-item-navigator:focus-within {
-  background: var(--hover);
-}
 .ui-item-navigator .ticket-row {
   border-radius: var(--radius-card);
-}
-.ui-item-navigator:has(.ticket-row:focus-visible) {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
 }
 .ui-item-navigator .ticket-navigator-caption,
 .ui-item-navigator .ticket-row-time,
@@ -212,4 +251,8 @@
 .latest-update-line:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
+}
+
+.ticket-list .ticket-rows > li:focus-within:not(.ticket-group-header) {
+  background: var(--hover);
 }

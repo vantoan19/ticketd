@@ -23,7 +23,8 @@ export function AttachmentWorkList({
 }) {
   return (
     <>
-      {view.groups.map(({ plan, id, open, count, entries, folded_count }) => {
+      {view.groups.map((group) => {
+        const { plan, id, open, count, shown, more, folded_count } = group;
         const label = plan?.name ?? "Open tickets";
         return (
           <section
@@ -41,7 +42,23 @@ export function AttachmentWorkList({
             />
             {open &&
               (folded_count === undefined ? (
-                renderRows(entries, label)
+                <>
+                  {renderRows(shown, label)}
+                  {more && (
+                    <div className="attachment-more">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-expanded={more.all}
+                        onClick={() => view.toggleWhole(id)}
+                      >
+                        {more.all
+                          ? "Show fewer"
+                          : `Show ${more.left.toLocaleString("en-US")} more`}
+                      </Button>
+                    </div>
+                  )}
+                </>
               ) : view.failure ? null : (
                 <div data-loading-file-rows="">
                   <FilesListLoading count={2} label={`Loading ${label}`} />

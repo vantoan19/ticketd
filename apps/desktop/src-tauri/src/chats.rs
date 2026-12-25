@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ticketd_chat_host::{
     Activity, ChatHost, ChatLive, ChatProblem, ChatUpdate, ContextSource, Harness, HarnessAdapter,
-    HostError, Inspection, InteractionAnswer, InteractionKind, LoginState, ProblemKind,
+    HostError, Inspection, InteractionAnswer, InteractionKind, LoginState, ProblemKind, Question,
     QuestionAnswer, REGISTRATIONS, ResumeMode, SendMode, SettingKey, StartSettings, StopReason,
     Subscription, TurnEnding, UnconfirmedCleanup, WorkspaceOpener,
 };
@@ -323,6 +323,15 @@ pub struct NewChatInput {
 pub enum Answer {
     Choice { option_id: String },
     Text { text: String },
+    Parts { answers: Vec<PartAnswer> },
+}
+
+/// One part of a question in several parts: the choices taken and any written answer.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PartAnswer {
+    pub question_id: String,
+    pub values: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -576,6 +585,38 @@ pub struct Opened {
 
 /// Takes one change for the view; false once the view is gone.
 pub type Sink = Arc<dyn Fn(Value) -> bool + Send + Sync>;
+
+/// The answers in the order the parts were asked: every part once, with one value where
+/// the part allows one.
+fn part_answers(questions: &[Question], answers: Vec<PartAnswer>) -> Outcome<Vec<QuestionAnswer>> {
+    if answers.len() != questions.len() {
+        return Err(failed("answer every part of this question"));
+    }
+    questions
+        .iter()
+        .map(|question| {
+            // With as many answers as parts, finding every part rules out unknown and
+            // repeated ones.
+            let answer = answers
+                .iter()
+                .find(|answer| answer.question_id == question.id)
+                .ok_or_else(|| failed("answer every part of this question"))?;
+            if answer.values.is_empty() {
+                return Err(failed("answer every part of this question"));
+            }
+            if !question.multi_select && answer.values.len() > 1 {
+                return Err(failed("this part takes one answer"));
+            }
+            for value in &answer.values {
+                text_argument(value, "The answer")?;
+            }
+            Ok(QuestionAnswer {
+                question_id: question.id.clone(),
+                values: answer.values.clone(),
+            })
+        })
+        .collect()
+}
 
 fn text_argument(text: &str, what: &str) -> Outcome<()> {
     if text.trim().is_empty() {
@@ -1225,6 +1266,9 @@ fn join_response_text(first: &str, next: &str) -> String {
 struct View {
     id: u64,
     chat: Chat,
+    /// Active turn shown from a live preview before its row drains to SQLite, so an
+    /// intervening `ChatRecord::Chat` cannot clobber `chat.active_turn` back to `None`.
+    preview_active_turn: Option<ticketd_core::ChatTurn>,
     seen_retry: watch::Receiver<bool>,
     live: ChatLive,
     tracker: Tracker,
@@ -2809,6 +2853,7 @@ impl Chats {
         let view = View {
             id,
             chat,
+            preview_active_turn: None,
             seen_retry: seen_pending,
             live: attached.live,
             tracker,
@@ -3117,7 +3162,12 @@ impl Chats {
                                 }
                                 view.tracker.note_background_task(&record);
                             }
-                            ChatRecord::Chat(chat) => {
+                            ChatRecord::Chat(mut chat) => {
+                                if chat.active_turn.is_none()
+                                    && let Some(preview) = &view.preview_active_turn
+                                {
+                                    chat.active_turn = Some(preview.clone());
+                                }
                                 view.chat = chat;
                                 view.around_stale = true;
                                 refresh_while_saving = true;
@@ -3126,6 +3176,13 @@ impl Chats {
                                 // A turn starting or ending changes no Chat record, so the
                                 // Chat's active turn is followed from the turn itself.
                                 if let ChatItem::Turn(turn) = &item {
+                                    if view
+                                        .preview_active_turn
+                                        .as_ref()
+                                        .is_some_and(|preview| preview.id == turn.id)
+                                    {
+                                        view.preview_active_turn = None;
+                                    }
                                     ended |= turn.state != ChatTurnState::Active;
                                     let ends_active = view.chat.active_turn.as_ref().map(|t| &t.id)
                                         == Some(&turn.id);
@@ -3169,7 +3226,15 @@ impl Chats {
                             }
                         }
                         if let ChatItem::Turn(turn) = item {
-                            view.chat.active_turn = Some(turn.clone());
+                            if turn.state == ChatTurnState::Active {
+                                view.preview_active_turn = Some(turn.clone());
+                                view.chat.active_turn = Some(turn.clone());
+                            } else if view.chat.active_turn.as_ref().map(|t| &t.id)
+                                == Some(&turn.id)
+                            {
+                                view.preview_active_turn = None;
+                                view.chat.active_turn = None;
+                            }
                         }
                         view.tracker.note_for_feed(item);
                         view.records.insert(item.id().to_owned(), item.clone());
@@ -3887,7 +3952,7 @@ impl Chats {
             }
             (
                 InteractionKind::Approval { .. } | InteractionKind::NativeApproval { .. },
-                Answer::Text { .. },
+                Answer::Text { .. } | Answer::Parts { .. },
             ) => {
                 return Err(failed("an approval request takes one of its choices"));
             }
@@ -3895,7 +3960,11 @@ impl Chats {
                 let [question] = questions.as_slice() else {
                     return Err(failed("that choice was not offered for this request"));
                 };
-                if !question.options.contains(&option_id) {
+                if !question
+                    .options
+                    .iter()
+                    .any(|option| option.label == option_id)
+                {
                     return Err(failed("that choice was not offered for this request"));
                 }
                 InteractionAnswer::Answers(vec![QuestionAnswer {
@@ -3904,16 +3973,17 @@ impl Chats {
                 }])
             }
             (InteractionKind::Question { questions }, Answer::Text { text }) => {
+                let [question] = questions.as_slice() else {
+                    return Err(failed("answer each part of this question"));
+                };
                 text_argument(&text, "The answer")?;
-                InteractionAnswer::Answers(
-                    questions
-                        .iter()
-                        .map(|question| QuestionAnswer {
-                            question_id: question.id.clone(),
-                            values: vec![text.clone()],
-                        })
-                        .collect(),
-                )
+                InteractionAnswer::Answers(vec![QuestionAnswer {
+                    question_id: question.id.clone(),
+                    values: vec![text],
+                }])
+            }
+            (InteractionKind::Question { questions }, Answer::Parts { answers }) => {
+                InteractionAnswer::Answers(part_answers(questions, answers)?)
             }
         };
         Ok(host.respond(chat_id, request_id, answer).await?)

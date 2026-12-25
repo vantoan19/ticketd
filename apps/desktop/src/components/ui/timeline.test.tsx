@@ -6,7 +6,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { ArrowUp, Bell, History } from "lucide-react";
+import { ArrowUp, Bell } from "lucide-react";
 import { afterEach, expect, it } from "vitest";
 import { Card } from "@/components/ui/card";
 import {
@@ -46,7 +46,7 @@ it("renders spine-aligned nodes and expandable event groups when variant is spin
         </button>
       </SpineRow>
       <EventGroup
-        icon={History}
+        icon="History"
         summary="3 changes: status"
         time="38m ago"
         chevron
@@ -67,6 +67,9 @@ it("renders spine-aligned nodes and expandable event groups when variant is spin
   const toggle = within(list).getByRole("button", {
     name: "3 changes: status",
   });
+  const badge = toggle.querySelector(".ui-event-row-badge svg");
+  expect(badge?.getAttribute("aria-hidden")).toBe("true");
+  expect(badge?.getAttribute("focusable")).toBe("false");
   expect(toggle.querySelector(".ui-event-group-chevron")).not.toBeNull();
   fireEvent.click(toggle);
   expect(within(list).getByText("Status Todo → In review")).toBeTruthy();

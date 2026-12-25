@@ -14,7 +14,7 @@
 .sync-compare-field {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
-  font-weight: 500;
+  color: var(--muted-foreground);
 }
 .sync-compare-choices .sync-body {
   font-weight: 400;
@@ -41,15 +41,15 @@
   font-size: var(--text-code);
 }
 .sync-history {
-  box-shadow: 0 -1px 0 0 var(--border);
+  border-top: 1px solid var(--header-boundary);
 }
 .sync-history-list {
-  box-shadow: 1px 0 0 0 var(--border);
+  border-right: 1px solid var(--header-boundary);
 }
 .sync-history-list h3,
 .sync-history-list p {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 400;
   color: var(--muted-foreground);
 }
@@ -72,9 +72,12 @@
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
+.sync-version > span {
+  font-weight: 500;
+}
 .sync-version small {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   color: var(--muted-foreground);
 }
 .sync-history-detail {
@@ -82,13 +85,30 @@
   line-height: var(--text-ui-line);
 }
 .sync-changes > .sync-col {
-  font-size: var(--text-caption);
+  font-size: var(--text-ui);
   color: var(--muted-foreground);
 }
 .sync-changes > .sync-key {
   color: var(--muted-foreground);
 }
+.sync-changes .sync-body {
+  font-size: var(--text-body);
+  line-height: var(--text-row-line);
+}
+.sync-history .sync-body :is(ins, del) {
+  background: none;
+}
 .sync-changes > .sync-pane {
   border-radius: var(--radius);
   background: var(--recessed);
+}
+.sync-history .sync-body .sync-same {
+  border-block: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.sync-history .sync-changes .sync-value {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
 }

@@ -6,9 +6,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ArrowLeft } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
 import {
@@ -85,6 +85,7 @@ export function PaneHeader({
   hideTitle = false,
   children,
   actions,
+  leadingActions,
   caption,
   className,
   titleControl,
@@ -107,6 +108,8 @@ export function PaneHeader({
   hideTitle?: boolean;
   children?: ReactNode;
   actions?: ReactNode;
+  /** Actions beside the title on wide panes and beside the trailing actions on narrow responsive panes. */
+  leadingActions?: ReactNode;
   caption?: string | null;
   className?: string;
 }) {
@@ -125,6 +128,12 @@ export function PaneHeader({
   const Heading = titleLevel === null ? "span" : titleLevel === 1 ? "h1" : "h2";
   const shell = useShellLeading();
   const { notice } = useShellSlot();
+  const trailingActions = (actions || notice !== undefined) && (
+    <span className="ui-pane-header-actions">
+      <ShellNoticeSlot />
+      {actions}
+    </span>
+  );
   return (
     <Collapsed value={collapsed}>
       <header
@@ -184,11 +193,13 @@ export function PaneHeader({
             {children}
           </span>
         )}
-        {(actions || notice !== undefined) && (
-          <span className="ui-pane-header-actions">
-            <ShellNoticeSlot />
-            {actions}
+        {leadingActions ? (
+          <span className="ui-pane-header-action-row">
+            {leadingActions}
+            {trailingActions}
           </span>
+        ) : (
+          trailingActions
         )}
       </header>
       {caption && <p className="ui-pane-header-caption">{caption}</p>}
@@ -245,6 +256,7 @@ export function ReturnCrumb({
   onReturn,
   label = `Back to ${origin}`,
   arrow = true,
+  arrowSize = 14,
   separator = true,
   iconOnly = false,
 }: {
@@ -254,6 +266,7 @@ export function ReturnCrumb({
   label?: string;
   /** Without the arrow, a crumb that continues the path of the one before it. */
   arrow?: boolean;
+  arrowSize?: 14 | 16;
   /** The trailing "/" that opens a path; off when the origin is a place. */
   separator?: boolean;
   /** Show the destination in the Back arrow's tooltip in compact headers. */
@@ -263,7 +276,7 @@ export function ReturnCrumb({
     <span data-slot="return-crumb" className="ui-return-crumb">
       {iconOnly ? (
         <IconButton label={label} onClick={onReturn}>
-          <ArrowLeft aria-hidden="true" />
+          <DesktopIcon name="ArrowLeft" />
         </IconButton>
       ) : (
         <>
@@ -273,7 +286,7 @@ export function ReturnCrumb({
             aria-label={label}
             onClick={onReturn}
           >
-            {arrow && <ArrowLeft aria-hidden="true" />}
+            {arrow && <DesktopIcon name="ArrowLeft" size={arrowSize} />}
             <span className="ui-return-crumb-origin">{origin}</span>
           </Button>
           {separator && <span aria-hidden="true">/</span>}

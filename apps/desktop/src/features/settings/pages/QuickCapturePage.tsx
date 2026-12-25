@@ -205,7 +205,7 @@ export function QuickCapturePage({
             variant="top"
             title="Keep running in tray when closing the window"
             titleId="qc-keep-running-label"
-            description="Closing the main window hides it instead of quitting. Active background work still stays in the tray even when this is off."
+            description="Closing the window hides ticketd. Active work always stays in the tray."
             trailing={
               <Switch
                 aria-labelledby="qc-keep-running-label"
@@ -225,7 +225,7 @@ export function QuickCapturePage({
           <SettingsRow
             variant="top"
             title="Open Quick Capture"
-            description="Works from any application. Also listed under Help › Keyboard shortcuts."
+            description="Works in any app. Also listed in Help › Keyboard shortcuts."
             trailing={
               <div className="quick-capture-shortcut-controls">
                 {recording ? (
@@ -305,7 +305,7 @@ export function QuickCapturePage({
         <SettingsList>
           <SettingsRow
             title="Screen Recording permission"
-            description="Needed on macOS to capture regions or windows from other apps into Quick Capture."
+            description="Required on macOS to capture windows and selected regions."
             trailing={
               permission.supported ? (
                 <div className="quick-capture-permission-controls">

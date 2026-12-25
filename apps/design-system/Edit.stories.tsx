@@ -13,6 +13,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Picker } from "@/components/ui/picker";
 import { Switch } from "@/components/ui/switch";
+import { describeFailure } from "@/lib/api/describe-failure";
 
 const initialReport = {
   title: "Weekly review",
@@ -20,25 +21,29 @@ const initialReport = {
   dates: false,
   totals: false,
 };
+const saveFailure = describeFailure(
+  { code: "unavailable", message: "Synthetic report store timed out" },
+  "save the report",
+);
 
 function EditReport() {
   const [saved, setSaved] = useState(initialReport);
   const [draft, setDraft] = useState(saved);
   const { dialog, show, close } = useExampleDialog();
-  const [failed, setFailed] = useState(false);
+  const [failedAttempts, setFailedAttempts] = useState(0);
   const titleId = useId();
   const errorId = useId();
   const invalid = !draft.title.trim();
 
   function save() {
     if (invalid) return;
-    if (!failed) {
-      setFailed(true);
+    if (failedAttempts < 2) {
+      setFailedAttempts(failedAttempts + 1);
       return;
     }
     close(() => {
       setSaved(draft);
-      setFailed(false);
+      setFailedAttempts(0);
     });
   }
 
@@ -47,8 +52,8 @@ function EditReport() {
       <div className="flex flex-col gap-1">
         <h1 className="font-semibold">Recover a failed edit</h1>
         <p className="text-muted-foreground">
-          Edit the sample report. The first save fails on purpose. Choose Retry
-          to save your changes without retyping them.
+          Edit the sample report. The first save and first retry fail. Open
+          Details, then retry again to save the same draft.
         </p>
       </div>
       <div role="status">
@@ -66,23 +71,19 @@ function EditReport() {
         onCancel={() =>
           close(() => {
             setDraft(saved);
-            setFailed(false);
+            setFailedAttempts(0);
           })
         }
         primaryLabel="Save changes"
         blockedReason={invalid ? "Enter a report title to save." : null}
         onSubmit={save}
         error={
-          failed && (
+          failedAttempts > 0 && (
             <FailureAlert
               size="compact"
               failure={{
-                code: "unavailable",
-                title: "Couldn't save the report",
-                sentence:
-                  "The service was unavailable. Your edits are still here.",
-                action: "retry",
-                details: "",
+                ...saveFailure,
+                sentence: `${saveFailure.sentence} Your edits are still here.`,
               }}
               {...(!invalid && { onRetry: save })}
             />
@@ -143,7 +144,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "A picker shows one current grouping. Each switch can change independently. Escape keeps your draft. Cancel discards it. On failure, keep the dialog open with its draft. Retry saves the draft and returns focus to the opener. [Dialog and picker guidance](https://github.com/vantoan19/ticketd/blob/main/docs/design/components.md#menus-selects-popovers-and-pickers)",
+          "Escape keeps your draft. Cancel discards it. On each failure, keep the dialog and draft in place and put diagnostics behind Details. On success, return focus to the opener and announce the saved report once. [Dialog and picker guidance](https://github.com/vantoan19/ticketd/blob/main/docs/design/components.md#menus-selects-popovers-and-pickers)",
       },
     },
   },

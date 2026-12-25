@@ -7,7 +7,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { History } from "lucide-react";
+import { History } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -76,6 +76,9 @@ function byDay(versions: Entry[], now: Date) {
   }
   return days;
 }
+
+/** A history long enough to scroll says how many versions each day holds. */
+const countFrom = 10;
 
 /**
  * History of a ticket or Document: earlier versions on the left, the selected
@@ -375,7 +378,15 @@ export function RecordHistory({
               </ul>
               {byDay(versions, now).map(({ day, versions: items }) => (
                 <Fragment key={`${items[0]?.source}:${items[0]?.id}`}>
-                  <h3>{day}</h3>
+                  <h3>
+                    {day}
+                    {versions.length >= countFrom && (
+                      <>
+                        {" "}
+                        <span className="ui-count">{items.length}</span>
+                      </>
+                    )}
+                  </h3>
                   <ul>
                     {items.map((entry) => (
                       <li key={`${entry.source}:${entry.id}`}>

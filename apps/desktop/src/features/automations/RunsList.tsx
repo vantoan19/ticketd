@@ -1,22 +1,18 @@
-import { useCallback, useEffect, useState } from "react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Item } from "@/components/ui/item";
-import {
-  ArrowUpRight,
-  CircleCheck,
-  Copy,
-  Clock,
-  History,
-  LoaderCircle,
-  UserRound,
-  Workflow,
-} from "lucide-react";
+import { ArrowUpRight, Copy, History } from "@/lib/icons";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { useCopyText } from "@/components/ui/use-copy-text";
 import { EmptyState } from "@/components/ui/empty-state";
 import { enter } from "@/components/ui/enter";
 import { StatusDot } from "@/components/ui/status-dot";
+import {
+  useGroupedListFocus,
+  type GroupedListItemProps,
+} from "@/components/ui/use-grouped-list";
 import {
   automationsClient,
   reported,
@@ -27,6 +23,7 @@ import {
 } from "@/features/automations/client";
 import {
   runsByDay,
+  LONG_LIST,
   runsByNeed,
   runStatusText,
 } from "@/features/automations/runs-model";
@@ -39,25 +36,47 @@ import { useOnWorkspaceChange } from "@/lib/workspace-change";
  */
 export function RunMark({
   run,
+  size = 14,
+  dot,
 }: {
+  /** 15 on a row of the list, 14 in a run's header. */
+  size?: 14 | 15;
+  dot?: 8;
   run: Pick<AutomationRun, "status" | "answer">;
 }) {
   switch (run.status) {
     case "queued":
       // Grey wherever it is drawn, not the color of the text around it.
-      return <Clock size={14} className="text-muted-foreground" aria-hidden />;
+      return (
+        <span className="contents text-muted-foreground">
+          <DesktopIcon name="Clock" size={size} />
+        </span>
+      );
     case "running":
       return (
-        <LoaderCircle size={14} className="text-status-unread" aria-hidden />
+        <span className="contents text-status-unread">
+          <DesktopIcon name="LoaderCircle" size={size} />
+        </span>
       );
     case "completed":
       return (
-        <CircleCheck size={14} className="text-status-ready" aria-hidden />
+        <span className="contents text-status-ready">
+          <DesktopIcon name="CircleCheck" size={size} />
+        </span>
       );
     case "needs_attention":
-      return <StatusDot tone={run.answer ? "neutral" : "attention"} />;
+      return (
+        <StatusDot
+          tone={run.answer ? "neutral" : "attention"}
+          size={dot ?? 6}
+        />
+      );
     case "taken_over":
-      return <UserRound size={14} className="text-violet" aria-hidden />;
+      return (
+        <span className="contents text-violet">
+          <DesktopIcon name="UserRound" size={size} />
+        </span>
+      );
   }
 }
 
@@ -66,6 +85,7 @@ function RunRow({
   run,
   current = false,
   automationName,
+  keyboard,
   onOpen,
 }: {
   run: AutomationRun;
@@ -73,9 +93,16 @@ function RunRow({
   current?: boolean;
   /** Named on the row where runs of several Automations are listed. */
   automationName?: string;
+  keyboard: GroupedListItemProps;
   onOpen: (runId: string) => void;
 }) {
   const title = run.ticket ? run.ticket.reference : "No ticket";
+  // Among runs of several Automations, one without a ticket goes by its
+  // Automation's name, and the line below says that there is none.
+  const automation =
+    automationName === undefined
+      ? undefined
+      : automationName.trim() || "New Automation";
   return (
     <li>
       <ContextMenuTarget
@@ -88,18 +115,20 @@ function RunRow({
             type="button"
             className="chat-row"
             aria-current={current ? "true" : undefined}
+            data-run-id={run.id}
+            {...keyboard}
             onClick={() => onOpen(run.id)}
             {...(run.needs_you && { "data-attention": "" })}
           >
             <span className="chat-row-mark">
-              <RunMark run={run} />
+              <RunMark run={run} size={15} />
             </span>
             <Tooltip
               overflowOnly
               content={
                 run.ticket
                   ? `${run.ticket.reference} ${run.ticket.title}`
-                  : "No ticket"
+                  : (automation ?? "No ticket")
               }
             >
               <span className="chat-row-title">
@@ -109,7 +138,7 @@ function RunRow({
                     {run.ticket.title}
                   </>
                 ) : (
-                  "No ticket"
+                  (automation ?? "No ticket")
                 )}
               </span>
             </Tooltip>
@@ -124,22 +153,18 @@ function RunRow({
                   runStatusText(run)
                 )}
               </span>
-              {automationName === undefined ? (
+              {automation === undefined ? (
                 run.reason && (
                   <Tooltip overflowOnly content={run.reason}>
                     <span>{run.reason}</span>
                   </Tooltip>
                 )
-              ) : (
-                <Tooltip
-                  overflowOnly
-                  content={automationName.trim() || "New Automation"}
-                >
-                  <span className="auto-row-start">
-                    <Workflow size={12} aria-hidden />
-                    {automationName.trim() || "New Automation"}
-                  </span>
+              ) : run.ticket ? (
+                <Tooltip overflowOnly content={automation}>
+                  <span>{automation}</span>
                 </Tooltip>
+              ) : (
+                <span>No ticket</span>
               )}
             </span>
           </button>
@@ -184,14 +209,27 @@ export function AllRunsList({
   openId: string | null;
   onOpen: (runId: string) => void;
 }) {
+  const list = useRef<HTMLDivElement>(null);
+  const groups = runsByNeed(runs);
+  const focus = useGroupedListFocus(
+    list,
+    groups.flatMap((group) => group.runs.map((run) => run.id)),
+    "list-move",
+    openId ?? undefined,
+  );
   if (runs.length === 0)
     return <EmptyState size="hint" className="my-12" title="No runs yet." />;
   return (
     <>
-      <div className="chat-rows" {...enter(1)}>
-        {runsByNeed(runs).map((group) => (
+      <div ref={list} className="chat-rows" {...enter(1)}>
+        {groups.map((group) => (
           <section key={group.label} aria-label={group.label}>
-            <h3 className="auto-group">{group.label}</h3>
+            <h3 className="auto-group">
+              {group.label}
+              {runs.length > LONG_LIST && (
+                <span className="auto-group-count">{group.runs.length}</span>
+              )}
+            </h3>
             <ul className="auto-runs" aria-label={`Runs, ${group.label}`}>
               {group.runs.map((run) => (
                 <RunRow
@@ -199,6 +237,7 @@ export function AllRunsList({
                   run={run}
                   current={run.id === openId}
                   automationName={run.automation_name}
+                  keyboard={focus.item(run.id)}
                   onOpen={onOpen}
                 />
               ))}
@@ -227,6 +266,12 @@ export function RunsList({
   onRead: ReportRead;
 }) {
   const [runs, setRuns] = useState<AutomationRun[] | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const focus = useGroupedListFocus(
+    list,
+    (runs ?? []).map((run) => run.id),
+    "list-move",
+  );
   const load = useCallback(
     () =>
       reported("runs", automationsClient.runs(automation.id), onRead, setRuns),
@@ -261,13 +306,23 @@ export function RunsList({
   }
   return (
     <>
-      <div className="chat-rows">
+      <div ref={list} className="chat-rows">
         {runsByDay(runs).map((day) => (
           <section key={day.label} aria-label={day.label}>
-            <h3 className="auto-group">{day.label}</h3>
+            <h3 className="auto-group">
+              {day.label}
+              {runs.length > LONG_LIST && (
+                <span className="auto-group-count">{day.runs.length}</span>
+              )}
+            </h3>
             <ul className="auto-runs" aria-label={`Runs, ${day.label}`}>
               {day.runs.map((run) => (
-                <RunRow key={run.id} run={run} onOpen={onOpen} />
+                <RunRow
+                  key={run.id}
+                  run={run}
+                  keyboard={focus.item(run.id)}
+                  onOpen={onOpen}
+                />
               ))}
             </ul>
           </section>

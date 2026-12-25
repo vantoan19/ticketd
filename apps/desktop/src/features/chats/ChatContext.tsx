@@ -18,7 +18,7 @@ import {
   FolderX,
   GitBranch,
   Layers,
-} from "lucide-react";
+} from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
@@ -52,7 +52,12 @@ import { ProjectNavigation } from "@/features/documents/navigation";
 import type { Document } from "@/features/documents/api";
 import { ChatGuideEditor } from "@/features/chats/ChatGuideEditor";
 import { useOpenChatGuide } from "@/features/chats/use-open-chat-guide";
-import { contextLabel, folderLabel } from "@/features/chats/model";
+import {
+  firstLinks,
+  orderedLinks,
+  contextLabel,
+  folderLabel,
+} from "@/features/chats/model";
 import { LinkPicker, RecordChip } from "@/features/chats/LinkPicker";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { useChatGitStatus } from "@/features/chats/chat-git";
@@ -316,10 +321,7 @@ export function ContextGroup({
           />
         )}
       </div>
-      <small className="chat-pop-context-note">
-        {words.full && <StatusDot tone="attention" size={6} />}
-        {note}
-      </small>
+      <small className="chat-pop-context-note">{note}</small>
       {categories.length > 0 && (
         <>
           <Button
@@ -497,6 +499,8 @@ function LinkedRecordsGroup({
   const client = useChatClient();
   const statusLine = useStatusLine();
   const links = chat.links;
+  const [all, setAll] = useState(false);
+  const shown = firstLinks(orderedLinks(links), all);
   const settle = (name: string, action: () => Promise<void>): void =>
     void action().then(
       () => onFailure?.(null),
@@ -530,7 +534,7 @@ function LinkedRecordsGroup({
       </div>
       {links.length > 0 ? (
         <ul className="chat-pop-linked-list">
-          {links.map((record) => (
+          {shown.map((record) => (
             <li key={`${record.kind}:${record.id}`}>
               <RecordChip
                 record={record}
@@ -541,6 +545,20 @@ function LinkedRecordsGroup({
               />
             </li>
           ))}
+          {links.length > 7 && (
+            <li>
+              <button
+                type="button"
+                className="rail-row-more"
+                aria-expanded={all}
+                onClick={() => setAll(!all)}
+              >
+                {all
+                  ? "Show fewer"
+                  : `Show ${links.length - shown.length} more`}
+              </button>
+            </li>
+          )}
         </ul>
       ) : (
         <small>No linked records</small>
@@ -795,7 +813,8 @@ export function ChatContext({
 
 /**
  * How full the context window is, as a quiet count before Stop ("144k"); from
- * 80% it says the share with the attention dot. It opens the same popover as
+ * 80% it says the share in darker text, with no amber mark: the agent makes room
+ * by itself. It opens the same popover as
  * the header, at its Context group, and closing it returns to the message box.
  */
 export function ContextCount({
@@ -823,14 +842,7 @@ export function ContextCount({
           // The message box keeps focus while the popover opens.
           onMouseDown={(event) => event.preventDefault()}
         >
-          {words.full ? (
-            <>
-              <StatusDot tone="attention" size={6} />
-              {words.percent}% context
-            </>
-          ) : (
-            tokens(context.used)
-          )}
+          {words.full ? `${words.percent}% context` : tokens(context.used)}
         </Button>
       </PopoverTrigger>
       {/* Said once when the window passes 80%. */}

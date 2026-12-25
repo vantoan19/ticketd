@@ -26,10 +26,8 @@
   visibility: hidden;
 }
 .chat-pane {
-  /* One reading column (DESIGN 15): 600px of content, so 680px with its
-     gutters, about 87 characters a line at 15/24. The transcript, the linked
-     records, the tray and the composer all take these two. */
-  --chat-column: 640px;
+  /* The transcript, linked records and composer share one reading measure. */
+  --chat-column: 736px;
   --chat-gutter: 24px;
   /* Leave room for the transcript scrollbar in the Find and jump strips. */
   --chat-track: 10px;
@@ -48,11 +46,46 @@
 .chat-pane > .detail-header {
   flex: none;
 }
-.ticket-list.chat-pane > .ui-pane-header:not([data-leading]) {
+/* One header line per pane: the text starts where the rows' text does. */
+.chats-workspace .chat-pane > .ui-pane-header,
+.chats-workspace .chat-pane > .detail-header {
+  gap: 8px;
+}
+.chats-workspace .chat-pane > .ui-pane-header:not([data-leading]),
+.chats-workspace .chat-pane > .detail-header {
   padding-inline: 16px 12px;
 }
+.ticket-list.chat-pane > .ui-pane-header > .ui-pane-header-title {
+  gap: 8px;
+}
+.ticket-list.chat-pane > .ui-pane-header > .ui-pane-header-title > h1 {
+  margin-inline-start: 0;
+}
+.ticket-list.chat-pane
+  > .ui-pane-header[data-slot="pane-header"]
+  .ui-pane-header-actions
+  .ui-button
+  svg {
+  width: 15px;
+  height: 15px;
+}
+/* A Chat list title is long in Archived and Trash: the empty notice slot gives
+   it the room. */
+.ticket-list.chat-pane .ui-shell-notice-slot:empty {
+  display: none;
+}
+.ticket-list.chat-pane .ui-pane-header-title [data-slot="count"] {
+  margin-inline-start: 2px;
+}
+.chats-workspace .chat-pane > .detail-header > .detail-title-group {
+  gap: 8px;
+}
+.chats-workspace .chat-pane .detail-actions {
+  gap: 2px;
+}
 .ticket-list.chat-pane [data-chat-list-scope] {
-  gap: 6px;
+  gap: 8px;
+  margin-inline-start: -8px;
   padding-inline: 8px;
 }
 .chat-pane > .ui-pane-header[data-title-editor]:has([data-slot="pane-search"]) {
@@ -60,14 +93,15 @@
 }
 .chat-list-filters {
   flex: none;
-  padding: 12px 12px 6px;
+  padding: 12px 8px 8px;
 }
 .chat-list-filters [data-slot="segmented-control"] {
   display: flex;
 }
 .chat-list-filters [data-slot="segmented-control"] > [role="radio"] {
-  flex: 1 0 auto;
-  padding-inline: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-inline: 8px;
 }
 @media (max-width: 280px) and (pointer: coarse) {
   .ticket-list.chat-pane > .ui-pane-header {
@@ -106,6 +140,14 @@
 .chat-rows::-webkit-scrollbar {
   width: 8px;
 }
+.ticket-list.chat-pane .chat-rows {
+  padding-block: 0 12px;
+  overflow-y: auto;
+  scroll-padding-block: 34px 8px;
+}
+.ticket-list.chat-pane > .ui-pane-header + .chat-rows {
+  padding-block-start: 8px;
+}
 /* The row's ⋯ sits over the time on line 1 and shows on hover or focus. */
 .chat-row-item {
   position: relative;
@@ -142,6 +184,20 @@
   position: relative;
   overflow: clip;
 }
+.ticket-list.chat-pane .chat-row-item {
+  padding: 0 8px 1px;
+}
+.ticket-list.chat-pane .chat-row[data-slot="item"] {
+  grid-template-rows: 18px 18px;
+  align-content: center;
+  row-gap: 2px;
+  width: 100%;
+  margin-inline-start: 0;
+}
+.ticket-list.chat-pane .chat-row-more {
+  top: 4px;
+  right: 12px;
+}
 .chat-row-mark {
   display: inline-flex;
   align-items: center;
@@ -165,7 +221,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  height: 16px;
+  height: 18px;
 }
 .chat-row-sub > span:first-child {
   flex: 1;
@@ -186,9 +242,42 @@
 .chat-row-sub > .chat-row-context {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  max-width: 48%;
+  flex: none;
+  gap: 4px;
+  max-width: none;
   margin-left: auto;
+}
+.chat-row-sub > .chat-row-context:has(> .chat-row-context-name) {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: none;
+}
+/* Line two: the status takes the room until there is a detail to share it
+   with, and a Project's name gives way before the status word does. */
+.chat-row-sub:not(:has(.chat-status-detail:not([hidden])))
+  > .chat-status[data-signal] {
+  flex: 1 0 auto;
+}
+.chat-row-sub:has(> .chat-status:not([data-signal]))
+  .chat-row-context:has(> .chat-row-context-name),
+.chat-row-sub:has(.chat-status-detail:not([hidden]))
+  .chat-row-context:has(> .chat-row-context-name) {
+  max-width: 45%;
+}
+.chat-row-sub:has(> .chat-status[data-signal]):not(
+    :has(.chat-status-detail:not([hidden]), .chat-row-context-name)
+  ) {
+  gap: 6px;
+}
+.chat-row-sub:not(
+    :has(.chat-status-detail:not([hidden]), .chat-row-context-name)
+  )
+  > .chat-status[data-signal] {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.chat-status-detail[hidden] {
+  display: none;
 }
 .chat-row-context > svg {
   flex: none;
@@ -255,6 +344,19 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The number of sub-agents at work, with its mark, on the status line. */
+.chat-status-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  vertical-align: top;
+}
+.chat-status-count > svg {
+  width: 12px;
+  height: 12px;
 }
 /* The context item gives way first in a narrow window. */
 @media (max-width: 459px) {
@@ -286,6 +388,7 @@
   display: flex;
   flex: 1 1 0;
   align-items: center;
+  gap: 8px;
   min-width: 0;
 }
 /* A narrow pane keeps the header on one line: the trigger keeps its chevron
@@ -301,10 +404,6 @@
   > span {
   display: none;
 }
-/* The mark and the title are 10px apart (the title group's 4px gap and 6px). */
-.chat-head-mark + .chat-head-title {
-  margin-left: 6px;
-}
 /* A pane under 640px takes the column's 16px gutter, and so does the header's
    first item: the mark's edge, or a leading control's glyph inside its 28px
    (icon button) or 12px (crumb) inset. */
@@ -314,7 +413,7 @@
   max-height: var(--radix-dropdown-menu-content-available-height);
 }
 .chat-pane > [data-chat-header] {
-  padding-inline: 16px 12px;
+  padding-inline: 12px;
 }
 .chat-pane[data-width~="max-640"] > .detail-header {
   padding-left: 16px;
@@ -396,9 +495,10 @@
   .chat-context-name {
   display: none;
 }
-/* The composer's context count: quiet mono tokens, words from 80%. */
+/* The composer's context count: quiet tokens, words from 80%. */
 [data-context-count] {
-  gap: 6px;
+  height: 28px;
+  min-height: 28px;
 }
 .chat-body {
   flex: 1;
@@ -441,19 +541,19 @@
   bottom: 40px;
 }
 .chat-scroll {
-  --chat-top-padding: 16px;
+  --chat-top-padding: 0px;
   flex: 1;
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: var(--chat-top-padding) var(--chat-gutter) 28px;
-  scroll-padding-bottom: 28px;
-  overflow-y: scroll;
+  padding: var(--chat-top-padding) var(--chat-gutter) 12px;
+  scroll-padding-block: 16px;
+  overflow-y: auto;
   overflow-anchor: none;
 }
-/* Reserve the outline's hit area once, within the reading gutter. */
+/* Reserve the outline's hit area. */
 .chat-reading:has(.chat-outline-rail) .chat-scroll {
-  padding-inline-end: 32px;
+  padding-inline-end: max(var(--chat-gutter), 32px);
 }
 
 @media (pointer: coarse) {
@@ -463,7 +563,7 @@
 }
 /* Reserve the loading space as long as earlier history can be read. */
 .chat-scroll:has([data-chat-history-edge]) {
-  --chat-top-padding: 56px;
+  --chat-top-padding: 24px;
 }
 .chat-history-loading {
   position: absolute;
@@ -504,6 +604,13 @@
   height: 0;
   visibility: hidden;
 }
+.chat-jump-count {
+  font-variant-numeric: tabular-nums;
+}
+.chat-jump [data-slot="button"] {
+  gap: 8px;
+  padding-inline: 12px;
+}
 @media (pointer: coarse) {
   .chat-jump[data-shown] {
     height: 52px;
@@ -520,27 +627,30 @@
   align-items: center;
   gap: 6px;
 }
-/* The turn's rhythm (DESIGN.md section 15): 16px under your message, 12px
-   between the parts of a turn (work line, answer, what changed), 40px between
-   turns without an action row. */
+/* The turn's rhythm (DESIGN.md section 15): 32px above a turn's work line,
+   12px between its parts, 40px before your next message, 16px between two of
+   your messages. */
 .chat-col {
   position: relative;
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 40px;
   width: 100%;
   max-width: var(--chat-column);
   margin: 0 auto;
-  padding-bottom: 40px;
+  padding: 32px 0 16px;
 }
-.chat-part[data-kind="user"] + *,
-.chat-part[data-kind="brief"] + *,
-.chat-divider + .chat-turn-unit {
-  margin-top: -24px;
+.chat-part[data-kind="user"] + .chat-part {
+  margin-top: 16px;
+}
+.chat-turn-unit + :is(.chat-part, .chat-turn-unit) {
+  margin-top: 40px;
 }
 .chat-turn-unit + :is(.chat-working, .chat-working-slot) {
-  margin-top: -28px;
+  margin-top: 12px;
+}
+.chat-part + :is(.chat-working, .chat-working-slot) {
+  margin-top: 36px;
 }
 .chat-dock {
   position: relative;
@@ -550,11 +660,6 @@
   flex-direction: column;
   gap: 8px;
   padding: 8px var(--chat-gutter) 16px;
-}
-@media (min-width: 780px) and (min-height: 720px) {
-  .chat-dock {
-    padding-bottom: 58px;
-  }
 }
 @media (max-width: 480px) and (max-height: 520px) {
   .chat-dock {
@@ -637,7 +742,7 @@
   flex-direction: column;
   gap: 12px;
 }
-/* Your message: right-aligned on an accent fill, exactly as sent. Copy shows
+/* Your message: right-aligned on a recessed fill. Copy shows
    beside it on hover or focus. */
 .chat-you-part {
   position: relative;
@@ -658,14 +763,19 @@
 .chat-you > [data-clamped] {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 8;
   overflow: hidden;
 }
 .chat-you code.inline-code {
   padding: 1px 4px;
 }
 [data-chat-you-more] {
-  padding: 1px 4px;
+  min-height: 28px;
+  margin-inline-start: -8px;
+  padding: 0 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 /* Copy sits in the free space at the bubble's left, on its bottom line, so the
    16px under your message holds nothing. */
@@ -696,6 +806,27 @@
 .chat-caption {
   align-self: flex-end;
 }
+.chat-caption:has(.chat-caption-actions) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--error-foreground);
+}
+.chat-caption-actions {
+  display: inline-flex;
+  align-items: center;
+  margin: -4px -8px -4px 0;
+  color: var(--muted-foreground);
+}
+.chat-caption-actions button {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  color: var(--foreground);
+}
+.chat-caption-actions button:hover {
+  background: var(--recessed);
+}
 /* Touch keeps message actions visible in normal flow, with room for the
    shared 44px targets before the next turn. */
 @media (pointer: coarse) {
@@ -723,6 +854,69 @@
 .chat-ai .markdown-document > * + * {
   margin-top: 16px;
 }
+.chat-reply-author {
+  display: block;
+  margin-bottom: 4px;
+}
+.chat-ai [data-chat-file-opener] {
+  width: 320px;
+  max-width: 100%;
+}
+.chat-ai [data-chat-file-opener] .file-card {
+  width: 100%;
+  margin-block: 16px 4px;
+}
+.chat-ai [data-chat-file-opener] .file-card-band {
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
+}
+/* A file card keeps its own space: the text around it adds none. */
+.chat-ai .markdown-document > [data-cards],
+.chat-ai .markdown-document > :has(+ [data-cards]) {
+  margin-block: 0;
+}
+.chat-ai .markdown-document > p + p:has(+ [data-cards]) {
+  margin-top: 16px;
+}
+.chat-ai [data-chat-file-opener] .file-card-frame {
+  height: auto;
+  aspect-ratio: 8 / 5;
+}
+.chat-ai [data-chat-file-opener] .file-card-open {
+  padding: 0;
+}
+.chat-ai [data-chat-file-opener] .file-card:has(button:hover) {
+  box-shadow: 0 0 0 1px var(--control-boundary);
+}
+/* The card clips its own buttons' rings, so it wears the ring itself. */
+.chat-ai [data-chat-file-opener] .file-card:has(button:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.chat-ai [data-chat-file-opener] .file-card-band {
+  flex-direction: row;
+  align-items: center;
+  height: 40px;
+  gap: 8px;
+  padding: 0 12px;
+}
+.chat-ai
+  [data-chat-file-opener]
+  .file-card-frame:has(> img.file-card-still:not([hidden], [data-paper]))
+  + .file-card-band::before,
+.chat-ai [data-chat-file-opener] .file-card-band::after {
+  display: block;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  content: "";
+}
+.chat-ai [data-chat-file-opener] .file-card-band::after {
+  margin-inline-start: auto;
+}
+.chat-ai [data-chat-file-opener] .file-card-caption {
+  margin: 0;
+  padding: 0;
+}
 .chat-turn > * {
   gap: 8px;
 }
@@ -733,6 +927,7 @@
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+  padding-top: 32px;
 }
 .chat-turn-unit > * {
   min-width: 0;
@@ -741,11 +936,11 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  margin-top: -4px;
+  margin-block-start: -4px;
+  margin-inline-start: -8px;
 }
-.chat-turn-unit:has(> .turn-actions-bar) + :is(.chat-part, .chat-turn-unit) {
-  margin-top: -24px;
+.turn-actions-bar > .ui-button.ui-button-compact-caption {
+  padding-inline: 8px;
 }
 .chat-turn-save-compact,
 :where(.chat-pane[data-width~="max-400"]) .chat-turn-save-label {
@@ -764,7 +959,7 @@
 @media (pointer: fine) {
   .turn-actions-bar > [data-slot="button"] {
     height: 24px;
-    gap: 4px;
+    gap: 8px;
     padding-inline: 8px;
   }
   .turn-actions-bar > [data-slot="button"] > svg {
@@ -793,6 +988,7 @@
   width: 100%;
   margin-left: 0;
   padding: 8px 12px;
+  min-height: 40px;
 }
 .chat-files-summary .chat-chevron {
   margin: 0 0 0 auto;
@@ -846,7 +1042,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0 6px;
+  gap: 0 8px;
   /* One 20px line box: the 14px verb and the 13px mono name sit on one
      baseline but would make the row 28.4px or 29px high. */
   min-height: 20px;
@@ -897,7 +1093,7 @@
 /* A fold row that appears as a turn ends here fades in; history doesn't. */
 /* The working line's place, kept while a step row holds the spinner. */
 .chat-working-slot {
-  min-height: var(--text-ui-line);
+  min-height: var(--text-row-line);
 }
 /* The work line: the fold on the left, the turn's time on the right, 28px,
    the time on the label's baseline. */
@@ -911,7 +1107,7 @@
 .chat-fold {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
   max-width: calc(100% + 16px);
   min-height: 28px;
@@ -1144,6 +1340,9 @@ button.web-source-pill {
 .chat-note {
   align-items: flex-start;
 }
+.chat-turn-rows > .chat-note:not(:first-child) {
+  margin-block: 12px 8px;
+}
 .chat-note > svg {
   flex: none;
   margin-top: 1px;
@@ -1222,20 +1421,108 @@ button.web-source-pill {
   gap: 0;
   padding: 0;
 }
-/* Inside the tray the tray draws the ring and the focus edge. */
+/* The mirror places record link underlines at the textarea's text positions. */
+.chat-composer :is(textarea, .chat-composer-mirror) {
+  padding: 12px 16px 4px;
+}
+/* The mirror never stands taller than the box it mirrors. */
+.chat-composer .chat-composer-mirror {
+  max-height: min(168px, 24vh);
+  overflow: hidden;
+}
 .chat-composer textarea {
   min-width: 0;
-  min-height: 64px;
-  max-height: 200px;
-  padding: 12px 16px 4px;
+  min-height: 56px;
+  max-height: min(168px, 24vh);
   resize: none;
   field-sizing: content;
 }
 /* The harness controls are on the left. Stop and send stay together at the
    end. At the smallest sizes the leading controls can use their own line. */
+/* Files sit above the words: two rows, then they scroll. A picture is a
+   square; any other file is a card with one line of facts. */
+.chat-composer > .chat-attachments {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: 128px;
+  margin: 0;
+  padding: 12px 12px 4px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.chat-attachments > li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0 8px;
+  width: 208px;
+  height: 48px;
+  padding: 0 8px 0 12px;
+}
+.chat-attachments > li > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.chat-attached {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.chat-attached small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-attachments > li[data-image] {
+  width: 48px;
+  padding: 0;
+}
+.chat-attachments > li > img {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: var(--radius);
+  box-shadow: 0 0 0 1px var(--scrim-soft);
+}
+.chat-attachments > li[data-image] > .chat-attached {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.chat-attachments > li[data-image] > button {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 20px;
+  height: 20px;
+  opacity: 0;
+}
+/* A finger keeps the 44px target. */
+@media (pointer: fine) {
+  .chat-attachments > li[data-image] > button {
+    min-height: 20px;
+  }
+}
+.chat-attachments > li[data-image]:is(:hover, :focus-within) > button {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .chat-attachments > li[data-image] > button {
+    opacity: 1;
+  }
+}
+.chat-send-wait {
+  margin-inline-end: 4px;
+  white-space: nowrap;
+}
 .chat-composer-row {
   min-height: 44px;
-  padding: 0 8px 0 6px;
+  padding: 8px;
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
@@ -1260,14 +1547,23 @@ button.web-source-pill {
 }
 .chat-controls > [data-control="model"] {
   flex: 0 1 auto;
-  gap: 5px;
+  gap: 8px;
   min-width: 0;
-  padding-inline: 7px;
+  padding-inline: 8px;
 }
 .chat-controls > [data-control="permission"] {
   flex: none;
-  gap: 5px;
-  padding-inline: 7px;
+  gap: 8px;
+  padding-inline: 8px;
+}
+.chat-controls > [data-control] > .lucide-chevron-down {
+  width: 12px;
+  height: 12px;
+}
+/* The harness's name, where no model is named. */
+.chat-control-label[data-harness-name] {
+  max-width: 110px;
+  white-space: nowrap;
 }
 .chat-control-label {
   min-width: 0;
@@ -1310,6 +1606,10 @@ button.web-source-pill {
   height: 14px;
 }
 /* Beats the icon button's 16px svg rule by specificity, not !important. */
+.chat-stop-mark rect {
+  fill: currentColor;
+  fill-opacity: 1;
+}
 .chat-composer-end .chat-stop-mark.chat-stop-mark {
   width: 10px;
   height: 10px;
@@ -1320,25 +1620,32 @@ button.web-source-pill {
    Stop and Send. The composer is measured by the Chat tray (a query container)
    or, outside one, by its pane (data-width). The label goes just before the
    widest usual row would truncate: "✳ Extra high" beside "Ask before edits"
-   needs a 506px tray ("Full access" beside "✳ Medium" needs 462px). */
+   needs a 506px tray ("Full access" beside "✳ Medium" needs 462px), so the
+   label goes at 510px. */
 [data-control] .effort-glyph {
   display: block;
   flex: none;
 }
-@container (max-width: 420px) {
-  .chat-permission-label {
-    display: none;
-  }
-}
-:where([data-width~="max-420"]) .chat-permission-label {
+:where([data-width~="max-510"]) .chat-permission-label {
   display: none;
 }
-@container (max-width: 380px) {
+[data-control="model"]:has(.chat-control-effort:not(:empty)) > .effort-glyph {
+  display: none;
+}
+@container (max-width: 460px) {
+  [data-control="model"]:has(.chat-control-effort:not(:empty)) > .effort-glyph {
+    display: block;
+  }
   [data-control] .chat-control-effort {
     display: none;
   }
 }
-:where([data-width~="max-400"]) [data-control] .chat-control-effort {
+:where([data-width~="max-460"])
+  [data-control="model"]:has(.chat-control-effort:not(:empty))
+  > .effort-glyph {
+  display: block;
+}
+:where([data-width~="max-460"]) [data-control] .chat-control-effort {
   display: none;
 }
 .chat-pick-option {
@@ -1717,6 +2024,48 @@ button.web-source-pill {
 .chat-send-tip {
   display: inline-flex;
 }
+.chat-send-tip [data-send-mode] {
+  gap: 8px;
+  padding-inline: 12px;
+}
+.chat-send-tip [data-send-mode] > svg {
+  order: 1;
+}
+/* Send and its caret are one split control. */
+.chat-send:has([aria-label="More ways to send"]) [type="submit"] {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.chat-send > [aria-label="More ways to send"] {
+  width: 28px;
+  margin-inline-start: -1px;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+/* A narrowing composer folds its words before its controls. */
+@container (max-width: 510px) {
+  .chat-composer .chat-permission-label {
+    display: none;
+  }
+}
+@container (max-width: 380px) {
+  .chat-composer .chat-composer-row,
+  .chat-composer :is(.chat-controls, .chat-composer-end) {
+    gap: 2px;
+  }
+  .chat-composer .chat-composer-row {
+    padding-inline: 6px;
+  }
+  .chat-composer .chat-controls > [data-control] {
+    gap: 4px;
+    padding-inline: 5px;
+  }
+}
+@container (max-width: 328px) {
+  .chat-composer .chat-controls > [data-control="model"] .chat-control-label {
+    display: none;
+  }
+}
 .chat-send-item {
   display: flex;
   flex-direction: column;
@@ -1741,21 +2090,12 @@ button.web-source-pill {
   z-index: auto;
 }
 .chat-tray .chat-menu {
-  bottom: calc(100% + 8px);
-  left: 0;
-  width: min(420px, 100%);
-  max-height: min(240px, 34vh);
   overflow-y: auto;
   z-index: 35;
 }
-.chat-tray-top:has(.chat-dock-slot-content > :not(.chat-activity:empty)),
+.chat-tray-top:has(.chat-activity > :not(.sr-only), .ui-notice),
 .chat-tray-top[data-gliding] {
-  margin-bottom: 12px;
-}
-.chat-tray-top:has(
-  .chat-dock-slot-content > .ui-notice[data-chat-account-recovery]
-) {
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 .ui-notice[data-chat-account-recovery] {
   flex-wrap: wrap;
@@ -1778,9 +2118,12 @@ button.web-source-pill {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   margin-top: 8px;
-  padding: 0 6px;
+}
+.chat-tray-whisper:not(.chat-running) .chat-fine {
+  gap: 8px;
+  padding-inline: 16px;
 }
 .chat-tray-whisper .chat-plan-pill {
   height: auto;
@@ -1799,50 +2142,42 @@ button.web-source-pill {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
 }
 .chat-tray-whisper .chat-plan-pill-icon > svg {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
 }
-/* T-UB837 (variant B): what still runs floats just above the composer as
-   one pill per kind. It is out of flow, so the composer never moves when a
-   pill arrives or leaves; each pill opens its own list with Stop on rows. */
+/* One pill per kind above the bottom-anchored composer. Reserve room for
+   wrapped pills so they do not cover the conversation. */
 .chat-tray-whisper.chat-running {
-  position: absolute;
-  inset-inline: 0;
-  bottom: calc(100% + 8px);
-  flex-wrap: nowrap;
-  gap: 6px;
-  margin: 0;
+  margin: 0 0 8px;
   padding: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-.chat-running > * {
-  pointer-events: auto;
 }
 .chat-tray-whisper.chat-running .chat-plan-pill {
   flex: none;
   max-width: 100%;
   height: 28px;
   margin: 0;
-  padding: 0 10px;
-  gap: 6px;
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-  box-shadow: var(--shadow-card);
+  padding: 0 8px;
+  gap: 8px;
 }
-.chat-tray-whisper.chat-running .chat-plan-pill:hover,
-.chat-tray-whisper.chat-running .chat-plan-pill[aria-expanded="true"] {
-  background: var(--hover);
+/* The Plan pill gives way first: its step is cut before the pills break. */
+.chat-tray-whisper.chat-running .chat-plan-pill:not(.chat-subagent-pill) {
+  flex: 1 1 200px;
+  min-width: 0;
+  max-width: fit-content;
 }
-/* The Plan pill reads "Plan 3 of 5 done"; its current step is in the list. */
-.chat-running
-  .chat-plan-pill:not(.chat-subagent-pill)
-  :is(.chat-plan-pill-separator, .chat-plan-pill-now) {
-  display: none;
+.chat-running .chat-plan-pill:not(.chat-subagent-pill) .chat-plan-pill-now {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-running .chat-plan-pill-count {
+  flex-shrink: 0;
 }
 @media (pointer: coarse) {
   .chat-tray-whisper.chat-running .chat-plan-pill {
@@ -1878,11 +2213,15 @@ button.web-source-pill {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 1px;
-  margin: -1px;
-  max-height: 45vh;
+  gap: 8px;
+  padding: 4px;
+  margin: -4px;
+  max-height: 44vh;
   overflow-y: auto;
+}
+/* A request blocks the turn, so its card may take more room. */
+.chat-dock .chat-activity:has(> [data-request]) {
+  max-height: min(62vh, 640px);
 }
 .chat-activity > :is(section, [data-request]) {
   padding: 12px 16px;
@@ -1893,7 +2232,7 @@ button.web-source-pill {
 .chat-activity > [data-request="approval"] {
   display: flex;
   flex-direction: column;
-  max-height: 45vh;
+  max-height: calc(min(62vh, 640px) - 8px);
   padding: 0;
 }
 .chat-approval-content {
@@ -1912,7 +2251,7 @@ button.web-source-pill {
 }
 .chat-approval-command {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
@@ -1924,11 +2263,33 @@ button.web-source-pill {
   min-width: 0;
   margin: 0;
   padding: 2px 0;
-  overflow-x: auto;
-  scrollbar-width: none;
+  max-height: clamp(84px, min(22vh, 32cqw), 210px);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
 }
-.chat-approval-command > .chat-out::-webkit-scrollbar {
-  display: none;
+/* With rows of choices the command gives way first, so Decline stays in view. */
+[data-request]:has(.chat-option)
+  .chat-approval-command:not([data-open])
+  > .chat-out {
+  max-height: clamp(84px, min(62vh - 400px, 32cqw), 210px);
+}
+.chat-approval-command[data-open] > .chat-out {
+  max-height: none;
+}
+.chat-command-more {
+  min-height: 28px;
+  margin: 4px 0 0 4px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.chat-command-more:hover {
+  background: var(--recessed);
+  color: var(--foreground);
 }
 .chat-approval-copy {
   position: static;
@@ -1943,11 +2304,19 @@ button.web-source-pill {
 }
 .chat-request-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
 }
 .chat-request-head > svg {
   flex: none;
+  margin-top: 2px;
+}
+.chat-request-head > .chat-request-age {
+  margin-top: 1px;
+}
+.chat-request-head:not(.chat-subagent-foot) > [data-slot="status-dot"] {
+  --status-dot-size: 8px;
+  margin-top: 6px;
 }
 .chat-request-title {
   flex: 1;
@@ -1971,8 +2340,9 @@ button.web-source-pill {
 .chat-request-pager {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
   flex: none;
+  height: 20px;
+  margin-inline: 4px -4px;
 }
 @media (pointer: coarse) {
   .chat-request-pager [data-slot="button"] {
@@ -1982,6 +2352,8 @@ button.web-source-pill {
 }
 .chat-request-count {
   flex: none;
+  margin-inline-end: 4px;
+  padding-inline-start: 12px;
 }
 .chat-request-body {
   padding-left: 24px;
@@ -1996,8 +2368,8 @@ button.web-source-pill {
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 8px 12px;
-  padding: 8px 16px;
+  gap: 8px;
+  padding: 8px;
 }
 @media (max-width: 400px) {
   .chat-request-footer {
@@ -2018,6 +2390,19 @@ button.web-source-pill {
     white-space: normal;
   }
 }
+.chat-request-footer {
+  align-items: center;
+}
+.chat-request-footer [data-choice] {
+  gap: 8px;
+}
+.chat-request-footer [data-choice]:not([data-approval-primary]) {
+  padding-inline: 8px;
+}
+.chat-request-footer .ui-button-key-hint {
+  min-width: 16px;
+  height: 16px;
+}
 .chat-request-footer > .ui-footer-leading {
   order: -1;
 }
@@ -2033,7 +2418,7 @@ button.web-source-pill {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin: 8px -12px 0;
+  margin: 8px -8px 0;
 }
 .chat-option {
   display: flex;
@@ -2042,12 +2427,50 @@ button.web-source-pill {
   column-gap: 8px;
   width: 100%;
   min-height: 40px;
-  padding: 10px 12px;
+  row-gap: 2px;
+  padding: 8px;
   overflow-wrap: anywhere;
 }
 .chat-option small {
   flex-basis: 100%;
   white-space: pre-wrap;
+}
+.chat-option-warning {
+  display: flex;
+  gap: 8px;
+  color: var(--foreground);
+}
+.chat-option-warning > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+}
+/* An approval with many choices shows each row's number key. */
+[data-request="approval"] .chat-request-options {
+  counter-reset: choice;
+  margin-block-start: 4px;
+}
+[data-request="approval"] .chat-request-options .chat-option {
+  counter-increment: choice;
+  position: relative;
+  align-items: center;
+  min-height: 32px;
+  padding: 6px 8px 6px 36px;
+}
+[data-request="approval"] .chat-request-options .chat-option::before {
+  content: counter(choice);
+  position: absolute;
+  inset: 8px auto auto 8px;
+  width: 16px;
+  height: 16px;
+  border-radius: calc(var(--radius-segment) - 1px);
+  box-shadow: inset 0 0 0 1px var(--input);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: var(--text-caption-line);
+  text-align: center;
 }
 .chat-request-command {
   margin-top: 8px;
@@ -2062,12 +2485,18 @@ button.web-source-pill {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 6px 12px 8px 16px;
+  padding: 8px 16px;
+}
+.chat-queue-files {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
 }
 .chat-queue-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-height: 24px;
 }
 .chat-queue-icon {
@@ -2093,6 +2522,9 @@ button.web-source-pill {
   flex: 1;
   min-width: 0;
   margin: 0;
+}
+.chat-queue-card {
+  position: relative;
 }
 .chat-queue-card > * {
   gap: 8px;
@@ -2122,6 +2554,15 @@ button.web-source-pill {
   flex: none;
   align-items: center;
   visibility: hidden;
+}
+/* At rest the actions leave the line to the text and its files. */
+@media (hover: hover) {
+  .chat-queue:not([data-single])
+    .chat-queue-card:not(:hover, :focus-within)
+    .chat-queue-actions {
+    position: absolute;
+    right: 0;
+  }
 }
 @media (hover: none) {
   .chat-queue-actions {
@@ -2184,18 +2625,22 @@ button.web-source-pill {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: 64px 24px 96px;
+  padding: clamp(64px, 16vh, 160px) var(--chat-gutter) 32px;
   overflow-y: auto;
 }
 .chat-new > div {
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
   width: 100%;
   min-width: 0;
-  max-width: 580px;
+  max-width: var(--chat-column);
   margin: 0 auto;
+}
+.chat-new h2 {
+  margin-bottom: 8px;
+  text-wrap: balance;
 }
 /* Worktree adds a third trailing control. Give the harness its own line if
    those controls would squeeze its icons past the composer's edge. */
@@ -2212,15 +2657,23 @@ button.web-source-pill {
   }
 }
 .chat-new .chat-composer textarea {
-  min-height: 84px;
+  min-height: 76px;
 }
-.chat-new > div + div {
-  padding-top: 20px;
+.chat-new-usage-row
+  > [data-slot="button"][data-size="icon-compact"]:first-child {
+  margin-inline-start: -7px;
+}
+@media (max-width: 640px) {
+  .chat-new {
+    padding: clamp(32px, 10vh, 88px) 16px 24px;
+  }
+}
+@media (max-height: 620px) {
+  .chat-new {
+    padding-top: 36px;
+  }
 }
 @media (max-width: 400px) {
-  .chat-new {
-    padding-inline: 16px;
-  }
   .chat-new .chat-composer-row,
   .chat-new .chat-composer-end {
     flex-wrap: wrap;
@@ -2260,6 +2713,38 @@ button.web-source-pill {
   gap: 4px;
   margin-top: -8px;
 }
+.chat-new .chat-chips .ui-button {
+  gap: 8px;
+  height: 28px;
+  padding-inline: 8px;
+}
+/* A finger keeps the 44px target. */
+@media (pointer: fine) {
+  .chat-new .chat-chips .ui-button {
+    min-height: 28px;
+  }
+}
+.chat-new .chat-chips .ui-button svg {
+  width: 14px;
+  height: 14px;
+}
+.chat-new .chat-chips .ui-button .lucide-chevron-down {
+  width: 12px;
+  height: 12px;
+}
+@media (pointer: fine) {
+  .chat-new .chat-chips {
+    margin-inline-start: -8px;
+  }
+}
+@media (max-width: 640px) {
+  .chat-new .chat-chips {
+    gap: 2px;
+  }
+  .chat-new .chat-chips .ui-button {
+    gap: 4px;
+  }
+}
 /* The bottom inset keeps the link button's focus ring off the transcript. */
 .chat-linked {
   position: relative;
@@ -2284,6 +2769,9 @@ button.web-source-pill {
   flex: none;
   white-space: nowrap;
 }
+.chat-linked [data-context]:focus-visible {
+  outline-offset: var(--focus-outline-inset);
+}
 .chat-chip {
   position: relative;
   display: inline-flex;
@@ -2304,6 +2792,9 @@ button.web-source-pill {
   overflow: hidden;
 }
 /* Remove shows on hover or focus, over the chip's end. */
+.chat-new .chat-chip > button:first-child {
+  gap: 8px;
+}
 .chat-chip > button[data-chat-link-remove] {
   position: absolute;
   top: 0;
@@ -2360,6 +2851,7 @@ button.web-source-pill {
   }
 }
 .chat-subagent-linked > .chat-subagent-linked-wrap {
+  margin-left: -8px;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -2370,6 +2862,21 @@ button.web-source-pill {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+.chat-subagent-linked {
+  padding-inline: var(--chat-gutter);
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--hairline);
+}
+.chat-subagent-linked .chat-chip {
+  max-width: min(100%, 420px);
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: none;
+}
+.chat-subagent-actions > button {
+  height: 28px;
+  padding-inline: 8px;
 }
 .chat-subagent-undo {
   display: inline-flex;
@@ -2493,7 +3000,7 @@ button.web-source-pill {
 .chat-pop-meter {
   position: relative;
   height: 4px;
-  margin: 6px 0;
+  margin: 4px 0 6px;
 }
 .chat-pop-meter-fill {
   position: absolute;
@@ -2514,6 +3021,7 @@ button.web-source-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  margin-block-start: 4px;
 }
 .chat-pop [data-details] {
   align-self: flex-start;
@@ -2572,10 +3080,46 @@ button.web-source-pill {
   align-items: flex-start;
   gap: 12px;
 }
-.chat-pickrow > input,
 .chat-radio > input {
   flex: none;
   margin: 4px 0 0;
+}
+.chat-pickrow + .chat-pickrow {
+  margin-top: 12px;
+}
+.chat-pickrow:has(.chat-turn-unit) + .chat-pickrow {
+  margin-top: 24px;
+}
+/* The box stands beside the words it includes: the bubble, or the reply's name. */
+.chat-pickrow > input {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  border-radius: calc(var(--radius-segment) - 1px);
+  cursor: pointer;
+}
+.chat-pickrow:has(.chat-you) > input {
+  margin-top: 15px;
+}
+.chat-pickrow:has(.chat-turn-unit) > input {
+  margin-top: 33px;
+}
+.chat-pickrow > input:disabled {
+  cursor: default;
+}
+.chat-pickrow > input:checked::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 3px;
+  width: 4px;
+  height: 8px;
+  border-style: solid;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
 }
 .chat-pickrow > div {
   flex: 1;
@@ -2621,27 +3165,22 @@ button.web-source-pill {
 .chat-skel-short {
   width: 56%;
 }
-/* Expanded: the column is 680px of content at 16/26 (about 91 characters),
-   with gutters of at least 48px. */
-.chat-pane[data-expanded] {
-  --chat-column: 760px;
-  --chat-gutter: 48px;
-}
 .chat-pane[data-expanded] .chat-you-box {
   max-width: min(82%, 560px);
 }
 /* Keep the compact reading gutter when the pane itself is narrow. */
-.chat-pane[data-width~="max-460"] {
+.chat-pane[data-width~="max-640"] {
   --chat-gutter: 16px;
 }
 /* New Chat's suggestions: up to three 36px rows under "Suggested". */
 .chat-suggestions {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
+  margin-top: 16px;
 }
 .chat-suggestions h3 {
-  margin: 0 0 2px;
+  margin: 0;
 }
 .chat-suggestions ul {
   margin: 0 -8px;
@@ -2677,24 +3216,27 @@ button.web-source-pill {
   gap: 4px;
 }
 
-/* Group labels stay inside the one keyboard-navigable Chat list. */
+/* Group labels stay inside the one keyboard-navigable Chat list. A heading
+   stays in view while its rows scroll; its rule scrolls away, so a stuck
+   heading is one 34px line. */
 .chat-list-group {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0 6px;
-  /* 16px inset matches row icons and 16px-inset group dividers. */
-  margin: 0 8px 0 16px;
-  padding: 10px 0 6px;
+  gap: 0 8px;
+  padding: 8px 16px;
 }
 .chat-list-group:not(:first-child) {
-  padding-top: 18px;
+  top: -13px;
 }
 .chat-list-group:not(:first-child)::before {
   content: "";
   flex: 0 0 100%;
   height: 1px;
-  margin-bottom: 16px;
+  margin-bottom: 12px;
 }
 
 /* Touch has a permanent trailing lane, so More never covers the time or subline. */
@@ -2796,8 +3338,16 @@ button.web-source-pill {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.chat-subagent .chat-step-words[data-line] > .chat-subagent-model {
-  flex: 0 1 auto;
+/* A sub-agent row reads like a step. The model stays in its own view, and while
+   it runs the mark is the spinner. */
+.chat-subagent-row .chat-subagent-model {
+  display: none;
+}
+.chat-subagent[data-running] > .chat-row-icon:first-child {
+  display: none;
+}
+.chat-subagent[data-running] > .chat-subagent-lines + .chat-row-icon {
+  order: -1;
 }
 .chat-subagent-meta {
   flex: none;
@@ -2808,11 +3358,11 @@ button.web-source-pill {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 12px;
+  gap: 4px 12px;
   max-width: var(--chat-column);
   min-height: 36px;
   margin-inline: auto;
-  padding-block: 6px;
+  padding-block: 8px;
 }
 .chat-subagent .chat-step-words[data-line] > .chat-subagent-title {
   flex: 0 1 auto;
@@ -2837,9 +3387,14 @@ button.web-source-pill {
 }
 
 /* A sub-agent's view: the brief the main agent gave it, in place of a message. */
+.chat-pane:has(> [data-chat-header]:not([data-chat-compact]))
+  .chat-subagent-telemetry
+  li:first-child {
+  display: none;
+}
 .chat-brief {
   margin: 0;
-  padding: 2px 0 2px 12px;
+  padding: 0 0 0 12px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -2870,6 +3425,9 @@ button.web-source-pill {
 }
 .ui-return-crumb + .ui-return-crumb {
   margin-left: -4px;
+}
+.chat-crumb-path .ui-return-crumb + .ui-return-crumb {
+  margin-left: 2px;
 }
 
 /* ticketd's own note under the brief, and how a sub-agent ended: step-style rows. */
@@ -2924,15 +3482,15 @@ button.web-source-pill {
   padding: 4px 8px;
 }
 .chat-turn-unit + .chat-run-divider {
-  margin-top: -34px;
+  margin-top: 12px;
 }
 .chat-run-divider + .chat-turn-unit {
-  margin-top: -9px;
+  padding-top: 0;
 }
 
 /* How a sub-agent ended sits 12px under its last words, as the end of a turn's parts do. */
 .chat-turn-unit + .chat-end {
-  margin-top: -28px;
+  margin-top: 8px;
 }
 
 /* The strip: one recessed pill in the tray beside the plan's; both on one line. */
@@ -2954,7 +3512,7 @@ button.web-source-pill {
   display: flex;
   align-items: center;
   gap: 4px;
-  min-height: 32px;
+  min-height: 30px;
   padding: 0 4px;
   padding-inline-start: var(--strip-indent);
 }
@@ -2964,7 +3522,7 @@ button.web-source-pill {
   gap: 8px;
   flex: 1;
   min-width: 0;
-  height: 32px;
+  height: 30px;
 }
 .chat-subagent-item .chat-subagent-title {
   flex: 0 1 auto;
@@ -2973,6 +3531,12 @@ button.web-source-pill {
   flex: none;
   margin-left: auto;
   padding-left: 12px;
+}
+/* A background task's time reads as words, not as code. */
+.chat-subagent-item.chat-task-item .chat-subagent-time {
+  font-family: Geist, sans-serif;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .chat-subagent-list .chat-subagent-refs {
   margin-left: 0;
@@ -2989,15 +3553,23 @@ button.web-source-pill {
 
 /* "Started by ticketd: sub-agent finished · Title": where the person's message would be,
    16px above the work line it starts, as a message is. */
-.chat-part[data-kind="started"] + * {
-  margin-top: -24px;
-}
 .chat-started {
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 28px;
   margin: 0;
+}
+/* One line: the words stay whole and the source's name is cut. */
+.chat-started > * {
+  flex: none;
+  white-space: nowrap;
+}
+.chat-started .chat-started-link {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* The tray's neutral notice after a restart: nothing waits for the person. */
@@ -3144,24 +3716,37 @@ button.web-source-pill {
 }
 
 [data-chat-sidebar] {
+  position: relative;
   display: flex;
-  flex: 0 0 260px;
+  flex: 0 0 var(--record-inspector-width);
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  height: 100%;
 }
 
-[data-chat-sidebar="rail"][data-mode="details"] {
-  border-left: 1px solid var(--border);
+[data-chat-sidebar="rail"]::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: -1px;
+  width: 1px;
+  background: var(--header-boundary);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.chat-layout[data-inspector-maximized] > [data-chat-sidebar="rail"]::before {
+  display: none;
 }
 
 .chat-details-popover {
   position: absolute;
   top: 52px;
-  right: 44px;
-  width: 320px;
+  right: min(40px, calc(100% - var(--record-inspector-width) + 8px));
+  width: var(--record-inspector-width);
   max-width: calc(100% - 24px);
-  max-height: calc(100% - 66px);
+  max-height: calc(100% - 68px);
   z-index: 30;
   display: flex;
   flex-direction: column;
@@ -3239,7 +3824,7 @@ button.web-source-pill {
 [data-chat-sidebar] .detail-header {
   justify-content: space-between;
   flex: none;
-  padding-inline: 16px 10px;
+  padding-inline: 16px 12px;
 }
 
 .chat-inspector {
@@ -3415,7 +4000,7 @@ button.web-source-pill {
   display: flex;
   flex: none;
   justify-content: center;
-  padding: 8px 16px 12px;
+  padding: 8px 16px 16px;
 }
 
 .floating-composer-pill {
@@ -3424,6 +4009,26 @@ button.web-source-pill {
   gap: 6px;
   width: 100%;
   max-width: 520px;
+}
+
+/* Floating, the pill carries the one edge and shadow; the composer inside is bare. */
+.inspect-floating-dock .floating-composer-pill {
+  padding-bottom: 8px;
+  box-shadow: var(--shadow-menu);
+}
+.inspect-floating-dock .floating-composer-pill .chat-composer {
+  background: transparent;
+  box-shadow: none;
+}
+.inspect-floating-dock .floating-composer-pill:focus-within {
+  outline: 1px solid var(--input);
+}
+.inspect-floating-dock .floating-composer-pill .chat-fine {
+  margin-left: 0;
+  padding-inline: 16px;
+  gap: 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 
 .floating-composer-error {
@@ -3455,15 +4060,15 @@ button.web-source-pill {
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  /* Design v4 .rail: padding-bottom 8px (shell metrics: tabs/main-object-details.css). */
-  padding: 0 0 8px;
+  padding: 0 0 12px;
 }
 
 .rail-section[data-chat-rail],
 [data-chat-rail] .rail-section {
-  padding: 12px 0 8px;
-  /* The label row and the rows touch (the ticket rail's .rail-section gaps 4px). */
-  gap: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 12px 0;
 }
 
 [data-chat-rail] .rail-section + .rail-section {
@@ -3482,29 +4087,31 @@ button.web-source-pill {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  /* Design v4 .rsh: a 24px label row, rows follow directly. */
-  height: 24px;
-  padding-inline: 16px;
+  height: 30px;
+  margin-inline: 8px;
+  padding-inline: 8px;
 }
 
 [data-chat-rail] .rail-section-toggle {
   display: inline-flex;
+  flex: 1;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
+  height: 30px;
   min-width: 0;
   padding: 0;
 }
 
 [data-chat-rail] .rail-section > .rail-section-toggle {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: 4px;
-  width: 100%;
-  /* Design v4 .rsh: a 24px label row with a 16px inset. */
-  height: 24px;
+  gap: 8px;
+  width: calc(100% - 16px);
+  height: 30px;
   min-width: 0;
-  margin: 0;
-  padding: 0 16px;
+  margin: 0 8px;
+  padding: 0 8px;
   border: 0;
   border-radius: var(--radius);
   text-align: start;
@@ -3513,8 +4120,10 @@ button.web-source-pill {
 
 [data-chat-rail] .rail-section-chevron {
   flex: none;
-  width: 14px;
-  height: 14px;
+  order: -1;
+  width: 12px;
+  height: 12px;
+  margin-inline: 2px;
   color: var(--muted-foreground);
   transition: transform var(--dur-lift) var(--ease-out);
 }
@@ -3553,11 +4162,20 @@ button.web-source-pill {
   padding: 0;
   list-style: none;
 }
+[data-chat-rail] .rail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+[data-chat-rail] .rail-list[hidden] {
+  display: none;
+}
 
 [data-chat-rail] .rail-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: calc(100% - 16px);
   height: 30px;
   min-height: 30px;
@@ -3567,20 +4185,13 @@ button.web-source-pill {
   text-align: start;
 }
 
-/* The default view needs no mark: Design v4 draws Main Chat as an ordinary row. */
-[data-chat-rail] .rail-row[data-chat-tree-select="main"][aria-current] {
-  background: transparent;
-}
-
-[data-chat-rail] .rail-row[data-chat-tree-select="main"][aria-current]:hover {
-  background: var(--well);
-}
-
-/* Design v4 .rr.sub: what Main Chat started (its tasks, its sub-agents and
-   theirs) is the same row, padded to 32px. */
-[data-chat-rail] .rail-list[data-live] .rail-row,
+/* Work started by a sub-agent stands one step in from it, at most two steps. */
 [data-chat-rail] .rail-sublist .rail-row {
-  padding-inline-start: 32px;
+  padding-inline-start: 24px;
+}
+
+[data-chat-rail] .rail-sublist .rail-sublist .rail-row {
+  padding-inline-start: 40px;
 }
 
 [data-chat-rail] .rail-row-icon {
@@ -3596,6 +4207,11 @@ button.web-source-pill {
   display: block;
   width: 14px;
   height: 14px;
+}
+
+[data-chat-rail] .rail-list .rail-row-icon > svg {
+  width: 16px;
+  height: 16px;
 }
 
 [data-chat-rail] .rail-row-label {
@@ -3619,8 +4235,7 @@ button.web-source-pill {
 [data-chat-rail] .rail-plan-bar {
   width: calc(100% - 32px);
   height: 4px;
-  /* Design v4 .rail .rs .pbar: no gaps between segments, a pill track. */
-  margin: 6px 16px 10px;
+  margin: 8px 16px;
   gap: 0;
   border-radius: var(--radius-pill);
 }
@@ -3636,9 +4251,25 @@ button.web-source-pill {
 [data-chat-rail] .rail-row-more {
   display: flex;
   align-items: center;
-  width: 100%;
-  height: 28px;
-  padding-inline: 42px 16px;
+  width: calc(100% - 16px);
+  height: 30px;
+  margin-inline: 8px;
+  padding-inline: 32px 8px;
+}
+
+[data-chat-rail] .rail-row-more > .chat-chevron {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-inline-start: 4px;
+}
+
+[data-chat-rail] .rail-row-more[aria-expanded="true"] > .chat-chevron {
+  transform: rotate(90deg);
+}
+
+[data-chat-rail] .rail-sublist .rail-row-more {
+  padding-inline-start: 48px;
 }
 
 [data-chat-rail] .rail-tree-empty,
@@ -3670,14 +4301,14 @@ button.web-source-pill {
   flex: 1 1 0;
   align-items: center;
   min-width: 0;
-  gap: 2px;
+  gap: 8px;
   white-space: nowrap;
 }
 
 .chat-crumb-path > [data-slot="return-crumb"] {
   flex: 0 2 auto;
   min-width: 0;
-  max-width: 15ch;
+  max-width: 16ch;
 }
 
 .chat-crumb-path > [data-slot="return-crumb"]:first-child {
@@ -3688,8 +4319,9 @@ button.web-source-pill {
 .chat-crumb-path > [data-slot="return-crumb"] > button {
   min-width: 0;
   flex-shrink: 1;
-  gap: 6px;
-  padding-inline: 6px;
+  height: 30px;
+  gap: 8px;
+  padding-inline: 8px;
 }
 
 .chat-crumb-path
@@ -3939,6 +4571,12 @@ button.web-source-pill {
   padding: 0;
   list-style: none;
 }
+.chat-pop-linked-list .rail-row-more {
+  width: 100%;
+  height: 30px;
+  padding: 0 24px;
+  text-align: start;
+}
 .chat-pop-linked-list .chat-chip {
   display: flex;
   max-width: none;
@@ -3976,6 +4614,19 @@ button.web-source-pill {
   flex: none;
 }
 
+.chat-pane > [data-chat-compact] .chat-head-status,
+.chat-pane[data-width~="max-460"] .chat-head-status {
+  margin-left: 0;
+}
+
+.chat-pane[data-width~="max-460"] .chat-head-status > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 .chat-head-status > svg {
   width: 12px;
   height: 12px;
@@ -3995,4 +4646,425 @@ button.web-source-pill {
     overflow: hidden;
     clip-path: inset(50%);
   }
+}
+
+/* Find in Chat: a 49px row, the glass inside the recessed field. */
+.chat-find {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  height: 49px;
+  padding: 8px 12px 8px 16px;
+  border-bottom: 1px solid var(--hairline);
+}
+.chat-find-icon {
+  position: absolute;
+  left: 24px;
+  display: inline-flex;
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+.chat-find > input {
+  height: 32px;
+  padding: 0 8px 0 32px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: none;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.chat-find > input::-webkit-search-cancel-button {
+  display: none;
+}
+.chat-find-count {
+  min-width: 54px;
+  margin-inline: 4px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.chat-find > button {
+  color: var(--icon-foreground);
+}
+
+.chat-turn-response + :is(.chat-subagent-row, .chat-subagent-crowd) {
+  margin-top: 8px;
+}
+.chat-turn-unit .chat-changed {
+  margin-top: 0;
+}
+
+.chat-turn-response + .chat-stretch {
+  margin-top: 8px;
+}
+@media (max-width: 640px) {
+  .chat-col {
+    padding-block: 16px 8px;
+  }
+}
+/* Saving a reply is one short dialog: a title and where it goes. */
+.ui-dialog:has(.chat-save-hint) {
+  width: min(468px, calc(100vw - 32px));
+}
+.ui-dialog:has(.chat-save-hint) [data-slot="dialog-shell-header"] {
+  padding: 16px 48px 0 16px;
+}
+.ui-dialog:has(.chat-save-hint) .dialog-shell-body {
+  gap: 8px;
+  padding: 16px 16px 24px;
+}
+.ui-dialog:has(.chat-save-hint) .ui-input {
+  height: 32px;
+  padding-inline: 8px;
+}
+.ui-dialog:has(.chat-save-hint) .dialog-shell-footer {
+  gap: 8px;
+  padding: 12px 16px;
+}
+.ui-dialog:has(.chat-save-hint) .dialog-shell-note:empty {
+  display: none;
+}
+.ui-dialog:has(.chat-save-hint) .dialog-shell-footer .ui-button {
+  height: 32px;
+  padding-inline: 12px;
+}
+.ui-dialog:has(.chat-save-hint)
+  .dialog-shell-form
+  > .absolute:has([aria-label="Close"]) {
+  top: 12px;
+  right: 12px;
+}
+.ui-dialog:has(.chat-save-hint)
+  .dialog-shell-form
+  > .absolute
+  [aria-label="Close"] {
+  width: 32px;
+  height: 32px;
+}
+/* Bringing a Chat back carries words in an otherwise icon-only header. */
+.chats-workspace .detail-actions [data-retention-action] {
+  width: auto;
+  margin-inline-end: 4px;
+  padding-inline: 12px;
+  white-space: nowrap;
+}
+.chats-workspace .chat-trash-notice {
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding-block: 12px 0;
+}
+.chats-workspace .chat-trash-notice > svg {
+  flex: none;
+  margin-top: 2px;
+}
+/* Resuming and quitting are short dialogs in the body size. */
+.ui-dialog:has(.chat-dialog-text) .dialog-shell-form > .absolute {
+  top: 20px;
+}
+.ui-dialog:has(.chat-dialog-text) .dialog-shell-footer {
+  padding: 12px 24px;
+}
+.ui-dialog:has(.chat-dialog-text) [data-slot="dialog-shell-header"] {
+  padding: 24px 64px 0 24px;
+}
+.ui-dialog:has(.chat-dialog-text) .dialog-shell-body {
+  padding: 20px 24px 24px;
+}
+.ui-dialog:has(.chat-dialog-text)
+  .dialog-shell-form
+  > .absolute
+  [aria-label="Close"] {
+  width: 32px;
+  height: 32px;
+}
+.ui-dialog:has(.chat-dialog-text) .dialog-shell-form > .absolute {
+  right: 16px;
+}
+.ticket-list.chat-pane > .ui-pane-header [data-slot="pane-search"] {
+  padding-inline-start: 8px;
+}
+.ui-notice-description .notice-path .ui-path-text {
+  font-weight: 400;
+}
+/* Only the mark is mono; its count is a number like any other. */
+.chat-row-sub > .chat-row-quiet > span:not(.sr-only) {
+  font-family: Geist, sans-serif;
+}
+.name-mid {
+  display: flex;
+  overflow: hidden;
+  min-width: 0;
+}
+.name-mid > span {
+  flex: none;
+  white-space: pre;
+}
+.name-mid > span:first-child {
+  flex: 0 1 auto;
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+/* The folder menu is wide enough for a branch and its folder. */
+.ui-menu:has(.chat-folder-option [data-slot="path-text"]) {
+  width: min(408px, calc(100vw - 32px));
+  max-height: min(424px, var(--radix-dropdown-menu-content-available-height));
+  overflow-y: scroll;
+  scrollbar-gutter: stable;
+}
+@media (max-height: 805px) {
+  .ui-menu:has(.chat-folder-option):has(
+      [role="group"][aria-label="Worktrees"]
+    ) {
+    max-height: min(260px, var(--radix-dropdown-menu-content-available-height));
+  }
+}
+.ui-menu:has(.chat-folder-option) [data-slot="dropdown-menu-label"] {
+  padding: 4px 8px;
+}
+.ui-menu:has(.chat-folder-option)
+  [data-slot="dropdown-menu-label"]
+  > .chat-menu-count {
+  margin-inline-start: 8px;
+}
+.ui-menu:has(.chat-folder-option)
+  [role="group"]
+  > [data-slot="dropdown-menu-label"]:has(.chat-menu-count) {
+  position: sticky;
+  top: -8px;
+  z-index: 1;
+  margin: 0 -8px;
+  padding: 8px 16px 4px;
+}
+.ui-menu:has(.chat-folder-option) [role="menuitem"] {
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 8px;
+}
+.ui-menu:has(.chat-folder-option [data-slot="path-text"]) {
+  padding: 8px;
+}
+.chat-new .chat-composer .worktree-chip {
+  gap: 8px;
+  padding-inline: 8px;
+}
+/* Choosing the branch a new worktree starts from. */
+.ui-popover[data-slot="popover-content"][aria-label="Branch from"] {
+  width: min(320px, calc(100vw - 24px));
+  padding: 8px;
+}
+.ui-popover[aria-label="Branch from"] > .flex:first-child {
+  height: 28px;
+  margin-bottom: 4px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-popover[aria-label="Branch from"] > .flex:first-child .ui-button {
+  width: 28px;
+  height: 28px;
+  color: var(--icon-foreground);
+}
+.ui-popover[aria-label="Branch from"] [data-slot="command-input-wrapper"] {
+  gap: 8px;
+  height: 32px;
+  margin-inline: 0;
+  padding-inline: 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--recessed);
+}
+.ui-popover[aria-label="Branch from"]
+  [data-slot="command-input-wrapper"]:focus-within {
+  outline: 1px solid var(--ring);
+  outline-offset: -1px;
+}
+.ui-popover[aria-label="Branch from"] [data-slot="command-input"] {
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-popover[aria-label="Branch from"] [data-slot="command-group"] {
+  padding: 4px 0 0;
+}
+.ui-popover[aria-label="Branch from"] [cmdk-group-heading] {
+  padding: 4px 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  font-weight: 400;
+  line-height: var(--text-caption-line);
+}
+.ui-popover[aria-label="Branch from"] [role="option"] {
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+/* A finger keeps the 44px target. */
+@media (pointer: fine) {
+  .ui-popover[aria-label="Branch from"] [role="option"] {
+    min-height: 28px;
+  }
+}
+.ui-popover[aria-label="Branch from"] [role="option"] span {
+  font-size: inherit;
+  line-height: inherit;
+}
+.chat-new .chat-composer .worktree-chip[data-active] {
+  max-width: 158px;
+}
+@media (max-width: 640px) {
+  .chat-new .chat-composer .worktree-chip[data-active] {
+    max-width: 128px;
+  }
+}
+.chat-new .chat-composer .worktree-chip[data-active] .worktree-chip-prefix {
+  display: none;
+}
+/* The problems that stop a turn are cards over the message box. */
+.chats-workspace .chat-dock > .ui-notice:not(.ui-notice-flat) {
+  gap: 8px;
+  padding: 12px 16px 0;
+}
+.chats-workspace
+  .chat-dock
+  > .ui-notice:not(.ui-notice-flat)
+  .ui-notice-description {
+  max-width: none;
+}
+.chats-workspace
+  .chat-dock
+  > .ui-notice:not(.ui-notice-flat)
+  .ui-notice-actions {
+  margin: 4px -16px 0;
+  padding: 10px 16px;
+}
+.chat-new
+  > div:has(> .chat-new-usage-row, > .chat-suggestions, > [data-slot="alert"]) {
+  padding-top: 20px;
+}
+@media (max-width: 640px) {
+  .chats-workspace .chat-pane.chat-pane > .detail-header,
+  .chats-workspace
+    .chat-pane.chat-pane
+    > .detail-header:has(
+      > .detail-title-group > [data-slot="return-crumb"]:first-child
+    ) {
+    gap: 4px;
+    padding-inline: 16px 8px;
+  }
+  .chats-workspace .chat-pane .chat-col {
+    padding-block: 16px 8px;
+  }
+  .chats-workspace .chat-pane .chat-dock {
+    padding-bottom: 12px;
+  }
+  .chats-workspace .chat-pane .chat-new .chat-chips {
+    gap: 2px;
+  }
+  .chats-workspace .chat-pane .chat-new .chat-chips button {
+    gap: 4px;
+  }
+}
+/* A narrow New Chat names its Account row by one word; the menu says which. */
+@media (max-width: 640px) {
+  .chats-workspace .chat-pane .chat-new .chat-chips [aria-label^="Account:"] {
+    > span {
+      display: none;
+    }
+    &::after {
+      content: "Account";
+      font-size: var(--text-ui);
+    }
+    > .lucide-chevron-down {
+      order: 2;
+    }
+  }
+  .chats-workspace .chat-pane .chat-linked {
+    padding-inline: 16px;
+  }
+  .chats-workspace .chat-pane .chat-linked > div {
+    margin-inline-start: -8px;
+  }
+  .chats-workspace
+    .chat-pane
+    .detail-title-group
+    > .ui-return-crumb
+    > .ui-button,
+  .chats-workspace .chat-pane .detail-title-group > .ui-button {
+    height: 30px;
+    gap: 8px;
+  }
+  .chats-workspace .chat-pane .detail-title-group > .ui-button {
+    width: 30px;
+  }
+}
+@media (max-width: 360px) {
+  .chats-workspace
+    .chat-pane
+    .chat-new
+    .chat-chips
+    [aria-label^="Account:"]::after {
+    content: none;
+  }
+}
+.chat-linked:not(.chat-subagent-linked) .chat-chip .ui-reference,
+.chat-linked:not(.chat-subagent-linked) .chat-chip,
+.chat-linked:not(.chat-subagent-linked) .chat-chip > button {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+@media (max-height: 620px) {
+  .chats-workspace .chat-pane .chat-new {
+    padding-top: 36px;
+  }
+  .chats-workspace .chat-pane .chat-dock {
+    padding-block: 6px 10px;
+  }
+}
+.chat-pop-title.chat-guide-title {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  font-weight: 500;
+}
+.chat-guide-note {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.chat-guide-note .project-icon {
+  border-radius: calc(var(--radius-segment) - 1px);
+}
+[data-slot="popover-content"][aria-label="Workflow guide"] .ui-popover-footer {
+  gap: 8px;
+  padding: 8px;
+}
+[data-slot="popover-content"][aria-label="Workflow guide"]
+  .ui-popover-footer
+  .ui-button:not([data-variant="default"]) {
+  padding-inline: 8px;
+}
+[data-slot="popover-content"][aria-label="Workflow guide"]
+  .ui-popover-footer
+  .ui-button-primary {
+  padding-inline: 12px;
+}
+.detail-actions > [data-subagent-level] {
+  gap: 4px;
+  padding-inline: 8px;
+}
+.detail-actions > [data-subagent-level] > svg:first-child {
+  width: 16px;
+  height: 16px;
+}
+.detail-actions > [data-subagent-level] > svg:last-child {
+  width: 12px;
+  height: 12px;
 }

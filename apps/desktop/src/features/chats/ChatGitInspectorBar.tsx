@@ -6,7 +6,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { GitBranch, GitCommitHorizontal } from "lucide-react";
+import { GitBranch, GitCommitHorizontal } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Label } from "@/components/ui/label";

@@ -293,7 +293,7 @@ it("shows the dates, visibility and supporting Plans in Details", async () => {
   expect(text).toContain("Created");
   expect(text).toContain("Updated");
   expect(text).toContain("Shown in Documents");
-  expect(text).toMatch(/Supporting Document of\s*Checkout revamp/);
+  expect(text).toMatch(/Supports\s*Checkout revamp/);
   expect(text).not.toContain("Old launch");
 });
 

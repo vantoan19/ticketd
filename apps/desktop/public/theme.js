@@ -16,7 +16,15 @@
   root.dataset.theme = dark ? "dark" : "light";
   root.classList.toggle("dark", dark);
   root.style.colorScheme = dark ? "dark" : "light";
-  if (prefs?.sidebarCollapsed === true) {
+  // Mirrors useSidebarFolded (lib/preferences.ts).
+  const sidebar =
+    prefs?.sidebar ?? (prefs?.sidebarCollapsed === true ? "folded" : "auto");
+  if (
+    sidebar === "folded" ||
+    (sidebar !== "open" &&
+      globalThis.matchMedia("(min-width: 768px) and (max-width: 1179px)")
+        .matches)
+  ) {
     root.dataset.sidebarCollapsed = "true";
   } else {
     delete root.dataset.sidebarCollapsed;
@@ -45,7 +53,7 @@
     root.dataset.startupFrame = "none";
     globalThis.ticketdStartupMode = "none";
     if (native?.invoke) {
-      const background = dark ? "#111111" : "#FAFAFA";
+      const background = dark ? "#101010" : "#FFFFFF";
       globalThis.ticketdThemePainted = Promise.allSettled([
         native.invoke("plugin:window|set_theme", {
           label,
@@ -66,7 +74,7 @@
   root.dataset.startupFrame = "launch";
   globalThis.ticketdStartupMode = "launch";
   if (native?.invoke && label) {
-    const background = dark ? "#111111" : "#FAFAFA";
+    const background = dark ? "#101010" : "#FFFFFF";
     const calls = [
       native.invoke("plugin:window|set_theme", {
         label,

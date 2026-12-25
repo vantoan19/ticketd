@@ -5,11 +5,14 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Ticket } from "@/lib/api/client";
+import type { Entry } from "@/lib/api/inbox";
 import { TicketList } from "./TicketList";
+import { InboxAttentionContext } from "./use-inbox-attention";
 import type { RowScope } from "./ticket-row";
 import type { ChangeSignal } from "@/lib/workspace-reads";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
@@ -75,6 +78,59 @@ const prerequisite = (reference: string, status: string) => ({
   trashed: false,
   // The core says which statuses still block; only Done does.
   unresolved: status !== "Done",
+});
+
+test("marks only tickets with unread, undeleted updates", () => {
+  const tickets = [
+    ticket(),
+    ticket({ id: "2", reference: "T-KQ2", title: "Read update" }),
+    ticket({ id: "3", reference: "T-KQ3", title: "Deleted update" }),
+  ];
+  const entries: Entry[] = tickets.map(({ reference, title }, index) => ({
+    id: index + 1,
+    reference,
+    title,
+    kind: "activity",
+    from_value: "",
+    to_value: "Review finished",
+    timestamp: "2026-11-28T12:00:00Z",
+    editing_agent: "reviewer",
+    read: index === 1,
+    deleted: index === 2,
+  }));
+  render(
+    <TestReads>
+      <InboxAttentionContext.Provider
+        value={{
+          entries,
+          statuses: new Map(),
+          reminders: new Map(),
+          latestStatusChanges: new Map(),
+          waitingChats: [],
+          chats: [],
+          needsCount: 1,
+          loading: false,
+          error: null,
+          reload: vi.fn(),
+        }}
+      >
+        <TicketList
+          tickets={tickets}
+          selected={null}
+          onOpen={vi.fn()}
+          onToggle={vi.fn()}
+          selectable
+          bulkSelection={[]}
+          scope={scope}
+        />
+      </InboxAttentionContext.Provider>
+    </TestReads>,
+  );
+
+  const first = screen.getByRole("button", { name: /First ticket/ });
+  expect(screen.getByRole("img", { name: "Unread update" })).toBe(
+    within(first).getByRole("img", { name: "Unread update" }),
+  );
 });
 
 test("opens a worker from the List state and keeps the ticket opening action", async () => {
@@ -329,7 +385,7 @@ test("names an unfinished prerequisite on a blocked Todo ticket", () => {
       ],
     }),
   ]);
-  expect(screen.getByText("Blocked by T-KQ2 and 1 more")).toBeTruthy();
+  expect(screen.getByText("Blocked by 2 tickets")).toBeTruthy();
 });
 
 test("a ready ticket has no redundant state word", () => {
@@ -540,13 +596,10 @@ test("a Plan and a project carry different icons", () => {
     ticket({ id: "2", reference: "T-KQ2", project_id: "p1" }),
   ]);
   const icon = (name: string) =>
-    screen
-      .getByText(name)
-      .closest(".ticket-row-context")
-      ?.querySelector("svg")
-      ?.getAttribute("class");
-  expect(icon("Launch")).toContain("lucide-layers");
-  expect(icon("Website")).toContain("lucide-folder");
+    screen.getByText(name).closest(".ticket-row-context")?.querySelector("svg")
+      ?.innerHTML;
+  expect(icon("Launch")).toBeTruthy();
+  expect(icon("Website")).not.toBe(icon("Launch"));
   expect(container.querySelectorAll(".ticket-row-context svg")).toHaveLength(2);
 });
 
@@ -644,12 +697,13 @@ test("a one line row names blockers without repeating Ready", () => {
 test("the list is one Tab stop and arrows, J/K, Home and End move within it", () => {
   // list R-08: every row used to be its own Tab stop.
   const onOpen = vi.fn();
+  const onToggle = vi.fn();
   const onSelectMany = vi.fn();
   renderList(
     [1, 2, 3].map((n) =>
       ticket({ id: String(n), reference: `T-KQ${n}`, title: `Ticket ${n}` }),
     ),
-    { selected: "T-KQ2", onOpen, onSelectMany },
+    { selected: "T-KQ2", onOpen, onToggle, onSelectMany },
   );
   const rows = () =>
     Array.from(document.querySelectorAll<HTMLButtonElement>(".ticket-row"));
@@ -660,6 +714,10 @@ test("the list is one Tab stop and arrows, J/K, Home and End move within it", ()
   fireEvent.keyDown(rows()[1]!, { key: "ArrowDown" });
   expect(document.activeElement).toBe(rows()[2]);
   expect(stops()).toEqual([rows()[2]]);
+  fireEvent.keyDown(rows()[2]!, { key: " " });
+  expect(onToggle).toHaveBeenCalledExactlyOnceWith("T-KQ3");
+  expect(rows()[2]?.getAttribute("aria-pressed")).toBe("false");
+  expect(rows()[1]?.getAttribute("aria-pressed")).toBe("true");
   fireEvent.keyDown(rows()[2]!, { key: "k" });
   expect(document.activeElement).toBe(rows()[1]);
   fireEvent.keyDown(rows()[1]!, { key: "Home" });
@@ -671,7 +729,11 @@ test("the list is one Tab stop and arrows, J/K, Home and End move within it", ()
   expect(document.activeElement).toBe(rows()[1]);
   expect(stops()).toEqual([rows()[1]]);
   expect(onSelectMany).toHaveBeenCalledExactlyOnceWith(["T-KQ2", "T-KQ3"]);
+  // Beside an open ticket the arrows and J/K open the next one; Home and End do not.
   expect(onOpen.mock.calls).toEqual([["T-KQ3"], ["T-KQ2"]]);
+  fireEvent.keyDown(rows()[1]!, { key: "Enter" });
+  expect(onOpen).toHaveBeenCalledTimes(3);
+  expect(onOpen).toHaveBeenLastCalledWith("T-KQ2");
 });
 
 test("focus-only arrows move the Tab stop without rebuilding the list", async () => {
@@ -881,7 +943,9 @@ test("a compact tag icon discloses its name and description without opening its 
   });
   const onOpen = vi.fn();
   renderList([ticket({ tags: ["bug", "urgent"] })], { onOpen });
-  const primary = await screen.findByRole("button", { name: "Type: bug" });
+  const primary = await screen.findByRole("button", {
+    name: "Ticket type, bug",
+  });
   expect(primary.textContent).toBe("");
   expect(screen.getByRole("button", { name: "urgent" }).textContent).toBe("");
   fireEvent.click(primary);
@@ -945,4 +1009,22 @@ test("the navigator keeps all tag icons in order and discloses tag details on ke
   expect(screen.queryByRole("tooltip")).toBeNull();
   fireEvent.click(area);
   expect(onOpen).not.toHaveBeenCalled();
+});
+
+test("widens the time column for a date, the same for every row", () => {
+  const list = () => document.querySelector<HTMLElement>(".ticket-rows")!;
+  const view = renderList([ticket({ updated_at: new Date().toISOString() })]);
+  expect(list().style.getPropertyValue("--time-chars")).toBe("3");
+  view.unmount();
+
+  const old = new Date(2001, 10, 25, 12).toISOString();
+  renderList([ticket({ updated_at: old })]);
+  const date = new Date(old).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+  expect(list().style.getPropertyValue("--time-chars")).toBe(
+    String(date.length),
+  );
 });

@@ -290,6 +290,7 @@ async fn wait_for_output_contains(
     collected
 }
 
+#[cfg(unix)]
 async fn wait_for_title(
     rx: &mut mpsc::UnboundedReceiver<TerminalStreamEvent>,
     expected: &str,
@@ -415,7 +416,11 @@ async fn spawns_writes_resizes_tracks_osc_title_reattaches_restarts_and_exits() 
     #[cfg(unix)]
     let cmd = "printf '\\033]2;build-title\\007__REG_%s__\\n' 'OUT'\n";
     #[cfg(windows)]
-    let cmd = "echo __REG_^O^U^T__\r\n";
+    let cmd = {
+        // ConPTY can include the expanded echo command in a title before painting its output.
+        fs::write(folder.join("registry-output.txt"), b"__REG_OUT__\r\n").unwrap();
+        "type registry-output.txt\r\n"
+    };
 
     registry.write(&info.id, cmd.as_bytes()).unwrap();
     wait_for_output_contains(&mut rx1, "__REG_OUT__", TEST_WAIT).await;
@@ -797,7 +802,12 @@ async fn paged_scrollback_handles_bounds_and_ring_wrap() {
     #[cfg(unix)]
     let cmd = b"i=1; while [ $i -le 5300 ]; do echo \"line-$i\"; i=$((i+1)); done; exit 0\n";
     #[cfg(windows)]
-    let cmd = b"for /L %i in (1,1,5300) do @echo line-%i\r\nexit 0\r\n";
+    let cmd = {
+        // Emit the full scrollback fixture in one operation to bound console overhead.
+        let lines: String = (1..=5300).map(|i| format!("line-{i}\r\n")).collect();
+        fs::write(folder.join("scroll-lines.txt"), lines).unwrap();
+        b"type scroll-lines.txt & exit 0\r\n"
+    };
 
     registry.write(&info.id, cmd).unwrap();
     assert_eq!(wait_for_exit(&mut rx, Duration::from_secs(20)).await, 0);

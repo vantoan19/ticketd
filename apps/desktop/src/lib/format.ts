@@ -4,12 +4,14 @@
  * same thing always reads the same way:
  *
  * - `plural(3, "ticket")` → "3 tickets"; `noun(1, "ticket")` → "ticket".
+ * - `formatCount(12480)` → "12k".
  * - `ofTotal(3, 12)` → "3 of 12", only for filtered-of-total.
  * - `compactAgo` for trailing columns ("4h", "2d", then "Nov 2").
  * - `relativeDateTime` for sentences ("5 h ago", then "Nov 2").
  * - `formatTime` for clock times in transcripts (OS locale, 12/24h).
  * - `formatDateTime` for the exact local time in a tooltip.
  * - `listTime` for a list row's time: "23:43", "Mon", "25 Nov", then "25 Nov 2025".
+ * - `dayLabel` for a day heading: "Today", "Yesterday", then "Tuesday 22 December".
  */
 
 /** The noun for a count: "ticket" for 1, "tickets" otherwise. */
@@ -17,18 +19,28 @@ export function noun(count: number, singular: string, pluralForm?: string) {
   return count === 1 ? singular : (pluralForm ?? `${singular}s`);
 }
 
-/** A count and its noun: "1 comment", "3 comments", "0 files". */
+/**
+ * A count on screen: exact with separators up to 9,999 ("1,318"), then whole
+ * thousands ("12k"). Screen readers get the exact number (see `Count`).
+ */
+export function formatCount(count: number): string {
+  return count < 10_000
+    ? count.toLocaleString("en-US")
+    : `${Math.round(count / 1000).toLocaleString("en-US")}k`;
+}
+
+/** A count and its noun: "1 comment", "3 comments", "1,284 tickets". */
 export function plural(
   count: number,
   singular: string,
   pluralForm?: string,
 ): string {
-  return `${count} ${noun(count, singular, pluralForm)}`;
+  return `${count.toLocaleString("en-US")} ${noun(count, singular, pluralForm)}`;
 }
 
 /** Filtered of total: "3 of 12". Only where a filter narrows a known total. */
 export function ofTotal(shown: number, total: number): string {
-  return `${shown} of ${total}`;
+  return `${formatCount(shown)} of ${formatCount(total)}`;
 }
 
 /** Locale date and time for a stored timestamp, or the raw value if it is not a date. */
@@ -149,6 +161,27 @@ export function listTime(
     ...(then.getFullYear() !== new Date(now).getFullYear()
       ? { year: "numeric" }
       : {}),
+  });
+}
+
+/** A day heading: "Today", "Yesterday", then the weekday and date, by the local
+ *  calendar, with the year only when it is not this year. */
+export function dayLabel(
+  timestamp: string,
+  now = Date.now(),
+  locale?: string,
+): string {
+  const then = new Date(timestamp);
+  const today = new Date(now);
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (then.toDateString() === today.toDateString()) return "Today";
+  if (then.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return then.toLocaleDateString(locale, {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    ...(then.getFullYear() !== today.getFullYear() ? { year: "numeric" } : {}),
   });
 }
 

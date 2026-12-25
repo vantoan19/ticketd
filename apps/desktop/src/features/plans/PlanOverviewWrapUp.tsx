@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { ArrowRightLeft } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   Alert,
   AlertActions,
@@ -198,13 +198,18 @@ function MoveRemainingTickets({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="outline" size="sm" disabled={state.pending}>
-          <ArrowRightLeft data-icon="inline-start" aria-hidden="true" />
+          <DesktopIcon
+            name="ArrowRightLeft"
+            size={14}
+            data-icon="inline-start"
+          />
           Move {subject}…
         </Button>
       </PopoverTrigger>
       <PopoverContent
         variant="constrained-list"
         align="start"
+        data-choices=""
         aria-label="Plan choices"
       >
         <TicketPropertyChoices

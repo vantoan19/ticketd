@@ -6,6 +6,7 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  container: contact-sheet / inline-size;
 }
 .attachment-contact-sheet .ui-pane-header-title {
   flex: 1 1 auto;
@@ -14,7 +15,7 @@
   flex: 1 1 auto;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 .attachment-contact-heading h2 {
@@ -37,9 +38,34 @@
 .attachment-contact-caption > small {
   white-space: nowrap;
 }
+.attachment-workspace
+  .attachment-contact-sheet
+  .ui-pane-header
+  .ui-button-outline {
+  margin-inline: 6px;
+}
+.attachment-workspace
+  .attachment-contact-sheet
+  .ui-pane-header
+  .ui-button[data-variant="default"] {
+  padding-inline: 12px;
+}
+.attachment-workspace .attachment-contact-sheet .ui-pane-header-title {
+  gap: 6px;
+}
 .attachment-contact-summary {
   align-self: center;
-  margin-inline-end: 4px;
+  margin-inline-end: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--text-ui-line);
+}
+.attachment-workspace
+  .attachment-contact-sheet
+  .ui-pane-header
+  .ui-button-ghost {
+  color: var(--muted-foreground);
 }
 .attachment-contact-sheet [data-collapsed] .attachment-contact-summary {
   margin-inline-end: 0;
@@ -58,13 +84,19 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-content: start;
-  gap: 28px 20px;
-  margin: 0;
-  padding: 24px 32px 32px;
+  gap: 24px 16px;
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 24px;
   list-style: none;
 }
 .attachment-contact-grid[data-many] {
   grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@container (451px <= width <= 640px) {
+  .attachment-contact-grid[data-many]:has(> :nth-child(13)) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 @container (max-width: 450px) {
   .attachment-contact-grid[data-many] {
@@ -89,11 +121,20 @@
 .attachment-contact-tile .file-thumb[data-size="contact"] {
   width: 100%;
   height: auto;
-  aspect-ratio: 4 / 3;
+  aspect-ratio: 3 / 2;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  background: var(--recessed);
+  box-shadow: none;
+  position: relative;
+  overflow: hidden;
 }
 .attachment-contact-tile .file-thumb img {
-  object-fit: cover;
-  object-position: top left;
+  position: absolute;
+  inset: 0;
+  padding: 6%;
+  background: transparent;
+  object-fit: contain;
 }
 .attachment-contact-tile .file-thumb-fallback {
   display: flex;
@@ -115,13 +156,60 @@
   width: 100%;
 }
 .attachment-contact-caption > small {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .attachment-contact-name {
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
   overflow-wrap: anywhere;
+}
+
+/* In a narrow pane the ticket's name keeps the first row; the actions take the second. */
+@container contact-sheet (max-width: 580px) {
+  .attachment-contact-sheet > .ui-pane-header.ui-pane-header {
+    flex-wrap: wrap;
+    gap: 8px 4px;
+    height: auto;
+    min-height: 88px;
+    padding: 12px;
+    padding-inline-start: 12px;
+  }
+  .attachment-workspace
+    .attachment-contact-sheet
+    > .ui-pane-header.ui-pane-header.ui-pane-header {
+    padding-inline-start: 12px;
+  }
+  .attachment-contact-sheet > .ui-pane-header .ui-pane-header-title {
+    min-height: 28px;
+  }
+  .attachment-contact-sheet > .ui-pane-header .ui-pane-header-actions {
+    flex: 1 0 100%;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+  .attachment-contact-sheet .attachment-contact-summary {
+    margin-inline-end: auto;
+  }
+  .attachment-contact-sheet .attachment-contact-heading h2 {
+    white-space: normal;
+    text-wrap: balance;
+  }
+  .attachment-contact-sheet [data-collapsed] .ui-button-outline {
+    width: auto;
+    padding-inline: 12px;
+  }
+}
+@container contact-sheet (max-width: 576px) {
+  .attachment-contact-grid {
+    gap: 24px 12px;
+    padding: 16px;
+  }
 }

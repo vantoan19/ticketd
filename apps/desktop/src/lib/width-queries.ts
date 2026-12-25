@@ -22,6 +22,9 @@
 /** Every element measured here. Keep in step with the stylesheets' `data-width` rules. */
 export const WIDTH_PANES = [
   ".plan-workspace",
+  ".plan-workspace .main-object-main",
+  ".plan-map",
+  ".ui-management-page",
   ".plan-overview",
   ".plan-overview-rail",
   ".plan-record-column",
@@ -30,16 +33,17 @@ export const WIDTH_PANES = [
   ".chat-pane",
   ".context-view-wrapper",
   ".cgraph-page",
-  ".plan-dependencies",
+  ".cgraph-scroll",
 ].join(", ");
 
 /** The `max-width` breakpoints the stylesheets use, in px (inclusive). */
 const MAX = [
-  300, 400, 419, 420, 459, 460, 479, 480, 509, 599, 600, 619, 640, 760, 799,
+  300, 365, 400, 419, 420, 430, 450, 459, 460, 470, 479, 480, 509, 510, 519,
+  529, 580, 599, 600, 619, 640, 700, 719, 728, 740, 760, 773, 799, 850, 860,
   879, 999,
 ];
 /** The `min-width` breakpoints the stylesheets use, in px (inclusive). */
-const MIN = [760];
+const MIN = [530, 760];
 
 /** The `data-width` tokens for a content-box width; none while it has no size. */
 export function widthTokens(width: number): string {

@@ -8,7 +8,7 @@ const { Busy } = composeStories(stories);
 it("keeps the action focusable while saving and blocks duplicate clicks", () => {
   const onClick = vi.fn();
   render(<Busy onClick={onClick} />);
-  const button = screen.getByRole("button", { name: "Saving…" });
+  const button = screen.getByRole("button", { name: "Save changes" });
   button.focus();
   button.click();
   expect(button.getAttribute("aria-busy")).toBe("true");

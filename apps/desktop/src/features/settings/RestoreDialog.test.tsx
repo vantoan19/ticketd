@@ -202,7 +202,7 @@ test("a valid backup shows both sides' counts and what replacing means", async (
   expect(dialog.textContent).toContain(
     "The backup has 7 fewer tickets, 1 fewer Document, 19 fewer activities and 4 fewer evidence items.",
   );
-  expect(dialog.textContent).toContain("follows, reminders and inbox state");
+  expect(dialog.textContent).toContain("follows, reminders and Inbox state");
   expect(dialog.textContent).toContain("safety backup");
   expect(dialog.textContent).toContain("Pause ticketd commands");
   expect(replaceButton(dialog).disabled).toBe(false);

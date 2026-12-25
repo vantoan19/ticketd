@@ -1,4 +1,5 @@
-import { Check, LoaderCircle, Circle, Pencil } from "lucide-react";
+import { Check, Circle, LoaderCircle } from "@/lib/icons";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { ticketDraftKey } from "./ticket-draft";
 import { TITLE_MAX_LENGTH } from "@/lib/limits";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -8,6 +9,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { Alert, AlertActions, AlertDescription } from "@/components/ui/alert";
 import "./description.css";
 import { TicketDescription } from "./TicketDescription";
+import { SectionHeader } from "@/components/ui/section-header";
 import {
   TICKET_DESCRIPTION_REVEAL,
   revealTicketDescription,
@@ -178,7 +180,8 @@ function RecoveredTicketEditor({
 }: TicketEditorProps) {
   const recovery = useDraftRecovery();
   const recoveryOwner = `ticket:${ticket.id}`;
-  const workspaceBlockedReason = editingBlockedReason(useWorkspaceState());
+  const workspace = useWorkspaceState();
+  const workspaceBlockedReason = editingBlockedReason(workspace);
   const blockedReason = readOnly
     ? "Loading the latest ticket."
     : workspaceBlockedReason;
@@ -492,7 +495,14 @@ function RecoveredTicketEditor({
           setState("saved");
         })
         .catch(async (reason: unknown) => {
-          if (toFailure(reason).kind === "conflict") {
+          const failure = toFailure(reason);
+          if (failure.workspaceFailure) {
+            // The Workspace band retries write access. Keep this draft queued for it.
+            setError(null);
+            setState("pending");
+            return;
+          }
+          if (failure.kind === "conflict") {
             try {
               const latest = await client.showTicket(ticket.reference);
               // The parent adopts the stored ticket, so the notice below compares
@@ -512,7 +522,7 @@ function RecoveredTicketEditor({
           }
           setError(
             describeFailure(
-              reason,
+              failure,
               patch.title !== undefined && patch.body !== undefined
                 ? "save the title and description"
                 : patch.title !== undefined
@@ -738,6 +748,13 @@ function RecoveredTicketEditor({
     document.addEventListener("keydown", onEscapeEditing, true);
     return () => document.removeEventListener("keydown", onEscapeEditing, true);
   }, [active, editingBody]);
+  // A save a full disk could not write stays in the edit bar; the Workspace
+  // band above offers the retry. "Done" leaves the quieter caption.
+  const unwritten =
+    workspace?.problem === "disk_full" && unsent && state === "pending";
+  const [dismissedUnwritten, setDismissedUnwritten] = useState(false);
+  if (dismissedUnwritten && !unwritten) setDismissedUnwritten(false);
+  const notSaved = unwritten && !dismissedUnwritten;
   const saveState = saving
     ? "Saving…"
     : conflict
@@ -791,17 +808,20 @@ function RecoveredTicketEditor({
       {titleConflict && !bodyConflict && notice}
       {children}
       <div className="ticket-title-feedback">
-        {!editingBody && state !== "failed" && (
+        {!editingBody && state !== "failed" && !notSaved && (
           <span role="status" className="editor-save-state">
             {saveState}
           </span>
         )}
       </div>
-      {(editingBody || state === "failed") && (
+      {(editingBody || state === "failed" || notSaved) && (
         <FloatingEditBar
           active={active}
           controlsRef={setSessionHost}
-          onDone={finishEditing}
+          onDone={() => {
+            setDismissedUnwritten(true);
+            finishEditing();
+          }}
           status={
             <span role="status" data-save={state}>
               {state === "failed" ? (
@@ -809,7 +829,12 @@ function RecoveredTicketEditor({
                   className="size-2 fill-current text-status-blocked"
                   aria-hidden="true"
                 />
-              ) : !conflict && (saving || unsent) ? (
+              ) : notSaved ? (
+                <Circle
+                  className="size-2 text-status-blocked"
+                  aria-hidden="true"
+                />
+              ) : !blockedReason && !conflict && (saving || unsent) ? (
                 <LoaderCircle
                   className="size-3 animate-spin"
                   aria-hidden="true"
@@ -817,12 +842,14 @@ function RecoveredTicketEditor({
               ) : state === "saved" ? (
                 <Check className="size-3" aria-hidden="true" />
               ) : null}
-              {state === "failed"
+              {state === "failed" || notSaved
                 ? "Not saved"
                 : conflict
                   ? "Choose a version"
                   : saving || unsent
-                    ? "Saving…"
+                    ? blockedReason
+                      ? "Pending save"
+                      : "Saving…"
                     : state === "saved"
                       ? "Saved"
                       : ""}
@@ -887,6 +914,19 @@ function RecoveredTicketEditor({
             {bodyConflict ? (
               <p className="conflict-block-label">Your unsaved draft</p>
             ) : null}
+            {/* The heading stays above the field while you write. */}
+            {editingBody && (
+              <div
+                key="body-label"
+                className="ticket-description ticket-description-editing"
+              >
+                <SectionHeader
+                  title="Description"
+                  level={2}
+                  variant="compact"
+                />
+              </div>
+            )}
             {bodyMode !== "unopened" && (
               <div key="body-editor" hidden={!editingBody}>
                 <LazyMarkdownEditor
@@ -972,7 +1012,7 @@ function RecoveredTicketEditor({
                               aria-label="Edit description"
                               onClick={() => setBodyMode("editing-from-action")}
                             >
-                              <Pencil aria-hidden="true" />
+                              <DesktopIcon name="Pencil" size={14} />
                               Edit
                             </Button>
                           ),

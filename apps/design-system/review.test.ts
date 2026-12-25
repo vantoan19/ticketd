@@ -13,6 +13,8 @@ it("links changed modules through local re-exports to stories and tests, and rec
     mkdirSync(catalog, { recursive: true });
     writeFileSync(join(desktop, "Bar.tsx"), "export const Bar=1");
     writeFileSync(join(desktop, "index.ts"), 'export {Bar} from "./Bar"');
+    writeFileSync(join(desktop, "App.tsx"), 'import {Bar} from "./index"');
+    writeFileSync(join(desktop, "App.test.tsx"), 'import {Bar} from "./index"');
     writeFileSync(
       join(catalog, "Edit.stories.tsx"),
       'import {Bar} from "@/index"',
@@ -33,7 +35,11 @@ it("links changed modules through local re-exports to stories and tests, and rec
     expect(group).toMatchObject({
       source: path,
       stories: [story],
-      tests: ["apps/design-system/Edit.test.tsx"],
+      consumers: ["apps/desktop/src/App.tsx", "apps/desktop/src/index.ts"],
+      tests: [
+        "apps/design-system/Edit.test.tsx",
+        "apps/desktop/src/App.test.tsx",
+      ],
     });
     writeFileSync(join(catalog, "Edit.stories.tsx"), "export const Save = {}");
     expect(affected(root, [path], [story])[0]?.stories).toEqual([]);

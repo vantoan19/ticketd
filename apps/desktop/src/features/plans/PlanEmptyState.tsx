@@ -1,5 +1,6 @@
 import { useId } from "react";
-import { Layers, MessagesSquare, Plus } from "lucide-react";
+import { Layers } from "@/lib/icons";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   Alert,
   AlertActions,
@@ -17,10 +18,13 @@ export function PlanEmptyState({
   view,
   onAdd,
   variant = "block",
+  onReadSpec,
 }: {
   view: View;
   onAdd: () => void;
   variant?: "block" | "overview";
+  /** On the Plan's own page the next step is reading the spec it has. */
+  onReadSpec?: (() => void) | undefined;
 }) {
   const titleId = useId();
   const { requestChat } = useChatFeature();
@@ -44,18 +48,30 @@ export function PlanEmptyState({
   }
   const actions = !archived && (
     <>
-      <Button
-        variant={overview ? "default" : "outline"}
-        size="sm"
-        onClick={planWithAgent}
-      >
-        {overview && (
-          <MessagesSquare data-icon="inline-start" aria-hidden="true" />
-        )}
-        Plan it with an agent
-      </Button>
+      {onReadSpec ? (
+        <Button size="sm" onClick={onReadSpec}>
+          Read the spec
+        </Button>
+      ) : (
+        <Button
+          variant={overview ? "default" : "outline"}
+          size="sm"
+          onClick={planWithAgent}
+        >
+          {overview && (
+            <DesktopIcon
+              name="MessagesSquare"
+              size={14}
+              data-icon="inline-start"
+            />
+          )}
+          Plan it with an agent
+        </Button>
+      )}
       <Button variant="outline" size="sm" onClick={onAdd}>
-        {overview && <Plus data-icon="inline-start" aria-hidden="true" />}
+        {overview && (
+          <DesktopIcon name="Plus" size={14} data-icon="inline-start" />
+        )}
         {copy.action}
       </Button>
     </>

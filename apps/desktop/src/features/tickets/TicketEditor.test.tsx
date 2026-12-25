@@ -10,10 +10,12 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { test, vi, expect, afterEach } from "vitest";
+import { WorkspaceBand } from "@/app/WorkspaceBand";
 import { TicketEditor } from "@/features/tickets/TicketEditor";
 import { TicketSendBackForm } from "@/features/tickets/TicketSendBackForm";
 import { revealTicketDescription } from "@/features/tickets/description-navigation";
 import type { Ticket } from "@/lib/api/client";
+import { clearWorkspaceFailure } from "@/lib/workspace-state";
 import { TestReads } from "@/lib/workspace-reads/testing";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -22,6 +24,7 @@ vi.mock("@tauri-apps/api/core", () => bridge);
 afterEach(() => {
   localStorage.clear();
   cleanup();
+  clearWorkspaceFailure();
   document
     .querySelectorAll("[data-test-workspace]")
     .forEach((node) => node.remove());
@@ -83,6 +86,42 @@ test("an untouched ticket reports no save state until something is saved", async
   expect(screen.getByRole("status").textContent).toBe("Pending save");
   await autosave();
   expect(screen.getByRole("status").textContent).toBe("Title saved");
+});
+
+test("a workspace save failure keeps the attempted title and retries through the Workspace band", async () => {
+  vi.useFakeTimers();
+  bridge.invoke
+    .mockRejectedValueOnce({
+      code: "disk_full",
+      message: "Synthetic disk full",
+    })
+    .mockResolvedValueOnce({ ...initial, title: "Keep this title" });
+  render(
+    <>
+      <WorkspaceBand onRetry={() => clearWorkspaceFailure()} />
+      <Harness />
+    </>,
+  );
+  const title = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Title",
+  });
+  fireEvent.change(title, { target: { value: "Keep this title" } });
+  await autosave();
+  expect(title.disabled).toBe(true);
+  expect(title.value).toBe("Keep this title");
+  expect(screen.getByText("The disk is full. Can’t save.")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(
+    screen.getByRole("group", { name: "Edit controls" }).textContent,
+  ).toContain("Not saved");
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await autosave();
+  expect(title.disabled).toBe(false);
+  expect(screen.getByText("Title saved")).toBeTruthy();
+  expect(bridge.invoke).toHaveBeenLastCalledWith("change_ticket", {
+    reference: "T-KQ1",
+    patch: { title: "Keep this title", expected_title: "First" },
+  });
 });
 
 test("a title-only save should not overwrite an externally updated body", async () => {
@@ -357,6 +396,12 @@ test("focuses the description on entry and reentry for rich and source documents
   }
 });
 
+test("a prose-only description has a heading and a visible edit action", () => {
+  render(<Harness />);
+  expect(screen.getByRole("heading", { name: "Description" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Edit description" })).toBeTruthy();
+});
+
 test("the visible description edit action restores focus after editing", async () => {
   vi.useFakeTimers();
   render(
@@ -380,6 +425,7 @@ test("the visible description edit action restores focus after editing", async (
   });
   expect(document.activeElement).toBe(edit());
   expect(screen.getByRole("heading", { name: "Overview" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Description" })).toBeTruthy();
 
   fireEvent.click(edit());
   act(() => revealTicketDescription(initial.id, { headingOffset: 0 }));

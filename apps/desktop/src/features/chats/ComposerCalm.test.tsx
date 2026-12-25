@@ -224,19 +224,17 @@ test("bottom tray uses pure --surface with a 28px scroll fade on .chat-reading a
     /\.chat-reading:has\(\.chat-jump\[data-shown\]\)::after \{[^}]*bottom: 40px;/,
   );
   expect(chatsCss).toMatch(
-    /\.chat-scroll \{[^}]*padding: var\(--chat-top-padding\) var\(--chat-gutter\) 28px;[^}]*scroll-padding-bottom: 28px;/,
+    /\.chat-scroll \{[^}]*padding: var\(--chat-top-padding\) var\(--chat-gutter\) 12px;[^}]*scroll-padding-block: 16px;/,
   );
   expect(chatsCss).toMatch(/\.chat-jump \{[^}]*z-index: 3;/);
   expect(chatsCss).toMatch(/\.chat-tray \.chat-composer \{[^}]*z-index: auto;/);
-  expect(chatsCss).toMatch(
-    /\.chat-tray \.chat-menu \{[^}]*max-height: min\(240px, 34vh\);[^}]*overflow-y: auto;/,
-  );
+  expect(chatsCss).toMatch(/\.chat-tray \.chat-menu \{[^}]*overflow-y: auto;/);
   const trayRoles = /\.chat-tray \{([^}]*)\}/.exec(chatsRoles)?.[1] ?? "";
   expect(trayRoles).toContain("background: transparent");
   expect(trayRoles).toContain("box-shadow: none");
 });
 
-test("sub-agents, background tasks and the Plan float as one pill each above the composer (T-UB837)", async () => {
+test("sub-agents, background tasks and the Plan have one pill each above the composer (T-UB837)", async () => {
   const base = subAgentPartFixtures().plan;
   const monitor = backgroundTaskSchema.parse({
     id: "watch",
@@ -265,7 +263,7 @@ test("sub-agents, background tasks and the Plan float as one pill each above the
   const running = within(tray).getByRole("group", {
     name: "Running in this Chat",
   });
-  // Above the composer, and out of flow so the composer never moves.
+  // Above the bottom-anchored composer.
   expect(
     form.compareDocumentPosition(running) & Node.DOCUMENT_POSITION_PRECEDING,
   ).toBeTruthy();
@@ -416,10 +414,14 @@ test("keyboard Enter and Space on request pager retain button focus, isolate per
     screen.getByRole("button", { name: "Next request" }),
   );
 
-  // Card 2 keeps its own isolated answerDraft.
-  const answerInput = screen.getByRole("textbox", { name: "Answer" });
-  fireEvent.change(answerInput, { target: { value: "us-east-1" } });
-  expect((answerInput as HTMLInputElement).value).toBe("us-east-1");
+  // The message box now answers card 2, with a draft of its own.
+  const answerBox = () =>
+    screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: /Answer, or pick above/,
+    });
+  expect(answerBox().value).toBe("");
+  fireEvent.change(answerBox(), { target: { value: "us-east-1" } });
+  expect(answerBox().value).toBe("us-east-1");
 
   // Space on Previous steps back to card 1 and preserves focus on Previous.
   const prev = screen.getByRole("button", { name: "Previous request" });
@@ -432,20 +434,12 @@ test("keyboard Enter and Space on request pager retain button focus, isolate per
   expect(document.activeElement).toBe(
     screen.getByRole("button", { name: "Previous request" }),
   );
-  expect(
-    (
-      screen.getByRole("textbox", {
-        name: /Answer, or pick above/,
-      }) as HTMLTextAreaElement
-    ).value,
-  ).toBe("release");
+  expect(answerBox().value).toBe("release");
 
   // Step forward once more to verify card 2 draft survived.
   fireEvent.click(screen.getByRole("button", { name: "Next request" }));
   await screen.findByText("2 of 2");
-  expect(
-    (screen.getByRole("textbox", { name: "Answer" }) as HTMLInputElement).value,
-  ).toBe("us-east-1");
+  expect(answerBox().value).toBe("us-east-1");
 });
 
 test("ActivityDock focusTarget auto-selects and focuses card #2+ when matched", async () => {
@@ -487,7 +481,7 @@ test("ActivityDock focusTarget auto-selects and focuses card #2+ when matched", 
   expect(document.activeElement).toBe(heading);
 });
 
-test("approval card command well is single-line and horizontally scrollable with an inset tray and F2 footer", async () => {
+test("approval card command well wraps on a recessed tray and F2 footer", async () => {
   const approvalWithCommand: TranscriptItem = {
     ...approval,
     command: "npm test -- src/features/chats/ComposerCalm.test.tsx --run",
@@ -506,17 +500,15 @@ test("approval card command well is single-line and horizontally scrollable with
   expect(document.querySelector('[data-slot="approval-footer"]')).toBeTruthy();
 
   expect(chatsRoles).toMatch(
-    /\.chat-approval-command\s*\{[^}]*background:\s*var\(--well-tray\);[^}]*box-shadow:\s*var\(--shadow-tray\);/,
+    /\.chat-approval-command\s*\{[^}]*background:\s*var\(--recessed\);/,
   );
   expect(chatsRoles).toMatch(
-    /\.chat-approval-command > \.chat-out\s*\{[^}]*background:\s*transparent;[^}]*box-shadow:\s*none;[^}]*white-space:\s*pre;/,
+    /\.chat-approval-command > \.chat-out\s*\{[^}]*background:\s*transparent;[^}]*box-shadow:\s*none;[^}]*white-space:\s*pre-wrap;/,
   );
   expect(chatsCss).toMatch(
     /\.chat-approval-content\s*\{[^}]*padding:\s*12px 16px;/,
   );
-  expect(chatsCss).toMatch(
-    /\.chat-request-footer\s*\{[^}]*padding:\s*8px 16px;/,
-  );
+  expect(chatsCss).toMatch(/\.chat-request-footer\s*\{[^}]*padding:\s*8px;/);
   expect(chatsCss).toMatch(/\.chat-approval-command\s*\{[^}]*display:\s*flex;/);
   expect(chatsCss).toMatch(/\.chat-approval-copy\s*\{[^}]*position:\s*static;/);
 });
@@ -564,6 +556,6 @@ test("sub-agent view puts ActivityDock above its hairline card and keeps calm St
     }),
   ).toBeTruthy();
   expect(chatsRoles).toMatch(
-    /\.chat-tray > \.chat-subagent-foot\s*\{[^}]*border-radius:\s*var\(--radius-panel\);[^}]*background:\s*var\(--surface\);[^}]*box-shadow:\s*var\(--shadow-border-base\);/,
+    /\.chat-tray > \.chat-subagent-foot\s*\{[^}]*border-radius:\s*var\(--radius-card\);[^}]*background:\s*var\(--surface\);/,
   );
 });

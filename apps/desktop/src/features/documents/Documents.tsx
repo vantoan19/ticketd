@@ -30,7 +30,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { documentRowContext, groupRowContext } from "./row-context";
 import { highlight, matchesTitle } from "./search-match";
 import { Item } from "@/components/ui/item";
-import { formatDateTime, listTime } from "@/lib/format";
+import { formatCount, formatDateTime, listTime } from "@/lib/format";
 import {
   ariaKeyShortcuts,
   matchesShortcut,
@@ -62,21 +62,10 @@ import {
   useRef,
   useState,
 } from "react";
+import { LoadingRows } from "@/components/ui/loading-rows";
 import { Button } from "@/components/ui/button";
 import { enter } from "@/components/ui/enter";
-import {
-  ArrowDownAZ,
-  ArrowLeft,
-  Clock,
-  FileText,
-  History,
-  MoreHorizontal,
-  Pin,
-  Plus,
-  Search,
-  SearchX,
-  Trash2,
-} from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { WaitingGate } from "@/components/ui/waiting";
@@ -117,6 +106,8 @@ export type DocumentCommands = {
 };
 
 const EMPTY_DOCUMENTS: DocumentSummary[] = [];
+/** How many rows of a group or a result part are drawn before "Show N more". */
+const FIRST_ROWS = 8;
 
 export function Documents({
   capture,
@@ -195,25 +186,30 @@ export function Documents({
   // Documents stays mounted while hidden, but a hidden reader loses its scroll.
   // The place says which Document is open and how far it is scrolled.
   const openNow = useRef(selected);
+  const followedLink = useRef<HTMLElement | null>(null);
   openNow.current = selected;
   useLayoutEffect(() => {
     if (!active) return;
+    const link = followedLink.current;
+    followedLink.current = null;
     const open = openNow.current;
     const place = places?.recall("documents", DOCUMENTS_PLACE_KEY);
     if (!open) {
       if (place?.open) places?.forget("documents", DOCUMENTS_PLACE_KEY);
       return;
     }
-    if (place?.open !== open.id) {
+    if (place?.open === open.id) {
+      const reader = page.current?.querySelector(".document-main");
+      if (reader) reader.scrollTop = place.scroll;
+    } else {
       places?.remember("documents", DOCUMENTS_PLACE_KEY, {
         open: open.id,
         title: open.title,
         scroll: 0,
       });
-      return;
     }
-    const reader = page.current?.querySelector(".document-main");
-    if (reader) reader.scrollTop = place.scroll;
+    if (link && page.current?.contains(link))
+      link.focus({ preventScroll: true });
   }, [active, selected?.id, places]);
   // A Document that no longer exists when Documents is shown again closes
   // without a word.
@@ -632,6 +628,11 @@ export function Documents({
         void recentRead.refresh();
     });
   };
+  const followLink = (openLinkedRecord: () => void) => {
+    const focused = page.current?.ownerDocument.activeElement;
+    followedLink.current = focused instanceof HTMLElement ? focused : null;
+    openLinkedRecord();
+  };
   /** Runs a list action; a failure shows beside the list with Retry. */
   const listAction = (action: string, change: () => Promise<unknown>) => {
     setActionError(null);
@@ -687,7 +688,6 @@ export function Documents({
   const bodyHits = searching
     ? results.filter((doc) => !matchesTitle(doc.heading, markQuery))
     : [];
-  const ranked = [...titleHits, ...bodyHits];
   // Current work: Plan groups, Open tickets, then Instructions, with the two folds last.
   const groups = (work?.groups ?? []).map(({ plan, documents }) => ({
     key: plan?.id ?? "open-tickets",
@@ -700,6 +700,41 @@ export function Documents({
       label: "Instructions",
       documents: work.instructions,
     });
+  /** Groups and result parts the person has asked to see in full. */
+  const [wholeLists, setWholeLists] = useState<ReadonlySet<string>>(new Set());
+  /** Stays listed after closing, so its row is there to take the focus. */
+  const [lastClosed, setLastClosed] = useState<string | null>(null);
+  const kept = selected?.id ?? lastClosed;
+  /** A long list shows its first rows; the open Document is never left out. */
+  const firstRows = (key: string, items: DocumentSummary[]) =>
+    items.length <= FIRST_ROWS + 1 ||
+    wholeLists.has(key) ||
+    items.slice(FIRST_ROWS).some((doc) => doc.id === kept)
+      ? items
+      : items.slice(0, FIRST_ROWS);
+  const showMore = (key: string, items: DocumentSummary[]) => {
+    const hidden = items.length - firstRows(key, items).length;
+    const whole = wholeLists.has(key);
+    if (!hidden && !whole) return null;
+    return (
+      <div className="documents-more">
+        <Button
+          variant="ghost"
+          size="compact"
+          aria-expanded={whole}
+          onClick={() =>
+            setWholeLists((keys) => {
+              const next = new Set(keys);
+              if (!next.delete(key)) next.add(key);
+              return next;
+            })
+          }
+        >
+          {whole ? "Show fewer" : `Show ${formatCount(hidden)} more`}
+        </Button>
+      </div>
+    );
+  };
   const currentCount = groups.reduce(
     (sum, group) => sum + group.documents.length,
     0,
@@ -711,7 +746,7 @@ export function Documents({
   const recentHeading = (items: DocumentSummary[]) =>
     groupPins.length > 0 && (
       <h2 className="documents-group">
-        <Clock aria-hidden="true" />
+        <DesktopIcon name="Clock" size={14} />
         Recent
         <Count>{unpinned(items).length}</Count>
       </h2>
@@ -724,7 +759,7 @@ export function Documents({
   const scopeRows = showTrash
     ? trash
     : searching
-      ? ranked
+      ? [...titleHits, ...bodyHits]
       : view === "current"
         ? [...groupPins, ...currentRows, ...finished.rows, ...unlinked.rows]
         : [...groupPins, ...unpinned(sorted ? all : recent)];
@@ -747,14 +782,17 @@ export function Documents({
     for (const { key, items } of tagSections.groups) {
       rovingItems.push(`group:${key}`);
       if (groupOpen(key))
-        rovingItems.push(...items.map((doc) => tagOccurrence(key, doc.id)));
+        rovingItems.push(
+          ...firstRows(key, items).map((doc) => tagOccurrence(key, doc.id)),
+        );
     }
   } else if (!showTrash && !searching && view === "current") {
     rovingItems.push(...groupPins.map((doc) => doc.id));
     for (const group of groups) {
       const key = group.key;
       rovingItems.push(`group:${key}`);
-      if (groupOpen(key)) rovingItems.push(...group.documents.map((d) => d.id));
+      if (groupOpen(key))
+        rovingItems.push(...firstRows(key, group.documents).map((d) => d.id));
     }
     if (work && work.finished > 0) {
       rovingItems.push("group:finished");
@@ -764,7 +802,19 @@ export function Documents({
       rovingItems.push("group:unlinked");
       rovingItems.push(...unlinked.rows.map((doc) => doc.id));
     }
-  } else rovingItems.push(...visibleRows.map((doc) => doc.id));
+  } else {
+    // The arrow keys skip the title matches that are still folded away.
+    const folded = new Set(
+      searching && !showTrash
+        ? titleHits
+            .slice(firstRows("titles", titleHits).length)
+            .map((d) => d.id)
+        : [],
+    );
+    rovingItems.push(
+      ...visibleRows.filter((doc) => !folded.has(doc.id)).map((doc) => doc.id),
+    );
+  }
   const roving = useGroupedListFocus(
     navigator,
     rovingItems,
@@ -1074,7 +1124,7 @@ export function Documents({
                 {inTrash ? (
                   <Button
                     variant="outline"
-                    size="sm"
+                    size="compact"
                     data-restore
                     tabIndex={-1}
                     disabled={archivedInstruction}
@@ -1098,7 +1148,7 @@ export function Documents({
                         )
                       }
                     >
-                      <Pin fill={pinned ? "currentColor" : "none"} />
+                      <DesktopIcon name="Pin" size={14} />
                     </IconButton>
                   </span>
                 )}
@@ -1138,7 +1188,11 @@ export function Documents({
     open: boolean,
   ) => (
     <GroupHeader
-      label={<span className="documents-group-name">{label}</span>}
+      label={
+        <Tooltip content={label} overflowOnly>
+          <span className="documents-group-name">{label}</span>
+        </Tooltip>
+      }
       count={count}
       open={open}
       onOpenChange={(next) => setGroupOpen(key, next)}
@@ -1156,7 +1210,11 @@ export function Documents({
         <h2 className="documents-search-heading">
           {label} <Count>{items.length}</Count>
         </h2>
-        {list(items, { mark: markQuery, passages: !titles })}
+        {list(titles ? firstRows("titles", items) : items, {
+          mark: markQuery,
+          passages: !titles,
+        })}
+        {titles && showMore("titles", items)}
       </section>
     );
   const pagedWorkRows = (page: typeof finished, noun: string) => {
@@ -1174,7 +1232,7 @@ export function Documents({
     (groupPins.length > 0 || pinsWait.failure !== null) && (
       <section aria-label="Pinned">
         <h2 className="documents-group">
-          <Pin aria-hidden="true" />
+          <DesktopIcon name="Pin" size={14} />
           Pinned
           {groupPins.length > 0 && <Count>{groupPins.length}</Count>}
         </h2>
@@ -1217,15 +1275,11 @@ export function Documents({
             )}
             {work === null
               ? workWait.placeholder && (
-                  <EmptyState
-                    size="inline"
-                    role="status"
-                    description="Loading Documents…"
-                  />
+                  <LoadingRows kind="side" label="Loading Documents…" />
                 )
               : workWait.empty && (
                   <EmptyState
-                    icon={<FileText />}
+                    icon={<DesktopIcon name="FileText" size="inherit" />}
                     title={
                       filter
                         ? "No matching Documents"
@@ -1245,7 +1299,11 @@ export function Documents({
           return (
             <div key={key} className="documents-group-block">
               {groupHeader(key, label, documents.length, open)}
-              {open && list(documents, { grouped: key !== "instructions" })}
+              {open &&
+                list(firstRows(key, documents), {
+                  grouped: key !== "instructions",
+                })}
+              {open && showMore(key, documents)}
             </div>
           );
         })}
@@ -1337,7 +1395,7 @@ export function Documents({
       </p>
       {tagSections.total === 0 && !tagTotalPartial && (
         <EmptyState
-          icon={<SearchX />}
+          icon={<DesktopIcon name="SearchX" size="inherit" />}
           title="No matching Documents"
           {...(searching &&
             !includeSupport &&
@@ -1359,12 +1417,13 @@ export function Documents({
         <div key={key} className="documents-group-block">
           {groupHeader(key, label, items.length, groupOpen(key))}
           {groupOpen(key) &&
-            list(items, {
+            list(firstRows(key, items), {
               sectionKey: key,
               sectionTag: tag,
               mark: markQuery,
               inTrash: showTrash,
             })}
+          {groupOpen(key) && showMore(key, items)}
         </div>
       ))}
       {tagPinsMore && (
@@ -1405,7 +1464,7 @@ export function Documents({
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <IconButton label="Display">
-          <MoreHorizontal />
+          <DesktopIcon name="MoreHorizontal" />
         </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={4} data-library-overlay>
@@ -1430,15 +1489,15 @@ export function Documents({
                     onValueChange={chooseSort}
                   >
                     <DropdownMenuRadioItem value="opened">
-                      <Clock aria-hidden="true" />
+                      <DesktopIcon name="Clock" />
                       Recently opened
                     </DropdownMenuRadioItem>
                     <DropdownMenuRadioItem value="updated">
-                      <History aria-hidden="true" />
+                      <DesktopIcon name="History" />
                       Recently updated
                     </DropdownMenuRadioItem>
                     <DropdownMenuRadioItem value="title">
-                      <ArrowDownAZ aria-hidden="true" />
+                      <DesktopIcon name="ArrowDownAZ" />
                       Title
                     </DropdownMenuRadioItem>
                   </DropdownMenuRadioGroup>
@@ -1451,7 +1510,7 @@ export function Documents({
               checked={includeSupport}
               onCheckedChange={chooseSupport}
             >
-              <FileText aria-hidden="true" />
+              <DesktopIcon name="FileText" />
               Show update details
             </DropdownMenuCheckboxItem>
             <DropdownMenuSeparator />
@@ -1463,7 +1522,7 @@ export function Documents({
                 setShowTrash(true);
               }}
             >
-              <Trash2 aria-hidden="true" />
+              <DesktopIcon name="Trash2" />
               Trash
               {work && <Count className="ml-auto">{work.trashed}</Count>}
             </DropdownMenuItem>
@@ -1497,15 +1556,11 @@ export function Documents({
             />
           )}
           {wait.placeholder ? (
-            <EmptyState
-              size="inline"
-              role="status"
-              description="Loading Documents…"
-            />
+            <LoadingRows kind="side" label="Loading Documents…" />
           ) : (
             wait.empty && (
               <EmptyState
-                icon={<FileText />}
+                icon={<DesktopIcon name="FileText" size="inherit" />}
                 title={
                   filter ? "No matching Documents" : emptyCopy(emptyKey).title
                 }
@@ -1575,6 +1630,8 @@ export function Documents({
           if (
             event.key === "Escape" &&
             searchOpen &&
+            ((!selected && !opening) ||
+              event.target instanceof HTMLInputElement) &&
             !isLibraryRowTagEscape(event.target)
           ) {
             event.preventDefault();
@@ -1588,7 +1645,6 @@ export function Documents({
         <div className="documents-list-head" {...enter(0)}>
           <PaneHeader
             title={showTrash ? "Trash" : "Documents"}
-            hideTitle={!showTrash && !searchOpen}
             leading={
               showTrash ? (
                 <ReturnCrumb
@@ -1603,6 +1659,7 @@ export function Documents({
             titleEditor={
               searchOpen ? (
                 <NavigatorSearch
+                  clearIconSize={16}
                   aria-label="Search Documents"
                   placeholder="Search Documents…"
                   value={query}
@@ -1611,7 +1668,27 @@ export function Documents({
                     setQuery(value);
                   }}
                 />
-              ) : undefined
+              ) : showTrash ? undefined : (
+                <>
+                  <h1 className="sr-only">Documents</h1>
+                  <SegmentedControl
+                    aria-label="Documents view"
+                    value={view}
+                    onValueChange={(value) => {
+                      setPreference("documentsView", value);
+                      setRestored(null);
+                    }}
+                    options={[
+                      {
+                        value: "current",
+                        label: "Current work",
+                        ...(work ? { count: currentCount } : {}),
+                      },
+                      { value: "recent", label: "Recent" },
+                    ]}
+                  />
+                </>
+              )
             }
             // While searching, the field takes the whole header (the board's L2).
             actions={
@@ -1628,7 +1705,7 @@ export function Documents({
                         setShowTrash(false);
                       }}
                     >
-                      <Search />
+                      <DesktopIcon name="Search" />
                     </IconButton>
                     {onCapture && (
                       <IconButton
@@ -1637,7 +1714,7 @@ export function Documents({
                         aria-keyshortcuts={ariaKeyShortcuts("capture")}
                         onClick={onCapture}
                       >
-                        <Plus />
+                        <DesktopIcon name="Plus" />
                       </IconButton>
                     )}
                   </>
@@ -1650,27 +1727,7 @@ export function Documents({
                 {optionsMenu}
               </>
             }
-          >
-            {!showTrash && !searchOpen && (
-              <SegmentedControl
-                aria-label="Documents view"
-                className="auto-cols-auto"
-                value={view}
-                onValueChange={(value) => {
-                  setPreference("documentsView", value);
-                  setRestored(null);
-                }}
-                options={[
-                  {
-                    value: "current",
-                    label: "Current work",
-                    ...(work ? { count: currentCount } : {}),
-                  },
-                  { value: "recent", label: "Recent" },
-                ]}
-              />
-            )}
-          </PaneHeader>
+          ></PaneHeader>
         </div>
         {filter && (
           <div
@@ -1727,11 +1784,7 @@ export function Documents({
             ) : (
               (tagSectionList ??
               (activeBrowseWait.placeholder ? (
-                <EmptyState
-                  size="inline"
-                  role="status"
-                  description="Loading Documents…"
-                />
+                <LoadingRows kind="side" label="Loading Documents…" />
               ) : null))
             )
           ) : showTrash ? (
@@ -1751,15 +1804,11 @@ export function Documents({
                     />
                   )}
                   {trashWait.placeholder ? (
-                    <EmptyState
-                      size="inline"
-                      role="status"
-                      description="Loading Trash…"
-                    />
+                    <LoadingRows kind="side" label="Loading Trash…" />
                   ) : (
                     trashWait.empty && (
                       <EmptyState
-                        icon={<Trash2 />}
+                        icon={<DesktopIcon name="Trash2" size="inherit" />}
                         title={emptyCopy("documents-trash").title}
                         description={emptyCopy("documents-trash").sentence}
                         action={
@@ -1810,7 +1859,7 @@ export function Documents({
                     </p>
                   ) : searchWait.empty ? (
                     <EmptyState
-                      icon={<SearchX />}
+                      icon={<DesktopIcon name="SearchX" size="inherit" />}
                       title={`No Documents match “${query.trim()}”`}
                       description={
                         !includeSupport && hiddenMatches
@@ -1922,7 +1971,7 @@ export function Documents({
                   onDocumentClose?.();
                 }}
               >
-                <ArrowLeft aria-hidden="true" />
+                <DesktopIcon name="ArrowLeft" size="inherit" />
                 {backLabel.replace(/^Back to /, "")}
               </Button>
             </span>
@@ -1969,18 +2018,13 @@ export function Documents({
           backLabel={backLabel}
           preferReturnCrumb={preferReturnCrumb}
           {...(openGraph ? { onOpenGraph: openGraph } : {})}
-          onOpenPlan={(id) => {
-            setSelected(null);
-            places?.forget("documents", DOCUMENTS_PLACE_KEY);
-            onOpenPlan(id);
-          }}
-          onOpenTicket={(reference) => {
-            setSelected(null);
-            places?.forget("documents", DOCUMENTS_PLACE_KEY);
-            onOpenTicket(reference);
-          }}
+          onOpenPlan={(id) => followLink(() => onOpenPlan(id))}
+          onOpenTicket={(reference) =>
+            followLink(() => onOpenTicket(reference))
+          }
           onClose={() => {
             focusAfterClose.current = selected.id;
+            setLastClosed(selected.id);
             setSelected(null);
             onDocumentClose?.();
           }}
@@ -2020,6 +2064,23 @@ export function Documents({
             </>
           )}
         </Reader>
+      )}
+      {!selected && !opening && !activeBrowseWait.empty && (
+        <div className="knowledge-document-home">
+          <EmptyState
+            anchor="center"
+            icon={<DesktopIcon name="FileText" size="inherit" />}
+            title="Choose a Document"
+            action={
+              onCapture && (
+                <Button variant="outline" size="compact" onClick={onCapture}>
+                  <DesktopIcon name="Plus" size={14} />
+                  New Document
+                </Button>
+              )
+            }
+          />
+        </div>
       )}
       {capture && (
         <DocumentEditor

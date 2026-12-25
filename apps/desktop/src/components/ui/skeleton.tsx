@@ -21,6 +21,7 @@ function Skeleton({
   const waited = useWaitingImmediate();
   return (
     <div
+      aria-hidden="true"
       data-slot="skeleton"
       data-shape={shape}
       data-immediate={(immediate ?? waited) ? "" : undefined}

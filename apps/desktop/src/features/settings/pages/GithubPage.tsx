@@ -1,5 +1,5 @@
 import { useId, type ComponentProps } from "react";
-import { ChevronRight, CircleDot, UserRound } from "lucide-react";
+import { ChevronRight, CircleDot, UserRound } from "@/features/settings/icons";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import type { FailureDescription } from "@/lib/api/describe-failure";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import {
   SettingsRowTile,
 } from "@/features/settings/layout/SettingsList";
 import { GithubRepositories } from "@/features/settings/sources/GithubRepositories";
+import { SourceRepositoryRoutes } from "@/features/settings/sources/SourceRepositoryRoutes";
 import { GithubMark } from "@/features/settings/sources/GithubMark";
 import { githubRepositoryHost } from "@/features/settings/sources/github-repositories";
 import type { GithubHost, GithubIntegration } from "@/lib/api/github";
@@ -92,6 +93,16 @@ export function GithubPage({
               {...(projectSetup && { projectSetup })}
             />
           )}
+          {integration && !projectSetup && (
+            <SourceRepositoryRoutes
+              connection={integration.id}
+              hidden={hidden}
+              savedKey={integration.repositories
+                .map(({ repository }) => repository)
+                .join("|")}
+              onProjectLinked={onChanged}
+            />
+          )}
         </>
       )}
     </SettingsDrillIn>
@@ -120,7 +131,7 @@ function ImportSignInSummary({
     <SettingsRow
       leading={
         <SettingsRowTile>
-          <UserRound />
+          <UserRound size={18} />
         </SettingsRowTile>
       }
       title="GitHub CLI sign-in"

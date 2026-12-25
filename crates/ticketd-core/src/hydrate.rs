@@ -11,7 +11,7 @@ use rusqlite::{Connection, OptionalExtension};
 use crate::activities::{LatestUpdate, ReportedUpdate, UpdateBrief};
 use crate::hierarchy::RelatedTicket;
 use crate::relationships::Prerequisite;
-use crate::search::{PrerequisiteCounts, SourcePill, TicketRow};
+use crate::search::{BoardCardImage, PrerequisiteCounts, SourcePill, TicketRow};
 use crate::source::{self, Ownership, StateCategory};
 use crate::{Error, Status, Ticket};
 
@@ -281,6 +281,59 @@ struct RowSource {
     category: StateCategory,
 }
 
+fn cover_images(
+    connection: &Connection,
+    ids: &Ids,
+) -> Result<HashMap<String, BoardCardImage>, Error> {
+    let mut statement = connection.prepare_cached(
+        "SELECT ta.ticket_id, a.id, a.display_name, a.original_filename, a.locator
+           FROM ticket_attachments ta
+           JOIN attachments a ON a.id = ta.attachment_id
+          WHERE ta.ticket_id IN (SELECT value FROM json_each(?1))
+            AND a.kind = 'local_snapshot'
+            AND a.quarantined = 0
+            AND a.purge_state = 'retained'
+            AND a.size_bytes <= 5242880
+            AND NOT EXISTS (
+                SELECT 1
+                  FROM active_attachment_merges m
+                  JOIN ticket_attachments other
+                    ON other.attachment_id = m.target_id
+                   AND other.ticket_id = ta.ticket_id
+                 WHERE m.source_id = a.id
+            )
+            AND (
+                LOWER(a.original_filename) LIKE '%.png'
+                OR LOWER(a.original_filename) LIKE '%.jpg'
+                OR LOWER(a.original_filename) LIKE '%.jpeg'
+                OR LOWER(a.original_filename) LIKE '%.gif'
+                OR LOWER(a.original_filename) LIKE '%.webp'
+                OR LOWER(a.original_filename) LIKE '%.bmp'
+            )
+          ORDER BY ta.ticket_id, a.rowid",
+    )?;
+    let mut rows = statement.query([&ids.0])?;
+    let mut grouped: HashMap<String, BoardCardImage> = HashMap::new();
+    while let Some(found) = rows.next()? {
+        let ticket_id: String = found.get(0)?;
+        if let Some(entry) = grouped.get_mut(&ticket_id) {
+            entry.image_count += 1;
+        } else {
+            grouped.insert(
+                ticket_id,
+                BoardCardImage {
+                    id: found.get(1)?,
+                    display_name: found.get(2)?,
+                    original_filename: found.get(3)?,
+                    locator: found.get(4)?,
+                    image_count: 1,
+                },
+            );
+        }
+    }
+    Ok(grouped)
+}
+
 /// Fills in what list and board rows show about their relationships.
 pub(crate) fn rows(connection: &Connection, rows: &mut [TicketRow]) -> Result<(), Error> {
     if rows.is_empty() {
@@ -292,6 +345,7 @@ pub(crate) fn rows(connection: &Connection, rows: &mut [TicketRow]) -> Result<()
     let mut parents = parents(connection, &ids)?;
     let mut duplicate_of = duplicate_of(connection, &ids)?;
     let mut latest = updates(connection, &ids, crate::activities::PROGRESS_ELIGIBILITY)?;
+    let mut covers = cover_images(connection, &ids)?;
     let publishing = having(connection, PUBLISHING_TICKETS, &ids)?;
     let mut pills = grouped(
         connection,
@@ -359,6 +413,7 @@ pub(crate) fn rows(connection: &Connection, rows: &mut [TicketRow]) -> Result<()
         row.duplicate_of = first(&mut duplicate_of, id).map(|(_, reference)| reference);
         row.latest_update = first(&mut latest, id);
         row.publication_pending = publishing.iter().any(|publishing| publishing == id);
+        row.cover_image = covers.remove(id);
         row.source = if let Some(RowSource {
             provider,
             locator,

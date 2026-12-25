@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { SearchX } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureState } from "@/components/ui/failure-alert";
 import { Pager } from "@/components/ui/pager";
@@ -63,7 +63,7 @@ export function ExistingAttachments({
         ) : loading ? null : !files.length ? (
           query ? (
             <EmptyState
-              icon={<SearchX />}
+              icon={<DesktopIcon name="SearchX" size="inherit" />}
               title={`No files match “${query}”`}
             />
           ) : (

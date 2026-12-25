@@ -23,6 +23,8 @@ const config: StorybookConfig = {
   framework: "@storybook/react-vite",
   managerHead,
   staticDirs: [
+    { from: "../../desktop/public/notices", to: "/notices" },
+    { from: "../../desktop/public/wordmark", to: "/wordmark" },
     { from: "../../desktop/src/assets/fonts", to: "/assets/fonts" },
     { from: "../../docs/src/art/brand", to: "/brand" },
   ],
