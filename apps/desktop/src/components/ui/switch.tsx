@@ -26,10 +26,10 @@ function Switch({
       <span
         data-slot="switch-track"
         className={cn(
-          "pointer-events-none inline-flex shrink-0 items-center rounded-full bg-(--recessed) p-0.5 group-data-[state=checked]:bg-(--primary) group-data-[state=checked]:shadow-none",
+          "pointer-events-none inline-flex shrink-0 items-center rounded-full bg-(--recessed) p-0.5 ring-1 group-data-[state=checked]:bg-(--primary) group-data-[state=checked]:ring-0",
           compact
-            ? "h-4.5 w-7.5 shadow-[0_0_0_1px_var(--input)]"
-            : "h-5 w-9 shadow-[0_0_0_1px_var(--control-boundary)]",
+            ? "h-4.5 w-7.5 ring-(--input)"
+            : "h-5 w-9 ring-(--control-boundary)",
         )}
       >
         <SwitchPrimitive.Thumb
