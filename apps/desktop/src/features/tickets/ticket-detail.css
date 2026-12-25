@@ -1174,6 +1174,12 @@
   font-family: inherit;
   font-weight: 500;
 }
+/* A narrow edit bar leaves the key hint out. */
+:where(.ticket-detail[data-width~="max-519"])
+  .floating-edit-bar
+  .ui-button-key-hint {
+  display: none;
+}
 .ticket-detail-rail .linked-work .ui-disclosure-trigger .mention-count {
   margin-inline-start: 8px;
   font-size: var(--text-ui);
