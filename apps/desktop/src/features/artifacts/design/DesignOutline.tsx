@@ -56,11 +56,19 @@ function Row({
   );
 }
 
+const Commented = () => (
+  <span className="design-row-comment">
+    <DesktopIcon name="MessageSquare" size={14} />
+    <span className="sr-only">, has comments</span>
+  </span>
+);
+
 export function DesignOutline({
   design,
   destinations,
   selected,
   flow,
+  commented,
   onChoose,
   onFlow,
   onHide,
@@ -69,6 +77,8 @@ export function DesignOutline({
   destinations: Map<string, Destination>;
   selected: string;
   flow: string | null;
+  /** Destinations with open comments on this version. */
+  commented: ReadonlySet<string>;
   onChoose: (id: string) => void;
   onFlow: (id: string) => void;
   onHide: () => void;
@@ -85,6 +95,7 @@ export function DesignOutline({
         destinations={destinations}
         selected={selected}
         flow={flow}
+        commented={commented}
         onChoose={onChoose}
         hide={hide}
       />
@@ -104,6 +115,7 @@ export function DesignOutline({
         }
         title={item.title}
         selected={item.id === selected}
+        end={commented.has(item.id) && <Commented />}
         onClick={() => onChoose(item.id)}
       />
     ));
@@ -161,6 +173,7 @@ function LargeOutline({
   destinations,
   selected,
   flow,
+  commented,
   onChoose,
   hide,
 }: {
@@ -168,6 +181,7 @@ function LargeOutline({
   destinations: Map<string, Destination>;
   selected: string;
   flow: string | null;
+  commented: ReadonlySet<string>;
   onChoose: (id: string) => void;
   hide: ReactNode;
 }) {
@@ -218,6 +232,7 @@ function LargeOutline({
                   key={id}
                   title={destinations.get(id)!.title}
                   selected={id === selected && lane.id === flow}
+                  end={commented.has(id) && <Commented />}
                   onClick={() => onChoose(id)}
                 />
               ))}

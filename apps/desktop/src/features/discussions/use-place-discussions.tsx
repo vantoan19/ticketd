@@ -18,7 +18,7 @@ import { AskComposer } from "./AskComposer";
 import { type PanelView } from "./DiscussionPanel";
 import { useKept } from "./kept";
 import { NewDiscussion } from "./NewDiscussion";
-import type { PanelChrome } from "./PanelShell";
+import type { PanelChrome, Quote } from "./PanelShell";
 import { placeName, placeWords } from "./place-words";
 import { RegionLayer, type Pin } from "./RegionLayer";
 import { returned, useReturnedDiscussion } from "./return-to";
@@ -64,6 +64,8 @@ export type PlaceSubject = {
   numberOf?: (item: Discussion, items: Discussion[]) => number;
   /** Told when picking a region is given up. */
   onPickCancel?: () => void;
+  /** Quotes a place being written, where more than its own name belongs in it. */
+  quoteFor?: (locator: FileLocator) => Quote | undefined;
 };
 
 export function usePlaceDiscussions({
@@ -310,10 +312,12 @@ export function usePlaceDiscussions({
   const fresh = (chrome: PanelChrome) => (
     <NewDiscussion
       chrome={chrome}
-      quote={{
-        label: drafted ? placeName(drafted) : subject.wholeLabel,
-        text: drafted ? placeWords(drafted) || undefined : undefined,
-      }}
+      quote={
+        (drafted && subject.quoteFor?.(drafted)) || {
+          label: drafted ? placeName(drafted) : subject.wholeLabel,
+          text: drafted ? placeWords(drafted) || undefined : undefined,
+        }
+      }
       composer={composer}
     />
   );
@@ -344,6 +348,8 @@ export function usePlaceDiscussions({
     open,
     view,
     setView,
+    setOpen,
+    setDrafted,
     list,
     items,
     drafted,

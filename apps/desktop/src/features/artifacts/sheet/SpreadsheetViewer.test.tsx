@@ -21,6 +21,7 @@ afterEach(() => {
 });
 
 const sheet = (name: string, rows: string[][]) => ({
+  id: 1,
   name,
   rows,
   truncated: false,

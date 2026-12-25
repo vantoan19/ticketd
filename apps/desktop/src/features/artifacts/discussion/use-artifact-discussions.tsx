@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DiscussionPanel } from "@/features/discussions/DiscussionPanel";
 import type { Quote } from "@/features/discussions/PanelShell";
-import { placeWords } from "@/features/discussions/place-words";
+import { placeName, placeWords } from "@/features/discussions/place-words";
 import {
   returned,
   useReturnedDiscussion,
@@ -26,9 +26,14 @@ import {
   type DiscussionPage,
   type FileLocator,
 } from "@/lib/api/discussions";
-import type { PreviewDiscussion, PreviewFacts } from "../preview-discussion";
+import type {
+  PlaceMarks,
+  PreviewDiscussion,
+  PreviewFacts,
+} from "../preview-discussion";
+import type { ViewerPlace } from "../viewer-place";
 import { ArtifactDiscussionList } from "./ArtifactDiscussionList";
-import { placeHeading, placesOf } from "./place-label";
+import { placeHeading, placeIdentity, placesOf } from "./place-label";
 import { useAsking } from "./use-asking";
 import "./discussion.css";
 
@@ -54,8 +59,33 @@ function numberOf(item: Discussion, items: Discussion[]) {
   return place?.number ?? 1;
 }
 
+const isExact = (locator: FileLocator) =>
+  locator.kind === "design" ||
+  locator.kind === "slide" ||
+  locator.kind === "cells";
+
 /** A place in one version of the Artifact, to go and look at. */
-export type ArtifactSpotTarget = { versionId: string; member: string };
+export type ArtifactSpotTarget = {
+  versionId: string;
+  member: string;
+  /** Where in the File, for the viewers that can open there. */
+  place?: ViewerPlace | undefined;
+};
+
+export function viewerPlaceOf(locator: FileLocator): ViewerPlace | undefined {
+  if (locator.kind === "design")
+    return {
+      kind: "screen",
+      id: locator.state ?? locator.screen,
+      ...(locator.flow && { flow: locator.flow }),
+      focus: true,
+    };
+  if (locator.kind === "slide")
+    return { kind: "slide", number: locator.number, id: locator.id };
+  if (locator.kind === "cells")
+    return { kind: "range", sheet: locator.sheet, range: locator.range };
+  return undefined;
+}
 
 export function useArtifactDiscussions({
   view,
@@ -82,6 +112,9 @@ export function useArtifactDiscussions({
   const known = facts?.member === shownMember ? facts : null;
   const picture = known?.picture ?? false;
   const places = known?.places ?? null;
+  const exact = known?.exact;
+  // The place of the list that a pin led to.
+  const [spot, setSpot] = useState<string | null>(null);
   // The discussion waiting for a new place, picked on the version on screen.
   const [relocating, setRelocating] = useState<string | null>(null);
 
@@ -116,6 +149,13 @@ export function useArtifactDiscussions({
       load: loadAll,
       quotedFrom: "About this Artifact",
       wholeLabel: view ? `${view.title} · v${view.number}` : "Whole File",
+      quoteFor: (locator) =>
+        view && isExact(locator)
+          ? {
+              label: `${view.title} · v${view.number} · ${placeName(locator)}`,
+              text: placeWords(locator),
+            }
+          : undefined,
       start: (locator, words, requestId) =>
         discussions.startArtifact(artifactId!, at(locator), words, requestId),
       askAbout: (locator) => ({
@@ -145,27 +185,77 @@ export function useArtifactDiscussions({
 
   // Coming back from the Chat: the version and File the pin is on are shown.
   const back = useReturnedDiscussion(artifactId);
-  const goal = items.find((item) => item.id === back)?.file?.pinned.artifact;
-  const goalVersion = goal?.version_id;
-  const goalMember = goal?.member;
+  const goal = items.find((item) => item.id === back)?.file?.pinned;
+  const goalVersion = goal?.artifact?.version_id;
+  const goalMember = goal?.artifact?.member;
   useEffect(() => {
     if (!goalVersion || goalMember === undefined) return;
-    onShowPlace({ versionId: goalVersion, member: goalMember });
+    onShowPlace({
+      versionId: goalVersion,
+      member: goalMember,
+      place: viewerPlaceOf(goal!.locator),
+    });
     returned();
     // Once for each way back; `onShowPlace` is made anew on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [back, goalVersion, goalMember]);
 
+  const groups = placesOf(items);
+  const pinned = groups.flatMap((group) => {
+    const shown = group.open.filter(onScreen);
+    return shown.length
+      ? [{ group, first: shown[0]!, count: shown.length }]
+      : [];
+  });
+  // The list, not one thread, is what the panel shows.
+  const listed = found.view === null && items.length > 1;
+  const current = spot ?? pinned[0]?.group.key;
+  const marks: PlaceMarks | undefined = exact && {
+    pins: pinned.map(({ group, first, count }) => ({
+      id: first.id,
+      number: group.number,
+      locator: first.file!.pinned.locator,
+      count,
+      current: open && listed && group.key === current,
+    })),
+    open: (id) => {
+      const hit = pinned.find((each) => each.first.id === id);
+      if (!hit) return;
+      found.setOpen(true);
+      setSpot(hit.group.key);
+      found.setView(hit.count > 1 ? null : id);
+    },
+    pick: (locator) => {
+      // A slide or range already discussed is opened again; a Design spot takes another.
+      const identity = JSON.stringify(placeIdentity(locator));
+      const there =
+        !relocating &&
+        locator.kind !== "design" &&
+        items.find(
+          (item) =>
+            !item.resolved_at &&
+            onScreen(item) &&
+            JSON.stringify(placeIdentity(item.file?.pinned.locator)) ===
+              identity,
+        );
+      found.setOpen(true);
+      if (there) found.setView(there.id);
+      else found.setDrafted(locator);
+    },
+    relocating: relocating !== null,
+    cancel: () => setRelocating(null),
+  };
+
   const quoteOf = (item: Discussion): Quote => {
     const file = item.file;
-    const spot = file?.pinned.artifact;
-    if (!view || !file || !spot) return { label: "Discussion" };
+    const at = file?.pinned.artifact;
+    if (!view || !file || !at) return { label: "Discussion" };
     const number = file.version_number;
     const label = [
       view.title,
       number && `v${number}`,
-      spot.member !== view.files.find((each) => each.primary)?.name &&
-        spot.member,
+      at.member !== view.files.find((each) => each.primary)?.name && at.member,
+      isExact(file.pinned.locator) && placeName(file.pinned.locator),
     ]
       .filter(Boolean)
       .join(" · ");
@@ -189,23 +279,23 @@ export function useArtifactDiscussions({
     } else if (places === "pdf" || places === "html") {
       setRelocating(item.id);
       preview.startPicking();
-    } else if (places === "media") setRelocating(item.id);
+    } else if (places === "media" || exact) setRelocating(item.id);
     else move(item.id, WHOLE);
   };
   const issueOf = (item: Discussion): PinnedIssue | null => {
     const file = item.file;
-    const spot = file?.pinned.artifact;
-    if (!view || !file || !spot) return null;
+    const at = file?.pinned.artifact;
+    if (!view || !file || !at) return null;
     const moving = relocating === item.id;
     // A comment on a whole File of this version has no pin to miss.
     const whole =
       file.reviewed_available &&
-      spot.version_id === versionId &&
+      at.version_id === versionId &&
       file.pinned.locator.kind === "whole";
     if ((onScreen(item) || whole) && !moving) return null;
     const number = file.version_number;
     const available = file.reviewed_available;
-    const elsewhere = spot.version_id !== versionId;
+    const elsewhere = at.version_id !== versionId;
     const drafted = found.drafted;
     return {
       icon: available ? "Info" : undefined,
@@ -215,7 +305,7 @@ export function useArtifactDiscussions({
           ? "Choose a new location"
           : elsewhere
             ? `Pinned to v${number}`
-            : `Pinned to ${spot.member}`,
+            : `Pinned to ${at.member}`,
       text: !available
         ? "The original location is saved."
         : moving
@@ -271,8 +361,9 @@ export function useArtifactDiscussions({
               size="control"
               onClick={() =>
                 onShowPlace({
-                  versionId: spot.version_id,
-                  member: spot.member,
+                  versionId: at.version_id,
+                  member: at.member,
+                  place: viewerPlaceOf(file.pinned.locator),
                 })
               }
             >
@@ -311,6 +402,7 @@ export function useArtifactDiscussions({
               onShowPlace({
                 versionId: first.version_id,
                 member: first.member,
+                place: viewerPlaceOf(file.original.locator),
               })
             }
           >
@@ -359,7 +451,20 @@ export function useArtifactDiscussions({
             items={items}
             versionId={versionId}
             asking={asking}
-            onOpen={found.setView}
+            current={listed ? current : undefined}
+            onOpen={(id) => {
+              found.setView(id);
+              const file = items.find((item) => item.id === id)?.file;
+              const at = file?.pinned.artifact;
+              const place = file && viewerPlaceOf(file.pinned.locator);
+              // A deck or workbook goes to the place; a Design keeps its view.
+              if (
+                at?.version_id === versionId &&
+                place &&
+                place.kind !== "screen"
+              )
+                onShowPlace({ versionId, member: at.member, place });
+            }}
           />
         ),
         footer: found.composer(null),
@@ -395,6 +500,7 @@ export function useArtifactDiscussions({
       pdf: preview.pdf,
       html: preview.html,
       media: preview.media,
+      marks,
     } satisfies PreviewDiscussion,
     hide: found.hide,
   };

@@ -4,8 +4,34 @@ import type { HtmlPlacing } from "@/features/attachments/HtmlStage";
 import type { PdfPlacing } from "@/features/attachments/PdfStage";
 import type { MediaPlacing } from "@/features/discussions/media-player";
 import type { PreviewPlaceKind } from "@/features/discussions/use-preview-places";
+import type { FileLocator } from "@/lib/api/discussions";
+
+/** A commented place on the version and member on screen, or the one that is read. */
+export type PlaceMark = {
+  id: string;
+  number: number;
+  locator: FileLocator;
+  /** Open comments there. */
+  count: number;
+  /** The one the list or thread is on. */
+  current: boolean;
+};
+
+/** Comments on exact places, for a Design, a deck or a workbook. */
+export type PlaceMarks = {
+  pins: PlaceMark[];
+  /** Reads the comments at a pin. */
+  open: (id: string) => void;
+  /** Comments on a picked place, or moves the waiting comment there. */
+  pick: (locator: FileLocator) => void;
+  /** A comment waits for a new place. */
+  relocating: boolean;
+  cancel: () => void;
+};
 
 export type PreviewFacts = {
+  /** Set by the viewers whose places are a Design's, a deck's or a workbook's. */
+  exact?: "design" | "slide" | "cells" | undefined;
   /** The File name the facts are about. */
   member: string;
   picture: boolean;
@@ -14,6 +40,7 @@ export type PreviewFacts = {
 
 export type PreviewDiscussion = {
   onFacts: (facts: PreviewFacts) => void;
+  marks?: PlaceMarks | undefined;
   overlay?: ReactNode;
   pdf?: PdfPlacing | undefined;
   html?: HtmlPlacing | undefined;

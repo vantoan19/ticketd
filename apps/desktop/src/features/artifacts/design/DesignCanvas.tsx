@@ -11,7 +11,10 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Spin } from "../writing/Spin";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
+import type { PlaceMarks } from "../preview-discussion";
+import { CommentSurface, type Target } from "./CommentSurface";
 import { PlayFrame, StillFrame } from "./DesignFrame";
+import { DesignPins } from "./DesignPins";
 import {
   fitScale,
   isLargeDesign,
@@ -42,6 +45,15 @@ type CanvasProps = {
   onFocusOn: (id: string) => void;
   onReached: (reached: { path: string; query: string; hash: string }) => void;
   onStop: () => void;
+  /** Comments on this version; absent where none are read. */
+  marks?: PlaceMarks | undefined;
+  /** Set in comment mode, where a frame takes picks instead of clicks. */
+  comment?:
+    | {
+        pick: (destination: Destination, target: Target) => void;
+        leave: () => void;
+      }
+    | undefined;
 };
 
 const allReady = (): FrameState => "ready";
@@ -253,6 +265,8 @@ function Card({
   frameKeyOf,
   onPick,
   onFocusOn,
+  marks,
+  comment,
 }: CanvasProps & {
   mat: HTMLElement | null;
   item: Destination;
@@ -267,6 +281,7 @@ function Card({
   const card = useRef<HTMLLIElement>(null);
   const near = useNearMat(mat, card);
   const state = frameStateOf(item.id);
+  const frame = useRef<HTMLIFrameElement>(null);
   const width = item.screen.width * scale;
   return (
     <li
@@ -295,6 +310,7 @@ function Card({
             destination={item}
             scale={scale}
             loaded={near}
+            frame={frame}
           />
         ) : (
           <span
@@ -324,14 +340,32 @@ function Card({
             )}
           </span>
         )}
-        {(!place || state === "ready") && (
-          <button
-            type="button"
-            className="design-pick"
-            aria-label={item.title}
-            aria-current={selected || undefined}
-            onClick={onPick}
-            onDoubleClick={() => onFocusOn(item.id)}
+        {comment && state === "ready" && session && near ? (
+          <CommentSurface
+            session={session}
+            destination={item}
+            scale={scale}
+            frame={frame}
+            onPick={(target) => comment.pick(item, target)}
+            onLeave={comment.leave}
+          />
+        ) : (
+          (!place || state === "ready") && (
+            <button
+              type="button"
+              className="design-pick"
+              aria-label={item.title}
+              aria-current={selected || undefined}
+              onClick={onPick}
+              onDoubleClick={() => onFocusOn(item.id)}
+            />
+          )
+        )}
+        {marks && !comment && state === "ready" && (
+          <DesignPins
+            pins={marks.pins}
+            destination={item.id}
+            onOpen={marks.open}
           />
         )}
       </span>

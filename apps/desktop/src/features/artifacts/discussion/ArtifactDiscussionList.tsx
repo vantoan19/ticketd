@@ -19,6 +19,7 @@ export function ArtifactDiscussionList({
   items,
   versionId,
   asking,
+  current,
   onOpen,
 }: {
   items: Discussion[];
@@ -26,6 +27,8 @@ export function ArtifactDiscussionList({
   versionId: string;
   /** Discussions whose Agent waits for the person. */
   asking: ReadonlySet<string>;
+  /** The place its pin is on. */
+  current?: string | undefined;
   onOpen: (id: string) => void;
 }) {
   const [tab, setTab] = useState<Tab>("open");
@@ -58,6 +61,12 @@ export function ArtifactDiscussionList({
             key={place.key}
             className="artifact-place"
             aria-label={heading}
+            data-current={place.key === current || undefined}
+            ref={
+              place.key === current
+                ? (node) => node?.scrollIntoView?.({ block: "nearest" })
+                : undefined
+            }
           >
             <h3>
               <span className="artifact-pin-number">{place.number}</span>
