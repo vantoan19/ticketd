@@ -59,12 +59,8 @@ test("a newly saved Artifact leaves the one being read on screen", async () => {
     <TestReads signal={signal}>
       <ArtifactsPage
         places={{ recall: () => undefined, remember: () => {} }}
-        links={{
-          chat: () => {},
-          ticket: () => {},
-          plan: () => {},
-          document: () => {},
-        }}
+        onOpenChat={() => {}}
+        links={{ ticket: () => {}, plan: () => {}, document: () => {} }}
       />
     </TestReads>,
   );

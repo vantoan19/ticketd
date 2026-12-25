@@ -461,7 +461,6 @@
     transition: none;
   }
 }
-<<<<<<< HEAD
 
 /* A Design being written: every screen keeps its place from the start. */
 .design-places {
@@ -508,9 +507,8 @@
   border-radius: var(--radius-sm);
   background: var(--accent);
 }
-=======
+
 /* The view not shown is quiet. */
 .design-modes [role="radio"][aria-checked="false"]:not(:hover) {
   color: var(--muted-foreground);
 }
->>>>>>> feat/artifacts-desktop

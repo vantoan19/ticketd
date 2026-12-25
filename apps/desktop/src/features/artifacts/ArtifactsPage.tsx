@@ -50,12 +50,15 @@ export interface ArtifactsStore {
 export function ArtifactsPage({
   places,
   links,
+  onOpenChat,
   record = null,
   target = null,
   onRecord,
 }: {
   places: ArtifactsStore;
   links: ArtifactLinkTargets;
+  /** Open the Chat that was writing an attempt. */
+  onOpenChat: (chatId: string) => void;
   /** The Artifact that Back, Forward or a link names for this step. */
   record?: string | null;
   target?: ArtifactTarget | null;
@@ -174,7 +177,7 @@ export function ArtifactsPage({
     },
     onSaved: (artifactId, versionId) => show(artifactId, versionId),
     onDiscarded: () => show(openId || null),
-    onOpenChat: links.chat,
+    onOpenChat,
   };
 
   async function add() {

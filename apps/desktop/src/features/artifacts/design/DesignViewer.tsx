@@ -99,15 +99,12 @@ export function DesignBoard({
   frameKeyOf,
   outline,
   incomplete,
-<<<<<<< HEAD
   playHint,
   places = false,
   focused = false,
   strip,
-=======
   screen,
   onScreen,
->>>>>>> feat/artifacts-desktop
 }: {
   design: ArtifactDesign;
   /** Absent while no screen has arrived to preview. */
@@ -117,7 +114,6 @@ export function DesignBoard({
   frameKeyOf?: ((id: string) => string) | undefined;
   outline: boolean;
   incomplete: boolean;
-<<<<<<< HEAD
   /** Why Play is off, when the reason is not a missing File. */
   playHint?: string | undefined;
   /** Give every screen its place in a grid, as while it is written. */
@@ -126,21 +122,13 @@ export function DesignBoard({
   focused?: boolean;
   /** What is said about this version, under the toolbar. */
   strip?: ReactNode;
-}) {
-  const destinations = useMemo(() => destinationsOf(design), [design]);
-  const reducer = useMemo(() => selectionReducer(design), [design]);
-  const [selection, dispatch] = useReducer(reducer, design, (of) => ({
-    ...initialSelection(of),
-    focus: focused,
-  }));
-=======
-  screen: string | undefined;
-  onScreen: ((id: string) => void) | undefined;
+  screen?: string | undefined;
+  onScreen?: ((id: string) => void) | undefined;
 }) {
   const destinations = useMemo(() => destinationsOf(design), [design]);
   const reducer = useMemo(() => selectionReducer(design), [design]);
   const [selection, dispatch] = useReducer(reducer, design, (of) => {
-    const start = initialSelection(of);
+    const start = { ...initialSelection(of), focus: focused };
     return screen && of.screens.some((each) => each.id === screen)
       ? reducer(start, { type: "choose", id: screen })
       : start;
@@ -150,7 +138,6 @@ export function DesignBoard({
     report.current = onScreen;
   });
   useEffect(() => report.current?.(selection.selected), [selection.selected]);
->>>>>>> feat/artifacts-desktop
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const { width } = useElementSize(root);
   const drawer = width > 0 && width < DRAWER_WIDTH;
