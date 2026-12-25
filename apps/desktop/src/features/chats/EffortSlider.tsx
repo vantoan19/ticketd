@@ -140,9 +140,9 @@ export function EffortSlider({
         aria-label="Effort"
         tabIndex={interactive ? 0 : -1}
         aria-disabled={interactive ? undefined : "true"}
-        aria-valuemin={count > 0 ? 0 : undefined}
-        aria-valuemax={count > 0 ? count - 1 : undefined}
-        aria-valuenow={count > 0 ? activeIndex : undefined}
+        aria-valuemin={0}
+        aria-valuemax={Math.max(0, count - 1)}
+        aria-valuenow={count > 0 ? activeIndex : 0}
         aria-valuetext={
           count > 0 ? (activeStop?.label ?? "") : "No effort levels"
         }

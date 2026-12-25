@@ -485,16 +485,16 @@ export function NewChat({
   const codex = pickedHarness === "codex";
   const goToSettings = useContext(SettingsNavigation);
   const [accountPick, setAccountPick] = useState<string | null>();
-  const accountId = codex
-    ? accountPick === undefined
+  const codexAccountId =
+    accountPick === undefined
       ? pendingCreate
         ? (pendingCreate.request.codex_account_id ?? null)
         : defaultAccount
-      : accountPick
-    : null;
+      : accountPick;
+  const accountId = codex ? codexAccountId : null;
   const selectedAccount = accounts.find((account) => account.id === accountId);
   const profileReadiness = useTrackedCodexAccounts(
-    accountsOpen || usageView
+    codex && (accountsOpen || usageView)
       ? accounts.map(({ id }) => id)
       : accountId
         ? [accountId]
@@ -625,7 +625,7 @@ export function NewChat({
       continue;
     }
     const key =
-      item.id === "codex" ? harnessTargetKey("codex", accountId) : item.id;
+      item.id === "codex" ? harnessTargetKey("codex", codexAccountId) : item.id;
     catalogsByHarness.set(item.id, targets.get(key)?.catalog.options ?? null);
   }
   const pickerUsage = accountAgent
@@ -646,12 +646,7 @@ export function NewChat({
     rememberPick(pickedHarness, next, accountId);
   };
   const chooseHarnessModel = (nextHarnessId: string, nextModelId: string) => {
-    const nextAccountId =
-      nextHarnessId === "codex"
-        ? accountPick === undefined
-          ? defaultAccount
-          : accountPick
-        : null;
+    const nextAccountId = nextHarnessId === "codex" ? codexAccountId : null;
     const nextOptions =
       nextHarnessId === pickedHarness
         ? offered
@@ -907,10 +902,14 @@ export function NewChat({
                       checks.forcing || Boolean(activeTarget?.refreshing)
                     }
                     usageSummary={pickerUsage}
-                    onViewUsage={() => {
-                      detailsOpener.current = null;
-                      setUsageView(codex ? (accountId ?? "system") : "system");
-                    }}
+                    {...(accountAgent?.supports_usage !== false && {
+                      onViewUsage: () => {
+                        detailsOpener.current = null;
+                        setUsageView(
+                          codex ? (accountId ?? "system") : "system",
+                        );
+                      },
+                    })}
                     notice={(id, selectHarness) => {
                       const other = pickerHarnesses.find(
                         (item) => item.id === id,
@@ -1298,6 +1297,7 @@ export function NewChat({
                       model={usageModel}
                       view={usageView}
                       onView={setUsageView}
+                      returnFocus={input}
                     />
                   )
                 ))}

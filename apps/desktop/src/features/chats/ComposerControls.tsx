@@ -330,6 +330,9 @@ export function HarnessPicker({
   const [all, setAll] = useState(false);
   const [query, setQuery] = useState("");
   const usageDescId = useId();
+  const panelId = useId();
+  const closingForUsageRef = useRef(false);
+  const tabId = (id: string) => `${panelId}-tab-${id}`;
   const compact = useCompactChatPicker("harness");
   const waitingModels = useWaitingDelay(Boolean(loading), harnessId);
   const [composerForm, setComposerForm] = useState<HTMLFormElement | null>(
@@ -686,6 +689,10 @@ export function HarnessPicker({
           }
         }}
         onCloseAutoFocus={(event) => {
+          if (closingForUsageRef.current) {
+            closingForUsageRef.current = false;
+            return;
+          }
           event.preventDefault();
           inputRef.current?.focus();
         }}
@@ -711,28 +718,32 @@ export function HarnessPicker({
               disabled={searchDisabled}
             />
             {searching && !searchDisabled ? (
-              <button
-                type="button"
-                className="chat-picker-search-btn"
-                aria-label="Clear search"
-                onClick={clearSearch}
-              >
-                <X size={12} aria-hidden="true" />
-              </button>
+              <Tooltip content="Clear search">
+                <button
+                  type="button"
+                  className="chat-picker-search-btn"
+                  aria-label="Clear search"
+                  onClick={clearSearch}
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+              </Tooltip>
             ) : onRefresh || stale || refreshing ? (
-              <button
-                type="button"
-                className="chat-picker-search-btn"
-                aria-label="Refresh models"
-                disabled={refreshing || !onRefresh}
-                onClick={() => onRefresh?.()}
-              >
-                <RefreshCw
-                  size={12}
-                  className={stale || refreshing ? "chat-spin" : undefined}
-                  aria-hidden="true"
-                />
-              </button>
+              <Tooltip content="Refresh models">
+                <button
+                  type="button"
+                  className="chat-picker-search-btn"
+                  aria-label="Refresh models"
+                  disabled={refreshing || !onRefresh}
+                  onClick={() => onRefresh?.()}
+                >
+                  <RefreshCw
+                    size={12}
+                    className={stale || refreshing ? "chat-spin" : undefined}
+                    aria-hidden="true"
+                  />
+                </button>
+              </Tooltip>
             ) : null}
           </div>
 
@@ -768,6 +779,8 @@ export function HarnessPicker({
                       <button
                         type="button"
                         role="tab"
+                        id={tabId(item.id)}
+                        aria-controls={panelId}
                         className="chat-picker-rail-tab"
                         data-harness={item.id}
                         aria-selected={selected}
@@ -807,7 +820,15 @@ export function HarnessPicker({
               </div>
             )}
 
-            <div ref={body} className="chat-picker-body" role="tabpanel">
+            <div
+              ref={body}
+              className="chat-picker-body"
+              {...(!locked && {
+                role: "tabpanel",
+                id: panelId,
+                "aria-labelledby": tab ? tabId(tab.id) : undefined,
+              })}
+            >
               {showingNotice && tab && notice ? (
                 notice(tab.id, (id) => {
                   choose(id);
@@ -1010,6 +1031,7 @@ export function HarnessPicker({
                   type="button"
                   className="chat-picker-usage-link"
                   onClick={() => {
+                    closingForUsageRef.current = true;
                     changeOpen(false);
                     onViewUsage?.();
                   }}

@@ -153,3 +153,53 @@ test("pickerUsageSummary handles stale, offline, signed out, and unsupported usa
     }),
   ).toBeNull();
 });
+
+test("pickerUsageSummary does not leak another model's warning or limit onto the active model", () => {
+  const otherModelLimit = reading(100, {
+    windows: [
+      {
+        label: "Other model",
+        used_percent: 100,
+        resets_at: RESET_SOON,
+        scope: { model: "other-model" },
+      },
+    ],
+  });
+  expect(
+    pickerUsageSummary({
+      reading: otherModelLimit,
+      now: NOW,
+      online: true,
+      model: "active-model",
+      supportsUsage: true,
+    }),
+  ).toBeNull();
+
+  const withUnscopedFallback = reading(85, {
+    windows: [
+      {
+        label: "Other model",
+        used_percent: 100,
+        resets_at: RESET_SOON,
+        scope: { model: "other-model" },
+      },
+      {
+        label: "Shared pool",
+        used_percent: 85,
+        resets_at: RESET_SOON,
+        scope: { model: null },
+      },
+    ],
+  });
+  const fallback = pickerUsageSummary({
+    reading: withUnscopedFallback,
+    now: NOW,
+    online: true,
+    model: "active-model",
+    supportsUsage: true,
+  });
+  expect(fallback?.tone).toBe("healthy");
+  expect(fallback?.stripText).toContain("15% left");
+  expect(fallback?.stripText).toContain("Shared pool");
+  expect(fallback?.triggerBadge).toBeUndefined();
+});

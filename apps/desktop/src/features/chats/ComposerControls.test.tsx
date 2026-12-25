@@ -478,6 +478,9 @@ test("EffortSlider supports keyboard stepping, pointer clicks, and disabled empt
   );
   const disabledSlider = screen.getByRole("slider", { name: "Effort" });
   expect(disabledSlider.getAttribute("aria-disabled")).toBe("true");
+  expect(disabledSlider.getAttribute("aria-valuemin")).toBe("0");
+  expect(disabledSlider.getAttribute("aria-valuemax")).toBe("0");
+  expect(disabledSlider.getAttribute("aria-valuenow")).toBe("0");
   expect(disabledSlider.getAttribute("aria-valuetext")).toBe(
     "No effort levels",
   );
@@ -534,6 +537,9 @@ test("HarnessPicker filters across harnesses, highlights matches, dims non-match
 
   // Clicking a rail tab prevents mousedown focus steal so search stays focused.
   const codexTab = screen.getByRole("tab", { name: "Codex" });
+  const panel = screen.getByRole("tabpanel");
+  expect(codexTab.getAttribute("aria-controls")).toBe(panel.id);
+  expect(panel.getAttribute("aria-labelledby")).toBeTruthy();
   const mousedown = new MouseEvent("mousedown", {
     bubbles: true,
     cancelable: true,
@@ -564,26 +570,35 @@ test("HarnessPicker filters across harnesses, highlights matches, dims non-match
 test("HarnessPicker shows stale cold-paint copy, warning/limit trigger badges, and closes when opening Usage", () => {
   const onViewUsage = vi.fn();
   const onModel = vi.fn();
+  const inputRef = createRef<HTMLTextAreaElement>();
   const { rerender } = render(
-    <HarnessPicker
-      harnesses={[{ id: "claude-code", name: "Claude Code", ready: true }]}
-      harnessId="claude-code"
-      locked={false}
-      models={[
-        { id: "opus", label: "Opus 5.6", is_default: true, allowed: true },
-        { id: "sonnet", label: "Sonnet 5.6", is_default: false, allowed: true },
-      ]}
-      model="opus"
-      efforts={efforts}
-      effort="medium"
-      onModel={onModel}
-      onEffort={() => {}}
-      changeable
-      stale
-      catalogVersion="1.6"
-      onRefresh={() => {}}
-      inputRef={createRef<HTMLTextAreaElement>()}
-    />,
+    <>
+      <textarea ref={inputRef} aria-label="Composer message" />
+      <HarnessPicker
+        harnesses={[{ id: "claude-code", name: "Claude Code", ready: true }]}
+        harnessId="claude-code"
+        locked={false}
+        models={[
+          { id: "opus", label: "Opus 5.6", is_default: true, allowed: true },
+          {
+            id: "sonnet",
+            label: "Sonnet 5.6",
+            is_default: false,
+            allowed: true,
+          },
+        ]}
+        model="opus"
+        efforts={efforts}
+        effort="medium"
+        onModel={onModel}
+        onEffort={() => {}}
+        changeable
+        stale
+        catalogVersion="1.6"
+        onRefresh={() => {}}
+        inputRef={inputRef}
+      />
+    </>,
   );
   fireEvent.click(screen.getByRole("button", { name: /^Claude Code/ }));
   expect(
@@ -600,28 +615,31 @@ test("HarnessPicker shows stale cold-paint copy, warning/limit trigger badges, a
   expect(onModel).toHaveBeenCalledWith("sonnet");
 
   rerender(
-    <HarnessPicker
-      harnesses={[{ id: "claude-code", name: "Claude Code", ready: true }]}
-      harnessId="claude-code"
-      locked={false}
-      models={[
-        { id: "opus", label: "Opus 5.6", is_default: true, allowed: true },
-      ]}
-      model="opus"
-      efforts={efforts}
-      effort="medium"
-      onModel={onModel}
-      onEffort={() => {}}
-      changeable
-      usageSummary={{
-        tone: "warning",
-        stripText: "16% left · Resets at 18:00",
-        triggerBadge: "16%",
-        srText: "16% left on 5h window",
-      }}
-      onViewUsage={onViewUsage}
-      inputRef={createRef<HTMLTextAreaElement>()}
-    />,
+    <>
+      <textarea ref={inputRef} aria-label="Composer message" />
+      <HarnessPicker
+        harnesses={[{ id: "claude-code", name: "Claude Code", ready: true }]}
+        harnessId="claude-code"
+        locked={false}
+        models={[
+          { id: "opus", label: "Opus 5.6", is_default: true, allowed: true },
+        ]}
+        model="opus"
+        efforts={efforts}
+        effort="medium"
+        onModel={onModel}
+        onEffort={() => {}}
+        changeable
+        usageSummary={{
+          tone: "warning",
+          stripText: "16% left · Resets at 18:00",
+          triggerBadge: "16%",
+          srText: "16% left on 5h window",
+        }}
+        onViewUsage={onViewUsage}
+        inputRef={inputRef}
+      />
+    </>,
   );
   const trigger = screen.getByRole("button", {
     name: "Claude Code, model Opus 5.6, effort Medium",
@@ -638,34 +656,39 @@ test("HarnessPicker shows stale cold-paint copy, warning/limit trigger badges, a
       .closest(".chat-picker-footer-text")
       ?.getAttribute("data-tone"),
   ).toBe("warning");
+  const focusSpy = vi.spyOn(inputRef.current!, "focus");
   fireEvent.click(screen.getByRole("button", { name: "Usage" }));
   expect(onViewUsage).toHaveBeenCalledTimes(1);
   expect(
     screen.queryByRole("dialog", { name: "Harness and model" }),
   ).toBeNull();
+  expect(focusSpy).not.toHaveBeenCalled();
 
   rerender(
-    <HarnessPicker
-      harnesses={[{ id: "claude-code", name: "Claude Code", ready: true }]}
-      harnessId="claude-code"
-      locked
-      models={[
-        { id: "opus", label: "Opus 5.6", is_default: true, allowed: true },
-      ]}
-      model="opus"
-      efforts={efforts}
-      effort="medium"
-      onModel={onModel}
-      onEffort={() => {}}
-      changeable
-      usageSummary={{
-        tone: "limit",
-        stripText: "Limit reached · Resets at 18:00",
-        triggerBadge: "Limit",
-        srText: "Limit reached on 5h window",
-      }}
-      inputRef={createRef<HTMLTextAreaElement>()}
-    />,
+    <>
+      <textarea ref={inputRef} aria-label="Composer message" />
+      <HarnessPicker
+        harnesses={[{ id: "claude-code", name: "Claude Code", ready: true }]}
+        harnessId="claude-code"
+        locked
+        models={[
+          { id: "opus", label: "Opus 5.6", is_default: true, allowed: true },
+        ]}
+        model="opus"
+        efforts={efforts}
+        effort="medium"
+        onModel={onModel}
+        onEffort={() => {}}
+        changeable
+        usageSummary={{
+          tone: "limit",
+          stripText: "Limit reached · Resets at 18:00",
+          triggerBadge: "Limit",
+          srText: "Limit reached on 5h window",
+        }}
+        inputRef={inputRef}
+      />
+    </>,
   );
   const limitTrigger = screen.getByRole("button", {
     name: "Claude Code, model Opus 5.6, effort Medium",
@@ -681,6 +704,7 @@ test("HarnessPicker shows stale cold-paint copy, warning/limit trigger badges, a
   ).toBe("Limit");
   fireEvent.click(limitTrigger);
   expect(screen.queryByRole("tablist", { name: "Harness" })).toBeNull();
+  expect(screen.queryByRole("tabpanel")).toBeNull();
   expect(screen.getByPlaceholderText("Search models…")).toBeTruthy();
   expect(
     screen

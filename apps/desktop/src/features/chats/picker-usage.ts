@@ -55,9 +55,13 @@ export function pickerUsageSummary({
     ({ scope }) =>
       scope === "account" || (scope?.model === model && model != null),
   );
+  const unscoped = windows.filter(
+    ({ scope }) => !scope || (scope !== "account" && scope.model === null),
+  );
   const selected =
-    tightestUsage(model === undefined ? windows : applicable) ??
-    tightestUsage(windows);
+    model === undefined
+      ? tightestUsage(windows)
+      : (tightestUsage(applicable) ?? tightestUsage(unscoped));
   const readAt = reading?.observation?.read_at;
 
   if (!selected || readAt == null) {
