@@ -91,6 +91,19 @@
   white-space: normal;
 }
 
+/* A ticket in Trash says it in one roomier row. */
+.detail-content[data-trashed]
+  .ticket-notices
+  .ui-notice:has(> [data-slot="alert-actions"]) {
+  --ticket-notice-gap: 8px;
+  --ticket-notice-padding: 8px 8px 8px 16px;
+  min-height: 44px;
+}
+.detail-content[data-trashed] .ticket-notices .ui-footer-trailing .ui-button {
+  gap: 8px;
+  padding-inline: 12px;
+}
+
 .ticket-notices-fold {
   display: flex;
   align-items: center;
