@@ -80,7 +80,7 @@
   min-height: 44px;
   padding: 4px 8px;
 }
-.ticket-files-list-icon {
+.ticket-files-list-row > [data-glyph="FileText"] {
   flex: none;
   width: 36px;
   height: 26px;
