@@ -25,6 +25,7 @@ import type { RowScope } from "@/features/tickets/ticket-row";
 import { useInboxAttention } from "@/features/tickets/use-inbox-attention";
 import { usePullRequestAttention } from "@/features/tickets/use-pull-request-attention";
 import type { Ticket } from "@/lib/api/client";
+import { frames } from "@/test/motion-clock";
 import { read } from "./catalog";
 import { fakeChangeSignal } from "./fake-signal";
 import { ticketRead } from "./reads";
@@ -490,7 +491,7 @@ test("an outside update stays well below 10,000 component draws with Files, Tick
   // For each open page, an unchanged outside update draws 0 unchanged regions (<< 10,000).
   for (const page of pages) {
     fireEvent.click(screen.getByRole("button", { name: `open-${page}` }));
-    await act(async () => {});
+    await frames(3);
     resetCounts();
     vi.mocked(rowTokens).mockClear();
 
@@ -506,7 +507,7 @@ test("an outside update stays well below 10,000 component draws with Files, Tick
   // With Files open, a real outside change (new conflict) stays far below 10,000 draws
   // and does not redraw hidden Tickets, Ticket detail, or the unchanged Sidebar.
   fireEvent.click(screen.getByRole("button", { name: "open-files" }));
-  await act(async () => {});
+  await frames(3);
   resetCounts();
   extraConflict = true;
   await act(async () => signal.change());
