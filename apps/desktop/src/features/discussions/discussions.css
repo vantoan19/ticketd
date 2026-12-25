@@ -104,6 +104,10 @@
 .discussion-body > .ui-button {
   align-self: flex-start;
 }
+.discussion-body > [role="alert"] {
+  flex: none;
+  margin-bottom: 16px;
+}
 .discussion-muted {
   margin: 0;
   color: var(--muted-foreground);
@@ -344,6 +348,14 @@ button.discussion-quote:hover {
   align-items: center;
   gap: 8px;
 }
+/* Long names wrap beside the dot; the buttons move down when there is no room. */
+.discussion-requests
+  li:is([data-state="unconfirmed"], [data-state="unanswered"])
+  > [role="status"] {
+  flex: 1 1 10rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .discussion-requests li > .ui-button {
   margin-left: auto;
 }
@@ -399,11 +411,11 @@ button.discussion-quote:hover {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
-  margin-top: -12px;
   padding-left: 32px;
 }
-.discussion-requests + .discussion-results {
-  margin-top: 0;
+/* Only straight under the messages: anything between them keeps its own room. */
+.discussion-messages + .discussion-results {
+  margin-top: -12px;
 }
 .discussion-results:empty {
   display: none;
@@ -414,7 +426,7 @@ button.discussion-quote:hover {
 .discussion-results > .discussion-change-panel {
   grid-column: 1 / -1;
 }
-.discussion-results:has(.discussion-change-panel) {
+.discussion-messages + .discussion-results:has(.discussion-change-panel) {
   margin-top: -8px;
 }
 .discussion-results > .ui-button {
