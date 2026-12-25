@@ -52,8 +52,8 @@ const ZOOM_STEP = 1.2;
 const FOCUS_ZOOM_IN = 1.6;
 /** A lone card must not be blown up to fill the view. */
 const MAX_FIT_ZOOM = 1;
-/** Fit never zooms out past 100%, so card text stays legible; the user pans. */
-const MIN_FIT_ZOOM = GRAPH_ZOOM.fit;
+/** Fit zooms out until the graph is as wide as the canvas; a tall one pans. */
+const MIN_FIT_ZOOM = GRAPH_ZOOM.min;
 /** The container width at which Fit's margins are their full size. */
 const FULL_MARGIN_WIDTH = 1000;
 
@@ -95,8 +95,8 @@ function fitAll(
       ...glideOptions,
     });
   }
-  // Fit never zooms out past 100%, so a tall graph overflows: the view then
-  // opens on its top (fitViewport), not on its middle.
+  // Fit goes by width, so a tall graph overflows: the view then opens on its
+  // top (fitViewport), not on its middle.
   return flow.setViewport(
     fitViewport(
       flow.getNodesBounds(nodes),

@@ -347,6 +347,17 @@ describe("fitViewport", () => {
     ).toEqual({ zoom: 1, x: 24 + (952 - 500) / 2 - 100, y: 52 - 40 });
   });
 
+  it("zooms by width alone, so a tall graph stays legible", () => {
+    const view = fitViewport(
+      { x: 0, y: 0, width: 1190, height: 5000 },
+      size,
+      padding,
+      { min: 0.5, max: 1 },
+    );
+    expect(view.zoom).toBe(952 / 1190);
+    expect(view.y).toBe(52);
+  });
+
   it("aligns a graph wider than the view to its left padding", () => {
     expect(
       fitViewport({ x: 0, y: 0, width: 3000, height: 100 }, size, padding, zoom)
