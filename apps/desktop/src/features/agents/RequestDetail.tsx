@@ -129,7 +129,7 @@ export function RequestDetail({
               {question && (
                 <div className="agent-request-message">
                   <span className="agent-row-you" aria-hidden="true">
-                    <DesktopIcon name="User" />
+                    <DesktopIcon name="UserRound" />
                   </span>
                   <strong>You</strong>
                   {item.work && (

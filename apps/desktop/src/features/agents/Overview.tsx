@@ -299,7 +299,7 @@ function RunningRow({
         onClick={onOpen}
       >
         <span className="agent-row-you" aria-hidden="true">
-          <DesktopIcon name="User" />
+          <DesktopIcon name="UserRound" />
         </span>
         <span className="agent-row-text">
           <strong>{work?.question ?? item.title}</strong>
