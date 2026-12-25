@@ -38,12 +38,16 @@ function RecordPage({ registry, store, width }: Props) {
     canvasWidth: width,
     panelWidth: panel.width,
     mainRef: main,
-    closePanel: () => registry.setPanelOpen(false),
+    setPanelOpen: registry.setPanelOpen,
   });
   return (
     <div onFocusCapture={layout.rememberFocus}>
       <div ref={main} inert={layout.expanded || undefined}>
-        <button type="button" aria-label="Tabs" />
+        <button
+          type="button"
+          aria-label="Tabs"
+          onClick={() => layout.togglePanel()}
+        />
       </div>
       {layout.open && (
         <aside data-tabs-panel="">
@@ -84,22 +88,53 @@ function openTab(store: OwnerTabs, id = "T-9") {
 }
 
 const tabsShow = () => screen.queryByText("New tab") !== null;
+const clickTabs = () =>
+  act(() =>
+    document.querySelector<HTMLElement>('[aria-label="Tabs"]')!.click(),
+  );
 
 describe("Tabs where only one pane fits", () => {
-  test("a record opens on itself, even when it has tabs", () => {
-    const { registry, first, second, show } = setup();
+  test("a record opens on itself, and one click brings its tabs", () => {
+    const { first, second, show } = setup();
     act(() => openTab(first));
     expect(tabsShow()).toBe(true);
     show(second);
     expect(tabsShow()).toBe(false);
-    expect(registry.panelSnapshot().open).toBe(false);
-
     act(() => openTab(second));
     expect(tabsShow()).toBe(true);
     show(first);
     expect(tabsShow()).toBe(false);
-    act(() => registry.setPanelOpen(true));
+    clickTabs();
     expect(tabsShow()).toBe(true);
+    clickTabs();
+    expect(tabsShow()).toBe(false);
+  });
+
+  test("a record that hides Tabs leaves them open for the others", () => {
+    const { registry, first, second, show } = setup();
+    act(() => openTab(first));
+    show(second);
+    expect(registry.panelSnapshot().open).toBe(true);
+    show(second, WIDE);
+    expect(tabsShow()).toBe(true);
+  });
+
+  test("a tab opened on the record shows, though Tabs was already open", () => {
+    const { first, second, show } = setup();
+    act(() => openTab(first));
+    show(second);
+    show(first);
+    expect(tabsShow()).toBe(false);
+    act(() => first.select(first.snapshot().active));
+    expect(tabsShow()).toBe(true);
+  });
+
+  test("a page that measures nothing while hidden keeps to its last width", () => {
+    const { first, second, show } = setup();
+    act(() => openTab(first));
+    show(null, 0);
+    show(second, 0);
+    expect(tabsShow()).toBe(false);
   });
 
   test("a record opens on itself after a restart, once its width is known", () => {
@@ -122,18 +157,17 @@ describe("Tabs where only one pane fits", () => {
   });
 
   test("an empty panel stays when the person opens it on the record", () => {
-    const { registry } = setup();
-    act(() => registry.setPanelOpen(true));
+    setup();
+    clickTabs();
     expect(tabsShow()).toBe(true);
   });
 
   test("a record that comes back on screen opens on itself", () => {
-    const { registry, first, show } = setup();
+    const { first, show } = setup();
     act(() => openTab(first));
     show(null);
     show(first);
     expect(tabsShow()).toBe(false);
-    expect(registry.panelSnapshot().open).toBe(false);
   });
 });
 
@@ -152,7 +186,7 @@ describe("Tabs where both panes fit", () => {
     expect(tabsShow()).toBe(true);
   });
 
-  test("narrowing the window closes an empty panel and keeps focus on the record", () => {
+  test("narrowing the window hides an empty panel and keeps focus on the record", () => {
     const { registry, first, show } = setup({ width: WIDE });
     act(() => registry.setPanelOpen(true));
     act(() => screen.getByText("New tab").focus());
@@ -180,7 +214,7 @@ test("a Chat arrives on its tabs, but never on an empty panel", () => {
       canvasWidth: NARROW,
       panelWidth: panel.width,
       arriveOnTabs: true,
-      closePanel: () => registry.setPanelOpen(false),
+      onHide: () => {},
     });
     return shown && <span>New tab</span>;
   }

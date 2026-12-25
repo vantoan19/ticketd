@@ -20,10 +20,13 @@ const seenSelection = new WeakMap<OwnerTabs, number>();
  * Whether the Tabs panel shows, and whether it fills the only pane. The panel
  * stays open from one main object to the next, but where only one pane fits it
  * would hide the record just opened. There the record comes first, unless the
- * person opened Tabs on it, or opened a tab for it on the way (a page moved from
+ * person opens Tabs on it, or opened a tab for it on the way (a page moved from
  * another window). Narrowing the window keeps a tab in view, never an empty panel.
  *
- * This is decided while rendering, so a panel that won't show never takes focus.
+ * Hiding is local to the record: `open`, which every main object shares, stays as
+ * the person left it, so Tabs is back wherever both panes fit. Call `showHere` with
+ * every control that opens the panel, since `open` may already be true.
+ *
  * Pass `store: null` while the record is off screen.
  */
 export function useTabsPanelShown({
@@ -32,7 +35,7 @@ export function useTabsPanelShown({
   canvasWidth,
   panelWidth,
   arriveOnTabs = false,
-  closePanel,
+  onHide,
 }: {
   store: OwnerTabs | null;
   open: boolean;
@@ -40,7 +43,8 @@ export function useTabsPanelShown({
   panelWidth: number;
   /** Opens a record on its tabs, if it has any, instead of on the record. */
   arriveOnTabs?: boolean;
-  closePanel: () => void;
+  /** The panel left the record on screen because the window became too narrow. */
+  onHide: () => void;
 }) {
   const snapshot = useSyncExternalStore(
     store?.subscribe ?? NOOP_SUBSCRIBE,
@@ -48,38 +52,58 @@ export function useTabsPanelShown({
   );
   const selection = snapshot?.selectionVersion ?? 0;
   const hasTabs = (snapshot?.open.length ?? 0) > 0;
-  const onePane =
-    remainingMainWidth(canvasWidth, true, panelWidth, 0) < MIN_MAIN_WIDTH;
 
   const [last, setLast] = useState<{
     store: OwnerTabs | null;
     open: boolean;
+    selection: number;
+    width: number;
     mayFill: boolean;
-  }>({ store: null, open: false, mayFill: false });
+  }>({ store: null, open: false, selection: 0, width: 0, mayFill: false });
+  // A page measures 0 while it is hidden. Its last width still decides best.
+  const width = canvasWidth > 0 ? canvasWidth : last.width;
+  const onePane =
+    remainingMainWidth(width, true, panelWidth, 0) < MIN_MAIN_WIDTH;
   let mayFill = last.mayFill;
   if (last.store !== store) {
     mayFill =
       store !== null &&
       ((arriveOnTabs && hasTabs) ||
         selection !== (seenSelection.get(store) ?? 0));
-  } else if (open && !last.open) {
+  } else if (
+    (open && !last.open) ||
+    (selection !== last.selection && snapshot?.active)
+  ) {
     mayFill = true;
-  } else if (open && canvasWidth > 0 && !onePane) {
+  } else if (open && width > 0 && !onePane) {
     mayFill = hasTabs;
   }
-  if (last.store !== store || last.open !== open || last.mayFill !== mayFill) {
-    setLast({ store, open, mayFill });
+  if (
+    last.store !== store ||
+    last.open !== open ||
+    last.selection !== selection ||
+    last.width !== width ||
+    last.mayFill !== mayFill
+  ) {
+    setLast({ store, open, selection, width, mayFill });
   }
   const shown = open && (!onePane || mayFill);
 
   useLayoutEffect(() => {
     if (store) seenSelection.set(store, selection);
   }, [store, selection]);
+  const shownFor = useRef<OwnerTabs | null>(null);
   useLayoutEffect(() => {
-    if (store && open && !shown) closePanel();
-  }, [store, open, shown, closePanel]);
+    const before = shownFor.current;
+    shownFor.current = shown ? store : null;
+    if (before && before === store && open && !shown) onHide();
+  }, [store, open, shown, onHide]);
 
-  return { shown, singlePane: shown && onePane };
+  return {
+    shown,
+    singlePane: shown && onePane,
+    showHere: () => setLast((current) => ({ ...current, mayFill: true })),
+  };
 }
 
 export function useRecordTabsLayout({
@@ -88,7 +112,7 @@ export function useRecordTabsLayout({
   canvasWidth,
   panelWidth,
   mainRef,
-  closePanel,
+  setPanelOpen,
   preserveOpenerOnReopen = false,
 }: {
   store: OwnerTabs | null;
@@ -96,7 +120,7 @@ export function useRecordTabsLayout({
   canvasWidth: number;
   panelWidth: number;
   mainRef: RefObject<HTMLElement | null>;
-  closePanel: () => void;
+  setPanelOpen: (open: boolean) => void;
   preserveOpenerOnReopen?: boolean;
 }) {
   const count = useSyncExternalStore(
@@ -107,27 +131,33 @@ export function useRecordTabsLayout({
   const origin = useRef<HTMLElement | null>(null);
   const returnFocus = useRef(false);
   const focusInTabs = useRef(false);
-  const { shown: open, singlePane } = useTabsPanelShown({
+  const {
+    shown: open,
+    singlePane,
+    showHere,
+  } = useTabsPanelShown({
     store,
     open: requested,
     canvasWidth,
     panelWidth,
-    closePanel: () => {
+    onHide: () => {
       returnFocus.current =
-        previous.current.store === store &&
-        focusInTabs.current &&
-        document.activeElement === document.body;
-      closePanel();
+        focusInTabs.current && document.activeElement === document.body;
     },
   });
   const [manuallyExpanded, setManuallyExpanded] = useState(false);
   if (!open && manuallyExpanded) setManuallyExpanded(false);
   const expanded = open && (singlePane || manuallyExpanded);
 
+  function openPanel() {
+    showHere();
+    setPanelOpen(true);
+  }
+
   function restore() {
     if (singlePane) {
       returnFocus.current = true;
-      closePanel();
+      setPanelOpen(false);
     } else {
       setManuallyExpanded(false);
     }
@@ -138,7 +168,7 @@ export function useRecordTabsLayout({
     previous.current = { store, count };
     if (last.store === store && last.count > 0 && count === 0 && open) {
       returnFocus.current = true;
-      closePanel();
+      setPanelOpen(false);
     }
     if (open || !returnFocus.current) return;
     returnFocus.current = false;
@@ -155,12 +185,14 @@ export function useRecordTabsLayout({
     main
       ?.querySelector<HTMLElement>(TABS_TOGGLE)
       ?.focus({ preventScroll: true });
-  }, [store, count, open, mainRef, closePanel]);
+  }, [store, count, open, mainRef, setPanelOpen]);
 
   return {
     open,
     expanded,
     singlePane,
+    openPanel,
+    togglePanel: () => (open ? setPanelOpen(false) : openPanel()),
     restore,
     toggle: expanded ? restore : () => setManuallyExpanded(true),
     rememberFocus: (event: FocusEvent<HTMLElement>) => {

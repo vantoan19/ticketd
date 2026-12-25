@@ -198,7 +198,7 @@ export function TicketDetails({
     canvasWidth: layoutWidth,
     panelWidth,
     mainRef: pane,
-    closePanel: () => mainTabs.registry.setPanelOpen(false),
+    setPanelOpen: mainTabs.registry.setPanelOpen,
   });
   const tabsPanelOpen = tabsLayout.open;
   const tabsExpanded = tabsLayout.expanded;
@@ -475,7 +475,7 @@ export function TicketDetails({
                   {...(ticketMainActive && {
                     tabsOpen: tabsPanelOpen,
                     tabsRunningTerminal,
-                    onToggleTabs: () => mainTabs.registry.togglePanel(),
+                    onToggleTabs: tabsLayout.togglePanel,
                   })}
                 />
                 <div
@@ -583,7 +583,7 @@ export function TicketDetails({
             }
             onToggleExpand={tabsLayout.toggle}
             onRestoreExpanded={tabsLayout.restore}
-            onOpenPanel={() => mainTabs.registry.setPanelOpen(true)}
+            onOpenPanel={tabsLayout.openPanel}
           />
         )}
       </AttachmentOpenInPane.Provider>

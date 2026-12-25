@@ -846,7 +846,7 @@ export function TicketWorkspaceView({
     canvasWidth: planLayoutWidth,
     panelWidth: planPanelWidth,
     mainRef: planMainRef,
-    closePanel: () => mainTabs.registry.setPanelOpen(false),
+    setPanelOpen: mainTabs.registry.setPanelOpen,
     preserveOpenerOnReopen: true,
   });
   const planTabsPanelOpen = planTabsLayout.open;
@@ -1096,7 +1096,7 @@ export function TicketWorkspaceView({
         onToggleDetails: togglePlanDetails,
         tabsOpen: planTabsPanelOpen,
         tabsRunningTerminal: planTabsRunningTerminal,
-        onToggleTabs: () => mainTabs.registry.togglePanel(),
+        onToggleTabs: planTabsLayout.togglePanel,
       })}
     />
   );
@@ -1578,7 +1578,7 @@ export function TicketWorkspaceView({
           returnTo={planTabsLayout.singlePane ? "Plan" : undefined}
           onToggleExpand={planTabsLayout.toggle}
           onRestoreExpanded={planTabsLayout.restore}
-          onOpenPanel={() => mainTabs.registry.setPanelOpen(true)}
+          onOpenPanel={planTabsLayout.openPanel}
         />
       )}
     </div>

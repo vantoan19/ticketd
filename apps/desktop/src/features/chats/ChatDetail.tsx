@@ -2172,27 +2172,24 @@ export function ChatDetail({
   const pendingRestoreRef = useRef<
     "back" | "close" | "return-from-tabs" | "review-draft" | null
   >(null);
-  const closeTabsPanel = () => {
-    tabs.setPanelOpen(false);
-    mainTabs?.registry.setPanelOpen(false);
-  };
   const ticketBeside = Boolean(besideTicket?.reference);
   const ownTabs = useTabsPanelShown({
     store: visible ? tabs : null,
-    open:
-      visible &&
-      !ticketBeside &&
-      (mainTabs ? sharedPanel.open : tabsSnapshot.panelOpen),
+    open: visible && (mainTabs ? sharedPanel.open : tabsSnapshot.panelOpen),
     canvasWidth: layoutWidth,
     panelWidth,
     // The Chats list folds as Tabs opens, so the width on arrival isn't final.
     arriveOnTabs: true,
-    closePanel: () => {
-      if (document.activeElement === document.body)
+    onHide: () => {
+      if (!ticketBeside && document.activeElement === document.body)
         pendingRestoreRef.current = "return-from-tabs";
-      closeTabsPanel();
     },
   });
+  const setTabsPanelOpen = (open: boolean) => {
+    if (open) ownTabs.showHere();
+    tabs.setPanelOpen(open);
+    mainTabs?.registry.setPanelOpen(open);
+  };
   const tabsPanelOpen = visible && (ticketBeside || ownTabs.shown);
   const inspecting = tabsPanelOpen;
   useLayoutEffect(() => {
@@ -2649,7 +2646,7 @@ export function ChatDetail({
   ) {
     pendingRestoreRef.current =
       besideTicket && destination === "return-from-tabs" ? null : destination;
-    closeTabsPanel();
+    setTabsPanelOpen(false);
     besideTicket?.onClose("dismiss");
   }
   function toggleTabsLayout() {
@@ -3293,8 +3290,7 @@ export function ChatDetail({
                   if (besideTicket && tabsPanelOpen) {
                     besideTicket.onClose("dismiss");
                   }
-                  tabs.setPanelOpen(nextOpen);
-                  mainTabs?.registry.setPanelOpen(nextOpen);
+                  setTabsPanelOpen(nextOpen);
                 }}
               >
                 <DesktopIcon name="PanelRight" />
@@ -3515,10 +3511,7 @@ export function ChatDetail({
               id,
               ...(chat?.title && { label: chat.title }),
             },
-            openPanel: () => {
-              tabs.setPanelOpen(true);
-              mainTabs.registry.setPanelOpen(true);
-            },
+            openPanel: () => setTabsPanelOpen(true),
           })}
           emptyState={mainTabs?.extensions.emptyState}
         />
