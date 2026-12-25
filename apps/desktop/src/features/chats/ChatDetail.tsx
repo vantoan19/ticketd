@@ -2031,7 +2031,7 @@ function Conversation({
                     {onDiscussion && (
                       <Button
                         type="button"
-                        variant="paper"
+                        variant="outline"
                         size="control"
                         onClick={onDiscussion}
                       >

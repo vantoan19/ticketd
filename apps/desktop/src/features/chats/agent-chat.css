@@ -444,6 +444,15 @@
   overflow-wrap: anywhere;
 }
 
+/* A card stands a turn's distance from the words above it. */
+.chat-part[data-kind="user"] + .agent-advice-open .agent-issue,
+.chat-part[data-kind="user"] + .agent-issue {
+  margin-top: 32px;
+}
+.chat-turn-unit[data-cut] + .agent-advice-open .agent-issue {
+  margin-top: 4px;
+}
+
 /* Where the composer was, while the Chat waits on the person. */
 .agent-paused {
   display: flex;

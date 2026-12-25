@@ -43,7 +43,7 @@ export function IssueButton({
   return (
     <Button
       type="button"
-      variant={primary ? "default" : "paper"}
+      variant={primary ? "default" : "outline"}
       size="control"
       {...props}
     />

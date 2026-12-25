@@ -1848,10 +1848,7 @@ const TurnView = memo(function TurnView({
     paused,
   } = useAgentChat();
   // An answer cut off before a word has no author to name: the card speaks.
-  const cut =
-    discussion &&
-    paused === "Interrupted" &&
-    !turn.rows.some((each) => each.kind === "response");
+  const cut = discussion && paused === "Interrupted" && !turn.final;
   const asked = turn.ids
     .map((id) => adviceByAnswer?.get(id))
     .find((found) => found !== undefined);
