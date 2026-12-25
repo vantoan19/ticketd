@@ -89,7 +89,8 @@ function Harness({
   const { button, panel, index } = useDocumentDiscussions({
     documentId: "doc",
     title: "Payment retries",
-    reloadKey: "1",
+    // As when the changed Document has been stored.
+    reloadKey: headings.join(),
     body,
     readOnly,
     beforeWrite,
@@ -286,6 +287,8 @@ describe("Document discussions", () => {
     render(<Harness />);
     await open();
     selectText("retried");
+    // jsdom reports the selection itself a moment later, as a browser does.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
     fireEvent.change(screen.getByRole("textbox", { name: "New comment" }), {
       target: { value: "Always?" },
     });

@@ -160,8 +160,10 @@ test("history restores the chosen earlier version", async () => {
   ];
   render(<History />);
 
+  // The version in use is the only one until the kept ones are read.
+  await screen.findByRole("button", { name: /Changed instructions/ });
   fireEvent.click(
-    await screen.findByRole("button", { name: /Earliest kept version/ }),
+    screen.getByRole("button", { name: /Earliest kept version/ }),
   );
   fireEvent.click(screen.getByRole("button", { name: "Restore this version" }));
 

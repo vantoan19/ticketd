@@ -175,6 +175,7 @@ test("describing the job drafts in a Chat, and the draft is reviewed before it i
   expect(value("Name")).toBe("Charge checker");
   expect(value("Instructions")).toBe("Check retries.");
   expect(saves()).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
   expect(screen.getByRole("button", { name: "Back to the Chat" })).toBeTruthy();
 });
 
