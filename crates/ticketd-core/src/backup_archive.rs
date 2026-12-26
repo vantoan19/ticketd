@@ -502,6 +502,19 @@ pub(crate) fn validate_metered(
         let mut query = connection.prepare(&format!(
             "SELECT display_name, locator, size_bytes FROM attachments WHERE kind='local_snapshot'{retained}{downloaded}"
         ))?;
+        // Files an Artifact version opens may no longer be the File's current contents.
+        for (locator, size) in crate::artifacts::retained_locators(connection)? {
+            checked_path(&locator)?;
+            let present = packaged && connection.query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM ticketd_backup_files WHERE (path=?1 OR path=?3) AND size_bytes=?2{held})"),
+                params![locator, size, crate::attachment_cleanup::quarantine_locator(&locator)], |r| r.get::<_, bool>(0)
+            )?;
+            if !present {
+                return Err(Error::Backup(format!(
+                    "missing Artifact member bytes: {locator}; choose a complete backup. Nothing was restored"
+                )));
+            }
+        }
         let mut rows = query.query([])?;
         let mut missing = Vec::new();
         while let Some(row) = rows.next()? {

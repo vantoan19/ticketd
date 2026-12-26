@@ -13,10 +13,11 @@ use ticketd_core as core;
 use ts_rs::{Config, ExportError, TS};
 
 use crate::{
-    BridgeFailure, attachment_commands, automation_commands, browser, chat_commands, chat_reports,
-    chat_view, chats, drive_commands, folder_probe, quick_capture, quick_capture_prefs,
-    restore_points, review_commands, screen_capture, source_commands, sync_commands, terminal,
-    ticket_agents, upgrade_progress, worktree_storage_commands,
+    BridgeFailure, artifact_attempt_commands, artifact_commands, artifact_organize_commands,
+    attachment_commands, automation_commands, browser, chat_commands, chat_reports, chat_view,
+    chats, drive_commands, folder_probe, quick_capture, quick_capture_prefs, restore_points,
+    review_commands, screen_capture, source_commands, sync_commands, terminal, ticket_agents,
+    upgrade_progress, worktree_storage_commands,
 };
 
 fn export_bindings(config: &Config) -> Result<(), ExportError> {
@@ -75,6 +76,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::DocumentSearchResult,
         core::DocumentPatch,
         core::Attachment,
+        core::ArtifactDesignStatus,
         core::TicketFile,
         core::PlanTicketFiles,
         core::AttachmentRevision,
@@ -105,6 +107,73 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::OutcomeTarget,
         core::OutcomeTicket,
         core::TicketDiscussionOrigin,
+    );
+
+    // Artifacts.
+    export!(
+        core::ArtifactView,
+        core::ArtifactAttempt,
+        core::ArtifactAttemptDetail,
+        core::ArtifactLibraryAttempt,
+        artifact_attempt_commands::ArtifactAttemptChoice,
+        artifact_attempt_commands::ArtifactAttemptRetried,
+        artifact_attempt_commands::ArtifactAttemptSaved,
+        core::ArtifactViewVersion,
+        core::ArtifactViewAcceptance,
+        core::ArtifactCleanup,
+        core::ArtifactReleaseOutcome,
+        core::ArtifactVersionCleanup,
+        core::ArtifactCleanupStatus,
+        core::ArtifactProtection,
+        core::ArtifactProtectionCode,
+        core::ArtifactKeptMember,
+        core::ArtifactReleaseStatus,
+        core::ArtifactSaveOptions,
+        artifact_commands::ArtifactSourceInput,
+        artifact_commands::ArtifactSaveInput,
+        artifact_commands::ArtifactEditInput,
+        artifact_commands::ArtifactVersionSave,
+        ticketd_core::ArtifactCard,
+        ticketd_core::ChatArtifact,
+        ticketd_core::ChatArtifactFile,
+        ticketd_core::ArtifactOriginChat,
+        ticketd_core::ArtifactSaveLink,
+        artifact_organize_commands::ArtifactOwnerInput,
+        artifact_organize_commands::ArtifactLinked,
+        artifact_organize_commands::ArtifactLinkTarget,
+        core::ArtifactResolution,
+        core::ArtifactTarget,
+        core::ArtifactCandidate,
+        core::ArtifactPlace,
+        core::ArtifactOlderCount,
+        core::ArtifactOlderFiles,
+        core::ArtifactOlderGroup,
+        core::ArtifactOlderExtra,
+        core::ArtifactOlderStep,
+        core::ArtifactOlderChoice,
+        core::ArtifactProposal,
+        core::ArtifactProposalOwner,
+        core::ArtifactProposalInput,
+        core::ArtifactProposalVersion,
+        core::ArtifactGroupingMember,
+        core::ArtifactGroupingResult,
+        core::ConfirmedGroup,
+        core::GroupStatus,
+        core::ArtifactGroupingUndo,
+        core::UndoneArtifact,
+        core::UndoStatus,
+        core::ArtifactGrouping,
+        core::GroupedArtifact,
+        core::ArtifactViewPin,
+    );
+
+    // The Artifact library.
+    export!(
+        core::ArtifactLibraryQuery,
+        core::ArtifactLibraryPage,
+        core::ArtifactLibraryFilters,
+        core::SpreadsheetContent,
+        core::PresentationContent,
     );
 
     // Sources, GitHub, and refresh events.

@@ -21,6 +21,9 @@ use crate::{Error, TicketWorkAction, Workspace, change_token, format, history};
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 const LABEL_LEN: usize = 80;
 
+/// The actor recorded for the person using the desktop app.
+const PERSON: &str = "Person";
+
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Short labels captured at creation. The id identifies this fact, including
 /// an individual link action when an item is reused.
@@ -152,6 +155,13 @@ pub(crate) fn now(connection: &Connection) -> Result<String, Error> {
 }
 
 impl RecordOrigin {
+    /// Who the Artifact screens name: the Agent, or nobody for the person using ticketd.
+    pub(crate) fn agent(&self) -> Option<String> {
+        self.actor
+            .clone()
+            .filter(|actor| self.channel != Some(OriginChannel::Desktop) || actor != PERSON)
+    }
+
     pub(crate) fn capture(
         connection: &Connection,
         created_at: String,
@@ -177,7 +187,7 @@ impl RecordOrigin {
         let actor = history::clean_agent(agent)
             .or(chat.as_ref().map(|(harness, _, _)| harness.as_str()))
             .or(match channel {
-                Some(OriginChannel::Desktop) => Some("Person"),
+                Some(OriginChannel::Desktop) => Some(PERSON),
                 Some(OriginChannel::Automation) => Some("Automation"),
                 _ => None,
             })

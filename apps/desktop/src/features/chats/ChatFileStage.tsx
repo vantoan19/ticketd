@@ -1,4 +1,10 @@
 import {
+  useSaveAsArtifact,
+  useSaveChatFile,
+} from "@/features/artifacts/save-as-artifact";
+import type { ChatArtifactFile } from "@/lib/api/artifacts";
+import type { Attachment } from "@/lib/api/attachments";
+import {
   useCallback,
   memo,
   useEffect,
@@ -294,6 +300,7 @@ function WorkspaceStage({
                 Download version
               </Button>
             )}
+            <SaveWorkspaceFile file={file} />
             <Button
               type="button"
               variant="ghost"
@@ -458,6 +465,28 @@ function SnapshotStage({
   );
 }
 
+/** "Save as Artifact…" of a File ticketd already keeps. */
+function SaveWorkspaceFile({ file }: { file: Attachment }) {
+  const save = useSaveAsArtifact()(file);
+  if (!save) return null;
+  return (
+    <Button type="button" variant="ghost" size="compact" onClick={save}>
+      Save as Artifact…
+    </Button>
+  );
+}
+
+/** "Save as Artifact…" in a File's toolbar, where the app can save one. */
+function SaveChatFile({ file }: { file: ChatArtifactFile }) {
+  const save = useSaveChatFile()(file);
+  if (!save) return null;
+  return (
+    <Button type="button" variant="ghost" size="compact" onClick={save}>
+      Save as Artifact…
+    </Button>
+  );
+}
+
 function SentStage({
   chatId,
   tab,
@@ -479,12 +508,15 @@ function SentStage({
     <InsetStage
       path={tab.file.name || tab.title}
       action={
-        <FileAction
-          actionKey={`sent:${chatId}:${tab.key}`}
-          label="Export…"
-          verb={`export “${tab.file.name}”`}
-          onClick={() => client.exportAttachment(chatId, tab.file)}
-        />
+        <>
+          <SaveChatFile file={{ kind: "sent", id: tab.file.id }} />
+          <FileAction
+            actionKey={`sent:${chatId}:${tab.key}`}
+            label="Export…"
+            verb={`export “${tab.file.name}”`}
+            onClick={() => client.exportAttachment(chatId, tab.file)}
+          />
+        </>
       }
     >
       {!result ? (
@@ -554,6 +586,7 @@ function DiffStage({
               </span>
             </span>
           )}
+          <SaveChatFile file={{ kind: "path", path: tab.path }} />
           <FileAction
             actionKey={`diff:${chatId}:${tab.key}`}
             label="Open externally"
@@ -596,7 +629,9 @@ function LocalImageStage({
   );
   const { result, retry, attempt } = useStageRead(read, "load the image");
   return (
-    <InsetStage>
+    <InsetStage
+      action={<SaveChatFile file={{ kind: "path", path: tab.path }} />}
+    >
       {!result ? (
         <PreviewLoading />
       ) : "failure" in result ? (

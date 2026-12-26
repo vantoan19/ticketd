@@ -1,3 +1,4 @@
+import { LinkedArtifacts } from "@/features/artifacts/organize/LinkedArtifacts";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { ChevronDown, ChevronUp } from "@/lib/icons";
 import { Alert, AlertActions, AlertDescription } from "@/components/ui/alert";
@@ -693,6 +694,11 @@ export function TicketPage({
           )}
           {runs}
           {files}
+          {active && (
+            <LinkedArtifacts
+              owner={{ kind: "ticket", record: ticket.reference }}
+            />
+          )}
         </div>
       </RailPlacement>
     ),

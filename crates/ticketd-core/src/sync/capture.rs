@@ -25,6 +25,7 @@ pub enum RecordKind {
     TicketTagLayout,
     TicketTagAppearance,
     AttachmentTags,
+    Artifact,
     Ticket,
     Document,
     WorkspaceInstructions,
@@ -45,6 +46,7 @@ impl RecordKind {
             Self::TicketTagLayout => "ticket_tag_layout",
             Self::TicketTagAppearance => "ticket_tag_appearance",
             Self::AttachmentTags => "attachment_tags",
+            Self::Artifact => "artifact",
             Self::Document => "document",
             Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plan",
@@ -66,6 +68,7 @@ impl FromSql for RecordKind {
             "ticket_tag_layout" => Ok(Self::TicketTagLayout),
             "ticket_tag_appearance" => Ok(Self::TicketTagAppearance),
             "attachment_tags" => Ok(Self::AttachmentTags),
+            "artifact" => Ok(Self::Artifact),
             "document" => Ok(Self::Document),
             "workspace_instructions" => Ok(Self::WorkspaceInstructions),
             "plan" => Ok(Self::Plan),
@@ -157,27 +160,56 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
         if !exists {
             continue;
         }
-        let kind = kind.as_str();
-        // An upsert, not INSERT OR REPLACE: a conflict clause on the statement that
-        // fired the trigger (INSERT OR IGNORE INTO ticket_tags) would override it.
-        let mark = |row: &str| mark(kind, row, owner);
-        // Delivering a due reminder is this device's inbox state, not a change to the reminder.
-        let update = if table == "ticket_reminders" {
-            "UPDATE OF due_at"
-        } else {
-            "UPDATE"
-        };
-        for (name, event, marks) in [
-            ("insert", "INSERT", mark("NEW")),
-            ("update", update, mark("OLD") + &mark("NEW")),
-            ("delete", "DELETE", mark("OLD")),
-        ] {
-            connection.execute_batch(&format!(
-                "CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_{name} AFTER {event} ON \"{table}\"
-                 WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {marks} END;"
-            ))?;
-        }
+        capture_table(connection, table, kind, owner)?;
     }
+    Ok(())
+}
+
+/// The triggers that mark the record owning a row of `table` dirty. A named migration that
+/// adds a synced table calls this for it.
+pub(crate) fn capture_table(
+    connection: &Connection,
+    table: &str,
+    kind: RecordKind,
+    owner: &str,
+) -> Result<(), Error> {
+    let kind = kind.as_str();
+    // An upsert, not INSERT OR REPLACE: a conflict clause on the statement that
+    // fired the trigger (INSERT OR IGNORE INTO ticket_tags) would override it.
+    let mark = |row: &str| mark(kind, row, owner);
+    // Delivering a due reminder is this device's inbox state, not a change to the reminder.
+    let update = if table == "ticket_reminders" {
+        "UPDATE OF due_at"
+    } else {
+        "UPDATE"
+    };
+    for (name, event, marks) in [
+        ("insert", "INSERT", mark("NEW")),
+        ("update", update, mark("OLD") + &mark("NEW")),
+        ("delete", "DELETE", mark("OLD")),
+    ] {
+        connection.execute_batch(&format!(
+            "CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_{name} AFTER {event} ON \"{table}\"
+             WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {marks} END;"
+        ))?;
+    }
+    Ok(())
+}
+
+/// Acceptances name their Artifact only through the version, and are only ever added.
+pub(crate) fn capture_artifact_acceptances(connection: &Connection) -> Result<(), Error> {
+    let kind = RecordKind::Artifact.as_str();
+    connection.execute_batch(&format!(
+        "CREATE TRIGGER sync_capture_artifact_acceptances_insert AFTER INSERT ON artifact_acceptances
+         WHEN (SELECT applying FROM sync_capture) = 0
+         BEGIN
+           UPDATE sync_capture SET marks = marks + 1;
+           INSERT INTO sync_dirty (kind, id, mark) VALUES ('{kind}',
+             (SELECT artifact_id FROM artifact_versions WHERE id = NEW.version_id),
+             (SELECT marks FROM sync_capture))
+           ON CONFLICT(kind, id) DO UPDATE SET mark = excluded.mark;
+         END;"
+    ))?;
     Ok(())
 }
 

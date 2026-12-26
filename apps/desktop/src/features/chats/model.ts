@@ -1,3 +1,4 @@
+import type { TurnSaves } from "@/features/artifacts/chat/TurnArtifactCards";
 import type {
   LinkedRecord,
   ChatSummary,
@@ -654,6 +655,8 @@ export type Turn = {
    * stretches between the notes. The last stretch of a running turn is ongoing.
    */
   blocks: TurnBlock[];
+  /** Which Artifact saves belong here. */
+  saves?: TurnSaves;
   /** The turn's last response, when no step follows it. */
   final?: ViewResponse;
   /** Why the turn stopped: stopped, quit or failed. */
@@ -1168,6 +1171,13 @@ export function turns(
         net ??
         turnRows.flatMap((row) => (row.kind === "record" ? [row.change] : [])),
       blocks: stretchesOf(turnRows, ongoing && !unconfirmed),
+      ...(part.turnId && {
+        saves: {
+          turnId: part.turnId,
+          ...(part.steer && part.started && { after: part.started }),
+          ...(part.until && { until: part.until }),
+        },
+      }),
       ...(final && { final }),
       ...(marker && { marker }),
       ...(plan && planUnfinished(plan) && { plan }),

@@ -57,6 +57,7 @@ import {
   paletteTickets,
   renderBulk,
   setupAppTestLifecycle,
+  openFiles,
 } from "./app-test-harness";
 import { watchPlanHeaderWidth } from "@/test/narrow-plan-header";
 
@@ -1772,7 +1773,10 @@ test.each([
       return bridgeDefault(command, args);
     });
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name }));
+    if (name === "Files") {
+      await screen.findByRole("button", { name: "Artifacts" });
+      await openFiles();
+    } else fireEvent.click(await screen.findByRole("button", { name }));
     const heading = await screen.findByRole("heading", { name });
     const header = heading.closest("header")!;
     const count = () =>
@@ -2164,7 +2168,8 @@ test.each(["All tickets", "Plans", "Documents", "Files"] as const)(
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
-    fireEvent.click(screen.getByRole("button", { name }));
+    if (name === "Files") await openFiles();
+    else fireEvent.click(screen.getByRole("button", { name }));
     await act(async () => {});
     const header = screen.getByRole("heading", { name }).closest("header")!;
     const countHost =
@@ -2568,7 +2573,7 @@ test("Document History and Attachment Cleanup return keyboard focus to their mou
   await screen.findByRole("dialog", { name: "History" });
   await user.keyboard("{Escape}");
   await vi.waitFor(() => expect(document.activeElement).toBe(actions));
-  await user.click(screen.getByRole("button", { name: "Files" }));
+  await openFiles();
   await user.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: file.display_name });
   const more = screen.getByRole("button", { name: "More library actions" });
@@ -2738,7 +2743,7 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
     return bridgeDefault(command, args);
   }, bridge.invoke);
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Files" }));
+  await openFiles();
   await user.click(await screen.findByRole("radio", { name: "Recent" }));
   await user.click(
     await screen.findByRole("button", { name: file.display_name }),

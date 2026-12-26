@@ -1,0 +1,136 @@
+// @vitest-environment jsdom
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, test, vi } from "vitest";
+import { TestReads } from "@/lib/workspace-reads/testing";
+import { artifactView } from "../organize/test-fixtures";
+import { ArtifactPageNavigation } from "./artifact-open";
+import { ArtifactTabStage } from "./ArtifactTabStage";
+
+afterEach(() => {
+  cleanup();
+  clearMocks();
+});
+
+test("Expand opens the page at the tab's Artifact and version, out of the library's way", async () => {
+  mockIPC((command) => {
+    if (command === "artifact_open")
+      return { ...artifactView, artifact_type: "file", files: [] };
+    if (command === "artifact_versions") return [];
+    return null;
+  });
+  const page = vi.fn();
+  render(
+    <TestReads>
+      <ArtifactPageNavigation value={page}>
+        <ArtifactTabStage
+          id={artifactView.id}
+          version={artifactView.version_id}
+          onVersion={() => {}}
+        />
+      </ArtifactPageNavigation>
+    </TestReads>,
+  );
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Expand Artifact" }),
+  );
+  expect(page).toHaveBeenCalledWith({
+    id: artifactView.id,
+    version: artifactView.version_id,
+    entry: undefined,
+    expanded: true,
+  });
+});
+
+const savedVersion = {
+  id: "version-1",
+  number: 1,
+  current: false,
+  saved_at: "2026-12-18T10:00:00Z",
+  saved_by: null,
+  device: null,
+  note: null,
+  restored_from: null,
+  approvals: [],
+  removed: false,
+  contender: false,
+  shared_base: false,
+  draft_base: null,
+  passed_over: [],
+};
+
+test("Two waiting handoffs are said in the tab, and their shared start opens as that version", async () => {
+  mockIPC((command) => {
+    if (command === "artifact_open")
+      return {
+        ...artifactView,
+        artifact_type: "file",
+        files: [],
+        unresolved: true,
+        version_id: "version-2a",
+        number: 2,
+      };
+    if (command === "artifact_versions")
+      return [
+        { ...savedVersion, id: "version-2a", number: 2, contender: true },
+        { ...savedVersion, id: "version-2b", number: 2, contender: true },
+        { ...savedVersion, shared_base: true },
+      ];
+    return null;
+  });
+  const page = vi.fn();
+  const onVersion = vi.fn();
+  render(
+    <TestReads>
+      <ArtifactPageNavigation value={page}>
+        <ArtifactTabStage id={artifactView.id} onVersion={onVersion} />
+      </ArtifactPageNavigation>
+    </TestReads>,
+  );
+  await screen.findByText("2 handoffs started from v1");
+  await userEvent.click(screen.getByRole("button", { name: "Choose one" }));
+  expect(page).toHaveBeenCalledWith(expect.objectContaining({ choose: true }));
+
+  await userEvent.click(screen.getByRole("button", { name: "Version 2" }));
+  await userEvent.click(
+    await screen.findByRole("menuitemradio", { name: "v1" }),
+  );
+  expect(onVersion).toHaveBeenCalledWith("version-1");
+});
+
+test("A File picked in the details opens in the tab, and leads back", async () => {
+  const file = (name: string, primary: boolean) => ({
+    name,
+    role: "file",
+    primary,
+    file_id: name,
+    filename: name,
+    size_bytes: 2,
+    locator: `file-${name}`,
+    target: null,
+    missing: null,
+  });
+  mockIPC((command) => {
+    if (command === "artifact_open")
+      return {
+        ...artifactView,
+        artifact_type: "file",
+        files: [file("index.bin", true), file("coast.bin", false)],
+      };
+    if (command === "artifact_versions") return [savedVersion];
+    return null;
+  });
+  render(
+    <TestReads>
+      <ArtifactTabStage id={artifactView.id} onVersion={() => {}} />
+    </TestReads>,
+  );
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Artifact details" }),
+  );
+  await userEvent.click(screen.getByRole("button", { name: /coast\.bin/ }));
+  await screen.findByText("coast.bin · v1");
+  await userEvent.click(screen.getByRole("button", { name: "Preview" }));
+  expect(screen.queryByText("coast.bin · v1")).toBeNull();
+});

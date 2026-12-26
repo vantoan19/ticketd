@@ -54,6 +54,25 @@ export function bridgeDefault(
         trashed_guide: null,
         topics: [],
       };
+    case "artifact_attempts":
+    case "artifact_library_attempts":
+    case "chat_artifacts":
+      return [];
+    case "artifact_library":
+      return { entries: [], total: 0 };
+    case "artifact_library_filters":
+      return {
+        authors: [],
+        by_person: false,
+        tags: [],
+        tickets: [],
+        plans: [],
+        projects: [],
+      };
+    case "artifact_older_count":
+      return { files: 0, grouped: 0 };
+    case "artifact_card":
+      return null;
     case "retry_workspace_open":
       return null;
     case "workspace_upgrade_state":
@@ -87,6 +106,7 @@ export function bridgeDefault(
         files: [],
       };
     case "plan_record_feed":
+    case "linked_artifacts":
       return [];
     case "plan_evidence_page":
       return { items: [], total: 0, proof: [], pull_requests: [] };

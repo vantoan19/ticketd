@@ -1,9 +1,58 @@
 //! Shared ticket workflows for the desktop and CLI.
 pub mod agent_skills;
 pub mod harnesses;
+mod office;
 pub mod terminal_ipc;
 pub use search::{
     MetadataSelection, TicketMetadata, TicketMetadataPage, TicketRowPage, TicketWithUpdate,
+};
+mod artifact_discovery;
+mod artifact_heads;
+mod artifact_library;
+mod artifact_links;
+mod artifacts;
+pub use artifact_discovery::{
+    ArtifactDiscovery, ArtifactLookup, ArtifactLookupOutcome, ArtifactMatch, ArtifactMatchKind,
+};
+pub use artifact_library::{
+    ArtifactLibraryAttempt, ArtifactLibraryEntry, ArtifactLibraryFilters, ArtifactLibraryPage,
+    ArtifactLibraryQuery, ArtifactLibraryView, ArtifactPlanLink, ArtifactProject,
+    ArtifactThumbnail, ArtifactTicketLink,
+};
+pub use artifact_links::{
+    ArtifactCandidate, ArtifactOwner, ArtifactPin, ArtifactPlace, ArtifactReference,
+    ArtifactReferenceOwner, ArtifactResolution, ArtifactTarget, LinkedArtifact,
+};
+pub use artifacts::grouping::{
+    ArtifactGrouping, ArtifactGroupingMember, ArtifactGroupingPlan, ArtifactGroupingResult,
+    ArtifactGroupingUndo, ArtifactProposal, ArtifactProposalInput, ArtifactProposalOwner,
+    ArtifactProposalVersion, ArtifactSuggestionScope, ArtifactSuggestions, ConfirmedGroup,
+    GroupStatus, GroupedArtifact, UndoStatus, UndoneArtifact,
+};
+pub use artifacts::older::{
+    ArtifactOlderChoice, ArtifactOlderCount, ArtifactOlderExtra, ArtifactOlderFiles,
+    ArtifactOlderGroup, ArtifactOlderStep,
+};
+pub use artifacts::{
+    ARTIFACT_DESIGN_MEMBER, ArtifactAttempt, ArtifactAttemptAdd, ArtifactAttemptDetail,
+    ArtifactAttemptFinish, ArtifactAttemptPart, ArtifactAttemptReason, ArtifactAttemptState,
+    ArtifactAttemptTarget, ArtifactDesign, ArtifactDesignStatus, DesignDestination, DesignFlow,
+    DesignScreen, DesignState, NewArtifactAttempt,
+};
+pub use artifacts::{
+    Artifact, ArtifactAcceptance, ArtifactAvailability, ArtifactCleanup, ArtifactCleanupStatus,
+    ArtifactConflict, ArtifactContinuation, ArtifactEdit, ArtifactHistoryEntry, ArtifactKeptMember,
+    ArtifactListing, ArtifactMember, ArtifactProtection, ArtifactProtectionCode, ArtifactRelease,
+    ArtifactReleaseOutcome, ArtifactReleaseStatus, ArtifactReview, ArtifactRevision, ArtifactSave,
+    ArtifactSaveLink, ArtifactSaveOptions, ArtifactSaveStatus, ArtifactSource, ArtifactStart,
+    ArtifactType, ArtifactVersion, ArtifactVersionCleanup, ArtifactView, ArtifactViewAcceptance,
+    ArtifactViewApproval, ArtifactViewFile, ArtifactViewLink, ArtifactViewPin, ArtifactViewVersion,
+    MissingArtifactMember, NewArtifact, NewArtifactMember,
+};
+pub use office::{
+    Deck, DeckCrop, DeckFill, DeckLine, DeckParagraph, DeckPicture, DeckRun, DeckShape, DeckSlide,
+    DeckStop, DeckText, PresentationContent, Sheet, SpreadsheetContent, read_presentation,
+    read_spreadsheet,
 };
 mod agent_memory;
 pub use agent_memory::{
@@ -227,10 +276,10 @@ mod attachments;
 mod upload_destination;
 mod versions;
 pub use attachment_previews::{
-    AttachmentHtmlBundle, AttachmentHtmlEntry, AttachmentHtmlPreview, AttachmentHtmlSession,
-    AttachmentMedia, AttachmentPreview, HTML_PREVIEW_BYTES, HTML_PREVIEW_ENTRY, PDF_PREVIEW_BYTES,
-    PreviewStatus, PreviewUsage, PreviewUse, TEXT_EXCERPT_BYTES, TEXT_TAIL_BYTES, TEXT_WHOLE_BYTES,
-    TextExcerpt, TextScope,
+    ArtifactAttemptHtmlSession, ArtifactHtmlSession, AttachmentHtmlBundle, AttachmentHtmlEntry,
+    AttachmentHtmlPreview, AttachmentHtmlSession, AttachmentMedia, AttachmentPreview,
+    HTML_PREVIEW_BYTES, HTML_PREVIEW_ENTRY, PDF_PREVIEW_BYTES, PreviewStatus, PreviewUsage,
+    PreviewUse, TEXT_EXCERPT_BYTES, TEXT_TAIL_BYTES, TEXT_WHOLE_BYTES, TextExcerpt, TextScope,
 };
 pub use upload_destination::{AttachmentUploadDestination, GoogleSignIn};
 pub use versions::{RecordKind, Version, VersionSummary};
@@ -297,6 +346,9 @@ pub use chat_suggestions::{ChatSuggestion, SuggestedTicket};
 pub use chats::addressing::{
     AddressedInput, Addressing, ChatContextReceipt, ChatSettledResult, ContextSection,
     ContextSectionKind, SessionModel,
+};
+pub use chats::artifacts::{
+    ArtifactCard, ArtifactOriginChat, ChatArtifact, ChatArtifactFile, ChatFileCopy,
 };
 pub use chats::journal::{
     ChatJournal, ChatJournalCutoff, JournaledChatBatch, SettledChatJournalCutoff,
@@ -367,6 +419,8 @@ pub enum Error {
     Drive(#[from] drive::DriveError),
     #[error("attachment: {0}")]
     Attachment(String),
+    #[error("artifact: {0}")]
+    Artifact(String),
     /// A published upload folder whose recovery record cannot be used. Its bytes are kept.
     #[error(
         "attachment: damaged upload {id} ({reason}). Its files were kept; repair or remove the folder named {id} in the Workspace's attachments folder, then try again"

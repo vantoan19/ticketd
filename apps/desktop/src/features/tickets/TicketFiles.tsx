@@ -1,3 +1,4 @@
+import { useSaveAsArtifact } from "@/features/artifacts/save-as-artifact";
 import {
   useCallback,
   useId,
@@ -119,6 +120,7 @@ export function TicketFiles({
   };
   const fileFocus = () => document.getElementById(id) ?? addTrigger ?? null;
   const { copyLink, exportFile } = useFileActions();
+  const saveAsArtifact = useSaveAsArtifact();
   const detaching = useDetachFile({
     ticket,
     state: files,
@@ -132,6 +134,7 @@ export function TicketFiles({
     rename: () => openFile(file, "rename"),
     ...(!readOnly && { replace: () => openFile(file, "replace") }),
     copyLink: () => copyLink(file),
+    saveAsArtifact: saveAsArtifact(file),
     ...(file.kind === "local_snapshot" && {
       exportFile: { run: () => exportFile(file) },
     }),
