@@ -36,7 +36,8 @@ import {
   type StageKeys,
 } from "./PdfStage";
 import { PreviewLoading, PreviewState, RetryActions } from "./PreviewState";
-import { SVG_LIMIT, SvgStage } from "./SvgStage";
+import { drawnFromSvg } from "./preview-places";
+import { SvgStage } from "./SvgStage";
 import { TextStage } from "./TextStage";
 import { UnsupportedPreview } from "./UnsupportedPreview";
 import { extensionLabel, fileType } from "./file-words";
@@ -515,13 +516,7 @@ export function PreviewStage({
         placing={htmlPlacing}
       />
     );
-  } else if (
-    info?.text &&
-    file &&
-    !info.text.partial &&
-    info.text.total_bytes <= SVG_LIMIT &&
-    /\.svg$/i.test(file.original_filename)
-  ) {
+  } else if (file && drawnFromSvg(preview)) {
     // An SVG is a picture, drawn as an image (never as a document).
     pictureShown = true;
     body = (
