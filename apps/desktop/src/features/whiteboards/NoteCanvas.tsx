@@ -1,4 +1,4 @@
-import { memo, useMemo } from "react";
+import { memo, useMemo, useRef } from "react";
 import {
   ReactFlow,
   SelectionMode,
@@ -8,28 +8,42 @@ import {
   type ReactFlowProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/base.css";
-import type { Note } from "./api";
-import { estimatedHeight, ZOOM, type View } from "./board-view";
+import type { Note, NoteChange } from "./api";
+import { estimatedHeight, snapped, ZOOM, type View } from "./board-view";
 import { NoteCard } from "./NoteCard";
+import { NoteWriter } from "./NoteWriter";
 
 /** How a note that was just added comes in. */
 export type Fresh = { id: string; fx: number; fy: number; soft: boolean };
+
+/** The note being written in place, and what writing it does. */
+export type Writer = {
+  id: string;
+  pictures: string;
+  text: string;
+  onChange: (text: string) => void;
+  onDone: () => void;
+};
 
 type NoteData = {
   note: Note;
   selected: boolean;
   focused: boolean;
+  aimed: boolean;
   grip: boolean;
   fresh: Fresh | null;
+  writer: Writer | null;
+  onResize: (note: Note, event: React.PointerEvent) => void;
 };
 type NoteNode = Node<NoteData, "note">;
 
 const Card = memo(function Card({ data }: NodeProps<NoteNode>) {
-  const { note, selected, focused, grip, fresh } = data;
+  const { note, selected, focused, aimed, grip, fresh, writer } = data;
   return (
     <div
       className="wb-node"
       data-note={note.id}
+      data-aimed={aimed || undefined}
       data-fresh={fresh ? (fresh.soft ? "soft" : "") : undefined}
       style={
         fresh
@@ -42,8 +56,17 @@ const Card = memo(function Card({ data }: NodeProps<NoteNode>) {
       tabIndex={focused ? 0 : -1}
     >
       {/* The node places the card; the card itself sits at the node's origin. */}
-      <NoteCard note={{ ...note, x: 0, y: 0 }} selected={selected} />
-      {grip && <i className="wb-grip" />}
+      <NoteCard
+        note={{ ...note, x: 0, y: 0 }}
+        selected={selected}
+        writer={writer && <NoteWriter {...writer} />}
+      />
+      {grip && (
+        <i
+          className="wb-grip nodrag nopan"
+          onPointerDown={(event) => data.onResize(note, event)}
+        />
+      )}
     </div>
   );
 });
@@ -51,8 +74,8 @@ const Card = memo(function Card({ data }: NodeProps<NoteNode>) {
 const NODE_TYPES = { note: Card };
 
 /**
- * Scratchpad's desk and the open board are this one canvas: fixed on the card,
- * moved and selected on when open. Only the notes in sight are drawn.
+ * Scratchpad's desk and every open board are this one canvas: fixed on the card,
+ * moved, selected on and arranged when open. Only the notes in sight are drawn.
  */
 export function NoteCanvas({
   notes,
@@ -62,32 +85,75 @@ export function NoteCanvas({
   selection,
   onSelection,
   focused,
+  aimed,
   fresh,
+  writer,
   heights,
   onHeights,
   onOpen,
+  onPlace,
+  onShow,
+  onMoved,
 }: {
   notes: readonly Note[];
   view: View;
   onView: (view: View) => void;
-  /** `card` is Scratchpad's card in the gallery. */
-  mode: "card" | "select" | "hand";
+  /** `card` is Scratchpad's card in the gallery; `note` places a note. */
+  mode: "card" | "select" | "hand" | "note";
   selection: ReadonlySet<string>;
   onSelection: (selection: ReadonlySet<string>) => void;
   focused: string | null;
+  /** The notes a right-click menu acts on without selecting them. */
+  aimed: ReadonlySet<string>;
   fresh: Fresh | null;
+  writer: Writer | null;
   /** Each drawn note's height, for framing and for the bar over a selection. */
   heights: ReadonlyMap<string, number>;
   onHeights: (measured: [string, number][]) => void;
   /** A click on the card: the note, or the desk around it. */
   onOpen: (noteId: string | null) => void;
+  /** A click with the note tool, at a screen point. */
+  onPlace: (point: { clientX: number; clientY: number }) => void;
+  /** Where a drag or resize has notes now, and where it left them. */
+  onShow: (changes: NoteChange[]) => void;
+  onMoved: (changes: NoteChange[], saved: readonly Note[]) => void;
 }) {
   const single = selection.size === 1;
+  // What a drag or resize started from: the way back.
+  const saved = useRef<readonly Note[]>(notes);
+  const dragging = useRef<Map<string, NoteChange>>(new Map());
+  const zoom = view.z;
+  const resize = (note: Note, down: React.PointerEvent) => {
+    if (down.button) return;
+    down.preventDefault();
+    down.stopPropagation();
+    const before = notes;
+    const at = (event: PointerEvent) => [
+      {
+        id: note.id,
+        width: Math.round(
+          Math.min(
+            560,
+            Math.max(160, note.width + (event.clientX - down.clientX) / zoom),
+          ),
+        ),
+      },
+    ];
+    const move = (event: PointerEvent) => onShow(at(event));
+    const up = (event: PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      onMoved(at(event), before);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
   const nodes = useMemo(
     () =>
       notes.map((note): NoteNode => {
         const selected = selection.has(note.id);
         const height = heights.get(note.id);
+        const written = writer?.id === note.id ? writer : null;
         return {
           id: note.id,
           type: "note",
@@ -96,10 +162,15 @@ export function NoteCanvas({
             note,
             selected,
             focused: focused === note.id,
-            grip: selected && single && mode !== "card",
+            aimed: aimed.has(note.id),
+            grip: selected && single && !written && mode === "select",
             fresh: fresh?.id === note.id ? fresh : null,
+            writer: written,
+            onResize: resize,
           },
           selected,
+          draggable: mode === "select" && !written,
+          ...(written && { zIndex: 3 }),
           initialWidth: note.width,
           initialHeight: estimatedHeight(note),
           ...(height !== undefined && {
@@ -109,11 +180,25 @@ export function NoteCanvas({
           handles: [],
         };
       }),
-    [notes, selection, single, focused, fresh, mode, heights],
+    // `resize` reads this render's notes and zoom, which are dependencies.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      notes,
+      selection,
+      single,
+      focused,
+      aimed,
+      fresh,
+      mode,
+      writer,
+      heights,
+      zoom,
+    ],
   );
 
   const changed = (changes: NodeChange<NoteNode>[]) => {
     const measured: [string, number][] = [];
+    const moved: { id: string; x: number; y: number }[] = [];
     let selected: Set<string> | undefined;
     for (const change of changes) {
       if (change.type === "dimensions" && change.dimensions) {
@@ -123,10 +208,23 @@ export function NoteCanvas({
         selected ??= new Set(selection);
         if (change.selected) selected.add(change.id);
         else selected.delete(change.id);
+      } else if (change.type === "position" && change.position) {
+        if (change.dragging) moved.push({ id: change.id, ...change.position });
       }
     }
     if (measured.length) onHeights(measured);
     if (selected) onSelection(selected);
+    if (moved.length) {
+      if (!dragging.current.size) saved.current = notes;
+      const places = snapped(moved, saved.current);
+      for (const place of places) dragging.current.set(place.id, place);
+      onShow(places);
+    }
+  };
+  const dropped = () => {
+    if (!dragging.current.size) return;
+    onMoved([...dragging.current.values()], saved.current);
+    dragging.current = new Map();
   };
 
   const card = mode === "card";
@@ -150,13 +248,18 @@ export function NoteCanvas({
         zoomOnPinch: true,
         preventScrolling: true,
         onNodeClick: (event, node) => {
-          if (
+          if (mode === "note") onPlace(event);
+          else if (
             mode === "select" &&
+            writer?.id !== node.id &&
             !(event.shiftKey || event.metaKey || event.ctrlKey)
           )
             onSelection(new Set([node.id]));
         },
-        onPaneClick: () => onSelection(new Set()),
+        onPaneClick: (event) => {
+          if (mode === "note") onPlace(event);
+          else onSelection(new Set());
+        },
       };
   return (
     <ReactFlow<NoteNode>
@@ -170,6 +273,10 @@ export function NoteCanvas({
         if (!card) onView({ x, y, z: zoom });
       }}
       onNodesChange={changed}
+      onNodeDragStop={dropped}
+      onSelectionDragStop={dropped}
+      nodeDragThreshold={3}
+      autoPanOnNodeDrag={false}
       minZoom={ZOOM.min}
       maxZoom={ZOOM.max}
       zoomOnDoubleClick={false}
@@ -179,7 +286,6 @@ export function NoteCanvas({
       selectionKeyCode={null}
       deleteKeyCode={null}
       panActivationKeyCode={null}
-      nodesDraggable={false}
       nodesConnectable={false}
       nodesFocusable={false}
       disableKeyboardA11y

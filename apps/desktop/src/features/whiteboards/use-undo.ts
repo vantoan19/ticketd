@@ -1,53 +1,83 @@
 import { useRef, useState } from "react";
-import { whiteboardApi } from "./api";
+import { toFailure } from "@/lib/api/bridge-failure";
+import { whiteboardApi, type NoteChange } from "./api";
 
 /**
  * One of the person's own steps on a board. A later change adds its kind here
  * and its inverse in `apply`.
  */
-export type Step = { kind: "add-note"; noteId: string };
+export type Step =
+  | { kind: "add"; noteIds: string[] }
+  | { kind: "remove"; noteIds: string[] }
+  | { kind: "change"; before: NoteChange[]; after: NoteChange[] };
 
 /** Takes a step back (`undo`) or does it again. */
-function apply(step: Step, undo: boolean) {
-  switch (step.kind) {
-    case "add-note":
-      return whiteboardApi.setWithdrawn(step.noteId, undo);
-  }
+async function apply(step: Step, undo: boolean) {
+  if (step.kind === "change")
+    return void (await whiteboardApi.change(undo ? step.before : step.after));
+  for (const id of step.noteIds)
+    await whiteboardApi.setWithdrawn(id, (step.kind === "add") === undo);
 }
 
-/** This window's undo and redo: only what the person did here. */
-export function useUndo(done: () => void, failed: (error: unknown) => void) {
-  const stacks = useRef<{ undo: Step[]; redo: Step[] }>({ undo: [], redo: [] });
-  const [depth, setDepth] = useState({ undo: 0, redo: 0 });
+type Stacks = { undo: Step[]; redo: Step[] };
+
+/** This window's undo and redo, board by board: only what the person did here. */
+export function useUndo(
+  boardId: string,
+  done: () => void,
+  failed: (error: unknown) => void,
+) {
+  const boards = useRef(new Map<string, Stacks>());
+  // What the buttons read; the stacks themselves are for the handlers.
+  const [depths, setDepths] = useState<
+    Record<string, { undo: number; redo: number }>
+  >({});
+  const of = (id: string) => {
+    let stacks = boards.current.get(id);
+    if (!stacks) boards.current.set(id, (stacks = { undo: [], redo: [] }));
+    return stacks;
+  };
+  const changed = (id: string) => {
+    const stacks = of(id);
+    setDepths((all) => ({
+      ...all,
+      [id]: { undo: stacks.undo.length, redo: stacks.redo.length },
+    }));
+  };
   const busy = useRef(false);
-  const count = () =>
-    setDepth({
-      undo: stacks.current.undo.length,
-      redo: stacks.current.redo.length,
-    });
   const move = async (from: "undo" | "redo") => {
-    const step = stacks.current[from].at(-1);
+    const stacks = of(boardId);
+    const step = stacks[from].at(-1);
     if (!step || busy.current) return;
     busy.current = true;
     try {
       await apply(step, from === "undo");
-      stacks.current[from].pop();
-      stacks.current[from === "undo" ? "redo" : "undo"].push(step);
-      count();
+      stacks[from].pop();
+      stacks[from === "undo" ? "redo" : "undo"].push(step);
+      changed(boardId);
       done();
     } catch (error) {
       failed(error);
+      // A step whose note changed or went can never apply: it must not stand in
+      // front of the steps under it.
+      const { kind } = toFailure(error);
+      if (kind === "conflict" || kind === "not_found") {
+        stacks[from].pop();
+        changed(boardId);
+        done();
+      }
     } finally {
       busy.current = false;
     }
   };
   return {
-    canUndo: depth.undo > 0,
-    canRedo: depth.redo > 0,
-    did(step: Step) {
-      stacks.current.undo.push(step);
-      stacks.current.redo = [];
-      count();
+    canUndo: Boolean(depths[boardId]?.undo),
+    canRedo: Boolean(depths[boardId]?.redo),
+    did(step: Step, id = boardId) {
+      const stacks = of(id);
+      stacks.undo.push(step);
+      stacks.redo = [];
+      changed(id);
     },
     undo: () => move("undo"),
     redo: () => move("redo"),
