@@ -33,7 +33,9 @@ export function ArtifactThread({
   onReviewDraft: (draftId: string) => void;
 }) {
   const { discussion, reloadKey, write } = thread;
-  const [found, setFound] = useState<ChangeRequest[]>([]);
+  // Null until read: whether a revision was already asked for is not known before that.
+  const [known, setKnown] = useState<ChangeRequest[] | null>(null);
+  const found = known ?? [];
   // The reply a revision is being asked from.
   const [asking, setAsking] = useState<{
     agent: { id: string; name: string };
@@ -45,12 +47,10 @@ export function ArtifactThread({
     changes.list(discussion.id).then(
       (list) => {
         if (!stale)
-          setFound(list.filter(({ target }) => target.kind === "artifact"));
+          setKnown(list.filter(({ target }) => target.kind === "artifact"));
       },
-      // The thread still reads; the saved versions show without this.
-      () => {
-        if (!stale) setFound([]);
-      },
+      // The thread still reads, with what was known. Asking waits for the next read.
+      () => {},
     );
     return () => {
       stale = true;
@@ -135,7 +135,7 @@ export function ArtifactThread({
         {found
           .filter(({ request }) => answerOf(request.id) === entry.id)
           .map(waiting)}
-        {canAsk && !asked && answer?.answer_entry_id === entry.id && (
+        {canAsk && known && !asked && answer?.answer_entry_id === entry.id && (
           <div>
             <Button
               type="button"

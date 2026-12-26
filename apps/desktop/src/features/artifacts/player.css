@@ -4,7 +4,7 @@
   gap: 4px;
   width: min(620px, 100% - 8px);
   margin: auto;
-  padding-bottom: 16px;
+  padding-bottom: 20px;
 }
 .artifact-player-film,
 .artifact-player-wave {
@@ -27,7 +27,7 @@
   gap: 1%;
   align-items: center;
   height: 190px;
-  padding: 40px 5%;
+  padding: 34px 5%;
 }
 .artifact-player-wave > i {
   border-radius: calc(var(--radius-segment) - 2px);
@@ -38,11 +38,11 @@
   inset-block: 0;
   left: 0;
   border-right: 2px solid var(--ring);
-  background: color-mix(in srgb, var(--ring) 10%, transparent);
+  background: color-mix(in srgb, var(--ring) 7%, transparent);
 }
 .artifact-player > input {
   width: 100%;
-  margin: 0;
+  margin: 0 0 0 2px;
   accent-color: var(--foreground);
 }
 .artifact-player-row > button:last-child {

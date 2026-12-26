@@ -101,6 +101,7 @@ export function useArtifactDiscussions({
   onOpenVersion = () => {},
   onReviewDraft = () => {},
   cover = null,
+  narrow = false,
 }: {
   /** Null while no Artifact is open. */
   view: ArtifactView | null;
@@ -114,6 +115,8 @@ export function useArtifactDiscussions({
   onReviewDraft?: (draftId: string) => void;
   /** The library's picture of the Artifact on screen. */
   cover?: ThumbSource;
+  /** The panel covers the preview, so a place is picked with it away. */
+  narrow?: boolean;
 }) {
   const openTicket = useContext(TicketNavigation);
   const artifactId = view?.id ?? null;
@@ -128,7 +131,15 @@ export function useArtifactDiscussions({
   // The place of the list that a pin led to.
   const [spot, setSpot] = useState<string | null>(null);
   // The discussion waiting for a new place, picked on the version on screen.
-  const [relocating, setRelocating] = useState<string | null>(null);
+  // `on` is what was on screen when a narrow window hid the panel to show it.
+  const [relocation, setRelocation] = useState<{
+    artifactId: string | null;
+    id: string;
+    on: string | null;
+  } | null>(null);
+  const relocating = relocation?.id ?? null;
+  const endRelocation = () => setRelocation(null);
+  const shown = view ? `${artifactId}/${versionId}/${shownMember}` : "";
 
   const at = (locator: FileLocator) => ({
     versionId,
@@ -145,7 +156,8 @@ export function useArtifactDiscussions({
   };
   const move = (id: string, locator: FileLocator) => {
     const to = at(locator);
-    setRelocating(null);
+    endRelocation();
+    found.setOpen(true);
     void found.list.write(
       JSON.stringify(["relocate", id, to]),
       "move the comment",
@@ -156,7 +168,7 @@ export function useArtifactDiscussions({
     subject: {
       sourceId: artifactId,
       keptKey: `artifact:${artifactId}`,
-      shown: view ? `${artifactId}/${versionId}/${shownMember}` : "",
+      shown,
       reloadKey: versionId,
       load: loadAll,
       quotedFrom: "About this Artifact",
@@ -190,7 +202,7 @@ export function useArtifactDiscussions({
         move(relocating, locator);
         return true;
       },
-      onPickCancel: () => setRelocating(null),
+      onPickCancel: endRelocation,
       marksTimes: true,
       keepsView: true,
       numberOf,
@@ -200,6 +212,14 @@ export function useArtifactDiscussions({
     control: { open, setOpen: onOpenChange },
   });
   const { items, list, preview, toggle } = found;
+  // A place is only for the discussion that says it is waiting for one. Leaving its
+  // thread ends that, so the next place picked never moves an old comment.
+  if (
+    relocation &&
+    (relocation.artifactId !== artifactId ||
+      (open ? found.view !== relocation.id : relocation.on !== shown))
+  )
+    setRelocation(null);
   const asking = useAsking(artifactId, open);
   // The discussion whose Send to Chat dialog is open.
   const [sending, setSending] = useState<string | null>(null);
@@ -264,7 +284,7 @@ export function useArtifactDiscussions({
       else found.setDrafted(locator);
     },
     relocating: relocating !== null,
-    cancel: () => setRelocating(null),
+    cancel: endRelocation,
   };
 
   const quoteOf = (item: Discussion): Quote => {
@@ -296,15 +316,14 @@ export function useArtifactDiscussions({
     };
   };
 
+  const canPick = picture || places !== null || exact !== undefined;
   const relocate = (item: Discussion) => {
-    if (picture) {
-      setRelocating(item.id);
-      found.setPicking(true);
-    } else if (places === "pdf" || places === "html") {
-      setRelocating(item.id);
-      preview.startPicking();
-    } else if (places === "media" || exact) setRelocating(item.id);
-    else move(item.id, WHOLE);
+    const away = narrow && canPick;
+    setRelocation({ artifactId, id: item.id, on: away ? shown : null });
+    found.setView(item.id);
+    if (away) found.setOpen(false);
+    if (picture) found.setPicking(true);
+    else if (places === "pdf" || places === "html") preview.startPicking();
   };
   const issueOf = (item: Discussion): PinnedIssue | null => {
     const file = item.file;
@@ -335,7 +354,9 @@ export function useArtifactDiscussions({
         : moving
           ? places === "media"
             ? "Pick a time, then move the comment there."
-            : "Select a spot on this version. Esc cancels."
+            : canPick
+              ? "Select a spot on this version. Esc cancels."
+              : "Nothing in this File can be picked. The comment can move to the whole File."
           : elsewhere
             ? "The target changed. Open the original or link a new location on this version."
             : "Open the original to see the pin.",
@@ -368,7 +389,7 @@ export function useArtifactDiscussions({
             variant="ghost"
             size="control"
             onClick={() => {
-              setRelocating(null);
+              endRelocation();
               found.setPicking(false);
               preview.stopPicking();
             }}
@@ -378,7 +399,7 @@ export function useArtifactDiscussions({
         </>
       ) : (
         <>
-          {number && !onScreen(item) && (
+          {number && (elsewhere || at.member !== shownMember) && (
             <Button
               type="button"
               variant="paper"
@@ -498,7 +519,7 @@ export function useArtifactDiscussions({
         words={placeHeading}
         view={found.view}
         onView={(next) => {
-          setRelocating(null);
+          endRelocation();
           found.setView(next);
         }}
         failure={list.failure}

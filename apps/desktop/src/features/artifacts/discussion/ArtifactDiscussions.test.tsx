@@ -148,22 +148,27 @@ Object.defineProperty(recording, "currentTime", { value: 0, writable: true });
 function Harness({
   version,
   places = null,
+  picture = places === null,
+  narrow = false,
 }: {
   version: number;
   places?: "pdf" | "html" | "media" | null;
+  picture?: boolean;
+  narrow?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const { button, panel, preview } = useArtifactDiscussions({
     view: view(version),
     member: null,
     open,
+    narrow,
     onOpenChange: setOpen,
     onShowPlace,
   });
   const { onFacts } = preview;
   useEffect(() => {
-    onFacts({ member: "cover.png", picture: places === null, places });
-  }, [onFacts, places]);
+    onFacts({ member: "cover.png", picture, places });
+  }, [onFacts, picture, places]);
   return (
     <>
       {button}
@@ -410,6 +415,62 @@ describe("Artifact discussions", () => {
         versionId: "version-2",
         member: "cover.png",
         locator: { kind: "html_passage", ...PICKED },
+      },
+      expect.any(String),
+    );
+  });
+
+  test("closing the panel ends a move, so the next place is a new comment", async () => {
+    const user = userEvent.setup();
+    listed(discussion("d1", "Which size?", {}, PASSAGE));
+    render(<Harness version={2} places="html" />);
+    await openPanel(user);
+
+    await user.click(await screen.findByRole("button", { name: "Relocate…" }));
+    await openPanel(user);
+    await user.click(screen.getByRole("button", { name: "Pick in report" }));
+
+    expect(discussions.relocateArtifact).not.toHaveBeenCalled();
+    await screen.findByLabelText("New comment");
+  });
+
+  test("a narrow window shows the preview to pick on, then the thread", async () => {
+    const user = userEvent.setup();
+    listed(discussion("d1", "Which size?", {}, PASSAGE));
+    vi.mocked(discussions.relocateArtifact).mockResolvedValue(
+      discussion("d1", "Which size?"),
+    );
+    render(<Harness version={2} places="html" narrow />);
+    await openPanel(user);
+
+    await user.click(await screen.findByRole("button", { name: "Relocate…" }));
+    expect(screen.queryByText("Which size?")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Pick in report" }));
+
+    expect(discussions.relocateArtifact).toHaveBeenCalledTimes(1);
+    await screen.findByText("Which size?");
+  });
+
+  test("a File with no place to pick moves only when told to", async () => {
+    const user = userEvent.setup();
+    listed(discussion("d1", "Too dark"));
+    vi.mocked(discussions.relocateArtifact).mockResolvedValue(
+      discussion("d1", "Too dark"),
+    );
+    render(<Harness version={2} picture={false} />);
+    await openPanel(user);
+
+    await user.click(await screen.findByRole("button", { name: "Relocate…" }));
+    expect(discussions.relocateArtifact).not.toHaveBeenCalled();
+    await user.click(
+      screen.getByRole("button", { name: "Move to whole File" }),
+    );
+    expect(discussions.relocateArtifact).toHaveBeenCalledWith(
+      "d1",
+      {
+        versionId: "version-2",
+        member: "cover.png",
+        locator: { kind: "whole" },
       },
       expect.any(String),
     );

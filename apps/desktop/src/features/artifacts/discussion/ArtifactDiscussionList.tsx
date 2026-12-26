@@ -2,7 +2,7 @@
  * Every discussion of an Artifact, whatever version it is on: grouped by place, open and
  * resolved apart, with the question that waits for the person first in its place.
  */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -34,6 +34,11 @@ export function ArtifactDiscussionList({
   const [tab, setTab] = useState<Tab>("open");
   const places = placesOf(items);
   const open = items.filter((item) => !item.resolved_at).length;
+  // Once for each place a pin leads to; a later refresh leaves the scroll alone.
+  const pinnedPlace = useRef<HTMLElement>(null);
+  useEffect(() => {
+    pinnedPlace.current?.scrollIntoView?.({ block: "nearest" });
+  }, [current]);
   return (
     <div className="artifact-notes">
       <SegmentedControl
@@ -62,11 +67,7 @@ export function ArtifactDiscussionList({
             className="artifact-place"
             aria-label={heading}
             data-current={place.key === current || undefined}
-            ref={
-              place.key === current
-                ? (node) => node?.scrollIntoView?.({ block: "nearest" })
-                : undefined
-            }
+            ref={place.key === current ? pinnedPlace : undefined}
           >
             <h3>
               <span className="artifact-pin-number">{place.number}</span>

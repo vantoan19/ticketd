@@ -536,9 +536,9 @@
   border-bottom-left-radius: var(--radius-sm);
   background: var(--tag-purple-solid);
   box-shadow:
-    0 0 0 2px white,
+    0 0 0 2px var(--tag-solid-foreground),
     var(--shadow-large);
-  color: white;
+  color: var(--tag-solid-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
   font-weight: 500;
@@ -547,9 +547,14 @@
 /* Several comments on one spot stand as a stack. */
 .design-anchor[data-many] {
   box-shadow:
-    0 0 0 2px white,
-    5px -3px 0 1px color-mix(in srgb, var(--tag-purple-solid) 57%, white),
-    5px -3px 0 2.5px white,
+    0 0 0 2px var(--tag-solid-foreground),
+    5px -3px 0 1px
+      color-mix(
+        in srgb,
+        var(--tag-purple-solid) 57%,
+        var(--tag-solid-foreground)
+      ),
+    5px -3px 0 2.5px var(--tag-solid-foreground),
     var(--shadow-large);
 }
 .design-anchor[aria-current] {

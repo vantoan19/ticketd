@@ -14,7 +14,7 @@ export const typeNames: Record<ArtifactType, string> = {
 export const typeIcons: Record<ArtifactType, DesktopIconName> = {
   design: "PenTool",
   image: "Image",
-  video: "FilePlay",
+  video: "Video",
   audio: "AudioLines",
   presentation: "Presentation",
   spreadsheet: "Table",

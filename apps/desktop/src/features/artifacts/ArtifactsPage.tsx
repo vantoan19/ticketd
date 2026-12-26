@@ -181,6 +181,7 @@ export function ArtifactsPage({
       list.value?.entries.find((entry) => entry.id === view.value?.id)
         ?.thumbnail ?? null,
     open: Boolean(place.discussion),
+    narrow,
     onOpenChange: (open) =>
       change({
         discussion: open,
@@ -192,7 +193,10 @@ export function ArtifactsPage({
     onShowPlace: (spot) => {
       const shown = view.value;
       if (!shown) return;
-      const primary = shown.files.find((file) => file.primary)?.name;
+      // Another version may have another primary File, so there the name is kept.
+      const primary =
+        spot.versionId === shown.version_id &&
+        shown.files.find((file) => file.primary)?.name;
       change({
         open: {
           id: shown.id,

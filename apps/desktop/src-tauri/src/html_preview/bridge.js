@@ -661,6 +661,7 @@ function startHtmlPreviewBridge({
         if (Array.isArray(steps) && steps.length && steps.length <= 30)
           places
             .restore(data)
+            .catch(() => ({ found: false, restored: false }))
             .then((result) => send("anchor-shown", { requestId, ...result }));
         else send("anchor-shown", { requestId, found: places.show(data) });
       }
