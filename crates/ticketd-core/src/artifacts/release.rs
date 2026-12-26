@@ -26,8 +26,8 @@ use crate::{
     write_scope,
 };
 
-/// The versions whose release is in effect.
-macro_rules! released_versions {
+/// The versions whose release is in effect, discussions aside.
+macro_rules! released_versions_before_discussions {
     () => {
         "SELECT r.version_id FROM artifact_releases r
          WHERE NOT EXISTS(SELECT 1 FROM artifacts a
@@ -37,15 +37,36 @@ macro_rules! released_versions {
              AND NOT EXISTS(SELECT 1 FROM artifact_acceptances x
                  WHERE x.version_id = r.version_id)
              AND NOT EXISTS(SELECT 1 FROM artifact_references p
-                 WHERE p.artifact_id = r.artifact_id AND p.version_id = r.version_id)
-             AND NOT EXISTS(SELECT 1 FROM discussions d
+                 WHERE p.artifact_id = r.artifact_id AND p.version_id = r.version_id)"
+    };
+}
+
+/// The versions whose release is in effect.
+macro_rules! released_versions {
+    () => {
+        concat!(
+            $crate::artifacts::release::released_versions_before_discussions!(),
+            " AND NOT EXISTS(SELECT 1 FROM discussions d
                  JOIN discussion_file_anchors f ON f.discussion_id = d.id
                  WHERE d.source_kind = 'artifact' AND d.source_id = r.artifact_id
                      AND r.version_id IN (json_extract(f.pinned, '$.artifact.version_id'),
                          json_extract(f.original, '$.artifact.version_id')))"
+        )
     };
 }
-pub(crate) use released_versions;
+pub(crate) use {released_versions, released_versions_before_discussions};
+
+/// [`released_versions`] for reads that also run before a Workspace is upgraded, such as
+/// its backup. `None` where nothing can have been released yet.
+pub(super) fn released_versions_in(connection: &Connection) -> Result<Option<&'static str>, Error> {
+    Ok(if !backup::table_exists(connection, "artifact_releases")? {
+        None
+    } else if backup::table_exists(connection, "discussion_file_anchors")? {
+        Some(released_versions!())
+    } else {
+        Some(released_versions_before_discussions!())
+    })
+}
 
 pub(super) const RELEASES: Migration = Migration {
     id: "artifacts.releases",
@@ -188,18 +209,19 @@ pub struct ArtifactReleaseOutcome {
 }
 
 pub(super) fn is_released(connection: &Connection, version_id: &str) -> Result<bool, Error> {
-    Ok(connection.query_row(
-        concat!("SELECT ?1 IN (", released_versions!(), ")"),
-        [version_id],
-        |row| row.get(0),
-    )?)
+    let Some(released) = released_versions_in(connection)? else {
+        return Ok(false);
+    };
+    Ok(
+        connection.query_row(&format!("SELECT ?1 IN ({released})"), [version_id], |row| {
+            row.get(0)
+        })?,
+    )
 }
 
 /// Refuse to take up a released version, inside or outside a write.
 pub(crate) fn ensure_retained(connection: &Connection, version_id: &str) -> Result<(), Error> {
-    if backup::table_exists(connection, "artifact_releases")?
-        && is_released(connection, version_id)?
-    {
+    if is_released(connection, version_id)? {
         return Err(invalid(format!(
             "version {version_id} was released by cleanup; its contents are no longer kept"
         )));

@@ -456,17 +456,11 @@ pub(crate) fn protected_payloads(
         return Ok(BTreeSet::new());
     }
     // A released version holds nothing.
-    let mut statement =
-        connection.prepare_cached(if backup::table_exists(connection, "artifact_releases")? {
-            concat!(
-                "SELECT payload_id FROM artifact_members WHERE attachment_id=?1
-                 AND version_id NOT IN (",
-                release::released_versions!(),
-                ")"
-            )
-        } else {
-            "SELECT payload_id FROM artifact_members WHERE attachment_id=?1"
-        })?;
+    let mut sql = String::from("SELECT payload_id FROM artifact_members WHERE attachment_id=?1");
+    if let Some(released) = release::released_versions_in(connection)? {
+        sql.push_str(&format!(" AND version_id NOT IN ({released})"));
+    }
+    let mut statement = connection.prepare_cached(&sql)?;
     let mut pinned: BTreeSet<String> = statement
         .query_map([attachment_id], |row| row.get(0))?
         .collect::<Result<_, _>>()?;
@@ -491,12 +485,8 @@ pub(crate) fn retained_locators(connection: &Connection) -> Result<Vec<(String, 
         "SELECT DISTINCT attachment_id, payload_id, filename, size_bytes
          FROM artifact_members WHERE 1",
     );
-    if backup::table_exists(connection, "artifact_releases")? {
-        sql.push_str(concat!(
-            " AND version_id NOT IN (",
-            release::released_versions!(),
-            ")"
-        ));
+    if let Some(released) = release::released_versions_in(connection)? {
+        sql.push_str(&format!(" AND version_id NOT IN ({released})"));
     }
     if backup::table_exists(connection, "artifact_awaited_payloads")? {
         sql.push_str(" AND payload_id NOT IN (SELECT payload_id FROM artifact_awaited_payloads)");
