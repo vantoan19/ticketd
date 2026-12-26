@@ -214,7 +214,8 @@ pub trait RemoteStorage: Send + Sync {
 
     /// The files a sync run compares: like [`RemoteStorage::list`], but a storage that
     /// can leave out the raw bytes of Attachments does. The Attachment manifest names
-    /// those, and there can be more of them than of everything else.
+    /// those, and there can be more of them than of everything else. So a raw file missing
+    /// here may still be stored; only [`RemoteStorage::list`] tells.
     fn list_records(&self, folder: &str) -> Result<Vec<RemoteFile>, RemoteError> {
         self.list(folder)
     }
