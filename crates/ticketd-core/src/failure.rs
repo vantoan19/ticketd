@@ -146,6 +146,8 @@ impl Error {
             Self::NoteNotFound(_) => "note_not_found",
             Self::BoardNotFound(_) => "board_not_found",
             Self::ScratchpadPermanent => "scratchpad_permanent",
+            Self::NoteChanged => "note_changed",
+            Self::UnknownNoteColor(_) => "unknown_note_color",
             Self::EvidenceNotFound(_) => "evidence_not_found",
             Self::ExternalContent { .. } => "external_content",
             Self::ExternalStatus { .. } => "external_status",
@@ -342,6 +344,7 @@ impl Error {
             | Self::TicketTagMoveUndoChanged(_)
             | Self::TicketTagNotInGroup
             | Self::DocumentChanged(_)
+            | Self::NoteChanged
             | Self::InstructionTargetChanged
             | Self::TopicInstructionsAlreadyExist { .. }
             | Self::RequestConflict(_)
@@ -453,6 +456,7 @@ impl Error {
             | Self::MissingRelatedTicket
             | Self::EmptyTitle
             | Self::EmptyNote
+            | Self::UnknownNoteColor(_)
             | Self::ScratchpadPermanent
             | Self::TitleNotOneLine
             | Self::TitleTooLong(_)

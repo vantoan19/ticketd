@@ -143,6 +143,26 @@ write_requests! {
         workspace.set_note_withdrawn(&id, withdrawn)?;
         WriteResult::NoteWithdrawn(withdrawn)
     },
+    CreateBoard {
+        name: String,
+    } => WriteResult::Board(workspace.create_board(&name)?),
+    RenameBoard {
+        id: String,
+        name: String,
+    } => {
+        workspace.rename_board(&id, &name)?;
+        WriteResult::BoardRenamed
+    },
+    AddNote {
+        board_id: String,
+        note: crate::NewNote,
+    } => WriteResult::Note(workspace.add_note(&board_id, note)?),
+    ChangeNotes {
+        changes: Vec<crate::NoteChange>,
+    } => WriteResult::Notes(workspace.change_notes(changes)?),
+    DuplicateNotes {
+        ids: Vec<String>,
+    } => WriteResult::Notes(workspace.duplicate_notes(&ids)?),
     CreateDocument {
         title: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -803,6 +823,9 @@ pub enum WriteResult {
     Document(Document),
     Note(crate::Note),
     NoteWithdrawn(bool),
+    Notes(Vec<crate::Note>),
+    Board(crate::Board),
+    BoardRenamed,
     WorkflowGuideChosen(Option<String>),
     ProjectWorkflowGuideChosen(ProjectWorkflowGuideChoice),
     WorkflowGuideStopped,
