@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { toFailure } from "@/lib/api/bridge-failure";
 import { whiteboardApi, type NoteChange } from "./api";
 
 /**
@@ -57,6 +58,14 @@ export function useUndo(
       done();
     } catch (error) {
       failed(error);
+      // A step whose note changed or went can never apply: it must not stand in
+      // front of the steps under it.
+      const { kind } = toFailure(error);
+      if (kind === "conflict" || kind === "not_found") {
+        stacks[from].pop();
+        changed(boardId);
+        done();
+      }
     } finally {
       busy.current = false;
     }

@@ -42,7 +42,7 @@ it("takes back and redoes text, additions, moves, width and color", async () => 
     { color: "red" },
   ];
   for (const [index, patch] of edits.entries()) {
-    act(() => result.current.board.commit([{ id: "n1", ...patch }]));
+    act(() => void result.current.board.commit([{ id: "n1", ...patch }]));
     await waitFor(() => expect(change).toHaveBeenCalledTimes(index + 1));
   }
   await act(
@@ -75,4 +75,33 @@ it("takes back and redoes text, additions, moves, width and color", async () => 
   expect(withdrawn.mock.calls.at(-1)).toEqual(["n2", false]);
   expect(result.current.undo.canRedo).toBe(false);
   expect(fail).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["conflict", false],
+  ["not_found", false],
+  ["failed", true],
+])("after a %s undo, keeps the step: %s", async (code, stays) => {
+  const change = vi.spyOn(whiteboardApi, "change").mockResolvedValue([]);
+  const { result } = renderHook(() =>
+    useUndo(
+      "spring",
+      () => {},
+      () => {},
+    ),
+  );
+  const step = (x: number) => ({
+    kind: "change" as const,
+    before: [{ id: "n1", x }],
+    after: [{ id: "n1", x: x + 8 }],
+  });
+  act(() => result.current.did(step(1)));
+  act(() => result.current.did(step(2)));
+  change.mockRejectedValueOnce({ code, message: "no" });
+  await act(() => result.current.undo());
+  await act(() => result.current.undo());
+  // A step that can never apply leaves the way to the one under it.
+  expect(change.mock.calls.map(([changes]) => changes[0]!.x)).toEqual(
+    stays ? [2, 2] : [2, 1],
+  );
 });
