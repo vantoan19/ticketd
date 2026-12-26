@@ -6,7 +6,11 @@ import type { FileLocator } from "./FileLocator";
 /**
  * One discussion as a draft refers to it.
  */
-export type ArtifactFeedback = { discussion_id: string, artifact_id: string, version_id: string, title: string, artifact_type: ArtifactType, number: number,
+export type ArtifactFeedback = {
+/**
+ * None for a whole version, which no discussion is behind.
+ */
+discussion_id: string | null, artifact_id: string, version_id: string, title: string, artifact_type: ArtifactType, number: number,
 /**
  * Who saved this version, or the computer it was saved on: set only where another
  * version carries the same number, so the two cannot be mistaken.

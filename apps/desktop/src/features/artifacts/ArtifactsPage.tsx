@@ -350,6 +350,7 @@ export function ArtifactsPage({
         </div>
       )}
       {showViewer && discussion.panel}
+      {showViewer && discussion.dialog}
       {place.details && view.value && showViewer && (
         <ArtifactDetails
           view={view.value}
@@ -401,6 +402,7 @@ export function ArtifactsPage({
           missingFiles={missingFiles}
           onVersion={(version) => show(view.value!.id, version)}
           onDialog={setDialog}
+          onSend={discussion.sendVersion}
           narrow={narrow}
           onClose={() => {
             change({ history: false });

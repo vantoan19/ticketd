@@ -319,6 +319,7 @@ export function usePreviewPlaces({
     status,
     reference,
     show,
+    showPlace,
     picking,
     stopPicking: () => setPicking(false),
     startPicking: () => {

@@ -2,8 +2,10 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { IconButton } from "@/components/ui/icon-button";
 import {
   Popover,
+  PopoverAnchor,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
@@ -26,6 +28,9 @@ export function MessageContext({
   quotedFrom,
   excluded,
   onExclude,
+  compact = false,
+  open: openFromOutside,
+  onOpenChange,
 }: {
   owner: string;
   name: string;
@@ -34,8 +39,15 @@ export function MessageContext({
   quotedFrom: string;
   excluded: string[];
   onExclude: (ids: string[]) => void;
+  /** Named by its icon alone until something is skipped. */
+  compact?: boolean;
+  /** Opened from a menu elsewhere, so it needs no button until something is skipped. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [ownOpen, setOwnOpen] = useState(false);
+  const open = openFromOutside ?? ownOpen;
+  const setOpen = onOpenChange ?? setOwnOpen;
   const { sections, failure } = useContextSections(open, owner, load);
   const unadvised = excluded.some((id) => id.endsWith(":defaults"));
   const shown = sections.filter(
@@ -109,12 +121,34 @@ export function MessageContext({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" size="control">
-          <DesktopIcon name="Paperclip" size={14} />
-          {excluded.length ? `Context · ${excluded.length} skipped` : "Context"}
-        </Button>
-      </PopoverTrigger>
+      {onOpenChange && !excluded.length && (
+        <PopoverAnchor asChild>
+          <span />
+        </PopoverAnchor>
+      )}
+      {(!onOpenChange || excluded.length > 0) && (
+        <PopoverTrigger asChild>
+          {compact && !excluded.length ? (
+            <IconButton
+              type="button"
+              label={`Context for ${name}`}
+              size="icon-control"
+            >
+              <DesktopIcon name="ShieldCheck" />
+            </IconButton>
+          ) : (
+            <Button type="button" variant="ghost" size="control">
+              <DesktopIcon
+                name={compact ? "ShieldCheck" : "Paperclip"}
+                size={compact ? 16 : 14}
+              />
+              {!excluded.length
+                ? "Context"
+                : `${compact ? "" : "Context · "}${excluded.length} skipped`}
+            </Button>
+          )}
+        </PopoverTrigger>
+      )}
       <PopoverContent
         variant="form-footer"
         align="end"

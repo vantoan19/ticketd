@@ -20,6 +20,7 @@ import { unlessSent, useKept } from "./kept";
 import { NewDiscussion } from "./NewDiscussion";
 import type { PanelChrome, Quote } from "./PanelShell";
 import { placeName, placeWords } from "./place-words";
+import { useReferences, withReferences, type Reference } from "./references";
 import { RegionLayer, type Pin } from "./RegionLayer";
 import { returned, useReturnedDiscussion } from "./return-to";
 import { useDiscussionList } from "./use-discussion-list";
@@ -73,6 +74,8 @@ export type PlaceSubject = {
   returns?: boolean;
   /** Quotes a place being written, where more than its own name belongs in it. */
   quoteFor?: (locator: FileLocator) => Quote | undefined;
+  /** Records that can go with a message. Set beside an Artifact, whose box is smaller. */
+  references?: Reference[] | undefined;
 };
 
 export function usePlaceDiscussions({
@@ -97,6 +100,7 @@ export function usePlaceDiscussions({
   const setOpen = control?.setOpen ?? setOwnOpen;
   // Words typed about one File are never sent to another.
   const [draft, setDraft] = useKept(subject.keptKey, "");
+  const extra = useReferences(subject.keptKey, subject.references);
   const back = useReturnedDiscussion(
     subject.returns === false ? null : sourceId,
   );
@@ -217,6 +221,7 @@ export function usePlaceDiscussions({
   const written = (words: string, made: string | null) => {
     // Words typed since keep their place.
     if (!setDraft(unlessSent(words))) setPlace(null);
+    extra.clear();
     // The picker would stay over a comment that is already sent.
     endPicking();
     setView(made);
@@ -225,12 +230,13 @@ export function usePlaceDiscussions({
     const words = draft.trim();
     if (!sourceId || !words || stale) return false;
     const locator = drafted ?? WHOLE;
+    const body = withReferences(words, extra.chosen);
     let made: string | null = null;
     const saved = await write(
-      JSON.stringify(["start", askAbout(locator), words]),
+      JSON.stringify(["start", askAbout(locator), body]),
       "add the comment",
       async (requestId) => {
-        made = (await subject.start(locator, words, requestId))?.id ?? null;
+        made = (await subject.start(locator, body, requestId))?.id ?? null;
       },
     );
     if (saved) written(words, made);
@@ -240,15 +246,16 @@ export function usePlaceDiscussions({
     const words = draft.trim();
     if (!sourceId || !words || stale) return false;
     const target = askAbout(drafted ?? WHOLE);
+    const question = withReferences(words, extra.chosen);
     let made: string | null = null;
     const sent = await write(
-      JSON.stringify(["ask", target, agentId, excluded, words]),
+      JSON.stringify(["ask", target, agentId, excluded, question]),
       "send to the Agent",
       async (requestId) => {
         const request = await agentRequests.send(target, {
           requestId,
           agentId,
-          question: words,
+          question,
           excluded,
         });
         made = request?.discussion_id ?? null;
@@ -297,6 +304,7 @@ export function usePlaceDiscussions({
       onComment={start}
       onAsk={ask}
       contextSlot={contextSlot}
+      compact={subject.references !== undefined}
       {...(drafted && {
         placeholder: region
           ? "Comment on this region"
@@ -349,6 +357,7 @@ export function usePlaceDiscussions({
         }
       }
       composer={composer}
+      {...(subject.references && { references: extra })}
     />
   );
 

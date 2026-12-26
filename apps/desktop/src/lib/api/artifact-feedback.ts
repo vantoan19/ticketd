@@ -8,7 +8,7 @@ import type { ValidatedWire } from "./validated-wire";
 
 const feedbackSchema = lazySchema(() =>
   z.object({
-    discussion_id: z.string(),
+    discussion_id: z.string().nullable(),
     artifact_id: z.string(),
     version_id: z.string(),
     title: z.string(),
@@ -32,6 +32,17 @@ export type ArtifactFeedback = ValidatedWire<
   WireFeedback
 >;
 
-/** What a draft can refer to: this discussion first, then the other open ones. */
-export const artifactFeedback = async (discussionId: string) =>
-  listSchema.parse(await invoke("artifact_feedback", { discussionId }));
+/** What is sent: one discussion, or a whole version with nothing said about it. */
+export type FeedbackSubject =
+  { discussionId: string } | { artifactId: string; versionId: string };
+
+/** What a draft can refer to: the subject first, then the other open discussions. */
+export const artifactFeedback = async (subject: FeedbackSubject) =>
+  listSchema.parse(
+    await ("discussionId" in subject
+      ? invoke("artifact_feedback", { discussionId: subject.discussionId })
+      : invoke("artifact_version_feedback", {
+          id: subject.artifactId,
+          versionId: subject.versionId,
+        })),
+  );

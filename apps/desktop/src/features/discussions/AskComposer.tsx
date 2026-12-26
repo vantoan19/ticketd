@@ -26,8 +26,10 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -86,8 +88,11 @@ export function AskComposer({
   quotedFrom = "Quoted from the Document",
   blocked = false,
   about = { title: "The quoted words" },
+  compact = false,
   children,
 }: {
+  /** The box beside an Artifact: what goes with the words is behind one icon. */
+  compact?: boolean;
   /** What "Context" names as the source. */
   about?: About | undefined;
   /** The draft's place cannot be used; `children` says why. */
@@ -164,6 +169,10 @@ export function AskComposer({
   /** The list goes back to the words when opened from them, or once it has chosen. */
   const toWords = useRef(false);
   const [busy, setBusy] = useState(false);
+  // Where a menu beside the recipient already holds what the send asks for, the list
+  // of what goes with it opens from there.
+  const inMenu = compact && changeDocumentId !== undefined;
+  const [contextOpen, setContextOpen] = useState(false);
   const pick = (id: string) => {
     // The "@" that opened the list is not part of the message.
     const words = value.replace(OPENS_PICKER, "$1");
@@ -203,6 +212,8 @@ export function AskComposer({
       change={change}
       excluded={excluded}
       onExclude={(ids) => setLeft({ agentId: agent.id, ids })}
+      compact={compact}
+      {...(inMenu && { open: contextOpen, onOpenChange: setContextOpen })}
     />
   );
 
@@ -256,7 +267,11 @@ export function AskComposer({
             value={value}
             placeholder={
               placeholder ??
-              (agent ? `Reply to ${agent.name}…` : "Add a comment…")
+              (!agent
+                ? "Add a comment…"
+                : compact
+                  ? `Ask @${agent.handle}…`
+                  : `Reply to ${agent.name}…`)
             }
             onChange={(event) => {
               const next = event.target.value;
@@ -272,9 +287,13 @@ export function AskComposer({
           <div className="discussion-controls">
             {/* "Comment only" is chosen here, so it shows even with no Agent to list. */}
             {(agents.length > 0 || unavailable) && (
-              <RecipientTrigger agent={agent} unavailable={unavailable} />
+              <RecipientTrigger
+                agent={agent}
+                unavailable={unavailable}
+                compact={compact}
+              />
             )}
-            {!agent && !unavailable && agents.length > 0 && (
+            {!compact && !agent && !unavailable && agents.length > 0 && (
               <IconButton
                 type="button"
                 label="Ask an Agent"
@@ -292,9 +311,10 @@ export function AskComposer({
                 documentId={changeDocumentId}
                 change={change}
                 onChange={(target) => setAsking({ agentId: agent.id, target })}
+                {...(compact && { onContext: () => setContextOpen(true) })}
               />
             )}
-            {contextSlot === undefined && context}
+            {(compact || contextSlot === undefined) && context}
             <span className="discussion-submit">
               <Button
                 type="submit"
@@ -309,13 +329,13 @@ export function AskComposer({
                 disabled={stopped}
               >
                 {agent || unavailable ? "Send" : comment}
-                <DesktopIcon name="ArrowUp" size={14} />
+                <DesktopIcon name="ArrowUp" size={compact ? 13 : 14} />
               </Button>
             </span>
           </div>
         </div>
       </RecipientPicker>
-      {contextSlot && createPortal(context, contextSlot)}
+      {!compact && contextSlot && createPortal(context, contextSlot)}
     </form>
   );
 }
@@ -324,7 +344,9 @@ export function AskComposer({
 function RecipientTrigger({
   agent,
   unavailable,
+  compact,
 }: {
+  compact: boolean;
   agent: Agent | undefined;
   /** The words name an Agent that cannot be asked, so nothing is chosen yet. */
   unavailable: boolean;
@@ -342,10 +364,10 @@ function RecipientTrigger({
           {agent ? (
             <AgentFace agent={agent} size={20} />
           ) : (
-            <DesktopIcon name="MessageSquare" />
+            <DesktopIcon name="MessageSquare" size={compact ? 15 : 16} />
           )}
           <span>{agent ? `@${agent.handle}` : nobody}</span>
-          <DesktopIcon name="ChevronDown" size={14} />
+          <DesktopIcon name="ChevronDown" size={compact ? 13 : 14} />
         </Button>
       </PopoverTrigger>
     </span>
@@ -469,7 +491,10 @@ function ChangeChoice({
   documentId,
   change,
   onChange,
+  onContext,
 }: {
+  /** Shows what else goes with the message. */
+  onContext?: () => void;
   documentId: string | null;
   change: ChangeTarget | null;
   onChange: (change: ChangeTarget | null) => void;
@@ -508,6 +533,14 @@ function ChangeChoice({
             Change code in a folder…
           </DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>
+        {onContext && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={onContext}>
+              What goes with it…
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -523,8 +556,12 @@ function Context({
   excluded,
   onExclude,
   about,
+  ...shown
 }: {
   about: About;
+  compact: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   change: ChangeTarget | null;
   target: AskTarget;
   /** The words so far: saved memories are chosen by them. */
@@ -586,6 +623,7 @@ function Context({
       quotedFrom={quotedFrom}
       excluded={excluded}
       onExclude={onExclude}
+      {...shown}
     />
   );
 }

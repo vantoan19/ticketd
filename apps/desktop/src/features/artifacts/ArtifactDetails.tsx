@@ -17,14 +17,25 @@ import { useNow } from "@/lib/use-now";
 import { fileIcon, roleLabel, typeNames } from "./artifact-words";
 import { ArtifactThumb, type ThumbSource } from "./ArtifactThumb";
 import { MissingFiles } from "./MissingFiles";
+import { LinkDialog } from "./organize/LinkDialog";
 import { LinkedWork } from "./organize/LinkedWork";
 import { useArtifactWrite } from "./use-artifact-write";
 import type { MissingFilesTry } from "./use-missing-files";
 
-function Section({ name, children }: { name: string; children: ReactNode }) {
+function Section({
+  name,
+  action,
+  children,
+}: {
+  name: string;
+  /** On the header, for what can be added to the section. */
+  action?: ReactNode;
+  children: ReactNode;
+}) {
   const [open, setOpen] = useState(true);
   return (
     <section className="artifact-section">
+      {action}
       <h3>
         <button
           type="button"
@@ -124,6 +135,7 @@ export function ArtifactDetails({
 }) {
   const now = useNow();
   const [renaming, setRenaming] = useState(false);
+  const [linking, setLinking] = useState(false);
   const { write, failure, retry } = useArtifactWrite();
   const age = compactAgo(view.updated_at, now);
   const tags = [...new Set([...view.tags, ...knownTags])].sort();
@@ -270,7 +282,19 @@ export function ArtifactDetails({
           })}
           <MissingFiles view={view} files={missingFiles} />
         </Section>
-        <Section name="Linked work">
+        <Section
+          name="Linked work"
+          action={
+            <IconButton
+              className="artifact-section-action"
+              label="Link to work"
+              size="icon-control"
+              onClick={() => setLinking(true)}
+            >
+              <DesktopIcon name="Plus" />
+            </IconButton>
+          }
+        >
           <LinkedWork view={view} links={links} />
         </Section>
         <Section name="Actions">
@@ -306,6 +330,7 @@ export function ArtifactDetails({
         </Section>
       </div>
       {renaming && <Rename view={view} onClose={() => setRenaming(false)} />}
+      {linking && <LinkDialog view={view} onClose={() => setLinking(false)} />}
     </aside>
   );
 }

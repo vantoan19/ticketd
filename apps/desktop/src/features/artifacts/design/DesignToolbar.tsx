@@ -110,6 +110,7 @@ export function DesignToolbar({
               <span className="design-picker-label">
                 {flowTitle ?? current?.title}
               </span>
+              <DesktopIcon name="ChevronDown" size={13} />
             </SelectTrigger>
             <SelectContent>
               {design.flows.map((item) => (
@@ -130,6 +131,7 @@ export function DesignToolbar({
           >
             <DesktopIcon name="Frame" size={15} />
             <span className="design-picker-label">{current?.title}</span>
+            <DesktopIcon name="ChevronDown" size={13} />
           </SelectTrigger>
           <SelectContent>
             {(["screen", "state"] as const).map((kind) => {
@@ -154,14 +156,14 @@ export function DesignToolbar({
       </span>
       <span className="design-spacer" />
       {play ? (
-        <Button variant="outline" size="compact" onClick={onStop}>
+        <Button variant="edge" size="control" onClick={onStop}>
           <DesktopIcon name="Square" size={13} />
           Stop
         </Button>
       ) : (
         <span className="design-play">
           <Button
-            size="compact"
+            size="control"
             disabled={incomplete}
             title={incomplete ? playHint : undefined}
             onClick={onPlay}

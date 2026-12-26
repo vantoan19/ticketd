@@ -14,7 +14,9 @@ import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import type { PlaceMarks } from "../preview-discussion";
 import { CommentSurface, type Target } from "./CommentSurface";
 import { PlayFrame, StillFrame } from "./DesignFrame";
+import { commentsOn } from "./design-comments";
 import { DesignPins } from "./DesignPins";
+import { CommentCount } from "./CommentCount";
 import {
   fitScale,
   isLargeDesign,
@@ -283,6 +285,7 @@ function Card({
   const state = frameStateOf(item.id);
   const frame = useRef<HTMLIFrameElement>(null);
   const width = item.screen.width * scale;
+  const said = commentsOn(marks?.pins, item.id);
   return (
     <li
       ref={card}
@@ -300,6 +303,12 @@ function Card({
             {String(number).padStart(2, "0")}
           </span>
           <span className="design-name-title">{item.title}</span>
+          {said > 0 && (
+            <span className="design-said">
+              <DesktopIcon name="MessageSquare" size={12} />
+              {said}
+            </span>
+          )}
         </span>
       )}
       <span className="design-stage" data-selected={selected || undefined}>
@@ -320,7 +329,7 @@ function Card({
             {state === "ready" || state === "loading" ? null : place &&
               state === "writing" ? (
               <>
-                <Spinner />
+                <Spinner size={16} />
                 <i />
                 <i />
                 <i />
@@ -361,7 +370,7 @@ function Card({
             />
           )
         )}
-        {marks && !comment && state === "ready" && (
+        {marks && !comment && !thumbnail && state === "ready" && (
           <DesignPins
             pins={marks.pins}
             destination={item.id}
@@ -369,6 +378,7 @@ function Card({
           />
         )}
       </span>
+      {thumbnail && !place && said > 0 && <CommentCount count={said} />}
       {thumbnail && (
         <span
           className="design-thumb-name"

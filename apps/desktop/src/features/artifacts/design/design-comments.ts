@@ -1,4 +1,5 @@
 /** Where a comment sits on a Design, in parts of its screen. */
+import type { PlaceMark } from "../preview-discussion";
 import type { HtmlPreviewElement } from "@/features/attachments/html-preview-bridge";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import type { FileLocator } from "@/lib/api/discussions";
@@ -72,3 +73,16 @@ export function designPlace(
     height: "height" in target ? parts(target.height ?? 0, height) : 0,
   };
 }
+
+/** How many open comments are on one screen or state. */
+export const commentsOn = (
+  pins: PlaceMark[] | undefined,
+  destination: string,
+) =>
+  (pins ?? []).reduce(
+    (sum, { locator, count }) =>
+      locator.kind === "design" && placeDestination(locator) === destination
+        ? sum + count
+        : sum,
+    0,
+  );

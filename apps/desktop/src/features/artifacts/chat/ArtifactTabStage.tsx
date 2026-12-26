@@ -247,6 +247,7 @@ export function ArtifactTabStage({
         </PreviewDiscussionContext.Provider>
       </div>
       {discussion.panel}
+      {discussion.dialog}
       {panel === "details" && (
         <ArtifactDetails
           view={shown}

@@ -8,6 +8,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { StatusDot } from "@/components/ui/status-dot";
 import { AgentFace } from "@/features/agents/AgentFace";
 import { useAgents } from "@/features/discussions/use-agents";
+import { readReferences } from "@/features/discussions/references";
 import type { Discussion } from "@/lib/api/discussions";
 import { compactAgo } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
@@ -141,7 +142,7 @@ function Note({
             {first?.editing_agent ? (
               name.charAt(0).toUpperCase()
             ) : (
-              <DesktopIcon name="UserRound" size={14} />
+              <DesktopIcon name="UserRound" size={16} />
             )}
           </span>
         )}
@@ -158,7 +159,9 @@ function Note({
               {compactAgo(item.updated_at, now)}
             </time>
           </span>
-          <span className="artifact-note-body">{first?.body}</span>
+          <span className="artifact-note-body">
+            {first && readReferences(first.body).words}
+          </span>
           {replies > 0 && (
             <span className="discussion-muted">
               {replies} {replies === 1 ? "reply" : "replies"}

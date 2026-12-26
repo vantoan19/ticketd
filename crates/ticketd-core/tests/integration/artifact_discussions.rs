@@ -419,7 +419,12 @@ fn feedback_on_two_versions_and_a_second_artifact_keeps_each_pin() {
 
     let pins: Vec<_> = found
         .iter()
-        .map(|each| (each.discussion_id.as_str(), each.version_id.as_str()))
+        .map(|each| {
+            (
+                each.discussion_id.as_deref().unwrap(),
+                each.version_id.as_str(),
+            )
+        })
         .collect();
     assert_eq!(
         pins,
@@ -436,6 +441,25 @@ fn feedback_on_two_versions_and_a_second_artifact_keeps_each_pin() {
     );
     assert_eq!(found[2].comments[0].agent.as_deref(), Some("Designer"));
     assert_eq!(found[2].comments[0].body, "Print");
+
+    let found = workspace
+        .artifact_version_feedback(&v1.id, &v1.version.id)
+        .unwrap();
+
+    assert_eq!(found[0].discussion_id, None);
+    assert_eq!(found[0].version_id, v1.version.id);
+    assert!(found[0].comments.is_empty());
+    assert!(
+        found[0]
+            .link
+            .ends_with(&format!("{}~{}", v1.id, v1.version.id))
+    );
+    let related: Vec<_> = found[1..]
+        .iter()
+        .map(|each| each.discussion_id.as_deref())
+        .collect();
+    assert_eq!(related.len(), 3);
+    assert_eq!(related[2], Some(third.id.as_str()));
 }
 
 #[test]

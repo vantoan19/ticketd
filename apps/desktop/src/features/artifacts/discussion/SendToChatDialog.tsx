@@ -23,6 +23,7 @@ import { agentRequests } from "@/lib/api/agent-requests";
 import {
   artifactFeedback,
   type ArtifactFeedback,
+  type FeedbackSubject,
 } from "@/lib/api/artifact-feedback";
 import {
   describeFailure,
@@ -41,12 +42,12 @@ import "./send-to-chat.css";
 type ChatChoice = { id: string; label: string };
 
 export function SendToChatDialog({
-  discussionId,
+  subject,
   originChatId,
   cover,
   onClose,
 }: {
-  discussionId: string;
+  subject: FeedbackSubject;
   /** The Chat the version on screen came from. */
   originChatId: string | null;
   /** The picture of an Artifact whose File can be shown; null for the others. */
@@ -62,6 +63,9 @@ export function SendToChatDialog({
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
+  // The subject is made anew by each render of its owner.
+  const key = JSON.stringify(subject);
+  const discussionId = "discussionId" in subject ? subject.discussionId : null;
   const destinationId = useId();
   const messageId = useId();
 
@@ -69,7 +73,7 @@ export function SendToChatDialog({
     let current = true;
     Promise.all([
       client.listChats("active"),
-      agentRequests.list(discussionId),
+      discussionId ? agentRequests.list(discussionId) : [],
     ]).then(
       ([all, asked]) => {
         if (!current) return;
@@ -104,7 +108,7 @@ export function SendToChatDialog({
   // Read again for each recipient: a File may have become unavailable since.
   useEffect(() => {
     let current = true;
-    artifactFeedback(discussionId).then(
+    artifactFeedback(JSON.parse(key) as FeedbackSubject).then(
       (found) => {
         if (current) setItems(found);
       },
@@ -115,7 +119,7 @@ export function SendToChatDialog({
     return () => {
       current = false;
     };
-  }, [discussionId, destination]);
+  }, [key, destination]);
 
   const [chosen, ...related] = items;
 
@@ -123,11 +127,11 @@ export function SendToChatDialog({
     setBusy(true);
     setFailure(null);
     try {
-      const now = await artifactFeedback(discussionId);
+      const now = await artifactFeedback(subject);
       const selected = now.filter(
         (item) =>
           item.discussion_id === discussionId ||
-          included.has(item.discussion_id),
+          (item.discussion_id !== null && included.has(item.discussion_id)),
       );
       const chatId = destination;
       if (
@@ -196,26 +200,28 @@ export function SendToChatDialog({
           }
         >
           <ul className="send-to-chat-related">
-            {related.map((item) => (
-              <li key={item.discussion_id}>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={included.has(item.discussion_id)}
-                    onChange={() => {
-                      const next = new Set(included);
-                      if (!next.delete(item.discussion_id))
-                        next.add(item.discussion_id);
-                      setIncluded(next);
-                    }}
-                  />
-                  <span>
-                    {referenceLabel(item)}
-                    {!item.available && ` · ${UNAVAILABLE}`}
-                  </span>
-                </label>
-              </li>
-            ))}
+            {related.map((item) => {
+              const id = item.discussion_id ?? "";
+              return (
+                <li key={id}>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={included.has(id)}
+                      onChange={() => {
+                        const next = new Set(included);
+                        if (!next.delete(id)) next.add(id);
+                        setIncluded(next);
+                      }}
+                    />
+                    <span>
+                      {referenceLabel(item)}
+                      {!item.available && ` · ${UNAVAILABLE}`}
+                    </span>
+                  </label>
+                </li>
+              );
+            })}
           </ul>
         </Disclosure>
         <div className="send-to-chat-field">

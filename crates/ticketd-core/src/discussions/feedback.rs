@@ -6,7 +6,7 @@
 use serde::Serialize;
 
 use super::{AnchorState, Discussion, DiscussionSourceKind, FileLocator};
-use crate::artifacts::{read_artifact, read_version};
+use crate::artifacts::{ArtifactVersion, read_artifact, read_version};
 use crate::{ArtifactPin, ArtifactType, Error, Workspace};
 
 /// The most discussions offered beside the one the person is on.
@@ -26,7 +26,8 @@ pub struct ArtifactFeedbackComment {
 /// One discussion as a draft refers to it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ArtifactFeedback {
-    pub discussion_id: String,
+    /// None for a whole version, which no discussion is behind.
+    pub discussion_id: Option<String>,
     pub artifact_id: String,
     pub version_id: String,
     pub title: String,
@@ -56,29 +57,87 @@ impl Workspace {
             if chosen.source.kind != DiscussionSourceKind::Artifact {
                 return Err(Error::FileLocation("this discussion is not on an Artifact"));
             }
-            let mut statement = workspace.connection.prepare(
-                "SELECT id FROM discussions
-                 WHERE source_kind = 'artifact' AND resolved_at IS NULL AND id != ?1
-                 ORDER BY source_id != ?2, updated_at DESC, id",
-            )?;
-            let others: Vec<String> = statement
-                .query_map([discussion_id, &chosen.source.id], |row| row.get(0))?
-                .collect::<Result<_, _>>()?;
             let mut found: Vec<ArtifactFeedback> = Vec::new();
             found.extend(workspace.feedback_of(&chosen)?);
-            let mut related = 0;
-            for id in others {
-                if related == RELATED {
-                    break;
-                }
-                let discussion = workspace.discussion(&id, 1, 0)?.discussion;
-                if let Some(feedback) = workspace.feedback_of(&discussion)? {
-                    found.push(feedback);
-                    related += 1;
-                }
-            }
+            found.extend(workspace.related_feedback(discussion_id, &chosen.source.id)?);
             Ok(found)
         })
+    }
+
+    /// One whole version as a reference with nothing said about it, then the open
+    /// discussions on Artifacts that can go with it.
+    pub fn artifact_version_feedback(
+        &self,
+        artifact_id: &str,
+        version_id: &str,
+    ) -> Result<Vec<ArtifactFeedback>, Error> {
+        self.read(|workspace| {
+            let artifact = read_artifact(&workspace.connection, artifact_id, None)?;
+            let version = read_version(&workspace.connection, artifact_id, version_id)?;
+            let mut found = vec![ArtifactFeedback {
+                discussion_id: None,
+                artifact_id: artifact_id.to_owned(),
+                version_id: version_id.to_owned(),
+                title: artifact.title,
+                artifact_type: artifact.artifact_type,
+                number: version.number,
+                saved_by: workspace.told_apart(artifact_id, &version)?,
+                primary: true,
+                member: version.primary.clone(),
+                locator: Some(FileLocator::Whole),
+                available: true,
+                comments: Vec::new(),
+                link: workspace
+                    .artifact_uri(artifact_id, &ArtifactPin::Version(version_id.to_owned()))?,
+            }];
+            found.extend(workspace.related_feedback("", artifact_id)?);
+            Ok(found)
+        })
+    }
+
+    /// The other open discussions on Artifacts, those on `artifact_id` first.
+    fn related_feedback(
+        &self,
+        except: &str,
+        artifact_id: &str,
+    ) -> Result<Vec<ArtifactFeedback>, Error> {
+        let mut statement = self.connection.prepare(
+            "SELECT id FROM discussions
+                 WHERE source_kind = 'artifact' AND resolved_at IS NULL AND id != ?1
+                 ORDER BY source_id != ?2, updated_at DESC, id",
+        )?;
+        let others: Vec<String> = statement
+            .query_map([except, artifact_id], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        let mut found = Vec::new();
+        for id in others {
+            if found.len() == RELATED {
+                break;
+            }
+            let discussion = self.discussion(&id, 1, 0)?.discussion;
+            found.extend(self.feedback_of(&discussion)?);
+        }
+        Ok(found)
+    }
+
+    /// Who saved a version, where another has the same number.
+    fn told_apart(
+        &self,
+        artifact_id: &str,
+        version: &ArtifactVersion,
+    ) -> Result<Option<String>, Error> {
+        let shared: bool = self.connection.query_row(
+            "SELECT COUNT(*) > 1 FROM artifact_versions WHERE artifact_id = ?1 AND number = ?2",
+            rusqlite::params![artifact_id, version.number],
+            |row| row.get(0),
+        )?;
+        Ok(shared.then(|| {
+            version
+                .origin
+                .agent()
+                .or_else(|| version.origin.device_label.clone())
+                .unwrap_or_else(|| "You".to_owned())
+        }))
     }
 
     fn feedback_of(&self, discussion: &Discussion) -> Result<Option<ArtifactFeedback>, Error> {
@@ -94,23 +153,12 @@ impl Workspace {
         let artifact_id = &discussion.source.id;
         let artifact = read_artifact(&self.connection, artifact_id, None)?;
         let version = read_version(&self.connection, artifact_id, &spot.version_id)?;
-        let shared: bool = self.connection.query_row(
-            "SELECT COUNT(*) > 1 FROM artifact_versions WHERE artifact_id = ?1 AND number = ?2",
-            rusqlite::params![artifact_id, version.number],
-            |row| row.get(0),
-        )?;
-        let saved_by = shared.then(|| {
-            version
-                .origin
-                .agent()
-                .or_else(|| version.origin.device_label.clone())
-                .unwrap_or_else(|| "You".to_owned())
-        });
+        let saved_by = self.told_apart(artifact_id, &version)?;
         let available = discussion.anchor_state != AnchorState::Unavailable;
         let count = discussion.entry_count;
         let thread = self.discussion(&discussion.id, COMMENTS, count.saturating_sub(COMMENTS))?;
         Ok(Some(ArtifactFeedback {
-            discussion_id: discussion.id.clone(),
+            discussion_id: Some(discussion.id.clone()),
             artifact_id: artifact_id.clone(),
             version_id: spot.version_id.clone(),
             title: artifact.title,

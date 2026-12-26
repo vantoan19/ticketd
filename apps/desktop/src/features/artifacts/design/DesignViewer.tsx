@@ -20,7 +20,7 @@ import {
   PreviewDiscussionContext,
   type PlaceMarks,
 } from "../preview-discussion";
-import { designPlace, placeDestination } from "./design-comments";
+import { commentsOn, designPlace } from "./design-comments";
 import { DesignCanvas } from "./DesignCanvas";
 import { DesignOutline } from "./DesignOutline";
 import { DesignToolbar } from "./DesignToolbar";
@@ -51,6 +51,8 @@ export type DesignViewerProps = {
   outline?: boolean;
   /** A File of this version is missing, so it cannot be played. */
   incomplete?: boolean;
+  /** Why Play is off. */
+  playHint?: string;
   /** The screen to open at; absent for the first. */
   screen?: string | undefined;
   /** The flow to open it in. */
@@ -71,6 +73,7 @@ export function DesignViewer({
   frameStateOf,
   outline = true,
   incomplete = false,
+  playHint,
   screen,
   flow,
   opened,
@@ -110,6 +113,7 @@ export function DesignViewer({
       frameStateOf={frameStateOf}
       outline={outline}
       incomplete={incomplete}
+      playHint={playHint}
       screen={screen}
       flow={flow}
       focused={opened ?? false}
@@ -198,12 +202,13 @@ export function DesignBoard({
   const outlineOpen = !play && (drawer ? drawerOpen : pinned);
   const commented = useMemo(
     () =>
-      new Set(
-        marks?.pins.flatMap(({ locator }) =>
-          locator.kind === "design" ? [placeDestination(locator)] : [],
-        ),
+      new Map(
+        [...destinations.keys()].flatMap((id) => {
+          const count = commentsOn(marks?.pins, id);
+          return count ? [[id, count] as const] : [];
+        }),
       ),
-    [marks],
+    [destinations, marks],
   );
 
   const closeDrawer = useCallback(() => {
@@ -369,10 +374,14 @@ export function DesignBoard({
               >
                 <DesktopIcon name="Hand" />
               </IconButton>
-              {marks && (
+              {(marks || places) && (
                 <IconButton
                   label="Pin a comment"
                   size="icon-compact"
+                  disabled={!marks}
+                  {...(!marks && {
+                    title: "Comments can be pinned once the version is saved.",
+                  })}
                   aria-pressed={commenting}
                   onClick={() => {
                     if (commenting) leaveComment();
@@ -411,8 +420,7 @@ export function DesignBoard({
               >
                 <DesktopIcon name="Plus" />
               </IconButton>
-            </span>
-            <span>
+              <i aria-hidden="true" />
               <IconButton
                 label="Fit to view"
                 size="icon-compact"

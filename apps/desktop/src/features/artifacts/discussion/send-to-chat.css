@@ -2,8 +2,7 @@
 .artifact-sharebar {
   display: flex;
   justify-content: flex-end;
-  /* 12px from the panel's edge, inside the footer's 16px. */
-  margin: -4px -4px 0;
+  margin-bottom: 8px;
   color: var(--muted-foreground);
 }
 

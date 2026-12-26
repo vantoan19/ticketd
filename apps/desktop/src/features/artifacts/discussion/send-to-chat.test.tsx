@@ -69,7 +69,7 @@ function show() {
         value={{ openRequest: null, chatRequest: null, requestChat }}
       >
         <SendToChatDialog
-          discussionId="d1"
+          subject={{ discussionId: "d1" }}
           originChatId={null}
           cover={() => <img alt="preview" />}
           onClose={() => {}}

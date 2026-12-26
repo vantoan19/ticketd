@@ -489,7 +489,7 @@
   width: max-content;
   max-width: calc(100% - 16px);
   padding: 8px 8px 8px 16px;
-  border-radius: var(--radius-panel);
+  border-radius: calc(var(--radius-card) + 1px);
   background: var(--popover);
   box-shadow: var(--shadow-menu);
   font-size: var(--text-ui);
@@ -544,6 +544,18 @@
 .artifact-section {
   padding: 12px 0;
   border-top: 1px solid var(--hairline);
+}
+.artifact-section {
+  position: relative;
+}
+/* Quiet until its section is pointed at or reached by keyboard. */
+.artifact-section-action {
+  position: absolute;
+  inset-block-start: 13px;
+  inset-inline-end: 8px;
+}
+.artifact-section:not(:hover, :focus-within) > .artifact-section-action {
+  opacity: 0;
 }
 .artifact-section h3 {
   margin: 0;
@@ -648,6 +660,7 @@
   color: var(--icon-caution);
 }
 .artifact-repair > button {
+  height: 30px;
   margin-inline-start: auto;
   color: var(--foreground);
 }

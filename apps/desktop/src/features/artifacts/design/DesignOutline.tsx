@@ -3,6 +3,7 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { SearchInput } from "@/components/ui/search-input";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
+import { CommentCount } from "./CommentCount";
 import { isLargeDesign, lanesOf, type Destination } from "./design-model";
 
 /** Arrow keys, j and k, Home and End move among the outline's rows. */
@@ -77,8 +78,8 @@ export function DesignOutline({
   destinations: Map<string, Destination>;
   selected: string;
   flow: string | null;
-  /** Destinations with open comments on this version. */
-  commented: ReadonlySet<string>;
+  /** How many open comments each destination has on this version. */
+  commented: ReadonlyMap<string, number>;
   onChoose: (id: string) => void;
   onFlow: (id: string) => void;
   onHide: () => void;
@@ -181,7 +182,7 @@ function LargeOutline({
   destinations: Map<string, Destination>;
   selected: string;
   flow: string | null;
-  commented: ReadonlySet<string>;
+  commented: ReadonlyMap<string, number>;
   onChoose: (id: string) => void;
   hide: ReactNode;
 }) {
@@ -207,6 +208,7 @@ function LargeOutline({
           placeholder="Find a screen"
           value={query}
           onValueChange={setQuery}
+          variant="filled"
           fill
         />
         {hide}
@@ -232,7 +234,11 @@ function LargeOutline({
                   key={id}
                   title={destinations.get(id)!.title}
                   selected={id === selected && lane.id === flow}
-                  end={commented.has(id) && <Commented />}
+                  end={
+                    commented.has(id) && (
+                      <CommentCount count={commented.get(id)!} />
+                    )
+                  }
                   onClick={() => onChoose(id)}
                 />
               ))}

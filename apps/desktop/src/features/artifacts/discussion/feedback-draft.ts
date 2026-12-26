@@ -39,6 +39,7 @@ export function referenceSummary(item: ArtifactFeedback) {
       : locator.kind === "image_region"
         ? "Region"
         : placeName(locator);
+  if (!item.comments.length) return place;
   const own = item.comments.filter((comment) => !comment.agent).length;
   const count = own || item.comments.length;
   return `${place} · ${count} ${count === 1 ? "comment" : "comments"}`;

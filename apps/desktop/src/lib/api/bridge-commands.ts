@@ -58,6 +58,7 @@ export type BridgeCommand =
   | "artifact_save_alternative"
   | "artifact_save_options"
   | "artifact_spreadsheet"
+  | "artifact_version_feedback"
   | "artifact_versions"
   | "attachment_availability"
   | "attachment_browse_counts"

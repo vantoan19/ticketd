@@ -109,6 +109,16 @@ fn artifact_feedback(discussion_id: String) -> Result<Vec<ArtifactFeedback>, Bri
 }
 
 #[tauri::command]
+fn artifact_version_feedback(
+    id: String,
+    version_id: String,
+) -> Result<Vec<ArtifactFeedback>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.artifact_version_feedback(&id, &version_id))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
 fn chat_artifacts(chat_id: String) -> Result<Vec<ChatArtifact>, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.chat_artifacts(&chat_id))
@@ -362,6 +372,7 @@ command_family![
     artifact_library_filters: blocking,
     artifact_open: blocking,
     artifact_feedback: blocking,
+    artifact_version_feedback: blocking,
     chat_artifacts: blocking,
     artifact_card: blocking,
     artifact_versions: blocking,

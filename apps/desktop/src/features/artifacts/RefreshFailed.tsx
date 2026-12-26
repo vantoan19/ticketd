@@ -7,7 +7,7 @@ export function RefreshFailed({ onRetry }: { onRetry: () => void }) {
     <div className="artifact-refresh" role="status">
       <DesktopIcon name="TriangleAlert" />
       Couldn’t refresh. Showing saved work.
-      <Button variant="outline" size="compact" onClick={onRetry}>
+      <Button variant="edge" size="control" onClick={onRetry}>
         Retry
       </Button>
     </div>

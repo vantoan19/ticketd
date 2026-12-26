@@ -162,7 +162,7 @@
   line-height: var(--text-ui-line);
 }
 .version-strip > :last-child {
-  margin-inline: auto 8px;
+  margin-inline-start: auto;
 }
 
 .version-say,
@@ -238,4 +238,18 @@
 .version-cleanup label > span > span,
 .version-cleanup [data-kept] b {
   color: var(--muted-foreground);
+}
+
+/* Asked for now and then, so it shows as the person reaches for the header. */
+.version-history .version-cleanup:not(:focus-visible) {
+  opacity: 0;
+}
+.version-history .ui-pane-header:hover .version-cleanup {
+  opacity: 1;
+}
+.version-strip .ui-button-link,
+.attempt-end .ui-button-link {
+  height: 28px;
+  padding-inline: 8px;
+  color: var(--quiet-link-foreground);
 }

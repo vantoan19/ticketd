@@ -1,5 +1,5 @@
 /** What an Agent's answer drew on: one way into each exchange, and what did not arrive. */
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -28,10 +28,16 @@ export function AdviceNotes({
   resumable = false,
   agents,
   onLeave,
+  expands = false,
+  leadName = "",
 }: {
   /** The saved Agents, for the adviser's face. */
   agents: Agent[];
   onLeave?: (() => void) | undefined;
+  /** Shows the exchange under a "Consulted" line instead of leading to its Chat. */
+  expands?: boolean;
+  /** Who asked, over the question in the exchange. */
+  leadName?: string;
   /** The discussion's Chat, where the lead asked. */
   chatId: string;
   requestId: string;
@@ -96,6 +102,22 @@ export function AdviceNotes({
             retention: "active",
           });
         };
+        const adviser = agents.find(
+          (agent) => agent.id === advice.adviser_id,
+        ) ?? {
+          id: advice.adviser_id,
+          avatar: advice.adviser_name.slice(0, 1),
+        };
+        if (expands && !status && advice.answer !== null)
+          return (
+            <Consulted
+              key={advice.id}
+              advice={advice}
+              adviser={adviser}
+              leadName={leadName}
+              onOpen={advice.chat_id ? open : undefined}
+            />
+          );
         return (
           <li key={advice.id} className="document-discussion-actions">
             {status && (
@@ -120,17 +142,7 @@ export function AdviceNotes({
                   size="control"
                   onClick={open}
                 >
-                  <AgentFace
-                    size={18}
-                    agent={
-                      agents.find(
-                        (agent) => agent.id === advice.adviser_id,
-                      ) ?? {
-                        id: advice.adviser_id,
-                        avatar: advice.adviser_name.slice(0, 1),
-                      }
-                    }
-                  />
+                  <AgentFace size={18} agent={adviser} />
                   Advice from {advice.adviser_name}
                   <DesktopIcon name="ArrowUpRight" size={12} />
                 </Button>
@@ -181,5 +193,56 @@ export function AdviceNotes({
         </li>
       )}
     </ul>
+  );
+}
+
+/** Who was asked for advice; opening it shows the question and the answer. */
+function Consulted({
+  advice,
+  adviser,
+  leadName,
+  onOpen,
+}: {
+  advice: Advice;
+  adviser: Pick<Agent, "id" | "avatar">;
+  leadName: string;
+  /** Opens the adviser's own Chat. */
+  onOpen: (() => void) | undefined;
+}) {
+  const [shown, setShown] = useState(false);
+  const id = useId();
+  return (
+    <li>
+      <button
+        type="button"
+        className="discussion-consulted"
+        aria-expanded={shown}
+        aria-controls={id}
+        onClick={() => setShown(!shown)}
+      >
+        <DesktopIcon name={shown ? "ChevronDown" : "ChevronRight"} size={13} />
+        Consulted
+        <AgentFace size={18} agent={adviser} />
+        {advice.adviser_name}
+      </button>
+      <div id={id} className="discussion-exchange" hidden={!shown}>
+        <strong>
+          {leadName} → {advice.adviser_name}
+        </strong>
+        <p>{advice.question}</p>
+        {onOpen ? (
+          <button
+            type="button"
+            title={`Open the Chat with ${advice.adviser_name}`}
+            onClick={onOpen}
+          >
+            {advice.adviser_name}
+          </button>
+        ) : (
+          <strong>{advice.adviser_name}</strong>
+        )}
+        <p>{advice.answer}</p>
+      </div>
+    </li>
   );
 }

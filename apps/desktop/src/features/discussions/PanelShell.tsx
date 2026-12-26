@@ -74,6 +74,8 @@ export type Quote = {
   lost?: boolean | undefined;
   /** Scrolls the source to them. */
   onShow?: (() => void) | undefined;
+  /** What `onShow` does, where the source is not text. */
+  showLabel?: string | undefined;
 };
 
 export function QuoteHeader({
@@ -105,7 +107,7 @@ export function QuoteHeader({
           <button
             type="button"
             className="discussion-quote"
-            aria-label="Show passage"
+            aria-label={quote.showLabel ?? "Show passage"}
             onClick={quote.onShow}
           >
             {words}

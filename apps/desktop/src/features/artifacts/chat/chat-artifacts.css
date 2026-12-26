@@ -9,6 +9,19 @@
   text-align: start;
 }
 
+/* Under a saved Agent's answer the card starts where its words do. */
+.chat-turn-unit[data-agent] > button.chat-artifact-card,
+.chat-turn-unit[data-agent] > div.chat-artifact-gone {
+  margin-inline-start: 32px;
+}
+.chat-turn-unit[data-agent] > button.chat-artifact-card {
+  width: calc(100% - 32px);
+  padding: 0;
+}
+.chat-turn-unit[data-agent] > div.chat-artifact-gone {
+  padding-inline-start: 12px;
+}
+
 .chat-artifact-card:hover {
   border-color: color-mix(in srgb, var(--input), var(--foreground) 12%);
 }
