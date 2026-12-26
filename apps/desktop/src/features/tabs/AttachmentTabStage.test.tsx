@@ -102,6 +102,41 @@ function activePane() {
   return pane;
 }
 
+async function expectOpenAndExport(targetId: string, filename: string) {
+  const bridge = vi.mocked(invoke);
+  const openButton = within(activePane()).getByRole<HTMLButtonElement>(
+    "button",
+    { name: "Open externally" },
+  );
+  const exportButton = within(activePane()).getByRole<HTMLButtonElement>(
+    "button",
+    { name: "Export…" },
+  );
+  expect(openButton.disabled).toBe(false);
+  expect(exportButton.disabled).toBe(false);
+
+  fireEvent.click(openButton);
+  await waitFor(() =>
+    expect(bridge).toHaveBeenCalledWith("open_attachment", { id: targetId }),
+  );
+  // Wait for open_attachment to settle and clear busy before clicking Export.
+  await waitFor(() => expect(exportButton.disabled).toBe(false));
+
+  fireEvent.click(exportButton);
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith({
+      title: "Export file",
+      defaultPath: filename,
+    }),
+  );
+  await waitFor(() =>
+    expect(bridge).toHaveBeenCalledWith("export_attachment", {
+      id: targetId,
+      destination: `/exports/${filename}`,
+    }),
+  );
+}
+
 function renderPanel(owner: MainObjectOwner, signal = fakeChangeSignal()) {
   const registry = createOwnerTabsRegistry();
   const store = registry.forOwner(owner);
@@ -202,30 +237,7 @@ test.each([
       ),
     ).toHaveLength(0);
 
-    fireEvent.click(
-      within(activePane()).getByRole("button", { name: "Open externally" }),
-    );
-    await waitFor(() =>
-      expect(bridge).toHaveBeenCalledWith("open_attachment", {
-        id: KEPT_TARGET,
-      }),
-    );
-
-    fireEvent.click(
-      within(activePane()).getByRole("button", { name: "Export…" }),
-    );
-    await waitFor(() =>
-      expect(save).toHaveBeenCalledWith({
-        title: "Export file",
-        defaultPath: "report-v1.txt",
-      }),
-    );
-    await waitFor(() =>
-      expect(bridge).toHaveBeenCalledWith("export_attachment", {
-        id: KEPT_TARGET,
-        destination: "/exports/report-v1.txt",
-      }),
-    );
+    await expectOpenAndExport(KEPT_TARGET, "report-v1.txt");
   },
 );
 
@@ -282,28 +294,7 @@ test("an unpinned link still follows the current File after it changes", async (
     "report-v16.txt",
   );
 
-  fireEvent.click(
-    within(activePane()).getByRole("button", { name: "Open externally" }),
-  );
-  await waitFor(() =>
-    expect(bridge).toHaveBeenCalledWith("open_attachment", { id: FILE_ID }),
-  );
-
-  fireEvent.click(
-    within(activePane()).getByRole("button", { name: "Export…" }),
-  );
-  await waitFor(() =>
-    expect(save).toHaveBeenCalledWith({
-      title: "Export file",
-      defaultPath: "report-v16.txt",
-    }),
-  );
-  await waitFor(() =>
-    expect(bridge).toHaveBeenCalledWith("export_attachment", {
-      id: FILE_ID,
-      destination: "/exports/report-v16.txt",
-    }),
-  );
+  await expectOpenAndExport(FILE_ID, "report-v16.txt");
 });
 
 test("if only the kept version is missing, the tab says so, disables Open and Export, and never shows current contents", async () => {
@@ -422,35 +413,7 @@ test("if only the current File is missing or unavailable, the kept version still
   expect(
     (await within(activePane()).findByLabelText("Text of Report")).textContent,
   ).toBe("Report 1");
-  const openButton = within(activePane()).getByRole<HTMLButtonElement>(
-    "button",
-    { name: "Open externally" },
-  );
-  const exportButton = within(activePane()).getByRole<HTMLButtonElement>(
-    "button",
-    { name: "Export…" },
-  );
-  expect(openButton.disabled).toBe(false);
-  expect(exportButton.disabled).toBe(false);
-
-  fireEvent.click(openButton);
-  await waitFor(() =>
-    expect(bridge).toHaveBeenCalledWith("open_attachment", { id: KEPT_TARGET }),
-  );
-
-  fireEvent.click(exportButton);
-  await waitFor(() =>
-    expect(save).toHaveBeenCalledWith({
-      title: "Export file",
-      defaultPath: "report-v1.txt",
-    }),
-  );
-  await waitFor(() =>
-    expect(bridge).toHaveBeenCalledWith("export_attachment", {
-      id: KEPT_TARGET,
-      destination: "/exports/report-v1.txt",
-    }),
-  );
+  await expectOpenAndExport(KEPT_TARGET, "report-v1.txt");
 });
 
 test("if only the current File is marked purged while the kept version is retained, the kept version still renders, opens, and exports", async () => {
@@ -496,35 +459,7 @@ test("if only the current File is marked purged while the kept version is retain
   expect(
     (await within(activePane()).findByLabelText("Text of Report")).textContent,
   ).toBe("Report 1");
-  const openButton = within(activePane()).getByRole<HTMLButtonElement>(
-    "button",
-    { name: "Open externally" },
-  );
-  const exportButton = within(activePane()).getByRole<HTMLButtonElement>(
-    "button",
-    { name: "Export…" },
-  );
-  expect(openButton.disabled).toBe(false);
-  expect(exportButton.disabled).toBe(false);
-
-  fireEvent.click(openButton);
-  await waitFor(() =>
-    expect(bridge).toHaveBeenCalledWith("open_attachment", { id: KEPT_TARGET }),
-  );
-
-  fireEvent.click(exportButton);
-  await waitFor(() =>
-    expect(save).toHaveBeenCalledWith({
-      title: "Export file",
-      defaultPath: "report-v1.txt",
-    }),
-  );
-  await waitFor(() =>
-    expect(bridge).toHaveBeenCalledWith("export_attachment", {
-      id: KEPT_TARGET,
-      destination: "/exports/report-v1.txt",
-    }),
-  );
+  await expectOpenAndExport(KEPT_TARGET, "report-v1.txt");
 });
 
 test("switching from a live tab to a kept-version tab while the live response resolves late does not overwrite the kept version", async () => {
@@ -602,26 +537,5 @@ test("switching from a live tab to a kept-version tab while the live response re
     "report-v1.txt",
   );
 
-  fireEvent.click(
-    within(activePane()).getByRole("button", { name: "Open externally" }),
-  );
-  await waitFor(() =>
-    expect(bridge).toHaveBeenCalledWith("open_attachment", { id: KEPT_TARGET }),
-  );
-
-  fireEvent.click(
-    within(activePane()).getByRole("button", { name: "Export…" }),
-  );
-  await waitFor(() =>
-    expect(save).toHaveBeenCalledWith({
-      title: "Export file",
-      defaultPath: "report-v1.txt",
-    }),
-  );
-  await waitFor(() =>
-    expect(bridge).toHaveBeenCalledWith("export_attachment", {
-      id: KEPT_TARGET,
-      destination: "/exports/report-v1.txt",
-    }),
-  );
+  await expectOpenAndExport(KEPT_TARGET, "report-v1.txt");
 });
