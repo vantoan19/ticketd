@@ -86,7 +86,8 @@ export function DialogShell({
   headerActions,
   onKeyDownCapture,
 }: {
-  variant?: "default" | "create" | "capture" | "modal-capture";
+  /** `centered`: a short Agent dialog in the middle of the window, under a 48px header. */
+  variant?: "default" | "centered" | "create" | "capture" | "modal-capture";
   expanded?: boolean;
   headerActions?: ReactNode;
   onKeyDownCapture?: KeyboardEventHandler<HTMLFormElement>;
@@ -197,7 +198,13 @@ export function DialogShell({
       <Button
         ref={dismiss}
         type="button"
-        variant={variant === "create" ? "outline" : "ghost"}
+        variant={
+          variant === "create"
+            ? "outline"
+            : variant === "centered"
+              ? "ghost-foreground"
+              : "ghost"
+        }
         size="sm"
         onClick={onCancel}
         disabled={!canDismiss}
@@ -362,7 +369,7 @@ export function DialogShell({
                 <IconButton
                   type="button"
                   variant="ghost"
-                  size="icon-sm"
+                  size={variant === "centered" ? "icon-control" : "icon-sm"}
                   label="Close"
                   {...(onCancel && { onClick: onCancel })}
                   disabled={!canDismiss}

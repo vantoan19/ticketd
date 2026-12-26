@@ -36,14 +36,14 @@ import {
 } from "@/features/sync-status/agent-usage";
 import "./agent-settings.css";
 
-/** Settings › Agents: the agents on this computer. */
+/** Settings › Chat apps: the programs on this computer that run Chats. */
 export function AgentsPage({ onOpen }: { onOpen: (id: string) => void }) {
   const { openPage } = useSettingsState();
   const { checks, checkAgain } = useAgentChecks({ checkSignInOnFocus: true });
   return (
     <SettingsPage
       {...sectionMeta("agents")}
-      lede="See which agents can run Chats on this computer."
+      lede="See which apps can run Chats on this computer."
     >
       <SettingsSection
         title="On this computer"
@@ -156,7 +156,7 @@ function CheckedAgents({
           onRetry={checkAgain}
         />
       ) : first ? (
-        <WaitingGate when={waiting} label="Checking the agents">
+        <WaitingGate when={waiting} label="Checking the Chat apps">
           <SettingsRow
             leading={
               <SettingsRowTile>
@@ -169,7 +169,7 @@ function CheckedAgents({
           </SettingsRow>
         </WaitingGate>
       ) : (
-        <div role="list" aria-label="Agents">
+        <div role="list" aria-label="Chat apps">
           {checks.harnesses.map((agent) => {
             // New Chats use the default account, so the row is judged by it.
             const account = agent.id === "codex" ? chosen : undefined;

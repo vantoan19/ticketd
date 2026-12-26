@@ -35,7 +35,10 @@ export function SendButton({
   busy,
   onSteer,
   onQueue,
+  iconOnly = false,
 }: {
+  /** An Agent's Home draws the arrow alone. */
+  iconOnly?: boolean;
   controls: ComposerControls;
   busy: boolean;
   onSteer: () => void;
@@ -52,14 +55,15 @@ export function SendButton({
     <Button
       type="submit"
       data-send-mode={send}
-      size="compact"
+      size={iconOnly ? "icon-control" : "compact"}
       // Queue stays lighter while a turn runs (LIVE-15).
       variant={send === "queue" ? "secondary" : "default"}
       disabled={busy || !enabled}
       aria-keyshortcuts="Enter"
       {...(description && { "aria-description": description })}
     >
-      <Icon aria-hidden /> {WORD[send]}
+      <Icon aria-hidden />{" "}
+      {iconOnly ? <span className="sr-only">{WORD[send]}</span> : WORD[send]}
     </Button>
   );
   return (

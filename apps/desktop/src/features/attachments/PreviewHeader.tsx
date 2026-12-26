@@ -256,6 +256,7 @@ export function PreviewHeader({
   historical = false,
   onChanged,
   menuItems,
+  tools,
   renaming,
   onRenamingChange,
   pane = false,
@@ -299,6 +300,8 @@ export function PreviewHeader({
   historical?: boolean;
   onChanged: (() => void) | undefined;
   menuItems: ReactNode;
+  /** More controls for the File, such as its comments. */
+  tools?: ReactNode;
   pane?: boolean;
   onOpenHome?: ((home: AttachmentHome) => void) | undefined;
   homeCrumbRef?: Ref<HTMLButtonElement>;
@@ -535,6 +538,7 @@ export function PreviewHeader({
             {position && !narrowViewer && (
               <BrowseControls position={position} vertical={expanded} />
             )}
+            {tools}
             {managedViewer && historyButton}
             {!openInMenu &&
               openButton &&

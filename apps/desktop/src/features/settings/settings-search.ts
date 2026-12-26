@@ -202,9 +202,9 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     section: "agent-skills",
   },
   {
-    title: "Agents on this computer",
+    title: "Chat apps on this computer",
     description:
-      "The skill calls the ticketd command from Command line. To run these agents inside ticketd, see Agents.",
+      "The skill calls the ticketd command from Command line. To run these agents inside ticketd, see Chat apps.",
     keywords: "claude codex detected replace check again",
     section: "agent-skills",
   },
@@ -212,7 +212,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     title: "On this computer",
     description: "To use ticketd from an agent’s terminal, see Agent skills.",
     keywords:
-      "agents harness claude code codex antigravity installed detected version signed in check again copy command",
+      "chat apps agents harness claude code codex antigravity installed detected version signed in check again copy command",
     section: "agents",
   },
   {

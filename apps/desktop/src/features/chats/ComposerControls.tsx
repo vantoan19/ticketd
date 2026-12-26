@@ -10,7 +10,9 @@ import {
 } from "react";
 import { Check, ChevronDown, Clock, Shield, ShieldOff } from "@/lib/icons";
 import { RadioGroup } from "radix-ui";
+import { useAgentChat } from "@/features/chats/agent-chat-context";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Spinner } from "@/components/ui/spinner";
 import {
   DropdownMenu,
@@ -52,6 +54,7 @@ import {
   type PickerOpeners,
   type Setting,
 } from "@/features/chats/composer-settings";
+import { FullAccessConfirm } from "@/features/chats/FullAccessConfirm";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useCompactChatPicker } from "@/features/chats/compact-picker";
 import {
@@ -676,8 +679,8 @@ function OptionLine({ option }: { option: Option }) {
  * The small Permissions trigger beside the picker. It always names the mode
  * that applies ("Ask before edits"), never a bare "Default" (STATIC-13). Full
  * access, where the harness never asks, trades the shield for a struck one, so
- * it reads at a glance. It gives way before the picker does: below a 510px
- * composer only the shield shows.
+ * it reads at a glance, and picking it asks first. It gives way before the
+ * picker does: below a 510px composer only the shield shows.
  */
 function PermissionPicker({
   setting,
@@ -688,7 +691,13 @@ function PermissionPicker({
   inputRef,
   before = false,
   held = false,
+  discussion = false,
+  to,
 }: {
+  /** A discussion's box draws the checked shield. */
+  discussion?: boolean;
+  /** The Agent the choice is for; the harness when there is none. */
+  to?: string | undefined;
   /** The change waits for the turn to end: a clock and a tooltip (CH-19). */
   held?: boolean;
   setting: HarnessSetting;
@@ -701,17 +710,45 @@ function PermissionPicker({
   before?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  useImperativeHandle(openFromComposer, () => () => setOpen(true), []);
+  // Full access waits for a yes in its own step, once the menu has closed.
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const next = useRef<{ confirm: string } | "menu" | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  // An Agent's Home draws the discussion box's checked shield.
+  const { homeAgentId, agents } = useAgentChat();
+  // With an Agent, the menu and its question stand clear of the words being written.
+  const clear = discussion || homeAgentId !== undefined;
+  const [gap, setGap] = useState(4);
+  const show = useCallback(
+    (shows: boolean) => {
+      const button = trigger.current;
+      const box = clear && shows ? button?.closest(".chat-composer") : null;
+      if (button && box)
+        setGap(
+          button.getBoundingClientRect().top -
+            box.getBoundingClientRect().top +
+            6,
+        );
+      setOpen(shows);
+    },
+    [clear],
+  );
+  useImperativeHandle(openFromComposer, () => () => show(true), [show]);
   const shown =
     value ?? setting.options.find((option) => option.is_default)?.id ?? null;
   const label = shown ? labelOf(setting, shown) : "Permissions";
-  const fullAccess =
-    setting.options.find((option) => option.id === shown)?.permission ===
+  const givesFullAccess = (id: string | null) =>
+    setting.options.find((option) => option.id === id)?.permission ===
     "full_access";
+  const fullAccess = givesFullAccess(shown);
   const Mark = fullAccess ? ShieldOff : Shield;
   const face = (
     <>
-      <Mark aria-hidden />
+      {(discussion || homeAgentId) && !fullAccess ? (
+        <DesktopIcon name="ShieldCheck" />
+      ) : (
+        <Mark aria-hidden />
+      )}
       <span className="chat-control-label chat-permission-label">{label}</span>
     </>
   );
@@ -724,11 +761,16 @@ function PermissionPicker({
         </span>
       </ReadOnly>
     );
-  return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
+  const answer = (then: "menu" | null) => {
+    next.current = then;
+    setConfirming(null);
+  };
+  const menu = (
+    <DropdownMenu open={open} onOpenChange={show}>
       <Tooltip content={held ? `${label} applies on the next turn` : null}>
         <DropdownMenuTrigger asChild>
           <Button
+            ref={trigger}
             type="button"
             variant="ghost"
             size="compact-caption"
@@ -754,16 +796,27 @@ function PermissionPicker({
       <DropdownMenuContent
         align="start"
         side="top"
+        sideOffset={gap}
         collisionBoundary={[]}
         collisionPadding={8}
         className="w-80 min-w-0 max-w-(--radix-dropdown-menu-content-available-width) max-h-(--radix-dropdown-menu-content-available-height)!"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          inputRef.current?.focus();
+          const then = next.current;
+          next.current = null;
+          if (then && then !== "menu") setConfirming(then.confirm);
+          else inputRef.current?.focus();
         }}
       >
         <DropdownMenuLabel>Permissions</DropdownMenuLabel>
-        <DropdownMenuRadioGroup value={shown ?? ""} onValueChange={onChange}>
+        <DropdownMenuRadioGroup
+          value={shown ?? ""}
+          onValueChange={(id) => {
+            if (givesFullAccess(id) && !fullAccess)
+              next.current = { confirm: id };
+            else onChange(id);
+          }}
+        >
           {setting.options
             .filter((option) => option.allowed || option.id === shown)
             .map((option) => (
@@ -795,6 +848,43 @@ function PermissionPicker({
       </DropdownMenuContent>
     </DropdownMenu>
   );
+  const confirm = (
+    <Popover
+      open={confirming !== null}
+      onOpenChange={(shows) => !shows && answer(null)}
+    >
+      <PopoverAnchor virtualRef={trigger as RefObject<HTMLButtonElement>} />
+      <FullAccessConfirm
+        to={
+          to ??
+          (homeAgentId ? agents?.get(homeAgentId)?.name : undefined) ??
+          harness
+        }
+        harness={harness}
+        before={before}
+        sideOffset={gap}
+        onBack={() => answer("menu")}
+        onClose={() => answer(null)}
+        onAllow={() => {
+          if (confirming) onChange(confirming);
+          answer(null);
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          const then = next.current;
+          next.current = null;
+          if (then === "menu") show(true);
+          else inputRef.current?.focus();
+        }}
+      />
+    </Popover>
+  );
+  return (
+    <>
+      {menu}
+      {confirm}
+    </>
+  );
 }
 
 /**
@@ -810,7 +900,13 @@ export function ComposerControls({
   onChange,
   inputRef,
   openers,
+  hideModel = false,
+  agentName,
 }: {
+  /** A discussion's box leaves model and effort to the Chat's menu. */
+  hideModel?: boolean;
+  /** The one Agent this Chat is with; none when several share it. */
+  agentName?: string | undefined;
   chat: ChatState;
   onChange: (setting: Setting, value: string) => void;
   inputRef: RefObject<HTMLTextAreaElement | null>;
@@ -836,39 +932,44 @@ export function ComposerControls({
   const starting = `${chat.harness.name} lists its models once the Chat's session starts.`;
   return (
     <div className="chat-controls" role="group" aria-label="Harness settings">
-      <HarnessPicker
-        harnesses={tabs}
-        harnessId={chat.harness.id}
-        locked
-        models={model?.options ?? start?.options.models ?? []}
-        model={model ? shownOf(model) : (start?.pick.model ?? null)}
-        efforts={
-          effort?.options ?? (start ? effortsOf(start.options, start.pick) : [])
-        }
-        effort={effort ? shownOf(effort) : (start?.pick.effort ?? null)}
-        onModel={(id) => onChange("model", id)}
-        onEffort={(id) => id && onChange("effort", id)}
-        changeable={changeable}
-        reason={
-          model || effort
-            ? changeable
-              ? null
-              : (model?.reason ??
-                effort?.reason ??
-                `Set in ${chat.harness.name}'s settings`)
-            : starting
-        }
-        empty={
-          model ? null : `${chat.harness.name} hasn't reported its model yet.`
-        }
-        pending={changePending(model) || changePending(effort)}
-        note={NEXT_MESSAGE}
-        held={changeHeld(model) || changeHeld(effort)}
-        inputRef={inputRef}
-        openFromComposer={openers.model}
-      />
+      {!hideModel && (
+        <HarnessPicker
+          harnesses={tabs}
+          harnessId={chat.harness.id}
+          locked
+          models={model?.options ?? start?.options.models ?? []}
+          model={model ? shownOf(model) : (start?.pick.model ?? null)}
+          efforts={
+            effort?.options ??
+            (start ? effortsOf(start.options, start.pick) : [])
+          }
+          effort={effort ? shownOf(effort) : (start?.pick.effort ?? null)}
+          onModel={(id) => onChange("model", id)}
+          onEffort={(id) => id && onChange("effort", id)}
+          changeable={changeable}
+          reason={
+            model || effort
+              ? changeable
+                ? null
+                : (model?.reason ??
+                  effort?.reason ??
+                  `Set in ${chat.harness.name}'s settings`)
+              : starting
+          }
+          empty={
+            model ? null : `${chat.harness.name} hasn't reported its model yet.`
+          }
+          pending={changePending(model) || changePending(effort)}
+          note={NEXT_MESSAGE}
+          held={changeHeld(model) || changeHeld(effort)}
+          inputRef={inputRef}
+          openFromComposer={openers.model}
+        />
+      )}
       {permission && permissionId && (
         <PermissionPicker
+          discussion={hideModel}
+          to={agentName}
           setting={permission}
           held={changeHeld(permission)}
           value={permissionId}

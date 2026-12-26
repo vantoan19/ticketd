@@ -98,7 +98,10 @@ export function TicketHeader({
   tabsOpen = false,
   tabsRunningTerminal = false,
   onToggleTabs,
+  discussionSlot,
 }: {
+  /** Takes the element the ticket's "Discussion" button is put in. */
+  discussionSlot?: (element: HTMLElement | null) => void;
   /** DOM ID for this detail pane's heading so Open beside has its own aria-labelledby target. */
   headingId?: string;
   /** Embedded inside the Chat Artifact inspector: omit the duplicate close button. */
@@ -374,6 +377,9 @@ export function TicketHeader({
         }
         actions={
           <>
+            {ticket && discussionSlot && (
+              <span className="contents" ref={discussionSlot} />
+            )}
             {ticket && (
               <div className="ticket-personal-actions">
                 {showPosition && (

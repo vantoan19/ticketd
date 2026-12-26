@@ -158,7 +158,7 @@ export type StepChange = NonNullable<
   Extract<AutomationStep, { kind: "change_ticket" }>["change"]
 >;
 
-const automationDefinitionSchema = z.object({
+export const automationDefinitionSchema = z.object({
   name: z.string(),
   /** null until the person chooses what starts it. */
   trigger: triggerSchema.nullable(),

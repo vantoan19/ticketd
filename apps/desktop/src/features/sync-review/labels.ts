@@ -13,6 +13,9 @@ export function fieldLabel(kind: RecordKind, field: string): string {
   if (kind === "workspace_instructions" && field === "guide")
     return "Guide in use";
   if (kind === "project" && field === "workflow_guide") return "Workflow guide";
+  if (kind === "discussion" && field === "anchor") return "Passage";
+  if (kind === "discussion" && field === "resolved_at") return "Resolved";
+  if (kind === "discussion" && field === "pinned") return "Location in File";
   if (kind === "document" && field === "instruction_mode")
     return "How it applies";
   if (field === "body") return BODY_LABELS[kind] ?? "Text";
@@ -67,5 +70,7 @@ export function conflictLabel(
   if (section.kind === "evidence")
     return `Implementation evidence${section.name ? ` “${section.name}”` : ""}: ${what}`;
   if (section.kind === "plan_event") return `Plan event: ${what}`;
+  if (section.kind === "comment") return `Comment: ${what}`;
+  if (section.kind === "outcome") return `Outcome: ${what}`;
   return `Activity${section.reported_at ? ` from ${dayLabel(section.reported_at, now)}` : ""}: ${what}`;
 }

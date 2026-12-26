@@ -1,0 +1,1137 @@
+/* The Discussion panel, drawn from the Desktop 73 Agent screens. */
+
+/* Docked beside the text, the panel stands the full height; a narrow pane lays it over. */
+.document-workspace:has(> .document-discussions) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(464px, 41%);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.document-workspace:has(> .document-discussions) > .document-bar,
+.document-workspace:has(> .document-discussions) > .document-reader-bar {
+  grid-area: 1 / 1;
+}
+.document-workspace:has(> .document-discussions) > .document-main {
+  grid-area: 2 / 1;
+}
+.document-workspace > .document-discussions {
+  grid-area: 1 / 2 / -1 / -1;
+  /* The dividing line takes none of the panel's width. */
+  box-shadow: -1px 0 0 var(--border);
+}
+/* The bar squares a pressed button; this one carries its name. */
+.document-bar .ui-button[aria-pressed][aria-label^="Discussion"] {
+  width: auto;
+}
+:where([data-width~="max-760"]) .document-workspace > .document-discussions {
+  grid-column: 1 / -1;
+  z-index: 2;
+  /* Here the panel lies over the Document. */
+  background: var(--background);
+}
+.document-discussions,
+.discussion-view {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.discussion-view {
+  flex: 1;
+}
+.document-discussions {
+  container: discussion / inline-size;
+}
+/* A narrow panel keeps its name: the action says "Chat" under the same label. */
+@container discussion (max-width: 359px) {
+  .discussion-open-word {
+    display: none;
+  }
+}
+.discussion-source-back {
+  display: none;
+  margin-left: -8px;
+}
+:where([data-width~="max-760"])
+  .document-workspace
+  > .document-discussions
+  .discussion-source-back,
+[data-overlay-details] .file-discussions .discussion-source-back {
+  display: flex;
+}
+.discussion-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--background);
+}
+.discussion-bar h2 {
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--text-row);
+  font-weight: 500;
+  line-height: var(--text-row-line);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.discussion-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+.discussion-bar-actions > .ui-button[aria-label="Open Chat"] {
+  gap: 6px;
+}
+.discussion-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.discussion-body {
+  display: flex;
+  flex-direction: column;
+  max-width: 680px;
+  width: 100%;
+  margin-inline: auto;
+  padding: 24px 16px 16px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.discussion-body > .ui-button {
+  align-self: flex-start;
+}
+.discussion-body > [role="alert"] {
+  flex: none;
+  margin-bottom: 16px;
+}
+.discussion-muted {
+  margin: 0;
+  color: var(--muted-foreground);
+}
+
+/* The words the discussion is on. They stay in view as the messages scroll. */
+.discussion-quote-row {
+  position: sticky;
+  z-index: 1;
+  top: -24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 26px;
+  background: var(--background);
+}
+.discussion-quote-box {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.discussion-quote-box::before {
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 0;
+  width: 2px;
+  background: var(--tag-yellow-mark);
+  content: "";
+}
+.discussion-quote-box[data-lost]::before {
+  background: var(--status-blocked);
+}
+.discussion-quote {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding: 6px 10px 7px 14px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+button.discussion-quote:hover {
+  background: var(--hover);
+}
+.discussion-quote-words {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.discussion-quoted {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.discussion-jump {
+  display: flex;
+  flex: none;
+  align-self: center;
+  color: var(--muted-foreground);
+}
+.discussion-quote-box > .ui-button {
+  position: absolute;
+  top: 50%;
+  right: 3px;
+  translate: 0 -50%;
+  color: var(--muted-foreground);
+}
+.discussion-context-slot {
+  display: contents;
+}
+/* Beside "Context" the quote is one of a pair, and needs no arrow. */
+.discussion-quote-row:has(.discussion-context-slot > *) {
+  margin-bottom: 24px;
+  padding: 6px 0;
+}
+.discussion-quote-row:has(.discussion-context-slot > *) .discussion-quote {
+  padding: 8px 8px 8px 12px;
+}
+.discussion-quote-row:has(.discussion-context-slot > *) .discussion-jump {
+  display: none;
+}
+.discussion-context-slot > .ui-button {
+  gap: 4px;
+  height: 30px;
+  color: var(--muted-foreground);
+}
+.discussion-context-slot > .ui-button[data-state="open"] {
+  background: none;
+}
+.discussion-first {
+  margin-top: 0;
+}
+.discussion-first p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.discussion-first p + p {
+  max-width: 345px;
+  margin: 8px 0 12px;
+}
+.discussion-first strong {
+  font-weight: 500;
+}
+
+/* Messages */
+.discussion-messages,
+.discussion-requests,
+.discussion-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.discussion-message {
+  margin-bottom: 24px;
+}
+.discussion-message[data-continues] {
+  margin-top: -8px;
+}
+.discussion-author {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-bottom: 2px;
+}
+.discussion-author strong {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.discussion-author .discussion-muted {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.discussion-author:has(.agent-face) {
+  padding-bottom: 2px;
+}
+.discussion-author time {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+.discussion-you {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--background), var(--foreground) 5.5%);
+  color: var(--muted-foreground);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.discussion-words {
+  margin-left: 32px;
+}
+.discussion-words p {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.discussion-mention {
+  display: inline-block;
+  padding: 1px 4px;
+  border-radius: var(--tag-radius);
+  background: var(--hover);
+  line-height: var(--text-row-line);
+  vertical-align: top;
+}
+.document-discussions .agent-face[data-size="18"] {
+  margin-inline: 0;
+  --agent-face-radius: var(--radius-card);
+}
+.document-discussions .agent-face[data-size="20"] {
+  --agent-face-radius: var(--radius);
+}
+.document-discussion-advice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.document-discussion-advice li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.document-discussion-advice li .ui-button {
+  color: var(--muted-foreground);
+}
+/* The credit's face stands in line with the answer's words. */
+.document-discussion-advice li .ui-button:has(.agent-face) {
+  margin: 4px 0 0 -4px;
+  padding: 0 4px;
+}
+.document-discussion-advice li .ui-button:has(.agent-face) svg:last-child {
+  width: 12px;
+  height: 12px;
+}
+
+/* Where a request stands */
+.discussion-requests {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.discussion-requests li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+/* Long names wrap beside the dot; the buttons move down when there is no room. */
+.discussion-requests
+  li:is([data-state="unconfirmed"], [data-state="unanswered"])
+  > [role="status"] {
+  flex: 1 1 10rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.discussion-requests li > .ui-button {
+  margin-left: auto;
+}
+.discussion-requests li > .ui-button [data-glyph="Square"] * {
+  fill: currentColor;
+}
+.discussion-turning {
+  display: flex;
+}
+.discussion-requests li > .ui-button + .ui-button {
+  margin-left: 0;
+}
+
+/* A moved, missing, replaced or synced place */
+.discussion-issue {
+  margin: 0 0 24px;
+  padding: 16px;
+  border-radius: var(--radius-card);
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+.discussion-issue h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: var(--text-row);
+  font-weight: 500;
+  line-height: var(--text-row-line);
+}
+/* A person is needed here; a moved computer is only news. */
+.discussion-issue h3 [data-glyph="TriangleAlert"] {
+  color: var(--icon-caution);
+}
+.discussion-issue p {
+  margin: 8px 0 0;
+  color: var(--muted-foreground);
+}
+.discussion-issue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+
+/* What the discussion came to, under the answer it came from. */
+/* What came of the discussion, with its menu beside the first of them. */
+.discussion-results {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding-left: 32px;
+}
+/* Only straight under the messages: anything between them keeps its own room. */
+.discussion-messages + .discussion-results {
+  margin-top: -12px;
+}
+.discussion-results:empty {
+  display: none;
+}
+.discussion-results > * {
+  grid-column: 1;
+}
+.discussion-results > .discussion-change-panel {
+  grid-column: 1 / -1;
+}
+.discussion-messages + .discussion-results:has(.discussion-change-panel) {
+  margin-top: -8px;
+}
+.discussion-results > .ui-button {
+  grid-area: 1 / 2;
+  width: 34px;
+  height: 34px;
+}
+/* A ticket row keeps the whole width, with the menu under it. */
+.discussion-results:has(> .discussion-row):not(
+    :has(> .discussion-change-row, > .discussion-change-panel)
+  ) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.discussion-results:has(> .discussion-row):not(
+    :has(> .discussion-change-row, > .discussion-change-panel)
+  )
+  > .ui-button {
+  grid-area: auto;
+  justify-self: start;
+}
+/* An open card holds the menu at the end of its own header. */
+.discussion-results:has(> .discussion-change-panel:first-child) > .ui-button {
+  position: absolute;
+  top: 15px;
+  right: 5px;
+  width: 28px;
+  height: 28px;
+}
+.discussion-change-panel:first-child h3 {
+  padding-right: 32px;
+}
+/* With nothing made yet it is the message's, shown as the person reaches for it. */
+.discussion-author > .ui-button {
+  width: 28px;
+  height: 18px;
+  margin-left: auto;
+  opacity: 0;
+}
+.discussion-author > .ui-button ~ time {
+  margin-left: 0;
+}
+.discussion-message:is(:hover, :focus-within) .discussion-author > .ui-button,
+.discussion-author > .ui-button[data-state="open"] {
+  opacity: 1;
+}
+.discussion-change-row {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--input);
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-align: start;
+}
+.discussion-change-row:hover {
+  background: var(--hover);
+}
+.discussion-change-row > svg:first-child {
+  flex: none;
+  color: var(--muted-foreground);
+}
+.discussion-change-row > svg:last-child {
+  flex: none;
+  margin-left: auto;
+}
+.discussion-change-panel {
+  width: 100%;
+  margin-top: 8px;
+  padding: 12px;
+  border-radius: var(--radius-card);
+  background: var(--hover);
+  overflow-wrap: anywhere;
+}
+.discussion-change-panel h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+}
+.discussion-change-panel p,
+.discussion-change-panel ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.discussion-change-panel p {
+  color: var(--muted-foreground);
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
+.discussion-change-panel li {
+  color: var(--muted-foreground);
+}
+.discussion-change-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.document-discussion-actions,
+.document-discussions-target {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.discussion-done {
+  display: flex;
+  flex-basis: 100%;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  margin: 0;
+}
+.discussion-results .discussion-row {
+  width: 100%;
+  margin: 0 0 0 -6px;
+}
+.discussion-results .discussion-row strong {
+  font-weight: 400;
+}
+
+/* A row that leads somewhere */
+.discussion-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--foreground);
+  text-align: start;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.discussion-row:hover:not(:disabled) {
+  background: var(--hover);
+}
+.discussion-row > svg {
+  flex: none;
+}
+.discussion-row > svg:last-child {
+  color: var(--muted-foreground);
+}
+.discussion-row-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.discussion-row-words strong {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.discussion-row-words small {
+  margin-top: 2px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.discussion-group {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 0 4px;
+}
+.discussion-group h3 {
+  margin: 0;
+  font-size: var(--text-ui);
+  font-weight: 500;
+}
+.discussion-index h2 {
+  margin: 0 0 6px;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+}
+.discussion-index > .ui-button {
+  margin-left: -8px;
+  color: var(--muted-foreground);
+}
+
+/* The box a message is written in */
+.discussion-foot {
+  flex: none;
+  max-width: 680px;
+  width: 100%;
+  margin-inline: auto;
+  padding: 8px 16px 16px;
+}
+.discussion-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.discussion-composer > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.discussion-sheet {
+  padding: 0 8px;
+  border-radius: var(--radius-panel);
+  background: var(--background);
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+.discussion-sheet:focus-within {
+  outline: var(--focus-field-outline-width) solid var(--input-focus);
+  outline-offset: calc(-1 * var(--focus-field-outline-width));
+}
+.discussion-sheet textarea.ui-input:focus-visible {
+  outline: 0;
+}
+.discussion-sheet textarea.ui-input {
+  min-height: 56px;
+  max-height: 40vh;
+  padding: 12px 8px 4px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  resize: none;
+}
+.discussion-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  min-width: 0;
+}
+.discussion-recipient {
+  display: flex;
+  min-width: 0;
+  max-width: 48%;
+}
+.discussion-recipient .ui-button {
+  min-width: 0;
+  max-width: 100%;
+}
+.discussion-recipient .ui-button[data-state="open"] {
+  background: none;
+}
+.discussion-attached {
+  display: flex;
+  padding: 10px 6px 0;
+}
+.discussion-attached .ui-button {
+  min-width: 0;
+  background: var(--hover);
+}
+.discussion-attached span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.discussion-controls > .ui-button:has([data-glyph="ShieldCheck"]) {
+  width: 30px;
+  color: var(--muted-foreground);
+}
+.discussion-submit .ui-button:disabled {
+  background: var(--hover);
+  color: var(--muted-foreground);
+  box-shadow: none;
+  opacity: 1;
+}
+.discussion-recipient span:not(.agent-face) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The narrowest panel keeps the words and drops the drawings beside them. */
+@container discussion (max-width: 410px) {
+  .discussion-recipient .agent-face,
+  .discussion-submit .ui-button > svg {
+    display: none;
+  }
+}
+.discussion-submit {
+  display: flex;
+  margin-left: auto;
+}
+.discussion-closed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-ui);
+}
+.discussion-closed > .ui-button {
+  margin-left: auto;
+}
+.discussion-foot:has(> .discussion-closed) {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.discussion-foot:has(> .discussion-resolved) {
+  padding: 22px 24px;
+  border-top: 0;
+}
+.discussion-resolved {
+  font-weight: 500;
+}
+.ui-popover[data-variant="list"]:has(> .discussion-recipients) {
+  width: min(356px, calc(100vw - 32px));
+  padding: 0;
+  border-radius: var(--radius-panel);
+}
+.discussion-recipients [data-slot="command-input-wrapper"] {
+  height: 28px;
+  margin: 8px;
+  padding: 0 4px 0 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--hover);
+  box-shadow: none;
+}
+.discussion-recipients [data-slot="command-input-wrapper"]:focus-within {
+  outline: var(--focus-field-outline-width) solid var(--input-focus);
+  outline-offset: calc(-1 * var(--focus-field-outline-width));
+}
+.discussion-recipients [data-slot="command-input-wrapper"] .ui-button {
+  color: var(--icon-foreground);
+}
+.discussion-recipients [data-slot="command-input"]::placeholder {
+  color: var(--placeholder);
+}
+.discussion-recipients [data-slot="command-list"] {
+  max-height: min(360px, 50vh);
+  scrollbar-gutter: stable;
+}
+.discussion-recipients [data-slot="command-input"] {
+  height: 28px;
+  padding: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.discussion-recipients [data-slot="command-list"] > div > [role="group"],
+.discussion-recipients [data-slot="command-group"] {
+  padding: 0 8px;
+}
+.discussion-recipients [data-slot="command-group"]:last-child {
+  padding-bottom: 8px;
+}
+.discussion-recipients [data-slot="command-separator"] {
+  display: none;
+}
+.discussion-recipients [cmdk-group-heading] {
+  margin-top: 4px;
+  padding: 8px 8px 4px;
+  border-top: 1px solid var(--hairline);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.discussion-recipients [data-slot="command-item"] {
+  align-items: center;
+  min-height: 34px;
+  margin-bottom: 1px;
+  padding: 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.discussion-recipients [data-slot="command-item"] strong {
+  font-weight: 400;
+}
+.discussion-recipients [data-slot="command-item"] > svg:first-of-type {
+  margin-inline: 5px 6px;
+}
+.discussion-recipients [data-slot="command-item"] > svg {
+  width: 16px;
+  height: 16px;
+  color: var(--foreground);
+}
+.discussion-recipients .agent-face svg {
+  width: 100%;
+  height: 100%;
+  color: inherit;
+}
+.discussion-recipients small {
+  white-space: normal;
+}
+
+/* What goes with the next message */
+.ui-popover[data-slot="popover-content"]:has(> .discussion-context),
+.ui-popover[data-slot="popover-content"]:has(> .document-discussions-context) {
+  width: min(366px, calc(100vw - 32px));
+  border-radius: var(--radius-panel);
+}
+.discussion-context {
+  display: flex;
+  flex-direction: column;
+  max-height: min(70vh, 589px);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.discussion-context header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  padding: 8px 12px 8px 16px;
+  border-bottom: 1px solid var(--hairline);
+}
+.discussion-context header h3 {
+  margin: 0 auto 0 0;
+  overflow: hidden;
+  font-size: var(--text-reading);
+  font-weight: 500;
+  line-height: var(--text-reading-line);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.discussion-context-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 16px 8px;
+}
+.discussion-context p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.discussion-context label {
+  line-height: var(--text-ui-line);
+}
+.discussion-context label,
+.discussion-context-list section > p,
+.discussion-context-list > p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 24px;
+}
+.discussion-context label > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.discussion-context input {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0 1px;
+}
+.discussion-context-source label {
+  min-height: 0;
+}
+.discussion-context-source input {
+  margin-left: auto;
+}
+.discussion-context-source > p {
+  margin: 4px 0 8px 24px;
+}
+.discussion-context-foot {
+  flex: none;
+  padding: 12px 16px;
+  border-top: 1px solid var(--hairline);
+  color: var(--muted-foreground);
+}
+/* The same list in a Chat's composer. */
+.document-discussions-context {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: min(60vh, 420px);
+  overflow-y: auto;
+}
+.document-discussions-context header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 8px;
+}
+.document-discussions-context header h3 {
+  margin: 0;
+  font-size: var(--text-reading);
+  font-weight: 500;
+  line-height: var(--text-reading-line);
+}
+.document-discussions-context header p {
+  grid-column: 1 / -1;
+}
+.document-discussions-context h3 {
+  margin: 0 0 4px;
+  font-size: var(--text-ui);
+  font-weight: 600;
+}
+.document-discussions-context label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+/* The box sits beside the first line, however long the words run. */
+.document-discussions-context label input {
+  flex: none;
+  margin: calc((1lh - 13px) / 2) 0 0;
+}
+.document-discussions-context header .ui-button {
+  color: var(--foreground);
+}
+.document-discussions-context label span {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.discussion-move dt {
+  color: var(--muted-foreground);
+}
+.discussion-move dd {
+  margin: 8px 0 12px;
+  overflow-wrap: anywhere;
+}
+
+/* In the text: the commented words, and their count at the end of the paragraph. */
+.document-workspace ::highlight(document-discussion),
+.detail-document ::highlight(document-discussion) {
+  background-color: var(--tag-yellow-tint);
+  color: var(--foreground);
+  text-decoration: underline var(--tag-yellow-mark);
+  text-underline-offset: 3px;
+}
+:has(> .discussion-chips) {
+  position: relative;
+}
+.document-main [data-discussed],
+.detail-document [data-discussed] {
+  padding-right: 48px;
+}
+.discussion-chips {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+.discussion-chip {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--tag-yellow-tint);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  white-space: nowrap;
+}
+
+/* Pins sit over the picture; only the picker and the pin buttons take the pointer. */
+.file-regions,
+.file-regions-picker {
+  position: absolute;
+  inset: 0;
+}
+.file-regions {
+  pointer-events: none;
+}
+.file-regions-picker {
+  pointer-events: auto;
+  cursor: crosshair;
+  touch-action: none;
+}
+.file-regions-box {
+  position: absolute;
+  box-sizing: border-box;
+  min-width: 2px;
+  min-height: 2px;
+  border: 2px solid var(--primary);
+  /* The page under it can be white in dark mode, or dark in light mode. */
+  outline: 1px solid var(--primary-foreground);
+}
+.file-regions-box[data-draft] {
+  border-style: dashed;
+}
+.file-regions-pin {
+  position: absolute;
+  top: 0;
+  left: 0;
+  translate: -50% -50%;
+  pointer-events: auto;
+}
+.file-regions-pin .ui-button[aria-pressed="true"] {
+  color: var(--primary-foreground);
+  box-shadow: 0 0 0 1px var(--primary-foreground);
+}
+.file-discussions {
+  flex: none;
+  width: min(464px, 45%);
+}
+[data-overlay-details] .file-discussions {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: min(464px, 100%);
+  z-index: 2;
+}
+.plan-discussions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+/* In a Plan and a Ticket the panel sits in the page, so it grows instead of scrolling. */
+.plan-discussions > .document-discussions,
+.ticket-discussions > .document-discussions {
+  align-self: stretch;
+  flex: none;
+  margin-top: 8px;
+}
+.plan-discussions .discussion-scroll,
+.ticket-discussions .discussion-scroll {
+  overflow: visible;
+}
+:is(.plan-discussions, .ticket-discussions)
+  :is(.discussion-bar, .discussion-body, .discussion-foot) {
+  max-width: none;
+  padding-inline: 0;
+}
+:is(.plan-discussions, .ticket-discussions) .discussion-quote-row {
+  position: static;
+}
+
+/* Beside a Ticket the panel has the side column to itself, as wide as a Document's. */
+.detail-content[data-rail]:has(> .ticket-detail-rail > .document-discussions) {
+  grid-template-columns: minmax(0, 1fr) min(464px, 41%);
+}
+.ticket-detail-rail:has(> .document-discussions) {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.ticket-detail-rail > .document-discussions {
+  flex: 1;
+}
+.ticket-detail-rail:has(> .document-discussions) > :not(.document-discussions) {
+  display: none;
+}
+
+/* A Plan's side column, in place of Details while its discussion is open. */
+.plan-discussion-column {
+  display: flex;
+  flex: 0 0 min(464px, 41%);
+  min-width: 0;
+  min-height: 0;
+  box-shadow: -1px 0 0 var(--border);
+}
+.plan-discussion-column:empty {
+  display: none;
+}
+.plan-discussion-column > .document-discussions {
+  flex: 1;
+}
+/* The panel itself takes focus only to hand the keyboard to what is in it. */
+.document-discussions:focus {
+  outline: none;
+}
+
+.ticket-origins {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.ticket-origins li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+}
+
+/* The ticket made from a discussion. */
+.discussion-ticket-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-weight: 500;
+}
+.discussion-ticket-link {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 12px;
+  border-left: 2px solid var(--border);
+  overflow-wrap: anywhere;
+}

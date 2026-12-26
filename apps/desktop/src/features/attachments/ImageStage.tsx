@@ -38,6 +38,7 @@ export function ImageStage({
   onNaturalSize,
   scrollerRef,
   keysRef,
+  overlay,
 }: {
   controls?: React.ReactNode;
   narrow?: boolean;
@@ -47,6 +48,8 @@ export function ImageStage({
   onNaturalSize?: (size: Size) => void;
   scrollerRef: RefObject<HTMLElement | null>;
   keysRef: StageKeys;
+  /** Drawn over the picture, at its size. */
+  overlay?: React.ReactNode;
 }) {
   const sideInset = narrow ? 18 : INSET.side;
   const image = useRef<HTMLImageElement>(null);
@@ -155,42 +158,45 @@ export function ImageStage({
           } as CSSProperties
         }
       >
-        <img
-          ref={image}
-          className="attachment-preview-image"
-          src={url}
-          alt={file.display_name}
-          draggable={false}
-          // A click toggles between the picture fitted and at its own size.
-          data-zoom={fitted ? "in" : "out"}
-          data-pannable={pannable ? "" : undefined}
-          data-dragging={dragging ? "" : undefined}
-          style={
-            natural
-              ? {
-                  // Rounding up can push the proportional height past the stage.
-                  width: fitted
-                    ? natural.width * scale
-                    : Math.round(natural.width * scale),
-                  height: "auto",
-                }
-              : undefined
-          }
-          onLoad={(event) => {
-            const { naturalWidth: width, naturalHeight: height } =
-              event.currentTarget;
-            if (width > 0 && height > 0) {
-              const size = { width, height };
-              setNatural(size);
-              onNaturalSize?.(size);
+        <div className="attachment-picture-frame">
+          <img
+            ref={image}
+            className="attachment-preview-image"
+            src={url}
+            alt={file.display_name}
+            draggable={false}
+            // A click toggles between the picture fitted and at its own size.
+            data-zoom={fitted ? "in" : "out"}
+            data-pannable={pannable ? "" : undefined}
+            data-dragging={dragging ? "" : undefined}
+            style={
+              natural
+                ? {
+                    // Rounding up can push the proportional height past the stage.
+                    width: fitted
+                      ? natural.width * scale
+                      : Math.round(natural.width * scale),
+                    height: "auto",
+                  }
+                : undefined
             }
-          }}
-          onPointerDown={startPan}
-          onClick={() => {
-            if (!consumeDragClick()) changeZoom(fitted ? 1 : "fit");
-          }}
-          onError={onError}
-        />
+            onLoad={(event) => {
+              const { naturalWidth: width, naturalHeight: height } =
+                event.currentTarget;
+              if (width > 0 && height > 0) {
+                const size = { width, height };
+                setNatural(size);
+                onNaturalSize?.(size);
+              }
+            }}
+            onPointerDown={startPan}
+            onClick={() => {
+              if (!consumeDragClick()) changeZoom(fitted ? 1 : "fit");
+            }}
+            onError={onError}
+          />
+          {overlay}
+        </div>
       </div>
       <div
         className="attachment-picture-bar"

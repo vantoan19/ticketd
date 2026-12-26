@@ -87,6 +87,8 @@ export const commandSchema = z.discriminatedUnion("cmd", [
     model: z.string().min(1).optional(),
     effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
     permission_mode: permissionMode.optional(),
+    /** A saved Agent's session: Claude Code's auto memory is neither read nor written. */
+    isolate_memory: z.boolean().optional(),
     /**
      * Set for the Chat of an Automation run, where nobody can approve. The session
      * runs in the "don't ask" permission mode: a tool on `allowed_tools` runs and
@@ -121,6 +123,8 @@ export const commandSchema = z.discriminatedUnion("cmd", [
       generation,
       submission_id: id,
       text: z.string(),
+      /** Labelled parts of an addressed input, sent ahead of `text` in this order. */
+      context: z.array(z.string().min(1)).optional(),
       attachments: z.array(attachment).optional(),
       allow_active_turn: z.boolean().optional(),
       /**

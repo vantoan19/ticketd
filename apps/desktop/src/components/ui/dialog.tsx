@@ -130,7 +130,7 @@ function DialogContent({
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   overlay?: boolean;
-  surface?: "default" | "create" | "capture" | "modal-capture";
+  surface?: "default" | "centered" | "create" | "capture" | "modal-capture";
   expanded?: boolean;
   showCloseButton?: boolean;
   /**

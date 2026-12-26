@@ -19,11 +19,13 @@ const recordKindSchema = z.enum([
   "plan",
   "project",
   "automation_agent",
+  "agent_memory",
   "automation",
   "ticket_tag_layout",
   "ticket_tag_appearance",
   "attachment_tags",
   "record_origin",
+  "discussion",
 ]);
 export type RecordKind = z.infer<typeof recordKindSchema>;
 export type VersionedKind = "ticket" | "document";
@@ -63,7 +65,13 @@ const conflictSchema = conflictSummarySchema.extend({
       /** The Activity or Implementation evidence the field is inside, if any. */
       section: z
         .object({
-          kind: z.enum(["activity", "evidence", "plan_event"]),
+          kind: z.enum([
+            "activity",
+            "evidence",
+            "plan_event",
+            "comment",
+            "outcome",
+          ]),
           /** When the Activity was reported. */
           reported_at: z.string().nullable(),
           /** What the Implementation evidence is named. */

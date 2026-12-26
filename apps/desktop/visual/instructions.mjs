@@ -403,8 +403,8 @@ async function currentInstructions(page, capture, release) {
   await capture("Main");
   await openNavigation(page);
   await openSettings.click();
-  await settings(page, "Agents");
-  await text(named(page, "list", "Agents"), "Claude Code").waitFor();
+  await settings(page, "Chat apps");
+  await text(named(page, "list", "Chat apps"), "Claude Code").waitFor();
   await capture("I-Agents");
   await settings(page, "Instructions");
 

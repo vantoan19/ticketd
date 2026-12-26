@@ -11,7 +11,7 @@ import {
   type KeyboardEvent,
   type Ref,
 } from "react";
-import { File, FileText, Folder, FolderKanban, Layers } from "@/lib/icons";
+import { Bot, File, FileText, Folder, FolderKanban, Layers } from "@/lib/icons";
 import { Reference } from "@/components/ui/reference";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import {
@@ -20,6 +20,7 @@ import {
   type LinkedRecord,
 } from "@/features/chats/client";
 import type { codexSkillSearch } from "@/features/chats/composer-skills";
+import { matchingAgents, type AgentChoice } from "@/features/chats/recipient";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { archivedProjectHint } from "@/features/projects/project-assignment";
 import {
@@ -50,6 +51,10 @@ export type ComposerMentions = {
   folder?: { name: string; files: (query: string) => Promise<FolderFile[]> };
   /** Commands the harness or Chat supports. */
   commands?: ComposerCommand[] | undefined;
+  /** Saved Agents this composer can address; absent or empty offers none. */
+  agents?: AgentChoice[] | undefined;
+  /** Agents on another Chat app: choosing one sends to a new Chat. */
+  elsewhere?: (AgentChoice & { reason: string })[] | undefined;
   skills?: ReturnType<typeof codexSkillSearch> | undefined;
   harness: string;
 };
@@ -59,6 +64,11 @@ type Option = {
   insert: Insert;
   group: string;
   run?: (() => void) | undefined;
+  agent?: AgentChoice;
+  /** Why this one cannot be chosen. */
+  unavailable?: string;
+  /** An Agent asked in a new Chat, because of this. */
+  newChat?: string;
 };
 /** A search's answer, for the trigger `key` it was asked for. */
 type Answer = {
@@ -126,6 +136,16 @@ function shareNode(
 
 function OptionLabel({ option }: { option: Option }) {
   const pick = option.insert;
+  if (option.agent)
+    return (
+      <>
+        <Bot size={14} aria-hidden />
+        <span className="chat-menu-title">{option.agent.name}</span>
+        <span className="chat-menu-detail">
+          <bdi>@{option.agent.handle}</bdi>
+        </span>
+      </>
+    );
   if (pick.kind === "record") {
     const record = pick.record;
     if (record.kind === "ticket")
@@ -184,6 +204,8 @@ export function ComposerField({
   onChange,
   onKeyDown,
   mentions,
+  onAgent,
+  elsewhereRefused = false,
   placeholder,
   autoFocus,
   readOnly,
@@ -195,6 +217,10 @@ export function ComposerField({
   /** Keys the menus and tokens did not take: Enter, ↑. */
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
   mentions?: ComposerMentions | undefined;
+  /** An Agent was picked from `@`; it becomes the recipient, not text. */
+  onAgent?: ((agent: AgentChoice) => void) | undefined;
+  /** A queued message is being edited, which cannot move to a new Chat. */
+  elsewhereRefused?: boolean;
   placeholder: string;
   autoFocus: boolean;
   readOnly: boolean;
@@ -395,16 +421,48 @@ export function ComposerField({
         option.id.toLowerCase().includes(query.toLowerCase()),
       )
     : answered?.options;
+  const agentOptions: Option[] =
+    open?.char === "@" && onAgent
+      ? matchingAgents(mentions?.agents ?? [], query).map((agent) => ({
+          id: `agent:${agent.id}`,
+          group: "agent",
+          agent,
+          insert: { kind: "command", text: "" },
+          run: () => onAgent(agent),
+        }))
+      : [];
+  const elsewhereOptions: Option[] =
+    open?.char === "@" && onAgent
+      ? matchingAgents(mentions?.elsewhere ?? [], query).map((agent) => ({
+          id: `agent:${agent.id}`,
+          group: "agent",
+          agent,
+          insert: { kind: "command", text: "" },
+          ...(elsewhereRefused
+            ? { unavailable: agent.reason }
+            : { newChat: agent.reason, run: () => onAgent(agent) }),
+        }))
+      : [];
   const shown =
     open &&
     !(open.char === "/" && !commandsListed) &&
     !(open.char === "$" && !searchingSkills) &&
-    !(open.char === "@" && !mentions?.folder)
+    !(
+      open.char === "@" &&
+      !mentions?.folder &&
+      agentOptions.length + elsewhereOptions.length === 0
+    )
       ? {
           trigger: open,
-          options: atHand ?? matches ?? linkedFirst ?? [],
+          options: [
+            ...agentOptions,
+            ...(atHand ?? matches ?? linkedFirst ?? []),
+            ...elsewhereOptions,
+          ],
           state:
-            atHand || (!answered && linkedFirst?.length)
+            atHand ||
+            (!answered && linkedFirst?.length) ||
+            (open.char === "@" && !mentions?.folder)
               ? "ready"
               : (answered?.state ?? "searching"),
           error: answered?.error,
@@ -449,7 +507,7 @@ export function ComposerField({
 
   const pick = (option: Option) => {
     const textarea = box.current;
-    if (!textarea || !open) return;
+    if (!textarea || !open || option.unavailable) return;
     const caret = textarea.selectionStart;
     if (option.run) {
       replaceRange(textarea, open.start, caret, "", () => {
@@ -568,14 +626,30 @@ export function ComposerField({
       if (group) group.items.push({ option, index });
       else groups.push({ name: option.group, items: [{ option, index }] });
     });
-  else if (shown)
-    groups.push({
-      name:
-        shown.trigger.char === "@"
-          ? `Files in ${mentions?.folder?.name ?? "this folder"}`
-          : `${mentions?.harness ?? "Harness"} ${shown.trigger.char === "$" ? "skills" : "commands"}`,
-      items: options.map((option, index) => ({ option, index })),
-    });
+  else if (shown) {
+    const items = options.map((option, index) => ({ option, index }));
+    const agents = items.filter(
+      ({ option }) => option.agent && !option.unavailable && !option.newChat,
+    );
+    const elsewhere = items.filter(
+      ({ option }) => option.unavailable || option.newChat,
+    );
+    const others = items.filter(({ option }) => !option.agent);
+    if (agents.length) groups.push({ name: "Agents", items: agents });
+    if (others.length || !(agents.length + elsewhere.length))
+      groups.push({
+        name:
+          shown.trigger.char === "@"
+            ? `Files in ${mentions?.folder?.name ?? "this folder"}`
+            : `${mentions?.harness ?? "Harness"} ${shown.trigger.char === "$" ? "skills" : "commands"}`,
+        items: others,
+      });
+    if (elsewhere.length)
+      groups.push({
+        name: elsewhereRefused ? "Unavailable Agents" : "Agents in a new Chat",
+        items: elsewhere,
+      });
+  }
   const empty =
     shown && shown.state !== "searching" && options.length === 0
       ? shown.state === "failed"
@@ -630,6 +704,7 @@ export function ComposerField({
                       id={optionId(index)}
                       role="option"
                       aria-selected={index === active}
+                      aria-disabled={option.unavailable ? true : undefined}
                       className="chat-menu-option"
                       onMouseDown={(event) => {
                         // Keeps focus, and the caret, in the message box.
@@ -639,9 +714,15 @@ export function ComposerField({
                       onMouseEnter={() => setActive(index)}
                     >
                       <OptionLabel option={option} />
+                      {(option.unavailable || option.newChat) && (
+                        <span className="chat-menu-detail">
+                          {option.unavailable ?? "New Chat"}
+                        </span>
+                      )}
                       {(option.insert.kind === "command" ||
                         option.insert.kind === "skill") &&
-                        option.group && (
+                        option.group &&
+                        !option.agent && (
                           <span className="chat-menu-detail">
                             {option.group}
                           </span>

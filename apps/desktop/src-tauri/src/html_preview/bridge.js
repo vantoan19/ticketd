@@ -215,6 +215,11 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
     "::highlight(ticketd-preview-find) { background: #ffdb71; color: #211b10; }" +
     "::highlight(ticketd-preview-find-current) { background: #ffa651; color: #211b10; }";
   const findElements = new WeakSet();
+  // Its pick-mode listeners go first, so a pick never follows a link below.
+  const places = previewPicker(document, {
+    send,
+    ignore: (element) => findElements.add(element),
+  });
   let clearPaint = [];
   let query = "";
   let matches = [];
@@ -582,6 +587,14 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
       reportLayout(true);
       return;
     }
+    if (data.type === "anchor-pick") {
+      places.start();
+      return;
+    }
+    if (data.type === "anchor-stop") {
+      places.stop();
+      return;
+    }
     if (data.type === "restore-reading-position") {
       if (!savedReadingPosition) return;
       stopReadingRestore();
@@ -592,7 +605,18 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
       return;
     }
     if (!Number.isSafeInteger(data.requestId) || data.requestId <= 0) return;
-    if (data.type === "save-reading-position") {
+    if (data.type === "anchor-show") {
+      if (
+        typeof data.selector === "string" &&
+        data.selector.length <= 8192 &&
+        typeof data.quote === "string" &&
+        data.quote.length <= 8192
+      )
+        send("anchor-shown", {
+          requestId: data.requestId,
+          found: places.show(data),
+        });
+    } else if (data.type === "save-reading-position") {
       const scroller = lastScrolledElement?.deref();
       savedReadingPosition = restoringReadingPosition ?? {
         left: window.scrollX,

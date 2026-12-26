@@ -13,7 +13,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import type { Attachment, HtmlPreviewSession } from "@/lib/api/attachments";
 import { BridgeFailure } from "@/lib/api/bridge-failure";
-import { HtmlStage, type HtmlStageCommands } from "./HtmlStage";
+import {
+  HtmlStage,
+  type HtmlPlacing,
+  type HtmlStageCommands,
+} from "./HtmlStage";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("./pdf-document", () => ({
@@ -362,4 +366,90 @@ test("a report canvas follows the active document's browser canvas", async () =>
   reportCanvas(second, "url(https://example.test/synthetic)");
   reportCanvas(second, "rgb(999, 0, 0)");
   expect(page.style.backgroundColor).toBe("rgb(30, 30, 30)");
+});
+
+function placing(overrides: Partial<HtmlPlacing> = {}): HtmlPlacing {
+  return {
+    picking: false,
+    show: null,
+    onPicked: vi.fn(),
+    onPickEnded: vi.fn(),
+    onShown: vi.fn(),
+    ...overrides,
+  };
+}
+const stage = (place: HtmlPlacing) => (
+  <HtmlStage
+    workspace="workspace"
+    file={file}
+    attempt={0}
+    onRetry={vi.fn()}
+    placing={place}
+  />
+);
+const loaded = (frame: HTMLIFrameElement, path = "index.html") =>
+  send(frame, { type: "location", path, documentId: "e".repeat(32) });
+
+test("picking waits for the report and names the page the place is on", async () => {
+  const picked = vi.fn();
+  render(stage(placing({ picking: true, onPicked: picked })));
+  const frame = await report();
+  const post = vi.spyOn(frame.contentWindow!, "postMessage");
+  loaded(frame);
+  expect(post).toHaveBeenCalledWith(
+    { type: "anchor-pick", nonce: session.nonce },
+    session.origin,
+  );
+  send(frame, {
+    type: "anchor-picked",
+    selector: "p",
+    quote: "words",
+    heading: "H",
+    excerpt: "words",
+  });
+  expect(picked).toHaveBeenCalledWith({
+    page: "index.html",
+    selector: "p",
+    quote: "words",
+    heading: "H",
+    excerpt: "words",
+  });
+});
+
+test("a place on another page of the bundle is opened there, then outlined", async () => {
+  const shown = vi.fn();
+  const place = { page: "detail.html", selector: "p", quote: "words" };
+  render(stage(placing({ show: place, onShown: shown })));
+  loaded(await report());
+  await vi.waitFor(() =>
+    expect(screen.getByLabelText("Report: Report")).toHaveProperty(
+      "src",
+      expect.stringContaining("detail.html"),
+    ),
+  );
+  const next = await report();
+  const post = vi.spyOn(next.contentWindow!, "postMessage");
+  loaded(next, "detail.html");
+  await vi.waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      {
+        type: "anchor-show",
+        requestId: 1,
+        selector: "p",
+        quote: "words",
+        nonce: session.nonce,
+      },
+      session.origin,
+    ),
+  );
+  send(next, { type: "anchor-shown", requestId: 1, found: true });
+  expect(shown).toHaveBeenCalledWith(true);
+});
+
+test("a place on a page the bundle no longer has is reported as not found", async () => {
+  const shown = vi.fn();
+  const place = { page: "gone.html", selector: "p", quote: "words" };
+  render(stage(placing({ show: place, onShown: shown })));
+  loaded(await report());
+  await vi.waitFor(() => expect(shown).toHaveBeenCalledWith(false));
 });

@@ -337,11 +337,13 @@ test("only the step that runs is marked, and its verb and command take ink", asy
       ),
     },
   ]);
-  const rows = [...document.querySelectorAll(".chat-steps")];
-  expect(rows.map((row) => row.hasAttribute("data-running"))).toEqual([
-    false,
-    true,
-  ]);
+  await waitFor(() => {
+    const rows = [...document.querySelectorAll(".chat-steps")];
+    expect(rows.map((row) => row.hasAttribute("data-running"))).toEqual([
+      false,
+      true,
+    ]);
+  });
   // The cascade is read as text (jsdom has none); the spinner and clock stay muted.
   expect(roles).toMatch(
     /\.chat-steps\[data-running\] \.chat-step-verb,\s*\.chat-steps\[data-running\] \.chat-step-command \{[^}]*color: var\(--foreground\)/,

@@ -70,11 +70,11 @@ function ToolRow({
   children?: ReactNode;
 }) {
   return (
-    <div className="agent-tool">
-      <span className="agent-tool-title">{title}</span>
-      <span className="agent-tool-desc">{description}</span>
-      <span className="agent-tool-control">{control}</span>
-      {children && <div className="agent-tool-more">{children}</div>}
+    <div className="auto-agent-tool">
+      <span className="auto-agent-tool-title">{title}</span>
+      <span className="auto-agent-tool-desc">{description}</span>
+      <span className="auto-agent-tool-control">{control}</span>
+      {children && <div className="auto-agent-tool-more">{children}</div>}
     </div>
   );
 }
@@ -150,7 +150,11 @@ function LimitRow({
       }
     >
       {invalid && (
-        <p id={noteId} role="alert" className="agent-hint agent-hint-error">
+        <p
+          id={noteId}
+          role="alert"
+          className="auto-agent-hint auto-agent-hint-error"
+        >
           A whole number from 1 to {most}. Until then, {value} is kept.
         </p>
       )}
@@ -381,8 +385,8 @@ export function AgentForm({
           </IconButton>
         </div>
       </div>
-      <div className="agent-form" inert={creating || undefined}>
-        <div className="agent-column">
+      <div className="auto-agent-form" inert={creating || undefined}>
+        <div className="auto-agent-column">
           {saveFailure && !elsewhere && (
             <FailureAlert
               size="compact"
@@ -418,8 +422,8 @@ export function AgentForm({
               />
             </Alert>
           )}
-          <div className="agent-field">
-            <label className="agent-label" htmlFor={`${fieldId}-name`}>
+          <div className="auto-agent-field">
+            <label className="auto-agent-label" htmlFor={`${fieldId}-name`}>
               Name
             </label>
             <Input
@@ -433,14 +437,14 @@ export function AgentForm({
               onChange={(event) => change({ name: event.target.value })}
             />
           </div>
-          <div className="agent-field">
-            <span className="agent-label" id={`${fieldId}-harness`}>
+          <div className="auto-agent-field">
+            <span className="auto-agent-label" id={`${fieldId}-harness`}>
               Harness
             </span>
             {(catalogState.status === "idle" ||
               catalogState.status === "loading") && (
               <WaitingGate when={waitingCatalog}>
-                <p role="status" className="agent-hint">
+                <p role="status" className="auto-agent-hint">
                   Loading harness choices…
                 </p>
               </WaitingGate>
@@ -491,7 +495,7 @@ export function AgentForm({
                     // The agent's own harness stays shown as chosen where it is missing.
                     disabled={!standing.usable && id !== draft.harness}
                     description={
-                      <span className="agent-standing">
+                      <span className="auto-agent-standing">
                         <StatusDot tone={standing.tone} />
                         {standing.label}
                       </span>
@@ -501,7 +505,7 @@ export function AgentForm({
               </ChoiceTiles>
             )}
             {missing.map(({ id, name }) => (
-              <p key={id} className="agent-hint">
+              <p key={id} className="auto-agent-hint">
                 {statusOf.reason(id) ??
                   `${name} cannot run on this computer. Install or update it, then open this again.`}
               </p>
@@ -516,8 +520,8 @@ export function AgentForm({
               />
             )}
           </div>
-          <div className="agent-field">
-            <label className="agent-label" htmlFor={`${fieldId}-model`}>
+          <div className="auto-agent-field">
+            <label className="auto-agent-label" htmlFor={`${fieldId}-model`}>
               Model
             </label>
             <Input
@@ -529,8 +533,11 @@ export function AgentForm({
               }
             />
           </div>
-          <div className="agent-field">
-            <label className="agent-label" htmlFor={`${fieldId}-instructions`}>
+          <div className="auto-agent-field">
+            <label
+              className="auto-agent-label"
+              htmlFor={`${fieldId}-instructions`}
+            >
               Instructions
               <small>The first message of every run, before the ticket</small>
             </label>
@@ -542,8 +549,8 @@ export function AgentForm({
               onChange={(event) => change({ instructions: event.target.value })}
             />
           </div>
-          <div className="agent-field">
-            <span className="agent-label">Allowed tools</span>
+          <div className="auto-agent-field">
+            <span className="auto-agent-label">Allowed tools</span>
             <SettingsList>
               {TOOLS.map(({ key, title: tool, description }) => {
                 return (
@@ -620,11 +627,11 @@ export function AgentForm({
               </SettingsListFooter>
             </SettingsList>
             {reach?.tool_note && (
-              <p className="agent-hint">{reach.tool_note}</p>
+              <p className="auto-agent-hint">{reach.tool_note}</p>
             )}
           </div>
-          <div className="agent-field">
-            <span className="agent-label">
+          <div className="auto-agent-field">
+            <span className="auto-agent-label">
               Limits
               <small>A step that reaches one fails</small>
             </span>

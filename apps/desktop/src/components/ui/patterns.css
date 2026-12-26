@@ -484,6 +484,17 @@
 .ui-search-input:has(> [data-slot="search-count"]) > input {
   padding-inline-end: 64px;
 }
+.ui-search-input[data-variant="filled"] > input {
+  height: var(--control-height);
+  padding-inline-start: 30px;
+  background: var(--hover);
+  box-shadow: none;
+  line-height: var(--text-ui-line);
+}
+.ui-search-input[data-variant="filled"] > svg {
+  left: 8px;
+  color: var(--icon-foreground);
+}
 .ui-search-input > input::-webkit-search-cancel-button {
   display: none;
 }

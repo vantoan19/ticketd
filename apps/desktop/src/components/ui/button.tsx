@@ -13,6 +13,7 @@ const buttonVariants = cva(
         destructive: "ui-button-destructive",
         outline: "ui-button-outline",
         paper: "ui-button-paper",
+        edge: "ui-button-edge",
         property: "ui-button-property",
         secondary: "ui-button-secondary",
         ghost: "ui-button-ghost",
@@ -26,6 +27,8 @@ const buttonVariants = cva(
         default: "h-10 px-4",
         xs: "h-8 px-2",
         compact: "h-7 gap-1.5 px-2.5 [&_svg]:size-3.5",
+        // The Agent and discussion screens' controls: 28px with a 16px icon.
+        control: "h-7 gap-2 px-2",
         "compact-caption":
           "ui-button-compact-caption h-7 gap-1.5 px-2.5 [&_svg]:size-3.5",
         quiet: "ui-button-quiet px-2 [&_svg]:size-3.5",
@@ -43,6 +46,7 @@ const buttonVariants = cva(
         "icon-xs": "size-8",
         "icon-card": "size-6 [&_svg]:size-3.5",
         "icon-compact": "size-7",
+        "icon-control": "ui-button-icon-control size-7",
         "icon-quiet": "ui-button-icon-quiet [&_svg]:size-3.5",
         card: "h-auto p-0",
         "popover-row": "ui-button-popover-row",
@@ -53,6 +57,10 @@ const buttonVariants = cva(
         inline: "h-auto p-0 align-baseline",
       },
     },
+    compoundVariants: [
+      { variant: "default", size: "control", className: "px-3" },
+      { variant: "destructive", size: "control", className: "px-3" },
+    ],
     defaultVariants: {
       variant: "default",
       size: "default",
