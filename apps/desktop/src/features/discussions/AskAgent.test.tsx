@@ -171,6 +171,11 @@ const choose = async (name: string) => {
   fireEvent.click(
     await screen.findByRole("option", { name: new RegExp(name) }),
   );
+  // The list hands the focus back a tick after it closes, which would close anything
+  // opened before then.
+  await waitFor(() =>
+    expect(document.activeElement).toBeInstanceOf(HTMLTextAreaElement),
+  );
 };
 
 /** The words stay a comment: nothing is asked. */
