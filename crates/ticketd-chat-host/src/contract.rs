@@ -113,11 +113,82 @@ pub enum LoginState {
     Unknown,
 }
 
+/// Identifies a device-local harness login target without exposing its display name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct HarnessTarget {
+    pub harness_id: &'static str,
+    pub profile_id: Option<uuid::Uuid>,
+}
+
+impl HarnessTarget {
+    pub const fn system(harness_id: &'static str) -> Self {
+        Self {
+            harness_id,
+            profile_id: None,
+        }
+    }
+
+    pub const fn profile(harness_id: &'static str, profile_id: uuid::Uuid) -> Self {
+        Self {
+            harness_id,
+            profile_id: Some(profile_id),
+        }
+    }
+}
+
+/// Combined outcome of probing a [`HarnessTarget`] in one adapter pass.
+#[derive(Clone)]
+pub struct TargetProbe {
+    pub inspection: Inspection,
+    pub usage: Option<HarnessUsage>,
+    pub options: Option<Result<HarnessOptions, String>>,
+}
+
+/// Provider-reported rate-limit state from a live mid-turn event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RateLimitStatus {
+    Allowed,
+    Warning,
+    Rejected,
+}
+
+/// One live rate-limit window reported mid-turn.
+/// Utilization is stored in hundredths of a percent (`0..=10_000`) so [`EventKind`] keeps `Eq`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveUsageWindow {
+    pub label: String,
+    pub used_percent_x100: Option<u16>,
+    pub resets_at: Option<u64>,
+    pub scope: Option<UsageScope>,
+}
+
+impl LiveUsageWindow {
+    pub fn from_percent(percent: f64) -> Option<u16> {
+        (percent.is_finite() && (0.0..=100.0).contains(&percent))
+            .then(|| (percent * 100.0).round() as u16)
+    }
+
+    pub fn used_percent(&self) -> Option<f64> {
+        self.used_percent_x100.map(|v| f64::from(v) / 100.0)
+    }
+}
+
+/// Live mid-turn rate-limit update emitted by an active runtime.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveRateLimitUpdate {
+    pub status: Option<RateLimitStatus>,
+    pub replaces_all: bool,
+    pub windows: Vec<LiveUsageWindow>,
+    pub observed_at: u64,
+}
+
 /// A device-local account observation from the harness, independent of any Chat.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Clone, serde::Serialize)]
 pub struct HarnessUsage {
     pub state: UsageState,
     /// An opaque, process-local key to distinguish accounts with the same display name.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub identity: Option<String>,
     pub account: Option<String>,
@@ -140,6 +211,7 @@ impl HarnessUsage {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UsageState {
@@ -150,6 +222,7 @@ pub enum UsageState {
     IdentityUnknown,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Clone, serde::Serialize)]
 pub struct UsageWindow {
     pub label: String,
@@ -157,11 +230,13 @@ pub struct UsageWindow {
     /// Unix seconds, when the harness supplies a reset.
     pub resets_at: Option<u64>,
     /// Scope backed by provider identifiers. An absent scope makes no applicability claim.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scope: Option<UsageScope>,
 }
 
-#[derive(Clone, serde::Serialize)]
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UsageScope {
     Account,
@@ -828,6 +903,8 @@ pub enum EventKind {
     },
     /// How full the session's context window is, as the harness reported it.
     ContextUsage(ContextUsage),
+    /// Live rate-limit update reported by the harness during a running session.
+    RateLimitsUpdated(LiveRateLimitUpdate),
     /// The harness compacted the session's context.
     Compacted,
     /// The session's choosable settings and their current values, replacing the earlier.
@@ -1502,6 +1579,116 @@ pub trait HarnessAdapter: Send + Sync {
     ) -> Option<Refusal> {
         (!attachments.is_empty()).then_some(Refusal::Unsupported)
     }
+
+    /// Whether this harness supports device-local named account profiles.
+    fn supports_profiles(&self) -> bool {
+        false
+    }
+
+    /// Whether [`Self::probe_target`] combines readiness and usage in a single pass.
+    fn combines_readiness_and_usage(&self) -> bool {
+        false
+    }
+
+    /// Validates that `target` names this adapter and (when unsupported) no profile.
+    fn validate_target(&self, target: HarnessTarget) -> Result<(), String> {
+        if target.harness_id != self.harness().key.as_str() {
+            return Err(format!(
+                "target harness '{}' does not match adapter '{}'",
+                target.harness_id,
+                self.harness().key.as_str()
+            ));
+        }
+        if target.profile_id.is_some() && !self.supports_profiles() {
+            return Err(format!(
+                "{} does not support named account profiles",
+                self.harness().name
+            ));
+        }
+        Ok(())
+    }
+
+    /// Probes readiness, optional usage, and optional catalog facts for `target` in one pass.
+    async fn probe_target(&self, target: HarnessTarget) -> TargetProbe {
+        if let Err(reason) = self.validate_target(target) {
+            return TargetProbe {
+                inspection: Inspection::ProbeFailed { reason },
+                usage: None,
+                options: None,
+            };
+        }
+        let inspection = self.inspect_target(target).await;
+        let usage = if matches!(inspection, Inspection::Installed { .. })
+            && self.harness().supports_usage
+        {
+            Some(self.read_usage_target(target).await)
+        } else {
+            None
+        };
+        TargetProbe {
+            inspection,
+            usage,
+            options: None,
+        }
+    }
+
+    /// Probes installation and login state for `target`.
+    async fn inspect_target(&self, target: HarnessTarget) -> Inspection {
+        if let Err(reason) = self.validate_target(target) {
+            return Inspection::ProbeFailed { reason };
+        }
+        self.inspect().await
+    }
+
+    /// Reads account and usage state for `target`.
+    async fn read_usage_target(&self, target: HarnessTarget) -> HarnessUsage {
+        if target.harness_id != self.harness().key.as_str() {
+            return HarnessUsage::empty(UsageState::Unavailable);
+        }
+        match target.profile_id {
+            Some(id) => self.read_profile_usage(id).await,
+            None => self.read_usage().await,
+        }
+    }
+
+    /// Lists options (models, efforts, permissions) for `target`.
+    async fn options_target(&self, target: HarnessTarget) -> Result<HarnessOptions, String> {
+        self.validate_target(target)?;
+        self.options().await
+    }
+
+    /// Lists enabled skills in `folder` for `target`.
+    async fn skills_target(
+        &self,
+        target: HarnessTarget,
+        folder: &std::path::Path,
+    ) -> Result<Vec<HarnessSkill>, String> {
+        self.validate_target(target)?;
+        self.skills(folder).await
+    }
+
+    /// Starts a provider process for `target` with `request.generation`.
+    async fn open_target(
+        &self,
+        target: HarnessTarget,
+        request: OpenRequest,
+    ) -> Result<OpenedRuntime, Problem> {
+        if let Err(message) = self.validate_target(target) {
+            return Err(Problem {
+                kind: ProblemKind::Other,
+                message,
+                detail: None,
+                resets_at: None,
+            });
+        }
+        self.open(request).await
+    }
+
+    /// Releases any idle warm helper processes before updating the harness executable.
+    async fn prepare_update(&self) {}
+
+    /// Closes and removes any cached warm helper targeting `target` (e.g., before removing an account).
+    async fn evict_target(&self, _target: HarnessTarget) {}
 
     /// Probes the installation, login and capabilities without starting a session.
     async fn inspect(&self) -> Inspection;

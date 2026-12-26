@@ -179,19 +179,20 @@ impl ManagedCodex {
         })
     }
 
-    pub fn active(&self) -> Option<PathBuf> {
+    fn active_id(&self) -> Option<String> {
         let mut selected = String::new();
         File::open(self.root.join("current"))
             .ok()?
             .take(37)
             .read_to_string(&mut selected)
             .ok()?;
-        let id = Uuid::parse_str(&selected).ok()?;
-        let executable = self
-            .root
-            .join("releases")
-            .join(id.to_string())
-            .join(executable_name());
+        let id = Uuid::parse_str(selected.trim()).ok()?;
+        Some(id.to_string())
+    }
+
+    pub fn active(&self) -> Option<PathBuf> {
+        let id = self.active_id()?;
+        let executable = self.root.join("releases").join(id).join(executable_name());
         executable.is_file().then_some(executable)
     }
 
@@ -255,6 +256,7 @@ impl ManagedCodex {
         if !progress(InstallStage::Activating) {
             return Err(InstallError::Canceled);
         }
+        let previous_id = self.active_id();
         let mut selection = NamedTempFile::new_in(&self.root)?;
         selection.write_all(id.as_bytes())?;
         selection.as_file().sync_all()?;
@@ -262,7 +264,39 @@ impl ManagedCodex {
             .persist(self.root.join("current"))
             .map_err(|error| error.error)?;
         let _ = package.keep();
+        let releases_dir = self.root.join("releases");
+        let active_id = id;
+        let _ = tokio::task::spawn_blocking(move || {
+            prune_superseded_releases(&releases_dir, &active_id, previous_id.as_deref());
+        })
+        .await;
         Ok(())
+    }
+}
+
+/// Best-effort cleanup of superseded `releases/<uuid>` directories after activation.
+/// Retains both the active and immediately preceding release so running sessions on
+/// Unix are not unlinked out from under an update; older directories are removed and
+/// failures (e.g., Windows file locks) are ignored safely.
+fn prune_superseded_releases(releases: &Path, active_id: &str, previous_id: Option<&str>) {
+    let Ok(entries) = fs::read_dir(releases) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if name == active_id || previous_id == Some(name) || Uuid::parse_str(name).is_err() {
+            continue;
+        }
+        let path = entry.path();
+        if path
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.file_type().is_dir())
+        {
+            let _ = fs::remove_dir_all(path);
+        }
     }
 }
 

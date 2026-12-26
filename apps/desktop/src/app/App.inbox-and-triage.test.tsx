@@ -703,7 +703,15 @@ test.each([
           name: "Claude Code, model Opus 5.5",
         }),
       );
-      fireEvent.click(screen.getByRole("radio", { name: "High" }));
+      const effortSlider = screen.getByRole("slider", { name: "Effort" });
+      for (
+        let step = 0;
+        step < 10 && effortSlider.getAttribute("aria-valuetext") !== "High";
+        step += 1
+      ) {
+        fireEvent.keyDown(effortSlider, { key: "ArrowRight" });
+      }
+      expect(effortSlider.getAttribute("aria-valuetext")).toBe("High");
       fireEvent.keyDown(document.body, { key: "Escape" });
     }
     fireEvent.click(screen.getByRole("button", { name: action }));
@@ -736,11 +744,20 @@ test("New Chat exposes its complete current pick before the first message", asyn
   expect(client.created).toHaveLength(0);
   fireEvent.click(trigger);
   const tab = await screen.findByRole("tab", { name: "Claude Code" });
+  expect(tab.getAttribute("aria-selected")).toBe("true");
   expect(
-    within(tab).getByText("Claude Code").classList.contains("shrink-0"),
+    within(tab).getByText("Claude Code").classList.contains("sr-only"),
   ).toBe(true);
   fireEvent.click(screen.getByRole("radio", { name: /^Sonnet 5/ }));
-  fireEvent.click(screen.getByRole("radio", { name: "High" }));
+  const effortSlider = screen.getByRole("slider", { name: "Effort" });
+  for (
+    let step = 0;
+    step < 10 && effortSlider.getAttribute("aria-valuetext") !== "High";
+    step += 1
+  ) {
+    fireEvent.keyDown(effortSlider, { key: "ArrowRight" });
+  }
+  expect(effortSlider.getAttribute("aria-valuetext")).toBe("High");
   expect(
     screen.getByRole("button", {
       name: "Claude Code, model Sonnet 5, effort High",

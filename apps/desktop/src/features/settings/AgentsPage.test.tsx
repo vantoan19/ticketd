@@ -15,16 +15,17 @@ import {
   ChatClientContext,
   type HarnessOptions,
 } from "@/features/chats/client";
+import { CodexInstallation } from "@/features/settings/pages/CodexInstallation";
 import {
   createMockChatClient,
   HARNESS_OPTIONS,
   type MockChatClient,
 } from "@/features/chats/mock-client";
-import { rememberPick } from "@/features/chats/harness-pick";
+import { rememberPick } from "@/features/chats/harness-selection";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { SettingsNav } from "@/features/settings/SettingsNav";
-import { agentChecksStore } from "@/features/settings/agent-checks";
+import { harnessStore } from "@/features/chats/harness-store";
 import { SettingsView } from "@/features/settings/SettingsView";
 import { SettingsStateProvider } from "@/features/settings/settings-state";
 import type { SettingsPageId } from "@/features/settings/settings-sections";
@@ -43,7 +44,7 @@ test("Codex tracking recovers on refocus and registers changes during a failed r
     .mockRejectedValueOnce(new Error("unavailable"))
     .mockRejectedValueOnce(new Error("unavailable"))
     .mockResolvedValue([]);
-  const store = agentChecksStore({
+  const store = harnessStore({
     ...createMockChatClient(),
     trackCodexAccounts: track,
   });
@@ -205,9 +206,8 @@ test("publishes a settled agent during a slow check and starts a forced read aft
   if (!claude) throw new Error("missing Claude fixture");
 
   let deliver:
-    | Parameters<NonNullable<MockChatClient["onHarnessReadiness"]>>[0]
-    | undefined;
-  client.onHarnessReadiness = (listener) => {
+    Parameters<NonNullable<MockChatClient["onHarnessSnapshot"]>>[0] | undefined;
+  client.onHarnessSnapshot = (listener) => {
     deliver = listener;
     return () => {
       deliver = undefined;
@@ -228,7 +228,23 @@ test("publishes a settled agent during a slow check and starts a forced read aft
 
   render(<Settings client={client} />);
   await waitFor(() => expect(client.harnesses).toHaveBeenCalledTimes(1));
-  act(() => deliver?.({ harness_id: claude.id, status: claude }));
+  act(() =>
+    deliver?.({
+      seq: 1,
+      target_seq: 1,
+      harness_id: claude.id,
+      status: claude,
+      usage: null,
+      catalog: {
+        options: null,
+        error: null,
+        stale: false,
+        version: claude.version ?? null,
+      },
+      paused: false,
+      removed: false,
+    }),
+  );
   expect(screen.getByRole("list", { name: "Chat apps" }).textContent).toContain(
     "Claude Code",
   );
@@ -367,7 +383,7 @@ test("checks run again when the window regains focus, and Check again runs them 
 
 test("Settings refocus rechecks a signed-out agent without forcing usage", async () => {
   const client = spied();
-  client.onHarnessReadiness = () => () => {};
+  client.onHarnessSnapshot = () => () => {};
   const statuses = await client.harnesses();
   const ready = statuses.map((agent) =>
     agent.id === "codex"
@@ -397,7 +413,7 @@ test.each([false, true])(
   "Settings queues one sign-in recheck when refocused during Force refresh (already ready: %s)",
   async (alreadyReady) => {
     const client = spied();
-    client.onHarnessReadiness = () => () => {};
+    client.onHarnessSnapshot = () => () => {};
     const signedOut = await client.harnesses();
     const signedIn = signedOut.map((agent) =>
       agent.id === "codex"
@@ -1039,4 +1055,51 @@ test("AgentPage waits 300 ms before showing Checking Codex, agent skeletons, or 
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("CodexInstallation Check again waits for checkAgain before refetching and avoids overlapping races", async () => {
+  let infoCalls = 0;
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd !== "codex_installation") return null;
+    infoCalls += 1;
+    return {
+      recommended_version: "0.169.0",
+      managed_executable: "/local/ticketd/bin/codex",
+      update: { status: "unavailable" },
+    };
+  });
+  const firstRecheck = deferred<void>();
+  const secondRecheck = deferred<void>();
+  let calls = 0;
+  const checkAgain = vi.fn(() => {
+    calls += 1;
+    return calls === 1 ? firstRecheck.promise : secondRecheck.promise;
+  });
+  const [agent] = await spied([
+    { ...BOARD[1], version: "0.168.0" },
+  ]).harnesses();
+  if (!agent) throw new Error("Expected Codex fixture");
+  render(
+    <ChatClientContext.Provider value={spied()}>
+      <CodexInstallation agent={agent} checkAgain={checkAgain} />
+    </ChatClientContext.Provider>,
+  );
+  const installation = await screen.findByRole("region", {
+    name: "Installation",
+  });
+  const checkAgainBtn = await within(installation).findByRole("button", {
+    name: "Check again",
+  });
+  await waitFor(() => expect(infoCalls).toBe(1));
+
+  fireEvent.click(checkAgainBtn);
+  fireEvent.click(checkAgainBtn);
+  expect(checkAgain).toHaveBeenCalledTimes(2);
+  expect(infoCalls).toBe(1);
+
+  await act(async () => firstRecheck.resolve());
+  expect(infoCalls).toBe(1);
+
+  await act(async () => secondRecheck.resolve());
+  await waitFor(() => expect(infoCalls).toBe(2));
 });

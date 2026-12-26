@@ -5,6 +5,7 @@
     "harness": {
       "id": "antigravity",
       "name": "Antigravity",
+      "mark_id": "antigravity",
       "permissions": "Uses your own Antigravity settings and permissions. ticketd changes none of them. Antigravity reported: permission own."
     },
     "folder": {

@@ -176,6 +176,7 @@ impl Fixture {
         self.wait_for_chat_saved(&self.chat.id).await;
     }
 
+    /// Waits for a specific Chat's background journal saves to finish without advancing a paused Tokio clock.
     async fn wait_for_chat_saved(&self, chat_id: &str) {
         let mut changed = self.host.changed();
         while self
