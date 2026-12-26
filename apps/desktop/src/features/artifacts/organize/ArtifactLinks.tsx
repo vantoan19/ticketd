@@ -1,7 +1,10 @@
 import { useState, type ReactNode } from "react";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
-import { ArtifactNavigation } from "@/features/documents/navigation";
+import {
+  ArtifactNavigation,
+  ArtifactOpener,
+} from "@/features/documents/navigation";
 import {
   artifactOrganize,
   type ArtifactLinkTarget,
@@ -14,6 +17,7 @@ import { ArtifactPageNavigation } from "../chat/artifact-open";
 import { useSteady } from "@/lib/steady";
 import type { ViewerPlace } from "../viewer-place";
 import "./organize.css";
+import "../artifact-dialog.css";
 
 export interface ArtifactDestination {
   id: string;
@@ -44,6 +48,7 @@ function LinkStop({
 }) {
   const shell = {
     open: true,
+    variant: "centered",
     size: "sm",
     blockedReason: null as string | null,
     onOpenChange: (open: boolean) => !open && onClose(),
@@ -53,14 +58,17 @@ function LinkStop({
       <DialogShell
         {...shell}
         title="Open Artifact"
-        primaryLabel="Close"
+        primaryLabel={null}
+        cancelLabel="Close"
         onSubmit={onClose}
       >
-        <FailureAlert
-          size="compact"
-          failure={stopped.failure}
-          onRetry={() => onRetry(stopped.uri)}
-        />
+        <div className="artifact-modal">
+          <FailureAlert
+            size="compact"
+            failure={stopped.failure}
+            onRetry={() => onRetry(stopped.uri)}
+          />
+        </div>
       </DialogShell>
     );
   const { title, current_version_id, resolution } = stopped.target;
@@ -71,18 +79,17 @@ function LinkStop({
       <DialogShell
         {...shell}
         title="Version removed"
-        primaryLabel={
-          current_version_id === target.version_id
-            ? "Close"
-            : "Open current version"
-        }
+        // Nothing newer to open: the dialog only closes.
+        {...(current_version_id === target.version_id
+          ? { primaryLabel: null, cancelLabel: "Close" }
+          : { primaryLabel: "Open current version" })}
         onSubmit={() => {
           if (current_version_id !== target.version_id)
             onOpen({ id, version: null });
           onClose();
         }}
       >
-        <p className="artifact-dialog-text">
+        <p className="artifact-dialog-text artifact-modal">
           The contents of v{target.number} of {name} were removed to free space.
         </p>
       </DialogShell>
@@ -91,10 +98,11 @@ function LinkStop({
     <DialogShell
       {...shell}
       title="Artifact not found"
-      primaryLabel="Close"
+      primaryLabel={null}
+      cancelLabel="Close"
       onSubmit={onClose}
     >
-      <p className="artifact-dialog-text">
+      <p className="artifact-dialog-text artifact-modal">
         This Workspace does not have the Artifact or the version this link
         names.
       </p>
@@ -113,6 +121,7 @@ export function ArtifactLinks({
   const [stopped, setStopped] = useState<Stopped | null>(null);
   // Steady, so a page showing links is not drawn again with the window.
   const open = useSteady(onOpen);
+  const openArtifact = useSteady((id: string) => onOpen({ id, version: null }));
   const followLink = useSteady((uri: string) => void follow(uri));
   async function follow(uri: string) {
     setStopped(null);
@@ -142,7 +151,9 @@ export function ArtifactLinks({
   }
   return (
     <ArtifactNavigation.Provider value={followLink}>
-      <ArtifactPageNavigation value={open}>{children}</ArtifactPageNavigation>
+      <ArtifactOpener.Provider value={openArtifact}>
+        <ArtifactPageNavigation value={open}>{children}</ArtifactPageNavigation>
+      </ArtifactOpener.Provider>
       {stopped && (
         <LinkStop
           stopped={stopped}

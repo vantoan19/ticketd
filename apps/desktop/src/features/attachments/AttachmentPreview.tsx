@@ -55,6 +55,7 @@ import { setPreference, usePreferences } from "@/lib/preferences";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { ariaKeyShortcuts, matchesShortcut } from "@/lib/shortcuts";
 import { useFileDiscussions } from "@/features/discussions/use-file-discussions";
+import { previewPlaces, showsPicture } from "./preview-places";
 import { AttachmentContactSheet } from "./AttachmentContactSheet";
 import { AttachmentHistory, HistoryTabs } from "./AttachmentHistory";
 import { AttachmentPicker } from "./AttachmentPicker";
@@ -71,7 +72,6 @@ import {
   type PaneWidth,
   type Position,
 } from "./PreviewHeader";
-import { previewPlaces, showsPicture } from "./preview-places";
 import { PreviewStage } from "./PreviewStage";
 import { ViewBar, ViewBarGroup } from "./ViewBar";
 import { stepZoom } from "./pdf-layout";

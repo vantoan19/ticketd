@@ -20,6 +20,7 @@
   border: 0;
 }
 .artifacts-main {
+  container: artifact-main / inline-size;
   position: relative;
   display: flex;
   flex: 1;
@@ -45,7 +46,7 @@
   min-height: 0;
   border-left: 1px solid var(--border);
 }
-.artifacts-page[data-narrow] .artifacts-details {
+.artifacts-page[data-panel-covers] .artifacts-details {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -184,7 +185,8 @@
 }
 .artifacts-day {
   position: sticky;
-  top: 0;
+  /* Over the list's own padding, so no row shows above the heading. */
+  top: -8px;
   z-index: 1;
   display: flex;
   grid-column: 1 / -1;
@@ -273,7 +275,7 @@
 }
 .artifact-entry-head > svg {
   flex: none;
-  color: var(--muted-foreground);
+  color: var(--placeholder);
 }
 .artifact-entry-age {
   flex: none;
@@ -397,7 +399,8 @@
   );
   width: 90%;
   height: 86%;
-  border-top: 5px solid var(--icon-positive);
+  border-top: 5px solid
+    color-mix(in srgb, var(--tag-green-solid) 80%, var(--tag-solid-foreground));
   background:
     repeating-linear-gradient(var(--sheet-rule) 0 1px, transparent 1px 5px),
     repeating-linear-gradient(
@@ -469,12 +472,80 @@
   background: var(--recessed);
   color: var(--muted-foreground);
 }
+/* A version named after its author gives way before the title does. */
+.ui-pane-header-title > .artifact-bar-button.is-version[data-author] {
+  flex: 0 100 auto;
+  min-width: 56px;
+}
+/* The list's bar has the one button to the navigation; an open Artifact has the way back. */
+.artifacts-library [data-responsive-navigation="search"],
+.artifacts-page
+  :is(.artifacts-viewer, .artifacts-details, .artifact-discussions)
+  .shell-nav {
+  display: none;
+}
+.artifacts-library .shell-nav .ui-button {
+  width: 28px;
+  min-width: 28px;
+}
+.artifacts-page[data-narrow] .ui-pane-header[data-leading] {
+  gap: 2px;
+}
+.artifacts-details > .ui-pane-header[data-leading] {
+  padding-inline-start: 16px;
+}
+@media (max-width: 600px) {
+  .artifacts-page .ui-pane-header {
+    padding-inline-end: 12px;
+  }
+}
+@container artifact-main (width <= 590px) {
+  .artifacts-page .artifacts-viewer > .ui-pane-header[data-slot] {
+    gap: 0;
+    padding-inline: 12px 8px;
+  }
+  .artifacts-page .artifacts-viewer > .ui-pane-header[data-slot][data-leading] {
+    padding-inline-start: 8px;
+  }
+  .artifacts-viewer .ui-pane-header-title {
+    gap: 6px;
+  }
+  .artifacts-viewer .ui-pane-header-actions {
+    gap: 0;
+  }
+  .artifact-member-bar {
+    gap: 4px;
+    padding: 0 8px 0 12px;
+  }
+}
+/* A narrow viewer keeps the icons. */
+@container artifact-main (width < 600px) {
+  .artifact-bar-word,
+  .artifacts-viewer > .ui-pane-header [data-favorite] {
+    display: none;
+  }
+  .artifacts-viewer
+    > .ui-pane-header
+    :is([data-artifact-discussion], .artifact-compare-toggle) {
+    justify-content: center;
+    width: 28px;
+    padding: 0;
+  }
+  .artifacts-viewer
+    > .ui-pane-header
+    :is(
+      [data-artifact-discussion],
+      .artifact-compare-toggle
+    )[aria-pressed="false"] {
+    color: var(--icon-foreground);
+  }
+}
 .artifact-member-bar > :last-child {
   margin-inline-start: auto;
 }
 .artifact-refresh {
   position: absolute;
-  inset-block-start: 57px;
+  inset-block-start: 58px;
   inset-inline-start: 50%;
   z-index: 10;
   display: flex;
@@ -483,7 +554,7 @@
   width: max-content;
   max-width: calc(100% - 16px);
   padding: 8px 8px 8px 16px;
-  border-radius: var(--radius-panel);
+  border-radius: calc(var(--radius-card) + 1px);
   background: var(--popover);
   box-shadow: var(--shadow-menu);
   font-size: var(--text-ui);
@@ -538,6 +609,18 @@
 .artifact-section {
   padding: 12px 0;
   border-top: 1px solid var(--hairline);
+}
+.artifact-section {
+  position: relative;
+}
+/* Quiet until its section is pointed at or reached by keyboard. */
+.artifact-section-action {
+  position: absolute;
+  inset-block-start: 13px;
+  inset-inline-end: 8px;
+}
+.artifact-section:not(:hover, :focus-within) > .artifact-section-action {
+  opacity: 0;
 }
 .artifact-section h3 {
   margin: 0;
@@ -635,6 +718,7 @@
 .artifact-repair {
   display: flex;
   align-items: center;
+  min-height: 47px;
   gap: 8px;
   padding: 8px;
   border-radius: var(--radius);
@@ -642,6 +726,8 @@
   color: var(--icon-caution);
 }
 .artifact-repair > button {
+  align-self: flex-start;
+  height: 30px;
   margin-inline-start: auto;
   color: var(--foreground);
 }
@@ -652,13 +738,6 @@
 }
 
 /* Save dialog */
-.artifact-save {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
 .artifact-save-source {
   display: flex;
   align-items: center;
@@ -670,8 +749,19 @@
   overflow-wrap: anywhere;
   font-weight: 500;
 }
+/* The suggested type is right far more often than not: its correction shows on use. */
 .artifact-save-source .artifact-pick {
   width: auto;
+  opacity: 0;
+}
+.artifact-save-source:is(:hover, :focus-within) .artifact-pick,
+.artifact-save-source .artifact-pick[data-state="open"] {
+  opacity: 1;
+}
+@media (hover: none) {
+  .artifact-save-source .artifact-pick {
+    opacity: 1;
+  }
 }
 .artifact-save-note {
   margin: 0;
@@ -682,6 +772,7 @@
   flex-direction: column;
   gap: 8px;
   font-weight: 500;
+  line-height: var(--text-ui-line);
 }
 
 /* Source of one File: the design's diff type and gutter in the shared text viewer. */

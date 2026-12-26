@@ -204,6 +204,32 @@ write_requests! {
         &locator,
         expected_locator.as_deref(),
     )?),
+    StartArtifactDiscussion {
+        artifact_id: String,
+        version_id: String,
+        member: String,
+        locator: crate::FileLocator,
+        body: String,
+        agent: Option<String>,
+    } => WriteResult::Discussion(workspace.start_artifact_discussion(
+        &artifact_id,
+        &version_id,
+        &member,
+        &locator,
+        &body,
+        agent.as_deref(),
+    )?),
+    RelocateArtifactDiscussion {
+        id: String,
+        version_id: String,
+        member: String,
+        locator: crate::FileLocator,
+    } => WriteResult::Discussion(workspace.relocate_artifact_discussion(
+        &id,
+        &version_id,
+        &member,
+        &locator,
+    )?),
     CreateTicketFromDiscussion {
         /// Names this outcome forever: repeating it returns the ticket already made.
         action_id: String,

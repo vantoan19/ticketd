@@ -1,0 +1,65 @@
+.artifact-player {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: min(620px, 100% - 8px);
+  margin: auto;
+  padding-bottom: 20px;
+}
+.artifact-player-film,
+.artifact-player-wave {
+  margin-bottom: 16px;
+}
+.artifact-player-film {
+  display: flex;
+  justify-content: center;
+}
+.artifact-player-film > video {
+  width: 100%;
+  max-height: 380px;
+  border-radius: var(--radius-card);
+  object-fit: contain;
+}
+.artifact-player-wave {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(44, 1fr);
+  gap: 1%;
+  align-items: center;
+  height: 190px;
+  padding: 34px 5%;
+}
+.artifact-player-wave > i {
+  border-radius: calc(var(--radius-segment) - 2px);
+  background: var(--violet);
+}
+.artifact-player-wave > span {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  border-right: 2px solid var(--ring);
+  background: color-mix(in srgb, var(--interactive) 7%, transparent);
+}
+:root[data-theme="dark"] .artifact-player-wave > span {
+  background: color-mix(in srgb, var(--interactive) 18%, transparent);
+}
+.artifact-player > input {
+  width: 100%;
+  margin: 0 0 2px 2px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  accent-color: var(--foreground);
+}
+.artifact-player-row > button:last-child {
+  color: var(--foreground);
+}
+.artifact-player-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.artifact-player-time {
+  margin-right: auto;
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+}

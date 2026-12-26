@@ -13,7 +13,7 @@ use ticketd_core::{
 use super::{BridgeFailure, open_workspace};
 use crate::chat_commands::ChatBridge;
 use crate::chats::{
-    AgentSend, ChatFailure, ContinueChatInput, Created, FileAsk, LinkRef, asked_on,
+    AgentSend, ArtifactAsk, ChatFailure, ContinueChatInput, Created, FileAsk, LinkRef, asked_on,
 };
 
 /// Enough recent questions to fill every list; older ones are found in their discussion.
@@ -36,6 +36,7 @@ fn agent_context_preview(
     source: Option<DiscussionSource>,
     selection: Option<NewSelection>,
     file: Option<FileAsk>,
+    artifact: Option<ArtifactAsk>,
     agent_id: String,
     question: String,
     excluded: Vec<String>,
@@ -56,6 +57,20 @@ fn agent_context_preview(
                     &question,
                     &excluded,
                 ),
+                (None, None) if artifact.is_some() => {
+                    let at = artifact.as_ref().ok_or(ticketd_core::Error::FileLocation(
+                        "name the Artifact version",
+                    ))?;
+                    workspace.preview_new_artifact_discussion_context(
+                        &at.artifact_id,
+                        &at.version_id,
+                        &at.member,
+                        &at.locator,
+                        &agent_id,
+                        &question,
+                        &excluded,
+                    )
+                }
                 (None, None) => workspace.preview_new_discussion_context(
                     &asked_on(document_id.as_deref(), source.as_ref()),
                     selection.as_ref(),

@@ -10,18 +10,12 @@ import { skip, useRead } from "@/lib/workspace-reads";
 import { artifactPresentationRead } from "./artifact-viewer-reads";
 import { fileIcon, typeIcons } from "./artifact-words";
 import { SlideCanvas } from "./slides/SlideCanvas";
+import { WAVE } from "./wave";
 import "./slides/slides.css";
 
 export type ThumbSource = ArtifactLibraryEntry["thumbnail"];
 
 const PICTURE = /\.(png|jpe?g|gif|webp|bmp|svg|pdf|mp4|m4v|mov|webm)$/i;
-
-/** A drawn waveform: the same for every audio Artifact, not a reading of its sound. */
-const WAVE = Array.from(
-  { length: 44 },
-  (_, bar) =>
-    `${12 + Math.abs(70 * Math.sin(bar * 0.32) * Math.cos(bar * 0.97))}%`,
-);
 
 /** A film's first picture, or a picture saved beside it, under the play mark. */
 function VideoCover({ file }: { file: Attachment | null }) {

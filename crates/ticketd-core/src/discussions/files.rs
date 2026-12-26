@@ -15,6 +15,19 @@ use crate::{Attachment, AttachmentFamily, AttachmentKind, Error, Workspace};
 /// does not depend on the size the image is shown at.
 pub const REGION_SCALE: u32 = 10_000;
 
+/// One thing done on a previewed page: a control used, or the value a field was given.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HtmlStep {
+    pub selector: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    pub value: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    pub checked: Option<bool>,
+}
+
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A location inside a File. Later File types add their own kinds here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,12 +59,88 @@ pub enum FileLocator {
         quote: String,
         heading: String,
         excerpt: String,
+        /// What was done on the page before the place was picked, repeated on return.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(
+            feature = "desktop-bindings",
+            ts(as = "Option<Vec<HtmlStep>>", optional)
+        )]
+        steps: Vec<HtmlStep>,
     },
     /// A moment of audio or video, or the range up to `end_ms`, from its start.
     Time {
         start_ms: u32,
         end_ms: Option<u32>,
     },
+    /// A place on a Design: the destination on screen, and an element of it or a region,
+    /// in [`REGION_SCALE`] parts of the screen. No size marks a point.
+    Design {
+        /// The screen's ID in the version's list of destinations.
+        screen: String,
+        /// The state of that screen, when one was shown.
+        state: Option<String>,
+        /// The flow that was shown, and the step of it, when the Design was running one.
+        flow: Option<String>,
+        step: Option<u32>,
+        /// The screen's or state's name as shown.
+        title: String,
+        /// The element's address in that page; none for a region.
+        selector: Option<String>,
+        /// The element's own words.
+        words: String,
+        /// Whether the element is a control, such as a button.
+        control: bool,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    },
+    /// A slide: its number as reviewed, the deck's own ID for it and its title.
+    Slide {
+        number: u32,
+        id: u32,
+        title: String,
+    },
+    /// One cell such as `D2` or a range such as `D2:D4` of a sheet. A text table has no
+    /// sheet ID.
+    Cells {
+        sheet_id: Option<u32>,
+        sheet: String,
+        range: String,
+    },
+    /// A kind of place a newer ticketd recorded. It is kept as stored and shown by its
+    /// words.
+    Unread {
+        words: String,
+    },
+}
+
+/// Read a place, keeping one of a kind this version does not know by its words. The
+/// stored JSON is never rewritten from it: [`check_place`] refuses it.
+fn readable_locator<'de, D: serde::Deserializer<'de>>(from: D) -> Result<FileLocator, D::Error> {
+    let value = serde_json::Value::deserialize(from)?;
+    let kind = value["kind"].as_str().unwrap_or_default();
+    const KNOWN: [&str; 9] = [
+        "whole",
+        "image_region",
+        "pdf_region",
+        "html_passage",
+        "time",
+        "design",
+        "slide",
+        "cells",
+        "unread",
+    ];
+    if KNOWN.contains(&kind) {
+        return serde_json::from_value(value).map_err(serde::de::Error::custom);
+    }
+    let words = ["words", "quote", "excerpt", "title"]
+        .iter()
+        .find_map(|name| value[*name].as_str().filter(|words| !words.is_empty()))
+        .unwrap_or_default();
+    Ok(FileLocator::Unread {
+        words: words.to_owned(),
+    })
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -63,7 +152,19 @@ pub struct FileRevisionRef {
     /// The immutable bytes that were on screen. A revision can move to other bytes.
     pub payload_id: Option<String>,
     pub filename: String,
+    #[serde(deserialize_with = "readable_locator")]
     pub locator: FileLocator,
+    /// Set for a discussion on an Artifact: the exact version and member reviewed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact: Option<ArtifactSpot>,
+}
+
+/// The one Artifact version a place is in, and the member there.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactSpot {
+    pub version_id: String,
+    pub member: String,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -75,6 +176,12 @@ pub struct FileAnchor {
     pub original: FileRevisionRef,
     /// Whether the pinned bytes can still be opened.
     pub reviewed_available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The display number of the pinned Artifact version, when it is here.
+    pub version_number: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The same for the version it was first pinned to.
+    pub original_version_number: Option<u32>,
 }
 
 /// The File as it is now, read once for every discussion on it.
@@ -108,7 +215,11 @@ impl FileView {
             FileLocator::ImageRegion { .. }
             | FileLocator::PdfRegion { .. }
             | FileLocator::HtmlPassage { .. }
-            | FileLocator::Time { .. } => AnchorState::Attached { occurrence: 0 },
+            | FileLocator::Time { .. }
+            | FileLocator::Design { .. }
+            | FileLocator::Slide { .. }
+            | FileLocator::Cells { .. }
+            | FileLocator::Unread { .. } => AnchorState::Attached { occurrence: 0 },
         };
         if file.kind != AttachmentKind::LocalSnapshot {
             return (unchanged(), false);
@@ -149,39 +260,20 @@ impl FileView {
             .query_row([&discussion.id], |row| Ok((row.get(0)?, row.get(1)?)))
             .optional()?;
         if let Some((pinned, original)) = stored {
-            let (pinned, known) = read_pin(&pinned)?;
-            let (original, _) = read_pin(&original)?;
+            let pinned: FileRevisionRef = serde_json::from_str(&pinned)?;
+            let original = serde_json::from_str(&original)?;
             let (state, reviewed_available) = self.check(conn, &pinned);
-            discussion.anchor_state = if known {
-                state
-            } else {
-                AnchorState::Unavailable
-            };
+            discussion.anchor_state = state;
             discussion.file = Some(FileAnchor {
                 pinned,
                 original,
                 reviewed_available,
+                version_number: None,
+                original_version_number: None,
             });
         }
         Ok(())
     }
-}
-
-/// A stored pin, and whether this version knows its kind of location. An unknown one
-/// reads as the whole File, so that the rest of the File's discussions still open; what
-/// is stored stays as it is.
-fn read_pin(stored: &str) -> Result<(FileRevisionRef, bool), Error> {
-    if let Ok(pin) = serde_json::from_str(stored) {
-        return Ok((pin, true));
-    }
-    let mut pin: serde_json::Value = serde_json::from_str(stored)?;
-    if let Some(fields) = pin.as_object_mut() {
-        fields.insert(
-            "locator".to_owned(),
-            serde_json::to_value(FileLocator::Whole)?,
-        );
-    }
-    Ok((serde_json::from_value(pin)?, false))
 }
 
 fn find_file(conn: &Connection, id: &str) -> Result<Option<Attachment>, Error> {
@@ -193,6 +285,7 @@ fn find_file(conn: &Connection, id: &str) -> Result<Option<Attachment>, Error> {
     exists.then(|| read_attachment(conn, id)).transpose()
 }
 
+const STEP_LIMIT: usize = 30;
 const PATH_LIMIT: usize = 2_000;
 const QUOTE_LIMIT: usize = 2_000;
 const HEADING_LIMIT: usize = 300;
@@ -246,14 +339,97 @@ pub(crate) fn pin(
         } else {
             (None, None, file.original_filename.clone(), None)
         };
+    check_place(conn, locator, &filename, snapshot)?;
+    Ok(FileRevisionRef {
+        revision_id,
+        payload_id,
+        filename,
+        locator: locator.clone(),
+        artifact: None,
+    })
+}
+
+/// Refuse a place that does not fit the File, or one in bytes that cannot be read.
+pub(super) fn check_place(
+    conn: &Connection,
+    locator: &FileLocator,
+    filename: &str,
+    snapshot: Option<Attachment>,
+) -> Result<(), Error> {
     let readable = || {
         snapshot.is_some_and(|snapshot| {
             crate::attachment_previews::open_snapshot(conn, &snapshot).is_ok()
         })
     };
-    let extension = crate::attachments::attachment_extension(&filename);
+    let extension = crate::attachments::attachment_extension(filename);
+    let is = |kinds: &[&str]| {
+        kinds
+            .iter()
+            .any(|kind| extension.eq_ignore_ascii_case(kind))
+    };
     match locator {
         FileLocator::Whole => {}
+        FileLocator::Design {
+            screen,
+            state,
+            flow,
+            title,
+            selector,
+            words,
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => {
+            region_inside(*x, *y, *width, *height)?;
+            if screen.is_empty() {
+                return Err(Error::FileLocation("name the screen"));
+            }
+            for name in [Some(screen), state.as_ref(), flow.as_ref(), Some(title)]
+                .into_iter()
+                .flatten()
+            {
+                within(name, HEADING_LIMIT)?;
+            }
+            within(selector.as_deref().unwrap_or_default(), PATH_LIMIT)?;
+            within(words, QUOTE_LIMIT)?;
+            if !is(&["html", "htm", "zip"]) {
+                return Err(Error::FileLocation("only a Design has screens"));
+            }
+            if !readable() {
+                return Err(Error::FileLocation("the Design cannot be read"));
+            }
+        }
+        FileLocator::Slide { number, title, .. } => {
+            if *number == 0 {
+                return Err(Error::FileLocation("slides start at 1"));
+            }
+            within(title, HEADING_LIMIT)?;
+            if !is(&["pptx", "pptm"]) {
+                return Err(Error::FileLocation("only a presentation has slides"));
+            }
+            if !readable() {
+                return Err(Error::FileLocation("the presentation cannot be read"));
+            }
+        }
+        FileLocator::Cells { sheet, range, .. } => {
+            within(sheet, HEADING_LIMIT)?;
+            if !crate::artifact_links::cell_range(range) {
+                return Err(Error::FileLocation("name a cell such as D2 or D2:D4"));
+            }
+            if !is(&["xlsx", "xlsm", "csv", "tsv"]) {
+                return Err(Error::FileLocation("only a spreadsheet has cells"));
+            }
+            if !readable() {
+                return Err(Error::FileLocation("the spreadsheet cannot be read"));
+            }
+        }
+        FileLocator::Unread { .. } => {
+            return Err(Error::FileLocation(
+                "a newer ticketd recorded this kind of place",
+            ));
+        }
         &FileLocator::ImageRegion {
             x,
             y,
@@ -308,6 +484,7 @@ pub(crate) fn pin(
             quote,
             heading,
             excerpt,
+            steps,
         } => {
             if page.is_empty() || selector.is_empty() {
                 return Err(Error::FileLocation("name the page and the place in it"));
@@ -317,6 +494,16 @@ pub(crate) fn pin(
             within(quote, QUOTE_LIMIT)?;
             within(heading, HEADING_LIMIT)?;
             within(excerpt, EXCERPT_LIMIT)?;
+            if steps.len() > STEP_LIMIT {
+                return Err(Error::FileLocation("too many steps lead to this place"));
+            }
+            for step in steps {
+                if step.selector.is_empty() {
+                    return Err(Error::FileLocation("a step names no control"));
+                }
+                within(&step.selector, PATH_LIMIT)?;
+                within(step.value.as_deref().unwrap_or_default(), QUOTE_LIMIT)?;
+            }
             if !["html", "htm", "zip"]
                 .iter()
                 .any(|kind| extension.eq_ignore_ascii_case(kind))
@@ -328,12 +515,7 @@ pub(crate) fn pin(
             }
         }
     }
-    Ok(FileRevisionRef {
-        revision_id,
-        payload_id,
-        filename,
-        locator: locator.clone(),
-    })
+    Ok(())
 }
 
 pub(super) fn start(

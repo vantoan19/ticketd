@@ -1,10 +1,13 @@
 import { useContext, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { FailureState } from "@/components/ui/failure-alert";
@@ -21,10 +24,13 @@ import { ArtifactDetails } from "../ArtifactDetails";
 import { ArtifactStage } from "../ArtifactStage";
 import { artifactRead, artifactVersionsRead } from "../artifact-reads";
 import { followsCurrent, typeIcons } from "../artifact-words";
+import { useArtifactDiscussions } from "../discussion/use-artifact-discussions";
 import { useMissingFiles } from "../use-missing-files";
+import { useShownPlace } from "../use-shown-place";
 import { EarlierVersion } from "../history/EarlierVersion";
 import { tellApart } from "../history/history-words";
 import { MemberFile } from "../MemberFile";
+import { PreviewDiscussionContext } from "../preview-discussion";
 import { RefreshFailed } from "../RefreshFailed";
 import type { ViewerPlace } from "../viewer-place";
 import { ArtifactPageNavigation } from "./artifact-open";
@@ -37,6 +43,8 @@ type Props = {
   /** The version this tab shows; absent follows current. */
   version?: string | undefined;
   title?: string | undefined;
+  /** False while the tab is kept mounted out of view. */
+  active: boolean;
   /** Changes what this tab shows, and nothing else. */
   onVersion: (version: string | null) => void;
   onUpdateTitle?: ((title: string) => void) | undefined;
@@ -45,9 +53,12 @@ type Props = {
 function VersionMenu({
   view,
   onVersion,
+  onExpand,
 }: {
   view: ArtifactView;
   onVersion: Props["onVersion"];
+  /** Opens this version on the Artifacts page; absent where there is none. */
+  onExpand?: (() => void) | undefined;
 }) {
   const versions = useRead(artifactVersionsRead, view.id);
   const all = versions.value ?? [];
@@ -83,6 +94,15 @@ function VersionMenu({
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
+        {onExpand && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={onExpand}>
+              <DesktopIcon name="Maximize2" />
+              Open in Artifacts
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -93,6 +113,7 @@ export function ArtifactTabStage({
   id,
   version,
   title,
+  active,
   onVersion,
   onUpdateTitle,
 }: Props) {
@@ -110,9 +131,55 @@ export function ArtifactTabStage({
   const ticket = useContext(TicketNavigation);
   const plan = useContext(PlanNavigation);
   const openDocument = useContext(DocumentNavigation);
-  const [details, setDetails] = useState(false);
-  const [member, setMember] = useState<string | null>(null);
+  // Details and Discussion take the same place, so one is open at most.
+  const [panel, setPanel] = useState<"details" | "discussion" | null>(null);
+  const at = useShownPlace(shown);
+  const { member } = at;
   const place = useRef<ViewerPlace | undefined>(undefined);
+  const detailsButton = useRef<HTMLButtonElement>(null);
+  const closeDetails = () => {
+    flushSync(() => setPanel(null));
+    detailsButton.current?.focus();
+  };
+
+  const choose = (next: string | null) => {
+    at.reset();
+    onVersion(next);
+  };
+  const openPage = (more: { expanded?: boolean; choose?: boolean }) =>
+    page?.({
+      id,
+      version: version ?? null,
+      entry: place.current,
+      ...more,
+    });
+  const discussion = useArtifactDiscussions({
+    view: shown ?? null,
+    member,
+    cover: cover.value?.thumbnail ?? null,
+    open: panel === "discussion",
+    tab: { active },
+    onOpenChange: (open) => {
+      if (open) setPanel("discussion");
+      // Uncovered at once, so the button under the panel can take focus back.
+      else
+        flushSync(() => setPanel((now) => (now === "discussion" ? null : now)));
+    },
+    onOpenVersion: (artifactId, versionId) => {
+      if (artifactId !== id) page?.({ id: artifactId, version: versionId });
+      else if (shown)
+        choose(followsCurrent(shown, versionId) ? null : versionId);
+    },
+    onReviewDraft: () => openPage({ choose: true }),
+    onShowPlace: (spot) => {
+      if (!shown) return;
+      if (spot.versionId !== shown.version_id)
+        onVersion(
+          followsCurrent(shown, spot.versionId) ? null : spot.versionId,
+        );
+      at.goTo(spot);
+    },
+  });
   const missingFiles = useMissingFiles(shown);
 
   const name = shown?.title;
@@ -130,61 +197,67 @@ export function ArtifactTabStage({
   const file = shown.files.find(
     (each) => each.name === member && !each.primary,
   );
-  const openPage = (more: { expanded?: boolean; choose?: boolean }) =>
-    page?.({
-      id,
-      version: version ?? null,
-      entry: place.current,
-      ...more,
-    });
   return (
     <section className="artifact-tab" aria-label={shown.title}>
-      <div className="artifact-tab-bar">
-        <DesktopIcon name={typeIcons[shown.artifact_type]} />
-        <span className="artifact-tab-title truncate">{shown.title}</span>
-        <VersionMenu view={shown} onVersion={onVersion} />
-        <span className="artifact-tab-space" />
-        {page && (
-          <IconButton
-            label="Expand Artifact"
-            size="icon-compact"
-            onClick={() => openPage({ expanded: true })}
-          >
-            <DesktopIcon name="Maximize2" />
-          </IconButton>
-        )}
-        <IconButton
-          label="Artifact details"
-          size="icon-compact"
-          aria-pressed={details}
-          onClick={() => setDetails(!details)}
-        >
-          <DesktopIcon name="PanelRight" />
-        </IconButton>
-      </div>
-      {view.failure && <RefreshFailed onRetry={() => void view.retry()} />}
-      <EarlierVersion
-        view={shown}
-        narrow={false}
-        historyOpen={false}
-        onVersion={onVersion}
-        onDialog={() => openPage({ choose: true })}
-        onChoose={page ? () => openPage({ choose: true }) : undefined}
-      />
-      <div className="artifact-tab-stage">
-        {file ? (
-          <MemberFile view={shown} file={file} onBack={() => setMember(null)} />
-        ) : (
-          <ArtifactStage
+      <div
+        className="artifact-tab-under"
+        inert={panel !== null && !discussion.aside}
+      >
+        <div className="artifact-tab-bar">
+          <DesktopIcon name={typeIcons[shown.artifact_type]} />
+          <span className="artifact-tab-title truncate">{shown.title}</span>
+          <VersionMenu
             view={shown}
-            expanded={false}
-            onPlace={(at) => {
-              place.current = at;
-            }}
+            onVersion={choose}
+            onExpand={page ? () => openPage({ expanded: true }) : undefined}
           />
-        )}
+          <span className="artifact-tab-space" />
+          <span className="artifact-tab-actions">
+            {discussion.button}
+            <IconButton
+              ref={detailsButton}
+              label="Artifact details"
+              size="icon-compact"
+              aria-pressed={panel === "details"}
+              onClick={() => setPanel(panel === "details" ? null : "details")}
+            >
+              <DesktopIcon name="PanelRight" />
+            </IconButton>
+          </span>
+        </div>
+        {view.failure && <RefreshFailed onRetry={() => void view.retry()} />}
+        <EarlierVersion
+          view={shown}
+          narrow={false}
+          historyOpen={false}
+          onVersion={choose}
+          onDialog={() => openPage({ choose: true })}
+          onChoose={page ? () => openPage({ choose: true }) : undefined}
+        />
+        <PreviewDiscussionContext.Provider value={discussion.preview}>
+          <div className="artifact-tab-stage">
+            {file ? (
+              <MemberFile
+                view={shown}
+                file={file}
+                onBack={() => at.openMember(null)}
+              />
+            ) : (
+              <ArtifactStage
+                view={shown}
+                expanded={false}
+                entry={at.entry}
+                onPlace={(now) => {
+                  place.current = now;
+                }}
+              />
+            )}
+          </div>
+        </PreviewDiscussionContext.Provider>
       </div>
-      {details && (
+      {discussion.panel}
+      {discussion.dialog}
+      {panel === "details" && (
         <ArtifactDetails
           view={shown}
           cover={cover.value?.thumbnail ?? null}
@@ -197,11 +270,15 @@ export function ArtifactTabStage({
             document: (documentId) => openDocument?.(documentId),
           }}
           onKeepOpen={() => {}}
-          onMember={setMember}
-          onVersion={onVersion}
+          onMember={(name) => {
+            at.openMember(name);
+            // They cover the File that was asked for.
+            closeDetails();
+          }}
+          onVersion={choose}
           onHistory={() => openPage({ choose: true })}
           narrow
-          onClose={() => setDetails(false)}
+          onClose={closeDetails}
         />
       )}
     </section>

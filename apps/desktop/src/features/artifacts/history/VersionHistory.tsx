@@ -52,6 +52,7 @@ export function VersionHistory({
   missingFiles,
   onVersion,
   onDialog,
+  onSend,
   narrow,
   onClose,
   attempts,
@@ -66,6 +67,8 @@ export function VersionHistory({
   missingFiles: MissingFilesTry;
   onVersion: (version: string | null) => void;
   onDialog: (dialog: HistoryDialog) => void;
+  /** Puts the shown version into a Chat draft. */
+  onSend: () => void;
   /** The panel covers the whole page, so it takes focus. */
   narrow: boolean;
   onClose: () => void;
@@ -93,6 +96,7 @@ export function VersionHistory({
       !passed.includes(version),
   );
   const shown = byId.get(view.version_id);
+  const writing = attempts.find((each) => each.id === shownAttempt);
   const incomplete = view.files.some((file) => file.missing !== null);
   const unfinished = attempts.filter((each) => each.state === "unfinished");
   const items: HistoryItem[] = [
@@ -266,12 +270,14 @@ export function VersionHistory({
             {cleanup.value?.versions.some(
               (version) => version.status === "eligible",
             ) && (
-              <IconButton
-                label="Clean up old versions"
-                onClick={() => onDialog({ kind: "cleanup" })}
-              >
-                <DesktopIcon name="Broom" />
-              </IconButton>
+              <span className="version-cleanup-open">
+                <IconButton
+                  label="Clean up old versions"
+                  onClick={() => onDialog({ kind: "cleanup" })}
+                >
+                  <DesktopIcon name="Broom" />
+                </IconButton>
+              </span>
             )}
             <IconButton
               label="Close Version history"
@@ -353,7 +359,7 @@ export function VersionHistory({
               </button>
             )}
             <Button
-              size="compact"
+              size="control"
               disabled={chosen.id !== view.version_id}
               onClick={() => onDialog({ kind: "choose", version: chosen })}
             >
@@ -381,8 +387,8 @@ export function VersionHistory({
           <div className="version-notice">
             <p>Continuing from {possessive(current.saved_by)} handoff.</p>
             <Button
-              variant="outline"
-              size="compact"
+              variant="edge"
+              size="control"
               aria-pressed={view.version_id === passed[0].id}
               onClick={() => onVersion(passed[0]!.id)}
             >
@@ -402,12 +408,22 @@ export function VersionHistory({
           </>
         )}
       </div>
-      {(approvable || restorable) && (
+      {(shown || writing) && (
         <div className="version-foot">
+          <Button
+            variant="edge"
+            size="control"
+            disabled={writing !== undefined}
+            title={writing && "Only a saved version can be sent."}
+            onClick={onSend}
+          >
+            <DesktopIcon name="Send" />
+            Send v{(writing ?? shown)!.number} to Chat
+          </Button>
           {approvable && (
             <Button
-              variant="outline"
-              size="compact"
+              variant="edge"
+              size="control"
               onClick={() => onDialog({ kind: "approve", version: shown })}
             >
               <DesktopIcon name="CircleCheck" />
@@ -416,7 +432,7 @@ export function VersionHistory({
           )}
           {restorable && (
             <Button
-              size="compact"
+              size="control"
               onClick={() => onDialog({ kind: "restore", version: shown })}
             >
               <DesktopIcon name="RotateCcw" />

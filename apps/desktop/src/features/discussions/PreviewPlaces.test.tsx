@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { fileLocatorSchema } from "@/lib/api/discussions";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
@@ -13,7 +14,8 @@ import type { PdfPlacing } from "@/features/attachments/PdfStage";
 import { returnToDiscussion } from "./return-to";
 import { useFileDiscussions } from "./use-file-discussions";
 
-vi.mock("@/lib/api/discussions", () => ({
+vi.mock("@/lib/api/discussions", async (original) => ({
+  ...(await original<typeof import("@/lib/api/discussions")>()),
   discussions: {
     seen: vi.fn(async () => {}),
     listFile: vi.fn(),
@@ -128,6 +130,10 @@ test("a PDF region picked by keyboard is sent with its page and words", async ()
   const excerpt = vi.fn().mockResolvedValue("Words there");
   act(() => pdf!.onReader({ excerpt }));
   await user.click(screen.getByRole("button", { name: "Pick a region" }));
+  // The first Enter shows the region it would pick.
+  expect(screen.queryByTestId("draft-region")).toBeNull();
+  await user.keyboard("{Enter}");
+  expect(screen.getByTestId("draft-region")).toBeTruthy();
   await user.keyboard("{Enter}");
   expect(await screen.findByText("“Words there”")).toBeTruthy();
   await user.type(screen.getByLabelText("New comment"), "Why?");
@@ -251,4 +257,9 @@ test("coming back to a resolved discussion lists it, with or without a preview",
   render(<Harness places={null} />);
   act(() => returnToDiscussion({ sourceId: "f1", discussionId: "d1" }));
   expect(await screen.findByText("Delivery")).toBeTruthy();
+});
+
+test("the steps to a place survive reading the discussion", () => {
+  const place = { ...htmlPlace, steps: [{ selector: "body > button" }] };
+  expect(fileLocatorSchema.parse(place)).toEqual(place);
 });

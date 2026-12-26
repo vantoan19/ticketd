@@ -49,11 +49,11 @@ export function AttemptStrip({
         <RunningTime className="attempt-time" since={attempt.started_at} />
         <span className="attempt-end">
           {current !== null && (
-            <Button variant="ghost" size="compact" onClick={onOpenCurrent}>
+            <Button variant="ghost" size="control" onClick={onOpenCurrent}>
               Open current v{current}
             </Button>
           )}
-          <Button variant="outline" size="compact" busy={busy} onClick={onStop}>
+          <Button variant="edge" size="control" busy={busy} onClick={onStop}>
             <DesktopIcon name="Square" size={14} />
             Stop
           </Button>
@@ -73,15 +73,15 @@ export function AttemptStrip({
           <span>{notSavedSentence(attempt, current)}</span>
         </span>
         <span className="attempt-end">
-          <Button size="compact" busy={busy} onClick={onSaveAgain}>
+          <Button size="control" busy={busy} onClick={onSaveAgain}>
             Save again
           </Button>
           {hasChat && (
-            <Button variant="outline" size="compact" onClick={onOpenChat}>
+            <Button variant="edge" size="control" onClick={onOpenChat}>
               Open Chat
             </Button>
           )}
-          <Button variant="ghost" size="compact" onClick={onDiscard}>
+          <Button variant="ghost" size="control" onClick={onDiscard}>
             Discard v{number}
           </Button>
         </span>

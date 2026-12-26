@@ -23,6 +23,8 @@ const TEXT_BYTES: usize = 16 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 pub struct Sheet {
+    /// The workbook's own ID for the sheet, which a rename keeps.
+    pub id: u32,
     pub name: String,
     /// Rows from the first one; a row ends at its last cell with a value.
     pub rows: Vec<Vec<String>>,
@@ -61,6 +63,10 @@ pub(super) fn read(bytes: Vec<u8>) -> Result<Vec<Sheet>, Unreadable> {
     let mut sheets = Vec::new();
     for node in listed.iter().filter(|node| !hidden(node)).take(SHEETS) {
         let name = node.attr("name").ok_or(DAMAGED)?.to_owned();
+        let id = node
+            .attr("sheetId")
+            .and_then(|id| id.parse().ok())
+            .unwrap_or_default();
         let Some(target) = node
             .rel("id")
             .and_then(|id| relationships.get(id))
@@ -69,6 +75,7 @@ pub(super) fn read(bytes: Vec<u8>) -> Result<Vec<Sheet>, Unreadable> {
         else {
             // A chart sheet has no cells.
             sheets.push(Sheet {
+                id,
                 name,
                 rows: Vec::new(),
                 truncated: false,
@@ -78,6 +85,7 @@ pub(super) fn read(bytes: Vec<u8>) -> Result<Vec<Sheet>, Unreadable> {
         };
         let part = package.part(&target, PART_BYTES)?.ok_or(DAMAGED)?;
         sheets.push(sheet(
+            id,
             name,
             &part,
             &strings,
@@ -187,6 +195,7 @@ struct Cell {
 }
 
 fn sheet(
+    id: u32,
     name: String,
     bytes: &[u8],
     strings: &[String],
@@ -195,6 +204,7 @@ fn sheet(
     budget: &mut Budget,
 ) -> Result<Sheet, Unreadable> {
     let mut sheet = Sheet {
+        id,
         name,
         rows: Vec::new(),
         truncated: false,

@@ -65,6 +65,9 @@ test("fit works out the scale that keeps a picture whole and never enlarges it",
   const room = { width: 1000, height: 400 };
   expect(fitScale({ width: 1600, height: 900 }, room)).toBeCloseTo(400 / 900);
   expect(fitScale({ width: 400, height: 200 }, room)).toBe(1);
+  // A docked viewer asks to enlarge a small picture, and it still has to fit.
+  expect(fitScale({ width: 200, height: 100 }, room, 1.55)).toBe(1.55);
+  expect(fitScale({ width: 400, height: 320 }, room, 1.55)).toBe(1.25);
   // A tiny picture is drawn at least 128px on its short side.
   expect(fitScale({ width: 32, height: 32 }, room)).toBe(4);
   // Before the stage is measured the picture is shown at its own size.

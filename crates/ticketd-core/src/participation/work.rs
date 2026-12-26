@@ -143,6 +143,10 @@ impl Workspace {
             DiscussionSourceKind::Plan => {
                 ("SELECT name FROM plans WHERE id = ?1", source.id.as_str())
             }
+            DiscussionSourceKind::Artifact => (
+                "SELECT title FROM artifacts WHERE id = ?1",
+                source.id.as_str(),
+            ),
         };
         Ok(self
             .connection

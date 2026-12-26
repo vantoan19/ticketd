@@ -1263,6 +1263,10 @@ impl Workspace {
                 expected_version_id: expected.clone(),
                 artifact,
             };
+            let asked = match &current {
+                Some(current) => crate::discussions::revisions::answering(tx, &current.id)?,
+                None => None,
+            };
             if let Some(current) = &current {
                 let unresolved = current.unresolved.is_some();
                 let submitted = super::handoff_key(
@@ -1271,6 +1275,19 @@ impl Workspace {
                         .iter()
                         .map(|m| (m.name.as_str(), m.role.as_str(), m.sha256.as_str())),
                 );
+                if let Some(asked) = &asked {
+                    if let Some((status, kept)) =
+                        asked.settle(tx, current, &expected, &submitted)?
+                    {
+                        if status != ArtifactSaveStatus::Conflict {
+                            finished(tx, &attempt.id, &kept.version)?;
+                        }
+                        return Ok(outcome(status, kept));
+                    }
+                    if unresolved || current.current_version_id != expected {
+                        return Err(asked.needs_revise());
+                    }
+                }
                 if !unresolved && version_key(&current.version) == submitted {
                     finished(tx, &attempt.id, &current.version)?;
                     return Ok(outcome(ArtifactSaveStatus::Unchanged, current.clone()));
@@ -1379,6 +1396,9 @@ impl Workspace {
                 artifact.id
             };
             crate::chats::artifacts::saved(tx, &version.id, &[])?;
+            if let Some(asked) = &asked {
+                asked.saved(tx, &version.id)?;
+            }
             finished(tx, &attempt.id, &version)?;
             tx.execute(
                 "UPDATE artifact_attempts SET artifact_id = ?2 WHERE id = ?1",

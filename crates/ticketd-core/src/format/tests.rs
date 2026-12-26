@@ -140,6 +140,34 @@ fn independent_named_migrations_converge_and_honor_dependencies() {
     assert!(named::validate_applied(&ordered, &[POPULATE.id.to_owned()].into()).is_err());
 }
 
+/// A build may have stopped after any of them, and the backup made before the next upgrade
+/// reads that Workspace as it is.
+#[test]
+fn a_workspace_can_be_backed_up_after_every_named_migration() {
+    let ordered = named::ordered(table::migrations(SCHEMA.storage)).unwrap();
+    let mut done = BTreeSet::new();
+    let mut connection = SCHEMA
+        .scratch_with_migrations(FORMAT_VERSION, Some(&done))
+        .unwrap();
+    connection
+        .pragma_update(None, "foreign_keys", "OFF")
+        .unwrap();
+    for migration in &ordered {
+        done.insert(migration.id.to_owned());
+        let transaction = connection.transaction().unwrap();
+        named::apply(&transaction, &ordered, Some(&done)).unwrap();
+        transaction.commit().unwrap();
+
+        let id = migration.id;
+        crate::artifacts::retained_locators(&connection)
+            .unwrap_or_else(|error| panic!("backup after {id}: {error}"));
+        crate::artifacts::protected_payloads(&connection, "file")
+            .unwrap_or_else(|error| panic!("File history after {id}: {error}"));
+        crate::artifacts::release::ensure_retained(&connection, "version")
+            .unwrap_or_else(|error| panic!("links after {id}: {error}"));
+    }
+}
+
 #[test]
 fn failed_named_upgrade_rolls_back_the_epoch_schema_and_the_ledger() {
     let failure = named::Migration {

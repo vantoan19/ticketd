@@ -33,12 +33,19 @@ export const discussionEntrySchema = lazySchema(() =>
 
 export const discussionSourceSchema = lazySchema(() =>
   z.object({
-    kind: z.enum(["document", "ticket", "ticket_update", "attachment", "plan"]),
+    kind: z.enum([
+      "document",
+      "ticket",
+      "ticket_update",
+      "attachment",
+      "plan",
+      "artifact",
+    ]),
     id: z.string(),
   }),
 );
 
-const fileLocatorSchema = lazySchema(() =>
+export const fileLocatorSchema = lazySchema(() =>
   z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("whole") }),
     z.object({
@@ -69,7 +76,44 @@ const fileLocatorSchema = lazySchema(() =>
       quote: z.string(),
       heading: z.string(),
       excerpt: z.string(),
+      steps: z
+        .array(
+          z.object({
+            selector: z.string(),
+            value: z.string().exactOptional(),
+            checked: z.boolean().exactOptional(),
+          }),
+        )
+        .exactOptional(),
     }),
+    z.object({
+      kind: z.literal("design"),
+      screen: z.string(),
+      state: z.string().nullable(),
+      flow: z.string().nullable(),
+      step: z.number().int().nonnegative().nullable(),
+      title: z.string(),
+      selector: z.string().nullable(),
+      words: z.string(),
+      control: z.boolean(),
+      x: z.number().int().nonnegative(),
+      y: z.number().int().nonnegative(),
+      width: z.number().int().nonnegative(),
+      height: z.number().int().nonnegative(),
+    }),
+    z.object({
+      kind: z.literal("slide"),
+      number: z.number().int().positive(),
+      id: z.number().int().nonnegative(),
+      title: z.string(),
+    }),
+    z.object({
+      kind: z.literal("cells"),
+      sheet_id: z.number().int().nonnegative().nullable(),
+      sheet: z.string(),
+      range: z.string(),
+    }),
+    z.object({ kind: z.literal("unread"), words: z.string() }),
   ]),
 );
 
@@ -79,6 +123,9 @@ const fileRevisionSchema = lazySchema(() =>
     payload_id: z.string().nullable(),
     filename: z.string(),
     locator: fileLocatorSchema,
+    artifact: z
+      .object({ version_id: z.string(), member: z.string() })
+      .nullish(),
   }),
 );
 
@@ -86,7 +133,7 @@ export const discussionOutcomeSchema = lazySchema(() =>
   z.object({
     id: z.string(),
     discussion_id: z.string(),
-    kind: z.enum(["ticket", "document", "implementation"]),
+    kind: z.enum(["ticket", "document", "implementation", "artifact"]),
     revision: z.string().nullable(),
     partial: z.boolean(),
     target_id: z.string(),
@@ -121,6 +168,8 @@ export const discussionSchema = lazySchema(() =>
         pinned: fileRevisionSchema,
         original: fileRevisionSchema,
         reviewed_available: z.boolean(),
+        version_number: z.number().int().positive().nullish(),
+        original_version_number: z.number().int().positive().nullish(),
       })
       .nullable(),
     anchor_state: z.discriminatedUnion("state", [
@@ -256,6 +305,32 @@ export const discussions = {
     discussionSchema.parse(
       await invoke("discussion_relocate", { id, selection, requestId }),
     ),
+  startArtifact: async (
+    artifactId: string,
+    target: ArtifactPlaceTarget,
+    body: string,
+    requestId: string,
+  ) =>
+    discussionSchema.parse(
+      await invoke("artifact_discussion_start", {
+        artifactId,
+        ...target,
+        body,
+        requestId,
+      }),
+    ),
+  relocateArtifact: async (
+    id: string,
+    target: ArtifactPlaceTarget,
+    requestId: string,
+  ) =>
+    discussionSchema.parse(
+      await invoke("artifact_discussion_relocate", {
+        id,
+        ...target,
+        requestId,
+      }),
+    ),
   listFile: async (
     attachmentId: string,
     includeResolved: boolean,
@@ -293,4 +368,11 @@ export type FileTarget = {
   revisionId: string | null;
   locator: FileLocator;
   expectedLocator: string | null;
+};
+
+/** A place in one member of one exact Artifact version. */
+export type ArtifactPlaceTarget = {
+  versionId: string;
+  member: string;
+  locator: FileLocator;
 };

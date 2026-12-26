@@ -161,8 +161,11 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
+.version-strip > [data-slot="button"] > svg {
+  color: var(--icon-foreground);
+}
 .version-strip > :last-child {
-  margin-inline: auto 8px;
+  margin-inline-start: auto;
 }
 
 .version-say,
@@ -204,6 +207,15 @@
   justify-content: space-between;
   margin: 0;
 }
+.ui-dialog:has(.version-newer) .dialog-shell-footer {
+  padding-inline-start: 8px;
+}
+.ui-dialog:has(.version-newer)
+  .dialog-shell-footer
+  > div
+  > button:first-child:not(.ui-button-primary) {
+  padding-inline: 8px;
+}
 
 .version-cleanup {
   margin: 0;
@@ -238,4 +250,18 @@
 .version-cleanup label > span > span,
 .version-cleanup [data-kept] b {
   color: var(--muted-foreground);
+}
+
+/* Asked for now and then, so it shows as the person reaches for the header. */
+.version-cleanup-open:not(:focus-within) {
+  opacity: 0;
+}
+.version-history .ui-pane-header:hover .version-cleanup-open {
+  opacity: 1;
+}
+.version-strip .ui-button-link,
+.attempt-end .ui-button-link {
+  height: 28px;
+  padding-inline: 8px;
+  color: var(--quiet-link-foreground);
 }

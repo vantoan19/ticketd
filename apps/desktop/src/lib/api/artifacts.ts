@@ -124,6 +124,7 @@ const cleanupVersionSchema = lazySchema(() =>
           "shared_base",
           "accepted",
           "pinned",
+          "discussed",
           "draft",
           "released",
         ]),

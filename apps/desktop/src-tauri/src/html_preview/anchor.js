@@ -119,7 +119,219 @@ function previewAnchors(doc) {
     return inner.length === 1 ? inner[0] : null;
   }
 
-  return { blocks, describe, find };
+  // The things a comment can be pinned to in a Design: controls, pictures and the
+  // smallest elements holding words. The viewer places the pointer itself, so the
+  // page hears no click.
+  const CONTROLS =
+    'a[href],button,input,select,textarea,summary,[role="button"]';
+  const NAMED = `${CONTROLS},img,label,h1,h2,h3,h4,h5,h6,p,li,td,th`;
+  function targets() {
+    const view = doc.defaultView;
+    const found = [];
+    for (const element of doc.body?.querySelectorAll("*") ?? []) {
+      if (found.length === 400) break;
+      if (
+        !(element.matches(NAMED) || holdsText(element)) ||
+        element.closest(UNREAD) ||
+        element.parentElement?.closest(CONTROLS) ||
+        !(element.checkVisibility?.() ?? true)
+      )
+        continue;
+      const rect = element.getBoundingClientRect();
+      if (
+        !rect.width ||
+        !rect.height ||
+        rect.right <= 0 ||
+        rect.bottom <= 0 ||
+        rect.left >= view.innerWidth ||
+        rect.top >= view.innerHeight
+      )
+        continue;
+      const selector = selectorOf(element);
+      const control = element.matches(CONTROLS);
+      // What the person typed into a field is theirs, not the element's name.
+      const words = clean(
+        element.getAttribute("aria-label") ??
+          (element.matches("input,select,textarea")
+            ? (element.getAttribute("placeholder") ?? "")
+            : read(element)),
+      );
+      if (selector.length > PATH || (!words && !control)) continue;
+      found.push({
+        selector,
+        words: shorten(words, QUOTE),
+        control,
+        x: rect.left,
+        y: rect.top,
+        width: rect.width,
+        height: rect.height,
+      });
+    }
+    return found;
+  }
+
+  const named = (element) => {
+    const selector = selectorOf(element);
+    return selector.length > PATH ? null : selector;
+  };
+
+  return { blocks, describe, find, targets, selectorOf: named };
+}
+
+// What the person did on this page since it loaded, so that a place picked in a state
+// the page was put in can be shown in that state again. Nothing that follows a link,
+// submits a form or opens anything is kept or repeated; neither is a password,
+// a payment card, a one-time code or a file.
+function previewSteps(doc, anchors, trusted) {
+  const view = doc.defaultView;
+  const MOST = 30;
+  const VALUE = 2000;
+  const CONTROLS =
+    'button,summary,input[type="button"],[role="button"],[role="tab"],[role="switch"],' +
+    '[role="checkbox"],[role="radio"],[role="option"],[role="menuitem"],' +
+    '[role="menuitemradio"],[role="menuitemcheckbox"],[onclick]';
+  const FIELDS =
+    /^(checkbox|radio|range|text|search|email|tel|url|number|date|time|datetime-local|month|week|color|select-one|textarea)$/;
+  const secrets = new WeakSet();
+  let steps = [];
+  let replaying = false;
+  let opened = false;
+  // The activation being handled right now, dropped if it turns out to open something.
+  let latest = null;
+
+  const drop = () => {
+    opened = true;
+    if (latest) steps = steps.filter((step) => step !== latest);
+    latest = null;
+  };
+  const leaves = (element) =>
+    Boolean(element.closest("a[href],area[href],[formaction]")) ||
+    Boolean(element.form && /^(submit|image|reset)$/.test(element.type));
+
+  // Watched while the person works, and held back while their steps are repeated.
+  const guard = (owner, name) => {
+    const original = owner?.[name];
+    if (typeof original !== "function") return;
+    owner[name] = function (...args) {
+      drop();
+      return replaying ? null : Reflect.apply(original, this, args);
+    };
+  };
+  for (const name of ["open", "alert", "confirm", "prompt", "print"])
+    guard(view, name);
+  for (const name of ["submit", "requestSubmit"])
+    guard(view.HTMLFormElement?.prototype, name);
+  view.addEventListener(
+    "submit",
+    (event) => {
+      drop();
+      if (replaying) event.preventDefault();
+    },
+    true,
+  );
+
+  function keep(step) {
+    steps.push(step);
+    steps = steps.slice(-MOST);
+  }
+  view.addEventListener(
+    "click",
+    (event) => {
+      if (replaying || !trusted(event)) return;
+      latest = null;
+      const control = event.target?.closest?.(CONTROLS);
+      if (!control || leaves(control)) return;
+      const selector = anchors.selectorOf(control);
+      if (!selector) return;
+      latest = { selector };
+      keep(latest);
+      view.setTimeout(() => (latest = null), 0);
+    },
+    true,
+  );
+  function changed(event) {
+    const field = event.target;
+    if (field?.type === "password") secrets.add(field);
+    if (replaying || !trusted(event) || !field?.matches) return;
+    if (!field.matches("input,select,textarea") || !FIELDS.test(field.type))
+      return;
+    // Nor is a payment card or a one-time code: values are saved and synced.
+    const fills = field.getAttribute("autocomplete") ?? "";
+    if (secrets.has(field) || /password|\bcc-|one-time-code/i.test(fills))
+      return;
+    const selector = anchors.selectorOf(field);
+    if (!selector) return;
+    steps = steps.filter(
+      (step) =>
+        step.selector !== selector || !("value" in step || "checked" in step),
+    );
+    if (field.type === "checkbox" || field.type === "radio")
+      keep({ selector, checked: field.checked });
+    else if (field.value.length <= VALUE)
+      keep({ selector, value: field.value });
+  }
+  view.addEventListener("input", changed, true);
+  view.addEventListener("change", changed, true);
+  // A field shown as text later is still the password it was typed as.
+  view.addEventListener(
+    "focus",
+    (event) => {
+      if (event.target?.type === "password") secrets.add(event.target);
+    },
+    true,
+  );
+
+  const pause = (ms) => new Promise((done) => view.setTimeout(done, ms));
+  async function element(selector) {
+    for (let tries = 0; tries < 10; tries++) {
+      try {
+        const found = doc.querySelector(selector);
+        if (found) return found;
+      } catch {
+        return null;
+      }
+      await pause(50);
+    }
+    return null;
+  }
+  function set(field, value) {
+    // The element's own setter, so that a framework watching the value sees the change.
+    const own = Object.getOwnPropertyDescriptor(
+      Object.getPrototypeOf(field),
+      "value",
+    );
+    if (own?.set) own.set.call(field, value);
+    else field.value = value;
+    for (const type of ["input", "change"])
+      field.dispatchEvent(new view.Event(type, { bubbles: true }));
+  }
+  /** Repeats `wanted` on a freshly loaded page; false when a step cannot be taken. */
+  async function replay(wanted) {
+    replaying = true;
+    steps = [];
+    try {
+      for (const step of wanted) {
+        const target = await element(step.selector);
+        if (!target || leaves(target)) return false;
+        opened = false;
+        if ("value" in step) set(target, step.value);
+        else if (!("checked" in step) || target.checked !== step.checked)
+          target.click();
+        await pause(0);
+        if (opened) return false;
+        steps.push({ ...step });
+      }
+      return true;
+    } finally {
+      replaying = false;
+    }
+  }
+
+  return {
+    list: () => steps.map((step) => ({ ...step })),
+    forget: () => (steps = []),
+    replay,
+  };
 }
 
 // Picking a place by pointer or keyboard, and showing one. Nothing in the report is
@@ -167,7 +379,8 @@ function previewPicker(
     const place = target && anchors.describe(target);
     if (!place) return;
     stop();
-    send("anchor-picked", place);
+    const steps = recorded.list();
+    send("anchor-picked", steps.length ? { ...place, steps } : place);
   }
   function selection() {
     const current = view.getSelection();
@@ -234,6 +447,25 @@ function previewPicker(
   );
   view.addEventListener("scroll", paint, true);
   view.addEventListener("resize", paint);
+  // After the listeners above, so a click that picks is not also kept as a step.
+  const recorded = previewSteps(doc, anchors, trusted);
 
-  return { start, stop, show };
+  /** Puts the page back in the state the place was picked in, then outlines it. */
+  async function restore(place) {
+    stop();
+    const replayed = await recorded.replay(place.steps);
+    await new Promise((done) => view.setTimeout(done, 0));
+    const element = anchors.find(place);
+    if (element) mark(element);
+    return { found: Boolean(element), restored: replayed && Boolean(element) };
+  }
+
+  return {
+    start,
+    stop,
+    show,
+    restore,
+    forget: recorded.forget,
+    targets: anchors.targets,
+  };
 }

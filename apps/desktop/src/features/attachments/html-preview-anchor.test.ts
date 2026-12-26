@@ -13,7 +13,14 @@ type Anchors = {
   describe: (target: Element | Range) => Place | null;
   find: (place: { selector: string; quote: string }) => Element | null;
 };
+type Step = { selector: string; value?: string; checked?: boolean };
 type Picker = {
+  restore: (place: {
+    selector: string;
+    quote: string;
+    steps: Step[];
+  }) => Promise<{ found: boolean; restored: boolean }>;
+  forget: () => void;
   start: () => void;
   stop: () => void;
   show: (place: { selector: string; quote: string }) => boolean;
@@ -158,4 +165,97 @@ test("showing a place says whether it is still there and leaves the report uncha
   expect(picking.show(place)).toBe(true);
   expect(second().outerHTML).toBe(authored);
   expect(picking.show({ selector: "nav", quote: "gone" })).toBe(false);
+});
+
+const GUIDE = `
+  <button>A4</button><button>50 x 70 cm</button>
+  <a href="other.html" role="button">Other page</a>
+  <form><button>Send</button></form>
+  <input id="name"><input id="secret" type="password"><input id="file" type="file">
+  <input id="card" autocomplete="cc-number"><input id="code" autocomplete="one-time-code">
+  <input id="frame" type="checkbox">
+  <p id="size">21 x 29.7 cm</p>`;
+
+function guide() {
+  document.body.innerHTML = GUIDE;
+  document.querySelectorAll("button")[1]!.addEventListener("click", () => {
+    document.querySelector("#size")!.textContent = "50 x 70 cm frame";
+  });
+  document
+    .querySelector("form")!
+    .addEventListener("submit", (event) => event.preventDefault());
+}
+const type = (id: string, value: string) => {
+  const field = document.querySelector<HTMLInputElement>(id)!;
+  field.value = value;
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+};
+const pickedSteps = (sent: [string, object | undefined][]) =>
+  (picked(sent).at(-1) as { steps?: Step[] }).steps;
+function pickSize(picking: Picker) {
+  picking.start();
+  document
+    .querySelector("#size")!
+    .dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+}
+
+test("a place keeps what was done, and nothing that leaves the page or is secret", () => {
+  guide();
+  const { sent, picking } = picker();
+  picking.forget();
+  document.querySelectorAll("button")[1]!.click();
+  document.querySelector<HTMLElement>("a")!.click();
+  document.querySelectorAll("button")[2]!.click();
+  type("#name", "A");
+  type("#name", "Ada");
+  type("#secret", "hunter2");
+  type("#card", "4242424242424242");
+  type("#code", "123456");
+  document.querySelector<HTMLInputElement>("#frame")!.click();
+  pickSize(picking);
+
+  expect(pickedSteps(sent)).toEqual([
+    { selector: "body > button:nth-of-type(2)" },
+    { selector: "#name", value: "Ada" },
+    { selector: "#frame", checked: true },
+  ]);
+});
+
+test("the steps are repeated before the words are compared, and are kept once", async () => {
+  guide();
+  const { sent, picking } = picker();
+  const steps = [{ selector: "body > button:nth-of-type(2)" }];
+  await expect(
+    picking.restore({ selector: "#size", quote: "50 x 70 cm frame", steps }),
+  ).resolves.toEqual({ found: true, restored: true });
+  pickSize(picking);
+  expect(pickedSteps(sent)).toEqual(steps);
+});
+
+test("a missing control leaves the page shown without its earlier state", async () => {
+  guide();
+  const { picking } = picker();
+  await expect(
+    picking.restore({
+      selector: "#size",
+      quote: "50 x 70 cm frame",
+      steps: [{ selector: "#gone" }],
+    }),
+  ).resolves.toEqual({ found: false, restored: false });
+});
+
+test("a step that would submit a form is not taken", async () => {
+  guide();
+  const { picking } = picker();
+  const submitted = vi.fn();
+  document.querySelector("form")!.addEventListener("submit", submitted);
+  const result = await picking.restore({
+    selector: "#size",
+    quote: "21 x 29.7 cm",
+    steps: [{ selector: "body > form:nth-of-type(1) > button:nth-of-type(1)" }],
+  });
+  expect(result.restored).toBe(false);
+  expect(submitted).not.toHaveBeenCalled();
 });

@@ -54,7 +54,12 @@ export function DesignToolbar({
   const current = destinations.get(selected);
   const flowTitle = design.flows.find((item) => item.id === flow)?.title;
   return (
-    <div className="design-toolbar" role="toolbar" aria-label="Design">
+    <div
+      className="design-toolbar"
+      role="toolbar"
+      aria-label="Design"
+      data-play={play || undefined}
+    >
       {play ? (
         <>
           <IconButton
@@ -90,8 +95,16 @@ export function DesignToolbar({
               value={focus ? "focus" : "overview"}
               onValueChange={onMode}
               options={[
-                { value: "overview", label: "Overview" },
-                { value: "focus", label: "Focus" },
+                {
+                  value: "overview",
+                  label: "Overview",
+                  icon: <DesktopIcon name="LayoutGrid" />,
+                },
+                {
+                  value: "focus",
+                  label: "Focus",
+                  icon: <DesktopIcon name="Focus" />,
+                },
               ]}
             />
           </span>
@@ -110,6 +123,7 @@ export function DesignToolbar({
               <span className="design-picker-label">
                 {flowTitle ?? current?.title}
               </span>
+              <DesktopIcon name="ChevronDown" size={13} />
             </SelectTrigger>
             <SelectContent>
               {design.flows.map((item) => (
@@ -130,6 +144,7 @@ export function DesignToolbar({
           >
             <DesktopIcon name="Frame" size={15} />
             <span className="design-picker-label">{current?.title}</span>
+            <DesktopIcon name="ChevronDown" size={13} />
           </SelectTrigger>
           <SelectContent>
             {(["screen", "state"] as const).map((kind) => {
@@ -154,14 +169,14 @@ export function DesignToolbar({
       </span>
       <span className="design-spacer" />
       {play ? (
-        <Button variant="outline" size="compact" onClick={onStop}>
+        <Button variant="edge" size="control" onClick={onStop}>
           <DesktopIcon name="Square" size={13} />
           Stop
         </Button>
       ) : (
         <span className="design-play">
           <Button
-            size="compact"
+            size="control"
             disabled={incomplete}
             title={incomplete ? playHint : undefined}
             onClick={onPlay}
