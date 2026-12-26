@@ -1204,3 +1204,519 @@ fn a_manual_refresh_failure_still_backs_off_and_a_success_reschedules() {
     coordinator.refresh_now(&f.engine, &open, None).unwrap();
     assert_eq!(not_due_in(coordinator.tick(&f.engine, &open).unwrap()), 300);
 }
+
+// ---- overlapping refresh ordering ----
+
+fn engine_for(fake: &FakeSource) -> Engine {
+    let mut engine = Engine::new();
+    engine.register(Box::new(fake.clone())).unwrap();
+    engine
+}
+
+fn live_refresh(workspace: &mut Workspace, engine: &Engine, ticket: Option<&str>) -> RefreshReport {
+    workspace
+        .refresh_sources(
+            engine,
+            &RefreshOptions {
+                ticket: ticket.map(str::to_owned),
+                now: None,
+            },
+        )
+        .unwrap()
+}
+
+fn wait_for_release(
+    entered: std::sync::mpsc::Sender<()>,
+    release: std::sync::mpsc::Receiver<()>,
+) -> Arc<dyn Fn() + Send + Sync> {
+    let release = Mutex::new(Some(release));
+    Arc::new(move || {
+        entered.send(()).unwrap();
+        release
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+    })
+}
+
+fn unavailable_history_entries(workspace: &Workspace, reference: &str) -> Vec<String> {
+    workspace
+        .ticket_history(reference)
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.kind == "source_unavailable")
+        .map(|entry| entry.to_value)
+        .collect()
+}
+
+fn copy_remote_into(from: &FakeSource, to: &FakeSource) {
+    let source = from.0.lock().unwrap();
+    let mut target = to.0.lock().unwrap();
+    target.issues = source.issues.clone();
+    target.matching = source.matching.clone();
+}
+
+#[test]
+fn late_successful_refresh_keeps_newer_unavailable_warning_and_allows_takeover() {
+    use std::{sync::mpsc, time::Duration};
+    let mut f = Fixture::new();
+    f.publish(issue(1, T0));
+    live_refresh(&mut f.workspace, &f.engine, None);
+    let path = f.dir.path().join("workspace.sqlite3");
+
+    let fake_a = FakeSource::default();
+    copy_remote_into(&f.fake, &fake_a);
+    let (a_entered_tx, a_entered_rx) = mpsc::channel();
+    let (a_release_tx, a_release_rx) = mpsc::channel();
+    fake_a.0.lock().unwrap().after_discovery = Some(wait_for_release(a_entered_tx, a_release_rx));
+
+    let path_a = path.clone();
+    let thread_a = thread::spawn(move || {
+        let engine_a = engine_for(&fake_a);
+        let mut ws_a = Workspace::open(path_a).unwrap();
+        live_refresh(&mut ws_a, &engine_a, None)
+    });
+    a_entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    // B starts after A, sees issue 1 deleted (not_found), and commits first.
+    let fake_b = FakeSource::default();
+    fake_b.0.lock().unwrap().deleted.push(1);
+    let engine_b = engine_for(&fake_b);
+    let mut ws_b = Workspace::open(&path).unwrap();
+    live_refresh(&mut ws_b, &engine_b, None);
+    let b_source = ws_b.show_ticket("T-KQ1").unwrap().source.unwrap();
+    assert_eq!(b_source.unavailable.as_ref().unwrap().code, "not_found");
+    assert_eq!(b_source.discovery_matches, Some(false));
+    drop(ws_b);
+
+    // Release A so its older successful read arrives late.
+    a_release_tx.send(()).unwrap();
+    thread_a.join().unwrap();
+
+    let mut reopened = Workspace::open(&path).unwrap();
+    let after = reopened.show_ticket("T-KQ1").unwrap().source.unwrap();
+    assert_eq!(after.unavailable.as_ref().unwrap().code, "not_found");
+    assert_eq!(after.last_attempt_at, b_source.last_attempt_at);
+    assert_eq!(after.discovery_matches, Some(false));
+    assert_eq!(
+        unavailable_history_entries(&reopened, "T-KQ1"),
+        vec!["not_found"]
+    );
+    let taken = reopened.take_ownership("T-KQ1", None).unwrap();
+    assert_eq!(
+        taken.source.unwrap().ownership,
+        ticketd_core::source::Ownership::Local
+    );
+}
+
+#[test]
+fn reverse_completion_order_records_warning_and_later_success_clears_it() {
+    use std::{sync::mpsc, time::Duration};
+    let mut f = Fixture::new();
+    f.publish(issue(1, T0));
+    live_refresh(&mut f.workspace, &f.engine, None);
+    let path = f.dir.path().join("workspace.sqlite3");
+
+    // A starts first (success with updated title) and finishes first.
+    let fake_a = FakeSource::default();
+    copy_remote_into(&f.fake, &fake_a);
+    let mut updated_a = issue(1, T1);
+    updated_a.title = "Issue 1 from A".into();
+    fake_a.0.lock().unwrap().issues.insert(1, updated_a);
+    let (a_entered_tx, a_entered_rx) = mpsc::channel();
+    let (a_release_tx, a_release_rx) = mpsc::channel();
+    fake_a.0.lock().unwrap().before_discovery = Some(wait_for_release(a_entered_tx, a_release_rx));
+
+    let path_a = path.clone();
+    let thread_a = thread::spawn(move || {
+        let engine_a = engine_for(&fake_a);
+        let mut ws_a = Workspace::open(path_a).unwrap();
+        live_refresh(&mut ws_a, &engine_a, None)
+    });
+    a_entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    // B starts second (will report not_found) and finishes after A.
+    let fake_b = FakeSource::default();
+    fake_b.0.lock().unwrap().deleted.push(1);
+    let (b_entered_tx, b_entered_rx) = mpsc::channel();
+    let (b_release_tx, b_release_rx) = mpsc::channel();
+    fake_b.0.lock().unwrap().before_discovery = Some(wait_for_release(b_entered_tx, b_release_rx));
+
+    let path_b = path.clone();
+    let thread_b = thread::spawn(move || {
+        let engine_b = engine_for(&fake_b);
+        let mut ws_b = Workspace::open(path_b).unwrap();
+        live_refresh(&mut ws_b, &engine_b, None)
+    });
+    b_entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    // Release A first so A completes before B.
+    a_release_tx.send(()).unwrap();
+    thread_a.join().unwrap();
+    let mid = Workspace::open(&path).unwrap();
+    let mid_ticket = mid.show_ticket("T-KQ1").unwrap();
+    assert_eq!(mid_ticket.title, "Issue 1 from A");
+    assert!(mid_ticket.source.unwrap().unavailable.is_none());
+    drop(mid);
+
+    // Release B second so B records the warning cleanly.
+    b_release_tx.send(()).unwrap();
+    thread_b.join().unwrap();
+    let after_b = Workspace::open(&path).unwrap();
+    let b_ticket = after_b.show_ticket("T-KQ1").unwrap();
+    assert_eq!(b_ticket.title, "Issue 1 from A");
+    assert_eq!(
+        b_ticket.source.unwrap().unavailable.as_ref().unwrap().code,
+        "not_found"
+    );
+    drop(after_b);
+
+    // C starts after B and succeeds, clearing the warning.
+    let fake_c = FakeSource::default();
+    copy_remote_into(&f.fake, &fake_c);
+    let mut updated_c = issue(1, T2);
+    updated_c.title = "Issue 1 from C".into();
+    fake_c.0.lock().unwrap().issues.insert(1, updated_c);
+    let engine_c = engine_for(&fake_c);
+    let mut ws_c = Workspace::open(&path).unwrap();
+    live_refresh(&mut ws_c, &engine_c, None);
+    drop(ws_c);
+
+    let after_c = Workspace::open(&path).unwrap();
+    let c_ticket = after_c.show_ticket("T-KQ1").unwrap();
+    assert_eq!(c_ticket.title, "Issue 1 from C");
+    let c_source = c_ticket.source.unwrap();
+    assert!(c_source.unavailable.is_none() && c_source.last_error.is_none());
+}
+
+#[test]
+fn older_failed_refresh_changes_neither_newer_warning_nor_newer_success() {
+    use std::{sync::mpsc, time::Duration};
+    // Case 1: older failure (unavailable) arrives after newer warning (not_found).
+    let mut f = Fixture::new();
+    f.publish(issue(1, T0));
+    live_refresh(&mut f.workspace, &f.engine, None);
+    let path = f.dir.path().join("workspace.sqlite3");
+
+    let fake_a = FakeSource::default();
+    {
+        let mut remote = fake_a.0.lock().unwrap();
+        remote.outage = Some(Failure::UnavailableWith("older outage".into()));
+    }
+    let (a_entered_tx, a_entered_rx) = mpsc::channel();
+    let (a_release_tx, a_release_rx) = mpsc::channel();
+    fake_a.0.lock().unwrap().before_discovery = Some(wait_for_release(a_entered_tx, a_release_rx));
+
+    let path_a = path.clone();
+    let thread_a = thread::spawn(move || {
+        let engine_a = engine_for(&fake_a);
+        let mut ws_a = Workspace::open(path_a).unwrap();
+        live_refresh(&mut ws_a, &engine_a, None)
+    });
+    a_entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    let fake_b = FakeSource::default();
+    fake_b.0.lock().unwrap().deleted.push(1);
+    let engine_b = engine_for(&fake_b);
+    let mut ws_b = Workspace::open(&path).unwrap();
+    live_refresh(&mut ws_b, &engine_b, None);
+    let b_source = ws_b.show_ticket("T-KQ1").unwrap().source.unwrap();
+    assert_eq!(b_source.unavailable.as_ref().unwrap().code, "not_found");
+    drop(ws_b);
+
+    a_release_tx.send(()).unwrap();
+    let a_report = thread_a.join().unwrap();
+    assert!(!a_report.failures.is_empty());
+
+    let reopened = Workspace::open(&path).unwrap();
+    let after = reopened.show_ticket("T-KQ1").unwrap().source.unwrap();
+    assert_eq!(after.unavailable, b_source.unavailable);
+    assert_eq!(after.last_error, b_source.last_error);
+    assert_eq!(after.last_attempt_at, b_source.last_attempt_at);
+    assert_eq!(
+        unavailable_history_entries(&reopened, "T-KQ1"),
+        vec!["not_found"]
+    );
+    drop(reopened);
+
+    // Case 2: older failure (unavailable) arrives after newer success.
+    let fake_c = FakeSource::default();
+    fake_c.0.lock().unwrap().outage = Some(Failure::Unavailable);
+    let (c_entered_tx, c_entered_rx) = mpsc::channel();
+    let (c_release_tx, c_release_rx) = mpsc::channel();
+    fake_c.0.lock().unwrap().before_discovery = Some(wait_for_release(c_entered_tx, c_release_rx));
+
+    let path_c = path.clone();
+    let thread_c = thread::spawn(move || {
+        let engine_c = engine_for(&fake_c);
+        let mut ws_c = Workspace::open(path_c).unwrap();
+        live_refresh(&mut ws_c, &engine_c, None)
+    });
+    c_entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    let fake_d = FakeSource::default();
+    copy_remote_into(&f.fake, &fake_d);
+    let mut recovered = issue(1, T1);
+    recovered.title = "Recovered".into();
+    fake_d.0.lock().unwrap().issues.insert(1, recovered);
+    let engine_d = engine_for(&fake_d);
+    let mut ws_d = Workspace::open(&path).unwrap();
+    live_refresh(&mut ws_d, &engine_d, None);
+    let d_source = ws_d.show_ticket("T-KQ1").unwrap().source.unwrap();
+    assert!(d_source.unavailable.is_none());
+    drop(ws_d);
+
+    c_release_tx.send(()).unwrap();
+    let c_report = thread_c.join().unwrap();
+    assert!(!c_report.failures.is_empty());
+
+    let reopened = Workspace::open(&path).unwrap();
+    let after = reopened.show_ticket("T-KQ1").unwrap().source.unwrap();
+    assert!(after.unavailable.is_none() && after.last_error.is_none());
+    assert_eq!(after.last_attempt_at, d_source.last_attempt_at);
+    assert_eq!(after.last_refreshed_at, d_source.last_refreshed_at);
+}
+
+#[test]
+fn scheduled_and_manual_refreshes_in_the_same_second_order_both_ways() {
+    use std::{sync::mpsc, time::Duration};
+    use ticketd_core::source::SystemClock;
+
+    let policy = RefreshPolicy {
+        interval_secs: 300,
+        max_backoff_secs: 3600,
+    };
+
+    // Order 1: manual (Workspace::refresh_sources, live SQLite millis) records a warning,
+    // then scheduled (RefreshCoordinator::tick with SystemClock) succeeds immediately after.
+    {
+        let mut f = Fixture::new();
+        f.publish(issue(1, T0));
+        live_refresh(&mut f.workspace, &f.engine, None);
+        let path = f.dir.path().join("workspace.sqlite3");
+
+        f.remote(|r| {
+            r.matching.clear();
+            r.deleted.push(1);
+        });
+        live_refresh(&mut f.workspace, &f.engine, None);
+        assert_eq!(f.source(1).unavailable.as_ref().unwrap().code, "not_found");
+
+        let fake_sched = FakeSource::default();
+        let mut recovered = issue(1, T1);
+        recovered.title = "Recovered by schedule".into();
+        fake_sched.0.lock().unwrap().matching.push(1);
+        fake_sched.0.lock().unwrap().issues.insert(1, recovered);
+        let engine_sched = engine_for(&fake_sched);
+        let coordinator = RefreshCoordinator::new(Arc::new(SystemClock), policy);
+        let open = || Workspace::open(&path);
+        ran(coordinator.tick(&engine_sched, &open).unwrap());
+
+        let reopened = Workspace::open(&path).unwrap();
+        let ticket = reopened.show_ticket("T-KQ1").unwrap();
+        assert_eq!(ticket.title, "Recovered by schedule");
+        assert!(ticket.source.unwrap().unavailable.is_none());
+    }
+
+    // Order 2: scheduled (tick with SystemClock) starts first and holds, manual runs second
+    // and records not_found, then scheduled finishes late.
+    {
+        let mut f = Fixture::new();
+        f.publish(issue(1, T0));
+        live_refresh(&mut f.workspace, &f.engine, None);
+        let path = f.dir.path().join("workspace.sqlite3");
+
+        let fake_sched = FakeSource::default();
+        copy_remote_into(&f.fake, &fake_sched);
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        fake_sched.0.lock().unwrap().after_discovery =
+            Some(wait_for_release(entered_tx, release_rx));
+
+        let path_sched = path.clone();
+        let thread_sched = thread::spawn(move || {
+            let engine_sched = engine_for(&fake_sched);
+            let coordinator = RefreshCoordinator::new(Arc::new(SystemClock), policy);
+            let open = || Workspace::open(&path_sched);
+            ran(coordinator.tick(&engine_sched, &open).unwrap())
+        });
+        entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+        let fake_manual = FakeSource::default();
+        fake_manual.0.lock().unwrap().deleted.push(1);
+        let engine_manual = engine_for(&fake_manual);
+        let mut ws_manual = Workspace::open(&path).unwrap();
+        live_refresh(&mut ws_manual, &engine_manual, None);
+        drop(ws_manual);
+
+        release_tx.send(()).unwrap();
+        thread_sched.join().unwrap();
+
+        let mut reopened = Workspace::open(&path).unwrap();
+        assert_eq!(
+            reopened
+                .show_ticket("T-KQ1")
+                .unwrap()
+                .source
+                .unwrap()
+                .unavailable
+                .as_ref()
+                .unwrap()
+                .code,
+            "not_found"
+        );
+        reopened.take_ownership("T-KQ1", None).unwrap();
+    }
+
+    // Order 3: RefreshCoordinator::refresh_now (ticket-scoped, SystemClock) records not_found,
+    // then scheduled tick (SystemClock) succeeds immediately after in the same second.
+    {
+        let mut f = Fixture::new();
+        f.publish(issue(1, T0));
+        live_refresh(&mut f.workspace, &f.engine, None);
+        let path = f.dir.path().join("workspace.sqlite3");
+
+        let coordinator = RefreshCoordinator::new(Arc::new(SystemClock), policy);
+        let open = || Workspace::open(&path);
+
+        let fake_manual = FakeSource::default();
+        fake_manual.0.lock().unwrap().deleted.push(1);
+        let engine_manual = engine_for(&fake_manual);
+        coordinator
+            .refresh_now(&engine_manual, &open, Some("T-KQ1"))
+            .unwrap();
+        assert_eq!(f.source(1).unavailable.as_ref().unwrap().code, "not_found");
+
+        let fake_sched = FakeSource::default();
+        let mut recovered = issue(1, T1);
+        recovered.title = "Recovered after refresh_now".into();
+        fake_sched.0.lock().unwrap().matching.push(1);
+        fake_sched.0.lock().unwrap().issues.insert(1, recovered);
+        let engine_sched = engine_for(&fake_sched);
+        ran(coordinator.tick(&engine_sched, &open).unwrap());
+
+        let reopened = Workspace::open(&path).unwrap();
+        let ticket = reopened.show_ticket("T-KQ1").unwrap();
+        assert_eq!(ticket.title, "Recovered after refresh_now");
+        assert!(ticket.source.unwrap().unavailable.is_none());
+    }
+}
+
+#[test]
+fn late_multi_ticket_reply_preserves_warned_ticket_and_updates_untouched_ticket() {
+    use std::{sync::mpsc, time::Duration};
+    let mut f = Fixture::new();
+    f.publish(issue(1, T0));
+    f.publish(issue(2, T0));
+    live_refresh(&mut f.workspace, &f.engine, None);
+    let path = f.dir.path().join("workspace.sqlite3");
+
+    let fake_a = FakeSource::default();
+    {
+        let mut remote = fake_a.0.lock().unwrap();
+        remote.matching = vec![1, 2];
+        let mut issue1 = issue(1, T1);
+        issue1.title = "Issue 1 stale from A".into();
+        let mut issue2 = issue(2, T1);
+        issue2.title = "Issue 2 updated by A".into();
+        issue2.body = "Body updated by A".into();
+        remote.issues.insert(1, issue1);
+        remote.issues.insert(2, issue2);
+    }
+    let (a_entered_tx, a_entered_rx) = mpsc::channel();
+    let (a_release_tx, a_release_rx) = mpsc::channel();
+    fake_a.0.lock().unwrap().after_discovery = Some(wait_for_release(a_entered_tx, a_release_rx));
+
+    let path_a = path.clone();
+    let thread_a = thread::spawn(move || {
+        let engine_a = engine_for(&fake_a);
+        let mut ws_a = Workspace::open(path_a).unwrap();
+        live_refresh(&mut ws_a, &engine_a, None)
+    });
+    a_entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    // B refreshes only T-KQ1 and records not_found, leaving T-KQ2 untouched.
+    let fake_b = FakeSource::default();
+    fake_b.0.lock().unwrap().deleted.push(1);
+    let engine_b = engine_for(&fake_b);
+    let mut ws_b = Workspace::open(&path).unwrap();
+    live_refresh(&mut ws_b, &engine_b, Some("T-KQ1"));
+    drop(ws_b);
+
+    a_release_tx.send(()).unwrap();
+    thread_a.join().unwrap();
+
+    let reopened = Workspace::open(&path).unwrap();
+    let ticket1 = reopened.show_ticket("T-KQ1").unwrap();
+    assert_eq!(ticket1.title, "Issue 1");
+    assert_eq!(
+        ticket1.source.unwrap().unavailable.as_ref().unwrap().code,
+        "not_found"
+    );
+    let ticket2 = reopened.show_ticket("T-KQ2").unwrap();
+    assert_eq!(ticket2.title, "Issue 2 updated by A");
+    assert_eq!(ticket2.body, "Body updated by A");
+    assert!(ticket2.source.unwrap().unavailable.is_none());
+}
+
+#[test]
+fn repeated_unavailable_observations_write_one_history_entry_per_outage() {
+    use std::{sync::mpsc, time::Duration};
+    let mut f = Fixture::new();
+    f.publish(issue(1, T0));
+    live_refresh(&mut f.workspace, &f.engine, None);
+    let path = f.dir.path().join("workspace.sqlite3");
+
+    // Older run A will fail with unavailable, held until after B1 and B2 commit.
+    let fake_a = FakeSource::default();
+    fake_a.0.lock().unwrap().outage = Some(Failure::Unavailable);
+    let (a_entered_tx, a_entered_rx) = mpsc::channel();
+    let (a_release_tx, a_release_rx) = mpsc::channel();
+    fake_a.0.lock().unwrap().before_discovery = Some(wait_for_release(a_entered_tx, a_release_rx));
+
+    let path_a = path.clone();
+    let thread_a = thread::spawn(move || {
+        let engine_a = engine_for(&fake_a);
+        let mut ws_a = Workspace::open(path_a).unwrap();
+        live_refresh(&mut ws_a, &engine_a, None)
+    });
+    a_entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    // B1 starts the outage with not_found.
+    let fake_b1 = FakeSource::default();
+    fake_b1.0.lock().unwrap().deleted.push(1);
+    let engine_b1 = engine_for(&fake_b1);
+    let mut ws_b = Workspace::open(&path).unwrap();
+    live_refresh(&mut ws_b, &engine_b1, None);
+    let b1_source = ws_b.show_ticket("T-KQ1").unwrap().source.unwrap();
+    assert_eq!(b1_source.unavailable.as_ref().unwrap().code, "not_found");
+
+    // B2 observes unavailable during the same outage.
+    let fake_b2 = FakeSource::default();
+    fake_b2.0.lock().unwrap().outage = Some(Failure::Unavailable);
+    let engine_b2 = engine_for(&fake_b2);
+    live_refresh(&mut ws_b, &engine_b2, None);
+    let b2_source = ws_b.show_ticket("T-KQ1").unwrap().source.unwrap();
+    assert_eq!(b2_source.unavailable.as_ref().unwrap().code, "unavailable");
+    assert_eq!(
+        b2_source.unavailable.as_ref().unwrap().since,
+        b1_source.unavailable.as_ref().unwrap().since
+    );
+    drop(ws_b);
+
+    // Release older failed run A.
+    a_release_tx.send(()).unwrap();
+    thread_a.join().unwrap();
+
+    let reopened = Workspace::open(&path).unwrap();
+    let after = reopened.show_ticket("T-KQ1").unwrap().source.unwrap();
+    assert_eq!(after.unavailable, b2_source.unavailable);
+    assert_eq!(after.last_attempt_at, b2_source.last_attempt_at);
+    assert_eq!(
+        unavailable_history_entries(&reopened, "T-KQ1"),
+        vec!["not_found"]
+    );
+}

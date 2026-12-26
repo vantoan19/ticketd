@@ -29,9 +29,20 @@ use super::{
 };
 use crate::{Error, Workspace};
 
-/// A source of "now" in whole seconds since the Unix epoch.
+/// A source of "now" since the Unix epoch.
 pub trait Clock: Send + Sync {
     fn now_secs(&self) -> u64;
+
+    /// Current time in milliseconds since the Unix epoch.
+    fn now_millis(&self) -> u64 {
+        self.now_secs().saturating_mul(1000)
+    }
+
+    /// Timestamp supplied to a refresh as `RefreshOptions::now` and `received_at`.
+    /// Returns `None` to use the Workspace's atomic SQLite millisecond clock.
+    fn refresh_timestamp(&self) -> Option<String> {
+        timestamp_millis(self.now_millis())
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -42,6 +53,18 @@ impl Clock for SystemClock {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_secs())
+    }
+
+    fn now_millis(&self) -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| {
+                u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+            })
+    }
+
+    fn refresh_timestamp(&self) -> Option<String> {
+        None
     }
 }
 
@@ -162,10 +185,10 @@ impl Drop for Running<'_> {
     }
 }
 
-fn timestamp(seconds: u64) -> Option<String> {
-    i64::try_from(seconds)
+fn timestamp_millis(millis: u64) -> Option<String> {
+    i64::try_from(millis)
         .ok()
-        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+        .and_then(chrono::DateTime::from_timestamp_millis)
         .map(|time| time.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
 }
 
@@ -382,13 +405,13 @@ impl RefreshCoordinator {
         };
         let options = RefreshOptions {
             ticket: None,
-            now: timestamp(now),
+            now: self.clock.refresh_timestamp(),
         };
         let result = workspace.refresh_selected_with_clock(
             engine,
             &options,
             Some(&due),
-            &|| timestamp(self.clock.now_secs()),
+            &|| self.clock.refresh_timestamp(),
             Some(&self.activity),
         );
         self.feed_connections(&due, now, result).map(Run::Ran)
@@ -417,7 +440,7 @@ impl RefreshCoordinator {
             let started_at = self.clock.now_secs();
             let options = RefreshOptions {
                 ticket: ticket.map(str::to_owned),
-                now: timestamp(started_at),
+                now: self.clock.refresh_timestamp(),
             };
             let due = if let Some(id) = connection {
                 vec![id.to_owned()]
@@ -435,7 +458,7 @@ impl RefreshCoordinator {
                 engine,
                 &options,
                 connection.map(|_| due.as_slice()),
-                &|| timestamp(self.clock.now_secs()),
+                &|| self.clock.refresh_timestamp(),
                 ticket.is_none().then_some(&self.activity),
             );
             if ticket.is_none() {
@@ -524,5 +547,31 @@ mod tests {
         // Once the hold clears or changes within the cap, the anchor resets.
         assert_eq!(schedule.resolve_hold(0, 7200), 0);
         assert!(schedule.observed_hold.is_none());
+    }
+
+    #[test]
+    fn system_clock_uses_workspace_clock_and_custom_clocks_preserve_millis() {
+        struct MillisClock(u64);
+        impl Clock for MillisClock {
+            fn now_secs(&self) -> u64 {
+                self.0 / 1000
+            }
+            fn now_millis(&self) -> u64 {
+                self.0
+            }
+        }
+        assert_eq!(SystemClock.refresh_timestamp(), None);
+        assert!(
+            SystemClock.now_millis()
+                >= SystemClock
+                    .now_secs()
+                    .saturating_mul(1000)
+                    .saturating_sub(1000)
+        );
+        let custom = MillisClock(1_769_904_000_750);
+        assert_eq!(
+            custom.refresh_timestamp().as_deref(),
+            Some("2026-02-01T00:00:00.750Z")
+        );
     }
 }
