@@ -18,6 +18,7 @@ import {
   PlanNavigation,
 } from "@/features/documents/navigation";
 import { usePlanProgress } from "@/features/plans/plan-reads";
+import type { PlanCounts } from "@/lib/api/plans";
 import { useInboxAttention } from "@/features/tickets/use-inbox-attention";
 import {
   workspaceGraphCommand,
@@ -52,7 +53,16 @@ import {
 import { Duplicates } from "@/features/tickets/Duplicates";
 import { ConfirmLeaveDuplicate } from "@/features/tickets/ConfirmLeaveDuplicate";
 import { useResultCascade } from "./use-result-cascade";
-import { useContext, useEffect, useRef, useState, type RefObject } from "react";
+import {
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import {
   Command,
   CommandEmpty,
@@ -108,6 +118,43 @@ const targets: {
   { id: "settings", label: "Settings", icon: "Settings", key: "go-settings" },
   { id: "trash", label: "Trash", icon: "Trash2", key: "go-trash" },
 ];
+
+// Typing changes the highlights without rebuilding every matching command.
+const PlanFilter = createContext("");
+
+function PlanName({ name }: { name: string }) {
+  return <CommandMatch text={name} query={useContext(PlanFilter)} />;
+}
+
+const PlanDestination = memo(function PlanDestination({
+  id,
+  name,
+  counts,
+  run,
+}: {
+  id: string;
+  name: string;
+  counts: PlanCounts | null | undefined;
+  run: (action: () => void) => void;
+}) {
+  const openPlan = useContext(PlanNavigation);
+  return (
+    <CommandItem
+      value={`plan-${id}`}
+      onSelect={() => run(() => openPlan?.(id))}
+    >
+      <DesktopIcon name="Layers" />
+      <span className="min-w-0 flex-1 truncate">
+        <PlanName name={name} />
+      </span>
+      <CommandShortcut>
+        Plan
+        {counts &&
+          ` · ${counts.done} of ${counts.todo + counts.in_progress + counts.in_review + counts.done} done`}
+      </CommandShortcut>
+    </CommandItem>
+  );
+});
 
 export function CommandPalette({
   pageZoom = null,
@@ -186,7 +233,6 @@ export function CommandPalette({
   const navigateSettings = useContext(SettingsNavigation);
   const openGraph = useContext(ContextGraphNavigation);
   const openDocument = useContext(DocumentNavigation);
-  const openPlan = useContext(PlanNavigation);
   const attention = useInboxAttention();
   const [recentDocuments, setRecentDocuments] = useState<DocumentSummary[]>([]);
   const [foundDocuments, setFoundDocuments] = useState<{
@@ -405,11 +451,14 @@ export function CommandPalette({
         searchMatch(item.heading, query) !== null,
     ),
   ].slice(0, 8);
-  const run = (action: () => void, focus: "main" | "new-chat" = "main") => {
-    navigated.current = focus;
-    onOpenChange(false);
-    action();
-  };
+  const run = useCallback(
+    (action: () => void, focus: "main" | "new-chat" = "main") => {
+      navigated.current = focus;
+      onOpenChange(false);
+      action();
+    },
+    [onOpenChange],
+  );
   function drillBack() {
     setCustom(false);
     setScope(null);
@@ -1276,31 +1325,22 @@ export function CommandPalette({
                         </CommandShortcut>
                       </CommandItem>
                     ))}
-                  {plans
-                    .filter(
-                      (plan) =>
-                        !commandsOnly && !plan.archived && matches(plan.name),
-                    )
-                    .map((plan) => {
-                      const counts = planCounts(plan.id);
-                      return (
-                        <CommandItem
+                  <PlanFilter.Provider value={filter}>
+                    {plans
+                      .filter(
+                        (plan) =>
+                          !commandsOnly && !plan.archived && matches(plan.name),
+                      )
+                      .map((plan) => (
+                        <PlanDestination
                           key={plan.id}
-                          value={`plan-${plan.id}`}
-                          onSelect={() => run(() => openPlan?.(plan.id))}
-                        >
-                          <DesktopIcon name="Layers" />
-                          <span className="min-w-0 flex-1 truncate">
-                            <CommandMatch text={plan.name} query={filter} />
-                          </span>
-                          <CommandShortcut>
-                            Plan
-                            {counts &&
-                              ` · ${counts.done} of ${counts.todo + counts.in_progress + counts.in_review + counts.done} done`}
-                          </CommandShortcut>
-                        </CommandItem>
-                      );
-                    })}
+                          id={plan.id}
+                          name={plan.name}
+                          counts={planCounts(plan.id)}
+                          run={run}
+                        />
+                      ))}
+                  </PlanFilter.Provider>
                 </CommandGroup>
               )}
               {!scope && (
