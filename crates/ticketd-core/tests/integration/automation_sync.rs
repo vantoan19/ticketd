@@ -1188,7 +1188,7 @@ fn an_agent_file_without_a_profile_still_has_a_handle() {
     let old: String = file
         .lines()
         .filter(|line| !line.starts_with("handle:"))
-        .map(|line| format!("{}\n", line.replace("format: 14", "format: 1")))
+        .map(|line| format!("{}\n", line.replace("format: 13", "format: 1")))
         .collect();
     let (_dir, mut other) = plain_workspace();
     other

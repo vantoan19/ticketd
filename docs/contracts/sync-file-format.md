@@ -61,7 +61,7 @@ Reproduced with an expired session cookie.
 
 The same record always produces the same bytes, so a file changes only when its record does.
 
-- `kind` comes first, then `format`, then `id`. A ticket with an external source uses format 3. A Project that follows the Workspace default uses format 4. A Document with only a summary uses format 5. A Document with a role and the Workspace Workflow guide choice use format 6. Grouped Ticket selections use format 7. A tag appearance uses format 9 when its icon is a built-in glyph other than `bug`, `pen_tool`, `sparkles`, `flask_conical` and `wrench`, and format 1 for an image, no icon or one of those five. Explicit group scope in the layout, grouped Document selections, and Tickets whose assignments use a change to Tickets scope use format 8. A Plan that has any Plan update, Implementation evidence, event section or file, and a Document whose Details belong to a Plan update, use format 10; a Plan with none of these stays format 1. A Project topic Document uses format 11 whenever it carries `project`, and a Project uses format 11 whenever it carries `workflow_guide`. A ticketd that does not know the format leaves the file alone. An Agent memory file uses format 15. A Discussion file uses format 17. Other records use their earlier encoding or format 1.
+- `kind` comes first, then `format`, then `id`. A ticket with an external source uses format 3. A Project that follows the Workspace default uses format 4. A Document with only a summary uses format 5. A Document with a role and the Workspace Workflow guide choice use format 6. Grouped Ticket selections use format 7. A tag appearance uses format 9 when its icon is a built-in glyph other than `bug`, `pen_tool`, `sparkles`, `flask_conical` and `wrench`, and format 1 for an image, no icon or one of those five. Explicit group scope in the layout, grouped Document selections, and Tickets whose assignments use a change to Tickets scope use format 8. A Plan that has any Plan update, Implementation evidence, event section or file, and a Document whose Details belong to a Plan update, use format 10; a Plan with none of these stays format 1. A Project topic Document uses format 11 whenever it carries `project`, and a Project uses format 11 whenever it carries `workflow_guide`. A ticketd that does not know the format leaves the file alone. An Agent memory file uses format 14. A Discussion file uses format 16, or 18 when it is on an Artifact or has an Artifact as an outcome. An Artifact file uses format 17. Other records use their earlier encoding or format 1.
 - Fields appear in the order of the tables below. A field with no value is left out, except that a true-or-false field is always written and a file that carries grouped tags writes `group_values: []` when none are assigned.
 - Every text value is a double-quoted YAML string on one line. A whole number is written bare. Lists are written one item per line, sorted.
 - Times are RFC 3339 instants.
@@ -360,7 +360,7 @@ guide available to choose again.
 
 ### Artifact
 
-An Artifact file is format 13. Its header carries `title`, `summary`, `type`, `origin`, `alternative_of`, `tags`, `links`, `archived` and `favorite`. The last two are written only when set. `links` is a set of JSON strings, one for each explicit link: the owner's kind and GUID, the pinned version GUID (empty follows current) and the link's origin. Links written in text travel with that text.
+An Artifact file is format 17. Its header carries `title`, `summary`, `type`, `origin`, `alternative_of`, `tags`, `links`, `archived` and `favorite`. The last two are written only when set. `links` is a set of JSON strings, one for each explicit link: the owner's kind and GUID, the pinned version GUID (empty follows current) and the link's origin. Links written in text travel with that text.
 
 After the header comes one `artifact_version` section for each version: `number` (a display label), `predecessor`, `starting_version`, `restored_from`, `kept_aside` (a stale save that never asked to be current; a later version whose `restored_from` names it applied its changes), `created_at`, `primary`, `origin`, `members`, the JSON list of each member's name, role, File GUID, payload ID, file name, size and SHA-256, and `note`, the optional line saved with the version. `origin` records the author and device of a save.
 
@@ -402,7 +402,7 @@ With the same harness and switches, allowlist edits merge as a set.
 
 ### Discussion
 
-A comment thread on another record (format 17). The file has no text of its own; each comment and each outcome is a section. Folders are skipped by a ticketd that does not know them, so such a desktop never reads or replaces these files.
+A comment thread on another record (format 16, or 18 when it is on an Artifact or has an Artifact as an outcome). The file has no text of its own; each comment and each outcome is a section. Folders are skipped by a ticketd that does not know them, so such a desktop never reads or replaces these files.
 
 | Field          | Value                                                                                                                                                                                         |
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -474,7 +474,7 @@ Deleting an Automation or an agent sets `trashed`; the file stays, as sync delet
 
 ### Agent memory
 
-One file per saved memory, in format 15. The text after the header is what the Agent remembers.
+One file per saved memory, in format 14. The text after the header is what the Agent remembers.
 
 | Field          | Value                                                                                  |
 | -------------- | -------------------------------------------------------------------------------------- |

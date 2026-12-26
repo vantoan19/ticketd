@@ -181,6 +181,27 @@ impl Fixture {
         wait_for_turn(&self.core(), chat_id, state).await;
     }
 
+    /// The Chat's problem, once a failure of this kind is saved and shown.
+    async fn wait_for_problem(
+        &self,
+        chat_id: &str,
+        kind: ChatProblemKind,
+    ) -> crate::chat_view::Problem {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let (opened, _) = self.open(chat_id).await;
+                if let Some(problem) = opened.snapshot.chat.problem
+                    && problem.kind == kind
+                {
+                    return problem;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the problem reaches the view")
+    }
+
     fn input(&self, message: &str) -> NewChatInput {
         NewChatInput {
             home: None,
@@ -5016,14 +5037,16 @@ async fn a_failure_of_the_last_turn_is_told_as_past_and_a_live_one_is_not() {
     for (turn, (kind, shown_as)) in kinds.into_iter().enumerate() {
         let turn = format!("turn-{}", turn + 1);
         f.emit(failed_turn(&turn, failure(kind))).await;
-        let (opened, _) = f.open(&id).await;
-        let shown = opened.snapshot.chat.problem.unwrap();
-        assert_eq!((shown.kind, shown.past), (shown_as, true));
+        let shown = f.wait_for_problem(&id, shown_as).await;
+        assert!(shown.past, "{shown_as:?}");
         assert!(!shown.blocks_send, "{shown_as:?}");
         // It says why the last turn stopped; it does not stop the next message.
         f.chats.send(&id, "again", SendMode::Auto).await.unwrap();
         settle().await;
-        assert_eq!(f.submitted().len(), turn_number(&turn) + 1, "{shown_as:?}");
+        wait_until("the next message is submitted", || {
+            f.submitted().len() == turn_number(&turn) + 1
+        })
+        .await;
     }
 
     // The same kind met when the harness cannot be started is the present state.
@@ -5033,13 +5056,8 @@ async fn a_failure_of_the_last_turn_is_told_as_past_and_a_live_one_is_not() {
     settle().await;
     f.fake.fail_next_open(failure(ProblemKind::LoginRequired));
     f.chats.send(&id, "blocked", SendMode::Auto).await.unwrap();
-    settle().await;
-    let (opened, _) = f.open(&id).await;
-    let shown = opened.snapshot.chat.problem.unwrap();
-    assert_eq!(
-        (shown.kind, shown.past),
-        (ChatProblemKind::NotSignedIn, false)
-    );
+    let shown = f.wait_for_problem(&id, ChatProblemKind::NotSignedIn).await;
+    assert!(!shown.past);
     assert!(shown.blocks_send);
     assert_eq!(shown.title, "Codex isn't signed in");
 }

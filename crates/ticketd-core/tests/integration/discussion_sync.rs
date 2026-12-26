@@ -203,7 +203,7 @@ fn a_synced_discussion_carries_only_what_the_thread_shows() {
         .into(),
         "{file}"
     );
-    assert!(file.contains("format: 17"), "{file}");
+    assert!(file.contains("format: 16"), "{file}");
 }
 
 #[test]
@@ -668,15 +668,15 @@ fn a_location_is_carried_without_being_read() {
     );
 }
 
-/// An app that reads up to a lower format sees these files as this one sees format 18.
+/// An app that reads up to a lower format sees these files as this one sees format 19.
 #[test]
-fn a_discussion_file_declares_format_17_and_a_higher_one_is_left_alone() {
+fn a_discussion_file_declares_format_16_and_a_higher_one_is_left_alone() {
     let (mut devices, _, id) = discussed();
     let synced = file_text(&devices, &id);
-    assert!(synced.contains("format: 17\n"), "{synced}");
+    assert!(synced.contains("format: 16\n"), "{synced}");
     let key = RemoteKey::new(RemoteKind::Discussion, &id);
     let (version, _) = devices.desks.file(&key);
-    let newer = synced.replacen("format: 17\n", "format: 18\nmood: \"happy\"\n", 1);
+    let newer = synced.replacen("format: 16\n", "format: 19\nmood: \"happy\"\n", 1);
     devices
         .remote
         .write(

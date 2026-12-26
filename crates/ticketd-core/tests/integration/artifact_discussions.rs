@@ -9,7 +9,7 @@ use std::{
 use ticketd_core::{
     AnchorState, Artifact, ArtifactCleanupStatus, ArtifactProtectionCode, ArtifactRevision,
     ArtifactSource, ArtifactType, DiscussionSource, FileLocator, NewArtifact, NewArtifactMember,
-    Workspace,
+    SyncKind, Workspace,
 };
 
 use crate::support::sync_desks::Devices;
@@ -212,6 +212,15 @@ fn a_discussion_reaches_another_desktop_with_its_version_and_place() {
     let started = devices.workspaces[0]
         .start_artifact_discussion(&v1.id, &v1.version.id, "pay.png", &REGION, "Here", None)
         .unwrap();
+    // A ticketd that reads only the first discussions, format 16, leaves this file alone.
+    let file = devices.workspaces[0]
+        .export_sync_record(SyncKind::Discussion, &started.id)
+        .unwrap()
+        .to_markdown();
+    assert!(
+        file.starts_with("---\nkind: discussion\nformat: 18\n"),
+        "{file}"
+    );
     devices.sync(0);
     devices.sync(1);
 
