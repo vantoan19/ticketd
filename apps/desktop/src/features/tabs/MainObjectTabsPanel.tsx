@@ -24,6 +24,7 @@ import {
   storedBlocked,
 } from "@/features/attachments/preview-actions";
 import { usePreview } from "@/features/attachments/use-attachment-preview";
+import { useHistoricalPreview } from "@/features/attachments/use-historical-preview";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { useTicket } from "@/features/tickets/open-ticket/use-ticket";
 import { attachments } from "@/lib/api/attachments";
@@ -129,7 +130,8 @@ function AttachmentTabStage({
   tab: Extract<OwnerTab, { kind: "attachment" }>;
   active: boolean;
 }) {
-  const preview = usePreview(tab.target);
+  const current = usePreview(tab.target, undefined, active, false);
+  const preview = useHistoricalPreview(current, current.pinned, active);
   const { file, busy } = preview;
   const stage = useRef<HTMLDivElement>(null);
   const htmlCommands = useRef<HtmlStageCommands>(null);

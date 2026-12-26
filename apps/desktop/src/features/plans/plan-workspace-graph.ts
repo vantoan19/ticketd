@@ -9,7 +9,8 @@ import { plansClient, type PlanCounts } from "@/lib/api/plans";
 // A window has at most eight Plan reads, 240 island identities, 50 workspace
 // candidates, 250 drawn nodes and 600 edges. Each island and the final join
 // visits at most 3,000 relationships (at most nine joins per window).
-// Every continuation replaces this window; it never grows an unbounded cache.
+// Each read window stays bounded; the Workspace graph accumulates loaded
+// windows across Load more while the Plan graph replaces its window.
 const PLAN_WINDOW = 8;
 const ISLAND_IDENTITIES = 240;
 const NODE_LIMIT = 250;
@@ -116,6 +117,174 @@ async function filterMatches(request: WorkspaceGraphRequest): Promise<Matches> {
   }
   return { ids, nextCursor: next };
 }
+const WINDOW_OMITTED_GROUPS = new Set([
+  "Plan island window",
+  "Plan member window",
+  "Plan filter window",
+  "Workspace node window",
+]);
+
+function mergeRecords<T>(
+  previous: Record<string, T> | undefined,
+  incoming: Record<string, T> | undefined,
+): Record<string, T> | undefined {
+  if (!previous && !incoming) return undefined;
+  return { ...previous, ...incoming };
+}
+
+/** Accumulate a newly loaded Workspace graph page onto the items already shown. */
+export function mergeWorkspaceGraphPage(
+  previous: PlanIslandGraph,
+  incoming: PlanIslandGraph,
+): PlanIslandGraph {
+  const nodes = new Map(previous.nodes.map((node) => [node.id, node]));
+  for (const node of incoming.nodes) nodes.set(node.id, node);
+  const edges = new Map(
+    previous.edges.map((edge) => [
+      `${edge.source}:${edge.kind}:${edge.target}`,
+      edge,
+    ]),
+  );
+  for (const edge of incoming.edges) {
+    edges.set(`${edge.source}:${edge.kind}:${edge.target}`, edge);
+  }
+  const structuralPlans = new Map(
+    previous.structuralPlans.map((plan) => [plan.id, plan]),
+  );
+  for (const plan of incoming.structuralPlans) {
+    structuralPlans.set(plan.id, plan);
+  }
+  const planMembership: Record<string, string[]> = {
+    ...previous.planMembership,
+  };
+  for (const [id, owners] of Object.entries(incoming.planMembership)) {
+    planMembership[id] = [
+      ...new Set([...(planMembership[id] ?? []), ...owners]),
+    ];
+  }
+  const groups = new Set<string>();
+  for (const group of previous.omitted_groups) {
+    if (!WINDOW_OMITTED_GROUPS.has(group)) groups.add(group);
+  }
+  for (const group of incoming.omitted_groups) {
+    if (incoming.next_cursor !== null || !WINDOW_OMITTED_GROUPS.has(group)) {
+      groups.add(group);
+    }
+  }
+  const connectionCounts = mergeRecords(
+    previous.connection_counts,
+    incoming.connection_counts,
+  );
+  return {
+    ...incoming,
+    ...(connectionCounts && { connection_counts: connectionCounts }),
+    nodes: [...nodes.values()],
+    edges: [...edges.values()],
+    structuralPlans: [...structuralPlans.values()],
+    planMembership,
+    planCounts: { ...previous.planCounts, ...incoming.planCounts },
+    availability: { ...previous.availability, ...incoming.availability },
+    ticketMetadata: {
+      ...previous.ticketMetadata,
+      ...incoming.ticketMetadata,
+    },
+    node_tags: { ...previous.node_tags, ...incoming.node_tags },
+    total: Math.max(previous.total, incoming.total),
+    omitted: groups.size > 0 || incoming.next_cursor !== null,
+    omitted_groups: [...groups],
+    next_cursor: incoming.next_cursor,
+    ...(incoming.partialTotal !== undefined && {
+      partialTotal: incoming.partialTotal,
+    }),
+  };
+}
+
+/** Refresh every accumulated item in bounded hydrate-only batches, keeping Plan metadata. */
+export async function hydrateWorkspaceGraph(
+  previous: PlanIslandGraph,
+  request: WorkspaceGraphRequest,
+  adjacencyLimit: number,
+): Promise<PlanIslandGraph> {
+  const ids = previous.nodes.map((node) => node.id);
+  const chunks: string[][] = [];
+  for (let offset = 0; offset < ids.length; offset += NODE_LIMIT) {
+    chunks.push(ids.slice(offset, offset + NODE_LIMIT));
+  }
+  if (!chunks.length) chunks.push([]);
+  const chunkOf = new Map<string, number>();
+  chunks.forEach((chunk, index) => {
+    for (const id of chunk) chunkOf.set(id, index);
+  });
+  const nodes = new Map<string, WorkspaceGraph["nodes"][number]>();
+  const edges = new Map<string, WorkspaceGraph["edges"][number]>();
+  for (const edge of previous.edges) {
+    const sourceChunk = chunkOf.get(edge.source);
+    const targetChunk = chunkOf.get(edge.target);
+    // Only pairs that sit in different chunks cannot be re-queried together.
+    if (sourceChunk !== undefined && sourceChunk === targetChunk) continue;
+    edges.set(`${edge.source}:${edge.kind}:${edge.target}`, edge);
+  }
+  const groups = new Set<string>();
+  if (previous.next_cursor !== null) {
+    for (const group of previous.omitted_groups) {
+      if (WINDOW_OMITTED_GROUPS.has(group)) groups.add(group);
+    }
+  }
+  const tags: Record<string, string> = {};
+  let connectionCounts: Record<string, number> | undefined;
+  let total = previous.total;
+  let omitted = false;
+  for (let index = 0; index < chunks.length; index++) {
+    const page = await client.workspaceGraph({
+      ...request,
+      cursor: null,
+      adjacency_limit: adjacencyLimit,
+      visible_ids: chunks[index]!,
+      node_limit: NODE_LIMIT,
+      edge_limit: EDGE_LIMIT,
+      hydrate_only: true,
+    });
+    if (index === 0) total = page.total;
+    else total = Math.max(total, page.total);
+    for (const node of page.nodes) nodes.set(node.id, node);
+    for (const edge of page.edges) {
+      edges.set(`${edge.source}:${edge.kind}:${edge.target}`, edge);
+    }
+    for (const group of page.omitted_groups) groups.add(group);
+    Object.assign(tags, page.node_tags);
+    connectionCounts = mergeRecords(connectionCounts, page.connection_counts);
+    omitted = omitted || page.omitted;
+  }
+  const keptEdges = [...edges.values()].filter(
+    (edge) => nodes.has(edge.source) && nodes.has(edge.target),
+  );
+  const orderedNodes: WorkspaceGraph["nodes"] = [];
+  const emitted = new Set<string>();
+  for (const node of previous.nodes) {
+    const refreshed = nodes.get(node.id);
+    if (refreshed) {
+      orderedNodes.push(refreshed);
+      emitted.add(node.id);
+    }
+  }
+  for (const [id, node] of nodes) {
+    if (!emitted.has(id)) orderedNodes.push(node);
+  }
+  return {
+    ...previous,
+    ...(connectionCounts && { connection_counts: connectionCounts }),
+    nodes: orderedNodes,
+    edges: keptEdges,
+    structuralPlans: previous.structuralPlans.map(
+      (plan) => nodes.get(plan.id) ?? plan,
+    ),
+    node_tags: tags,
+    total,
+    omitted: omitted || groups.size > 0 || previous.next_cursor !== null,
+    omitted_groups: [...groups],
+  };
+}
+
 /** Hydrate one bounded, authoritative Plan window, reusing one filter search. */
 export async function planWorkspaceGraph(
   id: string,
@@ -172,6 +341,7 @@ export async function planWorkspaceGraph(
       visible_ids: wantedIds.slice(offset, offset + NODE_LIMIT),
       node_limit: NODE_LIMIT,
       edge_limit: EDGE_LIMIT,
+      cursor: null,
       hydrate_only: true,
     });
     page.nodes.forEach((node) => {
@@ -300,7 +470,7 @@ export async function workspacePlanIslands(
   const sources = await Promise.all(
     plans.map((plan) => planSource(plan.id, limit, state.memberOffset)),
   );
-  const matches = await filterMatches(request);
+  const matches = plans.length ? await filterMatches(request) : null;
   const islands = await Promise.all(
     plans.map((plan, index) =>
       planWorkspaceGraph(plan.id, request, sources[index], matches),
@@ -386,6 +556,7 @@ export async function workspacePlanIslands(
       kind: "plan",
       relationship: null,
       visible_ids: outside,
+      cursor: null,
       hydrate_only: true,
     });
     metadata.nodes.forEach((node) => structural.set(node.id, node));
@@ -421,6 +592,7 @@ export async function workspacePlanIslands(
     const connections = await client.workspaceGraph({
       ...request,
       visible_ids: [...nodes.keys()],
+      cursor: null,
       hydrate_only: true,
       node_limit: NODE_LIMIT,
       edge_limit: EDGE_LIMIT,

@@ -1,6 +1,7 @@
 import type { FailureCode } from "@/lib/api/bridge-failure";
 import type { GithubIntegration } from "@/lib/api/github";
 import { githubRepositoryHost, lastGithubRefresh } from "./github-repositories";
+import type { SettingsPageId } from "@/features/settings/settings-sections";
 import type { SourceEntry, SourceStatus } from "@/lib/api/sources";
 import { relativeDateTime } from "@/lib/format";
 
@@ -28,8 +29,8 @@ export type SourceRowStatus =
   "Connected" | "Not connected" | "Needs sign-in" | "Unavailable";
 
 export type SourceRow = {
-  /** The Settings page id: `source-<id>`. */
-  id: string;
+  /** The Settings page id (`source-<id>` or `source-provider:<provider>`). */
+  id: SettingsPageId;
   name: string;
   /** "Built in" or "Custom". */
   origin: string;
@@ -110,6 +111,26 @@ function statusOf(
   return "Connected";
 }
 
+/** The Settings page id for a saved connection (`source-<id>`). */
+export function sourceConnectionPageId(id: string): SettingsPageId {
+  return `source-${id}`;
+}
+
+/**
+ * The Settings page id for a catalog entry. Saved connections use their
+ * connection id; unsaved non-GitHub providers use a `provider:` prefix so a
+ * provider ID can never collide with another provider's saved connection id.
+ */
+export function sourcePageId(
+  entry: Pick<SourceEntry, "connector" | "saved">,
+): SettingsPageId {
+  if (entry.connector.provider === "github") return "source-github";
+  if (entry.saved) {
+    return sourceConnectionPageId(entry.saved.id ?? entry.connector.provider);
+  }
+  return `source-provider:${entry.connector.provider}`;
+}
+
 export function githubSourceRow(
   integration: GithubIntegration | null,
   now: number,
@@ -141,7 +162,7 @@ export function githubSourceRow(
     status = "Connected";
   const latest = lastGithubRefresh(repositories);
   return {
-    id: "github",
+    id: "source-github",
     name: "GitHub",
     origin: "Built in",
     development: false,
@@ -168,7 +189,6 @@ export function sourceRows(
     .filter(({ connector }) => connector.provider !== "github")
     .map((entry) => {
       const { saved, connector } = entry;
-      const id = saved?.id ?? connector.provider;
       const status = health.find((item) =>
         saved?.id
           ? item.connection_id === saved.id
@@ -176,7 +196,7 @@ export function sourceRows(
       );
       const brings = saved ? bringsIn(entry) : null;
       return {
-        id,
+        id: sourcePageId(entry),
         name: saved?.name ?? connector.name,
         origin: BUILT_IN.has(connector.provider) ? "Built in" : "Custom",
         development: entry.development === true,

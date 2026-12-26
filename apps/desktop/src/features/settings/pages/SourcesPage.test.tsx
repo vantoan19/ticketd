@@ -316,9 +316,9 @@ test("selecting a row opens that source's page, saved or not", () => {
   fireEvent.click(screen.getByRole("button", { name: /^Linear/ }));
   fireEvent.click(screen.getByText("2 projects"));
   expect(onOpen.mock.calls.map(([id]) => id)).toEqual([
-    "github",
-    "linear",
-    "jira-2",
+    "source-github",
+    "source-provider:linear",
+    "source-jira-2",
   ]);
 });
 
