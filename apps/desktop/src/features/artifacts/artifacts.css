@@ -494,10 +494,18 @@
 .artifacts-details > .ui-pane-header[data-leading] {
   padding-inline-start: 16px;
 }
+@media (max-width: 600px) {
+  .artifacts-page .ui-pane-header {
+    padding-inline-end: 12px;
+  }
+}
 @container artifact-main (width <= 590px) {
   .artifacts-page .artifacts-viewer > .ui-pane-header[data-slot] {
     gap: 0;
-    padding-inline: 8px;
+    padding-inline: 12px 8px;
+  }
+  .artifacts-page .artifacts-viewer > .ui-pane-header[data-slot][data-leading] {
+    padding-inline-start: 8px;
   }
   .artifacts-viewer .ui-pane-header-title {
     gap: 6px;

@@ -188,6 +188,10 @@
   gap: 8px;
   margin-inline: 6px;
 }
+/* Over the whole page too, the words start at the panel's edge. */
+.artifact-discussions :is(.discussion-body, .discussion-foot) {
+  max-width: none;
+}
 .artifact-discussions .discussion-body {
   padding-top: 16px;
 }

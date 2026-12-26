@@ -477,7 +477,7 @@
   display: none;
 }
 /* A pane beside a Chat is 479px at its usual width, and keeps the words. */
-@container (width < 470px) {
+@container (width < 479px) {
   .design-modes [role="radio"] {
     padding-inline: 6px;
   }
