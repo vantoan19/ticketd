@@ -100,8 +100,11 @@ impl Workspace {
                 });
             }
             found.sort_by(|a, z| {
-                let id = |item: &Trashed| item.note.as_ref().map_or(&item.board.id, |n| &n.id).clone();
-                z.trashed_at.cmp(&a.trashed_at).then_with(|| id(a).cmp(&id(z)))
+                let id =
+                    |item: &Trashed| item.note.as_ref().map_or(&item.board.id, |n| &n.id).clone();
+                z.trashed_at
+                    .cmp(&a.trashed_at)
+                    .then_with(|| id(a).cmp(&id(z)))
             });
             Ok(found)
         })

@@ -3266,9 +3266,7 @@ impl Apply<'_> {
                 )?;
             }
             (SyncKind::Note, "color") => put(c, table, field, id, &value)?,
-            (SyncKind::Board | SyncKind::Note, "trashed_at") => {
-                put(c, table, field, id, &value)?
-            }
+            (SyncKind::Board | SyncKind::Note, "trashed_at") => put(c, table, field, id, &value)?,
             (SyncKind::AutomationAgent, "body") => {
                 put(c, table, "instructions", id, &value.unwrap_or(""))?;
             }

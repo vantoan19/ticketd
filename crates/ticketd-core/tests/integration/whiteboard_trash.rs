@@ -2,8 +2,7 @@
 #![allow(clippy::unwrap_used)] // Setup that fails must fail the test.
 
 use ticketd_core::{
-    Error, NewNote, Note, NoteChange, Place, SCRATCHPAD_BOARD_ID, Trashed, Workspace,
-    WriteRequest,
+    Error, NewNote, Note, NoteChange, Place, SCRATCHPAD_BOARD_ID, Trashed, Workspace, WriteRequest,
 };
 
 use crate::support::sync_desks::Devices;
@@ -34,10 +33,14 @@ fn bin(workspace: &Workspace) -> Vec<(String, String, i64)> {
         .whiteboard_trash()
         .unwrap()
         .into_iter()
-        .map(|Trashed { board, note, count, .. }| {
-            let title = note.map_or_else(|| board.name.clone(), |note| note.body);
-            (title, board.name, count)
-        })
+        .map(
+            |Trashed {
+                 board, note, count, ..
+             }| {
+                let title = note.map_or_else(|| board.name.clone(), |note| note.body);
+                (title, board.name, count)
+            },
+        )
         .collect()
 }
 
@@ -143,7 +146,10 @@ fn pictured(workspace: &mut Workspace, board: &str) -> (String, Note) {
             |_, _| true,
         )
         .unwrap();
-    let body = format!("![tide.png]({})", workspace.attachment_uri(&file.id).unwrap());
+    let body = format!(
+        "![tide.png]({})",
+        workspace.attachment_uri(&file.id).unwrap()
+    );
     let note = add(workspace, board, &body);
     (file.id, note)
 }
@@ -153,7 +159,11 @@ fn protected(workspace: &Workspace, file: &str, note: &Note, in_trash: bool) {
     assert!(!usage.eligible);
     let protection = &usage.protections[0];
     assert_eq!(
-        (protection.kind.as_str(), &protection.owner, protection.trashed),
+        (
+            protection.kind.as_str(),
+            &protection.owner,
+            protection.trashed
+        ),
         ("note_body", &note.id, in_trash)
     );
 }
@@ -210,8 +220,12 @@ fn trash_and_restore_reach_the_other_desktop_and_a_backup() {
         id: board.id.clone(),
         trashed,
     };
-    devices.workspaces[0].write(Some("t1"), notes(true)).unwrap();
-    devices.workspaces[0].write(Some("t2"), boards(true)).unwrap();
+    devices.workspaces[0]
+        .write(Some("t1"), notes(true))
+        .unwrap();
+    devices.workspaces[0]
+        .write(Some("t2"), boards(true))
+        .unwrap();
     settle(&mut devices);
     let first = devices.workspaces[0].whiteboard_trash().unwrap();
     let other = &mut devices.workspaces[1];
@@ -228,8 +242,12 @@ fn trash_and_restore_reach_the_other_desktop_and_a_backup() {
         other.whiteboard_trash().unwrap()
     );
 
-    devices.workspaces[1].write(Some("r1"), notes(false)).unwrap();
-    devices.workspaces[1].write(Some("r2"), boards(false)).unwrap();
+    devices.workspaces[1]
+        .write(Some("r1"), notes(false))
+        .unwrap();
+    devices.workspaces[1]
+        .write(Some("r2"), boards(false))
+        .unwrap();
     settle(&mut devices);
     for workspace in &devices.workspaces {
         assert!(bin(workspace).is_empty());
