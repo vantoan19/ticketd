@@ -230,6 +230,7 @@ impl Preview {
                     .to_owned(),
                 ended_at: None,
                 origin: origin.clone(),
+                branch_point_id: None,
             }),
             ChatObservation::TurnEnded {
                 turn_id,

@@ -1,5 +1,5 @@
 import { useEffect, useRef, type KeyboardEvent } from "react";
-import { Button } from "@/components/ui/button";
+import { Button, ButtonKeyHint } from "@/components/ui/button";
 import type { RequestPart } from "@/features/chats/client";
 import { Check } from "@/lib/icons";
 import type { PartDraft, PartsDraft } from "@/features/chats/question-drafts";
@@ -232,6 +232,7 @@ export function QuestionParts({
                       onClick={() => pick(option.id)}
                     >
                       <span>{option.label}</span>
+                      {at < 9 && <ButtonKeyHint>{at + 1}</ButtonKeyHint>}
                       {option.description && (
                         <small>{option.description}</small>
                       )}
@@ -244,6 +245,9 @@ export function QuestionParts({
                       data-checked={written ? "" : undefined}
                     >
                       <span>Something else</span>
+                      {part.options.length < 9 && (
+                        <ButtonKeyHint>{part.options.length + 1}</ButtonKeyHint>
+                      )}
                       {other}
                     </label>
                   ) : (

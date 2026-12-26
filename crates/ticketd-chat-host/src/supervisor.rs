@@ -112,6 +112,7 @@ pub(crate) enum Command {
         mode: SendMode,
         attachments: Vec<ChatAttachmentContent>,
         change: Option<ChatInputChange>,
+        note: Option<ChatMessageNote>,
         reply: Reply<ChatInputReceipt>,
     },
     ScheduleSaved {
@@ -170,6 +171,8 @@ pub(crate) enum Command {
         mode: ResumeMode,
         reply: Reply<()>,
     },
+    /// Continues a Chat after a claimed usage-limit reset.
+    ContinueAfterLimit(Reply<()>),
     /// The person asked for input whose delivery is uncertain to be sent again.
     Resend {
         message_id: String,
@@ -333,12 +336,46 @@ struct UserInput {
     text: String,
     attachments: Vec<ChatAttachmentContent>,
     change: Option<ChatInputChange>,
+    note: Option<ChatMessageNote>,
 }
 
 /// Submissions ticketd itself makes to wake the main agent are named `wake-N`; the
 /// person's messages are named by a UUID.
 fn is_wake(attempt: &str) -> bool {
     attempt.starts_with("wake-")
+}
+
+/// Submissions ticketd itself makes to continue a Chat after a usage limit reset.
+fn is_continue_attempt(attempt: &str) -> bool {
+    attempt.starts_with("continue-")
+}
+
+#[derive(Default)]
+struct ContinueState {
+    prompt_pending: bool,
+    origin_pending: bool,
+    sent: bool,
+    count: u32,
+}
+
+impl ContinueState {
+    fn cancel(&mut self) {
+        self.prompt_pending = false;
+        self.origin_pending = false;
+        self.sent = false;
+    }
+
+    fn take_origin(&mut self) -> Option<TurnOrigin> {
+        if !self.origin_pending {
+            return None;
+        }
+        self.origin_pending = false;
+        self.sent = false;
+        Some(TurnOrigin {
+            by: TurnStarter::TicketdContinue,
+            sub_agent: None,
+        })
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -648,6 +685,7 @@ pub(crate) struct Supervisor {
     unconfirmed_deadline: Option<Instant>,
     active: Option<ActiveTurn>,
     sub_agents: sub_agents::SubAgents,
+    continue_state: ContinueState,
     /// The background tasks running in this runtime, by native ID.
     background_tasks: HashMap<String, background_tasks::LiveTask>,
     /// Task output not written yet: (task, run, text, bytes dropped before it), in order.
@@ -853,6 +891,7 @@ impl Supervisor {
             checkpoint_at: None,
             stop_deadline: None,
             sub_agents: sub_agents::SubAgents::new(),
+            continue_state: ContinueState::default(),
             background_tasks: HashMap::new(),
             task_output: Vec::new(),
             task_runs: HashMap::new(),
@@ -1181,7 +1220,9 @@ impl Supervisor {
                 let _ = reply.send(Err(superseded()));
                 None
             }
-            Command::ScheduleSaved { reply, .. } | Command::ScheduleReviewHandoff(reply) => {
+            Command::ScheduleSaved { reply, .. }
+            | Command::ScheduleReviewHandoff(reply)
+            | Command::ContinueAfterLimit(reply) => {
                 // Their input was already saved. The newer Stop holds it in the queue.
                 let _ = reply.send(Ok(()));
                 None
@@ -1249,6 +1290,7 @@ impl Supervisor {
                 mode,
                 attachments,
                 change,
+                note,
                 reply,
             } => {
                 let input = Arc::new(UserInput {
@@ -1256,6 +1298,7 @@ impl Supervisor {
                     text,
                     attachments,
                     change,
+                    note,
                 });
                 let result = self.send(mode, input).await;
                 let _ = reply.send(result);
@@ -1334,6 +1377,9 @@ impl Supervisor {
             Command::ResumeQueue(reply) => {
                 let _ = reply.send(self.resume_queue().await);
             }
+            Command::ContinueAfterLimit(reply) => {
+                let _ = reply.send(self.continue_after_limit().await);
+            }
             Command::ScheduleReviewHandoff(reply) => {
                 // Unlike a person's immediate send, a review handoff joins the
                 // normal queue, including when it has to open a dormant session.
@@ -1386,6 +1432,7 @@ impl Supervisor {
                 let _ = reply.send(self.request_resend(message_id).await);
             }
             Command::Trash(reply) => {
+                self.continue_state.cancel();
                 let chat = self.chat_id.clone();
                 let result = async {
                     self.write_workspace_command(move |core| core.set_chat_trashed(&chat, true))
@@ -1724,6 +1771,9 @@ impl Supervisor {
                     &input.attachments,
                     input.change.as_ref(),
                 )?;
+                if let Some(note) = &input.note {
+                    core.record_chat_message_note(&chat, &receipt.id, note)?;
+                }
                 let older = auto
                     && receipt.message.as_ref().is_some_and(|message| {
                         Self::older_input_waits(core, &chat, &message.id).unwrap_or(false)
@@ -1734,6 +1784,7 @@ impl Supervisor {
         if linked {
             self.refresh_context(ContextRefreshScope::LinkedInput);
         }
+        self.continue_state.cancel();
         if auto
             && self.stop_revision == stop_revision
             && runtime == self.runtime.as_ref().map(|runtime| runtime.generation)
@@ -1969,6 +2020,159 @@ impl Supervisor {
         Ok(())
     }
 
+    async fn continue_after_limit(&mut self) -> Result<(), HostError> {
+        if self.shutting_down || self.unattended.is_some() || self.lifecycle.serving().is_err() {
+            return Ok(());
+        }
+        self.recover_pending_storage().await?;
+        if self.journal.stop_pause_pending() || (self.saving() && self.queue_paused) {
+            let _ = self.wait_for_save_bounded().await;
+        }
+        let chat_id = self.chat_id.clone();
+        let (chat, queue) = self
+            .read_workspace_command(move |core| {
+                let chat = core.chat(&chat_id)?;
+                let queue = core.chat_queue(&chat_id)?;
+                Ok((chat, queue))
+            })
+            .await?;
+        if chat.trashed
+            || self.active.is_some()
+            || self.dispatching.is_some()
+            || self.unconfirmed_start.is_some()
+            || self.continue_state.sent
+        {
+            return Ok(());
+        }
+        if queue.iter().any(|message| !message.editing) {
+            if chat.queue_paused {
+                let chat_id = self.chat_id.clone();
+                let superseded = Arc::new(AtomicBool::new(false));
+                self.queue_resume_superseded = Some(superseded.clone());
+                let check = superseded.clone();
+                let result = self
+                    .write_workspace_command(move |core| {
+                        core.resume_chat_queue_if(&chat_id, || !check.load(Ordering::SeqCst))
+                    })
+                    .await;
+                self.queue_resume_superseded = None;
+                result?;
+                if superseded.load(Ordering::SeqCst) {
+                    return Ok(());
+                }
+            }
+            self.continue_state.prompt_pending = false;
+            self.continue_state.origin_pending = true;
+            self.queue_start = Some(QueueStart::Person);
+        } else {
+            self.continue_state.prompt_pending = true;
+            self.continue_state.origin_pending = true;
+        }
+        self.direct_held_after_off = false;
+        self.stop_pause_epoch = self.accepted_stop_epoch;
+        self.views.invalidate_live();
+        Ok(())
+    }
+
+    fn continue_prompt_if_due(&mut self, chat: &Chat) -> bool {
+        if !self.continue_state.prompt_pending {
+            return false;
+        }
+        if chat.trashed
+            || self.unattended.is_some()
+            || self.shutting_down
+            || self.active.is_some()
+            || self.dispatching.is_some()
+            || self.opening.is_some()
+            || self.unconfirmed_start.is_some()
+            || self.stop.is_some()
+            || !self.direct.is_empty()
+            || self.resend.is_some()
+            || self.continue_state.sent
+            || !self.commands.ordinary.is_empty()
+            || !self.commands.control.is_empty()
+        {
+            return false;
+        }
+        if self.problem.is_some() {
+            self.continue_failed("the session could not open");
+            return true;
+        }
+        let Some(runtime) = &self.runtime else {
+            let (session, origin, preamble) = native_session(chat);
+            self.open(chat, session, origin, preamble, None);
+            return true;
+        };
+        if runtime.execution_folder != chat.execution_folder {
+            return false;
+        }
+        let (handle, generation) = (runtime.handle.clone(), runtime.generation);
+        self.continue_state.prompt_pending = false;
+        self.continue_state.sent = true;
+        self.continue_state.count += 1;
+        let attempt = format!("continue-{}", self.continue_state.count);
+        self.dispatching = Some(Dispatch {
+            attempt: attempt.clone(),
+            generation,
+            starts_turn: true,
+            early_rejection: None,
+            preamble: None,
+            finished: Vec::new(),
+        });
+        let submission = Submission {
+            submission: SubmissionId(attempt),
+            generation,
+            kind: SubmissionKind::StartTurn,
+            text: "Continue where you left off.".to_owned(),
+            attachments: Vec::new(),
+            context: Vec::new(),
+        };
+        let done = self.done.clone();
+        tokio::spawn(async move {
+            let attempt_id = submission.submission.0.clone();
+            let outcome = timeout(
+                HARNESS_CALL_TIMEOUT,
+                handle.submit_with_admission(submission, None),
+            )
+            .await
+            .ok();
+            let _ = done.send(Done::Dispatched {
+                attempt_id,
+                outcome,
+            });
+        });
+        true
+    }
+
+    fn continue_failed(&mut self, detail: &str) {
+        self.continue_state.cancel();
+        self.notice(format!(
+            "ticketd could not continue this Chat after the usage limit reset: {detail}"
+        ));
+    }
+
+    fn on_continue_dispatched(&mut self, attempt: String, current: bool, outcome: DispatchOutcome) {
+        match outcome {
+            DispatchOutcome::NotSent(refusal) => self.continue_failed(refusal.reason()),
+            DispatchOutcome::Rejected { reason } => self.continue_failed(&reason),
+            DispatchOutcome::Written => {
+                if current && self.active.is_none() && self.continue_state.sent {
+                    self.unconfirmed_start = Some(attempt);
+                    self.unconfirmed_deadline =
+                        Some(Instant::now() + DELIVERY_CONFIRMATION_TIMEOUT);
+                }
+            }
+            DispatchOutcome::Acknowledged { turn } => {
+                if current {
+                    let mut observations = Vec::new();
+                    self.turn(&turn, &mut observations);
+                    self.record_if_any(observations);
+                }
+            }
+            DispatchOutcome::UnknownAfterLoss => self.continue_state.cancel(),
+        }
+    }
+
     fn supersede_queue_resume(&self) {
         if let Some(superseded) = &self.queue_resume_superseded {
             superseded.store(true, Ordering::SeqCst);
@@ -2046,6 +2250,8 @@ impl Supervisor {
         }
         self.discard_held_direct();
         self.prepared_queue_edits.remove(&message_id);
+        self.continue_state.cancel();
+        self.clear_continue_at_if_set().await;
         let input = self.pending_input(&queued);
         match self
             .direct
@@ -2145,6 +2351,8 @@ impl Supervisor {
     }
 
     async fn stop_requested(&mut self, write_in_progress: bool) -> Result<(), HostError> {
+        self.continue_state.cancel();
+        self.clear_continue_at_if_set().await;
         // A claimed write may add input after an otherwise empty queue is inspected.
         let pause_queue = write_in_progress || !self.stop_finds_it_working_at_rest().await;
         let wait_for_pause = pause_queue && !self.journal.waiting_for_admission();
@@ -2282,6 +2490,10 @@ impl Supervisor {
     /// harness has it stays unknown, so it is recorded as uncertain for the person to
     /// decide about; later evidence from this runtime can still settle it.
     fn delivery_unconfirmed(&mut self, attempt_id: String) {
+        if is_continue_attempt(&attempt_id) {
+            self.continue_failed("the harness did not confirm receiving it in time");
+            return;
+        }
         if is_wake(&attempt_id) {
             self.wake_failed("the harness did not confirm receiving it in time");
             return;
@@ -2606,7 +2818,7 @@ impl Supervisor {
         let generation = RuntimeGeneration(NEXT_RUNTIME_GENERATION.fetch_add(1, Ordering::Relaxed));
         let native_session = match &session {
             SessionStart::Resume(id) => Some(id.clone()),
-            SessionStart::New => None,
+            SessionStart::New | SessionStart::Branch { .. } => None,
         };
         let mut request = OpenRequest {
             generation,
@@ -3254,6 +3466,7 @@ impl Supervisor {
                 if !is_refusal(&error)
                     && (!self.direct.is_empty()
                         || self.queue_start.is_some()
+                        || self.continue_state.prompt_pending
                         || self.resend.is_some()
                         || (idle && self.runtime.is_some() && self.unattended.is_none()))
                 {
@@ -3273,6 +3486,7 @@ impl Supervisor {
             self.direct.clear();
             self.prepared_queue_edits.clear();
             self.resend = None;
+            self.continue_state.cancel();
             return;
         }
         let folder_changed = self
@@ -3334,8 +3548,10 @@ impl Supervisor {
                         let Some(message) = queue.into_iter().find(|message| !message.editing)
                         else {
                             self.queue_start = None;
-                            // Nothing of the person's to send: tell the main agent what finished.
-                            self.wake_if_due(&chat);
+                            // Nothing of the person's to send: continue after a limit reset or wake for sub-agents.
+                            if !self.continue_prompt_if_due(&chat) {
+                                self.wake_if_due(&chat);
+                            }
                             return;
                         };
                         if self.prepared_queue_edits.contains(&message.id) {
@@ -3374,7 +3590,9 @@ impl Supervisor {
                 if chat.queue_paused {
                     self.queue_start = None;
                 }
-                self.wake_if_due(&chat);
+                if !self.continue_prompt_if_due(&chat) {
+                    self.wake_if_due(&chat);
+                }
                 return;
             };
             // A run's supervisor may only send its own Prompt. This also holds
@@ -4392,6 +4610,10 @@ impl Supervisor {
         if current && codex_unavailable {
             self.require_codex_reopen();
         }
+        if is_continue_attempt(&attempt_id) {
+            self.on_continue_dispatched(attempt_id, current, outcome);
+            return;
+        }
         if is_wake(&attempt_id) {
             self.on_wake_dispatched(attempt_id, current, outcome);
             return;
@@ -4597,15 +4819,17 @@ impl Supervisor {
         if self.active.is_some() {
             return None;
         }
-        // The first turn after ticketd's wake message is the one that message started.
-        let origin = origin.or_else(|| {
-            self.sub_agents
-                .take_wake_origin()
-                .map(|sub_agent| TurnOrigin {
-                    by: TurnStarter::Ticketd,
-                    sub_agent,
-                })
-        });
+        // The first turn after ticketd's continuation or wake message is the one that message started.
+        let origin = origin
+            .or_else(|| self.continue_state.take_origin())
+            .or_else(|| {
+                self.sub_agents
+                    .take_wake_origin()
+                    .map(|sub_agent| TurnOrigin {
+                        by: TurnStarter::Ticketd,
+                        sub_agent,
+                    })
+            });
         runtime.turns.insert(native.0.clone());
         if origin.is_none()
             && let Some(unattended) = &self.unattended
@@ -4620,6 +4844,7 @@ impl Supervisor {
                 by: match origin.by {
                     TurnStarter::Harness => ChatTurnStarter::Harness,
                     TurnStarter::Ticketd => ChatTurnStarter::Ticketd,
+                    TurnStarter::TicketdContinue => ChatTurnStarter::TicketdContinue,
                 },
                 sub_agent: origin.sub_agent.as_ref().map(|agent| agent.0.clone()),
             }),
@@ -4646,7 +4871,7 @@ impl Supervisor {
         turn_id: String,
         observations: &mut Vec<ChatObservation>,
     ) {
-        if is_wake(&attempt_id) {
+        if is_wake(&attempt_id) || is_continue_attempt(&attempt_id) {
             // ticketd's own message has no stored message to settle.
             return;
         }
@@ -4699,7 +4924,8 @@ impl Supervisor {
                 if unconfirmed {
                     self.unconfirmed_start = None;
                 }
-                if is_wake(&attempt_id) {
+                if is_wake(&attempt_id) || is_continue_attempt(&attempt_id) {
+                    let is_continue = is_continue_attempt(&attempt_id);
                     // ticketd's own message: no stored message to settle, only its turn.
                     match evidence {
                         DeliveryEvidence::Acknowledged { turn }
@@ -4709,7 +4935,11 @@ impl Supervisor {
                         }
                         DeliveryEvidence::Rejected { reason } => {
                             if self.active.is_none() {
-                                self.wake_failed(&reason);
+                                if is_continue {
+                                    self.continue_failed(&reason);
+                                } else {
+                                    self.wake_failed(&reason);
+                                }
                             }
                         }
                     }
@@ -4751,6 +4981,15 @@ impl Supervisor {
             EventKind::TurnStarted { turn, origin } => {
                 self.turn_by(&turn, origin, &mut observations);
                 self.record(observations);
+            }
+            EventKind::TurnBranchPoint { turn, branch_point } => {
+                if let Some(turn_id) = self.turn(&turn, &mut observations) {
+                    observations.push(ChatObservation::TurnBranchPoint {
+                        turn_id,
+                        branch_point_id: branch_point,
+                    });
+                    self.record(observations);
+                }
             }
             EventKind::TextDelta { turn, item, text } => {
                 let Some(turn_id) = self.turn(&turn, &mut observations) else {
@@ -5659,6 +5898,7 @@ mod tests {
                 mode: SendMode::Auto,
                 attachments: Vec::new(),
                 change: None,
+                note: None,
                 reply,
             })
             .await
@@ -5694,6 +5934,7 @@ mod tests {
                     mode: SendMode::Auto,
                     attachments: Vec::new(),
                     change: None,
+                    note: None,
                     reply,
                 })
                 .await
@@ -6287,6 +6528,7 @@ mod tests {
             text: "one queued input".into(),
             attachments: Vec::new(),
             change: None,
+            note: None,
         });
         let first = input.clone();
         let pending = tokio::spawn(async move {
@@ -6342,6 +6584,7 @@ mod tests {
                     text: text.to_owned(),
                     attachments: Vec::new(),
                     change: None,
+                    note: None,
                 }),
             )
             .await
@@ -7625,6 +7868,7 @@ mod tests {
                     text: "keep this".into(),
                     attachments: Vec::new(),
                     change: None,
+                    note: None,
                 }),
             )
             .await
@@ -8896,6 +9140,190 @@ mod tests {
                     .live()
                     .get(&start.chat_id)
                     .is_some_and(|live| live.problem.is_some())
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn continue_after_limit_sends_prompt_preserving_full_access_and_marks_turn_origin() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace_path = dir.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&workspace_path).unwrap();
+        let chat = workspace
+            .create_chat(
+                None,
+                ticketd_core::NewChat {
+                    title: None,
+                    harness: "claude-code".into(),
+                    execution_folder: dir.path().to_string_lossy().into_owned(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        workspace
+            .set_chat_effective_settings(
+                &chat.id,
+                &serde_json::json!({ "permission": "full" }).to_string(),
+            )
+            .unwrap();
+        drop(workspace);
+
+        let fake = FakeAdapter::claude();
+        let host = crate::ChatHost::new(
+            Arc::new(move || WorkspaceSession::for_file(&workspace_path)?.workspace()),
+            vec![Arc::new(fake.clone())],
+        )
+        .unwrap();
+        host.continue_after_limit(&chat.id).await.unwrap();
+        timeout(Duration::from_secs(5), fake.wait_for_submissions(1))
+            .await
+            .unwrap();
+        let sent: Vec<Submission> = fake
+            .written()
+            .into_iter()
+            .filter_map(|command| match command {
+                Written::Submit(submission) => Some(submission),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].submission.0.starts_with("continue-"));
+        assert_eq!(sent[0].text, "Continue where you left off.");
+        assert_eq!(
+            host.workspace()
+                .unwrap()
+                .chat(&chat.id)
+                .unwrap()
+                .effective_settings
+                .as_deref(),
+            Some(r#"{"permission":"full"}"#)
+        );
+        // No user message row is saved for the continuation prompt.
+        let snapshot = host
+            .workspace()
+            .unwrap()
+            .chat_snapshot(&chat.id, 20)
+            .unwrap();
+        assert!(!snapshot.items.iter().any(
+            |item| matches!(item, ChatItem::Message(m) if m.role == ticketd_core::ChatRole::User)
+        ));
+        // When the turn starts, its origin records TicketdContinue.
+        fake.emit(EventKind::TurnStarted {
+            turn: NativeTurnId::new("cont-1"),
+            origin: None,
+        })
+        .await;
+        timeout(Duration::from_secs(5), async {
+            while !host
+                .workspace()
+                .unwrap()
+                .chat_snapshot(&chat.id, 20)
+                .unwrap()
+                .items
+                .iter()
+                .any(|item| {
+                    matches!(
+                        item,
+                        ChatItem::Turn(t)
+                            if t.origin
+                                .as_ref()
+                                .is_some_and(|o| o.by == ChatTurnStarter::TicketdContinue)
+                    )
+                })
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn continue_after_limit_sends_queued_messages_and_idle_stop_clears_schedule() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace_path = dir.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&workspace_path).unwrap();
+        let chat = workspace
+            .create_chat(
+                None,
+                ticketd_core::NewChat {
+                    title: None,
+                    harness: "claude-code".into(),
+                    execution_folder: dir.path().to_string_lossy().into_owned(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        workspace
+            .save_chat_input(Some("queued-1"), &chat.id, "Finish the patch")
+            .unwrap();
+        workspace.set_chat_queue_paused(&chat.id, true).unwrap();
+        // Idle Stop cancels continue_at even though nothing is running.
+        workspace
+            .set_chat_continue_at(&chat.id, Some("2099-01-01T00:00:00Z"))
+            .unwrap();
+        drop(workspace);
+
+        let fake = FakeAdapter::claude();
+        let host = crate::ChatHost::new(
+            Arc::new(move || WorkspaceSession::for_file(&workspace_path)?.workspace()),
+            vec![Arc::new(fake.clone())],
+        )
+        .unwrap();
+        host.stop(&chat.id).await.unwrap();
+        assert_eq!(
+            host.workspace()
+                .unwrap()
+                .chat(&chat.id)
+                .unwrap()
+                .continue_at,
+            None
+        );
+
+        host.continue_after_limit(&chat.id).await.unwrap();
+        timeout(Duration::from_secs(5), fake.wait_for_submissions(1))
+            .await
+            .unwrap();
+        let sent: Vec<Submission> = fake
+            .written()
+            .into_iter()
+            .filter_map(|command| match command {
+                Written::Submit(submission) => Some(submission),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sent.len(), 1);
+        assert!(!sent[0].submission.0.starts_with("continue-"));
+        assert_eq!(sent[0].text, "Finish the patch");
+
+        fake.emit(EventKind::TurnStarted {
+            turn: NativeTurnId::new("cont-queued-1"),
+            origin: None,
+        })
+        .await;
+        timeout(Duration::from_secs(5), async {
+            while !host
+                .workspace()
+                .unwrap()
+                .chat_snapshot(&chat.id, 20)
+                .unwrap()
+                .items
+                .iter()
+                .any(|item| {
+                    matches!(
+                        item,
+                        ChatItem::Turn(t)
+                            if t.origin
+                                .as_ref()
+                                .is_some_and(|o| o.by == ChatTurnStarter::TicketdContinue)
+                    )
+                })
             {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
