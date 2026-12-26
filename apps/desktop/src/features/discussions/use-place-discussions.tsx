@@ -243,7 +243,8 @@ export function usePlaceDiscussions({
     toggle.current?.focus();
   };
   const toggleOpen = () => {
-    setOpen(!open);
+    if (open) hide();
+    else setOpen(true);
     setView(null);
     setPicking(false);
   };

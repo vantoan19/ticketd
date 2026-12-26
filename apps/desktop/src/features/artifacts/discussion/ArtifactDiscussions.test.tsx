@@ -420,7 +420,7 @@ describe("Artifact discussions", () => {
     );
   });
 
-  test("closing the panel ends a move, so the next place is a new comment", async () => {
+  test("closing the panel ends a move, so the next place never moves it", async () => {
     const user = userEvent.setup();
     listed(discussion("d1", "Which size?", {}, PASSAGE));
     render(<Harness version={2} places="html" />);
@@ -431,7 +431,9 @@ describe("Artifact discussions", () => {
     await user.click(screen.getByRole("button", { name: "Pick in report" }));
 
     expect(discussions.relocateArtifact).not.toHaveBeenCalled();
-    await screen.findByLabelText("New comment");
+    await openPanel(user);
+    await screen.findByText("Pinned to v1");
+    expect(screen.queryByText("Choose a new location")).toBeNull();
   });
 
   test("a narrow window shows the preview to pick on, then the thread", async () => {
