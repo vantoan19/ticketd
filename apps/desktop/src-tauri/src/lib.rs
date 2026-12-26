@@ -148,10 +148,7 @@ pub enum MainObjectOwner {
 impl MainObjectOwner {
     pub(crate) fn id(&self) -> &str {
         match self {
-            Self::Chat { id }
-            | Self::Ticket { id }
-            | Self::Plan { id }
-            | Self::Board { id } => id,
+            Self::Chat { id } | Self::Ticket { id } | Self::Plan { id } | Self::Board { id } => id,
         }
     }
 

@@ -50,10 +50,9 @@ impl BrowserOwner {
     pub(crate) fn host_window_label(&self) -> &str {
         match self {
             Self::Scratch { id } => id,
-            Self::Chat { .. }
-            | Self::Ticket { .. }
-            | Self::Plan { .. }
-            | Self::Board { .. } => MAIN_WINDOW_LABEL,
+            Self::Chat { .. } | Self::Ticket { .. } | Self::Plan { .. } | Self::Board { .. } => {
+                MAIN_WINDOW_LABEL
+            }
         }
     }
 
