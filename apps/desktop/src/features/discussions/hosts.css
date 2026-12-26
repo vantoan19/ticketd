@@ -31,7 +31,10 @@
 
 /* "Play from here" and "Show place" belong to the quote above, not to the first message. */
 .discussion-location:not(:empty) {
-  margin-bottom: 12px;
+  margin-bottom: 16px;
+}
+.discussion-quote-row:has(+ .discussion-location:not(:empty)) {
+  margin-bottom: 4px;
 }
 
 /* Inside the column, the counts stay over the paragraphs that come after them. */

@@ -22,6 +22,7 @@ import {
   useRequestAnswer,
 } from "@/features/chats/use-request-answer";
 import { useChat } from "@/features/chats/use-chats";
+import { useOpenSource } from "@/features/discussions/open-source";
 import { compactAgo, formatTime } from "@/lib/format";
 import "@/features/agents/requests.css";
 
@@ -49,6 +50,8 @@ export function RequestDetail({
 }) {
   const { snapshot, error, retry } = useChat(item.chatId);
   const openItem = useOpenItem(go);
+  // A Ticket opens from the shell, which these pages are not handed.
+  const source = useOpenSource(undefined);
   // Newest first: the last message and what still waits are what matter.
   const items = [...(snapshot?.items ?? [])].reverse();
   const asked = items.find((entry) => entry.kind === "user");
@@ -73,6 +76,12 @@ export function RequestDetail({
   useEffect(() => {
     if (arrived) heading.current?.focus();
   }, [arrived]);
+  const answeredIn =
+    item.group !== "needs" &&
+    item.work &&
+    source.canOpen(item.work.source.kind, item.work.ticket_reference)
+      ? item.work
+      : null;
   const quote = item.work?.passage ?? item.work?.title;
   const question = item.work?.question ?? asked?.text;
   const askedAt = item.work?.asked_at ?? asked?.at;
@@ -196,15 +205,29 @@ export function RequestDetail({
                 </section>
               )}
               <div className="agent-request-go">
-                <Button size="control" onClick={() => openItem(item)}>
-                  {item.group === "needs"
-                    ? "Review in Chat"
-                    : "Continue in Chat"}
+                <Button
+                  size="control"
+                  onClick={() =>
+                    answeredIn
+                      ? source.open(
+                          answeredIn.source,
+                          answeredIn.request.discussion_id,
+                          answeredIn.ticket_reference,
+                        )
+                      : openItem(item)
+                  }
+                >
+                  {answeredIn
+                    ? "Open discussion"
+                    : item.group === "needs"
+                      ? "Review in Chat"
+                      : "Continue in Chat"}
                   <DesktopIcon name="ArrowRight" data-icon="inline-end" />
                 </Button>
               </div>
             </>
           )}
+          {source.viewer}
         </div>
       </div>
     </section>

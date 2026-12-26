@@ -389,7 +389,9 @@ function RecipientPicker({
                 </CommandItem>
               </CommandGroup>
               <CommandSeparator />
-              <CommandGroup heading="Ask an Agent">
+              <CommandGroup
+                heading={agent ? "Ask another Agent" : "Ask an Agent"}
+              >
                 {agents.map((candidate) => (
                   <CommandItem
                     key={candidate.id}

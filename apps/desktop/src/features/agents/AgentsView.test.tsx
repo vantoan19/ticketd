@@ -14,6 +14,7 @@ import { SETTLE_MS } from "@/features/agents/use-deliberate-press";
 import type { Agent, AgentHome } from "@/features/agents/client";
 import { ChatClientContext } from "@/features/chats/client";
 import { ChatProvider } from "@/features/chats/ChatProvider";
+import { DocumentNavigation } from "@/features/documents/navigation";
 import {
   chatState,
   createMockChatClient,
@@ -27,6 +28,7 @@ const bridge = vi.hoisted(() => ({
   home: {} as Record<string, unknown>,
   proposals: [] as unknown[],
   agentChats: [] as unknown[],
+  work: [] as unknown[],
   calls: [] as [string, unknown][],
 }));
 
@@ -39,6 +41,7 @@ vi.mock("@tauri-apps/api/core", () => {
       if (command === "agent_home") return bridge.home;
       if (command === "proposal_list") return bridge.proposals;
       if (command === "agent_chats") return bridge.agentChats;
+      if (command === "agent_work") return bridge.work;
       if (command === "automation_agent_delete") {
         bridge.agents = [];
         return null;
@@ -118,6 +121,7 @@ beforeEach(() => {
   bridge.home = noHome;
   bridge.proposals = [];
   bridge.agentChats = [];
+  bridge.work = [];
   bridge.calls = [];
 });
 afterEach(() => {
@@ -573,4 +577,47 @@ test("a press from assistive technology answers once the buttons have settled", 
   wait(1);
   fireEvent.click(next, { detail: 0 });
   await waitFor(() => expect(answer).toHaveBeenCalledTimes(2));
+});
+
+test("an answered discussion question opens its discussion", async () => {
+  const openDocument = vi.fn();
+  bridge.work = [
+    {
+      request: {
+        id: "q1",
+        discussion_id: "d1",
+        agent_id: "a1",
+        agent_name: "Scout",
+        chat_id: "c1",
+        question_entry_id: "e1",
+        answer_entry_id: "e2",
+        message_id: "m1",
+        state: "answered",
+        resumable: false,
+      },
+      question: "Is this safe?",
+      asked_at: "2026-09-01T10:00:00Z",
+      source: { kind: "document", id: "doc-1" },
+      title: "Payment retries",
+      ticket_reference: null,
+      passage: null,
+    },
+  ];
+  render(
+    <TestReads>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <DocumentNavigation value={openDocument}>
+            <AgentsView route={{ page: "requests" }} />
+          </DocumentNavigation>
+        </ChatProvider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Open discussion" }),
+  );
+
+  expect(openDocument).toHaveBeenCalledWith("doc-1");
 });
