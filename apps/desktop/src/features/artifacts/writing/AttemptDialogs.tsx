@@ -154,7 +154,7 @@ export function NewerDialog({
             void save({ kind: "onto", version_id: view.current_version_id })
           }
         >
-          <DesktopIcon name="Check" />
+          <DesktopIcon name="History" />
           Apply to current v{view.current_number}
         </Button>
       </div>

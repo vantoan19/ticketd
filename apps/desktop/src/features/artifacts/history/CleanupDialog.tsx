@@ -63,6 +63,10 @@ export function CleanupDialog({
       return base === null ? `v${row.number}` : `the draft based on v${base}`;
     });
   const ids = chosen.map((row) => row.version_id);
+  /** Every version is protected, so there is nothing to continue to. */
+  const nothing =
+    cleanup.value !== undefined &&
+    rows.every((row) => row.status !== "eligible");
   const key = ids.join(" ");
   useEffect(() => {
     if (!confirming) return;
@@ -108,9 +112,9 @@ export function CleanupDialog({
           ? `Remove ${plural(names.length, "version")}?`
           : "Clean up old versions"
       }
-      primaryLabel={confirming ? "Remove" : "Continue"}
+      primaryLabel={confirming ? "Remove" : nothing ? null : "Continue"}
       primaryVariant={confirming ? "destructive" : "default"}
-      cancelLabel={confirming ? "Keep versions" : "Cancel"}
+      cancelLabel={confirming ? "Keep versions" : nothing ? "Close" : "Cancel"}
       blockedReason={chosen.length ? null : ""}
       busy={busy}
       error={

@@ -48,6 +48,7 @@ function LinkStop({
 }) {
   const shell = {
     open: true,
+    variant: "centered",
     size: "sm",
     blockedReason: null as string | null,
     onOpenChange: (open: boolean) => !open && onClose(),
@@ -57,7 +58,8 @@ function LinkStop({
       <DialogShell
         {...shell}
         title="Open Artifact"
-        primaryLabel="Close"
+        primaryLabel={null}
+        cancelLabel="Close"
         onSubmit={onClose}
       >
         <div className="artifact-modal">
@@ -77,11 +79,10 @@ function LinkStop({
       <DialogShell
         {...shell}
         title="Version removed"
-        primaryLabel={
-          current_version_id === target.version_id
-            ? "Close"
-            : "Open current version"
-        }
+        // Nothing newer to open: the dialog only closes.
+        {...(current_version_id === target.version_id
+          ? { primaryLabel: null, cancelLabel: "Close" }
+          : { primaryLabel: "Open current version" })}
         onSubmit={() => {
           if (current_version_id !== target.version_id)
             onOpen({ id, version: null });
@@ -97,7 +98,8 @@ function LinkStop({
     <DialogShell
       {...shell}
       title="Artifact not found"
-      primaryLabel="Close"
+      primaryLabel={null}
+      cancelLabel="Close"
       onSubmit={onClose}
     >
       <p className="artifact-dialog-text artifact-modal">

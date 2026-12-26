@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type RefObject } from "react";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
@@ -55,6 +55,10 @@ export function OlderDialog({
   onOpen: (id: string) => void;
 }) {
   const read = useRead(olderFilesRead, null);
+  // The loading dialog is replaced by the review, so hold who opened it.
+  const [opener] = useState(() => ({
+    current: document.activeElement as HTMLElement | null,
+  }));
   if (!read.value)
     return (
       <DialogShell
@@ -63,7 +67,9 @@ export function OlderDialog({
         variant="centered"
         size="sm"
         title="Review older files"
-        primaryLabel="Close"
+        returnFocus={opener}
+        primaryLabel={null}
+        cancelLabel="Close"
         blockedReason={null}
         onSubmit={onClose}
       >
@@ -76,15 +82,24 @@ export function OlderDialog({
         </div>
       </DialogShell>
     );
-  return <Review files={read.value} onClose={onClose} onOpen={onOpen} />;
+  return (
+    <Review
+      files={read.value}
+      opener={opener}
+      onClose={onClose}
+      onOpen={onOpen}
+    />
+  );
 }
 
 function Review({
   files,
+  opener,
   onClose,
   onOpen,
 }: {
   files: ArtifactOlderFiles;
+  opener: RefObject<HTMLElement | null>;
   onClose: () => void;
   onOpen: (id: string) => void;
 }) {
@@ -172,6 +187,7 @@ function Review({
     title: "Review older files",
     variant: "centered",
     size: "sm",
+    returnFocus: opener,
     onOpenChange: (open: boolean) => !open && onClose(),
     busy,
     error: failure && <FailureAlert size="compact" failure={failure} />,
