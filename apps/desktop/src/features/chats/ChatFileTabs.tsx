@@ -12,6 +12,7 @@ import {
   FileText,
   Globe,
   Image,
+  MessageSquare,
   Terminal,
   X,
 } from "@/lib/icons";
@@ -40,6 +41,7 @@ const icons = {
   terminal: Terminal,
   browser: Globe,
   file: File,
+  chat: MessageSquare,
 } satisfies Record<TabTarget["kind"], typeof File>;
 // The tab bar is 40px with a 2px underline under the current tab (T-UB609 r2).
 const tabClass =

@@ -10,7 +10,7 @@ export const TABS_PANEL_WIDTH_STORAGE_KEY = "ticketd.tabs-panel.width.v1";
 export const TABS_PANEL_OPEN_STORAGE_KEY = "ticketd.tabs-panel.open.v1";
 export const TABS_OBJECT_STORAGE_PREFIX = "ticketd.tabs-panel.object.v1:";
 
-export type MainObjectKind = "chat" | "ticket" | "plan";
+export type MainObjectKind = "chat" | "ticket" | "plan" | "board";
 
 /** Stable device-local storage key segment for one main object (`chat:<id>`, `ticket:<ref>`, `plan:<id>`). */
 export function mainObjectKey(kind: MainObjectKind, id: string): string {

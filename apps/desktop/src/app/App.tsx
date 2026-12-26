@@ -157,6 +157,7 @@ import {
   createRecordTabExtension,
   useRunningTerminalOwners,
   useMainObjectTabs,
+  type MainObjectTabsExtensions,
   type RecordTabTarget,
 } from "@/features/tabs";
 import { useNativeTabsShortcut } from "@/features/tabs/use-tabs-shortcuts";
@@ -200,6 +201,16 @@ const Whiteboards = lazyView(() =>
     (module) => module.Whiteboards,
   ),
 );
+const ChatTabStage = lazyView(() =>
+  import("@/features/chats/ChatTabStage").then((module) => module.ChatTabStage),
+);
+const renderChatTab: NonNullable<
+  NonNullable<NonNullable<MainObjectTabsExtensions["stageRenderers"]>>["chat"]
+> = ({ owner, tab, active, store }) =>
+  // Only the tab on screen is mounted: a hidden Chat holds no keys or layers.
+  tab.kind === "chat" && active ? (
+    <ChatTabStage tab={tab} store={store} boardName={owner.label ?? "Board"} />
+  ) : null;
 const Inbox = lazyView(() =>
   import("@/features/tickets/Inbox").then((module) => module.Inbox),
 );
@@ -1392,6 +1403,7 @@ function AppContent() {
       stageRenderers: {
         ...mainObjectTabs.extensions.stageRenderers,
         ...recordExtension.stageRenderers,
+        chat: renderChatTab,
       },
     };
   }, [mainObjectTabs.extensions, projects, plans, promoteRecord]);

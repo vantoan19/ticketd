@@ -1,6 +1,6 @@
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { useRef } from "react";
+import { useRef, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -35,6 +35,8 @@ export type TabsPlusMenuProps = {
   /** Injectable folder chooser for tests; defaults to `@tauri-apps/plugin-dialog`. */
   chooseFolder?: (() => Promise<string | null>) | undefined;
   disabled?: boolean | undefined;
+  /** Rows over Terminal. Their choice keeps the focus it moves. */
+  leading?: ReactNode;
 };
 
 /**
@@ -50,6 +52,7 @@ export function TabsPlusMenu({
   defaultFolder,
   chooseFolder,
   disabled = false,
+  leading,
 }: TabsPlusMenuProps) {
   const keepOpenedFocusRef = useRef(false);
   const detectedBrowserSupport = useBrowserSupported(
@@ -91,13 +94,23 @@ export function TabsPlusMenu({
       <DropdownMenuContent
         align="end"
         sideOffset={6}
-        className="min-w-55"
+        className={leading ? "w-64" : "min-w-55"}
         onCloseAutoFocus={(event) => {
           if (!keepOpenedFocusRef.current) return;
           keepOpenedFocusRef.current = false;
           event.preventDefault();
         }}
       >
+        {leading && (
+          <div
+            className="contents"
+            onClickCapture={() => {
+              keepOpenedFocusRef.current = true;
+            }}
+          >
+            {leading}
+          </div>
+        )}
         <DropdownMenuItem
           onSelect={() => {
             keepOpenedFocusRef.current = true;

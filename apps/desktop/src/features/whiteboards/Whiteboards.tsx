@@ -22,6 +22,7 @@ import {
   useStatusLine,
   useStatusLineInset,
 } from "@/components/ui/use-status-line";
+import { MainObjectHeaderControls } from "@/features/tabs/MainObjectWorkspace";
 import {
   defaultQuickCaptureClient,
   shortcutTokens,
@@ -49,6 +50,7 @@ import {
 } from "./api";
 import { BoardField, Sheet, type Writing } from "./NoteEditors";
 import { BoardChrome, type Tool } from "./BoardChrome";
+import { useBoardTabs } from "./BoardTabs";
 import {
   estimatedHeight,
   fitView,
@@ -127,7 +129,17 @@ function Page({ board, onBoard, active, target }: Props) {
   const list = changes.list;
 
   const [bodyRef, body] = useElementSize<HTMLDivElement>();
-  const size = padSize(body.w);
+  // The pane with its Tabs: how narrow the window is, whatever they take.
+  const [frameRef, frame] = useElementSize<HTMLDivElement>();
+  const main = useRef<HTMLDivElement>(null);
+  const tabs = useBoardTabs({
+    boardId,
+    name,
+    active: active && open,
+    width: frame.w,
+    mainRef: main,
+  });
+  const size = padSize(frame.w || body.w);
   const slim = size === "slim";
   const cardSeat = useMemo(() => padSeat(list, size), [list, size]);
   // A named board opens at its origin; Scratchpad where its card shows it.
@@ -412,6 +424,7 @@ function Page({ board, onBoard, active, target }: Props) {
     if (
       event.defaultPrevented ||
       target.closest?.(typing) ||
+      target.closest?.("[data-tabs-panel]") ||
       target.closest?.(overlays)
     )
       return;
@@ -425,11 +438,11 @@ function Page({ board, onBoard, active, target }: Props) {
     else void put(text!);
   });
   useEffect(() => {
-    if (!active || !open) return;
+    if (!active || !open || tabs.expanded) return;
     const listen = (event: ClipboardEvent) => pasted(event);
     window.addEventListener("paste", listen);
     return () => window.removeEventListener("paste", listen);
-  }, [active, open]);
+  }, [active, open, tabs.expanded]);
   const pasteAt = async (at: { x: number; y: number }) => {
     // No clipboard to read, or nothing in it: an empty note to paste into.
     const text = await navigator.clipboard
@@ -557,7 +570,9 @@ function Page({ board, onBoard, active, target }: Props) {
 
   const keys = (event: KeyboardEvent) => {
     const from = event.target as HTMLElement;
-    if (event.defaultPrevented || from.closest?.(overlays)) return;
+    // The Tabs keep their own keys.
+    if (from.closest?.(`${overlays}, [data-tabs-panel]`)) return;
+    if (event.defaultPrevented) return;
     const mod = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
     const inField = Boolean(from.closest?.(typing));
@@ -664,11 +679,12 @@ function Page({ board, onBoard, active, target }: Props) {
   };
   const onKey = useEffectEvent(keys);
   useEffect(() => {
-    if (!active) return;
+    // Tabs that cover the board take its keys with them.
+    if (!active || tabs.expanded) return;
     const listen = (event: KeyboardEvent) => onKey(event);
     window.addEventListener("keydown", listen);
     return () => window.removeEventListener("keydown", listen);
-  }, [active]);
+  }, [active, tabs.expanded]);
 
   const written: Writing = {
     draft: writing.draft,
@@ -757,287 +773,299 @@ function Page({ board, onBoard, active, target }: Props) {
   };
   const renamed = renaming?.board === boardId ? renaming : null;
   return (
-    <>
-      {open ? (
-        <PaneHeader
-          title={name ?? ""}
-          {...(!scratchpad && {
-            titleEditor: renamed ? (
-              <input
-                className="wb-name"
-                aria-label="Board name"
-                autoFocus
-                value={renamed.name}
-                onFocus={(event) => event.target.select()}
-                onChange={(event) =>
-                  setRenaming({ board: boardId, name: event.target.value })
-                }
-                onBlur={saveName}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") saveName();
-                  else if (event.key === "Escape") {
-                    event.stopPropagation();
-                    setRenaming(null);
+    <div
+      ref={frameRef}
+      className="main-object-workspace"
+      data-tabs-expanded={tabs.expanded ? "" : undefined}
+      onFocus={tabs.rememberFocus}
+    >
+      <div ref={main} className="main-object-main" inert={tabs.expanded}>
+        {open ? (
+          <PaneHeader
+            title={name ?? ""}
+            {...(!scratchpad && {
+              titleEditor: renamed ? (
+                <input
+                  className="wb-name"
+                  aria-label="Board name"
+                  autoFocus
+                  value={renamed.name}
+                  onFocus={(event) => event.target.select()}
+                  onChange={(event) =>
+                    setRenaming({ board: boardId, name: event.target.value })
                   }
-                }}
-              />
-            ) : (
-              <h1
-                data-slot="pane-heading"
-                onDoubleClick={() =>
-                  setRenaming({ board: boardId, name: name ?? "" })
-                }
-              >
-                {name}
-              </h1>
-            ),
-          })}
-          count={notes.value && count > 0 && <Count>{count}</Count>}
-          leading={
-            <ReturnCrumb
-              origin="Whiteboards"
-              iconOnly={slim}
-              arrowSize={14}
-              onReturn={() => onBoard(null)}
-            />
-          }
-          actions={
-            <BoardActions compact={body.w < 620}>
-              <BoardMenuRows
-                onRename={
-                  scratchpad
-                    ? undefined
-                    : () => setRenaming({ board: boardId, name: name ?? "" })
-                }
-                onSelectAll={selectAll}
-                onCopy={copyLink}
-              />
-            </BoardActions>
-          }
-        />
-      ) : (
-        <PaneHeader
-          title="Whiteboards"
-          count={boards.value && <Count>{boards.value.length}</Count>}
-          actions={
-            <>
-              {/* Search, filters, the menu and new boards arrive with their tickets. */}
-              <IconButton label="Search whiteboards">
-                <DesktopIcon name="Search" />
-              </IconButton>
-              <IconButton label="Filter notes">
-                <DesktopIcon name="ListFilter" />
-              </IconButton>
-              <IconButton label="More">
-                <DesktopIcon name="MoreHorizontal" />
-              </IconButton>
-              <span className="wb-new">
-                <Button
-                  variant="default"
-                  size="sm"
-                  onClick={() => void newBoard()}
-                >
-                  <DesktopIcon name="Plus" size="inherit" />
-                  <span>New board</span>
-                </Button>
-              </span>
-            </>
-          }
-        />
-      )}
-      <div
-        className="wb-body"
-        ref={(node) => {
-          bodyRef.current = node;
-          pane.current = node;
-        }}
-        data-size={size}
-        data-plain={(open && !scratchpad) || undefined}
-        data-lift={lift ?? undefined}
-        data-glide={glide || undefined}
-        onFocus={(event) => {
-          const note = (event.target as HTMLElement).dataset.note;
-          if (note) setFocused(note);
-        }}
-        onDoubleClick={(event) => {
-          const target = event.target as HTMLElement;
-          if (!open || tool !== "select") return;
-          const note = target.closest<HTMLElement>(".wb-canvas [data-note]");
-          if (note) return beginEdit(note.dataset.note!);
-          if (!target.classList.contains("react-flow__pane")) return;
-          const at = point(event);
-          placeAt(at.x - 20, at.y - 22);
-        }}
-        onDragOver={(event) => {
-          if (open && event.dataTransfer.types.includes("Files"))
-            event.preventDefault();
-        }}
-        onDrop={(event) => {
-          if (!open || !event.dataTransfer.files.length) return;
-          if ((event.target as HTMLElement).closest(".wb-writer")) return;
-          event.preventDefault();
-          void putPictures([...event.dataTransfer.files], point(event));
-        }}
-      >
-        <div className="wb-gallery" ref={gallery}>
-          {failed?.failure ? (
-            <FailureState
-              failure={failed.failure}
-              onRetry={() => void failed.retry()}
-            />
-          ) : (
-            <>
-              <section
-                className="wb-pad"
-                aria-label={open ? `${name} notes` : "Scratchpad"}
-              >
-                <ContextMenuTarget
-                  label={
-                    !open
-                      ? "Scratchpad actions"
-                      : aimed.ids.length
-                        ? "Note actions"
-                        : "Board"
-                  }
-                  ring="card"
-                  onOpenChange={setMenuOpen}
-                  menu={
-                    open
-                      ? canvasMenu
-                      : () => (
-                          <CardMenuRows
-                            onOpen={() => openScratchpad()}
-                            onCopy={copyLink}
-                          />
-                        )
+                  onBlur={saveName}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") saveName();
+                    else if (event.key === "Escape") {
+                      event.stopPropagation();
+                      setRenaming(null);
+                    }
+                  }}
+                />
+              ) : (
+                <h1
+                  data-slot="pane-heading"
+                  onDoubleClick={() =>
+                    setRenaming({ board: boardId, name: name ?? "" })
                   }
                 >
-                  <div
-                    className="wb-desk"
-                    style={dots}
-                    onContextMenuCapture={open ? aim : undefined}
+                  {name}
+                </h1>
+              ),
+            })}
+            count={notes.value && count > 0 && <Count>{count}</Count>}
+            leading={
+              <ReturnCrumb
+                origin="Whiteboards"
+                iconOnly={slim}
+                arrowSize={14}
+                onReturn={() => onBoard(null)}
+              />
+            }
+            actions={
+              <BoardActions
+                compact={body.w < 620}
+                onStartChat={tabs.startChat}
+                controls={tabs.controls}
+              >
+                <BoardMenuRows
+                  onRename={
+                    scratchpad
+                      ? undefined
+                      : () => setRenaming({ board: boardId, name: name ?? "" })
+                  }
+                  onSelectAll={selectAll}
+                  onCopy={copyLink}
+                />
+              </BoardActions>
+            }
+          />
+        ) : (
+          <PaneHeader
+            title="Whiteboards"
+            count={boards.value && <Count>{boards.value.length}</Count>}
+            actions={
+              <>
+                {/* Search, filters, the menu and new boards arrive with their tickets. */}
+                <IconButton label="Search whiteboards">
+                  <DesktopIcon name="Search" />
+                </IconButton>
+                <IconButton label="Filter notes">
+                  <DesktopIcon name="ListFilter" />
+                </IconButton>
+                <IconButton label="More">
+                  <DesktopIcon name="MoreHorizontal" />
+                </IconButton>
+                <span className="wb-new">
+                  <Button
+                    variant="default"
+                    size="sm"
+                    onClick={() => void newBoard()}
                   >
-                    <NoteCanvas
-                      notes={drawn}
-                      view={shown}
-                      onView={setView}
-                      mode={open ? tool : "card"}
-                      aimed={
-                        menuOpen
-                          ? new Set(
-                              aimed.ids.filter((id) => !selection.has(id)),
-                            )
-                          : NONE
-                      }
-                      writer={writer}
-                      onPlace={(event) => {
-                        const at = point(event);
-                        placeAt(at.x - 120, at.y - 22);
-                      }}
-                      onShow={changes.show}
-                      onMoved={changes.commit}
-                      selection={selection}
-                      onSelection={setSelection}
-                      focused={focused}
-                      fresh={fresh}
-                      heights={heights}
-                      onHeights={(measured) =>
-                        setHeights((now) => new Map([...now, ...measured]))
-                      }
-                      onOpen={(noteId) => openScratchpad(noteId ?? undefined)}
-                    />
-                  </div>
-                </ContextMenuTarget>
-                {!open && (
-                  <>
-                    <div className="wb-label">
-                      <h2>Scratchpad</h2>
-                      {list.length > 0 && <Count>{list.length}</Count>}
-                      <span className="wb-fill" />
-                      <DropdownMenu>
-                        <span className="wb-pad-more">
-                          <DropdownMenuTrigger asChild>
-                            <IconButton
-                              label="Scratchpad actions"
-                              size="icon-compact"
-                            >
-                              <DesktopIcon name="MoreHorizontal" />
-                            </IconButton>
-                          </DropdownMenuTrigger>
-                        </span>
-                        <DropdownMenuContent align="end" className="w-64">
-                          <CardMenuRows
-                            onOpen={() => openScratchpad()}
-                            onCopy={copyLink}
-                          />
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                      <IconButton
-                        label="Open Scratchpad"
-                        tooltipLabel="Open"
-                        size="icon-compact"
-                        onClick={() => openScratchpad()}
-                      >
-                        <DesktopIcon name="Maximize2" />
-                      </IconButton>
-                    </div>
-                    <Sheet input={sheet} {...written} />
-                    {notes.value?.length === 0 && <CaptureHint />}
-                  </>
-                )}
-              </section>
-              {!open && (
-                <div className="wb-over">
-                  {boards.value?.length === 1 && (
-                    <div className="wb-none">
-                      <EmptyState
-                        icon={<DesktopIcon name="Whiteboard" size={20} />}
-                        title="Give an idea its own board"
-                        description="Group notes, connect them and think them through in Chat."
-                      />
-                    </div>
-                  )}
-                  {previews.value && previews.value.length > 0 && (
-                    <BoardCards
-                      boards={previews.value}
-                      size={size}
-                      onOpen={openNamed}
-                      onRename={renameBoard}
-                      onCopy={copyBoardLink}
-                    />
-                  )}
-                </div>
-              )}
-            </>
-          )}
-        </div>
-        {open && !failed && (
-          <BoardChrome
-            tool={tool}
-            onTool={setTool}
-            undo={undo}
-            zoom={shown.z}
-            slim={slim}
-            onZoom={zoom}
-            onFit={fit}
-            empty={notes.value?.length === 0 && !editing}
-            selected={selected}
-            coloring={coloring}
-            onColoring={setColoring}
-            onColor={(color) => {
-              setColoring(false);
-              editOf([...selection], () => ({ color }));
-            }}
-            actions={noteActions([...selection])}
-            quiet={Boolean(editing)}
-            boxes={boxes}
-            view={shown}
-            size={body}
-            field={<BoardField key={boardId} input={field} {...written} />}
+                    <DesktopIcon name="Plus" size="inherit" />
+                    <span>New board</span>
+                  </Button>
+                </span>
+              </>
+            }
           />
         )}
+        <div
+          className="wb-body"
+          ref={(node) => {
+            bodyRef.current = node;
+            pane.current = node;
+          }}
+          data-size={size}
+          data-plain={(open && !scratchpad) || undefined}
+          data-lift={lift ?? undefined}
+          data-glide={glide || undefined}
+          onFocus={(event) => {
+            const note = (event.target as HTMLElement).dataset.note;
+            if (note) setFocused(note);
+          }}
+          onDoubleClick={(event) => {
+            const target = event.target as HTMLElement;
+            if (!open || tool !== "select") return;
+            const note = target.closest<HTMLElement>(".wb-canvas [data-note]");
+            if (note) return beginEdit(note.dataset.note!);
+            if (!target.classList.contains("react-flow__pane")) return;
+            const at = point(event);
+            placeAt(at.x - 20, at.y - 22);
+          }}
+          onDragOver={(event) => {
+            if (open && event.dataTransfer.types.includes("Files"))
+              event.preventDefault();
+          }}
+          onDrop={(event) => {
+            if (!open || !event.dataTransfer.files.length) return;
+            if ((event.target as HTMLElement).closest(".wb-writer")) return;
+            event.preventDefault();
+            void putPictures([...event.dataTransfer.files], point(event));
+          }}
+        >
+          <div className="wb-gallery" ref={gallery}>
+            {failed?.failure ? (
+              <FailureState
+                failure={failed.failure}
+                onRetry={() => void failed.retry()}
+              />
+            ) : (
+              <>
+                <section
+                  className="wb-pad"
+                  aria-label={open ? `${name} notes` : "Scratchpad"}
+                >
+                  <ContextMenuTarget
+                    label={
+                      !open
+                        ? "Scratchpad actions"
+                        : aimed.ids.length
+                          ? "Note actions"
+                          : "Board"
+                    }
+                    ring="card"
+                    onOpenChange={setMenuOpen}
+                    menu={
+                      open
+                        ? canvasMenu
+                        : () => (
+                            <CardMenuRows
+                              onOpen={() => openScratchpad()}
+                              onCopy={copyLink}
+                            />
+                          )
+                    }
+                  >
+                    <div
+                      className="wb-desk"
+                      style={dots}
+                      onContextMenuCapture={open ? aim : undefined}
+                    >
+                      <NoteCanvas
+                        notes={drawn}
+                        view={shown}
+                        onView={setView}
+                        mode={open ? tool : "card"}
+                        aimed={
+                          menuOpen
+                            ? new Set(
+                                aimed.ids.filter((id) => !selection.has(id)),
+                              )
+                            : NONE
+                        }
+                        writer={writer}
+                        onPlace={(event) => {
+                          const at = point(event);
+                          placeAt(at.x - 120, at.y - 22);
+                        }}
+                        onShow={changes.show}
+                        onMoved={changes.commit}
+                        selection={selection}
+                        onSelection={setSelection}
+                        focused={focused}
+                        fresh={fresh}
+                        heights={heights}
+                        onHeights={(measured) =>
+                          setHeights((now) => new Map([...now, ...measured]))
+                        }
+                        onOpen={(noteId) => openScratchpad(noteId ?? undefined)}
+                      />
+                    </div>
+                  </ContextMenuTarget>
+                  {!open && (
+                    <>
+                      <div className="wb-label">
+                        <h2>Scratchpad</h2>
+                        {list.length > 0 && <Count>{list.length}</Count>}
+                        <span className="wb-fill" />
+                        <DropdownMenu>
+                          <span className="wb-pad-more">
+                            <DropdownMenuTrigger asChild>
+                              <IconButton
+                                label="Scratchpad actions"
+                                size="icon-compact"
+                              >
+                                <DesktopIcon name="MoreHorizontal" />
+                              </IconButton>
+                            </DropdownMenuTrigger>
+                          </span>
+                          <DropdownMenuContent align="end" className="w-64">
+                            <CardMenuRows
+                              onOpen={() => openScratchpad()}
+                              onCopy={copyLink}
+                            />
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                        <IconButton
+                          label="Open Scratchpad"
+                          tooltipLabel="Open"
+                          size="icon-compact"
+                          onClick={() => openScratchpad()}
+                        >
+                          <DesktopIcon name="Maximize2" />
+                        </IconButton>
+                      </div>
+                      <Sheet input={sheet} {...written} />
+                      {notes.value?.length === 0 && <CaptureHint />}
+                    </>
+                  )}
+                </section>
+                {!open && (
+                  <div className="wb-over">
+                    {boards.value?.length === 1 && (
+                      <div className="wb-none">
+                        <EmptyState
+                          icon={<DesktopIcon name="Whiteboard" size={20} />}
+                          title="Give an idea its own board"
+                          description="Group notes, connect them and think them through in Chat."
+                        />
+                      </div>
+                    )}
+                    {previews.value && previews.value.length > 0 && (
+                      <BoardCards
+                        boards={previews.value}
+                        size={size}
+                        onOpen={openNamed}
+                        onRename={renameBoard}
+                        onCopy={copyBoardLink}
+                      />
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+          {open && !failed && (
+            <BoardChrome
+              tool={tool}
+              onTool={setTool}
+              undo={undo}
+              zoom={shown.z}
+              slim={slim}
+              onZoom={zoom}
+              onFit={fit}
+              empty={notes.value?.length === 0 && !editing}
+              selected={selected}
+              coloring={coloring}
+              onColoring={setColoring}
+              onColor={(color) => {
+                setColoring(false);
+                editOf([...selection], () => ({ color }));
+              }}
+              actions={noteActions([...selection])}
+              quiet={Boolean(editing)}
+              boxes={boxes}
+              view={shown}
+              size={body}
+              field={<BoardField key={boardId} input={field} {...written} />}
+            />
+          )}
+        </div>
       </div>
-    </>
+      {tabs.panel}
+    </div>
   );
 }
 
@@ -1066,23 +1094,31 @@ function CaptureHint() {
 
 function BoardActions({
   compact,
+  onStartChat,
+  controls,
   children,
 }: {
   compact: boolean;
+  onStartChat: () => void;
+  controls: React.ComponentProps<typeof MainObjectHeaderControls>;
   /** The ⋯ menu's rows. */
   children: React.ReactNode;
 }) {
   useStatusLineInset(60);
   return (
     <>
-      {/* Chats, Find, filters and tabs arrive with their tickets. */}
+      {/* Find and filters arrive with their tickets. */}
       {compact ? (
-        <IconButton label="Start chat with this board">
+        <IconButton
+          label="Start chat with this board"
+          tooltipLabel="Start chat"
+          onClick={onStartChat}
+        >
           <DesktopIcon name="MessageCircle" />
         </IconButton>
       ) : (
         <span className="wb-start-chat">
-          <Button variant="outline" size="compact">
+          <Button variant="outline" size="compact" onClick={onStartChat}>
             <DesktopIcon name="MessageCircle" size={14} />
             Start chat
           </Button>
@@ -1104,9 +1140,7 @@ function BoardActions({
           {children}
         </DropdownMenuContent>
       </DropdownMenu>
-      <IconButton label="Tabs" tooltipLabel="Show Tabs">
-        <DesktopIcon name="PanelRight" />
-      </IconButton>
+      <MainObjectHeaderControls {...controls} />
     </>
   );
 }
