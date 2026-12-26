@@ -9,6 +9,10 @@ export function openChatTab(store: OwnerTabs, chatId: string, title: string) {
   return store.open({ kind: "chat", chatId, title }, { keep: true });
 }
 
+/** The Markdown link to a Chat, as tickets, Documents and Chats resolve it. */
+export const chatLink = (id: string, title: string) =>
+  `[${title.replace(/[[\]]/g, "")}](ticketd://chat/${id})`;
+
 /** Whether a New Chat tab holds anything the person wrote or attached. */
 function newChatUsed(client: ChatClient, chatId: string) {
   const draft = draftOf(client, chatId).snapshot();

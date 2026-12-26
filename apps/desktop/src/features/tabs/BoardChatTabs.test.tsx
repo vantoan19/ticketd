@@ -178,6 +178,29 @@ describe("Chat tabs beside a board", () => {
     ]);
   });
 
+  test("a Chat's menu copies its link; a New Chat has none yet", async () => {
+    const user = userEvent.setup();
+    const { store } = setup(existing());
+    store.open({ kind: "chat", chatId: "c1", title: "Launch order" });
+    await user.click(
+      await screen.findByRole("button", { name: "Actions for Launch order" }),
+    );
+    await user.click(screen.getByRole("menuitem", { name: "Copy link" }));
+    expect(await navigator.clipboard.readText()).toBe(
+      "[Launch order](ticketd://chat/c1)",
+    );
+
+    await newChat(user);
+    await user.click(
+      screen.getByRole("button", { name: "Actions for New Chat" }),
+    );
+    expect(
+      screen
+        .getByRole("menuitem", { name: "Copy link" })
+        .getAttribute("aria-disabled"),
+    ).toBe("true");
+  });
+
   test("a ticket's + offers no Chat", async () => {
     const user = userEvent.setup();
     setup(existing(), { kind: "ticket", id: "T-14" });
