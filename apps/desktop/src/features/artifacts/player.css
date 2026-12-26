@@ -40,6 +40,9 @@
   border-right: 2px solid var(--ring);
   background: color-mix(in srgb, var(--interactive) 7%, transparent);
 }
+:root[data-theme="dark"] .artifact-player-wave > span {
+  background: color-mix(in srgb, var(--interactive) 18%, transparent);
+}
 .artifact-player > input {
   width: 100%;
   margin: 0 0 2px 2px;
