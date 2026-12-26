@@ -492,6 +492,80 @@ fn records_changed(setup: &Setup, native_id: &str) -> Vec<Vec<ChatAgentChange>> 
 }
 
 #[test]
+fn mixed_writes_keep_their_original_steps_across_sub_agent_runs() {
+    let mut setup = setup();
+    setup.observe(vec![
+        start_sub_agent("keyed"),
+        start_sub_agent("window"),
+        shell("earlier:main", ChatOwner::Main, ChatToolState::Completed),
+        shell("main", sub_agent("keyed"), ChatToolState::Completed),
+        shell(
+            "run:thread:call",
+            sub_agent("keyed"),
+            ChatToolState::Completed,
+        ),
+    ]);
+    open(&mut setup, "bash", sub_agent("window"), vec![]);
+    let main = setup.activity(Some("main"), "From the main agent.");
+    let exact = setup.activity(Some("run:thread:call"), "From the whole ID.");
+    let nested = setup.activity(Some("thread:call"), "From the nested key.");
+    setup.move_to(Some("call"), Status::InProgress);
+    let unkeyed = setup.activity(None, "From the shell window.");
+    close(&mut setup, "bash", sub_agent("window"));
+
+    let credits = setup.credits();
+    assert_eq!(
+        credits.activities.get(&main).cloned(),
+        credited(&setup.chat, None)
+    );
+    for id in [exact, nested] {
+        assert_eq!(
+            credits.activities.get(&id).cloned(),
+            credited(&setup.chat, Some("keyed"))
+        );
+    }
+    assert_eq!(
+        credits.statuses.values().next().cloned(),
+        credited(&setup.chat, Some("keyed"))
+    );
+    assert_eq!(
+        credits.activities.get(&unkeyed).cloned(),
+        credited(&setup.chat, Some("window"))
+    );
+
+    setup.observe(vec![
+        ends("keyed", ChatSubAgentState::Completed),
+        ends("window", ChatSubAgentState::Completed),
+        start_sub_agent("keyed"),
+        shell(
+            "resume:thread:call",
+            sub_agent("keyed"),
+            ChatToolState::Completed,
+        ),
+    ]);
+    // Reusing the shorter keys cannot move earlier changes into the resumed run.
+    setup.activity(Some("resume:thread:call"), "From the resumed run.");
+    setup.observe(vec![ends("keyed", ChatSubAgentState::Completed)]);
+    let keyed = records_changed(&setup, "keyed");
+    assert_eq!(keyed.len(), 2);
+    assert_eq!(keyed[0].len(), 3);
+    assert_eq!(
+        keyed[1],
+        [ChatAgentChange::Update {
+            reference: setup.reference.clone(),
+            excerpt: "From the resumed run.".into(),
+        }]
+    );
+    assert_eq!(
+        records_changed(&setup, "window"),
+        [vec![ChatAgentChange::Update {
+            reference: setup.reference.clone(),
+            excerpt: "From the shell window.".into(),
+        }]]
+    );
+}
+
+#[test]
 fn a_sub_agent_keeps_the_records_it_changed_when_its_run_ends() {
     let mut setup = setup();
     let reference = setup.reference.clone();
@@ -714,7 +788,9 @@ fn credit_and_auto_link_queries_use_covering_chat_tools_chat_index() {
         (
             "credit windows",
             "SELECT t.sub_agent_id, w.history_start, w.history_end, w.activities_start, w.activities_end, t.state = 'running', w.writes, t.position
-             FROM chat_step_windows w JOIN chat_tools t ON t.chat_id = w.chat_id AND t.id = w.tool_id
+             FROM (SELECT 1 FROM chat_step_windows WHERE chat_id = ?1 LIMIT 1) AS has_windows
+             CROSS JOIN chat_tools t
+             JOIN chat_step_windows w ON t.chat_id = w.chat_id AND t.id = w.tool_id
              WHERE w.chat_id = ?1",
         ),
         (
@@ -730,6 +806,12 @@ fn credit_and_auto_link_queries_use_covering_chat_tools_chat_index() {
             joined.contains("COVERING INDEX chat_tools_chat"),
             "{label} should cover chat_tools via chat_tools_chat, got: {joined}"
         );
+        if label == "credit windows" {
+            assert!(
+                joined.contains("COVERING INDEX chat_step_windows_chat"),
+                "check for a window before scanning Steps, got: {joined}"
+            );
+        }
     }
 }
 

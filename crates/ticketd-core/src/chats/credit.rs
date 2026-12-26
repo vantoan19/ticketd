@@ -25,7 +25,7 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
     Unchanged,
 )]);
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -213,12 +213,25 @@ struct Window {
 }
 
 impl Window {
-    fn holds(&self, feed: Feed, number: i64) -> bool {
-        let (start, end) = match feed {
+    fn bounds(&self, feed: Feed) -> (i64, Option<i64>) {
+        match feed {
             Feed::Status => self.history,
             Feed::Activity => self.activities,
-        };
+        }
+    }
+
+    fn holds(&self, feed: Feed, number: i64) -> bool {
+        let (start, end) = self.bounds(feed);
         number > start && end.map_or(self.open, |end| number <= end)
+    }
+
+    fn holds_any(&self, feed: Feed, sorted_numbers: &[i64]) -> bool {
+        // If the first requested write after the start is too late, all later ones are too.
+        let start = self.bounds(feed).0;
+        let next = sorted_numbers.partition_point(|&number| number <= start);
+        sorted_numbers
+            .get(next)
+            .is_some_and(|&number| self.holds(feed, number))
     }
 
     /// A plain `ticketd` call this Step names could have made the write.
@@ -244,75 +257,151 @@ impl Window {
     }
 }
 
-/// What is known about each Chat, loaded once for all of its writes on any ticket.
-pub(super) type Placings = HashMap<String, Placing>;
+/// The evidence needed for the requested writes, shared across tickets in one read.
+type Placings = HashMap<String, Placing>;
 
-/// What is known about one Chat.
-pub(super) struct Placing {
+struct Placing {
     windows: Vec<Window>,
-    /// Native IDs of the Chat's Steps with their owner and position, oldest first, to find
-    /// the Step a call key names.
-    steps: Vec<(String, Option<String>, i64)>,
+    /// Requested call keys whose oldest matching Step belongs to a sub-agent.
+    steps: HashMap<String, (String, i64)>,
 }
 
 impl Placing {
-    fn load(connection: &Connection, chat_id: &str) -> Result<Self, Error> {
+    fn load<'a>(
+        connection: &Connection,
+        writes: impl IntoIterator<Item = &'a Write>,
+    ) -> Result<Placings, Error> {
+        #[derive(Default)]
+        struct Needed<'a> {
+            keys: HashSet<&'a str>,
+            statuses: Vec<i64>,
+            activities: Vec<i64>,
+        }
+
+        let mut chats = HashMap::<&str, Needed>::new();
+        for write in writes {
+            let needed = chats.entry(&write.chat_id).or_default();
+            if let Some(key) = write.call_id.as_deref() {
+                needed.keys.insert(key);
+            } else {
+                match write.feed {
+                    Feed::Status => needed.statuses.push(write.number),
+                    Feed::Activity => needed.activities.push(write.number),
+                }
+            }
+        }
+
+        let mut placings = Placings::new();
+        for (chat_id, needed) in chats {
+            let windows = Self::windows(connection, chat_id, needed.statuses, needed.activities)?;
+            let steps = Self::steps(connection, chat_id, needed.keys)?;
+            placings.insert(chat_id.to_owned(), Self { windows, steps });
+        }
+        Ok(placings)
+    }
+
+    fn windows(
+        connection: &Connection,
+        chat_id: &str,
+        mut statuses: Vec<i64>,
+        mut activities: Vec<i64>,
+    ) -> rusqlite::Result<Vec<Window>> {
+        let mut windows = Vec::new();
+        if statuses.is_empty() && activities.is_empty() {
+            return Ok(windows);
+        }
+        statuses.sort_unstable();
+        activities.sort_unstable();
+        // SQLite drives this join from the covering Step index. Check for a window
+        // first so a Chat with none doesn't walk every Step just to find that out.
         let mut statement = connection.prepare(
             "SELECT t.sub_agent_id, w.history_start, w.history_end, w.activities_start, w.activities_end, t.state = 'running', w.writes, t.position
-             FROM chat_step_windows w JOIN chat_tools t ON t.chat_id = w.chat_id AND t.id = w.tool_id
+             FROM (SELECT 1 FROM chat_step_windows WHERE chat_id = ?1 LIMIT 1) AS has_windows
+             CROSS JOIN chat_tools t
+             JOIN chat_step_windows w ON t.chat_id = w.chat_id AND t.id = w.tool_id
              WHERE w.chat_id = ?1",
         )?;
-        let windows = statement
-            .query_map([chat_id], |row| {
-                let writes: String = row.get(6)?;
-                Ok(Window {
-                    owner: row.get(0)?,
-                    position: row.get(7)?,
-                    history: (row.get(1)?, row.get(2)?),
-                    activities: (row.get(3)?, row.get(4)?),
-                    open: row.get(5)?,
-                    // A window the reader cannot read names nothing.
-                    writes: serde_json::from_str(&writes).unwrap_or_default(),
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut rows = statement.query([chat_id])?;
+        while let Some(row) = rows.next()? {
+            let mut window = Window {
+                owner: row.get(0)?,
+                position: row.get(7)?,
+                history: (row.get(1)?, row.get(2)?),
+                activities: (row.get(3)?, row.get(4)?),
+                open: row.get(5)?,
+                writes: Vec::new(),
+            };
+            let writes: String = row.get(6)?;
+            if window.holds_any(Feed::Status, &statuses)
+                || window.holds_any(Feed::Activity, &activities)
+            {
+                // A window the reader cannot read names nothing.
+                window.writes = serde_json::from_str(&writes).unwrap_or_default();
+                windows.push(window);
+            }
+        }
+        Ok(windows)
+    }
+
+    fn steps(
+        connection: &Connection,
+        chat_id: &str,
+        mut pending: HashSet<&str>,
+    ) -> rusqlite::Result<HashMap<String, (String, i64)>> {
+        let mut steps = HashMap::new();
+        // Hashing every suffix of a deeply nested ID would repeatedly hash the same bytes.
+        let lengths: BTreeSet<_> = pending.iter().map(|key| key.len()).collect();
+        let Some(&longest) = lengths.last() else {
+            return Ok(steps);
+        };
         let mut statement = connection.prepare(
             "SELECT id, sub_agent_id, position FROM chat_tools WHERE chat_id = ?1 ORDER BY position",
         )?;
-        let steps = statement
-            .query_map([chat_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self { windows, steps })
-    }
-
-    /// The owner of the Step the harness's own key names, with its position:
-    /// `Some((None, _))` is the main agent.
-    fn by_key(&self, key: &str) -> Option<(Option<String>, i64)> {
-        self.steps
-            .iter()
-            .find(|(id, _, _)| key_matches(id, key))
-            .map(|(_, owner, position)| (owner.clone(), *position))
+        let mut rows = statement.query([chat_id])?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let owner: Option<String> = row.get(1)?;
+            let position = row.get(2)?;
+            // A Step can match its whole ID and any colon-delimited suffix. Consume
+            // each key on its first match, even when the main agent owns that Step.
+            let suffixes = id
+                .rmatch_indices(':')
+                .map(|(colon, _)| &id[colon + 1..])
+                .take_while(|key| key.len() <= longest);
+            for key in std::iter::once(id.as_str()).chain(suffixes) {
+                if !lengths.contains(&key.len()) || !pending.remove(key) {
+                    continue;
+                }
+                if let Some(owner) = &owner {
+                    steps.insert(key.to_owned(), (owner.clone(), position));
+                }
+                if pending.is_empty() {
+                    return Ok(steps);
+                }
+            }
+        }
+        Ok(steps)
     }
 
     fn by_window(&self, write: &Write, reference: &str) -> Option<(String, i64)> {
-        let inside: Vec<&Window> = self
+        let mut inside = self
             .windows
             .iter()
-            .filter(|window| window.holds(write.feed, write.number))
-            .collect();
-        let only = match inside.as_slice() {
-            [] => None,
-            [only] => Some(*only),
-            several => {
-                let mut named = several
-                    .iter()
-                    .filter(|window| window.could_write(write.feed, reference));
-                match (named.next(), named.next()) {
-                    (Some(only), None) => Some(*only),
-                    _ => None,
-                }
+            .filter(|window| window.holds(write.feed, write.number));
+        let first = inside.next()?;
+        let only = if let Some(second) = inside.next() {
+            let mut named = [first, second]
+                .into_iter()
+                .chain(inside)
+                .filter(|window| window.could_write(write.feed, reference));
+            let only = named.next()?;
+            if named.next().is_some() {
+                return None;
             }
-        }?;
+            only
+        } else {
+            first
+        };
         only.owner.clone().map(|owner| (owner, only.position))
     }
 
@@ -320,10 +409,7 @@ impl Placing {
     fn place(&self, write: &Write, reference: &str) -> Option<(String, i64)> {
         match &write.call_id {
             // The harness named the call: its Step, or nobody. A window never stands in.
-            Some(key) => {
-                let (owner, position) = self.by_key(key)?;
-                Some((owner?, position))
-            }
+            Some(key) => self.steps.get(key).cloned(),
             None => self.by_window(write, reference),
         }
     }
@@ -484,34 +570,25 @@ pub(super) fn ticket_credits(
 }
 
 /// The credit of the tagged writes on a ticket, only those of the Activities and status
-/// moves in `scope` (Activity IDs, history numbers) when given. A write is placed by its
-/// Chat's windows alone, so the others change nothing about the ones kept.
+/// moves in `scope` (Activity IDs, history numbers) when given.
 pub(super) fn ticket_credits_scoped(
     connection: &Connection,
     ticket_id: &str,
     reference: &str,
     scope: Option<(&[String], &[i64])>,
 ) -> Result<TicketWriteCredits, Error> {
-    read_ticket_credits(
-        connection,
-        ticket_id,
-        reference,
-        scope,
-        true,
-        false,
-        &mut Placings::new(),
-    )
+    let writes = ticket_writes(connection, ticket_id, scope, true, false)?;
+    let placings = Placing::load(connection, &writes)?;
+    Ok(place_writes(writes, reference, &placings))
 }
 
-fn read_ticket_credits(
+fn ticket_writes(
     connection: &Connection,
     ticket_id: &str,
-    reference: &str,
     scope: Option<(&[String], &[i64])>,
     include_work: bool,
     at_work: bool,
-    placings: &mut Placings,
-) -> Result<TicketWriteCredits, Error> {
+) -> Result<Vec<Write>, Error> {
     let (activities, statuses) = match scope {
         Some((activities, statuses)) => (
             Some(serde_json::to_string(activities)?),
@@ -519,8 +596,7 @@ fn read_ticket_credits(
         ),
         None => (None, None),
     };
-    // Placing a write loads every Step of its Chat, so `at_work` leaves out the Chats at rest
-    // before that.
+    // Leave out Chats at rest before looking for their Steps.
     let mut statement = connection.prepare(
         "WITH at_work AS (
              SELECT id FROM chats
@@ -557,17 +633,15 @@ fn read_ticket_credits(
             },
         )?
         .collect::<Result<Vec<_>, _>>()?;
+    Ok(writes)
+}
+
+fn place_writes(writes: Vec<Write>, reference: &str, placings: &Placings) -> TicketWriteCredits {
     let mut credits = TicketWriteCredits::default();
     for write in writes {
-        if !placings.contains_key(&write.chat_id) {
-            placings.insert(
-                write.chat_id.clone(),
-                Placing::load(connection, &write.chat_id)?,
-            );
-        }
         let sub_agent = placings[&write.chat_id].credit(&write, reference);
         let credit = ChatWriteCredit {
-            chat_id: write.chat_id.clone(),
+            chat_id: write.chat_id,
             sub_agent,
         };
         match (write.feed, write.activity_id) {
@@ -580,21 +654,47 @@ fn read_ticket_credits(
             (Feed::Activity, None) => {}
         }
     }
-    Ok(credits)
+    credits
 }
 
 /// The agents with a credited write on a ticket, and whether each is running now.
-/// Reads of several tickets share `placings`: a Chat's Steps are loaded once.
 pub(super) fn writing_agents(
     connection: &Connection,
     ticket_id: &str,
     reference: &str,
-    at_work: bool,
-    placings: &mut Placings,
 ) -> Result<Vec<TicketWritingAgent>, Error> {
-    let credits = read_ticket_credits(
-        connection, ticket_id, reference, None, false, at_work, placings,
+    let writes = ticket_writes(connection, ticket_id, None, false, false)?;
+    let placings = Placing::load(connection, &writes)?;
+    agents_for_credits(connection, place_writes(writes, reference, &placings))
+}
+
+/// Collect all requested keys first, so a Chat's Steps are scanned at most once.
+pub(super) fn writing_agents_at_work(
+    connection: &Connection,
+    tickets: &BTreeMap<String, String>,
+) -> Result<HashMap<String, Vec<TicketWritingAgent>>, Error> {
+    let mut requested = Vec::with_capacity(tickets.len());
+    for (id, reference) in tickets {
+        let writes = ticket_writes(connection, id, None, false, true)?;
+        requested.push((id, reference, writes));
+    }
+    let placings = Placing::load(
+        connection,
+        requested.iter().flat_map(|(_, _, writes)| writes),
     )?;
+    requested
+        .into_iter()
+        .map(|(id, reference, writes)| {
+            let credits = place_writes(writes, reference, &placings);
+            Ok((id.clone(), agents_for_credits(connection, credits)?))
+        })
+        .collect()
+}
+
+fn agents_for_credits(
+    connection: &Connection,
+    credits: TicketWriteCredits,
+) -> Result<Vec<TicketWritingAgent>, Error> {
     let mut every: Vec<&ChatWriteCredit> = credits
         .statuses
         .values()
@@ -673,7 +773,10 @@ pub(super) fn sub_agent_changes(
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    let placing = Placing::load(connection, chat_id)?;
+    let placings = Placing::load(connection, rows.iter().map(|(write, ..)| write))?;
+    let Some(placing) = placings.get(chat_id) else {
+        return Ok(Vec::new());
+    };
     let mut changes = Vec::new();
     for (write, reference, title, from_value, to_value) in rows {
         let Some((owner, position)) = placing.place(&write, &reference) else {
@@ -703,7 +806,7 @@ pub(super) fn sub_agent_changes(
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::collections::BTreeMap;
 
     use rusqlite::trace::{TraceEvent, TraceEventCodes};
@@ -807,6 +910,72 @@ mod tests {
                 )
                 .unwrap();
         }
+    }
+
+    #[test]
+    fn keyed_writer_reads_stop_after_the_oldest_match_even_when_later_steps_have_windows() {
+        let mut fixture = TestWorkspace::new();
+        let ticket = fixture.host.create_ticket("Keyed write").unwrap();
+        let chat = fixture.create_chat("Active");
+        fixture
+            .host
+            .record_chat_observations(
+                &chat,
+                vec![ChatObservation::SubAgentStarted {
+                    native_id: "writer".into(),
+                    parent: None,
+                    tool_id: None,
+                    turn_id: None,
+                    native_run_id: None,
+                    background: true,
+                    payload: r#"{"description":"Check the write"}"#.into(),
+                }],
+            )
+            .unwrap();
+        fixture.record_tool_and_write(
+            &chat,
+            "run:thread:call",
+            ChatOwner::SubAgent {
+                native_id: "writer".into(),
+            },
+            Some("thread:call"),
+            &ticket.reference,
+            None,
+        );
+        let tickets = BTreeMap::from([(ticket.id.clone(), ticket.reference)]);
+        thread_local! {
+            static ROWS: Cell<usize> = const { Cell::new(0) };
+        }
+        let read = |host: &Workspace| {
+            host.connection.trace_v2(
+                TraceEventCodes::SQLITE_TRACE_ROW,
+                Some(|_| ROWS.set(ROWS.get() + 1)),
+            );
+            let agents = host.writing_agents_at_work(&tickets).unwrap();
+            host.connection.trace_v2(TraceEventCodes::empty(), None);
+            assert_eq!(
+                agents[&ticket.id],
+                [TicketWritingAgent {
+                    chat_id: chat.clone(),
+                    sub_agent: Some("writer".into()),
+                    running: true,
+                }]
+            );
+            ROWS.take()
+        };
+        let before = read(&fixture.host);
+        // A later exact ID cannot supersede the earlier suffix match. The window
+        // belongs to a write on another ticket, outside this read.
+        let other = fixture.host.create_ticket("Unrelated").unwrap();
+        fixture.record_tool_and_write(
+            &chat,
+            "thread:call",
+            ChatOwner::Main,
+            None,
+            &other.reference,
+            None,
+        );
+        assert_eq!(read(&fixture.host), before);
     }
 
     #[test]
