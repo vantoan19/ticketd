@@ -6,6 +6,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use serde_json::json;
+use ticketd_core::Workspace;
 use ticketd_core::drive::DriveRemote;
 use ticketd_core::sync::remote::*;
 
@@ -216,7 +217,7 @@ fn a_run_lists_a_record_somebody_moved_among_the_raw_files() {
     let sim = DriveSim::default();
     let remote = connected(&sim);
     let raw = RemoteKey::new(RemoteKind::Attachment, "raw");
-    let raw = put(&remote, &raw, None, b"bytes").unwrap();
+    put(&remote, &raw, None, b"bytes").unwrap();
     let folder = sim
         .items()
         .into_iter()
@@ -232,13 +233,34 @@ fn a_run_lists_a_record_somebody_moved_among_the_raw_files() {
         listed.iter().map(|file| &file.key).collect::<Vec<_>>(),
         [&key("moved")]
     );
+}
 
-    // Drive refusing the narrower query costs a run requests, never the listing.
-    sim.fault(Fault::new("GET", "+and+not+appProperties", 400));
-    let mut all = listed;
-    all.push(raw);
+/// Only Google can say what it makes of the narrower query, so no answer to it may cost a
+/// run more than requests.
+#[test]
+fn a_run_lists_every_file_when_drive_does_not_answer_the_narrower_query() {
+    let sim = DriveSim::default();
+    let remote = connected(&sim);
+    let record = put(&remote, &key("ticket"), None, b"record").unwrap();
+    let raw = RemoteKey::new(RemoteKind::Attachment, "raw");
+    let mut all = vec![record.clone(), put(&remote, &raw, None, b"bytes").unwrap()];
     all.sort_by(|a, b| a.key.cmp(&b.key));
-    assert_eq!(remote.list_records(FOLDER).unwrap(), all);
+
+    let refused = (400, "{}");
+    let nothing = (200, r#"{"files":[]}"#);
+    let trashed_copy = (
+        200,
+        r#"{"files":[{"id":"old","name":"ticket.md","mimeType":"text/markdown","size":"3","headRevisionId":"rev-old",
+            "createdTime":"2026-11-10T00:00:00Z","trashed":true,"appProperties":{"ticketdKind":"ticket","ticketdId":"ticket"}}]}"#,
+    );
+    for (status, body) in [refused, nothing, trashed_copy] {
+        sim.fault(Fault {
+            body,
+            ..Fault::new("GET", "+and+not+appProperties", status)
+        });
+        assert_eq!(remote.list_records(FOLDER).unwrap(), all);
+    }
+    assert_eq!(remote.list_records(FOLDER).unwrap(), [record]);
 }
 
 #[test]
@@ -558,6 +580,36 @@ fn a_new_file_takes_two_requests_and_a_listed_version_one() {
         Err(RemoteError::NotFound)
     );
     assert_eq!(download(&edited.version), (b"edited".to_vec(), 2));
+}
+
+/// The same count for a whole run. The listing is all that a run with nothing to sync
+/// costs, so it leaves out the raw files and fills its pages.
+#[test]
+fn a_run_with_nothing_to_sync_looks_up_its_folders_and_lists_its_records() {
+    let sim = DriveSim::default();
+    let remote = remote(&sim);
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+    workspace
+        .sync_connect(CONNECTION, "person@example.com")
+        .unwrap();
+    workspace
+        .sync_upload_workspace(&remote, "ticketd Home")
+        .unwrap();
+    workspace
+        .import_attachment_bytes("upload", "notes.txt", b"notes", |_, _| true)
+        .unwrap();
+    assert_eq!(workspace.sync_now(&remote).unwrap().recovery, None);
+
+    let before = sim.requests().len();
+    assert_eq!(workspace.sync_now(&remote).unwrap().recovery, None);
+    let requests = sim.requests().split_off(before);
+    let [(_, folders), (_, records)] = requests.as_slice() else {
+        panic!("two requests, not {requests:?}");
+    };
+    assert!(folders.contains("ticketdSync"), "{folders}");
+    assert!(records.contains("+and+not+appProperties"), "{records}");
+    assert!(records.contains("pageSize=1000"), "{records}");
 }
 
 #[test]

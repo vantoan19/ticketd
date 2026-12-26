@@ -5,7 +5,7 @@
 //! updates only files it created there; it never deletes or shares anything.
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -170,6 +170,8 @@ pub struct DriveRemote<'a> {
     files: Mutex<HashMap<(String, RemoteKey), Known>>,
     /// Raw files looked up since the last listing, which left them out.
     raw_lookups: AtomicUsize,
+    /// Whether the last run had to list the raw files too.
+    lists_all: AtomicBool,
     /// Reserved file IDs the run has not used yet.
     reserved: Mutex<Vec<String>>,
 }
@@ -269,6 +271,7 @@ impl<'a> DriveRemote<'a> {
             folders: Mutex::new(HashMap::new()),
             files: Mutex::new(HashMap::new()),
             raw_lookups: AtomicUsize::new(0),
+            lists_all: AtomicBool::new(false),
             reserved: Mutex::new(Vec::new()),
         }
     }
@@ -421,8 +424,8 @@ impl<'a> DriveRemote<'a> {
         reserved.pop().ok_or_else(unreadable)
     }
 
-    /// The Drive folders of a Workspace folder. `list` looks them up afresh so
-    /// a folder removed in Drive is noticed; other calls reuse the last answer.
+    /// The Drive folders of a Workspace folder. The two listings look them up afresh
+    /// so a folder removed in Drive is noticed; other calls reuse the last answer.
     fn resolve(&self, folder: &str, cached: bool) -> Result<Folders, RemoteError> {
         if cached && let Some(folders) = lock(&self.folders).get(folder) {
             return Ok(folders.clone());
@@ -586,9 +589,13 @@ impl<'a> DriveRemote<'a> {
         filter: &str,
         page_size: &str,
     ) -> Result<Vec<RemoteFile>, RemoteError> {
-        let entries = self.query_by(&format!("{filter} and trashed=false"), page_size)?;
+        let entries = self.query_by(&format!("trashed=false and {filter}"), page_size)?;
         let mut oldest: BTreeMap<RemoteKey, (&Entry, RemoteFile)> = BTreeMap::new();
         for entry in &entries {
+            // Drive does not document how far a `not` in the filter reaches.
+            if entry.trashed == Some(true) {
+                continue;
+            }
             let Some(file) = entry.file() else { continue };
             match oldest.get(&file.key) {
                 Some((kept, _)) if kept.age() <= entry.age() => {}
@@ -832,15 +839,25 @@ impl RemoteStorage for DriveRemote<'_> {
         // This listing does not refresh what is known about raw files, so each run finds them anew.
         lock(&self.files).retain(|(of, key), _| of != folder || key.kind != RemoteKind::Attachment);
         self.raw_lookups.store(0, Ordering::Relaxed);
+        // Drive does not document how long a reserved ID lasts, so none outlives its run.
         lock(&self.reserved).clear();
         // By their property and not their folder, where somebody may have moved a record.
         let raw = property(KIND, RemoteKind::Attachment.as_str());
         match self.listing(folder, &format!("{parents} and not {raw}"), RECORDS_PAGE) {
-            // Google documents `not` and `has`, but not together. If Drive refuses them, or
-            // fills a page beyond what the transport takes, the full listing still serves.
-            Err(RemoteError::Other(_)) => self.listing(folder, &parents, PAGE),
-            listed => listed,
+            // Google documents `not` and `has`, but not together. If Drive refuses them, finds
+            // nothing, or fills a page beyond what the transport takes, the full listing serves.
+            Ok(files) if files.is_empty() => {}
+            Err(RemoteError::Other(_)) => {}
+            listed => {
+                self.lists_all.store(false, Ordering::Relaxed);
+                return listed;
+            }
         }
+        let files = self.listing(folder, &parents, PAGE)?;
+        if !files.is_empty() && !self.lists_all.swap(true, Ordering::Relaxed) {
+            tracing::warn!("listing without raw files failed, every file is listed instead");
+        }
+        Ok(files)
     }
 
     fn download(

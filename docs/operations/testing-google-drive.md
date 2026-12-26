@@ -75,6 +75,10 @@ but only Google can confirm what it answers. The live check must confirm:
   (`appProperties` queries under `drive.file`);
 - a file created with a pre-generated ID is not duplicated by a repeated
   creation (409), and `headRevisionId` changes with every content update;
+- a small file created in one request is stored whole, and the answer to a finished
+  upload carries `headRevisionId` and `sha256Checksum`;
+- the listing without raw files (`not appProperties has {…}`) returns every record,
+  also one moved into `attachments/`, and nothing from Drive's trash;
 - a past revision is listed and downloads by its ID, including a ranged
   download of more than one chunk, and Drive keeps the revision the version
   history relies on;

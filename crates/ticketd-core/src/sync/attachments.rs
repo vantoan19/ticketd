@@ -536,12 +536,13 @@ impl Workspace {
                             )?;
                         }
                         if history.is_none() {
-                            connection.execute(
-                                "UPDATE sync_attachments SET version = ?2, sha256 = ?3, state = 'not_downloaded',
-                                    progress = 0, attempts = 0, failed = NULL
-                                 WHERE id = ?1 AND state != 'downloaded' AND version IS NOT ?2",
-                                params![id, entry.version, entry.sha256],
-                            )?;
+                            connection
+                                .prepare_cached(
+                                    "UPDATE sync_attachments SET version = ?2, sha256 = ?3, state = 'not_downloaded',
+                                        progress = 0, attempts = 0, failed = NULL
+                                     WHERE id = ?1 AND state != 'downloaded' AND version IS NOT ?2",
+                                )?
+                                .execute(params![id, entry.version, entry.sha256])?;
                         }
                     }
                 }

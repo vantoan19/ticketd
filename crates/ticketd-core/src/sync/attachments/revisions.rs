@@ -568,6 +568,19 @@ mod tests {
         assert!(read_shared::<Manifest>(bytes, MANIFEST_FORMAT).is_ok());
     }
 
+    /// Every desktop puts its entries back into a damaged manifest, so damage must not stop runs.
+    #[test]
+    fn a_damaged_manifest_reads_as_empty_and_a_malformed_one_stops_the_run() {
+        let damaged = b"{\"format\":4,\"attachments\":{\"a\":{\"name\":\"\xff\"}}}";
+        let read = read_shared::<Manifest>(damaged, MANIFEST_FORMAT).unwrap();
+        assert!(read.attachments.is_empty());
+
+        let malformed = br#"{"format":4,"attachments":5}"#;
+        assert!(
+            matches!(read_shared::<Manifest>(malformed, MANIFEST_FORMAT), Err(Error::Sync(message)) if message.contains("invalid versioned data"))
+        );
+    }
+
     #[test]
     fn an_older_coalesced_payload_cannot_elect_its_newer_expired_generation() {
         const FILE: &str = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";

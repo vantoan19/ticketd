@@ -558,29 +558,37 @@ pub(super) fn read_shared<T: DeserializeOwned + Default>(
     bytes: &[u8],
     supported_format: u64,
 ) -> Result<T, Error> {
-    // The Attachment manifest is megabytes, so it is not read through a `Value`.
     #[derive(Deserialize)]
     struct Header {
-        format: Option<serde_json::Value>,
+        format: Option<u64>,
     }
-    let Ok(header) = serde_json::from_slice::<Header>(bytes) else {
+    // The Attachment manifest is megabytes, so sound content is read straight into its type.
+    // Anything else goes through a `Value`, which refuses damage that `Header` passes over.
+    if let Ok(header) = serde_json::from_slice::<Header>(bytes)
+        && header
+            .format
+            .is_none_or(|format| format <= supported_format)
+        && let Ok(value) = serde_json::from_slice(bytes)
+    {
+        return Ok(value);
+    }
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
         return Ok(T::default());
     };
-    let format = header.format.as_ref().and_then(serde_json::Value::as_u64);
+    let format = value.get("format").and_then(serde_json::Value::as_u64);
     if format.is_some_and(|format| format > supported_format) {
         return Err(Error::Sync(
             "the sync folder was written by a newer ticketd; update ticketd on this desktop to sync with it".into(),
         ));
     }
-    let value = serde_json::from_slice(bytes);
     if format.is_some_and(|format| format > SHARED_FORMAT) {
-        return value.map_err(|error| {
+        return serde_json::from_value(value).map_err(|error| {
             Error::Sync(format!(
                 "The shared file has invalid versioned data: {error}"
             ))
         });
     }
-    Ok(value.unwrap_or_default())
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 fn write_shared<T: Serialize>(id: &str, value: &T) -> Result<(u64, String), Error> {

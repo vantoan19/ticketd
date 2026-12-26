@@ -135,8 +135,9 @@ pub enum RemoteError {
     Offline,
     #[error("the storage is rate limited")]
     RateLimited { retry_after: Option<Duration> },
-    /// The write was not applied: the file is not at the expected version.
-    /// `current` is the file as stored now, or `None` when it is missing.
+    /// The file does not hold this write: it was not at the expected version, or another
+    /// device wrote it again before the storage could confirm the write. `current` is the
+    /// file as stored now, or `None` when it is missing.
     #[error("the remote file changed since it was last synced")]
     PreconditionFailed { current: Option<Box<RemoteFile>> },
     /// The requested file or version is not in the storage.
