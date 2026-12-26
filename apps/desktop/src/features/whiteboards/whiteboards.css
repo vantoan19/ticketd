@@ -972,8 +972,10 @@ span.wb-shot {
   background-image: linear-gradient(var(--ctx-target), var(--ctx-target));
 }
 /* The note's own ring says where the writing is. */
-.wb-writer .rich-document:focus-visible {
+.wb-writer .markdown-editor:has(.rich-document) {
   outline: none;
+  box-shadow: none;
+  background: transparent;
 }
 /* An open board is not a record: its menu draws no ring around it. */
 .wb-pane[data-view="board"] .wb-desk[data-ctx-target] {
@@ -1177,4 +1179,12 @@ span.wb-shot {
     animation: none;
     transition: none;
   }
+}
+
+/*
+ * The design opens a menu at the pointer; the shared menu opens 2px beside it.
+ * Only the menus of boards and notes carry the mark.
+ */
+[data-slot="context-menu-content"][data-side="right"]:has([data-wb-menu]) {
+  translate: -2px 0;
 }
