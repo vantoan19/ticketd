@@ -362,11 +362,14 @@ guide available to choose again.
 
 ### Board
 
-| Field        | Value             |
-| ------------ | ----------------- |
-| `name`       | Text              |
-| `created_at` | Time              |
-| `trashed`    | `true` or `false` |
+| Field        | Value                |
+| ------------ | -------------------- |
+| `name`       | Text                 |
+| `created_at` | Time                 |
+| `trashed`    | `true` or `false`    |
+| `trashed_at` | Time, while in Trash |
+
+When two desktops move the same board or note to Trash, the later `trashed_at` wins and nothing goes to Needs review. A note on a trashed board keeps its own fields.
 
 A board file has no Markdown body. Scratchpad has no file: every desktop creates its own, with the GUID `6b0b1d5e-93a4-4b5f-9a0e-2f4f3f0c7a11`.
 
@@ -380,6 +383,7 @@ A board file has no Markdown body. Scratchpad has no file: every desktop creates
 | `color`      | `red`, `orange`, `yellow`, `green`, `teal` or `purple`; omitted for no color |
 | `created_at` | Time                                                                         |
 | `withdrawn`  | `true` once Undo has taken the note off its board; Redo sets it back         |
+| `trashed_at` | Time, while the note is in Trash; this is not `withdrawn`                    |
 
 The body is the note's Markdown. When two desktops change `board`, `x`, `y`, `width` or `color` differently, the greater value wins on both and nothing goes to Needs review. `board`, `y` and `x` are taken together, from one side.
 

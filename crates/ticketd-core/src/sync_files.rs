@@ -571,6 +571,7 @@ const BOARD: &[Field] = &[
     ("name", Type::Name, true),
     ("created_at", Type::Time, true),
     ("trashed", Type::Flag, false),
+    ("trashed_at", Type::Time, false),
 ];
 /// The text after the header is the note's Markdown. `board`, `x` and `y` place it.
 const NOTE: &[Field] = &[
@@ -585,6 +586,7 @@ const NOTE: &[Field] = &[
     ),
     ("created_at", Type::Time, true),
     ("withdrawn", Type::Flag, false),
+    ("trashed_at", Type::Time, false),
 ];
 const PROJECT_ARCHIVE: &[Field] = &[("archived", Type::Flag, false)];
 const PROJECT_INSTRUCTIONS: &[Field] = &[(PROJECT_GUIDE_FIELD, Type::ProjectGuide, false)];
@@ -2566,12 +2568,22 @@ fn read_record_before_source_presentation(
         )],
         SyncKind::WorkspaceInstructions => &[(READ_GUIDE_SELECTION, &[GUIDE_FIELD])],
         SyncKind::Board => &[(
-            "SELECT name, created_at, trashed FROM boards WHERE id = ?1",
-            &["name", "created_at", "trashed"],
+            "SELECT name, created_at, trashed, trashed_at FROM boards WHERE id = ?1",
+            &["name", "created_at", "trashed", "trashed_at"],
         )],
         SyncKind::Note => &[(
-            "SELECT board_id, CAST(x AS TEXT), CAST(y AS TEXT), CAST(width AS TEXT), color, created_at, body, withdrawn FROM notes WHERE id = ?1",
-            &["board", "x", "y", "width", "color", "created_at", "body", "withdrawn"],
+            "SELECT board_id, CAST(x AS TEXT), CAST(y AS TEXT), CAST(width AS TEXT), color, created_at, body, withdrawn, trashed_at FROM notes WHERE id = ?1",
+            &[
+                "board",
+                "x",
+                "y",
+                "width",
+                "color",
+                "created_at",
+                "body",
+                "withdrawn",
+                "trashed_at",
+            ],
         )],
         SyncKind::Plan => &[(
             "SELECT name, purpose, archived, spec_document_id FROM plans WHERE id = ?1",
@@ -3254,6 +3266,9 @@ impl Apply<'_> {
                 )?;
             }
             (SyncKind::Note, "color") => put(c, table, field, id, &value)?,
+            (SyncKind::Board | SyncKind::Note, "trashed_at") => {
+                put(c, table, field, id, &value)?
+            }
             (SyncKind::AutomationAgent, "body") => {
                 put(c, table, "instructions", id, &value.unwrap_or(""))?;
             }

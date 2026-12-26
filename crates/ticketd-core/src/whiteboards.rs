@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
+use crate::whiteboard_trash::writable;
 use crate::{Error, Workspace, embedded_attachments, write_scope};
 
 /// The permanent board every Workspace has. The ID is the same everywhere, so two
@@ -81,6 +82,7 @@ pub(crate) const STORAGE: Storage = Storage {
             },
             tables: &[],
         },
+        crate::whiteboard_trash::MIGRATION,
     ],
 };
 
@@ -238,9 +240,9 @@ fn spot(
     }
 }
 
-const NOTE_COLUMNS: &str = "id, board_id, body, x, y, width, color, created_at";
+pub(crate) const NOTE_COLUMNS: &str = "id, board_id, body, x, y, width, color, created_at";
 
-fn note_from_row(row: &Row<'_>) -> rusqlite::Result<Note> {
+pub(crate) fn note_from_row(row: &Row<'_>) -> rusqlite::Result<Note> {
     Ok(Note {
         id: row.get(0)?,
         board_id: row.get(1)?,
@@ -255,7 +257,10 @@ fn note_from_row(row: &Row<'_>) -> rusqlite::Result<Note> {
 
 fn read_note(c: &Connection, id: &str) -> Result<Note, Error> {
     c.query_row(
-        &format!("SELECT {NOTE_COLUMNS} FROM notes WHERE id = ?1 AND NOT withdrawn"),
+        &format!(
+            "SELECT {NOTE_COLUMNS} FROM notes
+             WHERE id = ?1 AND NOT withdrawn AND trashed_at IS NULL"
+        ),
         [id],
         note_from_row,
     )
@@ -265,7 +270,8 @@ fn read_note(c: &Connection, id: &str) -> Result<Note, Error> {
 
 fn read_notes(c: &Connection, board_id: &str) -> Result<Vec<Note>, Error> {
     let mut statement = c.prepare(&format!(
-        "SELECT {NOTE_COLUMNS} FROM notes WHERE board_id = ?1 AND NOT withdrawn
+        "SELECT {NOTE_COLUMNS} FROM notes
+         WHERE board_id = ?1 AND NOT withdrawn AND trashed_at IS NULL
          ORDER BY created_at, rowid"
     ))?;
     Ok(statement
@@ -422,11 +428,6 @@ impl Workspace {
         self.change_board(id, "name", name)
     }
 
-    /// Move a named board to Trash, or bring it back. Scratchpad cannot be trashed.
-    pub fn set_board_trashed(&mut self, id: &str, trashed: bool) -> Result<(), Error> {
-        self.change_board(id, "trashed", trashed)
-    }
-
     fn change_board(
         &mut self,
         id: &str,
@@ -526,6 +527,7 @@ impl Workspace {
             ids.iter()
                 .map(|id| {
                     let note = read_note(tx, id)?;
+                    writable(tx, &note.board_id)?;
                     insert(
                         tx,
                         &note.board_id,
@@ -547,12 +549,12 @@ impl Workspace {
         let mut totals = self.connection.prepare(
             "SELECT COUNT(*), COALESCE(MIN(x), 0), COALESCE(MIN(y), 0),
                     COALESCE(MAX(x + width), 0), MAX(COALESCE(changed_at, created_at))
-             FROM notes WHERE board_id = ?1 AND NOT withdrawn",
+             FROM notes WHERE board_id = ?1 AND NOT withdrawn AND trashed_at IS NULL",
         )?;
         let mut shown = self.connection.prepare(
             // Text enough for the card even after a picture's line.
             "SELECT id, x, y, width, color, substr(body, 1, 1000) FROM notes
-             WHERE board_id = ?1 AND NOT withdrawn AND x < ?2 AND y < ?3
+             WHERE board_id = ?1 AND NOT withdrawn AND trashed_at IS NULL AND x < ?2 AND y < ?3
              ORDER BY created_at, rowid",
         )?;
         named
@@ -648,6 +650,7 @@ fn insert(
 
 fn apply(tx: &Connection, change: &NoteChange) -> Result<Note, Error> {
     let note = read_note(tx, &change.id)?;
+    writable(tx, &note.board_id)?;
     if change.was.as_ref().is_some_and(|was| *was != note.body) {
         return Err(Error::NoteChanged);
     }
