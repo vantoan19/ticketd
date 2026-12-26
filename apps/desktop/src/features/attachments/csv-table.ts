@@ -34,12 +34,15 @@ export function parseCsv(text: string): CsvTable | null {
       continue;
     }
     if (char !== separator && char !== "\n" && char !== "\r") continue;
-    record.push(quotedPart + text.slice(start, index));
+    const cell = quotedPart + text.slice(start, index);
+    // Every header field counts, but data rows may have trailing empty cells.
+    if (record.length >= MAX_COLUMNS && cell !== "") return null;
+    record.push(cell);
     if (char !== separator) {
       if (char === "\r" && text[index + 1] === "\n") index++;
       records.push(record);
       record = [];
-    }
+    } else if (!records.length && record.length === MAX_COLUMNS) return null;
     start = index + 1;
     quotedPart = "";
   }
@@ -63,10 +66,20 @@ export function parseCsv(text: string): CsvTable | null {
 function separatorOf(text: string) {
   const end = text.search(/[\r\n]/);
   const header = text.slice(0, end < 0 ? text.length : end);
-  const count = (separator: string) => header.split(separator).length - 1;
-  return [",", ";", "\t"].reduce((best, next) =>
-    count(next) > count(best) ? next : best,
-  );
+  function count(separator: string) {
+    let total = 0;
+    let index = header.indexOf(separator);
+    while (index >= 0) {
+      total++;
+      index = header.indexOf(separator, index + 1);
+    }
+    return total;
+  }
+  const commas = count(",");
+  const semicolons = count(";");
+  const tabs = count("\t");
+  if (commas >= semicolons && commas >= tabs) return ",";
+  return semicolons >= tabs ? ";" : "\t";
 }
 
 /**
