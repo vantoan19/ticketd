@@ -74,7 +74,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Zero mixing**: The invariant that Plan-owned records (Plan updates, evidence, direct files, Plan events) and ticket-owned records are never merged, counted together, or used as fallbacks for each other.
 
-**Tag**: A label from the shared Workspace vocabulary (name, color, icon, description) classifying tickets, Documents, Files and Artifacts independently of other relationships.
+**Tag**: A label from the shared Workspace vocabulary (name, color, icon, description) classifying tickets, Documents, Files, Artifacts and notes independently of other relationships.
 
 **Tag group**: A named set of tags (at most one group per tag) enforcing zero-or-one selection on its scoped collections (e.g. `Type` on Tickets) while remaining freely assignable elsewhere.
 
@@ -164,7 +164,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Board**: A canvas that holds notes, under a name a person can change. **Scratchpad** is the one board every Workspace always has; it cannot be renamed or moved to Trash, and there is no second one.
 
-**Note** (Whiteboards): A short piece of Markdown, with text or a picture, that lies on exactly one board. Not a Document or an Activity.
+**Note** (Whiteboards): A short piece of Markdown, with text or a picture, that lies on exactly one board. Not a Document or an Activity. A note takes ungrouped tags from the shared vocabulary; a `#` in its text is only text until the person picks a tag.
 
 ### Ticket sources
 
