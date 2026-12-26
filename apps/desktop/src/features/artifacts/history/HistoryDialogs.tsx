@@ -106,6 +106,7 @@ function Newer({
 }) {
   const versions = useRead(artifactVersionsRead, view.id);
   const { run, busy, alert } = useConfirmed("save your draft");
+  const [opener] = useState(() => document.activeElement);
   const newest = versions.value?.find((each) => each.current);
   const kept = versions.value?.find((each) => each.id === draftId);
   if (!newest || !kept) return null;
@@ -128,6 +129,14 @@ function Newer({
       variant="centered"
       size="sm"
       title="A newer version is available"
+      // Opening this can take the opener off the screen: then the version menu.
+      resolveReturnFocus={() =>
+        opener?.isConnected && opener !== document.body
+          ? null
+          : document.querySelector<HTMLElement>(
+              ".artifact-bar-button.is-version",
+            )
+      }
       cancelLabel="Keep draft"
       primaryLabel={`Review v${newest.number}`}
       blockedReason={null}
@@ -205,7 +214,7 @@ function Newer({
                 })
               }
             >
-              <DesktopIcon name="Check" />
+              <DesktopIcon name="History" />
               Apply to current v{newest.number}
             </Button>
           </>

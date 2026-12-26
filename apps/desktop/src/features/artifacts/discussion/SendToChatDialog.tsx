@@ -162,8 +162,9 @@ export function SendToChatDialog({
       initialFocus={destinationField}
       title="Send to Chat"
       primaryLabel="Open draft"
-      blockedReason={null}
-      busy={busy || !chosen || !chats}
+      // Loading or unreadable blocks the draft, never the way out.
+      blockedReason={chosen && chats ? null : ""}
+      busy={busy}
       error={failure && <FailureAlert size="compact" failure={failure} />}
       onSubmit={() => void open()}
     >
@@ -173,7 +174,11 @@ export function SendToChatDialog({
             {chosen.available && cover(chosen)}
             <span>
               <b>{versionName(chosen)}</b>
-              <span>{referenceSummary(chosen)}</span>
+              <span>
+                {chosen.discussion_id === null
+                  ? "Whole version"
+                  : referenceSummary(chosen)}
+              </span>
               {!chosen.available && chosen.locator && (
                 <span>{UNAVAILABLE}</span>
               )}
@@ -236,8 +241,9 @@ export function SendToChatDialog({
           />
         </div>
         <p>
-          Only the selected references go into this draft. The original
-          discussion stays here.
+          Only the selected references go into this draft.
+          {(discussionId || included.size > 0) &&
+            " The original discussion stays here."}
         </p>
       </div>
     </DialogShell>
