@@ -21,7 +21,7 @@ $env:TICKETD_LIVE_DRIVE_CONNECTION = $ConnectionId
 try {
     Push-Location $root
     $ErrorActionPreference = 'Continue'
-    & cargo test --locked -p ticketd-core --test drive_remote_live -- --ignored --nocapture --test-threads 1 2>&1 |
+    & cargo test --locked -p ticketd-core --test integration -- drive_remote_live:: --ignored --nocapture --test-threads 1 2>&1 |
         ForEach-Object { [string] $_ } |
         Tee-Object -FilePath $report
     $exitCode = $LASTEXITCODE
