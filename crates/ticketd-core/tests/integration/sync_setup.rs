@@ -4601,3 +4601,103 @@ fn a_recovered_file_linked_to_a_plan_and_ticket_syncs_to_another_desktop() {
         .unwrap();
     assert_eq!(ticket_file.origin, a_ticket_file.origin);
 }
+
+/// What an idle run must leave alone: the version rows, the download bookkeeping and
+/// the change token that every open screen reloads on.
+fn version_state(path: &std::path::Path) -> Vec<String> {
+    let connection = rusqlite::Connection::open(path).unwrap();
+    let mut rows = Vec::new();
+    for query in [
+        "SELECT json_array(attachment_id, id, payload_id, saved_at, label, replaced_at, expired_at) FROM attachment_revisions ORDER BY 1",
+        "SELECT json_array(id, sha256, version, state, progress, attempts, failed) FROM sync_attachments ORDER BY 1",
+        "SELECT json_array(id, locator) FROM attachments ORDER BY 1",
+    ] {
+        let mut statement = connection.prepare(query).unwrap();
+        rows.extend(
+            statement
+                .query_map([], |row| row.get::<_, String>(0))
+                .unwrap()
+                .map(Result::unwrap),
+        );
+    }
+    rows
+}
+
+#[test]
+fn an_idle_run_rewrites_no_version_and_leaves_the_change_token_alone() {
+    let desks = desks();
+    let (mut a, _, old) = desks.uploaded("Desk A");
+    let path = desks.directory.path().join("Desk A");
+    let import = |a: &mut Workspace, name: &str| {
+        a.import_attachment_bytes(name, name, name.as_bytes(), |_, _| true)
+            .unwrap()
+            .id
+    };
+    let replace = |a: &mut Workspace, id: &str, bytes: &[u8], at: &str| {
+        let source = desks.directory.path().join("replacement.txt");
+        std::fs::write(&source, bytes).unwrap();
+        let at = chrono::DateTime::parse_from_rfc3339(at).unwrap().to_utc();
+        a.update_attachment_content_at(id, &source, None, at)
+            .unwrap();
+    };
+    // Every file that existed before versions has this one `v1` row.
+    let plain = import(&mut a, "plain.txt");
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute(
+            "INSERT INTO attachment_revisions (attachment_id, id, payload_id, filename, size_bytes, first_saved_at, saved_at, author, label)
+             SELECT id, id, id, original_filename, size_bytes, added_at, added_at, NULL, 'v1' FROM attachments WHERE id = ?1",
+            [&plain],
+        )
+        .unwrap();
+    let kept = import(&mut a, "kept.txt");
+    a.keep_attachment_version(&kept, None, "Reviewed", None, None)
+        .unwrap();
+    replace(
+        &mut a,
+        &kept,
+        b"kept, then replaced",
+        "2099-01-01T00:00:00Z",
+    );
+    let aged = import(&mut a, "aged.txt");
+    replace(&mut a, &aged, b"aged first", "2099-01-01T00:00:00Z");
+    replace(&mut a, &aged, b"aged current", "2099-01-11T00:00:00Z");
+    a.upkeep(Some("2099-02-20T00:00:00Z")).unwrap();
+    let target = import(&mut a, "target.txt");
+    a.merge_attachment(&old, &target, None).unwrap();
+    assert!(
+        a.attachment_history(&aged)
+            .unwrap()
+            .iter()
+            .any(|version| version.expired_at.is_some())
+    );
+
+    a.sync_now(&desks.remote).unwrap();
+    a.sync_now(&desks.remote).unwrap();
+    let (token, versions) = (a.change_token().unwrap(), version_state(&path));
+    a.sync_now(&desks.remote).unwrap();
+
+    assert_eq!(a.change_token().unwrap(), token);
+    assert_eq!(version_state(&path), versions);
+}
+
+#[test]
+fn an_idle_run_keeps_a_downloaded_file_downloaded_when_its_bytes_go_missing() {
+    let desks = desks();
+    let (mut a, _, id) = desks.uploaded("Desk A");
+    let source = desks.directory.path().join("replacement.txt");
+    std::fs::write(&source, b"new bytes").unwrap();
+    a.update_attachment_content(&id, &source, None).unwrap();
+    a.sync_now(&desks.remote).unwrap();
+    a.sync_now(&desks.remote).unwrap();
+    let path = desks.directory.path().join("Desk A");
+    let before = version_state(&path);
+    assert!(before.iter().any(|row| row.contains("downloaded")));
+
+    // The check that would call this file not downloaded must not run, or change the row.
+    let root = desks.directory.path().join("Desk A.attachments");
+    std::fs::remove_dir_all(root.join(&id)).unwrap();
+    a.sync_now(&desks.remote).unwrap();
+
+    assert_eq!(version_state(&path), before);
+}
