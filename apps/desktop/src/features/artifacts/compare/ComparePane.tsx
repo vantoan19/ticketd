@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureState } from "@/components/ui/failure-alert";
 import {
@@ -16,6 +15,8 @@ import { artifactRead } from "../artifact-reads";
 import { fileIcon } from "../artifact-words";
 import { ArtifactFilePreview } from "../ArtifactFilePreview";
 import { tellApart } from "../history/history-words";
+import { UnavailableFile } from "../MissingFiles";
+import { useMissingFiles } from "../use-missing-files";
 import { sameKind, type ComparisonSide } from "./compare-model";
 
 export function ComparePane({
@@ -33,6 +34,7 @@ export function ComparePane({
     id: artifactId,
     version: side.version,
   });
+  const missingFiles = useMissingFiles(read.value);
   const [footer, setFooter] = useState<HTMLDivElement | null>(null);
   const label = (version: ArtifactVersionSummary) => {
     const apart = tellApart(version, versions);
@@ -116,18 +118,7 @@ export function ComparePane({
               Choose another version.
             </div>
           ) : file.missing !== null || !file.target ? (
-            <div className="artifact-unavailable" role="alert">
-              <DesktopIcon name={fileIcon(file.filename)} size={24} />
-              <b>{file.filename} is unavailable</b>
-              {file.missing}
-              <Button
-                variant="outline"
-                size="compact"
-                onClick={() => void read.retry()}
-              >
-                Retry
-              </Button>
-            </div>
+            <UnavailableFile file={file} files={missingFiles} />
           ) : (
             <ArtifactFilePreview key={file.target} file={file} focusable />
           )}
