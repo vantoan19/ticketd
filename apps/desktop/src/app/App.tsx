@@ -161,6 +161,11 @@ import {
 } from "@/features/tabs";
 import { useNativeTabsShortcut } from "@/features/tabs/use-tabs-shortcuts";
 import { ChatPresentationVisible } from "@/features/chats/use-arrivals";
+import {
+  agentRouteKey,
+  agentRouteOf,
+  type AgentRoute,
+} from "@/features/agents/route";
 import { ChatFeatureWhileShown } from "@/features/chats/ChatFeatureWhileShown";
 import { RunNavigation } from "@/features/automations/navigation";
 import { useAutomationNotifications } from "@/features/automations/useAutomationNotifications";
@@ -223,6 +228,9 @@ const ConnectProjectSource = lazyView(() =>
   import("@/features/projects/ConnectProjectSource").then(
     (module) => module.ConnectProjectSource,
   ),
+);
+const AgentsView = lazyView(() =>
+  import("@/features/agents/AgentsView").then((module) => module.AgentsView),
 );
 const AutomationsView = lazyView(() =>
   import("@/features/automations/AutomationsView").then(
@@ -531,7 +539,13 @@ function AppContent() {
         }),
       );
     }
-    nav.goTo(next);
+    // Agents in the sidebar is always the directory, as Projects is its list.
+    nav.goTo(next, next === "agents" ? { key: "directory" } : {});
+  };
+  const openAgents = (route: AgentRoute) => {
+    // The sidebar lists the Agents opened here most recently first.
+    if ("agentId" in route && route.agentId) rememberOpened(route.agentId);
+    nav.openRecord("agents", { key: agentRouteKey(route) });
   };
   function reviewProjectSource(projectId: string, connection?: string) {
     setProjectSource({
@@ -1714,6 +1728,9 @@ function AppContent() {
                                   resolveReturnFocus={resolvePaletteFocus}
                                   onOpenChange={setPaletteOpen}
                                   go={goTo}
+                                  openAgent={(agentId) =>
+                                    openAgents({ page: "home", agentId })
+                                  }
                                   workspaceNotice={
                                     deferredWorkspaceLabel
                                       ? {
@@ -1799,6 +1816,12 @@ function AppContent() {
                                     (counts?.total ?? 0) > 0
                                   }
                                   view={view}
+                                  agentRoute={
+                                    view === "agents"
+                                      ? agentRouteOf(nav.place.key)
+                                      : null
+                                  }
+                                  onOpenAgents={openAgents}
                                   workspaceGraphOpen={
                                     graphOrigin === WORKSPACE_GRAPH
                                   }
@@ -2436,6 +2459,30 @@ function AppContent() {
                                                 />
                                               </Kept>
                                             </ChatFeatureWhileShown>
+                                          </div>
+                                        )}
+                                        {view === "agents" && (
+                                          <div
+                                            className="context-view-wrapper"
+                                            hidden={graphOrigin !== null}
+                                          >
+                                            <ChatPresentationVisible
+                                              value={graphOrigin === null}
+                                            >
+                                              <AgentsView
+                                                projects={projects}
+                                                route={agentRouteOf(
+                                                  nav.place.key,
+                                                )}
+                                                onRoute={openAgents}
+                                                onOpenChats={() =>
+                                                  openView("chats")
+                                                }
+                                                onOpenAutomations={() =>
+                                                  openView("automations")
+                                                }
+                                              />
+                                            </ChatPresentationVisible>
                                           </div>
                                         )}
                                         {view === "automations" && (

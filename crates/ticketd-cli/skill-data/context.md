@@ -64,6 +64,66 @@ and pin commands are available under `document --help`.
 For retryable Activity and Document writes and guarded body edits, load
 `ticketd skills get writes`.
 
+## Discussions on Documents and Plans
+
+```sh
+ticketd discussion list --document DOCUMENT_ID
+ticketd discussion show DISCUSSION_ID
+ticketd discussion comment --document DOCUMENT_ID --quote "Retry automatically" --body "When would this double charge?" --agent agent-name
+ticketd discussion reply DISCUSSION_ID --body "After a timeout." --agent agent-name
+ticketd discussion resolve DISCUSSION_ID
+ticketd discussion relocate DISCUSSION_ID --quote "Retry once"
+ticketd discussion ticket DISCUSSION_ID --title "Guard retries" --body "..." --agent agent-name --request-id UUID
+ticketd discussion outcome UUID
+ticketd discussion origins TICKET
+```
+
+A comment starts no Chat and asks nobody to act. Omit `--quote` to comment on the
+whole Document. The quote is the text as it reads, without Markdown marks; add
+`--prefix` or `--suffix` when it appears more than once. `anchor_state` is
+`attached`, `ambiguous` or `missing` after edits; relocate only when the person
+asks, to another quote or with `--whole`.
+
+`list` and `comment` take `--plan PLAN_ID` for a discussion about a whole Plan. Discuss
+a requirement on the Plan's spec Document (`spec_document_id` in `plan show`), so the
+Plan and the spec share one discussion. An archived Plan's discussions are read-only.
+
+Use `discussion ticket` only when the person asks for that outcome. Keep its
+`--request-id`: if the reply is lost, run `discussion outcome UUID` before trying
+again. `null` means nothing was saved.
+
+## Discussions on Files
+
+```sh
+ticketd discussion list --attachment ATTACHMENT_ID
+ticketd discussion comment --attachment ATTACHMENT_ID --body "Which build is this?" --agent agent-name
+ticketd discussion comment --attachment ATTACHMENT_ID --region 1000,2000,500,250 --body "This button" --agent agent-name
+ticketd discussion comment --attachment ATTACHMENT_ID --time 1:23-1:35 --body "This part" --agent agent-name
+```
+
+`--region` is x,y,width,height in parts of 10000 of an image. `--time` is a moment
+(`1:23`) or a range (`1:23-1:35`) of audio or video. A File discussion is
+pinned to the revision and bytes reviewed: `anchor_state` becomes `changed` after a
+replacement and `unavailable` when those bytes cannot be read. Relocate only when
+the person asks, with `--region`, `--time` or `--whole`; `file.original` keeps the first pin.
+A location picked in a preview reads as `pdf_region` (page, region, `excerpt`) or
+`html_passage` (page, `selector`, `quote`, `heading`, `excerpt`); only the desktop picks them.
+
+## Advice between Agents
+
+When your Chat's context names advisers, you may ask one of them one question:
+
+```sh
+ticketd advice ask @payments --chat CHAT_ID --question "Is the retry idempotent?"
+ticketd advice wait ADVICE_ID
+ticketd advice retry ADVICE_ID
+```
+
+The command in your context has the Chat ID. Send only the question: ticketd adds the
+approved excerpts, and the adviser answers in a Chat of its own. You stay responsible
+for the answer. When the state is `timed_out` or `failed`, say what is missing and offer
+a retry. An adviser cannot ask anyone else.
+
 ## Document and File tags
 
 ```sh
