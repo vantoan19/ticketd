@@ -11,6 +11,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import {
   DocumentNavigation,
   PlanNavigation,
+  WhiteboardNavigation,
 } from "@/features/documents/navigation";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -387,4 +388,16 @@ test("groups 2+ consecutive media and PDF proofs into a 2-up .rich-media-grid wh
   expect(within(grid as HTMLElement).getByText("PNG")).toBeTruthy();
   expect(within(grid as HTMLElement).getByText("Audit Report")).toBeTruthy();
   expect(within(grid as HTMLElement).getByText("PDF")).toBeTruthy();
+});
+
+test("opens a board or a note from its link", () => {
+  const open = vi.fn();
+  render(
+    <WhiteboardNavigation.Provider value={open}>
+      <MarkdownDocument source="[Scratchpad](ticketd://board/b1) and [a thought](ticketd://note/n1)" />
+    </WhiteboardNavigation.Provider>,
+  );
+  fireEvent.click(screen.getByText("Scratchpad"));
+  fireEvent.click(screen.getByText("a thought"));
+  expect(open.mock.calls).toEqual([[{ board: "b1" }], [{ note: "n1" }]]);
 });

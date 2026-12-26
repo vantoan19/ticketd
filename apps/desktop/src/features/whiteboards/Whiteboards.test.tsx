@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { renderWithReads } from "@/test/render-with-reads";
 import { SCRATCHPAD_BOARD_ID, type Note } from "./api";
+import { DraftRecoveryContext } from "@/lib/draft-recovery-context";
 import { Whiteboards, type NoteTarget } from "./Whiteboards";
 
 const note = (id: string, body: string, x: number): Note => ({
@@ -181,4 +182,36 @@ it("shows a note asked for from elsewhere as selected", async () => {
   await waitFor(async () =>
     expect((await card("Gift box")).getAttribute("aria-current")).toBe("true"),
   );
+});
+
+it("keeps the unsent draft when the page is left and opened again", async () => {
+  const user = userEvent.setup();
+  const stored = new Map<string, unknown>();
+  const recovery = {
+    active: true,
+    retry: () => {},
+    read: <T,>(owner: string) => (stored.get(owner) as T) ?? null,
+    put: async (owner: string, payload: unknown) => {
+      stored.set(owner, payload);
+    },
+    flush: async () => {},
+    reloadAfterRestore: async () => {},
+  };
+  const open = () =>
+    renderWithReads(
+      <DraftRecoveryContext value={recovery}>
+        <Page />
+      </DraftRecoveryContext>,
+    );
+  const first = open();
+  await user.type(
+    screen.getByRole("textbox", { name: "Write a note" }),
+    "Half a thought",
+  );
+  first.unmount();
+  open();
+  expect(
+    screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Write a note" })
+      .value,
+  ).toBe("Half a thought");
 });

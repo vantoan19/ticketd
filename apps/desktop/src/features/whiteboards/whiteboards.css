@@ -34,8 +34,8 @@
     background: var(--hover);
   }
   .wb-pane .ui-pane-header .wb-new > button svg {
-    width: 16px !important;
-    height: 16px !important;
+    min-width: 16px;
+    min-height: 16px;
   }
 }
 .wb-body {
