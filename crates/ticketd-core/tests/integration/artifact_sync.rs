@@ -300,16 +300,14 @@ fn an_artifact_listed_before_its_files_waits_for_them() {
     origin.sync_now(&desks.remote).unwrap();
     let mut reader = desks.joined("B", AttachmentDownload::Automatic);
     reader.sync_now(&desks.remote).unwrap();
-    let files_not_listed = || {
-        desks
-            .remote
-            .omit_from_next_listing(&[RemoteKey::new(RemoteKind::Devices, "attachments")]);
-    };
+    let files = RemoteKey::new(RemoteKind::Devices, "attachments");
 
     // A listing read while the other desktop was uploading can hold the Artifact alone.
     let saved = handoff(&mut origin, desks.directory.path());
     origin.sync_now(&desks.remote).unwrap();
-    files_not_listed();
+    desks
+        .remote
+        .omit_from_next_listing(std::slice::from_ref(&files));
     reader.sync_now(&desks.remote).unwrap();
     assert!(reader.artifact(&saved.id, None).is_err());
     assert_eq!(reader.sync_notices().unwrap(), []);
@@ -331,8 +329,10 @@ fn an_artifact_listed_before_its_files_waits_for_them() {
         .unwrap()
         .artifact
         .version;
+    let folder = desks.remote.folders().unwrap().remove(0).id;
+    let before = desks.remote.stored_versions(&folder)[&files].clone();
     origin.sync_now(&desks.remote).unwrap();
-    files_not_listed();
+    desks.remote.age_in_next_listing(files, &before);
     reader.sync_now(&desks.remote).unwrap();
     assert_eq!(reader.artifact(&saved.id, None).unwrap(), saved);
     reader.set_artifact_favorite(&saved.id, true).unwrap();
