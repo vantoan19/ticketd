@@ -20,10 +20,11 @@ import { skip, useRead } from "@/lib/workspace-reads";
 import { ArtifactDetails } from "../ArtifactDetails";
 import { ArtifactStage } from "../ArtifactStage";
 import { artifactRead, artifactVersionsRead } from "../artifact-reads";
-import { typeIcons } from "../artifact-words";
+import { followsCurrent, typeIcons } from "../artifact-words";
 import { useFetchMissing } from "../use-artifact-write";
 import { EarlierVersion } from "../history/EarlierVersion";
 import { tellApart } from "../history/history-words";
+import { MemberFile } from "../MemberFile";
 import { RefreshFailed } from "../RefreshFailed";
 import type { ViewerPlace } from "../viewer-place";
 import { ArtifactPageNavigation } from "./artifact-open";
@@ -72,13 +73,13 @@ function VersionMenu({
         <DropdownMenuRadioGroup
           value={view.version_id}
           onValueChange={(id) =>
-            onVersion(id === view.current_version_id ? null : id)
+            onVersion(followsCurrent(view, id) ? null : id)
           }
         >
           {saved.map((each) => (
             <DropdownMenuRadioItem key={each.id} value={each.id}>
               {name(each.number, each.id)}
-              {each.id === view.current_version_id && " · Current"}
+              {followsCurrent(view, each.id) && " · Current"}
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
@@ -126,6 +127,9 @@ export function ArtifactTabStage({
       <PreviewLoading />
     );
 
+  const file = shown.files.find(
+    (each) => each.name === member && !each.primary,
+  );
   const openPage = (more: { expanded?: boolean; choose?: boolean }) =>
     page?.({
       id,
@@ -172,15 +176,20 @@ export function ArtifactTabStage({
         historyOpen={false}
         onVersion={onVersion}
         onDialog={() => openPage({ choose: true })}
+        onChoose={page ? () => openPage({ choose: true }) : undefined}
       />
       <div className="artifact-tab-stage">
-        <ArtifactStage
-          view={shown}
-          expanded={false}
-          onPlace={(at) => {
-            place.current = at;
-          }}
-        />
+        {file ? (
+          <MemberFile view={shown} file={file} onBack={() => setMember(null)} />
+        ) : (
+          <ArtifactStage
+            view={shown}
+            expanded={false}
+            onPlace={(at) => {
+              place.current = at;
+            }}
+          />
+        )}
       </div>
       {details && (
         <ArtifactDetails

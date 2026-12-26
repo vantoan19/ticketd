@@ -16,6 +16,7 @@ import type { ArtifactVersionSummary, ArtifactView } from "@/lib/api/artifacts";
 import { useNow } from "@/lib/use-now";
 import { useRead } from "@/lib/workspace-reads";
 import { artifactVersionsRead } from "../artifact-reads";
+import { followsCurrent } from "../artifact-words";
 import { unfinishedSentence } from "../writing/writing-words";
 import { artifactCleanupRead } from "./history-reads";
 import type { HistoryDialog } from "./HistoryDialogs";
@@ -125,7 +126,7 @@ export function VersionHistory({
   const note = approvalNote(all, view.version_id, now);
 
   const open = (version: ArtifactVersionSummary) =>
-    onVersion(version.id === view.current_version_id ? null : version.id);
+    onVersion(followsCurrent(view, version.id) ? null : version.id);
 
   const forked = contenders.length > 0;
   const chosen =

@@ -47,6 +47,8 @@ enum Token {
     Exponent,
     /// A run of one date or time letter.
     Date(char, usize),
+    /// `[h]`, `[mm]` or `[s]`: all the hours, minutes or seconds, past a day.
+    Elapsed(char, usize),
     AmPm,
     At,
 }
@@ -87,10 +89,11 @@ fn tokens(section: &str) -> Vec<Token> {
                 if let Some(rest) = inside.strip_prefix('$') {
                     let sign = rest.split('-').next().unwrap_or_default();
                     tokens.push(Token::Literal(sign.to_owned()));
-                } else if inside.chars().all(|c| matches!(c, 'h' | 'm' | 's'))
-                    && let Some(first) = inside.chars().next()
+                } else if let Some(first) = inside.to_ascii_lowercase().chars().next()
+                    && matches!(first, 'h' | 'm' | 's')
+                    && inside.chars().all(|c| c.eq_ignore_ascii_case(&first))
                 {
-                    tokens.push(Token::Date(first, inside.len()));
+                    tokens.push(Token::Elapsed(first, inside.len()));
                 }
             }
             '0' | '#' | '?' => tokens.push(Token::Digit(character)),
@@ -157,9 +160,32 @@ fn sections(code: &str) -> Vec<&str> {
     sections
 }
 
+/// The longest code a spreadsheet application writes.
+const LONGEST_CODE: usize = 255;
+
+/// The text of a section that says General, with what stands around it.
+fn general_section(section: &str, value: f64) -> Option<String> {
+    let at = section.to_ascii_lowercase().find("general")?;
+    let before = &section[..at];
+    if before.matches('"').count() % 2 == 1 {
+        return None;
+    }
+    let text = |part: &str| -> String {
+        tokens(part)
+            .iter()
+            .filter_map(|token| match token {
+                Token::Literal(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    };
+    let after = &section[at + "general".len()..];
+    Some(format!("{}{}{}", text(before), general(value), text(after)))
+}
+
 /// What the cell shows for `value`. `date1904` is the workbook's date system.
 pub(super) fn apply(code: &str, value: f64, date1904: bool) -> String {
-    if code.is_empty() || code.eq_ignore_ascii_case("general") {
+    if code.len() > LONGEST_CODE || code.is_empty() || code.eq_ignore_ascii_case("general") {
         return general(value);
     }
     let sections = sections(code);
@@ -169,8 +195,16 @@ pub(super) fn apply(code: &str, value: f64, date1904: bool) -> String {
         [first, ..] => (*first, value < 0.0),
         [] => return general(value),
     };
+    // The first section shows the sign itself; a section for negatives writes its own.
+    let number_shown = if signed { value } else { value.abs() };
+    if let Some(shown) = general_section(section, number_shown) {
+        return shown;
+    }
     let tokens = tokens(section);
-    if tokens.iter().any(|t| matches!(t, Token::Date(..))) {
+    if tokens
+        .iter()
+        .any(|t| matches!(t, Token::Date(..) | Token::Elapsed(..)))
+    {
         return date(&tokens, value, date1904).unwrap_or_else(|| general(value));
     }
     if tokens.contains(&Token::At) || tokens.contains(&Token::Exponent) {
@@ -228,6 +262,13 @@ fn number(tokens: &[Token], mut value: f64, negative: bool) -> Option<String> {
         .filter(|t| **t == Token::Digit('0'))
         .count();
     let grouped = tokens[first..integer_end.max(first)].contains(&Token::Comma);
+    // Text among the digits, as in a phone number, is placed; a fraction is not known here.
+    let parted = tokens[first..=last]
+        .iter()
+        .any(|t| matches!(t, Token::Literal(_)));
+    if parted && (point.is_some() || grouped || tokens.contains(&Token::Digit('?'))) {
+        return None;
+    }
     // Commas right after the last digit divide by a thousand each.
     let scale = tokens[last + 1..]
         .iter()
@@ -272,6 +313,26 @@ fn number(tokens: &[Token], mut value: f64, negative: bool) -> Option<String> {
     let mut shown = String::new();
     if negative && text.bytes().any(|b| b.is_ascii_digit() && b != b'0') {
         shown.push('-');
+    }
+    if parted {
+        // Each place takes its digit from the right; the first takes what is left over.
+        let places = tokens.iter().filter(digits).count();
+        let mut rest = body.as_str();
+        let mut place = places;
+        for token in tokens {
+            match token {
+                Token::Literal(text) => shown.push_str(text),
+                Token::Percent => shown.push('%'),
+                Token::Digit(_) => {
+                    place -= 1;
+                    let (now, later) = rest.split_at(rest.len().saturating_sub(place));
+                    shown.push_str(now);
+                    rest = later;
+                }
+                _ => {}
+            }
+        }
+        return Some(shown);
     }
     for (index, token) in tokens.iter().enumerate() {
         match token {
@@ -331,6 +392,14 @@ fn date(tokens: &[Token], value: f64, date1904: bool) -> Option<String> {
             Token::Literal(text) => shown.push_str(text),
             Token::Point => shown.push('.'),
             Token::Comma => shown.push(','),
+            Token::Elapsed(unit, length) => {
+                let total = match unit {
+                    'h' => seconds / 3600,
+                    'm' => seconds / 60,
+                    _ => seconds,
+                };
+                shown.push_str(&format!("{total:0>length$}"));
+            }
             Token::AmPm => shown.push_str(if at.hour() < 12 { "AM" } else { "PM" }),
             Token::Date(letter, length) => {
                 let month = MONTHS[at.month0() as usize];
@@ -349,7 +418,7 @@ fn date(tokens: &[Token], value: f64, date1904: bool) -> Option<String> {
                         .iter()
                         .rev()
                         .find_map(|t| match t {
-                            Token::Date(c, _) => Some(*c == 'h'),
+                            Token::Date(c, _) | Token::Elapsed(c, _) => Some(*c == 'h'),
                             _ => None,
                         })
                         .unwrap_or(false)
@@ -399,8 +468,20 @@ mod tests {
             ("yyyy-mm-dd", 45_292.0, "2024-01-01"),
             ("d mmm yyyy h:mm", 45_292.5, "1 Jan 2024 12:00"),
             ("h:mm AM/PM", 0.75, "6:00 PM"),
+            ("[h]:mm", 1.5, "36:00"),
+            ("[mm]:ss", 0.0625, "90:00"),
+            ("General;-General", -2.5, "-2.5"),
+            ("General\" kg\"", 3.0, "3 kg"),
+            ("# ?/?", 1.5, "1.5"),
+            ("000-00-0000", 123_456_789.0, "123-45-6789"),
+            ("(000) 000-0000", 15_551_234_567.0, "(1555) 123-4567"),
         ] {
             assert_eq!(apply(code, value, false), shown, "{code} {value}");
         }
+    }
+
+    #[test]
+    fn a_code_no_application_writes_shows_the_stored_number() {
+        assert_eq!(apply(&"0".repeat(70_000), 5.0, false), "5");
     }
 }

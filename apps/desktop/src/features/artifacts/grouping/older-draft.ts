@@ -19,6 +19,12 @@ export interface OlderDraft {
   rows: OlderRow[];
 }
 
+/**
+ * What was reviewed. A group whose Files or links changed since is another one, so
+ * nothing the person decided about the old one is confirmed for the new.
+ */
+export const reviewKey = (group: ArtifactOlderGroup) => JSON.stringify(group);
+
 export const rowKey = (row: OlderRow) =>
   `${row.step.member.file_id} ${row.step.member.revision_id}`;
 
@@ -48,6 +54,24 @@ export function versionLabel(draft: OlderDraft, row: OlderRow) {
   const chosen = chosenRows(draft);
   const number = chosen.indexOf(row) + 1;
   return number === chosen.length ? `v${number} · Current` : `v${number}`;
+}
+
+const extension = (name: string) => /\.([^.]+)$/.exec(name)?.[1]?.toLowerCase();
+
+/** The Files current would hold: the newest chosen one of every member. */
+export function currentFiles(group: ArtifactOlderGroup, draft: OlderDraft) {
+  const members = group.proposal.versions.at(-1)?.members ?? [];
+  const held = new Map<string, string>();
+  for (const { step, extra } of chosenRows(draft)) {
+    // A File the person added continues the member of the same format.
+    const continued =
+      extra &&
+      members.find(
+        ({ name }) => extension(name) === extension(step.member.name),
+      );
+    held.set((continued ?? step.member).name, step.filename);
+  }
+  return [...held.values()];
 }
 
 export function moveRow(
