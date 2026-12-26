@@ -512,11 +512,30 @@ pub(crate) fn expire(
     Ok(())
 }
 
+// Repeat the automation_runs_active predicate so SQLite can skip finished runs.
+const QUEUED_RUNS: &str =
+    "SELECT r.id FROM automation_runs r JOIN automations a ON a.id = r.automation_id
+     WHERE r.status IN ('queued', 'running') AND r.status = 'queued' AND a.trashed = 0";
+
+fn running_count(connection: &Connection) -> Result<usize, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT COUNT(*) FROM automation_runs
+             WHERE status IN ('queued', 'running') AND status = 'running'",
+        )?
+        .query_row([], |row| row.get(0))?)
+}
+
 /// The ids of the Running runs that are not one of `going`.
 fn running_but_not(connection: &Connection, going: &[String]) -> Result<Vec<String>, Error> {
     let going = serde_json::to_string(going)?;
-    let mut statement = connection.prepare(
-        "SELECT id FROM automation_runs WHERE status = 'running' AND id NOT IN (SELECT value FROM json_each(?1))",
+    // A direct ORDER BY rowid can make SQLite scan the entire history.
+    let mut statement = connection.prepare_cached(
+        "SELECT id FROM automation_runs WHERE rowid IN (
+             SELECT rowid FROM automation_runs
+             WHERE status IN ('queued', 'running') AND status = 'running'
+               AND id NOT IN (SELECT value FROM json_each(?1))
+         ) ORDER BY rowid",
     )?;
     Ok(statement
         .query_map([going], |row| row.get::<_, String>(0))?
@@ -790,41 +809,29 @@ impl Workspace {
     /// Automation never start.
     pub fn start_automation_runs(&mut self, limit: usize) -> Result<Vec<AutomationRun>, Error> {
         // Read first: with every slot taken or nothing queued, nothing is written.
-        let running: usize = self.connection.query_row(
-            "SELECT COUNT(*) FROM automation_runs WHERE status = 'running'",
-            [],
-            |row| row.get(0),
-        )?;
-        let queued: bool = self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM automation_runs r JOIN automations a ON a.id = r.automation_id WHERE r.status = 'queued' AND a.trashed = 0)",
-            [],
-            |row| row.get(0),
-        )?;
-        if running >= limit || !queued {
+        if limit == 0
+            || running_count(&self.connection)? >= limit
+            || !self.connection.prepare_cached(QUEUED_RUNS)?.exists([])?
+        {
             return Ok(Vec::new());
         }
         crate::write_scope::run(&self.connection, |transaction| {
-            let running: usize = transaction.query_row(
-                "SELECT COUNT(*) FROM automation_runs WHERE status = 'running'",
-                [],
-                |row| row.get(0),
-            )?;
-            let ids = {
-                let mut statement = transaction.prepare(
-                "SELECT r.id FROM automation_runs r JOIN automations a ON a.id = r.automation_id WHERE r.status = 'queued' AND a.trashed = 0 ORDER BY r.event_id, r.rowid LIMIT ?1",
-            )?;
-                statement
-                    .query_map([limit.saturating_sub(running)], |row| {
-                        row.get::<_, String>(0)
-                    })?
-                    .collect::<Result<Vec<_>, _>>()?
-            };
+            let slots = limit.saturating_sub(running_count(transaction)?);
+            if slots == 0 {
+                return Ok(Vec::new());
+            }
+            let ids = transaction
+                .prepare_cached(&format!(
+                    "{QUEUED_RUNS} ORDER BY r.event_id, r.rowid LIMIT ?1"
+                ))?
+                .query_map([slots], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
             let mut started = Vec::new();
             for id in ids {
                 transaction.execute(
-                &format!("UPDATE automation_runs SET status = 'running', started_at = {NOW} WHERE id = ?1"),
-                [&id],
-            )?;
+                    &format!("UPDATE automation_runs SET status = 'running', started_at = {NOW} WHERE id = ?1"),
+                    [&id],
+                )?;
                 started.push(one(transaction, &id)?);
             }
             Ok(started)
@@ -1144,6 +1151,31 @@ impl Workspace {
             )
         })
     }
+}
+
+#[test]
+fn idle_run_checks_do_not_scan_finished_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("history.sqlite3")).unwrap();
+    workspace
+        .connection
+        .execute_batch(
+            "INSERT INTO automations (id, name, definition) VALUES ('manual', 'Manual', '{}');
+             WITH RECURSIVE history(i) AS (
+                 VALUES (1) UNION ALL SELECT i + 1 FROM history WHERE i < 1000
+             )
+             INSERT INTO automation_runs (id, automation_id, event_id, event, definition, status)
+             SELECT 'run-' || i, 'manual', 0, 'null', '{}', 'completed' FROM history;",
+        )
+        .unwrap();
+
+    // Interrupt a scan of the history, leaving ample room for both idle checks.
+    workspace.connection.progress_handler(1000, Some(|| true));
+    assert_eq!(
+        workspace.end_running_automation_runs(&[], "gone").unwrap(),
+        0
+    );
+    assert!(workspace.start_automation_runs(1).unwrap().is_empty());
 }
 
 #[test]
