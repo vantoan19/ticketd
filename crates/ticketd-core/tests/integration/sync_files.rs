@@ -227,7 +227,7 @@ fn every_record_kind_round_trips_into_an_empty_workspace() {
     assert_eq!(
         SyncKind::ALL.map(|kind| source.sync_record_ids(kind).unwrap().len()),
         // Vocabulary, Agents and Automations round-trip in their own integration tests.
-        [0, 0, 0, 0, 1, 3, 1, 1, 4, 0, 0, 10]
+        [0, 0, 0, 0, 1, 3, 1, 1, 4, 0, 0, 0, 10, 0]
     );
 
     // Reversed: every relationship arrives before its target.

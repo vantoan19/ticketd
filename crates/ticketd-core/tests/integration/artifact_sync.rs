@@ -150,10 +150,10 @@ fn reaches_independent_workspaces(
         .download(&folder, &file.key, &file.version, &mut wire)
         .unwrap();
     let wire = String::from_utf8(wire).unwrap();
-    assert!(wire.contains("format: 13\n"), "{wire}");
+    assert!(wire.contains("format: 17\n"), "{wire}");
     assert!(!wire.contains(directory.path().to_str().unwrap()), "{wire}");
     assert!(SyncRecord::parse(&wire).is_ok());
-    assert!(SyncRecord::parse(&wire.replace("format: 13\n", "format: 99\n")).is_err());
+    assert!(SyncRecord::parse(&wire.replace("format: 17\n", "format: 99\n")).is_err());
 
     // A backup of the receiving Workspace restores the whole history.
     let backup = directory.path().join("reader.ticketd-backup");

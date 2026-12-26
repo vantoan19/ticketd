@@ -20,19 +20,23 @@ macro_rules! command_family {
 
 use crate::browser::manager::is_scratch_window_label;
 use crate::{
-    agent_skills, artifact_attempt_commands, artifact_commands, artifact_organize_commands,
+    advice_commands, agent_commands, agent_memory_commands, agent_skills,
+    artifact_attempt_commands, artifact_commands, artifact_organize_commands,
     artifact_view_commands, attachment_commands, automation_commands, browser_commands,
     chat_commands, chat_drop, cli_status, codex_install_commands, codex_sign_in_commands,
-    diagnostics_commands, document_commands, drive_commands, github_commands, graph_commands,
-    html_preview, inbox_commands, instruction_commands, notification_permission, plan_commands,
-    plan_record_commands, project_commands, pull_request_refresh, quick_capture,
-    quick_capture_prefs, restore_points, review_commands, s3_commands, screen_capture,
-    source_commands, sync_commands, tag_group_organizing_commands, terminal, ticket_commands,
-    ticket_record_commands, updates, upgrade_progress, webview_report, workspace_commands,
-    worktree_storage_commands,
+    diagnostics_commands, discussion_commands, document_commands, drive_commands, github_commands,
+    graph_commands, html_preview, inbox_commands, instruction_commands, notification_permission,
+    participation_commands, plan_commands, plan_record_commands, project_commands,
+    proposal_commands, pull_request_refresh, quick_capture, quick_capture_prefs, restore_points,
+    review_commands, s3_commands, screen_capture, source_commands, sync_commands,
+    tag_group_organizing_commands, terminal, ticket_commands, ticket_record_commands, updates,
+    upgrade_progress, webview_report, workspace_commands, worktree_storage_commands,
 };
 
 const COMMAND_FAMILIES: &[CommandFamily] = &[
+    advice_commands::COMMAND_FAMILY,
+    agent_commands::COMMAND_FAMILY,
+    agent_memory_commands::COMMAND_FAMILY,
     agent_skills::COMMAND_FAMILY,
     artifact_commands::COMMAND_FAMILY,
     artifact_attempt_commands::COMMAND_FAMILY,
@@ -40,6 +44,7 @@ const COMMAND_FAMILIES: &[CommandFamily] = &[
     artifact_organize_commands::COMMAND_FAMILY,
     attachment_commands::COMMAND_FAMILY,
     automation_commands::COMMAND_FAMILY,
+    proposal_commands::COMMAND_FAMILY,
     browser_commands::COMMAND_FAMILY,
     chat_commands::COMMAND_FAMILY,
     chat_drop::COMMAND_FAMILY,
@@ -47,6 +52,8 @@ const COMMAND_FAMILIES: &[CommandFamily] = &[
     codex_install_commands::COMMAND_FAMILY,
     codex_sign_in_commands::COMMAND_FAMILY,
     diagnostics_commands::COMMAND_FAMILY,
+    discussion_commands::COMMAND_FAMILY,
+    participation_commands::COMMAND_FAMILY,
     document_commands::COMMAND_FAMILY,
     drive_commands::COMMAND_FAMILY,
     github_commands::COMMAND_FAMILY,

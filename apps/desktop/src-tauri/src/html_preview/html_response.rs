@@ -21,6 +21,7 @@ const DESIGN_CSP: &str = concat!(
 
 const PASSIVE_DOCUMENT_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox;";
 const BRIDGE: &str = include_str!("bridge.js");
+const ANCHOR: &str = include_str!("anchor.js");
 const FAILURE_BRIDGE: &str = r#"({ parentOrigin, scope, nonce }) => {
   if (parent === self || parent !== top || !location.pathname.startsWith(scope)) return;
   const path = decodeURIComponent(location.pathname.slice(scope.length));
@@ -60,7 +61,9 @@ impl HtmlResponse {
             let config = config.to_string().replace('<', r"\u003c");
             // The bridge keeps its proof in a closure. Remove the source from
             // the live DOM before authored scripts can read or observe it.
-            format!("<script>document.currentScript?.remove();({BRIDGE})({config});</script>")
+            format!(
+                "<script>document.currentScript?.remove();(function(config){{{ANCHOR};({BRIDGE})(config)}})({config});</script>"
+            )
         };
         let unavailable_config = config.to_string().replace('<', r"\u003c");
 

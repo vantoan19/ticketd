@@ -143,7 +143,7 @@ impl Revision {
             && self.entry.expired_at.is_some()
     }
 
-    fn available(&self) -> bool {
+    pub(crate) fn available(&self) -> bool {
         !self.expired() && retention::age_expiry(&self.entry, Utc::now()).is_none()
     }
 
@@ -393,7 +393,7 @@ fn reject_drive_upload_content_change(tx: &Connection, id: &str) -> Result<(), E
     Ok(())
 }
 
-fn selected_revision(
+pub(crate) fn selected_revision(
     tx: &Connection,
     file: &Attachment,
     revision_id: Option<&str>,

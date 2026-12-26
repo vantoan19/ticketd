@@ -12,13 +12,16 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  useCallback,
   useState,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { ReadingPlaceContext } from "./reading-place";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Evidence } from "@/features/tickets/Evidence";
 import type { MentionTarget } from "@/features/tickets/Backlinks";
+import { TicketOrigins } from "@/features/discussions/TicketOrigins";
 import { RailPlacement } from "@/features/tickets/rail-placement";
 import { TicketClosingLine, TicketParentLine } from "./TicketPageLines";
 import { TicketContextLine, TicketBlockersPopover } from "./TicketContextLine";
@@ -35,6 +38,11 @@ import {
 import { useLinkedWork, orderBlockers } from "@/features/tickets/useLinkedWork";
 import { Activity } from "@/features/tickets/Activity";
 import { SourceConversation } from "@/features/tickets/SourceConversation";
+import {
+  DiscussionColumn,
+  DiscussionSlot,
+} from "@/features/discussions/header-slot";
+import { useTicketDiscussions } from "@/features/discussions/use-ticket-discussions";
 import { TicketDescription } from "./TicketDescription";
 import { TicketOutline } from "./TicketOutline";
 import { TicketPeek } from "./TicketPeek";
@@ -79,7 +87,7 @@ type NoteTarget = { id: string; key: number };
 export function TicketPage({
   active,
   openFromPeek,
-  rail = false,
+  rail: paneRail = false,
   suppressDecisionCard = false,
   swap = false,
   leaving = false,
@@ -135,6 +143,10 @@ export function TicketPage({
     useState<LatestUpdate | null>(null);
   const [updateTarget, setUpdateTarget] = useState<NoteTarget | null>(null);
   const peeking = Boolean(openFromPeek);
+  const discussionSlot = useContext(DiscussionSlot);
+  const discussionColumn = useContext(DiscussionColumn);
+  // Full height beside the page, under its own header.
+  const panelColumn = peeking ? null : discussionColumn;
   const [previewActivity, setPreviewActivity] = useState<
     "unopened" | "open" | "closed"
   >("unopened");
@@ -179,6 +191,31 @@ export function TicketPage({
   // offset, so showing a ticket starts its document at the top.
   const page = useRef<HTMLDivElement>(null);
   const readingColumn = useRef<HTMLDivElement>(null);
+  const [column, setColumn] = useState<HTMLDivElement | null>(null);
+  const attachColumn = useCallback((node: HTMLDivElement | null) => {
+    readingColumn.current = node;
+    setColumn(node);
+  }, []);
+  const openUpdate = useCallback(
+    (id: string) => {
+      setUpdateTarget({ id, key: Date.now() });
+      openFromPeek?.();
+    },
+    [openFromPeek],
+  );
+  const discussions = useTicketDiscussions({
+    // A peek is the list's preview; comments belong to the full page in view.
+    ticketId: active && !openFromPeek ? ticket.id : null,
+    title: ticket.title,
+    reloadKey: ticket.updated_at ?? "",
+    column,
+    readOnly: ticket.trashed,
+    onReturnToUpdate: openUpdate,
+    onOpenTicket: select,
+  });
+  // A discussion beside the page takes the rail's place, so a pane it narrows
+  // does not move the properties up into the page.
+  const rail = paneRail || Boolean(panelColumn && discussions.panel);
   const refreshTrigger = useRef<HTMLButtonElement | null>(null);
   useLayoutEffect(() => {
     if (failure && active && !leaving) return;
@@ -304,10 +341,6 @@ export function TicketPage({
   }, [active, leaving, rail]);
   const parentRow = work.rows.find((row) => row.kind === "parent");
   const parent = work.current?.links ? parentRow : ticket.parent;
-  function openUpdate(id: string) {
-    setUpdateTarget({ id, key: Date.now() });
-    openFromPeek?.();
-  }
   const files = active && (
     <TicketFiles
       key={ticket.reference}
@@ -638,6 +671,7 @@ export function TicketPage({
         }
         seenTime={seenTime}
         sourceName={source?.provider_name}
+        onComment={ticket.trashed || peeking ? undefined : discussions.comment}
       />
     ) : null;
   const sections = {
@@ -651,6 +685,13 @@ export function TicketPage({
     files: (
       <RailPlacement value="column">
         <div className="detail-connected">
+          {active && !peeking && (
+            <TicketOrigins
+              reference={ticket.reference}
+              revision={revision}
+              onOpenTicket={select}
+            />
+          )}
           {runs}
           {files}
           {active && (
@@ -701,7 +742,9 @@ export function TicketPage({
       data-fresh={fresh || undefined}
       data-leaving={leaving || undefined}
       data-trashed={(!peeking && ticket.trashed) || undefined}
-      data-rail={(!peeking && rail) || undefined}
+      data-rail={
+        (!peeking && rail && !(panelColumn && discussions.panel)) || undefined
+      }
       onFocusCapture={(event) => {
         const element = event.target;
         propertyFocus.current = element.closest(
@@ -745,7 +788,7 @@ export function TicketPage({
           }
         />
       )}
-      <div className="detail-document" ref={readingColumn}>
+      <div className="detail-document" ref={attachColumn}>
         {openFromPeek ? (
           <TicketPeek
             select={select}
@@ -812,6 +855,25 @@ export function TicketPage({
             )}
           </>
         )}
+        {!peeking && discussions.button && (
+          <div className="ticket-discussions">
+            {!discussionSlot && <div>{discussions.button}</div>}
+            <div className="ticket-discuss-whole">{discussions.whole}</div>
+            {!rail && !panelColumn && discussions.panel}
+          </div>
+        )}
+        {!peeking && discussions.marks}
+        {panelColumn &&
+          discussions.panel &&
+          createPortal(
+            <div className={active ? "contents" : undefined} hidden={!active}>
+              {discussions.panel}
+            </div>,
+            panelColumn,
+          )}
+        {!peeking &&
+          discussionSlot &&
+          createPortal(discussions.button, discussionSlot)}
         {/* The preview puts files and the conversation before what is linked
             and proved. Keys keep open file viewers mounted across the change. */}
         {(peeking
@@ -824,8 +886,10 @@ export function TicketPage({
       {!peeking && rail && (
         <aside
           className="ticket-detail-rail q-scroll"
+          hidden={Boolean(panelColumn && discussions.panel)}
           aria-label="Ticket details"
         >
+          {!panelColumn && discussions.panel}
           {active ? (
             <>
               <LinkedWork

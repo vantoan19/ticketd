@@ -17,12 +17,14 @@ const recordKindSchema = z.enum([
   "plan",
   "project",
   "automation_agent",
+  "agent_memory",
   "automation",
   "ticket_tag_layout",
   "ticket_tag_appearance",
   "attachment_tags",
   "artifact",
   "record_origin",
+  "discussion",
 ]);
 export type RecordKind = z.infer<typeof recordKindSchema>;
 export type VersionedKind = "ticket" | "document";
@@ -71,6 +73,8 @@ const conflictSchema = conflictSummarySchema.extend({
             "artifact_acceptance",
             "artifact_grouping",
             "artifact_release",
+            "comment",
+            "outcome",
           ]),
           /** When the Activity was reported. */
           reported_at: z.string().nullable(),

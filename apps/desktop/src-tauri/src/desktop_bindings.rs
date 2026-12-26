@@ -37,6 +37,14 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         restore_points::DailyRestorePointStatus,
     );
 
+    // Proposed changes to Agents and Automations, and their history.
+    export!(
+        core::Proposal,
+        core::ProposalReview,
+        core::AppliedChange,
+        core::Revision,
+    );
+
     // Tickets, activity and evidence, graph projections, and Inbox.
     export!(
         core::SidebarCounts,
@@ -89,6 +97,16 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::PlanFeedEntry,
         core::PlanUpdate,
         core::PlanTicketMove,
+        core::DiscussionPage,
+        core::DiscussionThread,
+        core::NewSelection,
+        core::DiscussionHistory,
+        core::FileLocator,
+        core::DiscussionOutcome,
+        core::DiscussionOutcomeKind,
+        core::OutcomeTarget,
+        core::OutcomeTicket,
+        core::TicketDiscussionOrigin,
     );
 
     // Artifacts.
@@ -213,6 +231,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         chats::QueueEditSave,
         chats::QueueEditStatus,
         chats::NewChatInput,
+        chats::ContinueChatInput,
         chats::QueuedDraft,
         chats::AttachmentInput,
         chats::DocumentSelection,
@@ -235,6 +254,25 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::WorktreeRemovalOutcome,
         worktree_storage_commands::WorktreeRunningTerminal,
         worktree_storage_commands::StorageWorktreeRemovalPreview,
+    );
+
+    // Saved Agents and their Home Chats.
+    export!(
+        core::AgentMemory,
+        core::NewAgentMemory,
+        core::Agent,
+        core::AgentChanges,
+        core::AgentSaved,
+        core::AgentHome,
+        core::AgentRequest,
+        core::AgentWork,
+        core::MessageReferences,
+        core::MessageReference,
+        core::ChangeRequest,
+        core::ContextSection,
+        core::Advice,
+        core::AgentChats,
+        core::AgentTemplate,
     );
 
     // Automation definitions, settings, and run summaries/details.

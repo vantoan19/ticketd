@@ -30,6 +30,9 @@ export function bridgeDefault(
     case "plugin:webview|set_webview_zoom":
     case "set_active_project_context":
       return null;
+    case "proposal_list":
+    case "revision_list":
+      return [];
     case "quick_capture_settings":
       return {
         trayEnabled: true,
@@ -113,6 +116,25 @@ export function bridgeDefault(
     case "get_activity":
     case "classify_github_pull_request":
       return null;
+    case "chat_advice":
+    case "ticket_discussion_origins":
+      return [];
+    case "discussion_agent_requests":
+    case "discussion_change_requests":
+    case "agent_context_preview":
+    case "agent_list":
+    case "agent_chats":
+    case "agent_work":
+    case "chat_message_references":
+      return [];
+    case "chat_source":
+    case "discussions_seen":
+      return null;
+    case "discussion_history":
+      return "no_agent";
+    case "source_discussions":
+    case "file_discussions":
+      return { discussions: [], next_offset: null };
     case "document_context_links":
       return [[], []];
     case "document_row":

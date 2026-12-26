@@ -25,6 +25,14 @@ export type HtmlPreviewFindResult = {
   rect?: { left: number; top: number; right: number; bottom: number };
 };
 
+/** A place in a report, as its bridge names it. All of it is the report's own text. */
+export type HtmlPlace = {
+  selector: string;
+  quote: string;
+  heading: string;
+  excerpt: string;
+};
+
 type FindDirection = -1 | 0 | 1;
 type FindCommand =
   | { type: "find"; query: string; direction: FindDirection }
@@ -42,6 +50,10 @@ export type HtmlPreviewBridgeCallbacks = {
     ((path: string | undefined, documentId: string) => void) | undefined;
   onNavigate?: ((path: string) => void) | undefined;
   onPageFailure?: ((path: string) => void) | undefined;
+  onPlacePicked?: ((place: HtmlPlace) => void) | undefined;
+  onPlaceCancelled?: (() => void) | undefined;
+  onPlaceUnavailable?: (() => void) | undefined;
+  onPlaceShown?: ((found: boolean) => void) | undefined;
   /** Only a Design's preview reports the page, query and fragment it is on. */
   onDestination?: ((destination: HtmlPreviewDestination) => void) | undefined;
 };
@@ -141,6 +153,23 @@ const previewMessage = z.discriminatedUnion("type", [
     nonce,
     path: pagePath,
   }),
+  // The limits are the core's, counted in characters.
+  z.strictObject({
+    type: z.literal("anchor-picked"),
+    nonce,
+    selector: z.string().min(1).max(2000),
+    quote: z.string().max(2000),
+    heading: z.string().max(600),
+    excerpt: z.string().max(2000),
+  }),
+  z.strictObject({ type: z.literal("anchor-cancelled"), nonce }),
+  z.strictObject({ type: z.literal("anchor-unavailable"), nonce }),
+  z.strictObject({
+    type: z.literal("anchor-shown"),
+    nonce,
+    requestId: z.int().positive(),
+    found: z.boolean(),
+  }),
   z.strictObject({
     type: z.literal("page-failed"),
     nonce,
@@ -193,6 +222,9 @@ export function useHtmlPreviewBridge(
   const lastExternal = useRef(-Infinity);
   const lastFind = useRef(0);
   const pendingFind = useRef<{ token: string; requestId: number } | null>(null);
+  const picking = useRef<string | null>(null);
+  const lastPlaceShown = useRef(0);
+  const pendingShow = useRef<{ token: string; requestId: number } | null>(null);
   const lastLocationCheck = useRef(0);
   const pendingLocationCheck = useRef<{
     token: string;
@@ -326,6 +358,29 @@ export function useHtmlPreviewBridge(
         if (session.pages.includes(data.path))
           callbacks.onNavigate?.(data.path);
         break;
+      case "anchor-picked": {
+        if (picking.current !== session.token) return;
+        picking.current = null;
+        const { selector, quote, heading, excerpt } = data;
+        callbacks.onPlacePicked?.({ selector, quote, heading, excerpt });
+        break;
+      }
+      case "anchor-cancelled":
+      case "anchor-unavailable":
+        if (picking.current !== session.token) return;
+        picking.current = null;
+        if (data.type === "anchor-cancelled") callbacks.onPlaceCancelled?.();
+        else callbacks.onPlaceUnavailable?.();
+        break;
+      case "anchor-shown":
+        if (
+          pendingShow.current?.token !== session.token ||
+          pendingShow.current.requestId !== data.requestId
+        )
+          return;
+        pendingShow.current = null;
+        callbacks.onPlaceShown?.(data.found);
+        break;
       case "page-failed":
         if (session.pages.includes(data.path))
           callbacks.onPageFailure?.(data.path);
@@ -363,6 +418,13 @@ export function useHtmlPreviewBridge(
       session.origin,
     );
   }
+  function post(message: Record<string, unknown>) {
+    if (!session) return;
+    iframe.current?.contentWindow?.postMessage(
+      { ...message, nonce: session.nonce },
+      session.origin,
+    );
+  }
   return {
     measureLayout,
     /** Moves a Design's preview without adding to the window's history. */
@@ -372,6 +434,23 @@ export function useHtmlPreviewBridge(
         { type: "go-to", path, query, hash, nonce: session.nonce },
         session.origin,
       );
+    },
+    pickPlace: () => {
+      if (!session) return;
+      picking.current = session.token;
+      // Arrow keys and Enter are heard inside the report.
+      iframe.current?.focus({ preventScroll: true });
+      post({ type: "anchor-pick" });
+    },
+    stopPlace: () => {
+      picking.current = null;
+      post({ type: "anchor-stop" });
+    },
+    showPlace: ({ selector, quote }: { selector: string; quote: string }) => {
+      if (!session) return;
+      const requestId = ++lastPlaceShown.current;
+      pendingShow.current = { token: session.token, requestId };
+      post({ type: "anchor-show", requestId, selector, quote });
     },
     captureReadingPosition: () => {
       const target = iframe.current?.contentWindow;

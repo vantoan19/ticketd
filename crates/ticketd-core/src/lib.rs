@@ -54,6 +54,11 @@ pub use office::{
     DeckStop, DeckText, PresentationContent, Sheet, SpreadsheetContent, read_presentation,
     read_spreadsheet,
 };
+mod agent_memory;
+pub use agent_memory::{
+    AgentMemory, MAX_MEMORY_CHARS, MemoryRecall, MemoryScope, MemoryStatus, MemoryVersion,
+    NewAgentMemory, memory_offering_chat, memory_recall_isolated, owner_memory_access,
+};
 mod backlinks;
 pub use backlinks::{
     Backlink, MentionPassage, MentionPassagePage, MentioningTicket, TicketMentions,
@@ -87,7 +92,23 @@ pub use document_links::{
     derive_brief_heading, derive_heading,
 };
 mod current_work;
+mod discussions;
+mod participation;
+pub use change_checks::{ChangeBaseline, ChangeCheck, ChangeTarget};
+mod change_requests;
+pub use change_requests::ChangeRequest;
 pub use current_work::{CurrentWork, CurrentWorkGroup, CurrentWorkPlan};
+pub use discussions::{
+    AnchorState, Discussion, DiscussionAnchor, DiscussionEntry, DiscussionOutcome,
+    DiscussionOutcomeKind, DiscussionPage, DiscussionSource, DiscussionSourceKind,
+    DiscussionThread, FileAnchor, FileLocator, FileRevisionRef, NewSelection, OutcomeTarget,
+    OutcomeTicket, REGION_SCALE, TicketDiscussionOrigin,
+};
+pub use participation::{
+    AgentRequest, AgentRequestState, AgentWork, ChatAgentChoice, ChatAgentElsewhere,
+    ChatAgentInput, ChatAgents, ChatFollowUp, ChatInputSkips, DiscussionHistory, MessageReference,
+    MessageReferences, NewAgentRequest,
+};
 mod documents;
 pub use documents::{
     Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,
@@ -273,9 +294,15 @@ pub use attachments::{
     TicketFile,
 };
 pub use ticketd_s3 as s3;
+mod advice;
+mod agent_home;
+mod agent_templates;
+mod agents;
 mod automation_advance;
 mod automation_agents;
 mod automation_background;
+mod change_history;
+mod proposals;
 pub use automation_background::{DEFAULT_AUTOMATION_RUNS_AT_ONCE, MOST_AUTOMATION_RUNS_AT_ONCE};
 mod automation_endings;
 mod automation_examples;
@@ -285,6 +312,7 @@ mod automation_runs;
 mod automation_schedule;
 mod automation_steps;
 mod automations;
+mod change_checks;
 mod change_token;
 mod chat_suggestions;
 mod chats;
@@ -293,6 +321,10 @@ pub use activities::{
     Activity, ActivityFeedEntry, ActivityPatch, AgentUpdate, LatestUpdate, ReportedUpdate,
     UpdateBrief,
 };
+pub use advice::{ADVICE_TIMEOUT_MS, Advice, AdviceDispatch, AdviceState, LeadInput, NewAdvice};
+pub use agent_home::{AgentChats, AgentHome};
+pub use agent_templates::{AgentTemplate, agent_templates};
+pub use agents::{Agent, AgentChanges, AgentSaved, RunsWith, owner_profile_access};
 pub use automation_advance::{AgentStart, RunAction, StartedBy, TicketData};
 pub use automation_agents::{
     AgentHarness, AutomationAgent, AutomationAgentSettings, AutomationAgentTools,
@@ -309,7 +341,12 @@ pub use automations::{
     AUTOMATION_TRIGGER_ID, Automation, AutomationDefinition, AutomationProblem, Check, Condition,
     NotifyTarget, Schedule, Step, StepAction, StepChange, Trigger, Weekday,
 };
+pub use change_history::{Revision, RevisionCause};
 pub use chat_suggestions::{ChatSuggestion, SuggestedTicket};
+pub use chats::addressing::{
+    AddressedInput, Addressing, ChatContextReceipt, ChatSettledResult, ContextSection,
+    ContextSectionKind, SessionModel,
+};
 pub use chats::artifacts::{
     ArtifactCard, ArtifactOriginChat, ChatArtifact, ChatArtifactFile, ChatFileCopy,
 };
@@ -346,6 +383,9 @@ pub use project_remote::{ProjectRemoteCandidate, ProjectRemoteDetection, detect_
 pub use projects::{
     CheckoutRegistration, CheckoutRemoteMismatch, Project, ProjectArchiveOutcome,
     ProjectRemoteChange,
+};
+pub use proposals::{
+    AffectedAutomation, AppliedChange, Proposal, ProposalReview, ProposalState, ProposedChange,
 };
 pub use readiness::Readiness;
 
@@ -601,8 +641,41 @@ pub enum Error {
     },
     #[error("The connection preview changed. Preview again before confirming.")]
     ConnectSourceChanged,
+    #[error("memory '{0}' was not found")]
+    AgentMemoryNotFound(String),
+    #[error("Only an Agent's Home Chat can offer a memory.")]
+    NoHomeChat,
+    #[error(
+        "Agent memories are private to their owner and are not available inside a Chat or an \
+         Automation."
+    )]
+    MemoryPrivate,
+    #[error("invalid memory: {0}")]
+    InvalidAgentMemory(String),
+    #[error(
+        "Only the person changes Agent profiles. Suggest the change with `ticketd proposal add`; \
+         it applies once they accept it."
+    )]
+    ProfileNeedsApproval,
     #[error("agent '{0}' was not found")]
     AutomationAgentNotFound(String),
+    /// Why a request for advice between Agents was refused.
+    #[error("{0}")]
+    Advice(String),
+    #[error("{0}")]
+    InvalidAgent(String),
+    #[error("This Agent already has another Home Chat. Open it, or start a new one from it.")]
+    AgentHomeChanged,
+    #[error("proposal '{0}' was not found")]
+    ProposalNotFound(String),
+    #[error("This proposal was already accepted or declined.")]
+    ProposalDecided,
+    #[error("This changed since you reviewed it. Look at it again, then accept.")]
+    ProposalChanged,
+    #[error("invalid proposal: {0}")]
+    InvalidProposal(String),
+    #[error("earlier configuration '{0}' was not found")]
+    RevisionNotFound(String),
     #[error("invalid agent: {0}")]
     InvalidAutomationAgent(String),
     #[error("This agent is used by {0}. Change that step first.")]
@@ -724,6 +797,28 @@ pub enum Error {
     EmptyActivityBrief,
     #[error("activity '{0}' was not found")]
     ActivityNotFound(String),
+    #[error(
+        "this discussion is not on a Document, so ticketd cannot confirm a Document change from it; ask for a change in a folder instead"
+    )]
+    ChangeTargetNotAvailable,
+    #[error("the change was not recorded: {0}")]
+    ChangeNotVerified(String),
+    #[error("discussion '{0}' was not found")]
+    DiscussionNotFound(String),
+    #[error("comment '{0}' is not part of this discussion")]
+    CommentNotFound(String),
+    #[error("a comment must not be empty")]
+    EmptyComment,
+    #[error("a comment can be at most 20,000 characters")]
+    CommentTooLong,
+    #[error("the selected text is not in the saved Document")]
+    SelectionNotFound,
+    #[error("the selected text appears in several places; select more of the text around it")]
+    SelectionAmbiguous,
+    #[error("select at most 2,000 characters")]
+    SelectionTooLong,
+    #[error("that location cannot be used: {0}")]
+    FileLocation(&'static str),
     #[error(
         "{reference} is owned by {provider}; edit its title and description there, and ticketd will synchronize the change"
     )]
