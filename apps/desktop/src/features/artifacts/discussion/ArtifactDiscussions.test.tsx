@@ -511,6 +511,36 @@ describe("Artifact discussions", () => {
     await screen.findByText("Which size?");
   });
 
+  test("a narrow window steps aside while a place for a new comment is picked", async () => {
+    const user = userEvent.setup();
+    render(<Harness version={1} places="html" narrow />);
+    await openPanel(user);
+    await user.type(screen.getByLabelText("New comment"), "Which size?");
+
+    await user.click(screen.getByRole("button", { name: "Pick a place" }));
+    expect(screen.queryByLabelText("New comment")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Pick in report" }));
+
+    expect(
+      screen.getByLabelText<HTMLTextAreaElement>("New comment").value,
+    ).toBe("Which size?");
+    screen.getByText("“Frame”");
+  });
+
+  test("a narrow window shows a place without the panel over it", async () => {
+    const user = userEvent.setup();
+    listed(discussion("d1", "Which page?", {}, PDF));
+    render(<Harness version={1} places="pdf" narrow />);
+    await openPanel(user);
+
+    await user.click(await screen.findByRole("button", { name: "Show place" }));
+
+    expect(screen.queryByText("Which page?")).toBeNull();
+    expect(screen.getByLabelText("Page shown").textContent).toContain(
+      `"page":2`,
+    );
+  });
+
   test("a File with no place to pick moves only when told to", async () => {
     const user = userEvent.setup();
     listed(discussion("d1", "Too dark"));

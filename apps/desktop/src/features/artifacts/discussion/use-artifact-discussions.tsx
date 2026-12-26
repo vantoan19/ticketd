@@ -202,6 +202,9 @@ export function useArtifactDiscussions({
         return true;
       },
       onPickCancel: endRelocation,
+      onShow: () => {
+        if (narrow) found.close();
+      },
       marksTimes: true,
       keepsView: true,
       returns,
@@ -527,7 +530,9 @@ export function useArtifactDiscussions({
     />
   );
 
-  const panel = view && open && (
+  // Where the panel covers the preview, it steps aside while a place is picked.
+  const aside = narrow && (found.picking || preview.picking);
+  const panel = view && open && !aside && (
     <>
       {dialog}
       <DiscussionPanel
@@ -600,6 +605,8 @@ export function useArtifactDiscussions({
   return {
     button,
     panel,
+    /** The panel is open but out of the way, so the preview must take input. */
+    aside,
     /** For the preview of the File on screen. */
     preview: {
       onFacts: setFacts,

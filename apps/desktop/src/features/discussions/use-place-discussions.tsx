@@ -65,6 +65,8 @@ export type PlaceSubject = {
   numberOf?: (item: Discussion, items: Discussion[]) => number;
   /** Told when picking a region is given up. */
   onPickCancel?: () => void;
+  /** Told when the person asks to see a place, which the panel may cover. */
+  onShow?: (() => void) | undefined;
   /** The player has its own button for marking a time. */
   marksTimes?: boolean | undefined;
   /** False where the way back from a Chat always leads elsewhere. */
@@ -174,6 +176,7 @@ export function usePlaceDiscussions({
     onActive: setView,
     numberOf: subject.numberOf,
     onPickCancel: subject.onPickCancel,
+    onShow: subject.onShow,
     onPin: (id) => {
       setView(id);
       setOpen(true);

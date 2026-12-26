@@ -39,6 +39,7 @@ export function usePreviewPlaces({
   active,
   onActive,
   onPin,
+  onShow,
   draft,
   setDraft,
   numberOf,
@@ -62,6 +63,8 @@ export function usePreviewPlaces({
   active: string | null;
   onActive: (id: string) => void;
   onPin: (id: string) => void;
+  /** Told when the person asks to see a place, which a panel may cover. */
+  onShow?: (() => void) | undefined;
 }) {
   const [picking, setPicking] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -266,6 +269,11 @@ export function usePreviewPlaces({
     </>
   );
 
+  const showPlace = (item: Discussion) => {
+    show(item);
+    onShow?.();
+  };
+
   /** What stays readable about a pinned place, whatever the preview can do now. */
   const reference = (item: Discussion): ReactNode => {
     const locator = item.file?.pinned.locator;
@@ -278,7 +286,7 @@ export function usePreviewPlaces({
             variant="link"
             size="inline"
             aria-label={`Play ${formatTime(locator)}`}
-            onClick={() => show(item)}
+            onClick={() => showPlace(item)}
           >
             Play from here
           </Button>
@@ -295,7 +303,7 @@ export function usePreviewPlaces({
           type="button"
           variant="link"
           size="inline"
-          onClick={() => show(item)}
+          onClick={() => showPlace(item)}
         >
           Show place
         </Button>

@@ -258,7 +258,12 @@ export function ArtifactsPage({
         <div
           ref={main}
           className="artifacts-main"
-          inert={narrow && (place.details || place.history || place.discussion)}
+          inert={
+            narrow &&
+            (place.details ||
+              place.history ||
+              (place.discussion && !discussion.aside))
+          }
         >
           {failure && <FailureAlert size="compact" failure={failure} />}
           {place.open && !place.open.id && place.open.attempt ? (

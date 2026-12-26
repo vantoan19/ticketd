@@ -185,7 +185,10 @@ export function ArtifactTabStage({
   );
   return (
     <section className="artifact-tab" aria-label={shown.title}>
-      <div className="artifact-tab-under" inert={panel !== null}>
+      <div
+        className="artifact-tab-under"
+        inert={panel !== null && !discussion.aside}
+      >
         <div className="artifact-tab-bar">
           <DesktopIcon name={typeIcons[shown.artifact_type]} />
           <span className="artifact-tab-title truncate">{shown.title}</span>
