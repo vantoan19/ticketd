@@ -7,10 +7,12 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { WorkspaceSidebar } from "@/components/layout/WorkspaceSidebar";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { plansClient } from "@/lib/api/plans";
+import { setPreference } from "@/lib/preferences";
 import {
   fakeChangeSignal,
   type FakeChangeSignal,
@@ -39,7 +41,12 @@ vi.mock("@/components/layout/SidebarSettingsButton", () => ({
   SidebarSettingsButton: () => null,
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.mocked(plansClient.activeCounts).mockReset();
+  localStorage.clear();
+  vi.unstubAllGlobals();
+});
 
 function mount(over: {
   setView?: (view: string) => void;
@@ -48,6 +55,7 @@ function mount(over: {
   unread?: number;
   reload?: () => void;
   plans?: { id: string; name: string; archived: boolean }[];
+  activePlan?: string;
   signal?: FakeChangeSignal;
   projects?: { id: string; name: string; paths: string[] }[];
 }) {
@@ -73,7 +81,7 @@ function mount(over: {
   const navigation = {
     kind: "all" as const,
     project: "all",
-    plan: "",
+    plan: over.activePlan ?? "",
   };
   const projects = (over.projects ?? []) as never;
   const plans = over.plans ?? [];
@@ -191,6 +199,74 @@ test("a change that leaves its Plans unchanged does not draw it again, and a rea
   done = 3;
   await act(async () => signal.change());
   expect(await screen.findByText("3/4")).toBeTruthy();
+});
+
+test("folded Plans mount only the recent and active rows but include hidden reviews", async () => {
+  const plans = Array.from({ length: 8 }, (_, index) => ({
+    id: `p${index}`,
+    name: `Plan ${index}`,
+    archived: index === 0,
+  }));
+  setPreference("sidebarOpened", { p6: 1 });
+  const review = {
+    todo: 0,
+    in_progress: 0,
+    in_review: 2,
+    done: 1,
+    canceled: 0,
+    duplicate: 0,
+  };
+  vi.mocked(plansClient.activeCounts).mockResolvedValue({
+    p5: review,
+    p7: review,
+  });
+  mount({ plans, activePlan: "p7" });
+  const group = within(screen.getByRole("navigation", { name: "Plan scopes" }));
+  const more = await group.findByRole("button", {
+    name: /Show 3 more.*1 with work to review/,
+  });
+  expect(
+    group
+      .getAllByRole("button", { hidden: true })
+      .filter((button) => button !== more)
+      .map((button) => button.getAttribute("aria-label")),
+  ).toEqual(["Plan 6", "Plan 1", "Plan 2", "Plan 7"]);
+  fireEvent.click(more);
+  expect(
+    group.getByRole("button", {
+      name: "Plan 5",
+      description: "2 in review · 1/3 completed",
+    }),
+  ).toBeTruthy();
+  expect(group.queryByText("Plan 0")).toBeNull();
+  fireEvent.click(group.getByRole("button", { name: "Show fewer" }));
+  expect(group.queryByRole("button", { name: "Plan 5" })).toBeNull();
+  expect(group.getByRole("button", { name: "Plan 7" })).toBeTruthy();
+});
+
+test("a Plan's rename draft survives a resize that hides the row", async () => {
+  vi.stubGlobal("innerHeight", 1000);
+  const plans = Array.from({ length: 7 }, (_, index) => ({
+    id: `p${index}`,
+    name: `Plan ${index}`,
+    archived: false,
+  }));
+  mount({ plans });
+  const row = screen.getByRole("button", { name: "Plan 4" });
+  row.focus();
+  fireEvent.keyDown(row, { key: "F10", shiftKey: true });
+  fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+  const input = await screen.findByLabelText("Plan name");
+  fireEvent.change(input, { target: { value: "Still editing" } });
+
+  vi.stubGlobal("innerHeight", 999);
+  fireEvent.resize(window);
+  expect(screen.getByText("Show 4 more")).toBeTruthy();
+  expect(screen.getByDisplayValue("Still editing")).toBe(input);
+  vi.stubGlobal("innerHeight", 1000);
+  fireEvent.resize(window);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(document.activeElement).toBe(row));
 });
 
 test("Show more keeps a narrow window's navigation open", () => {

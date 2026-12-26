@@ -10,6 +10,7 @@ import {
   DesktopIcon,
   type DesktopIconName,
 } from "@/components/ui/desktop-icon";
+import { useVisited } from "@/hooks/use-visited";
 import { usePlanProgress } from "@/features/plans/plan-reads";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { PlanRing } from "@/features/plans/PlanProgress";
@@ -269,6 +270,57 @@ function GroupMenu({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+    </SidebarMenuItem>
+  );
+}
+
+/** Keep visited rows alive so a resize or reorder cannot discard an open Plan dialog. */
+function PlanSidebarItem({
+  entry,
+  hidden,
+  descriptionId,
+}: {
+  entry: GroupEntry;
+  hidden: boolean;
+  descriptionId: string;
+}) {
+  const visited = useVisited(!hidden);
+  if (!visited) return null;
+  return (
+    <SidebarMenuItem hidden={hidden}>
+      <PlanRowMenu
+        plan={{
+          id: entry.key,
+          name: entry.label,
+          archived: false,
+        }}
+        selected={entry.active}
+        onOpen={entry.onSelect}
+      >
+        <SidebarMenuButton
+          isActive={entry.active}
+          aria-label={entry.label}
+          aria-describedby={entry.count ? descriptionId : undefined}
+          onClick={entry.onSelect}
+        >
+          {entry.icon}{" "}
+          <Tooltip content={entry.label} overflowOnly>
+            <span className="sidebar-label">{entry.label}</span>
+          </Tooltip>
+          {entry.count && (
+            <>
+              <span className="sidebar-count" aria-hidden="true">
+                {!!entry.reviewCount && <StatusDot tone="attention" size={6} />}
+                {entry.count}
+              </span>
+              <span id={descriptionId} hidden>
+                {entry.reviewCount ? `${entry.reviewCount} in review · ` : ""}
+                {entry.count} completed
+              </span>
+            </>
+          )}
+        </SidebarMenuButton>
+      </PlanRowMenu>
     </SidebarMenuItem>
   );
 }
@@ -913,60 +965,12 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                   <nav aria-label="Plan scopes" className="sidebar-nav">
                     <SidebarMenu>
                       {planEntries.map((entry, index) => (
-                        <SidebarMenuItem
+                        <PlanSidebarItem
                           key={entry.key}
+                          entry={entry}
                           hidden={planHidden(entry, index)}
-                        >
-                          <PlanRowMenu
-                            plan={{
-                              id: entry.key,
-                              name: entry.label,
-                              archived: false,
-                            }}
-                            selected={entry.active}
-                            onOpen={entry.onSelect}
-                          >
-                            <SidebarMenuButton
-                              isActive={entry.active}
-                              aria-label={entry.label}
-                              aria-describedby={
-                                entry.count
-                                  ? `${planScopeDescription}-${entry.key}`
-                                  : undefined
-                              }
-                              onClick={entry.onSelect}
-                            >
-                              {entry.icon}{" "}
-                              <Tooltip content={entry.label} overflowOnly>
-                                <span className="sidebar-label">
-                                  {entry.label}
-                                </span>
-                              </Tooltip>
-                              {entry.count && (
-                                <>
-                                  <span
-                                    className="sidebar-count"
-                                    aria-hidden="true"
-                                  >
-                                    {!!entry.reviewCount && (
-                                      <StatusDot tone="attention" size={6} />
-                                    )}
-                                    {entry.count}
-                                  </span>
-                                  <span
-                                    id={`${planScopeDescription}-${entry.key}`}
-                                    hidden
-                                  >
-                                    {entry.reviewCount
-                                      ? `${entry.reviewCount} in review · `
-                                      : ""}
-                                    {entry.count} completed
-                                  </span>
-                                </>
-                              )}
-                            </SidebarMenuButton>
-                          </PlanRowMenu>
-                        </SidebarMenuItem>
+                          descriptionId={`${planScopeDescription}-${entry.key}`}
+                        />
                       ))}
                       {planLong && (
                         <MoreRow
