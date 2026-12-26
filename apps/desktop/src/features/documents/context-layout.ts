@@ -247,10 +247,13 @@ function untangle(
 ) {
   const free = ids.flatMap((id, i) => (fixed.has(id) ? [] : [i]));
   if (free.length < 2) return;
-  // Plain arrays by card number: this runs thousands of times.
+  // Swaps move cards between these spots without changing the spots themselves.
   const index = new Map(ids.map((id, i) => [id, i]));
-  const x = ids.map((id) => points[id]!.x);
-  const y = ids.map((id) => points[id]!.y);
+  const spots = ids.map((id, slot) => ({
+    slot,
+    x: points[id]!.x,
+    y: points[id]!.y,
+  }));
   const lines: [number, number][] = [];
   for (const edge of edges) {
     const from = index.get(edge.source);
@@ -268,24 +271,36 @@ function untangle(
   const through = (line: number, card: number) => {
     const [from, to] = lines[line]!;
     if (card === from || card === to) return false;
+    const a = spots[from]!;
+    const b = spots[to]!;
+    const other = spots[card]!;
     // Most lines are nowhere near most cards: their boxes tell that cheaply.
     if (
-      Math.max(x[from]!, x[to]!) <= x[card]! - halfW ||
-      Math.min(x[from]!, x[to]!) >= x[card]! + halfW ||
-      Math.max(y[from]!, y[to]!) <= y[card]! - halfH ||
-      Math.min(y[from]!, y[to]!) >= y[card]! + halfH
+      Math.max(a.x, b.x) <= other.x - halfW ||
+      Math.min(a.x, b.x) >= other.x + halfW ||
+      Math.max(a.y, b.y) <= other.y - halfH ||
+      Math.min(a.y, b.y) >= other.y + halfH
     )
       return false;
-    return segmentHitsRect(
-      { x: x[from]!, y: y[from]! },
-      { x: x[to]!, y: y[to]! },
-      {
-        x: x[card]! - halfW,
-        y: y[card]! - halfH,
-        width: CARD_WIDTH,
-        height: CARD_HEIGHT,
-      },
-    );
+    return segmentHitsRect(a, b, {
+      x: other.x - halfW,
+      y: other.y - halfH,
+      width: CARD_WIDTH,
+      height: CARD_HEIGHT,
+    });
+  };
+  // The line between two spots crosses the same number of other spots
+  // regardless of which cards occupy them. Bound the cache to 64 KiB.
+  const pairs = ids.length * ids.length;
+  const counts = pairs <= 16_384 ? new Int32Array(pairs).fill(-1) : null;
+  const crossings = (line: number, start: number, end: number) => {
+    const key = start * ids.length + end;
+    if (counts && counts[key] !== -1) return counts[key]!;
+    let count = 0;
+    for (let other = 0; other < ids.length; other++)
+      if (through(line, other)) count++;
+    if (counts) counts[key] = count;
+    return count;
   };
   const stamp = new Int32Array(lines.length).fill(-1);
   let round = 0;
@@ -298,10 +313,13 @@ function untangle(
       for (const line of touching[card]!) {
         if (stamp[line] === round) continue;
         stamp[line] = round;
-        for (let other = 0; other < ids.length; other++)
-          if (through(line, other)) total += THROUGH_CARD;
         const [from, to] = lines[line]!;
-        total += Math.hypot(x[to]! - x[from]!, y[to]! - y[from]!);
+        const start = spots[from]!;
+        const end = spots[to]!;
+        const hits = crossings(line, start.slot, end.slot);
+        // Preserve the order of floating-point additions when comparing swaps.
+        for (let i = 0; i < hits; i++) total += THROUGH_CARD;
+        total += Math.hypot(end.x - start.x, end.y - start.y);
       }
     for (let line = 0; line < lines.length; line++) {
       if (stamp[line] === round) continue;
@@ -311,8 +329,7 @@ function untangle(
     return total;
   };
   const swap = (a: number, b: number) => {
-    [x[a], x[b]] = [x[b]!, x[a]!];
-    [y[a], y[b]] = [y[b]!, y[a]!];
+    [spots[a], spots[b]] = [spots[b]!, spots[a]!];
   };
   // Where a card wants to be is beside its neighbours: its swap partners are
   // the free cards sitting nearest their middle.
@@ -322,11 +339,16 @@ function untangle(
       return from === a ? to : from;
     });
     if (!around.length) return [];
-    const mx = around.reduce((sum, card) => sum + x[card]!, 0) / around.length;
-    const my = around.reduce((sum, card) => sum + y[card]!, 0) / around.length;
+    const mx =
+      around.reduce((sum, card) => sum + spots[card]!.x, 0) / around.length;
+    const my =
+      around.reduce((sum, card) => sum + spots[card]!.y, 0) / around.length;
     return free
       .filter((card) => card !== a)
-      .map((card) => ({ card, away: Math.hypot(x[card]! - mx, y[card]! - my) }))
+      .map((card) => ({
+        card,
+        away: Math.hypot(spots[card]!.x - mx, spots[card]!.y - my),
+      }))
       .sort((p, q) => p.away - q.away || p.card - q.card)
       .slice(0, PARTNERS)
       .map((each) => each.card);
@@ -356,7 +378,7 @@ function untangle(
     if (!improved) break;
   }
   ids.forEach((id, i) => {
-    points[id] = { x: x[i]!, y: y[i]! };
+    points[id] = { x: spots[i]!.x, y: spots[i]!.y };
   });
 }
 
@@ -372,25 +394,33 @@ export function layoutContextGraph(
     points[id] = existing ? { ...existing } : start[id]!;
   }
   const centered = request.center !== undefined;
+  const forces: Record<string, Point> = Object.fromEntries(
+    ids.map((id) => [id, { x: 0, y: 0 }]),
+  );
+  const cards = ids.map((id) => points[id]!);
+  const indexedForces = ids.map((id) => forces[id]!);
   for (let iteration = 0; iteration < 100; iteration++) {
-    const forces: Record<string, Point> = Object.fromEntries(
-      ids.map((id) => [id, { x: 0, y: 0 }]),
-    );
+    for (const force of indexedForces) {
+      force.x = 0;
+      force.y = 0;
+    }
     // The grid already keeps cards apart, so with nothing central only the
     // connection pull runs; repulsion would spread a small map past the view.
     for (let i = 0; i < ids.length && centered; i++) {
+      const a = cards[i]!;
+      const forceA = indexedForces[i]!;
       for (let j = i + 1; j < ids.length; j++) {
-        const a = points[ids[i]!]!;
-        const b = points[ids[j]!]!;
+        const b = cards[j]!;
+        const forceB = indexedForces[j]!;
         let dx = a.x - b.x;
         const dy = a.y - b.y;
         if (dx === 0 && dy === 0) dx = 0.01;
         const distance = Math.max(Math.hypot(dx, dy), 1);
         const force = Math.min(10, 10000 / (distance * distance));
-        forces[ids[i]!]!.x += (dx / distance) * force;
-        forces[ids[i]!]!.y += (dy / distance) * force;
-        forces[ids[j]!]!.x -= (dx / distance) * force;
-        forces[ids[j]!]!.y -= (dy / distance) * force;
+        forceA.x += (dx / distance) * force;
+        forceA.y += (dy / distance) * force;
+        forceB.x -= (dx / distance) * force;
+        forceB.y -= (dy / distance) * force;
       }
     }
     for (const edge of request.edges) {
