@@ -13,6 +13,8 @@ import { invoke, structured } from "@/lib/api/bridge-failure";
 const recordKindSchema = z.enum([
   "ticket",
   "document",
+  "board",
+  "note",
   "workspace_instructions",
   "plan",
   "project",

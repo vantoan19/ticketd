@@ -1,6 +1,6 @@
 # Sync file format
 
-Workspace sync writes every ticket, Document, Plan, project, Automation, Automation agent and saved Agent memory as one Markdown file. A Workspace with tag groups or customized tags also writes its group layout and individual tag appearance files. A managed Attachment with tags has a separate assignment record. The Workspace's workflow guide choice and recorded creation origins have their own files. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
+Workspace sync writes every ticket, Document, Plan, project, board, note, Automation, Automation agent and saved Agent memory as one Markdown file. A Workspace with tag groups or customized tags also writes its group layout and individual tag appearance files. A managed Attachment with tags has a separate assignment record. The Workspace's workflow guide choice and recorded creation origins have their own files. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
 
 ## Files
 
@@ -18,6 +18,8 @@ Workspace sync writes every ticket, Document, Plan, project, Automation, Automat
 | Ticket tag appearance   | `ticket_tag_appearances/` | The stored tag name                                   |
 | Managed Attachment tags | `attachment_tags/`        | The Attachment GUID with a `.md` extension            |
 | Record origin           | `record_origins/`         | The record kind and origin GUID                       |
+| Board                   | `boards/`                 | The name                                              |
+| Note                    | `notes/`                  | The first line, or `Untitled.md`                      |
 | Discussion              | `discussions/`            | `Discussion` and its GUID                             |
 
 The file name is a readable label. Characters a file system or a Drive listing would not show as typed (`/ \ : * ? " < > |` and control characters) are dropped, each run of them and of spaces becomes one space, and a name longer than 80 characters is cut at a word and ends with `…`. It changes when the title does, may repeat, and is never used to find a record. A record's identity is its GUID, which never changes: it is the `id` field of the header, and ticketd also sets it as a property on the Drive file, which is how a file is found. A file that has no such property, such as one created by hand in the folder, is not a record.
@@ -356,6 +358,29 @@ recorded. This also converges if the `"trashed <GUID>"` choice arrives before
 the Document's Trash. The choice suppresses the guide immediately and enables
 Restore when the matching trashed Document arrives. A plain Restore makes the
 guide available to choose again.
+
+### Board
+
+| Field        | Value             |
+| ------------ | ----------------- |
+| `name`       | Text              |
+| `created_at` | Time              |
+| `trashed`    | `true` or `false` |
+
+A board file has no Markdown body. Scratchpad has no file: every desktop creates its own, with the GUID `6b0b1d5e-93a4-4b5f-9a0e-2f4f3f0c7a11`.
+
+### Note
+
+| Field        | Value                                                                        |
+| ------------ | ---------------------------------------------------------------------------- |
+| `board`      | The GUID of the note's board                                                 |
+| `x`, `y`     | Whole canvas pixels; either can be negative                                  |
+| `width`      | Whole canvas pixels                                                          |
+| `color`      | `red`, `orange`, `yellow`, `green`, `teal` or `purple`; omitted for no color |
+| `created_at` | Time                                                                         |
+| `withdrawn`  | `true` once Undo has taken the note off its board; Redo sets it back         |
+
+The body is the note's Markdown. When two desktops change `board`, `x`, `y`, `width` or `color` differently, the greater value wins on both and nothing goes to Needs review. `board`, `y` and `x` are taken together, from one side.
 
 ### Automation agent
 

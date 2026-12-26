@@ -1,5 +1,5 @@
 //! Floating Quick Capture window, global keyboard shortcut, and offline-first
-//! Ticket / Document submission.
+//! Note / Ticket / Document submission.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -11,6 +11,7 @@ use tauri::{
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri_plugin_notification::NotificationExt;
 
 use ticketd_core::{AttachmentUploadDestination, Status, Workspace, WriteRequest, WriteResult};
 
@@ -29,6 +30,7 @@ const MAX_WINDOW_HEIGHT: f64 = 680.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum CaptureKind {
+    Note,
     Ticket,
     Document,
 }
@@ -65,7 +67,11 @@ pub struct OpenModePayload {
 enum OpenRecordDestination {
     Ticket { reference: String },
     Document { id: String },
+    Note { id: String },
 }
+
+/// The key a saved note's notification carries its id under.
+const NOTE_NOTIFICATION: &str = "note";
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -97,6 +103,7 @@ pub struct QuickCaptureSubmitResult {
     pub kind: CaptureKind,
     pub reference: Option<String>,
     pub document_id: Option<String>,
+    pub note_id: Option<String>,
     pub attachment_count: usize,
     pub queued_for_drive: bool,
     pub warning: Option<String>,
@@ -161,7 +168,11 @@ pub fn persist_capture(
     input: &QuickCaptureSubmitInput,
     decoded_images: &[(String, String, Vec<u8>)],
 ) -> Result<(QuickCaptureSubmitResult, Vec<PendingDriveUpload>), ticketd_core::Error> {
-    if input.kind == CaptureKind::Ticket {
+    if input.kind == CaptureKind::Note {
+        if input.body.trim().is_empty() && decoded_images.is_empty() {
+            return Err(ticketd_core::Error::EmptyNote);
+        }
+    } else if input.kind == CaptureKind::Ticket {
         let trimmed_title = input.title.trim();
         if trimmed_title.is_empty() {
             return Err(ticketd_core::Error::EmptyTitle);
@@ -219,6 +230,31 @@ pub fn persist_capture(
     let final_body = compose_markdown_body(&input.body, &embeds);
 
     match input.kind {
+        // Pictures of a note stay local snapshots: the Drive queue rewrites
+        // only Ticket and Document bodies.
+        CaptureKind::Note => {
+            let note = match workspace.write(
+                Some(&input.request_id),
+                WriteRequest::CreateNote { body: final_body },
+            )? {
+                WriteResult::Note(note) => note,
+                _ => {
+                    return Err(ticketd_core::Error::Attachment(
+                        "Unexpected note creation result".into(),
+                    ));
+                }
+            };
+            let result = QuickCaptureSubmitResult {
+                kind: CaptureKind::Note,
+                reference: None,
+                document_id: None,
+                note_id: Some(note.id),
+                attachment_count: imported.len(),
+                queued_for_drive: false,
+                warning: None,
+            };
+            Ok((result, Vec::new()))
+        }
         CaptureKind::Ticket => {
             let title = input.title.trim().to_owned();
             let ticket = match workspace.write(
@@ -275,6 +311,7 @@ pub fn persist_capture(
                 kind: CaptureKind::Ticket,
                 reference: Some(ticket.reference),
                 document_id: None,
+                note_id: None,
                 attachment_count: imported.len(),
                 queued_for_drive: false,
                 warning: None,
@@ -347,6 +384,7 @@ pub fn persist_capture(
                 kind: CaptureKind::Document,
                 reference: None,
                 document_id: Some(document.id),
+                note_id: None,
                 attachment_count: imported.len(),
                 queued_for_drive: false,
                 warning,
@@ -464,6 +502,56 @@ pub fn set_blur_guard(app: &AppHandle, suppressed: bool) {
     }
 }
 
+/// What a saved note's notification says under its title: the note's text.
+fn note_notification_body(body: &str) -> &str {
+    match body.trim() {
+        "" => "Picture",
+        text => text,
+    }
+}
+
+/// Says a note was saved. Shown from here, so a click can bring the note into
+/// view: the capture window is already hidden.
+fn notify_note_saved(app: &AppHandle, id: &str, body: &str) {
+    let shown = app
+        .notification()
+        .builder()
+        .title("Saved to Scratchpad")
+        .body(note_notification_body(body))
+        .extra(NOTE_NOTIFICATION, id)
+        .show();
+    if let Err(error) = shown {
+        tracing::warn!(%error, "could not show the saved note notification");
+    }
+}
+
+/// Shows the main window with the note in view.
+fn open_note(app: &AppHandle, id: String) {
+    crate::tray::show_main_window(app);
+    let _ = app.emit_to(
+        "main",
+        OPEN_DESTINATION_EVENT,
+        OpenRecordDestination::Note { id },
+    );
+}
+
+/// A click on a saved note's notification opens the note.
+fn open_note_on_click(app: &AppHandle) {
+    let handle = app.clone();
+    // Registering cannot fail on desktop; the signature is the mobile one.
+    let _ = app.notification().on_action(move |performed| {
+        let note = performed
+            .notification()
+            .and_then(|shown| shown.extra().get(NOTE_NOTIFICATION))
+            .and_then(|id| id.as_str());
+        if let Some(id) = note
+            && performed.action_id() == "tap"
+        {
+            open_note(&handle, id.to_owned());
+        }
+    });
+}
+
 /// Handles a Quick Capture intent triggered from the tray icon, tray menu, or global shortcut.
 pub fn handle_intent(app: &AppHandle, intent: QuickCaptureIntent) {
     match intent {
@@ -557,6 +645,7 @@ pub fn apply_shortcut(app: &AppHandle, shortcut: Option<&str>) -> ShortcutStatus
 pub fn start(app: &AppHandle) {
     app.manage(QuickCaptureState::default());
     crate::quick_capture_uploads::start(app);
+    open_note_on_click(app);
     #[cfg(not(feature = "perf-lab"))]
     {
         let prefs = crate::quick_capture_prefs::current(app);
@@ -729,7 +818,13 @@ pub async fn quick_capture_submit(
     );
 
     hide_window(&app);
-    if input.open_after {
+    if let Some(id) = &result.note_id {
+        if input.open_after {
+            open_note(&app, id.clone());
+        } else {
+            notify_note_saved(&app, id, &input.body);
+        }
+    } else if input.open_after {
         crate::tray::show_main_window(&app);
         match (&result.reference, &result.document_id) {
             (Some(reference), _) => {
@@ -847,6 +942,43 @@ mod tests {
             .unwrap();
         assert_eq!(doc.title.as_deref(), Some("Quick notes"));
         assert!(doc.body.contains("![note.png](ticketd://attachment/"));
+    }
+
+    #[test]
+    fn persist_capture_saves_a_note_with_its_picture_to_scratchpad() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.sqlite")).unwrap();
+        let mut input = QuickCaptureSubmitInput {
+            kind: CaptureKind::Note,
+            title: String::new(),
+            body: "  ".to_owned(),
+            project_id: None,
+            plan_id: None,
+            tags: Vec::new(),
+            images: Vec::new(),
+            follow: true,
+            open_after: false,
+            request_id: "req-note-1".to_owned(),
+        };
+        assert!(matches!(
+            persist_capture(&mut workspace, &input, &[]),
+            Err(ticketd_core::Error::EmptyNote)
+        ));
+
+        input.body = String::new();
+        let png_bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 1];
+        let picture = [("img-note".to_owned(), "shot.png".to_owned(), png_bytes)];
+        let (saved, queued) = persist_capture(&mut workspace, &input, &picture).unwrap();
+        let note = workspace.show_note(&saved.note_id.unwrap()).unwrap();
+        assert_eq!(note.board_id, ticketd_core::SCRATCHPAD_BOARD_ID);
+        assert!(note.body.starts_with("![shot.png](ticketd://attachment/"));
+        assert!(queued.is_empty());
+    }
+
+    #[test]
+    fn a_note_notification_says_the_text_or_that_it_is_a_picture() {
+        assert_eq!(note_notification_body(" Ask Kozo Mill\n"), "Ask Kozo Mill");
+        assert_eq!(note_notification_body(""), "Picture");
     }
 
     #[test]

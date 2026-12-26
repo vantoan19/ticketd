@@ -47,6 +47,8 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
     // Tickets, activity and evidence, graph projections, and Inbox.
     export!(
         core::SidebarCounts,
+        core::Board,
+        core::Note,
         core::StatusCounts,
         core::Ticket,
         core::TicketRow,

@@ -39,6 +39,13 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
 - **Attachments and drafts:** Local Attachments are immutable workspace-managed snapshots protected from quarantine by live references, Trash, recoverable drafts, and Undo states. Quarantine is reversible; purge is explicit and leaves identity/references intact with unavailable status. External Drive references and uploaded copies never delete remote files on detachment or cancellation.
 - **Bounded context graph:** Explicit relationship tables power item-centered and workspace graphs with explicit node/edge bounds and explicit omission markers; tags never synthesize edges.
 
+### Whiteboards
+
+- **Boards and notes:** A note lies on one board and holds text or a picture. Scratchpad is the one permanent board. Whiteboards, under Context in the sidebar (`G` then `W`), shows Scratchpad with a blank sheet to write on and its notes. Opening it turns the card into the board without moving a note; the board pans, zooms, fits and selects, and the sheet and the field at its bottom are one unsent draft. Scratchpad cannot be renamed or moved to Trash.
+- **Undo and links:** `⌘Z` takes back the person's own steps in that window; a note taken back is hidden, not deleted, so sync carries it. `ticketd://board/<id>` and `ticketd://note/<id>` open the board, or the board at that note.
+- **Capture:** Quick Capture offers Note, Ticket and Document and opens on Note; a kept draft comes back as the type it was. A note is saved to Scratchpad, in the first free place of three columns, and no other note moves.
+- **Sync:** A board and a note each sync as one file ([ADR 0065](adr/0065-boards-and-notes-are-separate-records.md)). The same text changed on two desktops goes to Needs review; position, width and color never do.
+
 ### Ticket sources
 
 - **Authority vs. provenance ([ADR 0006](adr/0006-external-ticket-authority.md)):** Externally owned tickets synchronize authoritative tracker fields inbound while keeping local status progress, Activities, Plan membership, dependencies, and tags in ticketd. Publishing a locally owned ticket is a one-time outward transfer that preserves its ticketd identity. Explicitly taking ownership stops sync while preserving external provenance; discovery never recreates or re-claims taken-over tickets.

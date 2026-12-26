@@ -20,6 +20,7 @@ export const SHORTCUT_SCOPES = [
   "Ticket",
   "Plans",
   "Graphs",
+  "Whiteboards",
   "Chat",
   "Dialogs and menus",
 ] as const;
@@ -58,11 +59,87 @@ export const SCOPE_CAPTIONS: Record<ShortcutScope, string> = {
   Plans: "On a Plan or the Plans page, as noted.",
   Graphs:
     "In a graph canvas (dependencies, connections, Documents), while it has focus. ⌘+ and ⌘− stay the app’s zoom.",
+  Whiteboards:
+    "On Whiteboards while you are not typing. Undo also works in an empty sheet or field.",
   Chat: "In a Chat's message box and its requests.",
   "Dialogs and menus": "In any dialog, menu or sheet.",
 };
 
 export const SHORTCUTS = [
+  {
+    id: "whiteboard-write",
+    keys: [["A"]],
+    scope: "Whiteboards",
+    label: "Write a note",
+  },
+  {
+    id: "whiteboard-notes",
+    keys: [["Tab"], ["Shift", "Tab"]],
+    scope: "Whiteboards",
+    label: "Move between notes",
+  },
+  {
+    id: "whiteboard-select",
+    keys: [["Space"]],
+    scope: "Whiteboards",
+    label: "Select the focused note",
+  },
+  {
+    id: "whiteboard-select-all",
+    keys: [["Mod", "A"]],
+    scope: "Whiteboards",
+    label: "Select all notes",
+  },
+  {
+    id: "whiteboard-pointer",
+    keys: [["V"]],
+    scope: "Whiteboards",
+    label: "Select tool",
+  },
+  {
+    id: "whiteboard-hand",
+    keys: [["H"]],
+    scope: "Whiteboards",
+    label: "Pan tool",
+  },
+  {
+    id: "whiteboard-pan",
+    keys: [["ArrowUp"], ["ArrowDown"], ["ArrowLeft"], ["ArrowRight"]],
+    scope: "Whiteboards",
+    label: "Move the canvas when nothing is selected",
+  },
+  {
+    id: "whiteboard-zoom-in",
+    keys: [["+"], ["="]],
+    shown: [["+"]],
+    scope: "Whiteboards",
+    label: "Zoom the board in",
+  },
+  {
+    id: "whiteboard-zoom-out",
+    keys: [["-"]],
+    shown: [["−"]],
+    scope: "Whiteboards",
+    label: "Zoom the board out",
+  },
+  {
+    id: "whiteboard-fit",
+    keys: [["0"]],
+    scope: "Whiteboards",
+    label: "Fit the board to the window",
+  },
+  {
+    id: "whiteboard-undo",
+    keys: [["Mod", "Z"]],
+    scope: "Whiteboards",
+    label: "Undo your last step on a board",
+  },
+  {
+    id: "whiteboard-redo",
+    keys: [["Mod", "Shift", "Z"]],
+    scope: "Whiteboards",
+    label: "Redo",
+  },
   {
     id: "page-zoom-in",
     keys: [
@@ -149,6 +226,7 @@ export const SHORTCUTS = [
       ["go-ready", "R", "Go to Ready"],
       ["go-chats", "C", "Go to Chats"],
       ["go-documents", "D", "Go to Documents"],
+      ["go-whiteboards", "W", "Go to Whiteboards"],
       ["go-settings", "S", "Go to Settings"],
       ["go-trash", "X", "Go to Trash"],
     ] as const
@@ -169,7 +247,7 @@ export const SHORTCUTS = [
     id: "capture",
     keys: [["Mod", "Shift", "N"]],
     scope: "Everywhere",
-    label: "Capture a thought",
+    label: "New Document",
   },
   {
     id: "add-to-chat",

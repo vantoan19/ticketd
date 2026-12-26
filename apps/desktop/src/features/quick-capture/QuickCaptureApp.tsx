@@ -62,7 +62,7 @@ export function QuickCaptureApp({
 }: {
   client?: QuickCaptureClient;
 }) {
-  const [mode, setMode] = useState<CaptureKind>("ticket");
+  const [mode, setMode] = useState<CaptureKind>("note");
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [projectId, setProjectId] = useState<string>("");
@@ -81,6 +81,7 @@ export function QuickCaptureApp({
   const [interactiveCapture, setInteractiveCapture] = useState(false);
   const [platform, setPlatform] = useState<string>("macos");
 
+  const [kept, setKept] = useState(false);
   const [captureNotice, setCaptureNotice] = useState<
     "permission-denied" | "cancelled" | null
   >(null);
@@ -92,6 +93,11 @@ export function QuickCaptureApp({
   const draftGenerationRef = useRef(0);
   const lastOpenSeqRef = useRef(0);
   const submitLockRef = useRef(false);
+  // What an open intent needs to know about the draft it arrives at.
+  const draftRef = useRef<{
+    switchMode: (next: CaptureKind) => void;
+    dirty: boolean;
+  }>({ switchMode: setMode, dirty: false });
 
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -173,9 +179,17 @@ export function QuickCaptureApp({
   useEffect(() => {
     const el = bodyRef.current;
     if (!el) return;
+    const min = mode === "note" ? 112 : 60;
     el.style.height = "auto";
-    el.style.height = `${Math.min(180, Math.max(60, el.scrollHeight))}px`;
-  }, [body]);
+    el.style.height = `${Math.min(180, Math.max(min, el.scrollHeight))}px`;
+  }, [body, mode]);
+
+  /** A note has no title field: its text is where writing starts. */
+  const focusEntry = useCallback(() => {
+    window.setTimeout(() => {
+      (titleRef.current ?? bodyRef.current)?.focus();
+    }, 0);
+  }, []);
 
   // Dynamically resize the frameless native window to fit content cleanly.
   useEffect(() => {
@@ -292,24 +306,42 @@ export function QuickCaptureApp({
       }
     } finally {
       setCapturing(false);
-      titleRef.current?.focus();
+      focusEntry();
     }
-  }, [capturing, client, submitting]);
+  }, [capturing, client, focusEntry, submitting]);
+
+  // Between a note and the other types, the first line is the title.
+  const switchMode = (next: CaptureKind) => {
+    if (next === mode) return;
+    if (mode === "note") {
+      const end = body.indexOf("\n");
+      setTitle((end < 0 ? body : body.slice(0, end)).trim());
+      setBody(end < 0 ? "" : body.slice(end + 1));
+    } else if (next === "note") {
+      if (title) setBody(body ? `${title}\n${body}` : title);
+      setTitle("");
+    }
+    setMode(next);
+  };
 
   const applyOpenIntent = useCallback(
     (payload: QuickCaptureOpenEvent) => {
       if (payload.seq > 0 && payload.seq <= lastOpenSeqRef.current) return;
       if (payload.seq > 0) lastOpenSeqRef.current = payload.seq;
       syncDocumentTheme();
-      if (payload.mode) setMode(payload.mode);
+      // A named type wins; a kept draft comes back as it was; else a note.
+      const { switchMode, dirty } = draftRef.current;
+      if (payload.mode) switchMode(payload.mode);
+      else if (!dirty) switchMode("note");
+      setKept(dirty);
       void refreshMetadata(payload.activeProjectId);
       if (payload.startScreenshot) {
         void runScreenshot();
       } else {
-        window.setTimeout(() => titleRef.current?.focus(), 0);
+        focusEntry();
       }
     },
-    [refreshMetadata, runScreenshot],
+    [focusEntry, refreshMetadata, runScreenshot],
   );
 
   // Listen for tray / hotkey open events and pull any pending first-open intent on mount.
@@ -346,6 +378,9 @@ export function QuickCaptureApp({
   const isDirty = Boolean(
     title.trim().length > 0 || body.trim().length > 0 || images.length > 0,
   );
+  useEffect(() => {
+    draftRef.current = { switchMode, dirty: isDirty };
+  });
   const canSubmit =
     !submitting &&
     !capturing &&
@@ -366,10 +401,17 @@ export function QuickCaptureApp({
     setError(null);
     setCaptureNotice(null);
     setPreviewImage(null);
+    setKept(false);
     requestIdRef.current = null;
     submittedFingerprintRef.current = null;
-    titleRef.current?.focus();
-  }, [pendingReads, submitting]);
+    focusEntry();
+  }, [focusEntry, pendingReads, submitting]);
+
+  // Hiding keeps the draft, and the window says so when it is back.
+  const hide = () => {
+    setKept(true);
+    void client.hide();
+  };
 
   const submit = useCallback(
     async (openAfter: boolean) => {
@@ -382,8 +424,8 @@ export function QuickCaptureApp({
         title: title.trim(),
         body,
         projectId: mode === "ticket" && projectId ? projectId : null,
-        planId: planId || null,
-        tags,
+        planId: mode !== "note" && planId ? planId : null,
+        tags: mode === "note" ? [] : tags,
         images: images.map((img) => ({
           id: img.id,
           filename: img.filename,
@@ -427,7 +469,8 @@ export function QuickCaptureApp({
               : `${result.attachmentCount} image${result.attachmentCount === 1 ? "" : "s"} attached.`
             : title.trim() || "Saved to your Workspace.";
 
-        if (!openAfter) {
+        // The desktop says a note was saved, so its click can open it.
+        if (!openAfter && result.kind !== "note") {
           void client.notifyCreated(heading, detail);
         }
 
@@ -441,10 +484,13 @@ export function QuickCaptureApp({
         setPlanId("");
         setCaptureNotice(null);
         setPreviewImage(null);
+        setKept(false);
         requestIdRef.current = null;
         submittedFingerprintRef.current = null;
       } catch (reason) {
-        setError(failureText(reason, `create ${mode}`));
+        setError(
+          failureText(reason, mode === "note" ? "save note" : `create ${mode}`),
+        );
       } finally {
         setSubmitting(false);
         submitLockRef.current = false;
@@ -460,18 +506,16 @@ export function QuickCaptureApp({
     }
     if (event.key === "Escape") {
       event.preventDefault();
-      void client.hide();
+      hide();
       return;
     }
     const mod = macos ? event.metaKey : event.ctrlKey;
-    if (mod && event.key === "1") {
+    const numbered =
+      mod && (["note", "ticket", "document"] as const)[Number(event.key) - 1];
+    if (numbered) {
       event.preventDefault();
-      setMode("ticket");
-      return;
-    }
-    if (mod && event.key === "2") {
-      event.preventDefault();
-      setMode("document");
+      switchMode(numbered);
+      focusEntry();
       return;
     }
     if (mod && event.key === "Enter") {
@@ -589,14 +633,15 @@ export function QuickCaptureApp({
         <SegmentedControl<CaptureKind>
           aria-label="Capture type"
           value={mode}
-          onValueChange={setMode}
+          onValueChange={switchMode}
           options={[
+            { value: "note", label: "Note" },
             { value: "ticket", label: "Ticket" },
             { value: "document", label: "Document" },
           ]}
         />
         <div className="qc-header-right">
-          {isDirty && (
+          {kept && isDirty && (
             <span className="qc-draft-note">
               Draft kept ·{" "}
               <Button
@@ -615,7 +660,7 @@ export function QuickCaptureApp({
             variant="ghost"
             size="icon-compact"
             label="Hide Quick Capture"
-            onClick={() => void client.hide()}
+            onClick={hide}
           >
             <DesktopIcon name="X" size={16} />
           </IconButton>
@@ -627,26 +672,36 @@ export function QuickCaptureApp({
           ref={contentRef}
           className={`qc-content${dragOver ? " qc-drop-active" : ""}`}
         >
-          <input
-            ref={titleRef}
-            type="text"
-            className="qc-title-input"
-            aria-label={mode === "ticket" ? "Ticket title" : "Document title"}
-            placeholder={mode === "ticket" ? "Ticket title" : "Document title"}
-            value={title}
-            disabled={submitting}
-            autoFocus
-            onChange={(event) => setTitle(event.target.value)}
-          />
+          {mode !== "note" && (
+            <input
+              ref={titleRef}
+              type="text"
+              className="qc-title-input"
+              aria-label={mode === "ticket" ? "Ticket title" : "Document title"}
+              placeholder={
+                mode === "ticket" ? "Ticket title" : "Document title"
+              }
+              value={title}
+              disabled={submitting}
+              onChange={(event) => setTitle(event.target.value)}
+            />
+          )}
 
           <textarea
             ref={bodyRef}
-            className="qc-body-input"
-            aria-label="Notes"
-            placeholder="Add Markdown notes or paste a screenshot."
-            rows={2}
+            className={
+              mode === "note" ? "qc-body-input qc-note-input" : "qc-body-input"
+            }
+            aria-label={mode === "note" ? "Note" : "Notes"}
+            placeholder={
+              mode === "note"
+                ? "What’s on your mind?"
+                : "Add Markdown notes or paste a screenshot."
+            }
+            rows={3}
             value={body}
             disabled={submitting}
+            autoFocus
             onChange={(event) => setBody(event.target.value)}
           />
 
@@ -683,7 +738,7 @@ export function QuickCaptureApp({
                       )
                     }
                   >
-                    <DesktopIcon name="X" size={12} />
+                    <DesktopIcon name="X" size={14} />
                   </button>
                 </div>
               ))}
@@ -697,7 +752,7 @@ export function QuickCaptureApp({
                     : handleAttachClick
                 }
               >
-                <DesktopIcon name="Plus" size={15} />
+                <DesktopIcon name="Plus" size={16} />
                 <span>Add</span>
               </button>
             </div>
@@ -723,6 +778,15 @@ export function QuickCaptureApp({
             role="group"
             aria-label="Initial properties"
           >
+            {mode === "note" && (
+              // Tags on a note arrive with their ticket.
+              <span className="qc-prop qc-prop-empty">
+                <Button type="button" variant="property" size="compact">
+                  <DesktopIcon name="Tag" size={14} />
+                  <span className="min-w-0 truncate">Add tag</span>
+                </Button>
+              </span>
+            )}
             {mode === "ticket" && (
               <span className={projectId ? "qc-prop" : "qc-prop qc-prop-empty"}>
                 <DraftPropertyPicker
@@ -739,18 +803,20 @@ export function QuickCaptureApp({
                 />
               </span>
             )}
-            <span className={planId ? "qc-prop" : "qc-prop qc-prop-empty"}>
-              <DraftPropertyPicker
-                label="Plan"
-                display={selectedPlanName}
-                icon={<DesktopIcon name="Layers" size={14} />}
-                selected={planId}
-                disabled={submitting}
-                onSelect={setPlanId}
-                options={planOptions}
-              />
-            </span>
-            {tags.map((tag) => (
+            {mode !== "note" && (
+              <span className={planId ? "qc-prop" : "qc-prop qc-prop-empty"}>
+                <DraftPropertyPicker
+                  label="Plan"
+                  display={selectedPlanName}
+                  icon={<DesktopIcon name="Layers" size={14} />}
+                  selected={planId}
+                  disabled={submitting}
+                  onSelect={setPlanId}
+                  options={planOptions}
+                />
+              </span>
+            )}
+            {(mode === "note" ? [] : tags).map((tag) => (
               <button
                 key={tag}
                 type="button"
@@ -763,22 +829,24 @@ export function QuickCaptureApp({
                 <DesktopIcon name="X" size={12} />
               </button>
             ))}
-            <span className="qc-prop qc-prop-empty">
-              <DraftPropertyPicker
-                label="Tags"
-                display="Add tag"
-                icon={<DesktopIcon name="Tag" size={14} />}
-                selected={tags}
-                disabled={submitting}
-                onSelect={toggleTag}
-                onCreate={(created) => {
-                  const trimmed = created.trim();
-                  if (trimmed) toggleTag(trimmed);
-                }}
-                options={tagOptions}
-                empty="No tags yet"
-              />
-            </span>
+            {mode !== "note" && (
+              <span className="qc-prop qc-prop-empty">
+                <DraftPropertyPicker
+                  label="Tags"
+                  display="Add tag"
+                  icon={<DesktopIcon name="Tag" size={14} />}
+                  selected={tags}
+                  disabled={submitting}
+                  onSelect={toggleTag}
+                  onCreate={(created) => {
+                    const trimmed = created.trim();
+                    if (trimmed) toggleTag(trimmed);
+                  }}
+                  options={tagOptions}
+                  empty="No tags yet"
+                />
+              </span>
+            )}
           </div>
         </div>
       </div>
@@ -832,7 +900,7 @@ export function QuickCaptureApp({
             disabled={!canSubmit}
             onClick={() => void submit(true)}
           >
-            Create &amp; open
+            {mode === "note" ? "Save & open" : "Create & open"}
           </Button>
           <Button
             type="button"
@@ -843,16 +911,19 @@ export function QuickCaptureApp({
             onClick={() => void submit(false)}
           >
             <span>
-              {submitting
-                ? "Creating…"
-                : mode === "ticket"
-                  ? "Create ticket"
-                  : "Create document"}
+              {mode === "note"
+                ? submitting
+                  ? "Saving…"
+                  : "Save to Scratchpad"
+                : submitting
+                  ? "Creating…"
+                  : mode === "ticket"
+                    ? "Create ticket"
+                    : "Create document"}
             </span>
             {!submitting && (
               <span className="ui-kbd-group" aria-hidden="true">
-                <Kbd tone="inverted">{macos ? "⌘" : "Ctrl"}</Kbd>
-                <Kbd tone="inverted">↵</Kbd>
+                <Kbd tone="inverted">{macos ? "⌘" : "Ctrl"} ↵</Kbd>
               </span>
             )}
           </Button>

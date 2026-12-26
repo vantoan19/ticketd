@@ -304,6 +304,8 @@ fn remote_kind(kind: SyncKind) -> RemoteKind {
     match kind {
         SyncKind::Project => RemoteKind::Project,
         SyncKind::Document => RemoteKind::Document,
+        SyncKind::Board => RemoteKind::Board,
+        SyncKind::Note => RemoteKind::Note,
         SyncKind::AttachmentTags => RemoteKind::AttachmentTags,
         SyncKind::WorkspaceInstructions => RemoteKind::WorkspaceInstructions,
         SyncKind::Plan => RemoteKind::Plan,
@@ -322,6 +324,8 @@ pub(super) fn dirty_kind(kind: SyncKind) -> RecordKind {
     match kind {
         SyncKind::Project => RecordKind::Project,
         SyncKind::Document => RecordKind::Document,
+        SyncKind::Board => RecordKind::Board,
+        SyncKind::Note => RecordKind::Note,
         SyncKind::AttachmentTags => RecordKind::AttachmentTags,
         SyncKind::WorkspaceInstructions => RecordKind::WorkspaceInstructions,
         SyncKind::Plan => RecordKind::Plan,
@@ -1167,6 +1171,42 @@ fn reconcile_document_scope(fields: &mut Fields) {
     }
 }
 
+/// Where a note lies and how it looks are never worth a review. When both sides
+/// changed them, the greater value wins, so both desktops pick the same one. A
+/// place is one value: its board and position move together.
+fn settle_note_layout(local: &Fields, remote: &Fields, merged: &mut Merged) {
+    let groups: [&[&str]; 3] = [&["board", "y", "x"], &["width"], &["color"]];
+    for group in groups {
+        let clashed = merged
+            .conflicts
+            .iter()
+            .any(|conflict| group.contains(&conflict.field.as_str()));
+        if !clashed {
+            continue;
+        }
+        let value = |fields: &Fields| {
+            group
+                .iter()
+                .map(|field| fields.get(*field).cloned())
+                .collect::<Vec<_>>()
+        };
+        let winner = if value(remote) > value(local) {
+            remote
+        } else {
+            local
+        };
+        for field in group {
+            match winner.get(*field) {
+                Some(value) => merged.fields.insert((*field).to_owned(), value.clone()),
+                None => merged.fields.remove(*field),
+            };
+        }
+        merged
+            .conflicts
+            .retain(|conflict| !group.contains(&conflict.field.as_str()));
+    }
+}
+
 /// Merge two versions of a record against their last-synced copy. Sections are
 /// matched by GUID; one removed on a side that the other side changed is kept.
 /// Conflicts keep the local value and name sections as `<GUID>:<field>`.
@@ -1230,6 +1270,9 @@ fn merge_records(
                 "project" => topic_role(&top.fields),
                 _ => true,
             });
+    }
+    if local.kind == SyncKind::Note {
+        settle_note_layout(&local.fields, &remote.fields, &mut top);
     }
     if local.kind == SyncKind::Discussion {
         settle_discussion(&mut top);
@@ -2652,12 +2695,17 @@ impl Workspace {
                 }
                 continue;
             }
+            // Every desktop creates its own Scratchpad, so it has nothing to send.
             // There is no portable change to send from a Workspace that has
             // never chosen a guide and has never seen the setting file.
-            let changed = if kind == SyncKind::WorkspaceInstructions {
-                "AND (active_guide_id IS NOT NULL OR trashed_guide_id IS NOT NULL)"
-            } else {
-                ""
+            let changed = match kind {
+                SyncKind::WorkspaceInstructions => {
+                    "AND (active_guide_id IS NOT NULL OR trashed_guide_id IS NOT NULL)"
+                }
+                SyncKind::Board => {
+                    concat!("AND id != '", "6b0b1d5e-93a4-4b5f-9a0e-2f4f3f0c7a11", "'")
+                }
+                _ => "",
             };
             let mut statement = self.connection.prepare(&format!(
                 "SELECT id FROM {} WHERE id NOT IN (SELECT id FROM sync_files WHERE kind = ?1) AND id NOT IN (SELECT id FROM sync_dirty WHERE kind = ?1) {changed}",
@@ -3059,6 +3107,9 @@ impl Workspace {
                     [id],
                     |row| row.get(0),
                 )?,
+                SyncKind::Note => text("body")
+                    .and_then(|body| body.lines().next().map(str::to_owned))
+                    .unwrap_or_default(),
                 _ => text("title").or_else(|| text("name")).unwrap_or_default(),
             },
             detected_at,

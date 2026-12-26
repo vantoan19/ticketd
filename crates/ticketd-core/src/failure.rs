@@ -142,6 +142,10 @@ impl Error {
             Self::EmptyRequestId => "empty_request_id",
             Self::EmptyTag => "empty_tag",
             Self::EmptyTitle => "empty_title",
+            Self::EmptyNote => "empty_note",
+            Self::NoteNotFound(_) => "note_not_found",
+            Self::BoardNotFound(_) => "board_not_found",
+            Self::ScratchpadPermanent => "scratchpad_permanent",
             Self::EvidenceNotFound(_) => "evidence_not_found",
             Self::ExternalContent { .. } => "external_content",
             Self::ExternalStatus { .. } => "external_status",
@@ -347,6 +351,8 @@ impl Error {
             | Self::SourceRepositoryNotListed(_) => FailureKind::Conflict,
             Self::NotFound(_)
             | Self::DocumentNotFound(_)
+            | Self::NoteNotFound(_)
+            | Self::BoardNotFound(_)
             | Self::ChatNotFound(_)
             | Self::PlanNotFound(_)
             | Self::TicketTagGroupNotFound
@@ -446,6 +452,8 @@ impl Error {
             | Self::InvalidInstructionMode(_)
             | Self::MissingRelatedTicket
             | Self::EmptyTitle
+            | Self::EmptyNote
+            | Self::ScratchpadPermanent
             | Self::TitleNotOneLine
             | Self::TitleTooLong(_)
             | Self::InvalidEvidence(_)

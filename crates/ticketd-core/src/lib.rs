@@ -61,10 +61,12 @@ pub use participation::{
     MessageReferences, NewAgentRequest,
 };
 mod documents;
+mod whiteboards;
 pub use documents::{
     Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,
     DocumentSummary, DocumentTicketContext,
 };
+pub use whiteboards::{Board, NOTE_WIDTH, Note, SCRATCHPAD_BOARD_ID};
 mod duplicates;
 pub use duplicates::{
     DependencyChoice, DependencyDecision, DependencyEdge, DuplicateDependencyPreview,
@@ -727,6 +729,14 @@ pub enum Error {
     MissingRelatedTicket,
     #[error("ticket title must not be empty")]
     EmptyTitle,
+    #[error("a note needs text or a picture")]
+    EmptyNote,
+    #[error("note not found: {0}")]
+    NoteNotFound(String),
+    #[error("board not found: {0}")]
+    BoardNotFound(String),
+    #[error("Scratchpad is permanent and cannot be renamed or moved to Trash")]
+    ScratchpadPermanent,
     #[error("a ticket title must be one line; put the rest in the description")]
     TitleNotOneLine,
     #[error("a ticket title must be at most {0} characters; put the rest in the description")]

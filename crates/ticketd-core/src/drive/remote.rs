@@ -95,6 +95,8 @@ fn subfolder(kind: RemoteKind) -> Option<&'static str> {
     match kind {
         RemoteKind::Ticket => Some("tickets"),
         RemoteKind::Document => Some("documents"),
+        RemoteKind::Board => Some("boards"),
+        RemoteKind::Note => Some("notes"),
         RemoteKind::WorkspaceInstructions => Some("workspace_instructions"),
         RemoteKind::Plan => Some("plans"),
         RemoteKind::Project => Some("projects"),
@@ -205,6 +207,8 @@ fn content_type(kind: RemoteKind) -> &'static str {
     match kind {
         RemoteKind::Ticket
         | RemoteKind::Document
+        | RemoteKind::Board
+        | RemoteKind::Note
         | RemoteKind::Plan
         | RemoteKind::Project
         | RemoteKind::Automation

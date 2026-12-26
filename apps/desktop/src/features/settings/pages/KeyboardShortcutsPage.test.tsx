@@ -40,6 +40,7 @@ test("every real shortcut is listed under its scope", () => {
     "Ticket",
     "Plans",
     "Graphs",
+    "Whiteboards",
     "Chat",
     "Dialogs and menus",
   ]);
@@ -187,6 +188,7 @@ test("no match says so and Clear search brings everything back", () => {
     "Ticket",
     "Plans",
     "Graphs",
+    "Whiteboards",
     "Chat",
     "Dialogs and menus",
   ]);

@@ -45,6 +45,8 @@ fn subfolder(kind: RemoteKind) -> &'static str {
     match kind {
         RemoteKind::Ticket => "tickets",
         RemoteKind::Document => "documents",
+        RemoteKind::Board => "boards",
+        RemoteKind::Note => "notes",
         RemoteKind::WorkspaceInstructions => "workspace_instructions",
         RemoteKind::Plan => "plans",
         RemoteKind::Project => "projects",
@@ -68,6 +70,8 @@ fn extension(kind: RemoteKind) -> &'static str {
         // Listed one by one, so a new kind needs a decision about its file format.
         RemoteKind::Ticket
         | RemoteKind::Document
+        | RemoteKind::Board
+        | RemoteKind::Note
         | RemoteKind::Plan
         | RemoteKind::Project
         | RemoteKind::Automation
@@ -88,6 +92,8 @@ fn content_type(kind: RemoteKind) -> &'static str {
         RemoteKind::Devices => "application/json",
         RemoteKind::Ticket
         | RemoteKind::Document
+        | RemoteKind::Board
+        | RemoteKind::Note
         | RemoteKind::Plan
         | RemoteKind::Project
         | RemoteKind::Automation

@@ -34,6 +34,7 @@ import {
 import {
   DocumentNavigation,
   PlanNavigation,
+  WhiteboardNavigation,
 } from "@/features/documents/navigation";
 import { documents } from "@/features/documents/api";
 import {
@@ -55,6 +56,7 @@ import {
 import { SyntaxCode } from "./SyntaxCode";
 import { codeLanguageLabel } from "./code-language";
 import { boldOnly } from "./bold-only";
+import { htmlAsText } from "./html-as-text";
 import { chunkFade } from "./chunk-fade";
 import { MermaidDiagram } from "./MermaidDiagram";
 import { AttachmentLink } from "@/features/attachments/AttachmentLink";
@@ -297,38 +299,6 @@ const UnattachedImage = createContext<RenderImage | undefined>(undefined);
 const AttachmentReplacement = createContext<
   (node: ExtraProps["node"], uri: string) => ReferenceReplacement | undefined
 >(() => undefined);
-type MdNode = {
-  type: string;
-  value?: string;
-  children?: MdNode[];
-  position?: Position;
-};
-/**
- * Raw HTML is never rendered, but it is not dropped either: `<tag>` written in a brief
- * or Document reads as the literal text the person typed.
- */
-function htmlAsText() {
-  const walk = (parent: MdNode) => {
-    if (!parent.children) return;
-    parent.children = parent.children.map((child) => {
-      if (child.type !== "html") {
-        walk(child);
-        return child;
-      }
-      const text: MdNode = { type: "text", value: child.value ?? "" };
-      return parent.type === "paragraph" ||
-        parent.type === "heading" ||
-        parent.type === "tableCell"
-        ? text
-        : {
-            type: "paragraph",
-            children: [text],
-            ...(child.position && { position: child.position }),
-          };
-    });
-  };
-  return (tree: MdNode) => walk(tree);
-}
 const remarkPlugins = [remarkGfm, references, htmlAsText, boldOnly];
 const urlTransform = (url: string) =>
   url.startsWith("ticketd:") ? url : defaultUrlTransform(url);
@@ -761,6 +731,7 @@ function MarkdownLink({ href, children, node }: DocumentLinkProps) {
   const { select, revision } = useContext(TicketNavigation);
   const openDocument = useContext(DocumentNavigation);
   const openPlan = useContext(PlanNavigation);
+  const openBoard = useContext(WhiteboardNavigation);
   const { requestChat } = useChatRequests();
   const replacement = useContext(AttachmentReplacement);
   const glyph = useContext(AttachmentCards);
@@ -826,6 +797,23 @@ function MarkdownLink({ href, children, node }: DocumentLinkProps) {
           {children}
           <TrashedMark id={id} revision={revision} />
         </RecordLink>
+      </RecordChipMenu>
+    ) : (
+      <>{children}</>
+    );
+  }
+  const whiteboard = href && /^ticketd:\/\/(board|note)\/(.+)$/.exec(href);
+  if (whiteboard) {
+    const [, kind, id = ""] = whiteboard;
+    const open = () =>
+      openBoard?.(kind === "board" ? { board: id } : { note: id });
+    return openBoard ? (
+      <RecordChipMenu
+        label="Whiteboard link actions"
+        markdown={`[${nodeText(children)}](${href})`}
+        onOpen={open}
+      >
+        <RecordLink onClick={open}>{children}</RecordLink>
       </RecordChipMenu>
     ) : (
       <>{children}</>
