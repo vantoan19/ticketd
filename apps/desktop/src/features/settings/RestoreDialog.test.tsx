@@ -478,18 +478,24 @@ test("drains in-flight sub-agent link writes and cancels queued Undo before rest
     }),
   );
   await screen.findByRole("heading", { name: chat.chat.title });
+  // Open Details to pick the sub-agent and manage its linked tickets.
+  fireEvent.click(screen.getByRole("button", { name: /^Details/ }));
+  const details = within(
+    await screen.findByRole("complementary", { name: "Chat details" }),
+  );
+  fireEvent.click(details.getByRole("button", { name: "3 finished" }));
   fireEvent.click(
-    screen.getByRole("button", { name: /^Sub-agent Find limiter bypasses/ }),
+    details.getByRole("button", { name: /^Find limiter bypasses/ }),
   );
   await screen.findByRole("heading", { name: "Find limiter bypasses" });
 
   fireEvent.click(
-    screen.getByRole("button", {
+    details.getByRole("button", {
       name: "Remove the link to T-UB471 Add OAuth PKCE callback",
     }),
   );
   fireEvent.click(
-    await screen.findByRole("button", {
+    await details.findByRole("button", {
       name: "Undo removing link to T-UB471",
     }),
   );
@@ -585,24 +591,30 @@ test("reconciles canceled Undo overlay when restoreWorkspace fails after an in-f
     }),
   );
   await screen.findByRole("heading", { name: chat.chat.title });
+  // Open Details to pick the sub-agent and manage its linked tickets.
+  fireEvent.click(screen.getByRole("button", { name: /^Details/ }));
+  const details = within(
+    await screen.findByRole("complementary", { name: "Chat details" }),
+  );
+  fireEvent.click(details.getByRole("button", { name: "3 finished" }));
   fireEvent.click(
-    screen.getByRole("button", { name: /^Sub-agent Find limiter bypasses/ }),
+    details.getByRole("button", { name: /^Find limiter bypasses/ }),
   );
   await screen.findByRole("heading", { name: "Find limiter bypasses" });
 
   fireEvent.click(
-    screen.getByRole("button", {
+    details.getByRole("button", {
       name: "Remove the link to T-UB471 Add OAuth PKCE callback",
     }),
   );
   fireEvent.click(
-    await screen.findByRole("button", {
+    await details.findByRole("button", {
       name: "Undo removing link to T-UB471",
     }),
   );
   expect(
-    screen.getByRole("button", {
-      name: "Open T-UB471 Add OAuth PKCE callback, In progress",
+    details.getByRole("button", {
+      name: "Open T-UB471 Add OAuth PKCE callback",
     }),
   ).toBeTruthy();
 
@@ -625,10 +637,10 @@ test("reconciles canceled Undo overlay when restoreWorkspace fails after an in-f
   expect(spy).toHaveBeenCalledTimes(1);
 
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-  expect(screen.queryByRole("button", { name: /^Open T-UB471/ })).toBeNull();
+  expect(details.queryByRole("button", { name: /^Open T-UB471/ })).toBeNull();
   expect(
-    screen.getByRole("button", {
-      name: "Open T-UB472 Persist named credentials, Todo",
+    details.getByRole("button", {
+      name: "Open T-UB472 Persist named credentials",
     }),
   ).toBeTruthy();
 });

@@ -211,7 +211,7 @@ export const chatClient = createMockChatClient({
         harness: { id: "claude-code", name: "Claude Code" },
         folder: { path: "/workspace/scratch/sample", name: "Scratch folder" },
         context: {
-          used: 42_000,
+          used: 164_000,
           window: 200_000,
           categories: [],
           at: Date.parse(today),

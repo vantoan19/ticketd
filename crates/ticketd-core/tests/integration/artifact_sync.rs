@@ -7,7 +7,7 @@ use std::{fs, path::Path};
 use ticketd_core::drive::DriveRemote;
 use ticketd_core::s3::S3Remote;
 use ticketd_core::sync::remote::*;
-use ticketd_core::sync::{AttachmentDownload, S3Binding};
+use ticketd_core::sync::{AttachmentDownload, S3Binding, SyncNoticeKind};
 use ticketd_core::{
     Artifact, ArtifactGroupingPlan, ArtifactRevision, ArtifactSource, ArtifactSuggestionScope,
     ArtifactType, NewArtifact, NewArtifactMember, SyncRecord, UndoStatus, Workspace,
@@ -290,6 +290,49 @@ fn a_member_that_fails_to_download_is_named_and_can_be_retried() {
         .download_artifact(&desks.remote, &saved.id, None)
         .unwrap();
     assert!(reader.export_artifact(&saved.id, None, &out).is_err());
+}
+
+#[test]
+fn a_skipped_member_is_no_longer_reported_once_it_arrives() {
+    let desks = desks();
+    let mut origin = desks.desk("A");
+    origin.sync_upload_workspace(&desks.remote, "Test").unwrap();
+    let saved = handoff(&mut origin, desks.directory.path());
+    origin.sync_now(&desks.remote).unwrap();
+    let mut reader = desks.joined("B", AttachmentDownload::OnOpen);
+    reader.sync_now(&desks.remote).unwrap();
+    let folder = desks.folder();
+    let [screen, notes] = [0, 1].map(|index| {
+        RemoteKey::new(
+            RemoteKind::Attachment,
+            &saved.version.members[index].payload_id,
+        )
+    });
+    let mut skipped = || {
+        reader
+            .download_artifact(&desks.remote, &saved.id, None)
+            .unwrap();
+        let mut paths: Vec<_> = reader
+            .sync_notices()
+            .unwrap()
+            .into_iter()
+            .map(|notice| match notice.notice {
+                SyncNoticeKind::UnreadableFile { path, .. } => path,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        paths.sort();
+        paths
+    };
+
+    assert!(desks.remote.remove_file(&folder, &screen));
+    assert!(desks.remote.remove_file(&folder, &notes));
+    assert_eq!(skipped(), ["artifacts/notes.txt", "artifacts/pay.png"]);
+    assert!(desks.remote.restore_file(&folder, &screen));
+    assert_eq!(skipped(), ["artifacts/notes.txt"]);
+    assert!(desks.remote.restore_file(&folder, &notes));
+    assert_eq!(skipped(), Vec::<String>::new());
+    assert_eq!(contents(&reader, &saved.id, None), expected());
 }
 
 #[test]
