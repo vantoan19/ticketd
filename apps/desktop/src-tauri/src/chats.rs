@@ -40,8 +40,12 @@ use crate::chat_view::{
 use crate::command_dispatch::blocking;
 use crate::folder_probe;
 
+mod advice;
+pub(crate) use advice::tend_advice;
+mod participation;
 mod readiness;
 use crate::ticket_agents::{self, TicketAgentView};
+pub use participation::{AgentSend, ContinueChatInput, FileAsk, asked_on};
 pub(crate) use readiness::{HarnessReadiness, HarnessSnapshotView, LiveProfiles};
 #[cfg(test)]
 pub(crate) use readiness::{TargetCatalogView, TargetUsageView};
@@ -246,6 +250,20 @@ pub struct LinkRef {
     pub id: String,
 }
 
+impl From<ChatLink> for LinkRef {
+    fn from(link: ChatLink) -> Self {
+        Self {
+            kind: match link.kind {
+                ChatLinkKind::Ticket => LinkKind::Ticket,
+                ChatLinkKind::Document => LinkKind::Document,
+                ChatLinkKind::Project => LinkKind::Project,
+                ChatLinkKind::Plan => LinkKind::Plan,
+            },
+            id: link.id,
+        }
+    }
+}
+
 impl From<LinkRef> for ChatLink {
     fn from(link: LinkRef) -> Self {
         Self {
@@ -282,9 +300,28 @@ fn queue_edit_save_id(command_id: &str) -> Outcome<String> {
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentHomeStart {
+    pub agent_id: String,
+    /// The Home Chat this one follows, when the person started a successor.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub replaces: Option<String>,
+    /// Context sections the first message leaves out.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional, as = "Option<Vec<String>>"))]
+    pub excluded: Vec<String>,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewChatInput {
+    /// Set when this first message starts a saved Agent's Home Chat.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub home: Option<AgentHomeStart>,
     /// A UUID the interface makes once per New Chat attempt and repeats on a retry, so
     /// a retry finds the Chat and the message the first try saved.
     pub command_id: String,
@@ -1576,6 +1613,14 @@ impl Chats {
             self.context.clone(),
             Arc::clone(&self.locator),
         )?;
+        // Which saved inputs are addressed to an Agent, and what to supply with them.
+        started.set_addressing(ticketd_chat_host::with_advice(Arc::new(
+            |workspace, chat, message| {
+                workspace
+                    .address_chat_input(chat, message)
+                    .map_err(|error| error.to_string())
+            },
+        )));
         *host = Some(started.clone());
         drop(host);
         self.wake_usage();
@@ -1747,6 +1792,8 @@ impl Chats {
     pub async fn quit(&self) -> Vec<UnconfirmedCleanup> {
         let unconfirmed = match self.started_host() {
             Some(host) => {
+                // Before the host ends the turns, so saved answers are kept.
+                self.interrupt_advice().await;
                 host.monitor().invalidate_all_usage();
                 host.quit().await
             }
@@ -2433,6 +2480,15 @@ impl Chats {
     /// Creates a Chat and sends its first message. Repeating `command_id` finds the Chat
     /// and the message an earlier try saved instead of making them again.
     pub async fn create(self: &Arc<Self>, input: NewChatInput) -> Outcome<Created> {
+        self.create_following(input, None).await
+    }
+
+    /// [`Chats::create`] for a Chat that may continue another with an Agent.
+    async fn create_following(
+        self: &Arc<Self>,
+        input: NewChatInput,
+        follows: Option<participation::Follows>,
+    ) -> Outcome<Created> {
         let generation = lock(&self.restore_state).generation;
         let host = self.host()?;
         let request_id = uuid::Uuid::parse_str(&input.command_id)
@@ -2456,6 +2512,12 @@ impl Chats {
         }
         let saved_account = self.workspace()?.chat_creation_account(&create)?;
         let has_receipt = saved_account.is_some();
+        // A retry already has its Chat, which may itself be the Home by now.
+        if let Some(home) = input.home.as_ref().filter(|_| !has_receipt) {
+            self.workspace()?
+                .check_agent_home_start(&home.agent_id, home.replaces.as_deref())?;
+        }
+        let home = input.home.clone();
         let live_codex_account = |id| {
             ticketd_chat_host::CodexAccounts::local()
                 .and_then(|accounts| accounts.binding(id).ok().flatten())
@@ -2726,6 +2788,23 @@ impl Chats {
             .await
             .map_err(|error| failed(error.to_string()))??
         };
+        // Bound before the first send, so the first Turn carries the Agent's defaults.
+        if let Some(home) = home {
+            let mut workspace = self.workspace()?;
+            workspace.set_agent_home(&home.agent_id, &chat.id, home.replaces.as_deref())?;
+            if !home.excluded.is_empty() {
+                workspace.prepare_chat_input(&first, &chat.id, None, &home.excluded)?;
+            }
+        }
+        if let Some(follows) = follows {
+            self.workspace()?.begin_chat_follow_up(
+                &first,
+                &chat.id,
+                &follows.chat_id,
+                &follows.agent_id,
+                &follows.excluded,
+            )?;
+        }
         let created = |send_error| Created {
             chat_id: chat.id.clone(),
             send_error,
@@ -3703,7 +3782,12 @@ impl Chats {
 
     /// Saves a message or queued edit with the records it mentions or quotes, so the
     /// harness is told about the links with this message (spec 21.4).
-    pub async fn send_linking(
+    ///
+    /// Sends a message, for a saved Agent when `recipient` names one. Who it is
+    /// for, and the context it leaves out, are recorded with the input's ID before
+    /// the input exists, so it cannot be sent otherwise.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_linking_to(
         &self,
         chat_id: &str,
         text: &str,
@@ -3711,14 +3795,21 @@ impl Chats {
         links: &[LinkRef],
         files: Vec<AttachmentInput>,
         queue_edit: Option<QueueEditSave>,
+        recipient: Option<&str>,
+        excluded: &[String],
     ) -> Outcome<()> {
         let host = self.host()?;
+        let prepared = recipient.is_some() || !excluded.is_empty();
         let links: Vec<_> = links.iter().cloned().map(ChatLink::from).collect();
         if let Some(edit) = queue_edit {
             if edit.message_ids.is_empty() {
                 return Err(failed("choose a queued message to edit"));
             }
             let command_id = queue_edit_save_id(&edit.command_id)?;
+            if prepared {
+                self.workspace()?
+                    .prepare_chat_input(&command_id, chat_id, recipient, excluded)?;
+            }
             let edit = ChatQueueEdit {
                 replaces: edit.message_ids,
                 links,
@@ -3762,6 +3853,14 @@ impl Chats {
             self.workspace()?.attachment_upload_limit()?
         };
         let attachments = Self::decode_message_attachments(text, files, limit)?;
+        if prepared {
+            let command_id = uuid::Uuid::new_v4().to_string();
+            self.workspace()?
+                .prepare_chat_input(&command_id, chat_id, recipient, excluded)?;
+            host.send_identified(chat_id, &command_id, text, mode, attachments, links)
+                .await?;
+            return Ok(());
+        }
         if attachments.is_empty() && links.is_empty() {
             return self.send(chat_id, text, mode).await;
         }
@@ -4014,7 +4113,8 @@ impl Chats {
     }
 
     pub async fn resume_queue(&self, chat_id: &str) -> Outcome<()> {
-        Ok(self.host()?.resume_queue(chat_id).await?)
+        // Also brings back the advice and discussion requests a quit interrupted.
+        Ok(self.advice(self.host()?).resume(chat_id).await?)
     }
 
     /// Sends one queued message now, alone; see `ChatHost::send_queued_now`.
@@ -4023,7 +4123,8 @@ impl Chats {
     }
 
     pub async fn stop(&self, chat_id: &str) -> Outcome<()> {
-        Ok(self.host()?.stop(chat_id).await?)
+        // A Stop wins over a late answer: nothing of this Chat publishes after it.
+        Ok(self.advice(self.host()?).stop(chat_id).await?)
     }
 
     /// Sends the person's text to one sub-agent in the live session.

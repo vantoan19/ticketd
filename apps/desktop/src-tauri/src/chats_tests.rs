@@ -181,8 +181,30 @@ impl Fixture {
         wait_for_turn(&self.core(), chat_id, state).await;
     }
 
+    /// The Chat's problem, once a failure of this kind is saved and shown.
+    async fn wait_for_problem(
+        &self,
+        chat_id: &str,
+        kind: ChatProblemKind,
+    ) -> crate::chat_view::Problem {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let (opened, _) = self.open(chat_id).await;
+                if let Some(problem) = opened.snapshot.chat.problem
+                    && problem.kind == kind
+                {
+                    return problem;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the problem reaches the view")
+    }
+
     fn input(&self, message: &str) -> NewChatInput {
         NewChatInput {
+            home: None,
             command_id: uuid::Uuid::new_v4().to_string(),
             harness_id: self.fake.harness().key.as_str().to_owned(),
             codex_account_id: None,
@@ -2051,13 +2073,15 @@ async fn a_saved_queue_edit_replays_without_relinking_a_removed_record() {
     assert!(pending.removed.is_empty());
 
     f.chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Edited",
             SendMode::Queue,
             &[link.clone(), another_link.clone()],
             Vec::new(),
             request(),
+            None,
+            &[],
         )
         .await
         .unwrap();
@@ -2080,13 +2104,15 @@ async fn a_saved_queue_edit_replays_without_relinking_a_removed_record() {
 
     let reordered = f
         .chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Edited",
             SendMode::Queue,
             &[another_link.clone(), link.clone()],
             Vec::new(),
             request(),
+            None,
+            &[],
         )
         .await
         .unwrap_err();
@@ -2095,13 +2121,15 @@ async fn a_saved_queue_edit_replays_without_relinking_a_removed_record() {
     assert_eq!(f.core().chat_queue(&id).unwrap(), queue);
 
     f.chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Edited",
             SendMode::Queue,
             &[link.clone(), another_link.clone(), link.clone()],
             Vec::new(),
             request(),
+            None,
+            &[],
         )
         .await
         .unwrap();
@@ -2111,18 +2139,29 @@ async fn a_saved_queue_edit_replays_without_relinking_a_removed_record() {
     f.chats.remove_queued(&id, &queue[0].id).await.unwrap();
     let changed = f
         .chats
-        .send_linking(&id, "Edited", SendMode::Queue, &[], Vec::new(), request())
+        .send_linking_to(
+            &id,
+            "Edited",
+            SendMode::Queue,
+            &[],
+            Vec::new(),
+            request(),
+            None,
+            &[],
+        )
         .await
         .unwrap_err();
     assert!(changed.message.contains("different"));
     f.chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Edited",
             SendMode::Queue,
             &[link, another_link],
             Vec::new(),
             request(),
+            None,
+            &[],
         )
         .await
         .unwrap();
@@ -2176,7 +2215,16 @@ async fn a_new_queue_edit_receipt_binds_empty_links_without_guessing_legacy_link
             .unwrap();
         } else {
             f.chats
-                .send_linking(&id, "Edited", SendMode::Queue, &[], Vec::new(), request())
+                .send_linking_to(
+                    &id,
+                    "Edited",
+                    SendMode::Queue,
+                    &[],
+                    Vec::new(),
+                    request(),
+                    None,
+                    &[],
+                )
                 .await
                 .unwrap();
         }
@@ -2193,18 +2241,29 @@ async fn a_new_queue_edit_receipt_binds_empty_links_without_guessing_legacy_link
         };
         let retry = f
             .chats
-            .send_linking(
+            .send_linking_to(
                 &id,
                 "Edited",
                 SendMode::Queue,
                 &[link],
                 Vec::new(),
                 request(),
+                None,
+                &[],
             )
             .await;
         assert!(retry.unwrap_err().message.contains("different"));
         f.chats
-            .send_linking(&id, "Edited", SendMode::Queue, &[], Vec::new(), request())
+            .send_linking_to(
+                &id,
+                "Edited",
+                SendMode::Queue,
+                &[],
+                Vec::new(),
+                request(),
+                None,
+                &[],
+            )
             .await
             .unwrap();
         assert!(f.core().chat(&id).unwrap().links.is_empty());
@@ -2229,7 +2288,16 @@ async fn a_refused_text_message_does_not_link_records() {
 
     let refused = f
         .chats
-        .send_linking(&id, "Refused", SendMode::Queue, &[link], Vec::new(), None)
+        .send_linking_to(
+            &id,
+            "Refused",
+            SendMode::Queue,
+            &[link],
+            Vec::new(),
+            None,
+            None,
+            &[],
+        )
         .await
         .unwrap_err();
     assert!(refused.message.contains("trash"), "{refused:?}");
@@ -2255,13 +2323,15 @@ async fn refused_attachments_leave_ordinary_message_links_and_queue_unchanged() 
         }]
     };
     f.chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Accepted",
             SendMode::Queue,
             std::slice::from_ref(&accepted),
             files(),
             None,
+            None,
+            &[],
         )
         .await
         .unwrap();
@@ -2269,7 +2339,16 @@ async fn refused_attachments_leave_ordinary_message_links_and_queue_unchanged() 
         .set_attachment_refusal(ticketd_chat_host::Refusal::Unsupported);
     assert!(
         f.chats
-            .send_linking(&id, "Refused", SendMode::Queue, &[refused], files(), None)
+            .send_linking_to(
+                &id,
+                "Refused",
+                SendMode::Queue,
+                &[refused],
+                files(),
+                None,
+                None,
+                &[],
+            )
             .await
             .is_err()
     );
@@ -2298,7 +2377,16 @@ async fn an_upload_limit_refusal_leaves_the_edit_links_and_original_untouched() 
         }]
     };
     f.chats
-        .send_linking(&id, "Original", SendMode::Queue, &[], files(), None)
+        .send_linking_to(
+            &id,
+            "Original",
+            SendMode::Queue,
+            &[],
+            files(),
+            None,
+            None,
+            &[],
+        )
         .await
         .unwrap();
     let original = f.core().chat_queue(&id).unwrap().remove(0);
@@ -2326,13 +2414,15 @@ async fn an_upload_limit_refusal_leaves_the_edit_links_and_original_untouched() 
 
     let refusal = f
         .chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Edited",
             SendMode::Queue,
             &[rejected],
             files(),
             request(),
+            None,
+            &[],
         )
         .await
         .unwrap_err();
@@ -2357,25 +2447,29 @@ async fn an_upload_limit_refusal_leaves_the_edit_links_and_original_untouched() 
 
     f.core().set_attachment_upload_limit(100).unwrap();
     f.chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Edited",
             SendMode::Queue,
             std::slice::from_ref(&accepted),
             files(),
             request(),
+            None,
+            &[],
         )
         .await
         .unwrap();
     f.core().set_attachment_upload_limit(1).unwrap();
     f.chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Edited",
             SendMode::Queue,
             std::slice::from_ref(&accepted),
             files(),
             request(),
+            None,
+            &[],
         )
         .await
         .unwrap();
@@ -4178,7 +4272,7 @@ async fn a_new_chat_retry_still_succeeds_after_its_first_input_is_replaced() {
             .unwrap()
     );
     f.chats
-        .send_linking(
+        .send_linking_to(
             id,
             "Edited",
             SendMode::Queue,
@@ -4188,6 +4282,8 @@ async fn a_new_chat_retry_still_succeeds_after_its_first_input_is_replaced() {
                 command_id: uuid::Uuid::new_v4().to_string(),
                 message_ids: vec![original.id.clone()],
             }),
+            None,
+            &[],
         )
         .await
         .unwrap();
@@ -4223,20 +4319,47 @@ async fn an_attachment_allows_whitespace_within_the_message_byte_limit() {
     let whitespace = " \t\n";
     let blank = f
         .chats
-        .send_linking(&id, whitespace, SendMode::Queue, &[], Vec::new(), None)
+        .send_linking_to(
+            &id,
+            whitespace,
+            SendMode::Queue,
+            &[],
+            Vec::new(),
+            None,
+            None,
+            &[],
+        )
         .await
         .unwrap_err();
     assert_eq!(blank.message, "The message must not be empty");
     let oversized = " ".repeat(MAX_TEXT_BYTES + 1);
     let too_long = f
         .chats
-        .send_linking(&id, &oversized, SendMode::Queue, &[], files(), None)
+        .send_linking_to(
+            &id,
+            &oversized,
+            SendMode::Queue,
+            &[],
+            files(),
+            None,
+            None,
+            &[],
+        )
         .await
         .unwrap_err();
     assert_eq!(too_long.message, "The message is too long");
 
     f.chats
-        .send_linking(&id, whitespace, SendMode::Queue, &[], files(), None)
+        .send_linking_to(
+            &id,
+            whitespace,
+            SendMode::Queue,
+            &[],
+            files(),
+            None,
+            None,
+            &[],
+        )
         .await
         .unwrap();
     let queue = f.core().chat_queue(&id).unwrap();
@@ -5022,14 +5145,16 @@ async fn a_failure_of_the_last_turn_is_told_as_past_and_a_live_one_is_not() {
     for (turn, (kind, shown_as)) in kinds.into_iter().enumerate() {
         let turn = format!("turn-{}", turn + 1);
         f.emit(failed_turn(&turn, failure(kind))).await;
-        let (opened, _) = f.open(&id).await;
-        let shown = opened.snapshot.chat.problem.unwrap();
-        assert_eq!((shown.kind, shown.past), (shown_as, true));
+        let shown = f.wait_for_problem(&id, shown_as).await;
+        assert!(shown.past, "{shown_as:?}");
         assert!(!shown.blocks_send, "{shown_as:?}");
         // It says why the last turn stopped; it does not stop the next message.
         f.chats.send(&id, "again", SendMode::Auto).await.unwrap();
         settle().await;
-        assert_eq!(f.submitted().len(), turn_number(&turn) + 1, "{shown_as:?}");
+        wait_until("the next message is submitted", || {
+            f.submitted().len() == turn_number(&turn) + 1
+        })
+        .await;
     }
 
     // The same kind met when the harness cannot be started is the present state.
@@ -5039,13 +5164,8 @@ async fn a_failure_of_the_last_turn_is_told_as_past_and_a_live_one_is_not() {
     settle().await;
     f.fake.fail_next_open(failure(ProblemKind::LoginRequired));
     f.chats.send(&id, "blocked", SendMode::Auto).await.unwrap();
-    settle().await;
-    let (opened, _) = f.open(&id).await;
-    let shown = opened.snapshot.chat.problem.unwrap();
-    assert_eq!(
-        (shown.kind, shown.past),
-        (ChatProblemKind::NotSignedIn, false)
-    );
+    let shown = f.wait_for_problem(&id, ChatProblemKind::NotSignedIn).await;
+    assert!(!shown.past);
     assert!(shown.blocks_send);
     assert_eq!(shown.title, "Codex isn't signed in");
 }
@@ -5417,7 +5537,10 @@ async fn restore_does_not_replace_the_workspace_while_a_harness_is_still_opening
     settle().await;
     assert!(matches!(f.fake.written().as_slice(), [Written::Close(_)]));
     f.chats.resume_queue(&chat).await.unwrap();
-    settle().await;
+    wait_until("the held message has been sent", || {
+        !f.submitted().is_empty()
+    })
+    .await;
     assert_eq!(f.submitted(), ["first"]);
 }
 
@@ -6174,13 +6297,15 @@ async fn a_ticket_lists_its_chats_and_records_mentioned_in_a_message_link_when_i
     assert!(f.chats.linked_to(&link()).unwrap().is_empty());
 
     f.chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Look at it",
             SendMode::Queue,
             &[link()],
             Vec::new(),
             None,
+            None,
+            &[],
         )
         .await
         .unwrap();
@@ -6199,13 +6324,15 @@ async fn a_ticket_lists_its_chats_and_records_mentioned_in_a_message_link_when_i
     };
     let refused = f
         .chats
-        .send_linking(
+        .send_linking_to(
             &other,
             "And this",
             SendMode::Queue,
             &[gone],
             Vec::new(),
             None,
+            None,
+            &[],
         )
         .await;
     assert!(refused.is_err());
@@ -8036,7 +8163,7 @@ async fn review_handoff_queues_in_order_waits_for_pause_and_can_be_undone() {
             .is_none()
     );
     f.chats.resume_queue(&chat).await.unwrap();
-    settle().await;
+    wait_until("the queue goes on", || f.submitted().len() > 1).await;
     assert_eq!(f.submitted(), ["first", "Earlier queued input"]);
 }
 
@@ -9616,6 +9743,7 @@ async fn delayed_open_after_restore_refuses_stale_snapshot_and_leaves_replacemen
 
     let created = chats
         .create(NewChatInput {
+            home: None,
             command_id: uuid::Uuid::new_v4().to_string(),
             harness_id: fake.harness().key.as_str().to_owned(),
             codex_account_id: None,
@@ -10449,7 +10577,16 @@ async fn follow_up_sent_while_a_setting_is_pending_queues_once_when_the_turn_sta
         data_url: "data:text/plain;base64,bm90ZXM=".to_owned(),
     };
     f.chats
-        .send_linking(&id, "Follow-up", SendMode::Queue, &[], vec![file], None)
+        .send_linking_to(
+            &id,
+            "Follow-up",
+            SendMode::Queue,
+            &[],
+            vec![file],
+            None,
+            None,
+            &[],
+        )
         .await
         .unwrap();
     settle().await;
@@ -10478,6 +10615,103 @@ async fn follow_up_sent_while_a_setting_is_pending_queues_once_when_the_turn_sta
     });
     assert!(!steered, "nothing entered the running Turn");
     assert_eq!(f.submitted(), ["first", "second"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_first_message_starts_the_agents_home_chat_and_sends_its_profile() {
+    let f = Fixture::new().await;
+    let agent = f
+        .core()
+        .create_agent(ticketd_core::AgentChanges {
+            name: Some("Reviewer".into()),
+            instructions: Some("Look for gaps.".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent;
+    let start = |replaces: Option<&str>| {
+        Some(AgentHomeStart {
+            agent_id: agent.id.clone(),
+            replaces: replaces.map(str::to_owned),
+            excluded: Vec::new(),
+        })
+    };
+    let first = NewChatInput {
+        home: start(None),
+        ..f.input("Check the retry design")
+    };
+
+    let created = f.chats.create(first.clone()).await.unwrap();
+    // A retry of the same request finds the same Home.
+    assert_eq!(
+        f.chats.create(first).await.unwrap().chat_id,
+        created.chat_id
+    );
+    settle().await;
+
+    let home = f.core().agent_home(&agent.id).unwrap();
+    assert_eq!(home.chat_id.as_deref(), Some(created.chat_id.as_str()));
+    let sent = f.fake.written();
+    assert!(
+        format!("{sent:?}").contains("Agent instructions:\\nLook for gaps."),
+        "{sent:?}"
+    );
+
+    // A second Home needs to name the one it follows.
+    let stale = NewChatInput {
+        home: start(None),
+        ..f.input("Again")
+    };
+    assert!(f.chats.create(stale).await.is_err());
+    let successor = NewChatInput {
+        home: start(Some(&created.chat_id)),
+        ..f.input("Again")
+    };
+    let next = f.chats.create(successor).await.unwrap().chat_id;
+    let home = f.core().agent_home(&agent.id).unwrap();
+    assert_eq!(home.chat_id.as_deref(), Some(next.as_str()));
+    assert_eq!(home.earlier_chat_ids, [created.chat_id]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_memory_skipped_for_a_home_chats_first_message_is_not_sent() {
+    let f = Fixture::new().await;
+    let agent = f
+        .core()
+        .create_agent(ticketd_core::AgentChanges {
+            name: Some("Reviewer".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent;
+    let memory = f
+        .core()
+        .save_agent_memory(
+            &agent.id,
+            ticketd_core::NewAgentMemory {
+                text: "Retry design needs a budget.".into(),
+                scope: ticketd_core::MemoryScope::AllProjects,
+                source: None,
+            },
+        )
+        .unwrap();
+
+    f.chats
+        .create(NewChatInput {
+            home: Some(AgentHomeStart {
+                agent_id: agent.id,
+                replaces: None,
+                excluded: vec![format!("memory:{}", memory.id)],
+            }),
+            ..f.input("Check the retry design")
+        })
+        .await
+        .unwrap();
+    settle().await;
+
+    let sent = format!("{:?}", f.fake.written());
+    assert!(sent.contains("Check the retry design"), "{sent}");
+    assert!(!sent.contains("needs a budget"), "{sent}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -10612,4 +10846,59 @@ fn choice(label: &str, description: Option<&str>) -> ticketd_chat_host::Question
         label: label.to_owned(),
         description: description.map(str::to_owned),
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_on_another_app_answers_in_one_new_chat_that_continues_this_one() {
+    let claude = FakeAdapter::claude();
+    let f = Fixture::with_adapters(FakeAdapter::codex(), Some(claude.clone())).await;
+    let earlier = f.chat().await;
+    let written = f.fake.written().len();
+    let writer = f
+        .core()
+        .create_agent(ticketd_core::AgentChanges {
+            name: Some("Writer".into()),
+            instructions: Some("Write plainly.".into()),
+            runs_with: Some(ticketd_core::RunsWith {
+                harness: ticketd_core::AgentHarness::ClaudeCode,
+                model: None,
+            }),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent;
+    let send = ContinueChatInput {
+        command_id: uuid::Uuid::new_v4().to_string(),
+        chat_id: earlier.clone(),
+        agent_id: writer.id,
+        message: "Word it for me".into(),
+        links: Vec::new(),
+        attachments: Vec::new(),
+        excluded: Vec::new(),
+    };
+
+    let created = f.chats.continue_with(send.clone()).await.unwrap();
+    settle().await;
+    let again = f.chats.continue_with(send).await.unwrap();
+    settle().await;
+
+    assert_eq!(created.send_error, None);
+    assert_eq!(again.chat_id, created.chat_id);
+    assert_ne!(created.chat_id, earlier);
+    let core = f.core();
+    let (new, old) = (
+        core.chat(&created.chat_id).unwrap(),
+        core.chat(&earlier).unwrap(),
+    );
+    assert_eq!(new.harness, "claude-code");
+    assert_eq!(new.execution_folder, old.execution_folder);
+    let sent = format!("{:?}", claude.written());
+    assert_eq!(sent.matches("Word it for me").count(), 1, "{sent}");
+    assert!(sent.contains("Write plainly."), "{sent}");
+    assert!(sent.contains("The person:"), "{sent}");
+    assert_eq!(
+        f.fake.written().len(),
+        written,
+        "the earlier Chat is only read"
+    );
 }

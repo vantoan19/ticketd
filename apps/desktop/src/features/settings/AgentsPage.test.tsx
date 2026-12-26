@@ -191,7 +191,7 @@ function Settings({
 
 const settled = () => act(async () => {});
 const row = (name: string) =>
-  within(screen.getByRole("list", { name: "Agents" }))
+  within(screen.getByRole("list", { name: "Chat apps" }))
     .getByText(name)
     .closest('[role="listitem"]') as HTMLElement;
 const navItem = (name: string) =>
@@ -245,7 +245,7 @@ test("publishes a settled agent during a slow check and starts a forced read aft
       removed: false,
     }),
   );
-  expect(screen.getByRole("list", { name: "Agents" }).textContent).toContain(
+  expect(screen.getByRole("list", { name: "Chat apps" }).textContent).toContain(
     "Claude Code",
   );
 
@@ -253,18 +253,18 @@ test("publishes a settled agent during a slow check and starts a forced read aft
   expect(client.harnesses).toHaveBeenCalledWith(true);
 
   await act(async () => finishForced(settled));
-  expect(screen.getByRole("list", { name: "Agents" }).textContent).toContain(
+  expect(screen.getByRole("list", { name: "Chat apps" }).textContent).toContain(
     "Codex",
   );
   await act(async () => finishFirst([claude]));
-  expect(screen.getByRole("list", { name: "Agents" }).textContent).toContain(
+  expect(screen.getByRole("list", { name: "Chat apps" }).textContent).toContain(
     "Codex",
   );
 });
 
 test("Agents links to Agent skills", async () => {
   render(<Settings client={spied()} />);
-  await screen.findByRole("list", { name: "Agents" });
+  await screen.findByRole("list", { name: "Chat apps" });
   expect(
     screen.getByRole("heading", { level: 2, name: "On this computer" }),
   ).toBeTruthy();
@@ -295,7 +295,7 @@ test("Agent skills stays available when the first check fails", async () => {
 test("Agents checks sign-in and shows each agent’s readiness", async () => {
   const client = spied();
   render(<Settings client={client} />);
-  await screen.findByRole("list", { name: "Agents" });
+  await screen.findByRole("list", { name: "Chat apps" });
   await waitFor(() => expect(client.harnesses).toHaveBeenCalledTimes(1));
   await waitFor(() =>
     expect(row("Claude Code").textContent).toContain("Ready"),
@@ -327,7 +327,7 @@ test("an agent with no known minimum version says only what to install", async (
       ])}
     />,
   );
-  await screen.findByRole("list", { name: "Agents" });
+  await screen.findByRole("list", { name: "Chat apps" });
   expect(
     await screen.findByText("Install Claude Code to use it here."),
   ).toBeTruthy();
@@ -346,7 +346,7 @@ test("Claude Code still offers its terminal sign-in command", async () => {
       ])}
     />,
   );
-  await screen.findByRole("list", { name: "Agents" });
+  await screen.findByRole("list", { name: "Chat apps" });
   fireEvent.click(
     within(row("Claude Code")).getByRole("button", {
       name: "Copy command for Claude Code",
@@ -360,7 +360,7 @@ test("Claude Code still offers its terminal sign-in command", async () => {
 test("checks run again when the window regains focus, and Check again runs them too", async () => {
   const client = spied();
   render(<Settings client={client} />);
-  await screen.findByRole("list", { name: "Agents" });
+  await screen.findByRole("list", { name: "Chat apps" });
   await waitFor(() => expect(client.harnesses).toHaveBeenCalledTimes(1));
   await settled();
 
@@ -451,7 +451,7 @@ test("an agent that could not be checked says so and offers Check again on its r
     { id: "claude-code", name: "Claude Code", status: "unknown" },
   ]);
   render(<Settings client={client} />);
-  await screen.findByRole("list", { name: "Agents" });
+  await screen.findByRole("list", { name: "Chat apps" });
   await waitFor(() =>
     expect(row("Claude Code").textContent).toContain("Couldn't check"),
   );
@@ -467,10 +467,10 @@ test("the nav's dot follows the same check: no usable agent needs setup", async 
     { id: "codex", name: "Codex", status: "not_installed" },
   ]);
   render(<Settings client={client} />);
-  await screen.findByRole("list", { name: "Agents" });
+  await screen.findByRole("list", { name: "Chat apps" });
   await waitFor(() =>
     expect(
-      within(navItem("Agents")).getByRole("img", { name: "Needs setup" }),
+      within(navItem("Chat apps")).getByRole("img", { name: "Needs setup" }),
     ).toBeTruthy(),
   );
   // One check answered the page and the dot.
@@ -486,7 +486,7 @@ test("an Agents row opens its page with the same sidebar selection and a back co
   const client = spied();
   client.options.set("claude-code", opusOptions());
   render(<Settings client={client} />);
-  await screen.findByRole("list", { name: "Agents" });
+  await screen.findByRole("list", { name: "Chat apps" });
   await waitFor(() =>
     expect(row("Claude Code").textContent).toContain("Ready"),
   );
@@ -498,8 +498,10 @@ test("an Agents row opens its page with the same sidebar selection and a back co
   ).toBeTruthy();
   expect(
     screen.getByRole("navigation", { name: "Breadcrumb" }).textContent,
-  ).toBe("AIAgentsClaude Code");
-  expect(screen.getByRole("button", { name: "Back to Agents" })).toBeTruthy();
+  ).toBe("AIChat appsClaude Code");
+  expect(
+    screen.getByRole("button", { name: "Back to Chat apps" }),
+  ).toBeTruthy();
   expect(navItem("Claude Code").getAttribute("aria-current")).toBe("page");
   expect(
     screen.getByText("Runs your Chats with its own sign-in and settings."),
@@ -533,15 +535,15 @@ test("an Agents row opens its page with the same sidebar selection and a back co
   // Opening it did not check anything again.
   expect(client.harnesses).toHaveBeenCalledTimes(calls);
 
-  fireEvent.click(screen.getByRole("button", { name: "Back to Agents" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to Chat apps" }));
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Agents" }),
+    await screen.findByRole("heading", { level: 1, name: "Chat apps" }),
   ).toBeTruthy();
 });
 
 test("Agent skills opens its own page and keeps it selected", async () => {
   render(<Settings client={spied()} />);
-  await screen.findByRole("list", { name: "Agents" });
+  await screen.findByRole("list", { name: "Chat apps" });
   fireEvent.click(navItem("Agent skills"));
   await screen.findByRole("heading", { level: 1, name: "Agent skills" });
   await settled();
@@ -549,7 +551,7 @@ test("Agent skills opens its own page and keeps it selected", async () => {
     screen.getByRole("heading", { level: 1, name: "Agent skills" }),
   ).toBeTruthy();
   expect(navItem("Agent skills").getAttribute("aria-current")).toBe("page");
-  expect(navItem("Agents").getAttribute("aria-current")).toBeNull();
+  expect(navItem("Chat apps").getAttribute("aria-current")).toBeNull();
 });
 
 test("Escape and the breadcrumb return from an opened agent", async () => {
@@ -557,7 +559,7 @@ test("Escape and the breadcrumb return from an opened agent", async () => {
   await screen.findByRole("heading", { level: 1, name: "Codex" });
   fireEvent.keyDown(document.body, { key: "Escape" });
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Agents" }),
+    await screen.findByRole("heading", { level: 1, name: "Chat apps" }),
   ).toBeTruthy();
 
   fireEvent.click(row("Codex"));
@@ -565,11 +567,11 @@ test("Escape and the breadcrumb return from an opened agent", async () => {
   fireEvent.click(
     within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByRole(
       "button",
-      { name: "Agents" },
+      { name: "Chat apps" },
     ),
   );
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Agents" }),
+    await screen.findByRole("heading", { level: 1, name: "Chat apps" }),
   ).toBeTruthy();
 });
 
@@ -635,7 +637,7 @@ test("Open New Chat leaves Settings for New Chat, starting with this agent", asy
 
 test("the Agents page has no notifications row; they live on Attention", async () => {
   render(<Settings client={spied()} />);
-  await screen.findByRole("list", { name: "Agents" });
+  await screen.findByRole("list", { name: "Chat apps" });
   expect(screen.queryByText(/Notify me about Chats/)).toBeNull();
   expect(screen.queryByText("Harnesses")).toBeNull();
 });
@@ -843,7 +845,7 @@ test("Codex installation can be canceled, retried after a failure, and checked a
   const cancel = screen.getByRole("button", { name: "Cancel installation" });
   expect(document.activeElement).toBe(cancel);
   fireEvent.click(navItem("Appearance"));
-  fireEvent.click(navItem("Agents"));
+  fireEvent.click(navItem("Chat apps"));
   fireEvent.click(await screen.findByRole("button", { name: /^Codex/ }));
   await screen.findByText("Downloading Codex…");
   const returnedCancel = screen.getByRole("button", {
@@ -950,7 +952,7 @@ test("Settings offers and retries an update for the selected managed Codex", asy
   );
   await within(installation).findByRole("button", { name: "Cancel update" });
   fireEvent.click(navItem("Appearance"));
-  fireEvent.click(navItem("Agents"));
+  fireEvent.click(navItem("Chat apps"));
   fireEvent.click(await screen.findByRole("button", { name: /^Codex/ }));
   const restored = await screen.findByRole("region", { name: "Installation" });
   expect(within(restored).getByText(/Downloading Codex…/)).toBeTruthy();

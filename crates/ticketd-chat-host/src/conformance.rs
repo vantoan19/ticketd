@@ -97,6 +97,7 @@ pub(crate) fn open_request() -> OpenRequest {
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     }
@@ -108,6 +109,7 @@ pub(crate) fn start_turn(id: &str) -> Submission {
         generation: GENERATION,
         kind: SubmissionKind::StartTurn,
         text: "hello".to_owned(),
+        context: Vec::new(),
         attachments: Vec::new(),
     }
 }
@@ -1028,6 +1030,7 @@ mod target_seam {
             recorded_settings: None,
             ticketd_cli: None,
             taken_over: false,
+            isolate_memory: false,
         }
     }
 

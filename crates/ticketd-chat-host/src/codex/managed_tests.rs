@@ -276,6 +276,7 @@ async fn named_codex_profiles_stay_separate_and_resume_under_the_original_home()
         unattended: None,
         ticketd_cli: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -440,6 +441,7 @@ async fn named_codex_profiles_stay_separate_and_resume_under_the_original_home()
         generation: RuntimeGeneration(1),
         kind,
         text: "must stay local".to_owned(),
+        context: Vec::new(),
         attachments: vec![],
     };
     assert!(matches!(
@@ -636,6 +638,7 @@ async fn a_downloaded_release_becomes_the_executable_of_the_next_chat() {
             ticketd_cli: None,
             codex_account: None,
             taken_over: false,
+            isolate_memory: false,
             recorded_settings: None,
             settings: StartSettings::default(),
         })
@@ -906,6 +909,7 @@ async fn a_managed_update_preserves_the_old_runtime_and_can_retry() {
         unattended: None,
         ticketd_cli: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -921,6 +925,7 @@ async fn a_managed_update_preserves_the_old_runtime_and_can_retry() {
             generation: RuntimeGeneration(1),
             kind: SubmissionKind::StartTurn,
             text: "Complete after the Codex update".to_owned(),
+            context: Vec::new(),
             attachments: Vec::new(),
         })
         .await;
@@ -1023,6 +1028,7 @@ async fn version_probe_is_reused_across_installations_sign_in_and_open() {
             unattended: None,
             ticketd_cli: None,
             taken_over: false,
+            isolate_memory: false,
             recorded_settings: None,
             settings: StartSettings::default(),
         })

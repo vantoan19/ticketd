@@ -271,6 +271,7 @@ async fn open_with(fixture: &str, session: SessionStart) -> (Peer, Result<Opened
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -723,6 +724,7 @@ fn start_turn(id: &str, text: &str) -> Submission {
         generation: GENERATION,
         kind: SubmissionKind::StartTurn,
         text: text.to_owned(),
+        context: Vec::new(),
         attachments: Vec::new(),
     }
 }
@@ -744,6 +746,7 @@ async fn a_screenshot_is_native_visual_input_with_or_without_text() {
     ] {
         let (mut peer, runtime, _events) = open().await;
         let submission = Submission {
+            context: Vec::new(),
             attachments: vec![image.clone()],
             ..start_turn("sub-1", text)
         };
@@ -772,6 +775,7 @@ async fn a_local_file_reaches_codex_as_a_readable_copy_of_the_snapshot() {
     for text in ["", "What does details.txt say?"] {
         let (mut peer, runtime, _events) = open().await;
         let submission = Submission {
+            context: Vec::new(),
             attachments: vec![file.clone()],
             ..start_turn("sub-1", text)
         };
@@ -837,6 +841,7 @@ async fn a_steer_carries_text_native_images_and_readable_file_snapshots_in_order
     )
     .unwrap();
     let submission = Submission {
+        context: Vec::new(),
         attachments: vec![file, image],
         ..steer("sub-2", "turn_1", "Read both")
     };
@@ -1847,6 +1852,7 @@ async fn a_new_session_sends_the_chosen_model_and_effort_with_its_first_turn() {
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings {
             model: Some("gpt-b".to_owned()),
@@ -1890,6 +1896,7 @@ async fn full_access_goes_out_with_each_turn_and_leaving_it_restores_the_threads
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings {
             permission: Some("full-access".to_owned()),
@@ -1937,6 +1944,7 @@ async fn full_access_goes_out_with_each_turn_and_leaving_it_restores_the_threads
     .unwrap();
     let (outcome, ()) = tokio::join!(
         runtime.submit(Submission {
+            context: Vec::new(),
             attachments: vec![file],
             ..start_turn("sub-3", "Careful now")
         }),
@@ -2030,6 +2038,7 @@ async fn a_reopened_chat_shows_and_applies_the_choice_its_record_kept() {
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: Some(kept.to_string()),
         settings: StartSettings::default(),
     };
@@ -2062,6 +2071,7 @@ async fn a_resumed_chat_in_full_access_leaves_it_for_the_recorded_own_settings()
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: Some(json!({"model": "gpt-test", "own": own}).to_string()),
         settings: StartSettings::default(),
     };
@@ -2541,6 +2551,7 @@ async fn an_unattended_thread_never_asks_and_a_declined_tool_fails_its_turn() {
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -2571,6 +2582,7 @@ async fn open_unattended(fixture: &str) -> Result<OpenedRuntime, Problem> {
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -2732,6 +2744,7 @@ async fn open_with_ticketd_tool_at(
         ticketd_cli: Some(cli),
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -3067,6 +3080,7 @@ async fn a_taken_over_thread_is_resumed_with_its_configuration_read_first() {
         ticketd_cli: None,
         codex_account: None,
         taken_over: true,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -3098,6 +3112,7 @@ async fn a_taken_over_chat_still_answers_the_ticketd_tool() {
         ticketd_cli: Some(PathBuf::from("/bin/ticketd")),
         codex_account: None,
         taken_over: true,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -3177,6 +3192,7 @@ async fn settings_come_from_codex_lists_and_a_chosen_model_goes_out_with_the_nex
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -3237,6 +3253,7 @@ async fn settings_come_from_codex_lists_and_a_chosen_model_goes_out_with_the_nex
     ).unwrap();
     let refused = runtime
         .submit(Submission {
+            context: Vec::new(),
             attachments: vec![image.clone()],
             ..start_turn("with-attachment", "Look at this")
         })
@@ -3265,6 +3282,7 @@ async fn settings_come_from_codex_lists_and_a_chosen_model_goes_out_with_the_nex
     assert_eq!(
         runtime
             .submit(Submission {
+                context: Vec::new(),
                 attachments: vec![image.clone()],
                 ..steer("unsupported-steer", "turn_1", "Look at this")
             })
@@ -3287,6 +3305,7 @@ async fn settings_come_from_codex_lists_and_a_chosen_model_goes_out_with_the_nex
     assert_eq!(runtime.supports_steer_image_input(), Some(true));
     let (outcome, ()) = tokio::join!(
         runtime.submit(Submission {
+            context: Vec::new(),
             attachments: vec![image],
             ..steer("with-attachment", "turn_1", "Look at this")
         }),
@@ -4546,6 +4565,7 @@ mod background_tasks {
             ticketd_cli: None,
             codex_account: None,
             taken_over: false,
+            isolate_memory: false,
             recorded_settings: None,
             settings: StartSettings::default(),
         };
@@ -4714,6 +4734,7 @@ async fn open_target_rejects_system_and_profile_account_mismatches() {
         recorded_settings: None,
         ticketd_cli: None,
         taken_over: false,
+        isolate_memory: false,
     };
     let sys_err = adapter
         .open_target(

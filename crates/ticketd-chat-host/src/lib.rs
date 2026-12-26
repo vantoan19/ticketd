@@ -4,6 +4,8 @@
 //! write workspace storage and never decide queue policy; the supervisor does both
 //! through core workflows.
 
+mod addressed;
+mod advice;
 mod antigravity;
 mod attachment_input;
 pub mod attention;
@@ -54,6 +56,8 @@ mod unattended;
 mod wire;
 mod write_credit;
 
+pub use addressed::AddressSource;
+pub use advice::{AdviceClock, AdviceCoordinator, with_advice};
 pub use claude::{BRIDGE_SIDECAR_NAME, ClaudeAdapter, read_claude_steps};
 pub use codex::{
     CodexAccounts, CodexAdapter, CodexSignIn, CodexUpdate, InstallError as CodexInstallError,

@@ -39,7 +39,7 @@ pub(super) async fn probe_login_status(executable: &Path) -> LoginState {
 }
 
 /// Reads quota groups from `agy usage --json` on `agy >= 1.5.22`. Older CLIs return
-/// `NotReported` immediately with no `-p /usage` fallback (ADR 0056).
+/// `NotReported` immediately with no `-p /usage` fallback (ADR 0060).
 pub(super) async fn probe_usage(executable: &Path, version: &str) -> HarnessUsage {
     if !supports_usage_command(version) {
         return HarnessUsage::empty(UsageState::NotReported);

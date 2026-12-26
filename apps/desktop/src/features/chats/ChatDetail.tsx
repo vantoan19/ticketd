@@ -120,6 +120,7 @@ import { DockSlot } from "@/features/chats/DockSlot";
 import {
   ChatError,
   useChatClient,
+  type ChatClient,
   type ChatSnapshot,
   type ChatState,
   type LinkRef,
@@ -133,6 +134,7 @@ import {
   type TranscriptItem,
   type ViewResponse,
 } from "@/features/chats/client";
+import { REQUEST_CLOSED } from "@/features/chats/use-request-answer";
 import {
   BackgroundTasksContext,
   type BackgroundTasks,
@@ -160,6 +162,24 @@ import { HarnessMark } from "@/features/chats/HarnessMark";
 import { linksOf } from "@/features/chats/composer-mentions";
 import { Composer } from "@/features/chats/Composer";
 import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
+import {
+  AddressedContext,
+  TurnRecipientContext,
+} from "@/features/chats/recipient-context";
+import {
+  addressedItems,
+  onlyAgent,
+  recipientsByMessage,
+  type ChatAgents,
+  type ComposerContext,
+} from "@/features/chats/recipient";
+import { useChatAgents } from "@/features/chats/use-chat-agents";
+import { AgentChatContext } from "@/features/chats/agent-chat-context";
+import { agentIssue, type AgentIssue } from "@/features/chats/agent-issue";
+import { AgentSettingsMenu } from "@/features/chats/AgentSettingsMenu";
+import { AgentWorking } from "@/features/chats/AgentWorking";
+import { ContinuedLink } from "@/features/chats/ContinuedLink";
+import { useAgentChatParts } from "@/features/chats/agent-chat-parts";
 import type { ComposerMentions } from "@/features/chats/ComposerField";
 import { ComposerQuotes } from "@/features/chats/ComposerQuote";
 import {
@@ -183,6 +203,7 @@ import { LinkPicker, RecordChip } from "@/features/chats/LinkPicker";
 import {
   canPickHistoryMessage,
   composerControls,
+  lastOf,
   steerableQueued,
   composerPlaceholder,
   firstNew,
@@ -207,6 +228,7 @@ import {
   type NoticeAction,
   type PendingRequest,
   type TranscriptPart,
+  sentence,
 } from "@/features/chats/model";
 import {
   JumpToLatest,
@@ -558,7 +580,39 @@ const queueRequestKey = (
     // A ready attachment's item ID owns its immutable captured bytes.
     attachmentIds: draft.items.map((item) => item.id),
     messageIds,
+    recipient: draft.recipient?.id,
+    ...(draft.skipped.length && { excluded: draft.skipped }),
   });
+
+/**
+ * Queues a removed message again for whoever it was for, leaving out what it did.
+ * Read now, so words meant for an Agent are never queued for anyone else.
+ */
+async function queueAgain(
+  client: ChatClient,
+  chatId: string,
+  queuedId: string,
+  text: string,
+) {
+  const agents = await client.agents?.(chatId);
+  const recipient = agents?.inputs.find(
+    (input) => input.message_id === queuedId,
+  )?.agent_id;
+  const excluded = agents?.skipped?.find(
+    (skip) => skip.message_id === queuedId,
+  )?.excluded;
+  if (recipient || excluded)
+    await client.queue(
+      chatId,
+      text,
+      undefined,
+      undefined,
+      undefined,
+      recipient,
+      excluded,
+    );
+  else await client.queue(chatId, text);
+}
 
 const previousSave =
   "The earlier message was already saved. Your edited draft is ready to send.";
@@ -602,6 +656,8 @@ function createInspectorComposerBridge() {
     | "denied"
     | "stopping"
     | "accountNotice"
+    | "agents"
+    | "context"
   >;
   let handlers: BridgeHandlers | null = null;
   let current: InspectorComposerBridge | null = null;
@@ -643,6 +699,9 @@ function createInspectorComposerBridge() {
         current.denied === state.denied &&
         current.stopping === state.stopping &&
         current.accountNotice === state.accountNotice &&
+        current.context === state.context &&
+        current.agents?.agents === state.agents?.agents &&
+        current.agents?.elsewhere === state.agents?.elsewhere &&
         Boolean(current.onStop) === hasStop
       ) {
         return;
@@ -703,7 +762,19 @@ function Conversation({
   composerBridge,
   onNewChat,
   visible,
+  chatAgents,
+  homeAgentId,
+  quote,
+  onDiscussion,
+  discussionId,
+  openResultTicket,
 }: {
+  chatAgents: ChatAgents | undefined;
+  homeAgentId: string | undefined;
+  quote: ReactNode;
+  onDiscussion: (() => void) | undefined;
+  discussionId: string | undefined;
+  openResultTicket: (reference: string) => void;
   snapshot: ChatSnapshot;
   items: TranscriptItem[];
   parts: TranscriptPart[];
@@ -729,6 +800,7 @@ function Conversation({
   const { chat: reported, items: all } = snapshot;
   const id = reported.id;
   const harness = reported.harness.name;
+  const { requestChat } = useChatRequests();
   // Why text was carried into this Chat: a written sentence, said once.
   const [arrival, setArrival] = useState(() => arrivals.get(id) ?? "");
   const [failure, setFailure] = useState<ChatFailureNotice | null>(null);
@@ -1006,8 +1078,20 @@ function Conversation({
     Boolean(permission?.changeable && shownOf(permission)),
   );
   const { links, commands: reportedCommands } = chat;
+  const agentParts = useAgentChatParts(chat, all, chatAgents, homeAgentId);
+  const addressed = useMemo(
+    () => addressedItems(all, recipientsByMessage(chatAgents)),
+    [all, chatAgents],
+  );
+  // The running Turn answers whoever its latest input was for.
+  const lastInput = lastOf(all, (item) => item.kind === "user");
+  const turnRecipient = turnRuns(chat)
+    ? ((lastInput && addressed.get(lastInput.id)?.id) ?? null)
+    : undefined;
   const mentions = useMemo<ComposerMentions>(
     () => ({
+      agents: chatAgents?.choices,
+      elsewhere: chatAgents?.elsewhere,
       records: (query) => client.searchRecords(query),
       linked: links,
       ...(!folder.missing && {
@@ -1024,6 +1108,7 @@ function Conversation({
       harness,
     }),
     [
+      chatAgents,
       client,
       links,
       reportedCommands,
@@ -1036,6 +1121,23 @@ function Conversation({
       harness,
     ],
   );
+  const answeringAgent = chatAgents?.answering ?? null;
+  const context = useMemo<ComposerContext | undefined>(
+    () =>
+      client.previewContext && {
+        answering: answeringAgent,
+        load: (recipient, text, mentioned, continues) =>
+          // The words and links a send would save.
+          client.previewContext?.({
+            chatId: id,
+            ...(recipient && { recipient }),
+            ...(continues && { continues }),
+            text: quotedMessage(quotes, text),
+            links: [...mentioned, ...quoteLinks(quotes)],
+          }) ?? Promise.resolve([]),
+      },
+    [client, id, quotes, answeringAgent],
+  );
   // A sub-agent's request is answered here too until its view takes it.
   const pending = prioritizeRequest(
     all.filter(
@@ -1044,6 +1146,51 @@ function Conversation({
     ),
     requestTarget?.id,
   );
+  const discussion = Boolean(quote);
+  const [contextSlot, setContextSlot] = useState<HTMLElement | null>(null);
+  const issue: AgentIssue = discussion
+    ? agentIssue({
+        chat,
+        items: all,
+        pending,
+        name: chatAgents?.answering?.name ?? "The Agent",
+        handle: chatAgents?.answering?.handle,
+        client,
+        run: (action, name) => quietly(action, name),
+        answer: (requestId, response) => answer(requestId, response),
+        drafts: draftOf(client, id).questions,
+      })
+    : {};
+  // A request the card does not take is answered in the dock, by the composer.
+  const paused =
+    issue.paused ??
+    (discussion && pending.length === 0 ? agentParts.paused : undefined);
+  let newestAnswer: string | undefined;
+  // Results wait for a running turn to end; an answer that broke has its card.
+  if (discussion && chat.activity !== "failed" && !chat.turn_running)
+    for (const item of items)
+      if (item.kind === "response" && item.state === "complete")
+        newestAnswer = item.id;
+  // Only a discussion's Chat adds to what its Agent parts read.
+  const agentChat = discussion
+    ? {
+        ...agentParts.value,
+        discussion,
+        discussionId,
+        paused,
+        results:
+          discussionId && onDiscussion && newestAnswer
+            ? {
+                discussionId,
+                answerId: newestAnswer,
+                open: onDiscussion,
+                openTicket: openResultTicket,
+              }
+            : undefined,
+        contextSlot,
+        setContextSlot,
+      }
+    : agentParts.value;
   const [answered, setAnswered] = useState<{
     id: string;
     origin: Element | null;
@@ -1213,15 +1360,7 @@ function Conversation({
       (reason: unknown) => {
         // The host no longer holds the request, even if the dock still shows it.
         if (reason instanceof ChatError && reason.code === "stale")
-          setFailure({
-            failure: {
-              code: "failed",
-              title: "Couldn't apply your answer",
-              sentence: "The request had already closed.",
-              action: null,
-              details: "",
-            },
-          });
+          setFailure({ failure: REQUEST_CLOSED });
         else throw reason;
         if (onRequestsAnswered) throw reason;
         return false as const;
@@ -1282,7 +1421,33 @@ function Conversation({
               return;
             }
           }
-          return client.editQueued(id, queuedId);
+          const original = addressed.get(queuedId);
+          const others = draft.snapshot();
+          if (
+            others.queueEdits.length &&
+            others.recipient?.id !== original?.id
+          ) {
+            notice =
+              "Send the previous edit before editing a message for someone else.";
+            return;
+          }
+          const payload = await client.editQueued(id, queuedId);
+          const excluded = chatAgents?.skipped?.find(
+            (skip) => skip.message_id === queuedId,
+          )?.excluded;
+          const choice = chatAgents?.choices.find(
+            (agent) => agent.id === original?.id,
+          );
+          return (
+            payload && {
+              ...payload,
+              excluded,
+              // A removed Agent stays named, so the edit cannot go elsewhere.
+              recipient: original
+                ? (choice ?? { ...original, handle: "" })
+                : null,
+            }
+          );
         },
         () => client.confirmQueueEdit(id, queuedId, transferId),
       ),
@@ -1390,6 +1555,8 @@ function Conversation({
     text: string,
     links: LinkRef[],
     attachments?: ChatAttachmentInput[],
+    recipient?: string,
+    excluded?: string[],
   ) => {
     if (recoverAccount) return "keep_draft" as const;
     const outgoingText = quotedMessage(quotes, text);
@@ -1429,7 +1596,26 @@ function Conversation({
         queueEdit = { commandId: draft.requestId(key), messageIds };
         draft.rememberQueueSave(queueEdit, key, attemptedDraft, quotes);
       }
-      if (queueEdit) {
+      if (excluded) {
+        await client[action](
+          id,
+          outgoingText,
+          outgoingLinks,
+          attachments,
+          queueEdit,
+          recipient,
+          excluded,
+        );
+      } else if (recipient) {
+        await client[action](
+          id,
+          outgoingText,
+          outgoingLinks,
+          attachments,
+          queueEdit,
+          recipient,
+        );
+      } else if (queueEdit) {
         await client[action](
           id,
           outgoingText,
@@ -1437,13 +1623,13 @@ function Conversation({
           attachments,
           queueEdit,
         );
-        if (draft.belongsToWorkspace())
-          applyQueueReceipts({ saved: [queueEdit.commandId], removed: [] });
       } else if (attachments) {
         await client[action](id, outgoingText, outgoingLinks, attachments);
       } else {
         await client[action](id, outgoingText, outgoingLinks);
       }
+      if (queueEdit && draft.belongsToWorkspace())
+        applyQueueReceipts({ saved: [queueEdit.commandId], removed: [] });
       if (draft.belongsToWorkspace()) clearQuotes(id, quotes);
     };
     const save = (): Promise<SaveResult> =>
@@ -1463,14 +1649,87 @@ function Conversation({
       });
     return save();
   };
+  /** An Agent on another Chat app answers in a new Chat that continues this one. */
+  const continueInNewChat = async (
+    agentId: string,
+    text: string,
+    links: LinkRef[],
+    attachments: ChatAttachmentInput[] = [],
+    excluded: string[] = [],
+  ): Promise<SaveResult> => {
+    const input = {
+      chat_id: id,
+      agent_id: agentId,
+      message: quotedMessage(quotes, text),
+      links: [...links, ...quoteLinks(quotes)],
+      attachments,
+      excluded,
+    };
+    // A retry of the same message finds the same new Chat.
+    const command_id = draft.requestId(
+      JSON.stringify([
+        "continue",
+        {
+          ...input,
+          attachments: draft.snapshot().items.map((item) => item.id),
+        },
+      ]),
+    );
+    const created = await run(
+      (async () => {
+        if (!client.continueChat)
+          throw new ChatError("failed", "This Chat can’t be continued here.");
+        return client.continueChat({ command_id, ...input });
+      })(),
+      "start the new Chat",
+      () => retrySend.current?.(),
+    );
+    if (!draft.belongsToWorkspace()) return "keep_draft";
+    // The Chat exists but holds no message: the words wait in its composer.
+    if (created.send_error) {
+      await draftOf(client, created.chat_id).recover({
+        text: input.message,
+        attachments,
+        excluded,
+      });
+      arrivals.set(
+        created.chat_id,
+        `Your message wasn’t sent. ${sentence(created.send_error)} It’s in the box below.`,
+      );
+    }
+    clearQuotes(id, quotes);
+    requestChat({
+      kind: "open",
+      chatId: created.chat_id,
+      retention: "active",
+    });
+    return "continued";
+  };
   const sendFromComposer = async (
     text: string,
     linksToSend: LinkRef[],
     attachmentsToSend?: ChatAttachmentInput[],
+    recipient?: string,
+    excluded?: string[],
   ) => {
     if (recoverAccount) return "keep_draft" as const;
+    if (chatAgents?.elsewhere?.some((agent) => agent.id === recipient))
+      return continueInNewChat(
+        recipient ?? "",
+        text,
+        linksToSend,
+        attachmentsToSend,
+        excluded,
+      );
     if (!answering || !question || attachmentsToSend?.length)
-      return submitMessage("send", text, linksToSend, attachmentsToSend);
+      return submitMessage(
+        "send",
+        text,
+        linksToSend,
+        attachmentsToSend,
+        recipient,
+        excluded,
+      );
     const response = { text };
     if (!questionDrafts.begin(question.id, response, true))
       return "keep_draft" as const;
@@ -1489,7 +1748,17 @@ function Conversation({
     text: string,
     linksToSend: LinkRef[],
     attachmentsToSend?: ChatAttachmentInput[],
-  ) => submitMessage("queue", text, linksToSend, attachmentsToSend);
+    recipient?: string,
+    excluded?: string[],
+  ) =>
+    submitMessage(
+      "queue",
+      text,
+      linksToSend,
+      attachmentsToSend,
+      recipient,
+      excluded,
+    );
   const canStopFromComposer =
     isLive(chat) || chat.can_retry_stop || liveTasks(chat).length > 0;
   const changeSetting = (
@@ -1519,6 +1788,11 @@ function Conversation({
         onChangeSetting: changeSetting,
       },
       {
+        agents: {
+          agents: chatAgents?.choices,
+          elsewhere: chatAgents?.elsewhere,
+        },
+        context,
         answering,
         ...(answering &&
           question?.id !== undefined && {
@@ -1583,520 +1857,646 @@ function Conversation({
     </DropdownMenu>
   );
   return (
-    <OverlayBoundary element={body}>
-      <div ref={setBody} className="chat-body" onKeyDown={onPaneKey}>
-        {showLinkedStrip && !trashed && !picked && (
-          <LinkedRecords
-            chat={chat}
-            asOf={turnStartedAt}
-            scrolled={scrolled}
-            onFailure={setFailure}
-          />
-        )}
-        <div className="chat-reading" ref={readingPane}>
-          <ReadingContext value={reading}>
-            <div
-              ref={root}
-              className="chat-scroll q-scroll"
-              tabIndex={0}
-              aria-label="Conversation"
-              onScroll={(event) => {
-                onScroll();
-                setScrolled(event.currentTarget.scrollTop > 0);
-                followOutline();
-              }}
-            >
-              <Transcript
-                chat={chat}
-                items={items}
-                requests={agentRequests}
-                parts={parts}
-                actions={actions}
-                newFrom={newFrom}
-                markerRef={marker}
-                contentRef={content}
-                lead={historyControl}
-                picked={picked ?? undefined}
-                pickDisabled={submittingPick}
-                onPick={(itemId, include) => {
-                  if (pickInFlight.current) return;
-                  setPicked((current) => {
-                    if (!current) return current;
-                    const next = new Set(current);
-                    if (include) next.add(itemId);
-                    else next.delete(itemId);
-                    return next;
-                  });
-                }}
-              />
-            </div>
-          </ReadingContext>
-          <ChatOutlineRail
-            turns={outline}
-            narrow={narrowOutline}
-            current={currentOutlineTurn ?? outline.at(-1)?.id}
-            onTurn={(turn) => {
-              const anchor = outlineAnchor(turn.anchor);
-              if (!anchor) return;
-              anchor.tabIndex = -1;
-              anchor.focus({ preventScroll: true });
-              reading.jump?.(anchor);
-              setCurrentOutlineTurn(turn.id);
-            }}
-            onAgent={(agent) => showSubAgent(agent.id, agent.anchor)}
-          />
-          <JumpToLatest
-            shown={!following}
-            items={items}
-            onJump={(fromKeyboard) => {
-              follow();
-              if (fromKeyboard) messageBox.current?.focus();
-            }}
-          />
-        </div>
-        <div className="chat-dock">
-          {notice && <p className="chat-line chat-note">{notice}</p>}
-          {chat.storage_problem && (
-            <ProblemNotice
-              problem={chat.storage_problem}
-              harness={harness}
-              onAction={onNotice}
-            />
-          )}
-          <div className="sr-only" aria-live="polite">
-            {submittingPick
-              ? "Resuming with picked messages…"
-              : pending[0]
-                ? pending.length > 1 && chat.has_composer && !picked && !trashed
-                  ? ""
-                  : requestLabel(
-                      pending[0],
-                      undefined,
-                      requestAskerTitle(pending[0], chat.sub_agents),
-                    )
-                : chat.stopping
-                  ? "Stopping…"
-                  : turnStatus(chat, items)}
-          </div>
-          {changeLine && (
-            <p className="chat-fine" role="alert">
-              {changeLine}
-            </p>
-          )}
-          {arrival && (
-            <p className="chat-fine" role="alert">
-              {arrival}
-            </p>
-          )}
-          {failure && (
-            <FailureAlert
-              size="compact"
-              failure={failure.failure}
-              {...(failure.retry &&
-                (!failure.retryRequiresSend || !chat.problem?.blocks_send) && {
-                  onRetry: failure.retry,
-                })}
-            />
-          )}
-          {picked ? (
-            <div className="chat-line">
-              <span>
-                Pick the messages to give the new session ·{" "}
-                {ofTotal(picked.size, pickableMessageCount)}. Only message text
-                is included.
-              </span>
-              <span className="chat-spacer" />
-              <Button
-                ref={pickCancelButton}
-                variant="ghost"
-                size="sm"
-                disabled={submittingPick}
-                onClick={cancelPicking}
-              >
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                disabled={picked.size === 0}
-                // Keep focus here so the pane still owns Escape while waiting.
-                aria-disabled={submittingPick || undefined}
-                onClick={resumePicked}
-              >
-                {submittingPick ? "Resuming…" : "Resume"}
-              </Button>
-            </div>
-          ) : trashed ? (
-            <p className="chat-line chat-trash-notice">
-              <Trash2 size={16} aria-hidden />
-              <span>
-                In Trash. History, queued messages and files are kept. Restoring
-                won’t restart any work.
-              </span>
-            </p>
-          ) : !chat.has_composer ? (
-            problem && (
-              <ProblemNotice
-                problem={problem}
-                harness={harness}
-                onAction={onNotice}
-                resumeButton={resumeButton}
-                folderPicker={folderPicker}
-              />
-            )
-          ) : (
-            // One composed tray (CH-22): the problem notice, the request, the
-            // plan pill and the queue sit inside the composer's one ring, as
-            // sections split by hairlines on one 16px inner edge. The top part
-            // glides as one block when something arrives or leaves.
-            <div className="chat-tray" ref={setTray}>
-              {(() => {
-                // T-UB837 (variant B): what still runs floats as one pill per
-                // kind just above the composer, so the composer never moves.
-                const running: ReactNode[] = [];
-                if (runningAgents(chat) > 0) {
-                  running.push(
-                    <SubAgentStrip
-                      waiting={waitingAgents}
-                      key="strip"
-                      agents={chat.sub_agents}
-                      heldRef={stripFocus}
-                      onOpen={(agent) => showSubAgent(agent.id, STRIP_OPENER)}
-                      onStop={(agent) =>
-                        quietly(
-                          client.stopSubAgent(id, agent.id),
-                          `stop ${agent.title}`,
-                        )
-                      }
-                    />,
-                  );
-                }
-                if (liveTasks(chat).length > 0) {
-                  running.push(
-                    <BackgroundTaskPill
-                      key="tasks"
-                      chat={chat}
-                      onOpen={(task, opener) =>
-                        openPreview(
-                          {
-                            kind: "background-task",
-                            taskId: task.id,
-                            title: taskTitle(task),
-                          },
-                          opener,
-                        )
-                      }
-                      onStop={(task) =>
-                        quietly(
-                          client.stopBackgroundTask(id, task.id),
-                          `stop ${taskTitle(task)}`,
-                        )
-                      }
-                    />,
-                  );
-                }
-                if (plan) running.push(<PlanPill key="plan" item={plan} />);
-                if (running.length === 0) return null;
-                return (
+    <AgentChatContext value={agentChat}>
+      <AddressedContext value={addressed}>
+        <TurnRecipientContext value={turnRecipient}>
+          <OverlayBoundary element={body}>
+            <div ref={setBody} className="chat-body" onKeyDown={onPaneKey}>
+              {showLinkedStrip && !trashed && !picked && (
+                <LinkedRecords
+                  chat={chat}
+                  asOf={turnStartedAt}
+                  scrolled={scrolled}
+                  onFailure={setFailure}
+                />
+              )}
+              <div className="chat-reading" ref={readingPane}>
+                <ReadingContext value={reading}>
                   <div
-                    className="chat-tray-whisper chat-running"
-                    role="group"
-                    aria-label="Running in this Chat"
+                    ref={root}
+                    className="chat-scroll q-scroll"
+                    tabIndex={0}
+                    aria-label="Conversation"
+                    onScroll={(event) => {
+                      onScroll();
+                      setScrolled(event.currentTarget.scrollTop > 0);
+                      followOutline();
+                    }}
                   >
-                    {running}
+                    <Transcript
+                      chat={chat}
+                      items={items}
+                      requests={agentRequests}
+                      parts={parts}
+                      actions={actions}
+                      newFrom={newFrom}
+                      markerRef={marker}
+                      contentRef={content}
+                      lead={
+                        quote ? (
+                          <>
+                            {quote}
+                            {historyControl}
+                          </>
+                        ) : (
+                          historyControl
+                        )
+                      }
+                      workingName={agentParts.running}
+                      trail={
+                        chatAgents?.followed_by?.length ? (
+                          <>
+                            {agentParts.trail}
+                            {issue.card}
+                            <div className="agent-followed">
+                              {chatAgents.followed_by.map((next) => (
+                                <ContinuedLink key={next.chat_id} chat={next} />
+                              ))}
+                            </div>
+                          </>
+                        ) : discussion ? (
+                          <>
+                            {agentParts.trail}
+                            {issue.card}
+                          </>
+                        ) : (
+                          agentParts.trail
+                        )
+                      }
+                      picked={picked ?? undefined}
+                      pickDisabled={submittingPick}
+                      onPick={(itemId, include) => {
+                        if (pickInFlight.current) return;
+                        setPicked((current) => {
+                          if (!current) return current;
+                          const next = new Set(current);
+                          if (include) next.add(itemId);
+                          else next.delete(itemId);
+                          return next;
+                        });
+                      }}
+                    />
                   </div>
-                );
-              })()}
-              <DockSlot className="chat-tray-top">
-                {!problem && !recoverAccount && (
-                  <ChatUsageProblem
-                    harnessId={chat.harness.id}
-                    accountId={accountId}
-                    model={resolvedModel(
-                      chat.settings?.model?.options,
-                      chat.settings?.model?.current,
-                    )}
-                  />
-                )}
-                {problem && !needsCodexSignIn && (
+                </ReadingContext>
+                <ChatOutlineRail
+                  turns={outline}
+                  narrow={narrowOutline}
+                  current={currentOutlineTurn ?? outline.at(-1)?.id}
+                  onTurn={(turn) => {
+                    const anchor = outlineAnchor(turn.anchor);
+                    if (!anchor) return;
+                    anchor.tabIndex = -1;
+                    anchor.focus({ preventScroll: true });
+                    reading.jump?.(anchor);
+                    setCurrentOutlineTurn(turn.id);
+                  }}
+                  onAgent={(agent) => showSubAgent(agent.id, agent.anchor)}
+                />
+                <JumpToLatest
+                  shown={!following}
+                  items={items}
+                  onJump={(fromKeyboard) => {
+                    follow();
+                    if (fromKeyboard) messageBox.current?.focus();
+                  }}
+                />
+              </div>
+              <div className="chat-dock">
+                {notice && <p className="chat-line chat-note">{notice}</p>}
+                {chat.storage_problem && (
                   <ProblemNotice
-                    flat
-                    problem={problem}
+                    problem={chat.storage_problem}
                     harness={harness}
                     onAction={onNotice}
-                    resumeButton={resumeButton}
-                    canStop={canStopFromComposer}
-                    folderPicker={folderPicker}
                   />
                 )}
-                <ActivityDock
-                  chat={chat}
-                  showQueue={false}
-                  focusTarget={dockTarget}
-                  selection={requestSelection}
-                  focusFirst={
-                    onRequestsAnswered && answeredRequestGone
-                      ? claimAnswerFocus
-                      : false
-                  }
-                  requests={pending}
-                  {...(chat.restart_notice && {
-                    lead: (
-                      <RestartNotice
-                        notice={chat.restart_notice}
-                        harness={harness}
-                      />
-                    ),
-                  })}
-                  {...(chat.sub_agents.length > 0 && {
-                    asker: {
-                      agents: chat.sub_agents,
-                      open: (agent: SubAgent, opener: string) =>
-                        showSubAgent(agent.id, opener),
-                    },
-                  })}
-                  dockRef={dock}
-                  onAnswer={answer}
-                  composerQuestion={answering ? question?.id : undefined}
-                  answerDrafts={answerDrafts}
-                  questionDrafts={questionDrafts}
-                  onAnswered={(requestId, origin) =>
-                    setAnswered({ id: requestId, origin })
-                  }
-                  onLeave={() => messageBox.current?.focus()}
-                />
-                {!inspectorMaximized && accountNotice}
-              </DockSlot>
-              <Composer
-                retryRef={retrySend}
-                key={id}
-                inputRef={messageBox}
-                placeholder={composerPlaceholder(
-                  chat,
-                  answering,
-                  denied && pending.length === 0,
-                  hasImages,
-                )}
-                draft={draft}
-                answeringQuestion={answering ? question?.id : undefined}
-                mentions={mentions}
-                queue={
-                  <ChatQueueSection
-                    chat={chat}
-                    onSendNow={sendQueued}
-                    onReorder={(expected, order) =>
-                      run(
-                        client.reorderQueued(id, expected, order),
-                        "reorder the queued messages",
-                      )
-                    }
-                    queueEdits={queueEdits}
-                    draftLocked={draftLocked}
-                    onEdit={edit}
-                    onRemove={(queuedId) => {
-                      const remove = () => {
-                        if (draft.locked()) return;
-                        draft.rememberQueueRemoval(queuedId);
-                        const origin = document.activeElement;
-                        void run(
-                          client.removeQueued(id, queuedId),
-                          "remove the queued message",
-                          remove,
-                        )
-                          .then(() => {
-                            if (!draft.belongsToWorkspace()) return;
-                            draft.settleQueueEdits({
-                              saved: [],
-                              removed: [queuedId],
-                            });
-                            // Undo queues the text again, at the end. A message with
-                            // files cannot be rebuilt from what the queue shows.
-                            const removed = chat?.queue.find(
-                              (each) => each.id === queuedId,
-                            );
-                            if (removed?.text && !removed.attachments?.length)
-                              statusLine.show({
-                                message: "Removed the message from the queue",
-                                undo: () => client.queue(id, removed.text),
-                              });
-                            if (
-                              document.activeElement === origin ||
-                              document.activeElement === document.body
-                            )
-                              messageBox.current?.focus();
-                          })
-                          .catch(() => {});
-                      };
-                      remove();
-                    }}
-                    onResume={() =>
-                      quietly(client.resumeQueue(id), "resume the queue")
-                    }
-                  />
-                }
-                above={
-                  <>
-                    {transfer === "adopting" && (
-                      <AdoptQueueEdit
-                        adopt={() =>
-                          quietly(
-                            draft.adoptTransfer()?.then(finishEdit) ??
-                              Promise.resolve(),
-                            "edit the queued message",
+                <div className="sr-only" aria-live="polite">
+                  {submittingPick
+                    ? "Resuming with picked messages…"
+                    : pending[0]
+                      ? pending.length > 1 &&
+                        chat.has_composer &&
+                        !picked &&
+                        !trashed
+                        ? ""
+                        : requestLabel(
+                            pending[0],
+                            undefined,
+                            requestAskerTitle(pending[0], chat.sub_agents),
                           )
-                        }
-                      />
-                    )}
-                    {transfer === "unconfirmed" && (
-                      <div
-                        className="flex items-center gap-2 px-3 py-2"
-                        role="status"
-                      >
-                        Couldn’t confirm the queued message moved into the
-                        draft.
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="compact"
-                          onClick={() => {
-                            focusEdit();
-                            quietly(
-                              draft.retryTransfer()?.then(finishEdit) ??
-                                Promise.resolve(),
-                              "edit the queued message",
-                            );
-                          }}
-                        >
-                          Retry queue edit
-                        </Button>
-                      </div>
-                    )}
-                    <ComposerQuotes quotes={quotes} onRemove={removeQuote} />
-                  </>
-                }
-                controls={(text, hasAttachments) => {
-                  const controls = composerControls(
-                    chat,
-                    text,
-                    answering,
-                    hasAttachments,
-                    hasImages,
-                  );
-                  if (recoverAccount)
-                    return {
-                      ...controls,
-                      enabled: false,
-                      queues: false,
-                      steers: false,
-                    };
-                  return answering && questionDraft?.pending
-                    ? { ...controls, enabled: false }
-                    : controls;
-                }}
-                onSend={sendFromComposer}
-                onQueue={queueFromComposer}
-                onSteerHead={() => {
-                  const head = steerableQueued(chat);
-                  if (!recoverAccount && head && turnRuns(chat))
-                    void sendQueued(head.id).catch(() => {});
-                }}
-                {...(pending.length > 0 &&
-                  !hasAttachments && {
-                    onArrowUpFromEmpty: () => focusFirstChoice(dock.current),
-                  })}
-                {...(canStopFromComposer && { onStop: stop })}
-                stopLabel={stopWords(chat)}
-                stopKey={turnRuns(chat)}
-                stopping={chat.stopping || unconfirmedStart}
-                leading={
-                  <ComposerControls
-                    chat={chat}
-                    inputRef={messageBox}
-                    openers={openers}
-                    shortcutActive={visible && !inspectorMaximized}
-                    onChange={changeSettingFromComposer}
+                      : chat.stopping
+                        ? "Stopping…"
+                        : turnStatus(chat, items)}
+                </div>
+                {changeLine && (
+                  <p className="chat-fine" role="alert">
+                    {changeLine}
+                  </p>
+                )}
+                {arrival && (
+                  <p className="chat-fine" role="alert">
+                    {arrival}
+                  </p>
+                )}
+                {failure && (
+                  <FailureAlert
+                    size="compact"
+                    failure={failure.failure}
+                    {...(failure.retry &&
+                      (!failure.retryRequiresSend ||
+                        !chat.problem?.blocks_send) && {
+                        onRetry: failure.retry,
+                      })}
                   />
-                }
-                {...(chat.context && {
-                  beforeStop: (
-                    <ContextCount
-                      chat={chat}
-                      context={chat.context}
-                      asOf={turnStartedAt}
-                      returnTo={messageBox}
-                    />
-                  ),
-                })}
-              />
-              {(() => {
-                const whisper: ReactNode[] = [];
-                if (chat.harness.id === "codex") {
-                  whisper.push(
-                    <span
-                      key="account"
-                      className="chat-fine inline-flex min-w-0 items-center gap-1.5"
+                )}
+                {picked ? (
+                  <div className="chat-line">
+                    <span>
+                      Pick the messages to give the new session ·{" "}
+                      {ofTotal(picked.size, pickableMessageCount)}. Only message
+                      text is included.
+                    </span>
+                    <span className="chat-spacer" />
+                    <Button
+                      ref={pickCancelButton}
+                      variant="ghost"
+                      size="sm"
+                      disabled={submittingPick}
+                      onClick={cancelPicking}
                     >
-                      <UserRound size={14} aria-hidden className="shrink-0" />
-                      <span className="wrap-anywhere">
-                        Account: {chat.codex_account?.name ?? "System login"}
-                      </span>
-                    </span>,
-                  );
-                }
-                if (whisper.length === 0) return null;
-                return (
-                  <div className="chat-tray-whisper">
-                    {whisper.map((item, index) => (
-                      <Fragment key={index}>
-                        {index > 0 && (
-                          <span className="chat-whisper-sep" aria-hidden="true">
-                            ·
-                          </span>
-                        )}
-                        {item}
-                      </Fragment>
-                    ))}
+                      Cancel
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={picked.size === 0}
+                      // Keep focus here so the pane still owns Escape while waiting.
+                      aria-disabled={submittingPick || undefined}
+                      onClick={resumePicked}
+                    >
+                      {submittingPick ? "Resuming…" : "Resume"}
+                    </Button>
                   </div>
-                );
-              })()}
+                ) : trashed ? (
+                  <p className="chat-line chat-trash-notice">
+                    <Trash2 size={16} aria-hidden />
+                    <span>
+                      In Trash. History, queued messages and files are kept.
+                      Restoring won’t restart any work.
+                    </span>
+                  </p>
+                ) : !chat.has_composer ? (
+                  problem && (
+                    <ProblemNotice
+                      problem={problem}
+                      harness={harness}
+                      onAction={onNotice}
+                      resumeButton={resumeButton}
+                      folderPicker={folderPicker}
+                    />
+                  )
+                ) : paused ? (
+                  <div className="agent-paused">
+                    <span>{paused}</span>
+                    {onDiscussion && (
+                      <Button
+                        type="button"
+                        variant="edge"
+                        size="control"
+                        onClick={onDiscussion}
+                      >
+                        <DesktopIcon name="MessageSquare" />
+                        Comment only
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  // One composed tray (CH-22): the problem notice, the request, the
+                  // plan pill and the queue sit inside the composer's one ring, as
+                  // sections split by hairlines on one 16px inner edge. The top part
+                  // glides as one block when something arrives or leaves.
+                  <div className="chat-tray" ref={setTray}>
+                    {discussion &&
+                      chatAgents?.answering &&
+                      turnRuns(chat) &&
+                      pending.length === 0 && (
+                        <AgentWorking
+                          agent={chatAgents.answering}
+                          onStop={canStopFromComposer ? stop : undefined}
+                        />
+                      )}
+                    {(() => {
+                      // T-UB837 (variant B): what still runs floats as one pill per
+                      // kind just above the composer, so the composer never moves.
+                      const running: ReactNode[] = [];
+                      if (runningAgents(chat) > 0) {
+                        running.push(
+                          <SubAgentStrip
+                            waiting={waitingAgents}
+                            key="strip"
+                            agents={chat.sub_agents}
+                            heldRef={stripFocus}
+                            onOpen={(agent) =>
+                              showSubAgent(agent.id, STRIP_OPENER)
+                            }
+                            onStop={(agent) =>
+                              quietly(
+                                client.stopSubAgent(id, agent.id),
+                                `stop ${agent.title}`,
+                              )
+                            }
+                          />,
+                        );
+                      }
+                      if (liveTasks(chat).length > 0) {
+                        running.push(
+                          <BackgroundTaskPill
+                            key="tasks"
+                            chat={chat}
+                            onOpen={(task, opener) =>
+                              openPreview(
+                                {
+                                  kind: "background-task",
+                                  taskId: task.id,
+                                  title: taskTitle(task),
+                                },
+                                opener,
+                              )
+                            }
+                            onStop={(task) =>
+                              quietly(
+                                client.stopBackgroundTask(id, task.id),
+                                `stop ${taskTitle(task)}`,
+                              )
+                            }
+                          />,
+                        );
+                      }
+                      if (plan)
+                        running.push(<PlanPill key="plan" item={plan} />);
+                      if (running.length === 0) return null;
+                      return (
+                        <div
+                          className="chat-tray-whisper chat-running"
+                          role="group"
+                          aria-label="Running in this Chat"
+                        >
+                          {running}
+                        </div>
+                      );
+                    })()}
+                    <DockSlot className="chat-tray-top">
+                      {!problem && !recoverAccount && (
+                        <ChatUsageProblem
+                          harnessId={chat.harness.id}
+                          accountId={accountId}
+                          model={resolvedModel(
+                            chat.settings?.model?.options,
+                            chat.settings?.model?.current,
+                          )}
+                        />
+                      )}
+                      {problem &&
+                        !needsCodexSignIn &&
+                        issue.handles !== "problem" && (
+                          <ProblemNotice
+                            flat
+                            problem={problem}
+                            harness={harness}
+                            onAction={onNotice}
+                            resumeButton={resumeButton}
+                            canStop={canStopFromComposer}
+                            folderPicker={folderPicker}
+                          />
+                        )}
+                      <ActivityDock
+                        chat={chat}
+                        showQueue={false}
+                        focusTarget={dockTarget}
+                        selection={requestSelection}
+                        focusFirst={
+                          onRequestsAnswered && answeredRequestGone
+                            ? claimAnswerFocus
+                            : false
+                        }
+                        requests={pending}
+                        {...(chat.restart_notice && {
+                          lead: (
+                            <RestartNotice
+                              notice={chat.restart_notice}
+                              harness={harness}
+                            />
+                          ),
+                        })}
+                        {...(chat.sub_agents.length > 0 && {
+                          asker: {
+                            agents: chat.sub_agents,
+                            open: (agent: SubAgent, opener: string) =>
+                              showSubAgent(agent.id, opener),
+                          },
+                        })}
+                        dockRef={dock}
+                        onAnswer={answer}
+                        composerQuestion={answering ? question?.id : undefined}
+                        answerDrafts={answerDrafts}
+                        questionDrafts={questionDrafts}
+                        onAnswered={(requestId, origin) =>
+                          setAnswered({ id: requestId, origin })
+                        }
+                        onLeave={() => messageBox.current?.focus()}
+                      />
+                      {!inspectorMaximized && accountNotice}
+                    </DockSlot>
+                    <Composer
+                      retryRef={retrySend}
+                      key={id}
+                      inputRef={messageBox}
+                      placeholderFor={(name) => {
+                        const words = composerPlaceholder(
+                          chat,
+                          answering,
+                          denied && pending.length === 0,
+                          hasImages,
+                          name,
+                        );
+                        const plain =
+                          words === `Message ${name}` ||
+                          words === `Queue for ${name}`;
+                        if (!plain) return words;
+                        // An Agent's Home is one running Chat, not replies.
+                        if (homeAgentId) return `Message ${name}…`;
+                        if (discussion && chat.activity === "failed")
+                          return `Write to ${name}…`;
+                        return lastInput
+                          ? `Reply to ${name}…`
+                          : `Message ${name}…`;
+                      }}
+                      placeholder={composerPlaceholder(
+                        chat,
+                        answering,
+                        denied && pending.length === 0,
+                        hasImages,
+                      )}
+                      draft={draft}
+                      answeringQuestion={answering ? question?.id : undefined}
+                      mentions={mentions}
+                      context={context}
+                      turnRecipient={turnRecipient}
+                      queue={
+                        <ChatQueueSection
+                          chat={chat}
+                          onSendNow={sendQueued}
+                          onReorder={(expected, order) =>
+                            run(
+                              client.reorderQueued(id, expected, order),
+                              "reorder the queued messages",
+                            )
+                          }
+                          queueEdits={queueEdits}
+                          draftLocked={draftLocked}
+                          onEdit={edit}
+                          onRemove={(queuedId) => {
+                            const remove = () => {
+                              if (draft.locked()) return;
+                              draft.rememberQueueRemoval(queuedId);
+                              const origin = document.activeElement;
+                              void run(
+                                client.removeQueued(id, queuedId),
+                                "remove the queued message",
+                                remove,
+                              )
+                                .then(() => {
+                                  if (!draft.belongsToWorkspace()) return;
+                                  draft.settleQueueEdits({
+                                    saved: [],
+                                    removed: [queuedId],
+                                  });
+                                  // Undo queues the text again, at the end. A message with
+                                  // files cannot be rebuilt from what the queue shows.
+                                  const removed = chat?.queue.find(
+                                    (each) => each.id === queuedId,
+                                  );
+                                  if (
+                                    removed?.text &&
+                                    !removed.attachments?.length
+                                  )
+                                    statusLine.show({
+                                      message:
+                                        "Removed the message from the queue",
+                                      undo: () =>
+                                        queueAgain(
+                                          client,
+                                          id,
+                                          removed.id,
+                                          removed.text,
+                                        ),
+                                    });
+                                  if (
+                                    document.activeElement === origin ||
+                                    document.activeElement === document.body
+                                  )
+                                    messageBox.current?.focus();
+                                })
+                                .catch(() => {});
+                            };
+                            remove();
+                          }}
+                          onResume={() =>
+                            quietly(client.resumeQueue(id), "resume the queue")
+                          }
+                        />
+                      }
+                      above={
+                        <>
+                          {transfer === "adopting" && (
+                            <AdoptQueueEdit
+                              adopt={() =>
+                                quietly(
+                                  draft.adoptTransfer()?.then(finishEdit) ??
+                                    Promise.resolve(),
+                                  "edit the queued message",
+                                )
+                              }
+                            />
+                          )}
+                          {transfer === "unconfirmed" && (
+                            <div
+                              className="flex items-center gap-2 px-3 py-2"
+                              role="status"
+                            >
+                              Couldn’t confirm the queued message moved into the
+                              draft.
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="compact"
+                                onClick={() => {
+                                  focusEdit();
+                                  quietly(
+                                    draft.retryTransfer()?.then(finishEdit) ??
+                                      Promise.resolve(),
+                                    "edit the queued message",
+                                  );
+                                }}
+                              >
+                                Retry queue edit
+                              </Button>
+                            </div>
+                          )}
+                          <ComposerQuotes
+                            quotes={quotes}
+                            onRemove={removeQuote}
+                          />
+                        </>
+                      }
+                      controls={(text, hasAttachments) => {
+                        const controls = composerControls(
+                          chat,
+                          text,
+                          answering,
+                          hasAttachments,
+                          hasImages,
+                        );
+                        if (recoverAccount)
+                          return {
+                            ...controls,
+                            enabled: false,
+                            queues: false,
+                            steers: false,
+                          };
+                        return answering && questionDraft?.pending
+                          ? { ...controls, enabled: false }
+                          : controls;
+                      }}
+                      onSend={sendFromComposer}
+                      onQueue={queueFromComposer}
+                      onSteerHead={() => {
+                        const head = steerableQueued(chat);
+                        if (
+                          !recoverAccount &&
+                          head &&
+                          turnRuns(chat) &&
+                          (addressed.get(head.id)?.id ?? null) === turnRecipient
+                        )
+                          void sendQueued(head.id).catch(() => {});
+                      }}
+                      {...(pending.length > 0 &&
+                        !hasAttachments && {
+                          onArrowUpFromEmpty: () =>
+                            focusFirstChoice(dock.current),
+                        })}
+                      {...(canStopFromComposer && { onStop: stop })}
+                      stopLabel={stopWords(chat)}
+                      stopKey={turnRuns(chat)}
+                      stopping={chat.stopping || unconfirmedStart}
+                      leading={
+                        <ComposerControls
+                          hideModel={discussion}
+                          agentName={onlyAgent(chatAgents)}
+                          chat={chat}
+                          inputRef={messageBox}
+                          openers={openers}
+                          shortcutActive={visible && !inspectorMaximized}
+                          onChange={changeSettingFromComposer}
+                        />
+                      }
+                      {...(chat.context && {
+                        beforeStop: (
+                          <ContextCount
+                            chat={chat}
+                            context={chat.context}
+                            asOf={turnStartedAt}
+                            returnTo={messageBox}
+                          />
+                        ),
+                      })}
+                    />
+                    {(() => {
+                      const whisper: ReactNode[] = [];
+                      // An Agent's Chat names the account in its menu.
+                      if (
+                        chat.harness.id === "codex" &&
+                        !discussion &&
+                        !homeAgentId
+                      ) {
+                        whisper.push(
+                          <span
+                            key="account"
+                            className="chat-fine inline-flex min-w-0 items-center gap-1.5"
+                          >
+                            <UserRound
+                              size={14}
+                              aria-hidden
+                              className="shrink-0"
+                            />
+                            <span className="wrap-anywhere">
+                              Account:{" "}
+                              {chat.codex_account?.name ?? "System login"}
+                            </span>
+                          </span>,
+                        );
+                      }
+                      if (whisper.length === 0) return null;
+                      return (
+                        <div className="chat-tray-whisper">
+                          {whisper.map((item, index) => (
+                            <Fragment key={index}>
+                              {index > 0 && (
+                                <span
+                                  className="chat-whisper-sep"
+                                  aria-hidden="true"
+                                >
+                                  ·
+                                </span>
+                              )}
+                              {item}
+                            </Fragment>
+                          ))}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
+              </div>
+              <ResumeDialog
+                open={resuming}
+                onOpenChange={setResuming}
+                harness={harness}
+                messageCount={messageCount}
+                onResume={(history) => client.resume(id, history)}
+                onPickMessages={() => {
+                  if (!pickInFlight.current) setPicked(new Set());
+                }}
+                pickReturnFocus={pickCancelButton}
+              />
+              {saving && (
+                <SaveDocumentDialog
+                  selection={saving}
+                  onClose={() => setSaving(null)}
+                  onSave={async (title) => {
+                    const document = await client.saveAsDocument(
+                      id,
+                      saving.id,
+                      title,
+                      saving,
+                    );
+                    statusLine.show({
+                      message: `Saved “${title}” to Documents`,
+                      ...(openDocument && {
+                        action: {
+                          label: "Open",
+                          run: () =>
+                            openDocument(document, `Back to ${chat.title}`),
+                        },
+                      }),
+                    });
+                  }}
+                />
+              )}
             </div>
-          )}
-        </div>
-        <ResumeDialog
-          open={resuming}
-          onOpenChange={setResuming}
-          harness={harness}
-          messageCount={messageCount}
-          onResume={(history) => client.resume(id, history)}
-          onPickMessages={() => {
-            if (!pickInFlight.current) setPicked(new Set());
-          }}
-          pickReturnFocus={pickCancelButton}
-        />
-        {saving && (
-          <SaveDocumentDialog
-            selection={saving}
-            onClose={() => setSaving(null)}
-            onSave={async (title) => {
-              const document = await client.saveAsDocument(
-                id,
-                saving.id,
-                title,
-                saving,
-              );
-              statusLine.show({
-                message: `Saved “${title}” to Documents`,
-                ...(openDocument && {
-                  action: {
-                    label: "Open",
-                    run: () => openDocument(document, `Back to ${chat.title}`),
-                  },
-                }),
-              });
-            }}
-          />
-        )}
-      </div>
-    </OverlayBoundary>
+          </OverlayBoundary>
+        </TurnRecipientContext>
+      </AddressedContext>
+    </AgentChatContext>
   );
 }
 
@@ -2123,6 +2523,12 @@ export const ChatDetail = memo(function ChatDetail({
   target,
   returnLabel = "Chats",
   visible = true,
+  heading,
+  headerActions,
+  homeAgentId,
+  quote,
+  onDiscussion,
+  discussionId,
   besideTicket,
   onInspectingChange,
   onNewChat,
@@ -2156,6 +2562,17 @@ export const ChatDetail = memo(function ChatDetail({
   onToggleTicket?: (reference: string) => void;
   onInspectingChange?: ((inspecting: boolean) => void) | undefined;
   onNewChat?: () => void;
+  /** Takes the mark and title's place: an Agent's Home names the Agent. */
+  heading?: ReactNode;
+  headerActions?: ReactNode;
+  /** The Agent whose Home Chat this is. */
+  homeAgentId?: string | undefined;
+  /** What the Chat was asked about, over its first message. */
+  quote?: ReactNode;
+  /** Back to the discussion this Chat answers. */
+  onDiscussion?: (() => void) | undefined;
+  /** The discussion this Chat answers. */
+  discussionId?: string | undefined;
 }) {
   const client = useChatClient();
   const { requestChat } = useChatRequests();
@@ -2240,6 +2657,14 @@ export const ChatDetail = memo(function ChatDetail({
   const savingSlowly = useWaitingDelay(Boolean(chat?.saving_history));
   const agents = chat?.sub_agents;
   const items = snapshot?.items;
+  const chatAgents = useChatAgents(
+    client,
+    id,
+    [...(chat?.queue.map((queued) => queued.id) ?? []), items?.length].join(),
+  );
+  // Who the header names: the Agent words with no recipient go to, which is who
+  // the composer shows until the person picks another.
+  const headerHandle = chatAgents?.answering?.handle;
   const backgroundTasks = chat?.background_tasks;
   const harnessName = chat?.harness.name ?? "";
   const taskContext = useMemo<BackgroundTasks>(
@@ -3061,6 +3486,9 @@ export const ChatDetail = memo(function ChatDetail({
           ) : (
             <>
               {crumb}
+              {chatAgents?.follows && (
+                <ContinuedLink chat={chatAgents.follows} back />
+              )}
               {!crumb && single && !expanded && !beside && (
                 <ReturnCrumb
                   origin={returnLabel}
@@ -3068,7 +3496,8 @@ export const ChatDetail = memo(function ChatDetail({
                   onReturn={onReturn}
                 />
               )}
-              {chat && (
+              {heading}
+              {!heading && chat && (
                 <HarnessMark
                   harness={chat.harness.id}
                   {...(chat.harness.mark_id && {
@@ -3079,12 +3508,24 @@ export const ChatDetail = memo(function ChatDetail({
                 />
               )}
               {/* The full title, only while the header cuts it. */}
-              <Tooltip content={chat?.title ?? (title || "Chat")} overflowOnly>
-                <h2 id="chat-heading" className="chat-head-title" tabIndex={-1}>
-                  {chat?.title ?? (title || "Chat")}
-                </h2>
-              </Tooltip>
-              {headerWorking && (
+              {!heading && (
+                <Tooltip
+                  content={chat?.title ?? (title || "Chat")}
+                  overflowOnly
+                >
+                  <h2
+                    id="chat-heading"
+                    className="chat-head-title"
+                    tabIndex={-1}
+                  >
+                    {chat?.title ?? (title || "Chat")}
+                  </h2>
+                </Tooltip>
+              )}
+              {!heading && headerHandle && (
+                <span className="chat-recipient">@{headerHandle}</span>
+              )}
+              {headerWorking && !onDiscussion && (
                 <span
                   className="chat-head-status"
                   role="status"
@@ -3122,6 +3563,7 @@ export const ChatDetail = memo(function ChatDetail({
           )}
         </div>
         <div className="detail-actions">
+          {!view && headerActions}
           {view && chat && (
             <SubAgentHeaderContext
               chat={chat}
@@ -3165,6 +3607,18 @@ export const ChatDetail = memo(function ChatDetail({
                 chat={chat}
                 label="Chat actions"
                 onResult={setFailure}
+                {...((onDiscussion || homeAgentId) && {
+                  extra: (
+                    <AgentSettingsMenu
+                      chat={chat}
+                      onChange={(setting, value) =>
+                        retain("change the setting", async () => {
+                          await client.changeSetting(id, setting, value);
+                        })
+                      }
+                    />
+                  ),
+                })}
                 {...(chat.retention !== "trashed" && {
                   onLink: () => setLinking(true),
                 })}
@@ -3302,6 +3756,17 @@ export const ChatDetail = memo(function ChatDetail({
               </IconButton>
             </>
           )}
+          {onDiscussion && (
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="icon-control"
+              label="Return to discussion"
+              onClick={onDiscussion}
+            >
+              <DesktopIcon name="Minimize2" />
+            </IconButton>
+          )}
         </div>
         {failure && (
           <FailureAlert
@@ -3382,6 +3847,12 @@ export const ChatDetail = memo(function ChatDetail({
               searchClosedAt={searchClosedAt}
               showLinkedStrip={showLinkedStrip}
               inspectorMaximized={maximized}
+              chatAgents={chatAgents}
+              homeAgentId={homeAgentId}
+              quote={quote}
+              onDiscussion={onDiscussion}
+              discussionId={discussionId}
+              openResultTicket={openTicketFromChat}
               composerBridge={composerBridge}
               onNewChat={onNewChat ?? (() => requestChat({ kind: "new" }))}
               visible={visible}

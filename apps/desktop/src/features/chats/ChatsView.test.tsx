@@ -7160,7 +7160,7 @@ test("a Chat's picker changes model on its own harness; a refusal is one dock li
   );
 });
 
-test("Full access is one pick away in a Chat and shows on the trigger once in effect", async () => {
+test("Full access asks first in a Chat and shows on the trigger once in effect", async () => {
   const permission = (current: string): HarnessSetting => ({
     current,
     options: [
@@ -7195,6 +7195,11 @@ test("Full access is one pick away in a Chat and shows on the trigger once in ef
   // What it means is said where it is chosen.
   expect(full.textContent).toContain("Runs tools and commands without asking");
   fireEvent.click(full);
+  const allow = await screen.findByRole("button", {
+    name: "Allow full access",
+  });
+  expect(asked).toEqual([]);
+  fireEvent.click(allow);
   await waitFor(() => expect(asked).toEqual(["permission=bypassPermissions"]));
 
   act(() =>
@@ -7233,6 +7238,9 @@ test("a follow-up queues while Full access is waiting for the next turn", async 
   openMenu("Permissions: Codex settings");
   fireEvent.click(
     await screen.findByRole("menuitemradio", { name: "Full access" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Allow full access" }),
   );
   expect(await screen.findByRole("button", { name: "Queue" })).toHaveProperty(
     "disabled",
@@ -8999,6 +9007,103 @@ test("ChatsView reads single-scope lists through listChats without calling listA
   await screen.findByRole("button", { name: /^Archived Chat/ });
   expect(listChats).toHaveBeenCalledWith("archived");
   expect(listAttentionChats).not.toHaveBeenCalled();
+});
+
+const agentChats = (chat_ids: string[], harness = "codex") => [
+  { agent_id: "a-review", name: "Reviewer", harness, chat_ids },
+  { agent_id: "a-pay", name: "Payments", harness, chat_ids: ["c-working"] },
+];
+const requestChats = () =>
+  [
+    {
+      chat: chatState({
+        id: "c-approval",
+        title: "Approval Chat",
+        activity: "waiting",
+      }),
+      items: [approval],
+      created_at: "2026-11-10T10:07:00Z",
+    },
+    {
+      chat: chatState({
+        id: "c-interrupted",
+        title: "Interrupted Chat",
+        activity: "interrupted",
+      }),
+      created_at: "2026-11-10T10:06:00Z",
+    },
+    {
+      chat: chatState({
+        id: "c-working",
+        title: "Working Chat",
+        activity: "working",
+      }),
+      created_at: "2026-11-10T10:05:00Z",
+    },
+  ] satisfies MockChat[];
+const rowTitles = () =>
+  [...document.querySelectorAll(".chat-row-title")].map((title) =>
+    title.textContent?.replace(/, .*$/, ""),
+  );
+
+test("filters requests to one Agent, together with the status filters, from the keyboard", async () => {
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "agent_chats"
+      ? agentChats(["c-approval", "c-interrupted"])
+      : null,
+  );
+  await open(requestChats());
+  const user = userEvent.setup();
+
+  const picker = await screen.findByRole("button", { name: "Agent: All" });
+  picker.focus();
+  await user.keyboard("{Enter}");
+  await user.click(
+    await screen.findByRole("menuitemradio", { name: "Reviewer" }),
+  );
+
+  expect(rowTitles()).toEqual(["Approval Chat", "Interrupted Chat"]);
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Agent: Reviewer" }),
+    ),
+  );
+  await user.click(screen.getByRole("radio", { name: "Needs you" }));
+  expect(rowTitles()).toEqual(["Approval Chat"]);
+});
+
+test("says when the chosen Agent's Chat app cannot run on this computer", async () => {
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "agent_chats"
+      ? agentChats(["c-approval"], "claude_code")
+      : null,
+  );
+  await open(requestChats(), undefined, {
+    wrapClient: (client) => ({
+      ...client,
+      harnesses: async () => [
+        {
+          id: "claude_code",
+          name: "Claude Code",
+          status: "not_installed",
+          usable: false,
+        },
+      ],
+    }),
+  });
+  const user = userEvent.setup();
+
+  (await screen.findByRole("button", { name: "Agent: All" })).focus();
+  await user.keyboard("{Enter}");
+  await user.click(
+    await screen.findByRole("menuitemradio", { name: "Reviewer" }),
+  );
+
+  expect(
+    await screen.findByText(
+      "Claude Code isn't available on this computer, so Reviewer can't run here.",
+    ),
+  ).toBeTruthy();
 });
 
 test("the Chat you answered keeps its row under Needs you until another is opened", async () => {
