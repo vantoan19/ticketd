@@ -6161,7 +6161,27 @@ kbd,
   white-space: normal;
 }
 .ui-palette-failure {
+  /* Reserve half the space below the input and above the footer for results. */
+  flex: none;
+  max-height: calc((var(--palette-height) - 92px) / 2);
+  overflow-y: auto;
   padding: 8px 16px;
+}
+.ui-palette-failure .ui-notice + .ui-notice {
+  margin-top: 8px;
+}
+@media (max-width: 440px) {
+  .ui-palette-failure {
+    padding: 4px 8px;
+  }
+  .ui-palette-failure .ui-notice {
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 4px 8px;
+  }
+  .ui-palette-failure .ui-notice-description {
+    flex-basis: 100%;
+  }
 }
 
 @media (pointer: coarse) {
