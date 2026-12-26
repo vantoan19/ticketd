@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/popover-footer";
 import { StatusDot } from "@/components/ui/status-dot";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
+import { sourceConnectionPageId } from "@/features/settings/sources/source-rows";
 import { client, type Ticket } from "@/lib/api/client";
 import { LocalPublication } from "./PublishToSource";
 import { RailRow, RailSection } from "./RailSection";
@@ -167,7 +168,11 @@ export function SourceRail({
               <RailRow
                 icon={<Settings2 aria-hidden="true" />}
                 muted
-                onClick={() => activity.openSettings(availableOwner.provider)}
+                onClick={() =>
+                  activity.openSettings(
+                    sourceConnectionPageId(availableOwner.provider),
+                  )
+                }
               >
                 Discovery settings
               </RailRow>
@@ -225,7 +230,11 @@ export function SourceRail({
             Refresh
           </PopoverFooterRow>
           <PopoverFooterRow
-            onClick={() => activity.openSettings(availableOwner.provider)}
+            onClick={() =>
+              activity.openSettings(
+                sourceConnectionPageId(availableOwner.provider),
+              )
+            }
           >
             Discovery settings
           </PopoverFooterRow>

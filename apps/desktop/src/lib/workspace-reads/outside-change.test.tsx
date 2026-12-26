@@ -999,6 +999,7 @@ describe("startup and missing-baseline reconciliation", () => {
     const remountToken = deferred<number>();
     let dbToken = 0;
     let dbTitle = "Old";
+    let dbInbox = 0;
     let tokenCalls = 0;
     bridge.invoke.mockImplementation((command: string) => {
       if (command === "workspace_change_token") {
@@ -1008,7 +1009,7 @@ describe("startup and missing-baseline reconciliation", () => {
       }
       if (command === "list_titles") return Promise.resolve(dbTitle);
       if (command === "show_detail") return Promise.resolve(dbTitle);
-      if (command === "inbox_badge") return Promise.resolve(0);
+      if (command === "inbox_badge") return Promise.resolve(dbInbox);
       return Promise.resolve(null);
     });
 
@@ -1033,6 +1034,7 @@ describe("startup and missing-baseline reconciliation", () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(screen.getByTestId("list").textContent).toBe("Old:true");
+    expect(screen.getByTestId("inbox").textContent).toBe("0");
     first.unmount();
 
     // Reopen while the new mount's first baseline poll is still pending.
@@ -1045,6 +1047,7 @@ describe("startup and missing-baseline reconciliation", () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     dbTitle = "After reopen";
+    dbInbox = 3;
     dbToken = 1;
     await act(async () => {
       remountToken.resolve(1);
@@ -1056,5 +1059,6 @@ describe("startup and missing-baseline reconciliation", () => {
 
     expect(screen.getByTestId("list").textContent).toBe("After reopen:true");
     expect(screen.getByTestId("detail").textContent).toBe("After reopen:true");
+    expect(screen.getByTestId("inbox").textContent).toBe("3");
   });
 });

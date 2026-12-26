@@ -2,6 +2,7 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { PlanRing } from "@/features/plans/PlanProgress";
 import { WORKSPACE_GRAPH_COMMAND } from "./navigation";
 import {
+  edgeKey,
   hydrateWorkspaceGraph,
   mergeWorkspaceGraphPage,
   workspacePlanIslands,
@@ -494,9 +495,7 @@ export function WorkspaceGraph({
     let accumulated = start;
     try {
       const seenNodes = new Set(start.nodes.map((node) => node.id));
-      const seenEdges = new Set(
-        start.edges.map((edge) => `${edge.source}:${edge.kind}:${edge.target}`),
-      );
+      const seenEdges = new Set(start.edges.map((edge) => edgeKey(edge)));
       const visitedCursors = new Set<string>();
       let nextCursor: string | null = start.next_cursor;
       let added = false;
@@ -515,10 +514,7 @@ export function WorkspaceGraph({
         if (currentRequest.current !== request) return;
         added =
           page.nodes.some((node) => !seenNodes.has(node.id)) ||
-          page.edges.some(
-            (edge) =>
-              !seenEdges.has(`${edge.source}:${edge.kind}:${edge.target}`),
-          );
+          page.edges.some((edge) => !seenEdges.has(edgeKey(edge)));
         accumulated = mergeWorkspaceGraphPage(accumulated, page);
         nextCursor = page.next_cursor;
       }

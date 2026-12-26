@@ -1,4 +1,4 @@
-import { useQueries } from "@tanstack/react-query";
+import { CancelledError, useQueries } from "@tanstack/react-query";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { readKey, type ReadSpec } from "./catalog";
 import { useLatest } from "./read-state";
@@ -29,9 +29,14 @@ export function useReadMany<V>(
       queries: unique.map((id) => ({
         queryKey: readKey(spec, id),
         queryFn: ({ signal }: { signal: AbortSignal }) =>
-          reads.gate(() =>
-            "limit" in spec ? reads.batch(spec, id, signal) : spec.call(id),
-          ),
+          reads.gate(() => {
+            if (signal.aborted) {
+              throw new CancelledError({ revert: true, silent: true });
+            }
+            return "limit" in spec
+              ? reads.batch(spec, id, signal)
+              : spec.call(id);
+          }),
         enabled: (query: Parameters<typeof reads.mayRead>[0]) =>
           shown && reads.mayRead(query),
         meta: {

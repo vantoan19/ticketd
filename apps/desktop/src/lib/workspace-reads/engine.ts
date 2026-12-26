@@ -1,4 +1,5 @@
 import {
+  CancelledError,
   QueryClient,
   hashKey,
   isCancelledError,
@@ -322,7 +323,7 @@ export function createReads(
       const generation = superseded;
       return wait.then(() => {
         if (generation !== superseded)
-          throw new DOMException("Aborted", "AbortError");
+          throw new CancelledError({ revert: true, silent: true });
         return call();
       });
     },

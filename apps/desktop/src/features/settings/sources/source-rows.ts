@@ -117,6 +117,16 @@ export function sourceConnectionPageId(id: string): SettingsPageId {
 }
 
 /**
+ * The Settings page id for an unsaved provider (`source-github` or
+ * `source-provider:<provider>`), avoiding collisions with saved connection ids.
+ */
+export function sourceProviderPageId(provider: string): SettingsPageId {
+  return provider === "github"
+    ? "source-github"
+    : `source-provider:${provider}`;
+}
+
+/**
  * The Settings page id for a catalog entry. Saved connections use their
  * connection id; unsaved non-GitHub providers use a `provider:` prefix so a
  * provider ID can never collide with another provider's saved connection id.
@@ -124,11 +134,10 @@ export function sourceConnectionPageId(id: string): SettingsPageId {
 export function sourcePageId(
   entry: Pick<SourceEntry, "connector" | "saved">,
 ): SettingsPageId {
-  if (entry.connector.provider === "github") return "source-github";
-  if (entry.saved) {
+  if (entry.connector.provider !== "github" && entry.saved) {
     return sourceConnectionPageId(entry.saved.id ?? entry.connector.provider);
   }
-  return `source-provider:${entry.connector.provider}`;
+  return sourceProviderPageId(entry.connector.provider);
 }
 
 export function githubSourceRow(

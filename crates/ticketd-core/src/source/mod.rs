@@ -1158,10 +1158,7 @@ impl Workspace {
         id: &str,
         raw: &ConfigValues,
     ) -> Result<SaveOutcome, Error> {
-        if let Some(existing) = self.saved_source(id)? {
-            if existing.provider != id {
-                return Err(wrong_source_provider(id, &existing.provider));
-            }
+        if self.saved_source(id)?.is_some() {
             self.update_source_connection_for_provider(engine, id, id, raw)
         } else {
             self.add_source_connection(engine, id, None, None, raw)

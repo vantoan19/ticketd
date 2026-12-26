@@ -1720,3 +1720,65 @@ fn repeated_unavailable_observations_write_one_history_entry_per_outage() {
         vec!["not_found"]
     );
 }
+
+#[test]
+fn late_conversation_failure_does_not_overwrite_newer_refresh() {
+    use std::{sync::mpsc, time::Duration};
+    let mut f = Fixture::new();
+    f.publish(issue(1, T0));
+    live_refresh(&mut f.workspace, &f.engine, None);
+    let path = f.dir.path().join("workspace.sqlite3");
+
+    // Older run A reads issue 1, pauses before fetching its conversation, then fails
+    // only the conversation read after newer run B has already succeeded cleanly.
+    let fake_a = FakeSource::default();
+    let (a_entered_tx, a_entered_rx) = mpsc::channel();
+    let (a_release_tx, a_release_rx) = mpsc::channel();
+    {
+        let mut remote = fake_a.0.lock().unwrap();
+        remote.matching = vec![1];
+        remote.issues.insert(1, issue(1, T1));
+        remote.conversation_outage = Some("stale comment failure".into());
+        remote
+            .before_conversation
+            .insert(1, wait_for_release(a_entered_tx, a_release_rx));
+    }
+
+    let path_a = path.clone();
+    let thread_a = thread::spawn(move || {
+        let engine_a = engine_for(&fake_a);
+        let mut ws_a = Workspace::open(path_a).unwrap();
+        live_refresh(&mut ws_a, &engine_a, None)
+    });
+    a_entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    // Newer run B updates issue 1 and reads its conversation with no error.
+    let fake_b = FakeSource::default();
+    {
+        let mut remote = fake_b.0.lock().unwrap();
+        remote.matching = vec![1];
+        let mut updated = issue(1, T2);
+        updated.title = "Issue 1 refreshed by B".into();
+        remote.issues.insert(1, updated);
+    }
+    let engine_b = engine_for(&fake_b);
+    let mut ws_b = Workspace::open(&path).unwrap();
+    live_refresh(&mut ws_b, &engine_b, None);
+    assert!(
+        ws_b.show_ticket("T-KQ1")
+            .unwrap()
+            .source
+            .unwrap()
+            .conversation_error
+            .is_none()
+    );
+    drop(ws_b);
+
+    a_release_tx.send(()).unwrap();
+    thread_a.join().unwrap();
+
+    let reopened = Workspace::open(&path).unwrap();
+    let ticket = reopened.show_ticket("T-KQ1").unwrap();
+    assert_eq!(ticket.title, "Issue 1 refreshed by B");
+    assert!(ticket.source.unwrap().conversation_error.is_none());
+}

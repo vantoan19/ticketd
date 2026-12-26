@@ -132,6 +132,12 @@ function mergeRecords<T>(
   return { ...previous, ...incoming };
 }
 
+export function edgeKey(
+  edge: Pick<WorkspaceGraph["edges"][number], "source" | "kind" | "target">,
+): string {
+  return `${edge.source}:${edge.kind}:${edge.target}`;
+}
+
 /** Accumulate a newly loaded Workspace graph page onto the items already shown. */
 export function mergeWorkspaceGraphPage(
   previous: PlanIslandGraph,
@@ -139,14 +145,9 @@ export function mergeWorkspaceGraphPage(
 ): PlanIslandGraph {
   const nodes = new Map(previous.nodes.map((node) => [node.id, node]));
   for (const node of incoming.nodes) nodes.set(node.id, node);
-  const edges = new Map(
-    previous.edges.map((edge) => [
-      `${edge.source}:${edge.kind}:${edge.target}`,
-      edge,
-    ]),
-  );
+  const edges = new Map(previous.edges.map((edge) => [edgeKey(edge), edge]));
   for (const edge of incoming.edges) {
-    edges.set(`${edge.source}:${edge.kind}:${edge.target}`, edge);
+    edges.set(edgeKey(edge), edge);
   }
   const structuralPlans = new Map(
     previous.structuralPlans.map((plan) => [plan.id, plan]),
@@ -222,7 +223,7 @@ export async function hydrateWorkspaceGraph(
     const targetChunk = chunkOf.get(edge.target);
     // Only pairs that sit in different chunks cannot be re-queried together.
     if (sourceChunk !== undefined && sourceChunk === targetChunk) continue;
-    edges.set(`${edge.source}:${edge.kind}:${edge.target}`, edge);
+    edges.set(edgeKey(edge), edge);
   }
   const groups = new Set<string>();
   if (previous.next_cursor !== null) {
@@ -248,7 +249,7 @@ export async function hydrateWorkspaceGraph(
     else total = Math.max(total, page.total);
     for (const node of page.nodes) nodes.set(node.id, node);
     for (const edge of page.edges) {
-      edges.set(`${edge.source}:${edge.kind}:${edge.target}`, edge);
+      edges.set(edgeKey(edge), edge);
     }
     for (const group of page.omitted_groups) groups.add(group);
     Object.assign(tags, page.node_tags);
@@ -335,7 +336,7 @@ export async function planWorkspaceGraph(
       (request.relationship && request.relationship !== kind)
     )
       return;
-    edges.set(`${source}:${kind}:${target}`, {
+    edges.set(edgeKey({ source, kind, target }), {
       source,
       target,
       kind,
@@ -362,7 +363,7 @@ export async function planWorkspaceGraph(
         wanted.has(edge.source) &&
         wanted.has(edge.target)
       )
-        edges.set(`${edge.source}:${edge.kind}:${edge.target}`, edge);
+        edges.set(edgeKey(edge), edge);
     });
     page.omitted_groups.forEach((group) => groups.add(group));
     Object.assign(tags, page.node_tags);
@@ -582,7 +583,7 @@ export async function workspacePlanIslands(
       nodes.has(edge.target) &&
       (!request.relationship || request.relationship === edge.kind)
     )
-      edges.set(`${edge.source}:${edge.kind}:${edge.target}`, edge);
+      edges.set(edgeKey(edge), edge);
   };
   const joinPage = (values: WorkspaceGraph["edges"]) => {
     for (const edge of values) {

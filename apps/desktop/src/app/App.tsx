@@ -43,6 +43,7 @@ import {
   freshFilesPlace,
 } from "@/features/attachments/files-place";
 import type { AttachmentCommands } from "@/features/attachments/AttachmentLibrary";
+import { sourceConnectionPageId } from "@/features/settings/sources/source-rows";
 import {
   initialSettingsPage,
   navSectionOf,
@@ -1092,7 +1093,15 @@ function AppContent() {
   }, []);
   const openSourceSettings = useSteady((connection?: string) => {
     openView("settings");
-    setSettingsSection(connection ? `source-${connection}` : "ticket-sources");
+    setSettingsSection(
+      connection
+        ? resolveSettingsPage(
+            connection.startsWith("source-")
+              ? connection
+              : sourceConnectionPageId(connection),
+          )
+        : "ticket-sources",
+    );
   });
   const refreshAllSources = useSteady(() => refreshSources());
   // Ticket pages read this, the hidden ones too: it changes only with its parts.

@@ -2317,12 +2317,14 @@ impl Workspace {
                     }
                     match found.scope {
                         FailureScope::Conversation => {
-                            transaction.execute(
-                            "UPDATE source_sync SET conversation_error_code = ?2, conversation_error_message = ?3 \
-                             WHERE ticket_id = ?1 \
-                             AND EXISTS (SELECT 1 FROM external_ownership WHERE ticket_id = ?1 AND authority = 'external')",
-                            params![ticket.ticket_id, found.failure.code, found.failure.message],
-                        )?;
+                            if attempt_permitted(transaction, &ticket.ticket_id, attempt)? {
+                                transaction.execute(
+                                    "UPDATE source_sync SET conversation_error_code = ?2, conversation_error_message = ?3 \
+                                     WHERE ticket_id = ?1 \
+                                     AND EXISTS (SELECT 1 FROM external_ownership WHERE ticket_id = ?1 AND authority = 'external')",
+                                    params![ticket.ticket_id, found.failure.code, found.failure.message],
+                                )?;
+                            }
                         }
                         FailureScope::Ticket | FailureScope::Source => {
                             // Truthful freshness: the attempt and its error are recorded,

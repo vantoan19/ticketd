@@ -38,6 +38,7 @@ import {
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
 import { useSourceActivity } from "./source-activity";
 import { formatDateTime } from "@/lib/format";
+import { sourceProviderPageId } from "@/features/settings/sources/source-rows";
 import { useSources } from "@/features/settings/sources/use-sources";
 import { AttachmentLink } from "@/features/attachments/AttachmentLink";
 import { ExportMarkdownButton } from "@/features/attachments/ExportMarkdown";
@@ -108,7 +109,9 @@ export function LocalPublication({
         <Button
           variant="link"
           size="inline"
-          onClick={() => activity.openSettings(preview.provider)}
+          onClick={() =>
+            activity.openSettings(sourceProviderPageId(preview.provider))
+          }
         >
           Connect {preview.provider_name}
         </Button>{" "}
