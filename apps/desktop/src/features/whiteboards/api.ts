@@ -17,7 +17,14 @@ const noteSchema = lazySchema(() =>
     width: z.number(),
     color: z.string().nullable(),
     created_at: z.string(),
+    /** The group of its board it is in. */
+    group: z.string().nullish(),
+    /** The notes on its board it points at. */
+    connects: z.array(z.string()).optional(),
   }),
+);
+const groupSchema = lazySchema(() =>
+  z.object({ id: z.string(), name: z.string() }),
 );
 const previewSchema = lazySchema(() =>
   z.object({
@@ -36,11 +43,14 @@ const previewSchema = lazySchema(() =>
         color: z.string().nullable(),
         text: z.string(),
         picture: z.string().nullable(),
+        group: z.string().nullish(),
+        connects: z.array(z.string()).optional(),
       }),
     ),
   }),
 );
 
+export type Group = z.infer<typeof groupSchema>;
 export type Board = z.infer<typeof boardSchema>;
 export type Note = z.infer<typeof noteSchema>;
 export type BoardPreview = z.infer<typeof previewSchema>;
@@ -56,6 +66,8 @@ export type NoteChange = {
   width?: number;
   /** A tag tint's name, or empty for none. */
   color?: string;
+  /** A group of its board to be in, or empty for none. */
+  group?: string;
 };
 /** Where a new note goes: where the person put it, or the next free place. */
 export type Place =
@@ -83,6 +95,13 @@ export const boardNotesRead = read({
   call: async (boardId: string) =>
     z.array(noteSchema).parse(await invoke("board_notes", { boardId })),
   failure: "load notes",
+});
+
+export const boardGroupsRead = read({
+  key: "board-groups",
+  call: async (boardId: string) =>
+    z.array(groupSchema).parse(await invoke("board_groups", { boardId })),
+  failure: "load groups",
 });
 
 /** A write the core saves once, however often the request is repeated. */
@@ -116,4 +135,11 @@ export const whiteboardApi = {
     boardSchema.parse(await write("create_board", { name })),
   renameBoard: async (id: string, name: string) =>
     void (await write("rename_board", { id, name })),
+  group: async (ids: string[]) =>
+    groupSchema.parse(await write("group_notes", { ids })),
+  renameGroup: async (boardId: string, id: string, name: string) =>
+    void (await write("rename_group", { boardId, id, name })),
+  /** Draws the connector from one note to another, or takes it off. */
+  connect: async (from: string, to: string, connected: boolean) =>
+    void (await write("connect_notes", { from, to, connected })),
 };

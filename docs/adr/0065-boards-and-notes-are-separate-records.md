@@ -25,8 +25,29 @@ moved, resized and recolored often, on more than one desktop.
   stored. Placement on Scratchpad is a core rule that estimates heights, because
   a capture is saved while no board is rendered.
 
+## Groups and connectors
+
+- A connector is stored on the note it starts from, in `connects`, a set of
+  note GUIDs. A note names the group it is in, in `group`. A board lists its
+  groups' names in `groups`, a set of `<group GUID> <name>` items.
+- Sets merge by union with addition winning, so two desktops that draw or name
+  different things keep all of them. Two group choices for one note settle to
+  the greater value, as position does. Two names for one group are both kept and
+  every desktop reads the greater.
+- Trash, Undo and a move remove nothing. A connector is read only when both notes
+  are on the board and neither is taken back, and a group only while it has such
+  a note. So Undo and Restore bring both back, and no write has to clean up after
+  another.
+- A board or note file that carries these fields is format 19. An older ticketd
+  holds it as written by a newer version and does not replace it; an unknown
+  field in a format it knows would be overwritten as a hand mistake.
+
+A separate record for each connector and group was rejected: it needs its own
+files, Trash rules and cleanup, for nothing a set on the note cannot say.
+
 ## Consequences
 
+- A board keeps the name of a group nobody is in.
 - An older desktop does not look in `boards/` or `notes/` and leaves them alone.
   It does not know that a note uses a picture, so Files on that desktop can show
   the picture as unused.

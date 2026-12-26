@@ -166,6 +166,10 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Note** (Whiteboards): A short piece of Markdown, with text or a picture, that lies on exactly one board. Not a Document or an Activity.
 
+**Group** (Whiteboards): Notes of one board held together under a name. They move as one; a note is in one group at most.
+
+**Connector**: A line with an arrowhead from one note to another on the same board. It means nothing to ticketd beyond the two notes it joins.
+
 ### Ticket sources
 
 **Ticket source**: The system owning a ticket's authoritative record — `ticketd` (**Locally owned ticket**) or an external tracker (**Externally owned ticket**).

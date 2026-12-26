@@ -67,6 +67,8 @@ import { padOpenSeat, padSeat, padSize } from "./pad-seat";
 import { useElementSize } from "./use-element-size";
 import { draftBody, useNoteDraft } from "./use-note-draft";
 import { useBoardNotes } from "./use-board-notes";
+import { useArrangement } from "./use-arrangement";
+import { wells, wholeGroup } from "./arrange";
 import { UNSAVED, useNoteEdit } from "./use-note-edit";
 import { useUndo } from "./use-undo";
 import "./whiteboards.css";
@@ -196,6 +198,16 @@ function Page({ board, onBoard, active, target }: Props) {
   const opening = useRef<number>(undefined);
   useEffect(() => () => clearTimeout(opening.current), []);
 
+  const arrangement = useArrangement({
+    boardId,
+    changes,
+    undo,
+    wrote,
+    fail,
+    selection,
+    tool,
+    setTool,
+  });
   const boxes = (items: readonly Note[]): Box[] =>
     items.map((note) => ({
       x: note.x,
@@ -553,7 +565,23 @@ function Page({ board, onBoard, active, target }: Props) {
         one && copy(one.body, "Copied Markdown", "the Markdown"),
     };
   };
-  const fit = () => glideTo(fitView(boxes(list), body));
+  /* Everything on the board, groups included. */
+  const fit = () => {
+    const all = boxes(list);
+    const groups = wells(
+      list.map((note, index) => ({ ...note, box: all[index]! })),
+    );
+    glideTo(fitView([...all, ...groups.values()], body));
+  };
+  const groupRows = (ids: readonly string[]) => {
+    const group = wholeGroup(list, new Set(ids));
+    if (!group) return null;
+    return {
+      rename: () => arrangement.rename(group),
+      ungroup: () => arrangement.ungroup(group),
+    };
+  };
+  const ringed = wholeGroup(list, selection);
   const zoom = (z: number) => setView(zoomView(shown, z, body));
 
   /* Focus follows the keyboard to a note that may only now be drawn. */
@@ -604,7 +632,10 @@ function Page({ board, onBoard, active, target }: Props) {
     }
     if (mod) {
       if (!onCanvas) return;
-      if (key === "a") {
+      if (key === "g") {
+        done();
+        arrangement.group();
+      } else if (key === "a") {
         done();
         selectAll();
       } else if (key === "d" && ids.length) {
@@ -655,6 +686,9 @@ function Page({ board, onBoard, active, target }: Props) {
       if (ids.length) editOf(ids, (item) => ({ x: item.x + x, y: item.y + y }));
       // With nothing selected the canvas moves, six times as far.
       else setView({ x: shown.x - x * 6, y: shown.y - y * 6, z: shown.z });
+    } else if (key === "l") {
+      done();
+      arrangement.toggle();
     } else if (key === "n") {
       done();
       setTool("note");
@@ -745,6 +779,7 @@ function Page({ board, onBoard, active, target }: Props) {
         one={aimed.ids.length === 1}
         full
         actions={noteActions(aimed.ids)}
+        group={groupRows(aimed.ids)}
       />
     ) : (
       <CanvasMenuRows
@@ -764,10 +799,18 @@ function Page({ board, onBoard, active, target }: Props) {
     const id =
       at(event.target as Element) ??
       (event.button === 2 ? undefined : at(document.activeElement));
+    const group = (event.target as Element).closest<HTMLElement>("[data-group]")
+      ?.dataset["group"];
     // A menu that moves to stay in the window keeps what it is aimed at.
     if (menuOpen && !id && event.button !== 2) return;
     setAimed({
-      ids: !id ? [] : selection.has(id) ? [...selection] : [id],
+      ids: group
+        ? arrangement.members(group).map((note) => note.id)
+        : !id
+          ? []
+          : selection.has(id)
+            ? [...selection]
+            : [id],
       point: point(event),
     });
   };
@@ -890,6 +933,8 @@ function Page({ board, onBoard, active, target }: Props) {
             if (!open || tool !== "select") return;
             const note = target.closest<HTMLElement>(".wb-canvas [data-note]");
             if (note) return beginEdit(note.dataset.note!);
+            const group = target.closest<HTMLElement>("[data-group]");
+            if (group) return arrangement.rename(group.dataset.group!);
             if (!target.classList.contains("react-flow__pane")) return;
             const at = point(event);
             placeAt(at.x - 20, at.y - 22);
@@ -971,6 +1016,13 @@ function Page({ board, onBoard, active, target }: Props) {
                           setHeights((now) => new Map([...now, ...measured]))
                         }
                         onOpen={(noteId) => openScratchpad(noteId ?? undefined)}
+                        groups={arrangement.groups}
+                        naming={open ? arrangement.naming : null}
+                        onNamed={arrangement.named}
+                        onConnect={arrangement.connect}
+                        onDrawn={(ids) =>
+                          ids.length ? arrangement.make(ids) : setTool("select")
+                        }
                       />
                     </div>
                   </ContextMenuTarget>
@@ -1055,6 +1107,9 @@ function Page({ board, onBoard, active, target }: Props) {
                 editOf([...selection], () => ({ color }));
               }}
               actions={noteActions([...selection])}
+              arrangement={arrangement}
+              ringed={ringed}
+              group={groupRows([...selection])}
               quiet={Boolean(editing)}
               boxes={boxes}
               view={shown}
