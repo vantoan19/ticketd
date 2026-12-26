@@ -2,6 +2,7 @@
 //! change capture, the merge rules, the remote file storage interface and the
 //! sync run that ties them together.
 
+pub(crate) mod artifacts;
 mod attachments;
 pub(crate) mod capture;
 pub(crate) mod engine;

@@ -58,6 +58,7 @@ import {
   renderBulk,
   setupAppTestLifecycle,
   viewportState,
+  openFiles,
 } from "./app-test-harness";
 
 setupAppTestLifecycle();
@@ -423,7 +424,7 @@ test("Inbox and Chats share one fresh summary pass across Files visits", async (
   expect(
     screen.getByRole("button", { name: "Inbox, 1 needs you" }),
   ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Files" }));
+  await openFiles();
   await screen.findByRole("region", { name: "Files" });
   expect(original.closest("[hidden]")).toBeTruthy();
 
@@ -820,7 +821,7 @@ test("Files folds search in its header and shares the Documents navigator keys a
     bridge.invoke,
   );
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: "Files" }));
+  await openFiles();
   fireEvent.click(await screen.findByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: "icon.png" });
   const header = screen
@@ -979,7 +980,7 @@ test.each(["missing", "quarantined", "unavailable"])(
       bridge.invoke,
     );
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Files" }));
+    await openFiles();
     if (state === "quarantined") {
       fireEvent.pointerDown(
         await screen.findByRole("button", { name: "More library actions" }),

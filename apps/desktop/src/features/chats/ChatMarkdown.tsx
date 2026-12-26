@@ -1,3 +1,4 @@
+import { LinkedArtifactCard } from "@/features/artifacts/chat/LinkedArtifactCard";
 import { attachmentLinkRead, useReadMany } from "@/lib/workspace-reads";
 import {
   createContext,
@@ -567,17 +568,23 @@ function ChatMarkdownProofGroup({
   );
 }
 
+const artifactCard = (uri: string, link: ReactNode) => (
+  <LinkedArtifactCard uri={uri}>{link}</LinkedArtifactCard>
+);
+
 export function ChatMarkdown({
   chatId,
   folder,
   source,
   chunkStarts,
+  artifactCards,
   onOpen,
 }: {
   chatId: string;
   folder: string;
   source: string;
   chunkStarts?: readonly number[] | undefined;
+  artifactCards?: boolean | undefined;
   onOpen: OpenChatFile;
 }) {
   const openTicket = useContext(TicketNavigation);
@@ -657,6 +664,7 @@ export function ChatMarkdown({
       <MarkdownDocument
         source={source}
         chunkStarts={chunkStarts}
+        renderArtifactCard={artifactCards ? artifactCard : undefined}
         attachmentCards
         entityCards
         titledCallouts
@@ -676,9 +684,12 @@ export function ChatMarkdown({
 export function TranscriptMarkdown({
   source,
   chunkStarts,
+  artifactCards,
 }: {
   source: string;
   chunkStarts?: readonly number[] | undefined;
+  /** Show pinned Artifact links standing alone as cards. */
+  artifactCards?: boolean | undefined;
 }) {
   const { chatId, folderPath, preview } = useContext(ChatFilesContext);
   const content =
@@ -694,6 +705,7 @@ export function TranscriptMarkdown({
         folder={folderPath ?? ""}
         source={source}
         chunkStarts={chunkStarts}
+        artifactCards={artifactCards}
         onOpen={preview}
       />
     );

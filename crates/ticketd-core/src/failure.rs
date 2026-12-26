@@ -98,6 +98,7 @@ impl Error {
             Self::FileLocation(_) => "file_location",
             Self::AlreadyLocal(_) => "already_local",
             Self::AmbiguousProject(_) => "ambiguous_project",
+            Self::Artifact(_) => "artifact",
             Self::Attachment(_) => "attachment",
             Self::AutomationAgentInUse(_) => "automation_agent_in_use",
             Self::AutomationAgentNotFound(_) => "automation_agent_not_found",
@@ -371,7 +372,8 @@ impl Error {
             | Self::InvalidHierarchy
             | Self::RelationshipSelfLink
             | Self::ReviewSameTicket => FailureKind::Cycle,
-            Self::Attachment(_)
+            Self::Artifact(_)
+            | Self::Attachment(_)
             | Self::AgentHomeChanged
             | Self::Advice(_)
             | Self::InvalidAgent(_)

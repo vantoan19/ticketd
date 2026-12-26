@@ -116,14 +116,15 @@ fn files_live_in_a_visible_folder_identified_by_properties_with_readable_names()
         "ticket_tag_appearances",
         "attachment_tags",
         "record_origins",
+        "artifacts",
         "discussions",
     ] {
         assert_eq!(named(name)["parents"], json!([root["id"]]));
     }
     assert_eq!(
         items.len(),
-        17,
-        "one folder, fourteen subfolders and two files"
+        18,
+        "one folder, fifteen subfolders and two files"
     );
 }
 

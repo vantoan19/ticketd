@@ -19,6 +19,7 @@ Workspace sync writes every ticket, Document, Plan, project, Automation, Automat
 | Managed Attachment tags | `attachment_tags/`        | The Attachment GUID with a `.md` extension            |
 | Record origin           | `record_origins/`         | The record kind and origin GUID                       |
 | Discussion              | `discussions/`            | `Discussion` and its GUID                             |
+| Artifact                | `artifacts/`              | The title                                             |
 
 The file name is a readable label. Characters a file system or a Drive listing would not show as typed (`/ \ : * ? " < > |` and control characters) are dropped, each run of them and of spaces becomes one space, and a name longer than 80 characters is cut at a word and ends with `…`. It changes when the title does, may repeat, and is never used to find a record. A record's identity is its GUID, which never changes: it is the `id` field of the header, and ticketd also sets it as a property on the Drive file, which is how a file is found. A file that has no such property, such as one created by hand in the folder, is not a record.
 
@@ -60,7 +61,7 @@ Reproduced with an expired session cookie.
 
 The same record always produces the same bytes, so a file changes only when its record does.
 
-- `kind` comes first, then `format`, then `id`. A ticket with an external source uses format 3. A Project that follows the Workspace default uses format 4. A Document with only a summary uses format 5. A Document with a role and the Workspace Workflow guide choice use format 6. Grouped Ticket selections use format 7. A tag appearance uses format 9 when its icon is a built-in glyph other than `bug`, `pen_tool`, `sparkles`, `flask_conical` and `wrench`, and format 1 for an image, no icon or one of those five. Explicit group scope in the layout, grouped Document selections, and Tickets whose assignments use a change to Tickets scope use format 8. A Plan that has any Plan update, Implementation evidence, event section or file, and a Document whose Details belong to a Plan update, use format 10; a Plan with none of these stays format 1. A Project topic Document uses format 11 whenever it carries `project`, and a Project uses format 11 whenever it carries `workflow_guide`. A ticketd that does not know the format leaves the file alone. An Agent memory file uses format 14. A Discussion file uses format 16. Other records use their earlier encoding or format 1.
+- `kind` comes first, then `format`, then `id`. A ticket with an external source uses format 3. A Project that follows the Workspace default uses format 4. A Document with only a summary uses format 5. A Document with a role and the Workspace Workflow guide choice use format 6. Grouped Ticket selections use format 7. A tag appearance uses format 9 when its icon is a built-in glyph other than `bug`, `pen_tool`, `sparkles`, `flask_conical` and `wrench`, and format 1 for an image, no icon or one of those five. Explicit group scope in the layout, grouped Document selections, and Tickets whose assignments use a change to Tickets scope use format 8. A Plan that has any Plan update, Implementation evidence, event section or file, and a Document whose Details belong to a Plan update, use format 10; a Plan with none of these stays format 1. A Project topic Document uses format 11 whenever it carries `project`, and a Project uses format 11 whenever it carries `workflow_guide`. A ticketd that does not know the format leaves the file alone. An Agent memory file uses format 14. A Discussion file uses format 16. An Artifact file uses format 17. Other records use their earlier encoding or format 1.
 - Fields appear in the order of the tables below. A field with no value is left out, except that a true-or-false field is always written and a file that carries grouped tags writes `group_values: []` when none are assigned.
 - Every text value is a double-quoted YAML string on one line. A whole number is written bare. Lists are written one item per line, sorted.
 - Times are RFC 3339 instants.
@@ -356,6 +357,30 @@ recorded. This also converges if the `"trashed <GUID>"` choice arrives before
 the Document's Trash. The choice suppresses the guide immediately and enables
 Restore when the matching trashed Document arrives. A plain Restore makes the
 guide available to choose again.
+
+### Artifact
+
+An Artifact file is format 17. Its header carries `title`, `summary`, `type`, `origin`, `alternative_of`, `tags`, `links`, `archived` and `favorite`. The last two are written only when set. `links` is a set of JSON strings, one for each explicit link: the owner's kind and GUID, the pinned version GUID (empty follows current) and the link's origin. Links written in text travel with that text.
+
+After the header comes one `artifact_version` section for each version: `number` (a display label), `predecessor`, `starting_version`, `restored_from`, `kept_aside` (a stale save that never asked to be current; a later version whose `restored_from` names it applied its changes), `created_at`, `primary`, `origin`, `members`, the JSON list of each member's name, role, File GUID, payload ID, file name, size and SHA-256, and `note`, the optional line saved with the version. `origin` records the author and device of a save.
+
+An `artifact_choice` section records a person settling versions saved apart: `chosen`, `contenders` (the versions they chose between), `seen` (earlier choices already known), `created_at` and `origin`.
+
+An `artifact_acceptance` section records who accepted one exact version: `version`, `created_at` and `origin`.
+
+An `artifact_grouping` section is one fact about a grouping of older Files that made the Artifact: `fact`, `grouping` (the grouping's GUID), `created_at`, and by `fact`:
+
+- `item`: a confirmation, with `proposal`, `title`, `created` (the JSON of what it made) and `origin`.
+- `undo`: a person undid that confirmation, with `origin`.
+- `kept`: work done on the Artifact overrode the undo named in `undo`.
+
+An undone Artifact keeps its file. Removal is never written: a desktop removes the Artifact from its library when every `item` has an `undo` that no `kept` names and nothing differs from what a confirmation created, counting links written in other records' text and alternatives. So an older copy cannot bring it back, while work saved, linked, pinned, accepted or released apart from the undo does. An undo names only the confirmations its desktop knew. No File or payload is removed. The Artifact and version GUIDs a grouping makes are derived from the grouped contents, so two desktops confirming the same grouping make one Artifact; its `origin` is the earlier of the two.
+
+An `artifact_release` section records that cleanup gave up a version's contents: `version`, `created_at` and `origin`. The version's section stays, and release sections are only ever added, so a desktop that has not read one cannot undo it. A release takes effect while the version is not current, competing, accepted or pinned; a pin or acceptance made apart from the release holds the version again. Releasing removes nothing from `attachments/`.
+
+A version, a choice, an acceptance, a release and a grouping fact never change, so two desktops combine their sections by ID and none is removed. Which version is current is not stored: each desktop derives it from the sections. Versions saved apart from the same base leave it unresolved until a choice names them all.
+
+Every payload a version names is stored in `attachments/` under its payload ID before the file that names it is written, and the File's identity is in `attachments.json`. A file whose payloads cannot be offered from a desktop waits there. A desktop that reads an Artifact before the identities of its Files keeps the whole record waiting and applies it when they arrive. A desktop that downloads Files automatically fetches the payloads it is missing and checks each against its SHA-256. Older desktops do not read `artifacts/`. No Chat, draft or path on a disk is written.
 
 ### Automation agent
 

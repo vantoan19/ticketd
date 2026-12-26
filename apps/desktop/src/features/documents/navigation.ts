@@ -10,6 +10,11 @@ export const PlanNavigation = createContext<
   ((id: string, options?: RecordClickOptions) => void) | null
 >(null);
 
+/** Follows a `ticketd://artifact/` link. */
+export const ArtifactNavigation = createContext<((uri: string) => void) | null>(
+  null,
+);
+
 /** Opens a Project's tickets, by its id. */
 export const ProjectNavigation = createContext<((id: string) => void) | null>(
   null,

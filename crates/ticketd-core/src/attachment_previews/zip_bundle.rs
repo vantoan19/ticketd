@@ -290,7 +290,7 @@ fn is_page(path: &str) -> bool {
     is_html_name(path) && !path.to_ascii_lowercase().ends_with(".dc.html")
 }
 
-fn media_type(path: &str) -> &'static str {
+pub(super) fn media_type(path: &str) -> &'static str {
     if is_page(path) {
         return HTML_MEDIA_TYPE;
     }

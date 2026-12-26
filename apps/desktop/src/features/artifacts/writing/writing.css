@@ -1,0 +1,110 @@
+/* A version while it is written (Desktop 73). */
+.attempt-stage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
+}
+.attempt-strip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 8px 12px 8px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--background);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.attempt-strip > svg,
+.attempt-strip > .ui-spin {
+  color: var(--icon-foreground);
+}
+.attempt-strip.is-lost > svg {
+  color: var(--destructive);
+}
+.attempt-strip.is-unfinished {
+  min-height: 40px;
+  padding-block: 4px;
+}
+.attempt-strip b {
+  font-weight: 500;
+}
+.attempt-say {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  min-width: 0;
+}
+.attempt-strip.is-unfinished .attempt-say {
+  display: block;
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.attempt-say > span,
+.attempt-time {
+  color: var(--muted-foreground);
+}
+.attempt-end .ui-button-ghost {
+  color: var(--foreground);
+}
+.attempt-end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+@container (width <= 590px) {
+  .attempt-strip:not(.is-unfinished) {
+    flex-wrap: wrap;
+    row-gap: 8px;
+    padding-block: 12px;
+  }
+  .attempt-strip:not(.is-unfinished) .attempt-say {
+    flex: 1 1 calc(100% - 32px);
+  }
+  .attempt-strip.is-lost {
+    align-items: flex-start;
+  }
+  .attempt-strip.is-lost > svg {
+    margin-top: 2px;
+  }
+  .attempt-strip:not(.is-unfinished) .attempt-end {
+    margin-inline-start: 0;
+  }
+  .attempt-strip.is-lost .attempt-end {
+    margin-inline-start: 24px;
+  }
+}
+.attempt-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+/* The line of a library row that reads as an attempt. */
+.artifact-entry-meta.attempt-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--foreground);
+}
+.attempt-line > svg,
+.attempt-line > .ui-spin {
+  color: var(--icon-foreground);
+}
+.attempt-line[data-failed] > svg {
+  color: var(--destructive);
+}

@@ -70,6 +70,13 @@ export function conflictLabel(
   if (section.kind === "evidence")
     return `Implementation evidence${section.name ? ` “${section.name}”` : ""}: ${what}`;
   if (section.kind === "plan_event") return `Plan event: ${what}`;
+  if (section.kind === "artifact_version") return `Artifact version: ${what}`;
+  if (section.kind === "artifact_choice")
+    return `Artifact version choice: ${what}`;
+  if (section.kind === "artifact_acceptance")
+    return `Artifact acceptance: ${what}`;
+  if (section.kind === "artifact_grouping") return `Artifact grouping: ${what}`;
+  if (section.kind === "artifact_release") return `Artifact release: ${what}`;
   if (section.kind === "comment") return `Comment: ${what}`;
   if (section.kind === "outcome") return `Outcome: ${what}`;
   return `Activity${section.reported_at ? ` from ${dayLabel(section.reported_at, now)}` : ""}: ${what}`;

@@ -1,3 +1,4 @@
+import { useSaveAsArtifact } from "@/features/artifacts/save-as-artifact";
 import {
   useContext,
   useEffect,
@@ -99,6 +100,7 @@ export function PlanFiles({
     : view.documents;
   const total = documents.length + files.length;
   const openAttachmentInTabs = useMainObjectAttachmentOpener();
+  const saveAsArtifact = useSaveAsArtifact();
   const fileItems = useAttachmentItems(
     files,
     (file) => {
@@ -110,6 +112,7 @@ export function PlanFiles({
       setSelected(file);
     },
     cardWidth,
+    (file) => ({ saveAsArtifact: saveAsArtifact(file) }),
   );
   async function detach(file: Attachment) {
     setBusy(true);

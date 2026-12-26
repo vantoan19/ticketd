@@ -12,8 +12,8 @@ use std::{
 use serde::{Deserialize, Serialize};
 use tauri_plugin_opener::OpenerExt;
 use ticketd_core::{
-    DocumentPatch, Error, RecordKind, Status, SyncKind, SyncPartKind, SyncRecord, SyncValue,
-    TicketPatch, TicketTagIcon, Version, Workspace, WriteRequest,
+    ArtifactView, DocumentPatch, Error, RecordKind, Status, SyncKind, SyncPartKind, SyncRecord,
+    SyncValue, TicketPatch, TicketTagIcon, Version, Workspace, WriteRequest,
     drive::{
         DesktopOAuthClient, DriveError, DriveRemote, GoogleTransport, PickerSession,
         PlatformCredentialStore,
@@ -461,6 +461,11 @@ fn conflicts(workspace: &Workspace) -> Result<Vec<ConflictSummary>, Error> {
                     Some(SyncPartKind::Activity) => "activity".to_owned(),
                     Some(SyncPartKind::Evidence) => "implementation_evidence".to_owned(),
                     Some(SyncPartKind::PlanEvent) => "plan_event".to_owned(),
+                    Some(SyncPartKind::ArtifactVersion) => "artifact_version".to_owned(),
+                    Some(SyncPartKind::ArtifactChoice) => "artifact_choice".to_owned(),
+                    Some(SyncPartKind::ArtifactAcceptance) => "artifact_acceptance".to_owned(),
+                    Some(SyncPartKind::ArtifactGrouping) => "artifact_grouping".to_owned(),
+                    Some(SyncPartKind::ArtifactRelease) => "artifact_release".to_owned(),
                     Some(SyncPartKind::Comment) => "comment".to_owned(),
                     Some(SyncPartKind::Outcome) => "outcome".to_owned(),
                     None => field.field,
@@ -1600,6 +1605,22 @@ pub fn download_attachment_revision(
         return rejected("Sync is not connected");
     };
     Ok(open_workspace()?.download_attachment_revision(bound.remote.as_ref(), &id, &revision)?)
+}
+
+/// Fetches the Files of one version that are not on this computer, then answers with the
+/// version. One that could not be had (no sync, or not in storage) stays marked missing.
+#[tauri::command]
+pub fn artifact_download(
+    host: tauri::State<'_, SyncHost>,
+    id: String,
+    version_id: String,
+) -> Outcome<ArtifactView> {
+    let bound = host.scheduler.binding()?;
+    let mut workspace = open_workspace()?;
+    if let Some(bound) = bound {
+        workspace.download_artifact(bound.remote.as_ref(), &id, Some(&version_id))?;
+    }
+    Ok(workspace.artifact_view(&id, Some(&version_id))?)
 }
 
 #[cfg(test)]
@@ -2801,4 +2822,5 @@ command_family![
     attachment_availability: blocking,
     download_attachment: blocking,
     download_attachment_revision: blocking,
+    artifact_download: blocking,
 ];
