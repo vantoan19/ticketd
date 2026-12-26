@@ -489,7 +489,7 @@ pub(crate) fn reason(definition: &AutomationDefinition, problem: &AutomationProb
     format!("{label}: {}{}", first.unwrap_or_default(), message.as_str())
 }
 
-fn uses_agent(steps: &[Step], agent: &str) -> bool {
+pub(crate) fn uses_agent(steps: &[Step], agent: &str) -> bool {
     steps.iter().any(|step| {
         matches!(&step.action, StepAction::RunAgent { agent_id: Some(id), .. } if id == agent)
             || step
@@ -537,7 +537,7 @@ fn tidy_steps(steps: &mut [Step], seen: &mut HashSet<String>) -> Result<(), Erro
 
 /// The definition as it is stored: the name trimmed, tags named the way tickets
 /// store them, and every step with an id of its own.
-fn tidied(mut definition: AutomationDefinition) -> Result<AutomationDefinition, Error> {
+pub(crate) fn tidied(mut definition: AutomationDefinition) -> Result<AutomationDefinition, Error> {
     definition.name = definition.name.trim().to_owned();
     if definition.name.chars().count() > AUTOMATION_NAME_LIMIT {
         return Err(Error::InvalidAutomation(format!(
@@ -599,7 +599,7 @@ fn agent_ids(connection: &Connection) -> Result<HashSet<String>, Error> {
 }
 
 /// The Automations that are not deleted, newest first, or only the one with `id`.
-fn load(connection: &Connection, id: Option<&str>) -> Result<Vec<Automation>, Error> {
+pub(crate) fn load(connection: &Connection, id: Option<&str>) -> Result<Vec<Automation>, Error> {
     let agents = agent_ids(connection)?;
     let mut statement = connection.prepare(
         "SELECT a.id, a.name, a.definition, d.automation_id IS NOT NULL, EXISTS(SELECT 1 FROM automation_arrivals WHERE automation_id = a.id) FROM automations a LEFT JOIN automation_device_state d ON d.automation_id = a.id WHERE a.trashed = 0 AND (?1 IS NULL OR a.id = ?1) ORDER BY a.rowid DESC",

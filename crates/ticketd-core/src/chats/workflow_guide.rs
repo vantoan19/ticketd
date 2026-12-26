@@ -221,6 +221,7 @@ fn resolve_scope_project(
 fn resolve_chat_project_on(
     connection: &Connection,
     chat_id: &str,
+    adding: &[ChatLink],
 ) -> Result<Option<Project>, Error> {
     let execution_folder: String = connection
         .query_row(
@@ -249,6 +250,7 @@ fn resolve_chat_project_on(
         links.push(ChatLink { kind, id });
     }
     drop(statement);
+    links.extend_from_slice(adding);
     let folder = (!execution_folder.is_empty()).then(|| Path::new(&execution_folder));
     resolve_scope_project(connection, folder, worktree_id, &links)
         .map(|matched| matched.map(|(project, _)| project))
@@ -265,7 +267,7 @@ pub(super) fn freeze(connection: &Connection, chat_id: &str) -> Result<(), Error
     if !pending {
         return Ok(());
     }
-    let project = resolve_chat_project_on(connection, chat_id)?;
+    let project = resolve_chat_project_on(connection, chat_id, &[])?;
     let (guide_id, source, _) = selected_guide_on(
         connection,
         project.as_ref().map(|project| project.id.as_str()),
@@ -299,7 +301,16 @@ impl Workspace {
     /// Resolve the current active Project for a saved Chat (worktree -> checkout -> single
     /// unambiguous active linked Project / linked non-trashed ticket -> Workspace fallback).
     pub fn resolve_chat_project(&self, chat_id: &str) -> Result<Option<Project>, Error> {
-        self.read(|workspace| resolve_chat_project_on(&workspace.connection, chat_id))
+        self.resolve_chat_project_with(chat_id, &[])
+    }
+
+    /// [`Workspace::resolve_chat_project`] once `adding` is linked, as a send does.
+    pub(crate) fn resolve_chat_project_with(
+        &self,
+        chat_id: &str,
+        adding: &[ChatLink],
+    ) -> Result<Option<Project>, Error> {
+        self.read(|workspace| resolve_chat_project_on(&workspace.connection, chat_id, adding))
     }
 
     /// Resolve the active Project for an unsaved New Chat from its selected folder,
