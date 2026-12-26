@@ -9,8 +9,7 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { DiscussionPanel } from "@/features/discussions/DiscussionPanel";
 import type { Quote } from "@/features/discussions/PanelShell";
-import { formatTime } from "@/features/discussions/media-time";
-import { placeName, placeWords } from "@/features/discussions/place-words";
+import { placeName } from "@/features/discussions/place-words";
 import {
   returned,
   useReturnedDiscussion,
@@ -39,7 +38,13 @@ import type { ArtifactSpotTarget } from "../use-shown-place";
 import type { ViewerPlace } from "../viewer-place";
 import { ArtifactDiscussionList } from "./ArtifactDiscussionList";
 import { ArtifactThread } from "./ArtifactThread";
-import { placeHeading, placeIdentity, placesOf } from "./place-label";
+import {
+  placeHeading,
+  placeIdentity,
+  placeQuote,
+  placesOf,
+  placeSource,
+} from "./place-label";
 import { SendToChatDialog } from "./SendToChatDialog";
 import { useAsking } from "./use-asking";
 import "./discussion.css";
@@ -65,11 +70,6 @@ function numberOf(item: Discussion, items: Discussion[]) {
   );
   return place?.number ?? 1;
 }
-
-const isExact = (locator: FileLocator) =>
-  locator.kind === "design" ||
-  locator.kind === "slide" ||
-  locator.kind === "cells";
 
 export function viewerPlaceOf(locator: FileLocator): ViewerPlace | undefined {
   if (locator.kind === "design")
@@ -179,18 +179,12 @@ export function useArtifactDiscussions({
       quotedFrom: "About this Artifact",
       wholeLabel: view ? `${view.title} · v${view.number}` : "Whole File",
       quoteFor: (locator) =>
-        view && locator.kind === "time"
+        view
           ? {
-              label: `${view.title} · v${view.number}`,
-              text: formatTime(locator).replace("–", " – "),
-              plain: true,
+              label: placeSource(view.title, view.number, locator),
+              ...placeQuote(locator),
             }
-          : view && isExact(locator)
-            ? {
-                label: `${view.title} · v${view.number} · ${placeName(locator)}`,
-                text: placeWords(locator),
-              }
-            : undefined,
+          : undefined,
       start: (locator, words, requestId) =>
         discussions.startArtifact(artifactId!, at(locator), words, requestId),
       askAbout: (locator) => ({
@@ -317,27 +311,19 @@ export function useArtifactDiscussions({
     const file = item.file;
     const at = file?.pinned.artifact;
     if (!view || !file || !at) return { label: "Discussion" };
-    const number = file.version_number;
-    const label = [
-      view.title,
-      number && `v${number}`,
-      at.member !== view.files.find((each) => each.primary)?.name && at.member,
-      isExact(file.pinned.locator) && placeName(file.pinned.locator),
-    ]
-      .filter(Boolean)
-      .join(" · ");
     const { locator } = file.pinned;
     return {
-      label,
-      text:
-        locator.kind === "whole"
-          ? undefined
-          : locator.kind === "image_region"
-            ? `Region ${numberOf(item, items)}`
-            : locator.kind === "time"
-              ? formatTime(locator).replace("–", " – ")
-              : placeWords(locator) || placeHeading(item),
-      plain: locator.kind === "time" || locator.kind === "image_region",
+      label: placeSource(
+        view.title,
+        file.version_number,
+        locator,
+        at.member !== view.files.find((each) => each.primary)?.name &&
+          at.member,
+      ),
+      ...placeQuote(locator),
+      ...(locator.kind === "image_region" && {
+        text: `Region ${numberOf(item, items)}`,
+      }),
       lost: !file.reviewed_available,
     };
   };

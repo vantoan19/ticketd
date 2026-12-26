@@ -22,9 +22,7 @@ export function referenceLabel(item: ArtifactFeedback) {
   return [
     versionName(item),
     !item.primary && item.member,
-    locator &&
-      locator.kind !== "whole" &&
-      (locator.kind === "image_region" ? "Region" : placeName(locator)),
+    locator && locator.kind !== "whole" && placeName(locator),
   ]
     .filter(Boolean)
     .join(" · ");

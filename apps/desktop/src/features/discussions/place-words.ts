@@ -3,6 +3,7 @@ import type { FileLocator } from "@/lib/api/discussions";
 import { formatTime } from "./media-time";
 
 export function placeName(locator: FileLocator) {
+  if (locator.kind === "image_region") return "Region";
   if (locator.kind === "time") return formatTime(locator);
   if (locator.kind === "pdf_region") return `Page ${locator.page}`;
   if (locator.kind === "html_passage") return locator.heading || locator.page;

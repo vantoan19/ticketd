@@ -398,7 +398,7 @@ describe("Artifact discussions", () => {
     await screen.findByText("Pinned to v1");
     expect(screen.queryByRole("button", { name: "Show place" })).toBeNull();
     expect(screen.getByLabelText("Page shown").textContent).toBe("null");
-    screen.getByText("Keep the order pending");
+    screen.getByText("“Keep the order pending”");
   });
 
   test("a report place moves only when picked, and Escape keeps it", async () => {
@@ -564,7 +564,7 @@ describe("Artifact discussions", () => {
     await openPanel(user);
 
     await screen.findByText("Not available on this computer");
-    screen.getByText("Keep the order pending");
+    screen.getByText("“Keep the order pending”");
     expect(screen.queryByRole("button", { name: "Show place" })).toBeNull();
   });
 });
