@@ -4,6 +4,14 @@ import type { GithubIntegration } from "@/lib/api/github";
 import type { AttachmentFamily } from "@/lib/api/attachments";
 
 const emptyPage = { items: [], next_offset: null };
+const emptyPlanCounts = {
+  todo: 0,
+  in_progress: 0,
+  in_review: 0,
+  done: 0,
+  canceled: 0,
+  duplicate: 0,
+};
 const idleGithub: GithubIntegration = {
   id: "github",
   hosts: [
@@ -24,7 +32,12 @@ export const unknownCommands: string[] = [];
 
 export function bridgeDefault(
   command: string,
-  args?: { id?: string; reference?: string; withContinuation?: boolean },
+  args?: {
+    id?: string;
+    ids?: string[];
+    reference?: string;
+    withContinuation?: boolean;
+  },
 ): unknown {
   switch (command) {
     case "plugin:webview|set_webview_zoom":
@@ -336,18 +349,15 @@ export function bridgeDefault(
         env_override: null,
         report_started_at: null,
       };
+    case "active_plan_counts":
+      return Object.fromEntries(
+        (args?.ids ?? []).map((id) => [id, emptyPlanCounts]),
+      );
     case "show_plan":
       return {
         plan: { id: args?.id ?? "", name: "Plan", archived: false },
         members: [],
-        counts: {
-          todo: 0,
-          in_progress: 0,
-          in_review: 0,
-          done: 0,
-          canceled: 0,
-          duplicate: 0,
-        },
+        counts: emptyPlanCounts,
       };
     case "contextual_relationships":
       return {

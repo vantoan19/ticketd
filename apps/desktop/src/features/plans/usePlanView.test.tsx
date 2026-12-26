@@ -4,11 +4,13 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
 } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { usePlanProgress } from "@/features/plans/plan-reads";
 import { usePlanView } from "@/features/plans/usePlanView";
 import { useTicketWorkspace } from "@/features/tickets/useTicketWorkspace";
 import type { Ticket } from "@/lib/api/client";
@@ -175,4 +177,23 @@ test("an action that changes the Plan's members reads the Plan once", async () =
   );
   await turns();
   expect(reads("show_plan") - before).toBe(1);
+});
+
+test("progress beyond the 500-Plan batch limit survives a failed first batch", async () => {
+  const plans = Array.from({ length: 501 }, (_, index) => ({
+    id: `p${index}`,
+    archived: false,
+  }));
+  bridge.invoke
+    .mockRejectedValueOnce(new Error("failed batch"))
+    .mockResolvedValueOnce({ p500: counts });
+  const { result } = renderHook(() => usePlanProgress(plans), {
+    wrapper: TestReads,
+  });
+  await waitFor(() => expect(result.current("p500")).toEqual(counts));
+  expect(result.current("p499")).toBeUndefined();
+  expect(bridge.invoke.mock.calls).toEqual([
+    ["active_plan_counts", { ids: plans.slice(0, 500).map((plan) => plan.id) }],
+    ["active_plan_counts", { ids: ["p500"] }],
+  ]);
 });
