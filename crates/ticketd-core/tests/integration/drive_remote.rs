@@ -398,14 +398,22 @@ fn a_lost_upload_response_never_stores_the_file_twice() {
     let remote = timed(&sim, &pauses);
     let ticket = key("once");
 
-    // The final chunk is stored but its response is lost once: the retry
-    // inside the call gets the stored file back.
+    // The content is stored but its response is lost once: the retry inside the
+    // call gets the stored file back, whether it went in one request or in chunks.
     sim.fault(Fault {
         after_applying: true,
-        ..Fault::new("PUT", "upload_id=", 503)
+        ..Fault::new("POST", "uploadType=multipart", 503)
     });
     let created = put(&remote, &ticket, None, b"first").unwrap();
     assert_eq!(remote.revisions(FOLDER, &ticket).unwrap().len(), 1);
+    let large = key("large");
+    sim.fault(Fault {
+        after_applying: true,
+        skip: 1,
+        ..Fault::new("PUT", "upload_id=", 503)
+    });
+    let stored = put(&remote, &large, None, &vec![7; 300 * 1024]).unwrap();
+    assert_eq!(remote.revisions(FOLDER, &large).unwrap().len(), 1);
 
     // Every response is lost: the call fails, and repeating it finds the write applied.
     sim.fault(Fault {
@@ -420,8 +428,50 @@ fn a_lost_upload_response_never_stores_the_file_twice() {
     let another_device = timed(&sim, &pauses);
     let repeated = put(&another_device, &ticket, Some(&created.version), b"second").unwrap();
     assert_ne!(repeated.version, created.version);
-    assert_eq!(remote.list(FOLDER).unwrap(), [repeated]);
+    assert_eq!(remote.list(FOLDER).unwrap(), [stored, repeated]);
     assert_eq!(remote.revisions(FOLDER, &ticket).unwrap().len(), 2);
+}
+
+/// Requests are most of a run's time, so each new small file may cost a lookup and its
+/// upload, and each listed version only its bytes.
+#[test]
+fn a_new_file_takes_two_requests_and_a_listed_version_one() {
+    let sim = DriveSim::default();
+    let remote = connected(&sim);
+    remote.list_records(FOLDER).unwrap();
+    let before = sim.requests().len();
+    let files: Vec<RemoteFile> = ["a", "b", "c"]
+        .iter()
+        .map(|id| put(&remote, &key(id), None, id.as_bytes()).unwrap())
+        .collect();
+    assert_eq!(
+        sim.requests().len() - before,
+        7,
+        "one more reserves the IDs"
+    );
+
+    let edited = put(&remote, &files[0].key, Some(&files[0].version), b"edited").unwrap();
+    let other_device = self::remote(&sim);
+    assert_eq!(other_device.list_records(FOLDER).unwrap().len(), 3);
+    let download = |version: &str| {
+        let before = sim.requests().len();
+        let mut bytes = Vec::new();
+        other_device
+            .download(FOLDER, &edited.key, version, &mut bytes)
+            .unwrap();
+        (bytes, sim.requests().len() - before)
+    };
+    assert_eq!(download(&edited.version), (b"edited".to_vec(), 1));
+    // The listing says nothing about the size of an earlier version.
+    assert_eq!(download(&files[0].version), (b"a".to_vec(), 2));
+
+    // A listed version that is gone since is missing, and its file is looked up afresh.
+    sim.fault(Fault::new("GET", "alt=media", 404));
+    assert_eq!(
+        other_device.download(FOLDER, &edited.key, &edited.version, &mut Vec::new()),
+        Err(RemoteError::NotFound)
+    );
+    assert_eq!(download(&edited.version), (b"edited".to_vec(), 2));
 }
 
 #[test]
@@ -507,6 +557,7 @@ fn the_production_transport_allows_every_request_sync_sends() {
     let big = vec![7_u8; 300 * 1024];
     let first = put(&remote, &ticket, None, &big).unwrap();
     let second = put(&remote, &ticket, Some(&first.version), b"edit").unwrap();
+    put(&remote, &key("small"), None, b"small").unwrap();
     remote.list(FOLDER).unwrap();
     remote.folders().unwrap();
     remote.revisions(FOLDER, &ticket).unwrap();
@@ -532,6 +583,7 @@ fn the_production_transport_allows_every_request_sync_sends() {
         ("GET", "/drive/v3/files?q="),
         ("GET", "/drive/v3/files/generateIds?"),
         ("POST", "/drive/v3/files?supportsAllDrives=true&fields=id"),
+        ("POST", "/upload/drive/v3/files?uploadType=multipart"),
         ("POST", "/upload/drive/v3/files?uploadType=resumable"),
         ("PATCH", "/upload/drive/v3/files/"),
         ("PUT", "upload_id="),
