@@ -50,6 +50,7 @@ export function EarlierVersion({
       {shown && narrow && !historyOpen && !incomplete && !shown.removed && (
         <IconButton
           label={`Restore v${view.number} as v${view.next_number}…`}
+          size="icon-control"
           onClick={() => onDialog({ kind: "restore", version: shown })}
         >
           <DesktopIcon name="RotateCcw" />

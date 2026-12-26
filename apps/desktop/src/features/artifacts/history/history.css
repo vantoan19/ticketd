@@ -161,6 +161,9 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
+.version-strip > [data-slot="button"] > svg {
+  color: var(--icon-foreground);
+}
 .version-strip > :last-child {
   margin-inline-start: auto;
 }

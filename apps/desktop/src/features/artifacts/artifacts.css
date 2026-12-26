@@ -505,9 +505,13 @@
   .artifacts-viewer .ui-pane-header-actions {
     gap: 0;
   }
+  .artifact-member-bar {
+    gap: 4px;
+    padding: 0 8px 0 12px;
+  }
 }
 /* A narrow viewer keeps the icons. */
-@container (width < 600px) {
+@container artifact-main (width < 600px) {
   .artifact-bar-word,
   .artifacts-viewer > .ui-pane-header [data-favorite] {
     display: none;
