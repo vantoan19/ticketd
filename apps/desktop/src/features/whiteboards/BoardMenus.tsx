@@ -19,6 +19,7 @@ export function CardMenuRows({
   const { Item, Separator } = useMenuParts();
   return (
     <>
+      <span hidden data-wb-menu />
       <Item onSelect={onOpen}>
         <DesktopIcon name="ArrowUpRight" size={14} />
         Open
@@ -125,6 +126,7 @@ export function NoteMenuRows({
   const { Item, Separator, Shortcut } = useMenuParts();
   return (
     <>
+      <span hidden data-wb-menu />
       {one && (
         <>
           <Item onSelect={actions.edit}>
@@ -192,6 +194,7 @@ export function CanvasMenuRows({
   const { Item, Separator, Shortcut } = useMenuParts();
   return (
     <>
+      <span hidden data-wb-menu />
       <Item onSelect={onNew}>
         <DesktopIcon name="Note" size={14} />
         New note
