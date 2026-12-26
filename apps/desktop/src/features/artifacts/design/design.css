@@ -469,7 +469,9 @@
   }
 }
 @container (width < 570px) {
-  .design-toolbar > .design-flow-picker {
+  /* One picker fits: the screen while looking around, the flow while playing. */
+  .design-toolbar:not([data-play]) > .design-flow-picker,
+  .design-toolbar[data-play] > .design-picker:not(.design-flow-picker) {
     display: none;
   }
 }

@@ -54,7 +54,12 @@ export function DesignToolbar({
   const current = destinations.get(selected);
   const flowTitle = design.flows.find((item) => item.id === flow)?.title;
   return (
-    <div className="design-toolbar" role="toolbar" aria-label="Design">
+    <div
+      className="design-toolbar"
+      role="toolbar"
+      aria-label="Design"
+      data-play={play || undefined}
+    >
       {play ? (
         <>
           <IconButton
