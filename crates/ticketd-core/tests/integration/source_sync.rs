@@ -1953,6 +1953,46 @@ fn an_edited_comment_updates_a_deleted_one_disappears_and_unchanged_issues_are_n
 }
 
 #[test]
+fn removing_a_connection_during_conversation_reads_stops_updates_across_batches() {
+    let mut f = Fixture::new();
+    // Span two eligibility batches, with one changed issue on each side.
+    for id in 1..=101 {
+        f.publish(issue(id, "Original"), true);
+    }
+    assert_eq!(f.refresh().imported.len(), 101);
+    let path = f.path();
+    f.remote(|remote| {
+        remote.conversation_calls.clear();
+        for id in [1, 101] {
+            let changed = remote.issues.get_mut(&id).unwrap();
+            changed.title = "Changed".into();
+            changed.updated_at = "2026-02-02T00:00:00Z".into();
+        }
+        remote.before_conversation.insert(
+            101,
+            Arc::new(move || {
+                Workspace::open(&path)
+                    .unwrap()
+                    .remove_source_connection("fake")
+                    .unwrap();
+            }),
+        );
+    });
+
+    let report = f.refresh_at("2026-02-03T00:00:00Z");
+    assert_eq!(f.fake.0.lock().unwrap().conversation_calls, [1, 101]);
+    assert!(report.updated.is_empty());
+    for number in [1, 101] {
+        let ticket = f.ticket(number);
+        assert_eq!(ticket.title, "Original");
+        assert_eq!(
+            ticket.source.unwrap().unavailable.unwrap().code,
+            "connection_removed"
+        );
+    }
+}
+
+#[test]
 fn local_notes_stay_separate_and_the_conversation_survives_failure_and_takeover() {
     let mut f = Fixture::new();
     f.publish(issue(1, "Kept"), true);
