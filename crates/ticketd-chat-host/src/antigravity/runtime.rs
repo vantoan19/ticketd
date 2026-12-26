@@ -2865,8 +2865,15 @@ impl HarnessRuntime for AcpRuntime {
             generation,
             kind,
             text,
+            context,
             attachments,
         } = submission;
+        // ACP takes one person-driven prompt: the labelled parts and the words are one text.
+        let text = if context.is_empty() {
+            text
+        } else {
+            [context.join("\n\n"), text].join("\n\n")
+        };
         let rpc = &self.connection;
         let is_steer = matches!(kind, crate::SubmissionKind::Steer { .. });
         if let Err(refusal) = rpc.check_generation(generation) {

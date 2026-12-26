@@ -1,4 +1,5 @@
 import { MidName } from "@/features/chats/MidName";
+import { createPortal } from "react-dom";
 import {
   useCallback,
   useImperativeHandle,
@@ -12,6 +13,7 @@ import {
   TriangleAlert,
   File,
   Paperclip,
+  Plus,
   RotateCcw,
   Square,
   X,
@@ -19,6 +21,7 @@ import {
 import { formatSize } from "@/features/attachments/format-size";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
+import { HomeSourceMenu } from "@/features/chats/HomeSourceMenu";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { LinkRef } from "@/features/chats/client";
@@ -28,6 +31,12 @@ import {
   type ComposerMentions,
 } from "@/features/chats/ComposerField";
 import type { ComposerControls } from "@/features/chats/model";
+import {
+  addressedControls,
+  type ComposerContext,
+} from "@/features/chats/recipient";
+import { ContextList } from "@/features/discussions/AskComposer";
+import "@/features/discussions/discussions.css";
 import { SendButton } from "@/features/chats/SendButton";
 import {
   NO_ATTACHMENTS,
@@ -35,6 +44,9 @@ import {
   type ComposerAttachments,
 } from "@/features/chats/composer-attachments";
 import { ComposerDraft, type SaveResult } from "@/features/chats/drafts";
+import { useAgentChat } from "@/features/chats/agent-chat-context";
+import { ContinuesNotice } from "@/features/chats/ContinuesNotice";
+import { AgentRecipientPicker } from "@/features/chats/AgentRecipientPicker";
 import {
   linuxClipboardPickerType,
   readLinuxClipboardImage,
@@ -45,6 +57,10 @@ type Submit = (
   text: string,
   links: LinkRef[],
   files?: ChatAttachmentInput[],
+  /** The saved Agent this message is for, fixed when it was submitted. */
+  recipient?: string,
+  /** Context sections this one message leaves out. */
+  excluded?: string[],
 ) => Promise<SaveResult>;
 
 const NO_TOKENS: Token[] = [];
@@ -84,12 +100,15 @@ function fileFacts({ name, dataUrl }: ChatAttachmentInput, size?: number) {
  */
 export function Composer({
   placeholder,
+  placeholderFor,
   controls,
   initialText = "",
   initialTokens = [],
   onText,
   answeringQuestion,
   mentions,
+  context,
+  turnRecipient,
   queue,
   above,
   onSend,
@@ -120,6 +139,8 @@ export function Composer({
   /** Repeats the refused action with the current draft, including Queue. */
   retryRef?: Ref<() => void>;
   placeholder: string;
+  /** What the box says while a saved Agent will answer. */
+  placeholderFor?: ((agent: string) => string | undefined) | undefined;
   /** Computed from the text the composer reports through `onText`. */
   controls: (text: string, hasAttachments: boolean) => ComposerControls;
   initialText?: string;
@@ -128,6 +149,13 @@ export function Composer({
   onText?: (text: string, tokens: Token[]) => void;
   /** The `#`, `@` and `/` menus; without it the box is plain text. */
   mentions?: ComposerMentions | undefined;
+  /** Offers the Context list where a saved Agent would answer. */
+  context?: ComposerContext | undefined;
+  /**
+   * Who the running turn answers: an Agent ID, or null for the Chat's own
+   * Harness. Absent while no turn runs.
+   */
+  turnRecipient?: string | null | undefined;
   /** Shown at the top of the box above quotes and the text input. */
   queue?: ReactNode;
   /** Shown inside the box above the text, such as quotes added to the Chat. */
@@ -159,6 +187,8 @@ export function Composer({
   inputRef?: Ref<HTMLTextAreaElement>;
   autoFocus?: boolean;
 }) {
+  const { homeAgentId, homeMenu, discussion, contextSlot } = useAgentChat();
+  const [contextOpen, setContextOpen] = useState(false);
   const [localDraft] = useState(
     () =>
       sharedDraft ??
@@ -173,15 +203,52 @@ export function Composer({
     failedAction,
     saving,
     transfer,
+    recipient: chosen,
+    skipped,
+    queueEdits,
   } = useSyncExternalStore(draft.subscribe, draft.snapshot);
   const { questions } = draft;
   const answers = useSyncExternalStore(questions.subscribe, questions.snapshot);
   const answer = answeringQuestion ? answers.get(answeringQuestion) : undefined;
+  // An answer goes to whoever asked, never to the draft's recipient.
+  const recipient = answeringQuestion ? null : chosen;
+  const agents = mentions?.agents;
+  // An Agent on another Chat app takes a new message, never a queued one.
+  const elsewhere = recipient
+    ? mentions?.elsewhere?.find((agent) => agent.id === recipient.id)
+    : undefined;
+  const continuing = queueEdits.length === 0 ? elsewhere : undefined;
+  const unavailable = Boolean(
+    recipient &&
+    agents &&
+    !continuing &&
+    !agents.some((agent) => agent.id === recipient.id),
+  );
   const text = answeringQuestion ? (answer?.text ?? "") : draftText;
   const tokens = answeringQuestion
     ? (answer?.tokens ?? NO_TOKENS)
     : draftTokens;
+  const answeredBy = answeringQuestion
+    ? null
+    : (recipient ?? context?.answering ?? null);
+  // A Home Chat's own Agent needs no naming.
+  const shownRecipient =
+    answeredBy && answeredBy.id !== homeAgentId ? answeredBy : null;
+  const load = context?.load;
+  const loadContext = useCallback(
+    async () =>
+      (await load?.(
+        recipient?.id,
+        text.trim(),
+        linksOf(tokens),
+        Boolean(continuing),
+      )) ?? [],
+    [load, recipient?.id, text, tokens, continuing],
+  );
   const busy = saving || transfer !== null;
+  /** A discussion draws Context beside what the Chat is about. */
+  const inPlace = (context: ReactNode) =>
+    discussion && contextSlot ? createPortal(context, contextSlot) : context;
   const filePicker = useRef<HTMLInputElement>(null);
   const clipboardFilePicker = useRef<HTMLInputElement>(null);
   const clipboardImagePicker = useRef<HTMLInputElement>(null);
@@ -214,7 +281,16 @@ export function Composer({
     item.state === "ready" ? [item.content] : [],
   );
   const waiting = receivingClipboardFiles || items.length !== files.length;
-  const available = controls(text, items.length > 0);
+  const own = controls(text, items.length > 0);
+  // A new Chat does not wait for this one's turn: Send only, never Queue or Steer.
+  const available: ComposerControls = continuing
+    ? { send: "send", enabled: text.trim() !== "" || items.length > 0 }
+    : addressedControls(
+        own,
+        recipient?.id ?? null,
+        answeringQuestion ? undefined : turnRecipient,
+        !unavailable,
+      );
   const state =
     waiting || transfer !== null
       ? {
@@ -249,12 +325,25 @@ export function Composer({
         ? (submittedAnswer?.tokens ?? NO_TOKENS)
         : current.tokens,
     );
+    const to = answeringQuestion ? undefined : current.recipient?.id;
+    // Words no Agent answers are given nothing to leave out.
+    const leftOut = answeredBy && !unavailable ? current.skipped : [];
     draft.save(
       action === onQueue ? "queue" : "send",
       () =>
-        selected.length
-          ? action(message, links, selected)
-          : action(message, links),
+        leftOut.length
+          ? action(
+              message,
+              links,
+              selected.length ? selected : undefined,
+              to,
+              leftOut,
+            )
+          : to
+            ? action(message, links, selected.length ? selected : undefined, to)
+            : selected.length
+              ? action(message, links, selected)
+              : action(message, links),
       Boolean(answeringQuestion),
     );
   };
@@ -286,6 +375,8 @@ export function Composer({
     <form
       className="chat-composer"
       data-bare={framed ? undefined : ""}
+      data-discussion={discussion ? "" : undefined}
+      data-home={homeAgentId ? "" : undefined}
       onSubmit={(event) => {
         event.preventDefault();
         if (state.enabled) submit(primary);
@@ -346,6 +437,13 @@ export function Composer({
     >
       {queue}
       {above}
+      {recipient && unavailable && (
+        <p className="px-3 pt-2 text-xs" role="alert">
+          {elsewhere
+            ? `${recipient.name} answers in a new Chat, and a queued message can’t move there.`
+            : `${recipient.name} is no longer available. Your draft is kept.`}
+        </p>
+      )}
       {items.length > 0 && (
         <ul className="chat-attachments" aria-label="Message attachments">
           {items.map((item) => (
@@ -415,12 +513,19 @@ export function Composer({
           ))}
         </ul>
       )}
+      {continuing && <ContinuesNotice agent={continuing} />}
       <ComposerField
         inputRef={inputRef}
-        placeholder={placeholder}
+        placeholder={
+          (answeredBy && placeholderFor?.(answeredBy.name)) || placeholder
+        }
         text={text}
         tokens={tokens}
         mentions={mentions}
+        elsewhereRefused={queueEdits.length > 0}
+        onAgent={
+          answeringQuestion ? undefined : (agent) => draft.setRecipient(agent)
+        }
         autoFocus={autoFocus}
         readOnly={busy}
         onChange={setText}
@@ -457,6 +562,51 @@ export function Composer({
           never wraps, so the composer keeps one height as a turn starts and
           ends (STATIC-6). */}
       <div className="chat-composer-row">
+        {shownRecipient && (
+          <AgentRecipientPicker
+            recipient={shownRecipient}
+            chosen={Boolean(recipient)}
+            choices={agents}
+            elsewhere={mentions?.elsewhere}
+            elsewhereRefused={queueEdits.length > 0}
+            disabled={busy}
+            onPick={(agent) => draft.setRecipient(agent)}
+            {...(discussion &&
+              attachments !== NO_ATTACHMENTS && {
+                onAttach: () => filePicker.current?.click(),
+              })}
+          />
+        )}
+        {homeAgentId && (homeMenu || (answeredBy && !unavailable)) ? (
+          <HomeSourceMenu
+            disabled={busy}
+            onAttach={
+              attachments === NO_ATTACHMENTS
+                ? undefined
+                : () => filePicker.current?.click()
+            }
+            onContext={
+              answeredBy && !unavailable
+                ? () => setContextOpen(true)
+                : undefined
+            }
+            items={homeMenu}
+          />
+        ) : (
+          homeAgentId &&
+          attachments !== NO_ATTACHMENTS && (
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="icon-compact"
+              label="Attach a source"
+              disabled={busy}
+              onClick={() => filePicker.current?.click()}
+            >
+              <Plus aria-hidden />
+            </IconButton>
+          )
+        )}
         {leading}
         <div className="chat-composer-end">
           {items.length > files.length && (
@@ -467,6 +617,22 @@ export function Composer({
             </span>
           )}
           {beforeStop}
+          {answeredBy &&
+            !unavailable &&
+            inPlace(
+              <ContextList
+                owner={answeredBy.id}
+                load={loadContext}
+                quotedFrom="Quoted from the source"
+                fixedInstructions
+                excluded={skipped}
+                onExclude={(ids) => draft.setSkipped(ids)}
+                {...(homeAgentId && {
+                  open: contextOpen,
+                  onOpenChange: setContextOpen,
+                })}
+              />,
+            )}
           {attachments !== NO_ATTACHMENTS && (
             <>
               <input
@@ -498,16 +664,20 @@ export function Composer({
                   />
                 </>
               )}
-              <IconButton
-                type="button"
-                variant="ghost"
-                size="icon-compact"
-                label="Attach files"
-                disabled={busy}
-                onClick={() => filePicker.current?.click()}
-              >
-                <Paperclip aria-hidden />
-              </IconButton>
+              {/* A discussion's box attaches from its Agent menu, and an
+                  Agent's Home from the plus that leads the row. */}
+              {!homeAgentId && !(discussion && shownRecipient) && (
+                <IconButton
+                  type="button"
+                  variant="ghost"
+                  size="icon-compact"
+                  label="Attach files"
+                  disabled={busy}
+                  onClick={() => filePicker.current?.click()}
+                >
+                  <Paperclip aria-hidden />
+                </IconButton>
+              )}
             </>
           )}
           {onStop && (
@@ -539,6 +709,7 @@ export function Composer({
             <SendButton
               controls={state}
               busy={busy}
+              iconOnly={Boolean(homeAgentId)}
               onSteer={() => submit(onSend)}
               onQueue={submitQueue}
             />

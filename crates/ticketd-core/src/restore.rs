@@ -428,6 +428,7 @@ impl Workspace {
         pause_restored_chat_queues(&restored)?;
         clear_restored_chat_continuations(&restored)?;
         crate::chats::journal::renew_generation(&restored)?;
+        crate::chats::addressing::forget_restored_sessions(&restored)?;
         drop(restored);
         staged.as_file().sync_all()?;
         let root = backup_archive::attachment_root(&workspace);

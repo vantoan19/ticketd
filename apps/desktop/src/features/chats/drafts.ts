@@ -16,11 +16,13 @@ import {
 } from "@/features/chats/composer-attachments";
 import { linksOf, type Token } from "@/features/chats/composer-mentions";
 import { QuestionDrafts } from "@/features/chats/question-drafts";
+import type { AgentChoice } from "@/features/chats/recipient";
 import { discardSubAgentDrafts } from "@/features/chats/sub-agent-drafts";
 import { discardSubAgentLinkWrites } from "@/features/chats/sub-agent-link-writes";
 
 type Action = "send" | "queue";
-export type SaveResult = void | "keep_draft";
+/** "continued": sent to a new Chat, so this one stops asking that Agent. */
+export type SaveResult = void | "keep_draft" | "continued";
 type Snapshot = {
   text: string;
   tokens: Token[];
@@ -31,6 +33,10 @@ type Snapshot = {
   pendingCreate: PendingCreate | null;
   restored: boolean;
   queueEdits: string[];
+  /** The saved Agent the next message is for; null is the Chat's own Harness. */
+  recipient: AgentChoice | null;
+  /** Context sections the next message leaves out. */
+  skipped: string[];
 };
 export type PendingCreate = {
   request: Parameters<ChatClient["createChat"]>[0];
@@ -46,6 +52,10 @@ export type PendingCreate = {
 type QueuedDraft = {
   text: string;
   attachments: ChatAttachmentInput[];
+  /** Who the queued message was for; absent leaves the draft's choice. */
+  recipient?: AgentChoice | null;
+  /** What the queued message leaves out. */
+  excluded?: string[] | undefined;
 };
 
 type QueueSave = {
@@ -93,6 +103,8 @@ export class ComposerDraft {
       pendingCreate: null,
       restored: false,
       queueEdits: [],
+      recipient: null,
+      skipped: [],
     };
     this.view = this.state;
     if (attachments !== NO_ATTACHMENTS)
@@ -151,6 +163,16 @@ export class ComposerDraft {
     return true;
   }
 
+  /** Kept after a send, so a follow-up reaches the same Agent. */
+  setRecipient(recipient: AgentChoice | null) {
+    if (!this.locked()) this.update({ recipient });
+  }
+
+  /** Kept with the draft until it is sent. */
+  setSkipped(skipped: string[]) {
+    if (!this.locked()) this.update({ skipped });
+  }
+
   setPendingCreate(pendingCreate: PendingCreate | null) {
     this.update({ pendingCreate });
   }
@@ -171,6 +193,7 @@ export class ComposerDraft {
       current.text !== submitted.text ||
       current.tokens !== submitted.tokens ||
       current.items !== submitted.items ||
+      current.skipped !== submitted.skipped ||
       current.queueEdits !== submitted.queueEdits
     );
   }
@@ -194,6 +217,8 @@ export class ComposerDraft {
           restored: false,
           failedAction: null,
           queueEdits: [],
+          skipped: [],
+          ...(result === "continued" && { recipient: null }),
         };
         this.removeAttachmentCards(this.state.items);
       } catch {
@@ -207,6 +232,7 @@ export class ComposerDraft {
   settleCreateInput({ text, tokens, items }: PendingCreate["submitted"]) {
     this.clearAcceptedCaption(text.trim(), JSON.stringify(linksOf(tokens)));
     this.removeAttachmentCards(items);
+    this.update({ skipped: [] });
   }
 
   private removeAttachmentCards(items: Snapshot["items"]) {
@@ -220,8 +246,13 @@ export class ComposerDraft {
     if (this.current) this.append(payload);
   }
 
-  private append({ text, attachments }: QueuedDraft) {
-    this.state = { ...this.state, ...this.appendedText(text) };
+  private append({ text, attachments, excluded = [] }: QueuedDraft) {
+    this.state = {
+      ...this.state,
+      ...this.appendedText(text),
+      // Merged drafts leave out what either of them did.
+      skipped: [...new Set([...this.state.skipped, ...excluded])],
+    };
     this.attachments.addCaptured(attachments);
   }
 
@@ -270,7 +301,7 @@ export class ComposerDraft {
       JSON.stringify(linksOf(this.state.tokens)) === linkKey
     ) {
       this.prefilled = null;
-      this.update({ text: "", tokens: [], restored: false });
+      this.update({ text: "", tokens: [], restored: false, skipped: [] });
     }
   }
 
@@ -370,6 +401,9 @@ export class ComposerDraft {
       this.state = {
         ...this.state,
         queueEdits: [...this.state.queueEdits, queuedId],
+        ...(payload.recipient !== undefined && {
+          recipient: payload.recipient,
+        }),
       };
       this.append(payload);
     }
@@ -401,6 +435,12 @@ export function draftOf(client: ChatClient, id: string): ComposerDraft {
     chats.set(id, draft);
   }
   return draft;
+}
+
+/** Whether a Chat's composer holds unsent words or files; never makes a draft. */
+export function hasDraft(client: ChatClient, id: string): boolean {
+  const state = drafts.get(client)?.get(id)?.snapshot();
+  return !!state && (state.text.trim() !== "" || state.items.length > 0);
 }
 
 /** Why a first message was carried into a Chat, shown once when it opens. */

@@ -74,6 +74,10 @@
   /* Text people read in a Chat, a report or a comment. */
   --text-body: 14px;
   --text-body-line: 23px;
+  /* An Agent's name at the head of its own pages. */
+  --text-agent-name: 20px;
+  --text-agent-name-line: 28px;
+  --text-agent-name-tracking: -0.02em;
   /* The quiet opening line of a Document, a new Chat and the welcome pages. */
   --text-hero: 28px;
   --text-hero-line: 36px;
@@ -179,6 +183,12 @@
   --tag-purple-tint: #f1e4ff;
   --tag-purple-solid: #7820bc;
   --tag-solid-foreground: #fff;
+  /* Behind an Agent's drawn face. The picture is the same in both themes. */
+  --face-orange: #ffe3d2;
+  --face-yellow: #fae9cb;
+  --face-green: #d8f4db;
+  --face-teal: #d5f3ed;
+  --face-purple: #f1e4ff;
   --seg-done: #171717;
   --seg-review: #707070;
   --seg-progress: #b8b8b8;
@@ -922,6 +932,15 @@
 .ui-button-paper:hover {
   background: color-mix(in srgb, var(--segmented-thumb), var(--foreground) 4%);
 }
+/* A secondary action on the page itself: a hairline edge and no fill. */
+.ui-button-edge {
+  color: var(--foreground);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+.ui-button-edge:hover {
+  background: var(--hover);
+}
 .ui-button-outline:hover,
 .ui-button-ghost:hover {
   color: var(--foreground);
@@ -955,6 +974,9 @@
 .ui-button-ghost-foreground {
   color: var(--foreground);
 }
+.ui-button-icon-control {
+  color: var(--icon-foreground);
+}
 .ui-button-ghost-destructive:not(:disabled):not([aria-disabled="true"]) {
   color: var(--destructive);
 }
@@ -977,6 +999,7 @@
 .ui-button-ghost[aria-pressed="true"],
 .ui-button-outline[data-state="open"]:where(:not([data-open-fill="surface"])),
 .ui-button-paper[data-state="open"]:where(:not([data-open-fill="surface"])),
+.ui-button-edge:is([aria-pressed="true"], [data-state="open"]),
 .ui-button-paper:active,
 .ui-button-ghost[data-state="open"] {
   color: var(--foreground);
@@ -997,6 +1020,13 @@
   color: var(--disabled-foreground);
   background: var(--recessed);
   box-shadow: var(--shadow-border-base);
+}
+.ui-button-edge:disabled,
+.ui-button-edge[aria-disabled="true"] {
+  color: var(--foreground);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--input);
+  opacity: 0.52;
 }
 /* A blocked dialog primary keeps its recessed fill, a 1px ring and quiet
    text. */
@@ -1070,6 +1100,10 @@
   font-size: var(--text-ui);
   font-weight: 400;
   line-height: 20px;
+}
+.ui-select[data-variant="filled"] {
+  background: var(--hover);
+  box-shadow: none;
 }
 .ui-select > svg:last-child {
   opacity: 0.5;
@@ -5820,6 +5854,18 @@ kbd,
 }
 .ui-dialog[data-surface="modal-capture"] {
   width: min(760px, calc(100vw - 32px));
+}
+/* A short Agent dialog stands in the middle too, and keeps its own overlay. */
+.ui-dialog[data-surface="centered"] {
+  --dialog-top: 16px;
+  top: 50%;
+  translate: -50% -50%;
+  transform-origin: 50% 50%;
+  max-height: calc(100dvh - 32px);
+}
+.ui-dialog[data-surface="centered"] .dialog-shell-compact-header {
+  border-bottom: 1px solid var(--border);
+  box-shadow: none;
 }
 /* New ticket stands in the middle of the window. */
 .ui-dialog[data-surface="create"] {

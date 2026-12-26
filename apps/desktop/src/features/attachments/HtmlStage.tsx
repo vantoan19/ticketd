@@ -34,6 +34,7 @@ import { PreviewLoading } from "./PreviewState";
 import { ViewBar, ViewBarGroup } from "./ViewBar";
 import {
   useHtmlPreviewBridge,
+  type HtmlPlace,
   type HtmlPreviewFindResult,
   type HtmlPreviewMetrics,
 } from "./html-preview-bridge";
@@ -97,6 +98,18 @@ function revealFindResult(
   if (y) viewport.scrollTop += y;
 }
 
+export type HtmlPagePlace = HtmlPlace & { page: string };
+
+/** What a discussion asks of the report: pick a place in it, or outline one. */
+export type HtmlPlacing = {
+  picking: boolean;
+  /** A new object outlines it again. */
+  show: { page: string; selector: string; quote: string } | null;
+  onPicked: (place: HtmlPagePlace) => void;
+  onPickEnded: (reason: "cancelled" | "unavailable") => void;
+  onShown: (found: boolean) => void;
+};
+
 type ReportProps = {
   workspace: string;
   file: Attachment;
@@ -105,6 +118,7 @@ type ReportProps = {
   onBundlePages?: ((locator: string, pages: number) => void) | undefined;
   onArchiveFallback?: (fallback: HtmlPreviewArchiveFallback) => void;
   commands?: Ref<HtmlStageCommands> | undefined;
+  placing?: HtmlPlacing | undefined;
 };
 
 type RequestedPage = { revision: number; path: string };
@@ -136,6 +150,7 @@ function HtmlReport({
   onBundlePages,
   onArchiveFallback,
   commands,
+  placing,
 }: ReportProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
@@ -471,6 +486,10 @@ function HtmlReport({
       showPage(path ?? activePath, documentId, true);
     },
     onNavigate: noteNavigation,
+    onPlacePicked: (place) => placing?.onPicked({ page: activePath, ...place }),
+    onPlaceCancelled: () => placing?.onPickEnded("cancelled"),
+    onPlaceUnavailable: () => placing?.onPickEnded("unavailable"),
+    onPlaceShown: (found) => placing?.onShown(found),
     onPageFailure: (path) => {
       dismissExternalLink();
       setMatches(null);
@@ -486,6 +505,17 @@ function HtmlReport({
       setExternalLink((current) => current ?? link);
     },
   });
+  const picking = placing?.picking ?? false;
+  const pickInReport = useEffectEvent((start: boolean) => {
+    if (start) bridge.pickPlace();
+    else bridge.stopPlace();
+  });
+  useEffect(() => {
+    if (!picking || !readyDocument || failed) return;
+    pickInReport(true);
+    return () => pickInReport(false);
+  }, [picking, readyDocument, failed]);
+
   const { measureLayout } = bridge;
   useLayoutEffect(() => {
     if (measuringNaturalWidth || (readyDocument && !fitted))
@@ -589,6 +619,31 @@ function HtmlReport({
   function renewPage() {
     selectPage(activePath, true);
   }
+
+  const wanted = placing?.show ?? null;
+  const outlined = useRef<typeof wanted>(null);
+  const outline = useEffectEvent(() => {
+    if (!wanted || outlined.current === wanted || !session) return;
+    if (failed) {
+      outlined.current = wanted;
+      placing?.onShown(false);
+    } else if (!readyDocument) {
+      return;
+    } else if (wanted.page === activePath) {
+      outlined.current = wanted;
+      bridge.showPlace(wanted);
+    } else if (session.pages.includes(wanted.page)) {
+      selectPage(wanted.page);
+    } else {
+      outlined.current = wanted;
+      placing?.onShown(false);
+    }
+  });
+  useEffect(() => {
+    // Outlining may turn the page, so it happens after this commit, not in it.
+    const timer = window.setTimeout(outline, 0);
+    return () => window.clearTimeout(timer);
+  }, [wanted, readyDocument, failed]);
 
   function openFind(opener = document.activeElement) {
     if (finding) {

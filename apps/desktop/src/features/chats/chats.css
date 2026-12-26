@@ -752,6 +752,11 @@
 .chat-you-part > * {
   gap: 4px;
 }
+/* Who an addressed message was for, and who answered it. */
+.chat-asked {
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+}
 .chat-you-box {
   position: relative;
   max-width: 78%;
@@ -1717,6 +1722,62 @@ button.web-source-pill {
 }
 .chat-pick-note {
   padding: 6px 8px;
+}
+/* The question before Full access: the 48px head and 16px body of a drawn picker. */
+.ui-popover[data-slot="popover-content"]:has(> .chat-full-access) {
+  width: min(366px, calc(100vw - 32px));
+  border-radius: var(--radius-panel);
+}
+.chat-full-access {
+  display: flex;
+  flex-direction: column;
+  max-height: var(--radix-popover-content-available-height);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.chat-full-access header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  padding: 8px 12px 8px 16px;
+  border-bottom: 1px solid var(--hairline);
+}
+.chat-full-access :is(strong, h2) {
+  font-size: var(--text-reading);
+  font-weight: 500;
+  line-height: var(--text-reading-line);
+}
+.chat-full-access small {
+  margin-left: auto;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.chat-full-access-body {
+  min-height: 0;
+  padding: 16px;
+  overflow-y: auto;
+}
+.chat-full-access-body > svg {
+  display: block;
+  margin: 1px 0 8px;
+}
+.chat-full-access h2 {
+  margin: 0 0 8px;
+}
+.chat-full-access p {
+  margin: 0 0 12px;
+}
+.chat-full-access .chat-full-access-scope {
+  color: var(--muted-foreground);
+}
+.chat-full-access footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
 }
 /* Normally only the model list scrolls (CH-18). When the controls and a
    model row cannot fit, scroll the picker as well, inside the popover. */

@@ -419,6 +419,9 @@ impl Connection {
             "cwd": request.working_directory.to_string_lossy(),
             "claude_executable": claude.to_string_lossy(),
         });
+        if request.isolate_memory {
+            open["isolate_memory"] = json!(true);
+        }
         if let Some(unattended) = &request.unattended {
             open["unattended"] = super::unattended_options(unattended);
             self.state().session.mark_unattended();
@@ -434,7 +437,7 @@ impl Connection {
         // ran with is what it shows, so a session opened for it again gets that.
         if request.unattended.is_none() {
             let recorded = recorded_settings(request.recorded_settings.as_deref());
-            if picks.model.is_none() {
+            if picks.model.is_none() && !picks.forget_recorded_model {
                 picks.model = recorded.model;
                 // The effort it ran with belongs to that model.
                 if picks.effort.is_none() {
@@ -1355,6 +1358,9 @@ impl HarnessRuntime for ClaudeRuntime {
                         "submission_id": submission.submission.0,
                         "text": submission.text,
                     });
+                    if !submission.context.is_empty() {
+                        command["context"] = json!(submission.context);
+                    }
                     if !attachments.is_empty() {
                         command["attachments"] = Value::Array(attachments);
                     }

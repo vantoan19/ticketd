@@ -52,6 +52,7 @@ async fn open_with(fixture: &str, session: SessionStart) -> (Peer, Result<Opened
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -89,6 +90,7 @@ fn start_turn(id: &str, text: &str) -> Submission {
         generation: GENERATION,
         kind: SubmissionKind::StartTurn,
         text: text.to_owned(),
+        context: Vec::new(),
         attachments: Vec::new(),
     }
 }
@@ -141,6 +143,7 @@ async fn a_file_only_message_keeps_the_snapshot_readable_until_claude_closes() {
     )
     .unwrap();
     let submission = Submission {
+        context: Vec::new(),
         attachments: vec![file],
         ..start_turn("sub-1", "")
     };
@@ -183,6 +186,7 @@ async fn a_rejected_submission_releases_only_its_handoff_copy() {
     )
     .unwrap();
     let submission = || Submission {
+        context: Vec::new(),
         attachments: vec![file.clone()],
         ..start_turn("sub-1", "")
     };
@@ -253,6 +257,7 @@ async fn claude_checks_image_size_before_queuing_or_sending_a_chat_attachment() 
     let (mut peer, runtime, _events) = open().await;
     let outcome = runtime
         .submit(Submission {
+            context: Vec::new(),
             attachments: vec![image],
             ..start_turn("sub-1", "Look at this")
         })
@@ -834,6 +839,7 @@ async fn a_native_claude_process_blocks_removal_after_the_bridge_is_lost() {
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -931,6 +937,7 @@ async fn a_new_session_opens_with_new_chats_picks() {
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings {
             model: Some("sonnet".to_owned()),
@@ -961,6 +968,7 @@ async fn a_chat_taken_over_from_a_run_resumes_with_new_chats_defaults() {
         ticketd_cli: None,
         codex_account: None,
         taken_over: true,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -984,6 +992,7 @@ async fn a_chat_taken_over_before_its_session_exists_opens_with_new_chats_defaul
         ticketd_cli: None,
         codex_account: None,
         taken_over: true,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -1016,8 +1025,42 @@ async fn a_resumed_chat_opens_with_the_settings_it_last_ran_with() {
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: Some(recorded.to_string()),
         settings: StartSettings::default(),
+    };
+    let opening = open_over(io, &request, Path::new(CLAUDE), Options::default());
+    let (opened, ()) = tokio::join!(opening, peer.play());
+
+    assert!(opened.is_ok(), "the session opens");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_without_a_model_does_not_resume_on_anothers() {
+    let (mut peer, io) = pipes();
+    peer.load(fixture!("resume_own_default_model"));
+    let recorded = json!({
+        "claude_code_version": "2.1.322",
+        "cwd": "/work/chat-1",
+        "model": "claude-opus-test",
+        "permission_mode": "plan",
+        "reopen_with": {"permission_mode": "plan"},
+    });
+    let request = OpenRequest {
+        generation: GENERATION,
+        chat_id: "chat-1".into(),
+        working_directory: PathBuf::from("/work/chat-1"),
+        session: SessionStart::Resume(NativeSessionId::new("sess-9")),
+        unattended: None,
+        ticketd_cli: None,
+        codex_account: None,
+        taken_over: false,
+        isolate_memory: false,
+        recorded_settings: Some(recorded.to_string()),
+        settings: StartSettings {
+            forget_recorded_model: true,
+            ..StartSettings::default()
+        },
     };
     let opening = open_over(io, &request, Path::new(CLAUDE), Options::default());
     let (opened, ()) = tokio::join!(opening, peer.play());
@@ -1044,6 +1087,7 @@ async fn a_resumed_chat_in_full_access_stays_in_it() {
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: Some(recorded.to_string()),
         settings: StartSettings::default(),
     };
@@ -1073,6 +1117,7 @@ async fn a_resumed_chat_opens_with_the_effort_it_last_ran_with() {
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: Some(recorded.to_string()),
         settings: StartSettings::default(),
     };
@@ -1148,6 +1193,7 @@ async fn a_record_from_an_earlier_ticketd_reopens_asking_before_edits() {
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: Some(earlier.to_string()),
         settings: StartSettings::default(),
     };
@@ -1694,6 +1740,7 @@ async fn an_unattended_session_opens_with_the_agents_settings_and_reports_limit_
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -3555,6 +3602,7 @@ async fn claude_code_s_version_is_asked_once_until_the_executable_changes() {
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -4352,6 +4400,7 @@ async fn branching_opens_claude_bridge_with_branch_fields_and_tracks_main_chain_
             up_to: "uuid-prev-end".into(),
         },
         unattended: None,
+        isolate_memory: false,
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,

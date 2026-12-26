@@ -7,6 +7,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { createRef } from "react";
@@ -213,9 +214,8 @@ test("model and permission triggers render with compact-caption sizing", () => {
   expect(model.querySelector(".chat-control-effort")?.textContent).toBe("High");
 });
 
-test("PermissionPicker gives every permission mode a leading icon and marks the active choice", async () => {
-  const onChange = vi.fn();
-  render(
+function permissionControls(onChange: () => void) {
+  return (
     <ComposerControls
       chat={
         {
@@ -253,8 +253,13 @@ test("PermissionPicker gives every permission mode a leading icon and marks the 
         model: createRef<(() => void) | null>(),
         permission: createRef<(() => void) | null>(),
       }}
-    />,
+    />
   );
+}
+
+test("PermissionPicker gives every permission mode a leading icon and marks the active choice", async () => {
+  const onChange = vi.fn();
+  render(permissionControls(onChange));
 
   fireEvent.keyDown(
     screen.getByRole("button", { name: "Permissions: Ask before edits" }),
@@ -270,8 +275,43 @@ test("PermissionPicker gives every permission mode a leading icon and marks the 
   for (const item of items) {
     expect(item.querySelector("svg[aria-hidden='true']")).not.toBeNull();
   }
+  // Full access asks first, and names who gets it.
   fireEvent.click(items[1]!);
-  expect(onChange).toHaveBeenCalledWith("permission", "full");
+  const ask = await screen.findByRole("alertdialog", {
+    name: "Allow full access?",
+  });
+  expect(ask.textContent).toContain(
+    "Claude Code could change files and run commands without asking",
+  );
+  expect(onChange).not.toHaveBeenCalled();
+
+  // Back returns to the menu, with nothing changed.
+  fireEvent.click(within(ask).getByRole("button", { name: "Back" }));
+  fireEvent.click(
+    await screen.findByRole("menuitemradio", { name: /^Full access/ }),
+  );
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Allow full access" }),
+  );
+  expect(onChange).toHaveBeenCalledExactlyOnceWith("permission", "full");
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+});
+
+test("closing the Full access question changes nothing", async () => {
+  const onChange = vi.fn();
+  render(permissionControls(onChange));
+  fireEvent.keyDown(
+    screen.getByRole("button", { name: "Permissions: Ask before edits" }),
+    { key: "Enter" },
+  );
+  fireEvent.click(
+    await screen.findByRole("menuitemradio", { name: /^Full access/ }),
+  );
+  const ask = await screen.findByRole("alertdialog");
+  fireEvent.click(within(ask).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(onChange).not.toHaveBeenCalled();
 });
 
 test.each([false, true])(

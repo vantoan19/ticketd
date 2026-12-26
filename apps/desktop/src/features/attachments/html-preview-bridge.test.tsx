@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useRef } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import {
@@ -306,4 +306,82 @@ test("Find sends commands to the preview origin and ignores stale or invalid res
     post.mockRestore();
     view.unmount();
   }
+});
+
+function PlaceViewer({ callbacks }: { callbacks: HtmlPreviewBridgeCallbacks }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const bridge = useHtmlPreviewBridge(session, frame, callbacks);
+  return (
+    <>
+      <button type="button" onClick={bridge.pickPlace}>
+        Pick
+      </button>
+      <button type="button" onClick={bridge.stopPlace}>
+        Stop
+      </button>
+      <button
+        type="button"
+        onClick={() => bridge.showPlace({ selector: "p", quote: "words" })}
+      >
+        Show
+      </button>
+      <iframe aria-label="Report" ref={frame} src={session.url} />
+    </>
+  );
+}
+
+test("a picked place is accepted once, only while the viewer asked for one", () => {
+  const picked = vi.fn();
+  const cancelled = vi.fn();
+  cleanup();
+  render(
+    <PlaceViewer
+      callbacks={{ onPlacePicked: picked, onPlaceCancelled: cancelled }}
+    />,
+  );
+  const { frame, send } = previewFrame();
+  const posted = vi.spyOn(frame.contentWindow!, "postMessage");
+  const place = {
+    type: "anchor-picked",
+    selector: "p:nth-of-type(1)",
+    quote: "words",
+    heading: "",
+    excerpt: "words",
+  };
+
+  send(place);
+  expect(picked).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Pick" }));
+  expect(posted).toHaveBeenLastCalledWith(
+    { type: "anchor-pick", nonce: session.nonce },
+    session.origin,
+  );
+  send({ ...place, quote: "x".repeat(3000) });
+  expect(picked).not.toHaveBeenCalled();
+  send(place);
+  send(place);
+  expect(picked).toHaveBeenCalledTimes(1);
+  expect(picked).toHaveBeenCalledWith({
+    selector: "p:nth-of-type(1)",
+    quote: "words",
+    heading: "",
+    excerpt: "words",
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Pick" }));
+  send({ type: "anchor-cancelled" });
+  expect(cancelled).toHaveBeenCalledTimes(1);
+});
+
+test("showing a place reports whether the page still has it", () => {
+  const shown = vi.fn();
+  cleanup();
+  render(<PlaceViewer callbacks={{ onPlaceShown: shown }} />);
+  const { send } = previewFrame();
+
+  fireEvent.click(screen.getByRole("button", { name: "Show" }));
+  send({ type: "anchor-shown", requestId: 99, found: true });
+  expect(shown).not.toHaveBeenCalled();
+  send({ type: "anchor-shown", requestId: 1, found: false });
+  expect(shown).toHaveBeenCalledWith(false);
 });

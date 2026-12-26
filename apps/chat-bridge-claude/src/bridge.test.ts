@@ -833,6 +833,17 @@ describe("open", () => {
     }
   });
 
+  it("turns auto memory off for a saved Agent's session only", async () => {
+    const agent = await harness().open(1, { isolate_memory: true });
+    const ordinary = await harness().open(1);
+
+    expect(agent.options.env?.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
+    expect(ordinary.options.env).not.toHaveProperty(
+      "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+      "1",
+    );
+  });
+
   it("never runs an unattended session in full access", async () => {
     const fake = await harness().open(1, {
       permission_mode: "bypassPermissions",
@@ -1101,6 +1112,25 @@ describe("input lifecycle", () => {
           type: "text",
           text: `Read this Chat attachment snapshot: ${JSON.stringify({ name: "notes.txt", path })}`,
         },
+      ],
+    });
+  });
+
+  it("sends supplied context as labelled parts ahead of the person's words", async () => {
+    const h = harness();
+    const fake = await h.open();
+    await h.send(
+      submit("s1", {
+        text: "Is this safe?",
+        context: ["Agent defaults", "Quoted passage"],
+      }),
+    );
+    expect((await fake.readInput()).message).toEqual({
+      role: "user",
+      content: [
+        { type: "text", text: "Agent defaults" },
+        { type: "text", text: "Quoted passage" },
+        { type: "text", text: "Is this safe?" },
       ],
     });
   });

@@ -1058,11 +1058,14 @@
   padding-block: var(--picture-top) var(--picture-bottom);
   padding-inline: var(--picture-side);
 }
+.attachment-picture-frame {
+  position: relative;
+  flex: none;
+  margin: auto;
+}
 .attachment-preview-image {
   display: block;
-  flex: none;
   max-width: none;
-  margin: auto;
 }
 .attachment-preview-canvas video {
   max-width: 100%;

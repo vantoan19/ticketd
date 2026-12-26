@@ -1600,6 +1600,21 @@ export function isDenyOption(
   );
 }
 
+/**
+ * An approval a few buttons can answer. A question, a ticketd change, a sub-agent's
+ * request and choices that carry a note or a warning need the Chat's own view of them.
+ */
+export function isPlainApproval(request: PendingRequest) {
+  return (
+    request.request === "approval" &&
+    !request.ticketd?.length &&
+    !request.owner &&
+    request.options.length > 0 &&
+    request.options.length <= 3 &&
+    !request.options.some((option) => option.warning || option.description)
+  );
+}
+
 /** A named request takes the tray's first spot while it is still pending. */
 export function prioritizeRequest(requests: PendingRequest[], id?: string) {
   if (!id || requests[0]?.id === id) return requests;
@@ -1707,8 +1722,9 @@ export function composerPlaceholder(
   answering: boolean,
   afterDeny = false,
   hasImages = false,
+  /** Who will read it: a saved Agent's name in its Chat, else the harness. */
+  harness = chat.harness.name,
 ) {
-  const harness = chat.harness.name;
   if (!turnRuns(chat) || chat.stopping) return `Message ${harness}`;
   if (answering) return "Answer, or pick above";
   if (afterDeny && canSteer(chat, hasImages))
