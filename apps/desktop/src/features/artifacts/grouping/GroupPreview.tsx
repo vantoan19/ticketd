@@ -20,7 +20,7 @@ export function GroupPreview({
   const rows = chosenRows(draft);
   const current = currentFiles(group, draft);
   return (
-    <div className="artifact-older-list">
+    <div className="artifact-older-list artifact-modal">
       <b>Grouping preview · {rows.length} files</b>
       <p>
         {draft.title} would have {rows.length} versions. Existing links keep

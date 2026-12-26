@@ -3,6 +3,8 @@ import type { Spreadsheet } from "@/lib/api/artifact-viewers";
 import type { ViewerPlace } from "../viewer-place";
 
 export type SheetData = {
+  /** The workbook's own ID; a text table has none. */
+  id?: number;
   name: string;
   /** Every row from the file's first, each as wide as its last value. */
   rows: string[][];

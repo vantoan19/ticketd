@@ -24,7 +24,7 @@
   color: var(--icon-foreground);
 }
 .attempt-strip.is-lost > svg {
-  color: var(--destructive);
+  color: var(--error-foreground);
 }
 .attempt-strip.is-unfinished {
   min-height: 40px;
@@ -106,5 +106,5 @@
   color: var(--icon-foreground);
 }
 .attempt-line[data-failed] > svg {
-  color: var(--destructive);
+  color: var(--error-foreground);
 }

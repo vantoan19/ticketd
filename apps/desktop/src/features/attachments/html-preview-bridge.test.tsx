@@ -383,5 +383,5 @@ test("showing a place reports whether the page still has it", () => {
   send({ type: "anchor-shown", requestId: 99, found: true });
   expect(shown).not.toHaveBeenCalled();
   send({ type: "anchor-shown", requestId: 1, found: false });
-  expect(shown).toHaveBeenCalledWith(false);
+  expect(shown).toHaveBeenCalledWith(false, undefined);
 });

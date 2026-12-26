@@ -9,7 +9,7 @@ import { ArtifactChat, useOpenArtifact } from "./chat/artifact-open";
 
 /** Opens "Save as Artifact" for one File; the app provides it. */
 export const SaveAsArtifactContext = createContext<
-  ((fileId: string) => void) | null
+  ((file: Attachment) => void) | null
 >(null);
 
 /**
@@ -21,7 +21,7 @@ export function useSaveAsArtifact() {
   return (file: Attachment) =>
     save && file.kind === "local_snapshot" && !file.quarantined
       ? // After the menu has closed and given focus back.
-        () => void setTimeout(() => save(file.id), 0)
+        () => void setTimeout(() => save(file), 0)
       : undefined;
 }
 

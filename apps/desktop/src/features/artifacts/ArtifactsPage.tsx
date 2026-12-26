@@ -1,5 +1,6 @@
 import { open as chooseFile } from "@tauri-apps/plugin-dialog";
 import { useDeferredValue, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { Places } from "@/app/navigation";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { useContainerWidth } from "@/features/tabs/use-container-width";
@@ -15,6 +16,8 @@ import {
   type ArtifactsPlace,
 } from "./artifacts-place";
 import { ArtifactViewer } from "./ArtifactViewer";
+import { useArtifactDiscussions } from "./discussion/use-artifact-discussions";
+import { PreviewDiscussionContext } from "./preview-discussion";
 import type { ArtifactTarget } from "./organize/artifact-record";
 import { useArtifactArrival } from "./organize/use-artifact-arrival";
 import { HistoryDialogs, type HistoryDialog } from "./history/HistoryDialogs";
@@ -23,6 +26,7 @@ import { RefreshFailed } from "./RefreshFailed";
 import { SaveArtifactDialog } from "./SaveArtifactDialog";
 import { useArtifactWrite } from "./use-artifact-write";
 import { useMissingFiles } from "./use-missing-files";
+import { useShownPlace } from "./use-shown-place";
 import { AttemptStage, type AttemptActions } from "./writing/AttemptStage";
 import { NewAttemptViewer } from "./writing/NewAttemptViewer";
 import {
@@ -35,6 +39,9 @@ import "./artifacts.css";
 
 /** Below this width the library and the open Artifact take turns. */
 const ONE_PANE = 810;
+/** Narrower than these, an open panel covers the Artifact instead of standing beside it. */
+const DISCUSSION_BESIDE = 744;
+const PANEL_BESIDE = 670;
 
 export interface ArtifactsStore {
   recall: (
@@ -84,15 +91,16 @@ export function ArtifactsPage({
       change({
         open,
         ...(expand && { expanded: true }),
-        ...(choose && { history: true, details: false }),
+        ...(choose && { history: true, details: false, discussion: false }),
       }),
     onRecord,
   });
 
   const { connect, width } = useContainerWidth();
   const narrow = width > 0 && width < ONE_PANE;
+  const discussionCovers = width > 0 && width < DISCUSSION_BESIDE;
+  const panelCovers = width > 0 && width < PANEL_BESIDE;
   const byProject = place.byProject ?? false;
-  const [member, setMember] = useState<string | null>(null);
   const [dialog, setDialog] = useState<HistoryDialog | null>(null);
   const [saving, setSaving] = useState<ArtifactSource | null>(null);
   const shownDialog: HistoryDialog | null =
@@ -143,18 +151,57 @@ export function ArtifactsPage({
     openId ? { id: openId, version: place.open?.version ?? null } : skip,
   );
   const missingFiles = useMissingFiles(view.value);
+  const shown = useShownPlace(view.value);
+  const { member } = shown;
+  // A link that arrives says where to go instead of the place a comment led to.
+  const [linked, setLinked] = useState(target?.key);
+  if (linked !== target?.key) {
+    setLinked(target?.key);
+    shown.leavePlace();
+  }
+  const at = shown.entry ?? entry;
 
   const show = (
     id: string | null,
     version: string | null = null,
     attempt?: string,
   ) => {
-    setMember(null);
+    shown.reset();
     change({
       open: id !== null ? { id, version, ...(attempt && { attempt }) } : null,
-      ...(id === null && { details: false, history: false, expanded: false }),
+      ...(id === null && {
+        details: false,
+        history: false,
+        discussion: false,
+        expanded: false,
+      }),
     });
   };
+  const discussion = useArtifactDiscussions({
+    view: view.value ?? null,
+    member,
+    cover:
+      list.value?.entries.find((entry) => entry.id === view.value?.id)
+        ?.thumbnail ?? null,
+    open: Boolean(place.discussion),
+    narrow: discussionCovers,
+    onOpenChange: (open) => {
+      if (open) change({ discussion: true, details: false, history: false });
+      // Uncovered at once, so the button under the panel can take focus back.
+      else flushSync(() => change({ discussion: false }));
+    },
+    onOpenVersion: (id, version) => show(id, version),
+    onReviewDraft: (draftId) =>
+      setDialog({ kind: "newer", draftId, reopened: true }),
+    onShowPlace: (spot) => {
+      if (!view.value) return;
+      const { id, current_version_id } = view.value;
+      const version =
+        spot.versionId === current_version_id ? null : spot.versionId;
+      change({ open: { id, version } });
+      shown.goTo(spot);
+    },
+  });
   const showLibrary = narrow ? !place.open : !place.expanded;
   const showViewer = narrow ? Boolean(place.open) : true;
   // A new Artifact's attempt that was saved gives way to the Artifact.
@@ -191,6 +238,8 @@ export function ArtifactsPage({
       ref={connect}
       className="artifacts-page"
       data-narrow={narrow || undefined}
+      data-panel-covers={panelCovers || undefined}
+      data-discussion-covers={discussionCovers || undefined}
     >
       {stale && <RefreshFailed onRetry={stale} />}
       {showLibrary && (
@@ -216,7 +265,10 @@ export function ArtifactsPage({
         <div
           ref={main}
           className="artifacts-main"
-          inert={narrow && (place.details || place.history)}
+          inert={
+            (panelCovers && (place.details || place.history)) ||
+            (discussionCovers && place.discussion && !discussion.aside)
+          }
         >
           {failure && <FailureAlert size="compact" failure={failure} />}
           {place.open && !place.open.id && place.open.attempt ? (
@@ -227,72 +279,83 @@ export function ArtifactsPage({
               actions={attemptActions}
             />
           ) : view.value ? (
-            <ArtifactViewer
-              attempt={
-                writing && {
-                  // While it is written or waits, the header names current.
-                  number:
-                    writing.state === "unfinished" &&
-                    writing.reason !== "save_failed"
-                      ? writing.number
-                      : undefined,
-                  stage: (
-                    <AttemptStage
-                      attempt={writing}
-                      view={view.value}
-                      outline={false}
-                      {...attemptActions}
-                    >
-                      <ArtifactStage
+            <PreviewDiscussionContext.Provider value={discussion.preview}>
+              <ArtifactViewer
+                discussionButton={discussion.button}
+                onCompare={discussion.hide}
+                attempt={
+                  writing && {
+                    // While it is written or waits, the header names current.
+                    number:
+                      writing.state === "unfinished" &&
+                      writing.reason !== "save_failed"
+                        ? writing.number
+                        : undefined,
+                    stage: (
+                      <AttemptStage
+                        attempt={writing}
                         view={view.value}
-                        expanded={place.expanded}
-                        entry={entry}
-                      />
-                    </AttemptStage>
-                  ),
+                        outline={false}
+                        {...attemptActions}
+                      >
+                        <ArtifactStage
+                          view={view.value}
+                          expanded={place.expanded}
+                          entry={at}
+                        />
+                      </AttemptStage>
+                    ),
+                  }
                 }
-              }
-              view={view.value}
-              member={member}
-              entry={entry}
-              details={place.details}
-              expanded={place.expanded}
-              narrow={narrow}
-              history={place.history}
-              onHistory={() =>
-                change({ history: !place.history, details: false })
-              }
-              onDialog={setDialog}
-              onBack={() => show(null)}
-              onVersion={(version) => show(view.value!.id, version)}
-              onMember={setMember}
-              onFavorite={() =>
-                void write(() =>
-                  artifacts.setFavorite(view.value!.id, !view.value!.favorite),
-                )
-              }
-              onRestored={() =>
-                change({
-                  filters: { ...place.filters, view: "all" },
-                  open: { id: view.value!.id, version: null },
-                })
-              }
-              onDetails={() =>
-                change({ details: !place.details, history: false })
-              }
-              onExpanded={() =>
-                change({
-                  expanded: !place.expanded,
-                  ...(place.expanded && { details: false, history: false }),
-                  ...(openId && { open: { id: openId, version: null } }),
-                })
-              }
-            />
+                view={view.value}
+                member={member}
+                entry={at}
+                details={place.details}
+                expanded={place.expanded}
+                narrow={narrow}
+                history={place.history}
+                onHistory={() => {
+                  discussion.hide();
+                  change({ history: !place.history, details: false });
+                }}
+                onDialog={setDialog}
+                onBack={() => show(null)}
+                onVersion={(version) => show(view.value!.id, version)}
+                onMember={shown.openMember}
+                onFavorite={() =>
+                  void write(() =>
+                    artifacts.setFavorite(
+                      view.value!.id,
+                      !view.value!.favorite,
+                    ),
+                  )
+                }
+                onRestored={() =>
+                  change({
+                    filters: { ...place.filters, view: "all" },
+                    open: { id: view.value!.id, version: null },
+                  })
+                }
+                onDetails={() => {
+                  discussion.hide();
+                  change({ details: !place.details, history: false });
+                }}
+                onExpanded={() =>
+                  change({
+                    expanded: !place.expanded,
+                    ...(place.expanded && { details: false, history: false }),
+                    ...(openId && { open: { id: openId, version: null } }),
+                  })
+                }
+              />
+            </PreviewDiscussionContext.Provider>
           ) : view.failure ? (
             <FailureState failure={view.failure} onRetry={view.retry} />
           ) : null}
         </div>
       )}
+      {showViewer && discussion.panel}
+      {showViewer && discussion.dialog}
       {place.details && view.value && showViewer && (
         <ArtifactDetails
           view={view.value}
@@ -314,10 +377,16 @@ export function ArtifactsPage({
               },
             })
           }
-          onMember={setMember}
+          onMember={(name) => {
+            shown.openMember(name);
+            // Where only one fits, they cover the File that was asked for.
+            if (panelCovers) change({ details: false });
+          }}
           onVersion={(version) => show(view.value!.id, version)}
-          onHistory={() => change({ history: true, details: false })}
-          narrow={narrow}
+          onHistory={() =>
+            change({ history: true, details: false, discussion: false })
+          }
+          narrow={panelCovers}
           onClose={() => {
             change({ details: false });
             // The panel covered its own button when the page is one pane wide.
@@ -338,7 +407,8 @@ export function ArtifactsPage({
           missingFiles={missingFiles}
           onVersion={(version) => show(view.value!.id, version)}
           onDialog={setDialog}
-          narrow={narrow}
+          onSend={discussion.sendVersion}
+          narrow={panelCovers}
           onClose={() => {
             change({ history: false });
             requestAnimationFrame(() =>

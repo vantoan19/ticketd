@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Spreadsheet } from "@/lib/api/artifact-viewers";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { PreviewDiscussionContext } from "../preview-discussion";
 import type { ViewerPlace } from "../viewer-place";
 import { SpreadsheetViewer } from "./SpreadsheetViewer";
 
@@ -21,6 +22,7 @@ afterEach(() => {
 });
 
 const sheet = (name: string, rows: string[][]) => ({
+  id: 1,
   name,
   rows,
   truncated: false,
@@ -99,5 +101,83 @@ test("an entry's missing sheet is named, not replaced silently", async () => {
   open(workbook, { kind: "range", sheet: "Returns", range: "A1" });
   await screen.findByText(
     "This version has no sheet “Returns”. Showing the start.",
+  );
+});
+
+const orders: Spreadsheet = {
+  kind: "workbook",
+  sheets: [
+    sheet("Orders", [
+      ["Print", "Price", "Orders", "Sales"],
+      ["High tide", "$48", "18", "$864"],
+      ["Evening light", "$48", "14", "$672"],
+      ["Total", "", "32", "$1,536"],
+    ]),
+  ],
+};
+
+test.each(["D3", "D2:D4"])(
+  "a comment on %s names the sheet and exactly those cells",
+  async (range) => {
+    mockIPC((command) =>
+      command === "artifact_spreadsheet" ? orders : undefined,
+    );
+    const onFacts = vi.fn();
+    const pick = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <PreviewDiscussionContext
+        value={{
+          onFacts,
+          marks: {
+            pins: [],
+            open: vi.fn(),
+            pick,
+            relocating: false,
+            cancel: vi.fn(),
+          },
+        }}
+      >
+        <SpreadsheetViewer
+          artifactId="artifact"
+          versionId="version"
+          file={file}
+          entry={{ kind: "range", sheet: "Orders", range }}
+        />
+      </PreviewDiscussionContext>,
+      { wrapper: TestReads },
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: `Comment on ${range}` }),
+    );
+    expect(pick).toHaveBeenCalledWith({
+      kind: "cells",
+      sheet_id: 1,
+      sheet: "Orders",
+      range,
+    });
+    expect(onFacts).toHaveBeenLastCalledWith({
+      member: file.name,
+      picture: false,
+      places: null,
+      exact: "cells",
+    });
+    expect(
+      screen
+        .getAllByRole("gridcell")
+        .filter((cell) => cell.getAttribute("aria-selected") === "true"),
+    ).toHaveLength(range === "D3" ? 1 : 3);
+  },
+);
+
+test("a renamed sheet in a later version is not replaced by another", async () => {
+  open(
+    { kind: "workbook", sheets: [sheet("Sales", [["Paper", "$1"]])] },
+    { kind: "range", sheet: "Orders", range: "B1" },
+  );
+
+  await screen.findByText(
+    "This version has no sheet “Orders”. Showing the start.",
   );
 });

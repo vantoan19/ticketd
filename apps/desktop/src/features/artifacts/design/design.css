@@ -61,12 +61,12 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.design-picker > .ui-select > svg:first-child {
+.design-picker > .ui-select > svg {
   color: var(--foreground);
 }
+/* The toolbar draws its own smaller chevron. */
 .design-toolbar > .design-picker > .ui-select > svg:last-child {
-  color: var(--foreground);
-  opacity: 1;
+  display: none;
 }
 .design-picker-label {
   overflow: hidden;
@@ -81,6 +81,13 @@
 }
 .design-play > .ui-button {
   padding-inline: 12px;
+}
+/* Still the page's main action, only not yet. */
+.design-play > .ui-button:disabled {
+  background: var(--primary);
+  box-shadow: none;
+  color: var(--primary-foreground);
+  opacity: 0.52;
 }
 
 .design-body {
@@ -176,9 +183,11 @@
   gap: 4px;
   height: 44px;
 }
-.design-search .ui-input {
-  background: var(--recessed);
-  box-shadow: none;
+.design-search > .ui-button {
+  color: var(--icon-foreground);
+}
+.design-search .ui-search-input > svg {
+  color: var(--muted-foreground);
 }
 .design-summary {
   margin-bottom: 0;
@@ -193,8 +202,11 @@
   padding-left: 30px;
 }
 .design-count {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
   color: var(--muted-foreground);
-  font-variant-numeric: tabular-nums;
 }
 .design-no-match {
   padding: 8px;
@@ -238,6 +250,12 @@
   margin: auto;
   padding: 48px 18px 66px;
 }
+/* A page is drawn on white until it paints its own ground. */
+.design-row-of-frames .design-stage,
+.design-lanes .design-stage,
+.design-places [data-frame="ready"] .design-stage {
+  background: var(--tag-solid-foreground);
+}
 .design-row-of-frames[data-single] {
   padding-top: 20px;
 }
@@ -253,7 +271,7 @@
   display: flex;
   justify-content: center;
   width: 36px;
-  color: var(--disabled-foreground);
+  color: var(--placeholder);
 }
 .design-card {
   position: relative;
@@ -278,9 +296,15 @@
 .design-card:hover .design-name {
   color: var(--foreground);
 }
+.design-said {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  color: var(--foreground);
+}
 .design-number {
   color: var(--muted-foreground);
-  font-variant-numeric: tabular-nums;
 }
 .design-name-title {
   overflow: hidden;
@@ -294,7 +318,8 @@
 }
 .design-stage[data-selected],
 .design-card .design-stage:hover {
-  box-shadow: 0 0 0 1px var(--foreground);
+  outline: 1px solid var(--foreground);
+  box-shadow: none;
 }
 .design-frame {
   display: block;
@@ -312,6 +337,9 @@
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+.design-frame-pending > :is(svg, .ui-spin) {
+  color: var(--icon-foreground);
 }
 .design-pick {
   position: absolute;
@@ -359,6 +387,7 @@
   border-radius: var(--radius-sm);
 }
 .design-lanes .design-stage[data-selected] {
+  outline: none;
   box-shadow:
     0 0 0 2px var(--recessed),
     0 0 0 4px var(--foreground);
@@ -372,7 +401,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.design-stage[data-selected] + .design-thumb-name {
+.design-stage[data-selected] ~ .design-thumb-name {
   color: var(--foreground);
 }
 
@@ -394,6 +423,9 @@
 .design-outline-pane ~ .design-bar {
   left: calc(50% + 103px);
 }
+.design-outline-pane:has(> .design-outline-large) ~ .design-bar {
+  left: calc(50% + 116px);
+}
 .design-viewer[data-drawer] .design-outline-pane ~ .design-bar {
   left: 50%;
 }
@@ -402,12 +434,16 @@
   align-items: center;
   gap: 2px;
 }
-.design-bar > span + span::before {
+.design-bar > span + span {
+  margin-left: 8px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+}
+.design-bar i {
   width: 1px;
   height: 15px;
-  margin: 0 6px;
+  margin: 0 2px;
   background: var(--input);
-  content: "";
 }
 .design-bar .ui-button {
   color: var(--icon-foreground);
@@ -422,7 +458,6 @@
   border-radius: var(--radius);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
-  font-variant-numeric: tabular-nums;
 }
 .design-zoom-value:hover {
   background: var(--hover);
@@ -434,8 +469,28 @@
   }
 }
 @container (width < 570px) {
-  .design-toolbar > .design-flow-picker {
+  /* One picker fits: the screen while looking around, the flow while playing. */
+  .design-toolbar:not([data-play]) > .design-flow-picker,
+  .design-toolbar[data-play] > .design-picker:not(.design-flow-picker) {
     display: none;
+  }
+}
+.design-modes [role="radio"] > svg {
+  display: none;
+}
+/* A pane beside a Chat is 479px at its usual width, and keeps the words. */
+@container (width < 479px) {
+  .design-modes [role="radio"] {
+    padding-inline: 6px;
+  }
+  .design-modes [role="radio"] > svg {
+    display: block;
+  }
+  .design-modes [role="radio"] > .truncate {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
   }
 }
 @container (width <= 590px) {
@@ -484,6 +539,7 @@
   box-shadow: 0 0 0 1px var(--input);
 }
 .design-places [data-frame="ready"] .design-stage:hover {
+  outline: none;
   box-shadow: 0 0 0 1px var(--control-boundary);
 }
 .design-places .design-thumb-name {
@@ -493,13 +549,20 @@
 .design-places [data-frame="missing"] .design-thumb-name {
   color: var(--muted-foreground);
 }
+.design-places .design-stage:not(:has(.design-pick)):hover {
+  outline: none;
+}
 .design-places [data-frame="planned"] .design-stage,
 .design-places [data-frame="missing"] .design-stage {
-  border: 1px dashed var(--control-boundary);
   box-shadow: none;
 }
-.design-places [data-frame="loading"] .design-frame,
-.design-places [data-frame="writing"] .design-frame {
+.design-places [data-frame="planned"] .design-frame,
+.design-places [data-frame="missing"] .design-frame {
+  border: 1px dashed var(--control-boundary);
+  border-radius: var(--radius-sm);
+}
+.design-places [data-frame="loading"] .design-stage,
+.design-places [data-frame="writing"] .design-stage {
   background: var(--background);
 }
 .design-places [data-frame="writing"] .design-frame {
@@ -516,4 +579,87 @@
 /* The view not shown is quiet. */
 .design-modes [role="radio"][aria-checked="false"]:not(:hover) {
   color: var(--muted-foreground);
+}
+
+/* Comments: the pin's point is its square corner. */
+.design-anchor {
+  position: absolute;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border-bottom-left-radius: var(--radius-sm);
+  background: var(--tag-purple-solid);
+  box-shadow:
+    0 0 0 2px var(--tag-solid-foreground),
+    var(--shadow-large);
+  color: var(--tag-solid-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+  translate: -2px -95%;
+}
+/* Several comments on one spot stand as a stack. */
+.design-anchor[data-many] {
+  box-shadow:
+    0 0 0 2px var(--tag-solid-foreground),
+    5px -3px 0 1px
+      color-mix(
+        in srgb,
+        var(--tag-purple-solid) 57%,
+        var(--tag-solid-foreground)
+      ),
+    5px -3px 0 2.5px var(--tag-solid-foreground),
+    var(--shadow-large);
+}
+/* The page under it is paper in both themes. */
+.design-anchor[aria-current] {
+  background: var(--tooltip);
+  color: var(--tooltip-foreground);
+}
+.design-anchor:focus-visible,
+.design-comment:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.design-comment {
+  position: absolute;
+  inset: 0;
+  cursor: crosshair;
+  touch-action: none;
+}
+.design-comment-target {
+  position: absolute;
+  outline: 1px solid var(--foreground);
+  pointer-events: none;
+}
+.design-hint {
+  flex: none;
+  padding: 4px 12px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.design-row-comment {
+  display: flex;
+  color: var(--icon-foreground);
+}
+.design-row[aria-current] :is(.design-row-comment, .design-count > svg) {
+  color: var(--foreground);
+}
+/* How many open comments a small screen has, on its corner. */
+.design-lanes .design-card > .design-count {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-height: 20px;
+  padding: 0 6px;
+  border-radius: calc(var(--radius-card) + 1px);
+  background: var(--popover);
+  box-shadow: 0 0 0 1px var(--input);
+  color: var(--foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
 }

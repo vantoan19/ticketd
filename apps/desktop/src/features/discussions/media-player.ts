@@ -1,13 +1,27 @@
 /** Reading the time of an audio or video player, and returning it to a pinned one. */
+import type { ReactElement, ReactNode } from "react";
 import type { TimeSpan } from "./media-time";
 
 /** What the player on screen hands to the comments beside it. */
 export type MediaPlacing = {
   onPlayer: (player: HTMLMediaElement | null) => void;
+  /** Draws the controls in place of the browser's. */
+  frame?:
+    | ((
+        element: ReactElement,
+        player: HTMLMediaElement | null,
+        audio: boolean,
+      ) => ReactNode)
+    | undefined;
 };
 
 export function currentMs(element: HTMLMediaElement) {
   return Math.round(element.currentTime * 1000);
+}
+
+/** Moves the player as the person drags its line. */
+export function scrubTo(element: HTMLMediaElement, seconds: number) {
+  element.currentTime = seconds;
 }
 
 /**

@@ -13,6 +13,7 @@ import type { ArtifactView } from "@/lib/api/artifacts";
 import { client } from "@/lib/api/client";
 import { useArtifactWrite } from "../use-artifact-write";
 import "./organize.css";
+import "../artifact-dialog.css";
 
 type Kind = ArtifactOwnerInput["kind"];
 type Chosen = { owner: ArtifactOwnerInput; name: string };
@@ -74,6 +75,8 @@ export function LinkDialog({
     <DialogShell
       open
       onOpenChange={(open) => !open && onClose()}
+      variant="centered"
+      size="sm"
       title="Link to work"
       primaryLabel="Link"
       blockedReason={chosen ? null : ""}
@@ -99,7 +102,7 @@ export function LinkDialog({
         ).then(done);
       }}
     >
-      <div className="artifact-link-form">
+      <div className="artifact-link-form artifact-modal">
         <SegmentedControl
           aria-label="Kind of record"
           value={kind}

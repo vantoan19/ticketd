@@ -10,7 +10,7 @@ use crate::artifact::{Failure, request_or_new};
 #[derive(Subcommand)]
 pub enum CleanupCommand {
     /// List every version as eligible, protected or released, with why. It changes
-    /// nothing. Protected: current, accepted, pinned, competing or their shared base,
+    /// nothing. Protected: current, accepted, pinned, discussed, competing or their shared base,
     /// or linked from a draft. For an eligible version, `kept` names the members whose
     /// contents something else holds, and `reclaimable` those File cleanup could take
     Cleanup { id: String },

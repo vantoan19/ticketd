@@ -1,4 +1,11 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -15,6 +22,7 @@ import type { Deck } from "@/lib/api/artifact-viewers";
 import { useRead } from "@/lib/workspace-reads";
 import { ArtifactFilePreview } from "../ArtifactFilePreview";
 import { artifactPresentationRead } from "../artifact-viewer-reads";
+import { PreviewDiscussionContext } from "../preview-discussion";
 import { useReportPlace } from "../use-report-place";
 import { ViewerNotice } from "../ViewerNotice";
 import type { MemberViewerProps } from "../viewer-place";
@@ -67,6 +75,18 @@ function Slides({
   const slide = deck.slides[index]!;
   const count = deck.slides.length;
   useReportPlace({ kind: "slide", number: index + 1, id: slide.id }, onPlace);
+  const discussion = useContext(PreviewDiscussionContext);
+  const onFacts = discussion?.onFacts;
+  const marks = discussion?.marks;
+  useEffect(() => {
+    if (!original)
+      onFacts?.({
+        member: file.name,
+        picture: false,
+        places: null,
+        exact: "slide",
+      });
+  }, [onFacts, file.name, original]);
 
   useLayoutEffect(() => {
     const box = stage.current;
@@ -210,6 +230,25 @@ function Slides({
             >
               <DesktopIcon name="ChevronRight" />
             </IconButton>
+            {marks && (
+              <span className="slides-comment">
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  onClick={() =>
+                    marks.pick({
+                      kind: "slide",
+                      number: index + 1,
+                      id: slide.id,
+                      title,
+                    })
+                  }
+                >
+                  <DesktopIcon name="MessageSquarePlus" />
+                  Comment on slide
+                </Button>
+              </span>
+            )}
           </div>
         </div>
       </div>

@@ -42,6 +42,7 @@ export function DiscussionPanel({
   onClose,
   fresh,
   thread,
+  ownList,
   active = true,
   takesFocus = false,
 }: {
@@ -66,6 +67,8 @@ export function DiscussionPanel({
   /** The box for a new comment; null where the source takes none. */
   fresh: ((chrome: PanelChrome) => ReactNode) | null;
   thread: (item: Discussion, chrome: PanelChrome) => ReactNode;
+  /** A surface that lists its discussions its own way, with what stands below. */
+  ownList?: { body: ReactNode; footer: ReactNode } | undefined;
 }) {
   const items = groups.flatMap((group) => group.items);
   const chosen = items.find((item) => item.id === view);
@@ -84,8 +87,19 @@ export function DiscussionPanel({
 
   const frame = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (takesFocus) frame.current?.focus({ preventScroll: true });
+    if (!takesFocus || frame.current?.contains(document.activeElement)) return;
+    frame.current?.focus({ preventScroll: true });
   }, [takesFocus]);
+  // The row or box that held focus is gone when another view opens. Focus that the
+  // person has moved elsewhere since stays there.
+  const keepsFocus = takesFocus || ownList !== undefined;
+  const lastView = useRef(view);
+  useEffect(() => {
+    if (lastView.current === view) return;
+    lastView.current = view;
+    if (keepsFocus && document.activeElement === document.body)
+      frame.current?.focus({ preventScroll: true });
+  }, [keepsFocus, view]);
 
   const chrome: PanelChrome = {
     onClose,
@@ -129,6 +143,10 @@ export function DiscussionPanel({
               : { ...chrome, back: false, all: () => onView("list") },
           )}
         </div>
+      ) : list && ownList ? (
+        <PanelShell chrome={{ ...chrome, back: false }} footer={ownList.footer}>
+          {ownList.body}
+        </PanelShell>
       ) : list || !fresh ? (
         <PanelShell
           chrome={{ ...chrome, back: false }}
