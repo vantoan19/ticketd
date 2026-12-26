@@ -22,6 +22,9 @@
 }
 /* The design draws the shell's leading buttons 28px wide, in icon ink. */
 @media (max-width: 600px) {
+  .wb-pane .ui-pane-header .shell-nav {
+    gap: 4px;
+  }
   .wb-pane .ui-pane-header .shell-nav .ui-button {
     width: 28px;
     min-width: 28px;
