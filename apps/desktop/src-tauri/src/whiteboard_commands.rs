@@ -1,7 +1,5 @@
 use crate::{BridgeFailure, open_workspace};
-use ticketd_core::{
-    Board, BoardPreview, NewNote, Note, NoteChange, Workspace, WriteRequest, WriteResult,
-};
+use ticketd_core::{Board, BoardPreview, NewNote, Note, NoteChange, WriteRequest, WriteResult};
 
 #[tauri::command]
 fn list_boards() -> Result<Vec<Board>, BridgeFailure> {
@@ -51,7 +49,7 @@ fn list_board_previews() -> Result<Vec<BoardPreview>, BridgeFailure> {
 /// Every change to boards and notes goes through the retry-safe write seam.
 fn write(request_id: &str, request: WriteRequest) -> Result<WriteResult, BridgeFailure> {
     open_workspace()
-        .and_then(|mut w: Workspace| w.write(Some(request_id), request))
+        .and_then(|mut w| w.write(Some(request_id), request))
         .map_err(BridgeFailure::from)
 }
 
