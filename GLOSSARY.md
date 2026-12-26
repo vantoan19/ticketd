@@ -166,6 +166,8 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Note** (Whiteboards): A short piece of Markdown, with text or a picture, that lies on exactly one board. Not a Document or an Activity.
 
+**Trash** (Whiteboards): Notes and named boards set aside to be restored, apart from the Trash for tickets. A board takes its notes with it. A note taken back by Undo is **withdrawn**, not in Trash.
+
 ### Ticket sources
 
 **Ticket source**: The system owning a ticket's authoritative record — `ticketd` (**Locally owned ticket**) or an external tracker (**Externally owned ticket**).
