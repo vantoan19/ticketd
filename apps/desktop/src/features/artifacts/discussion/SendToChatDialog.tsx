@@ -3,7 +3,7 @@
  * unsent draft opens in that Chat's composer. Nothing is sent, and the discussion stays
  * where it is.
  */
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { Disclosure } from "@/components/ui/disclosure";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -38,6 +38,7 @@ import {
   versionName,
 } from "./feedback-draft";
 import "./send-to-chat.css";
+import "../artifact-dialog.css";
 
 type ChatChoice = { id: string; label: string };
 
@@ -67,6 +68,7 @@ export function SendToChatDialog({
   const key = JSON.stringify(subject);
   const discussionId = "discussionId" in subject ? subject.discussionId : null;
   const destinationId = useId();
+  const destinationField = useRef<HTMLButtonElement>(null);
   const messageId = useId();
 
   useEffect(() => {
@@ -157,6 +159,7 @@ export function SendToChatDialog({
       onOpenChange={(next) => !next && onClose()}
       variant="centered"
       size="sm"
+      initialFocus={destinationField}
       title="Send to Chat"
       primaryLabel="Open draft"
       blockedReason={null}
@@ -164,7 +167,7 @@ export function SendToChatDialog({
       error={failure && <FailureAlert size="compact" failure={failure} />}
       onSubmit={() => void open()}
     >
-      <div className="send-to-chat">
+      <div className="send-to-chat artifact-modal">
         {chosen && (
           <div className="send-to-chat-subject">
             {chosen.available && cover(chosen)}
@@ -180,7 +183,7 @@ export function SendToChatDialog({
         <div className="send-to-chat-field">
           <label htmlFor={destinationId}>Destination</label>
           <Select value={destination} onValueChange={setPicked}>
-            <SelectTrigger id={destinationId}>
+            <SelectTrigger ref={destinationField} id={destinationId}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

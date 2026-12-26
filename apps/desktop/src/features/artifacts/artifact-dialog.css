@@ -1,0 +1,51 @@
+/*
+ * The design's modal (Desktop 73), for every Artifact dialog: 436 wide, a 48px header
+ * over a line, 16px around the body, and buttons that sit in it with no line above.
+ * A dialog joins by marking its content `artifact-modal`.
+ */
+.ui-dialog[data-size]:has(.artifact-modal) {
+  width: min(436px, calc(100vw - 32px));
+}
+.artifact-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has(.artifact-modal) .dialog-shell-footer {
+  min-height: 0;
+  padding: 0 16px 16px;
+  border-top: 0;
+}
+/* A quiet button at the left edge draws its words on the dialog's inset. */
+.ui-dialog:has(.artifact-modal) .dialog-shell-footer:has(> button) {
+  column-gap: 4px;
+  padding-inline-start: 8px;
+}
+.ui-dialog:has(.artifact-modal) .dialog-shell-footer:has(> button) > div {
+  gap: 4px;
+}
+.ui-dialog:has(.artifact-modal) .dialog-shell-footer > button {
+  padding-inline: 8px;
+}
+.ui-dialog:has(.artifact-modal)
+  .dialog-shell-footer
+  .ui-button-primary:disabled {
+  box-shadow: none;
+}
+/* An empty note must not push the buttons onto a second line. */
+.ui-dialog:has(.artifact-modal) .dialog-shell-note {
+  min-width: 0;
+}
+.artifact-modal input.ui-input {
+  height: 34px;
+  padding: 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+/* The picture of the File or version the dialog is about. */
+.artifact-modal .artifact-thumb {
+  width: 54px;
+  height: 40px;
+}

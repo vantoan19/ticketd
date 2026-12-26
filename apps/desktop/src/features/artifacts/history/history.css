@@ -204,6 +204,15 @@
   justify-content: space-between;
   margin: 0;
 }
+.ui-dialog:has(.version-newer) .dialog-shell-footer {
+  padding-inline-start: 8px;
+}
+.ui-dialog:has(.version-newer)
+  .dialog-shell-footer
+  > div
+  > button:first-child:not(.ui-button-primary) {
+  padding-inline: 8px;
+}
 
 .version-cleanup {
   margin: 0;
