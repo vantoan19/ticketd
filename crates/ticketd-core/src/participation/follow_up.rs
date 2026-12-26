@@ -1,0 +1,262 @@
+//! A Chat that continues another with an Agent on a different Chat app. A Chat never
+//! changes its app, so the Agent answers in a new one that names the Chat it follows.
+//! Its first message carries what was visibly said there, for the person to review or
+//! leave out; no session, setting or saved fact of the earlier Chat comes along.
+
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+
+use super::{NEW_DISCUSSION, THREAD_CHARS, chat::Recipient};
+use crate::chats::{QUEUED_CHAT_INPUT, addressing::quoted};
+use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
+use crate::{ChatLink, ContextSection, ContextSectionKind, Error, Workspace};
+
+pub(crate) const STORAGE: Storage = Storage {
+    baseline: &[],
+    migrations: &[Migration {
+        id: "participation.chat_follow_ups",
+        requires: &["participation.chat_requests"],
+        apply: |tx| {
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS chat_follow_ups (
+                   chat_id TEXT NOT NULL PRIMARY KEY, follows_chat_id TEXT NOT NULL,
+                   through INTEGER NOT NULL, request_id TEXT NOT NULL,
+                   agent_id TEXT NOT NULL, agent_name TEXT NOT NULL);
+                 CREATE INDEX IF NOT EXISTS chat_follow_ups_follows
+                   ON chat_follow_ups(follows_chat_id);",
+            )?;
+            Ok(())
+        },
+        tables: &[Table::omitted(
+            "chat_follow_ups",
+            "which of this device's Chats continues another with an Agent",
+            Moves,
+        )],
+    }],
+};
+
+/// A Chat on the other side of a follow-up, and the Agent it was started for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatFollowUp {
+    pub chat_id: String,
+    pub title: Option<String>,
+    pub agent_name: String,
+}
+
+pub(super) struct Followed {
+    chat_id: String,
+    through: i64,
+    request_id: String,
+    pub(super) to: Recipient,
+}
+
+impl Workspace {
+    /// Exactly what the first message of a Chat continuing `chat_id` with this Agent
+    /// would supply, in order. Reads only.
+    pub fn preview_chat_follow_up(
+        &self,
+        chat_id: &str,
+        agent_id: &str,
+        text: &str,
+        adding: &[ChatLink],
+        excluded: &[String],
+    ) -> Result<Vec<ContextSection>, Error> {
+        self.read(|workspace| {
+            let agent = workspace.agent(agent_id)?;
+            let project = workspace
+                .resolve_chat_project_with(chat_id, adding)?
+                .map(|project| project.id);
+            let mut sections = workspace.guest_sections(
+                &agent,
+                project.as_deref(),
+                agent.runs_with.harness.as_str(),
+                text,
+                excluded,
+            )?;
+            let through = workspace.last_chat_position(chat_id)?;
+            sections.extend(workspace.earlier_chat(chat_id, through, excluded)?);
+            // A Chat not created yet has no ID to name.
+            workspace.as_sent(NEW_DISCUSSION, agent.id, sections)
+        })
+    }
+
+    /// Records that the new Chat `chat_id` continues `follows` with this Agent, and
+    /// addresses its first input, saved later under `request_id`. Repeating it changes
+    /// nothing. It starts nothing.
+    pub fn begin_chat_follow_up(
+        &mut self,
+        request_id: &str,
+        chat_id: &str,
+        follows: &str,
+        agent_id: &str,
+        excluded: &[String],
+    ) -> Result<(), Error> {
+        self.in_write_scope(|workspace| {
+            if let Some(known) = workspace.chat_followed(chat_id)? {
+                if known.chat_id != follows
+                    || known.to.agent_id != agent_id
+                    || known.request_id != request_id
+                {
+                    return Err(Error::RequestConflict(request_id.to_owned()));
+                }
+                return Ok(());
+            }
+            let agent = workspace.agent(agent_id)?;
+            let through = workspace.last_chat_position(follows)?;
+            workspace.connection.execute(
+                "INSERT INTO chat_follow_ups
+                   (chat_id, follows_chat_id, through, request_id, agent_id, agent_name)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![chat_id, follows, through, request_id, agent_id, agent.name],
+            )?;
+            Ok(())
+        })?;
+        self.prepare_chat_input(request_id, chat_id, Some(agent_id), excluded)
+    }
+
+    pub(super) fn chat_followed(&self, chat_id: &str) -> Result<Option<Followed>, Error> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT follows_chat_id, through, request_id, agent_id, agent_name
+                 FROM chat_follow_ups WHERE chat_id = ?1",
+                [chat_id],
+                |row| {
+                    Ok(Followed {
+                        chat_id: row.get(0)?,
+                        through: row.get(1)?,
+                        request_id: row.get(2)?,
+                        to: Recipient {
+                            agent_id: row.get(3)?,
+                            agent_name: row.get(4)?,
+                        },
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// What the opening input of a follow-up carries of the earlier Chat; `None` for
+    /// every other input.
+    pub(super) fn carried_chat(
+        &self,
+        chat_id: &str,
+        request_id: &str,
+        excluded: &[String],
+    ) -> Result<Option<ContextSection>, Error> {
+        match self.chat_followed(chat_id)? {
+            Some(followed) if followed.request_id == request_id => {
+                self.earlier_chat(&followed.chat_id, followed.through, excluded)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// The Chat this one continues, and those that continue it, oldest first. Chats in
+    /// Trash are left out.
+    pub(super) fn chat_follow_ups(
+        &self,
+        chat_id: &str,
+    ) -> Result<(Option<ChatFollowUp>, Vec<ChatFollowUp>), Error> {
+        let read = |other: &str, this: &str| -> Result<Vec<ChatFollowUp>, Error> {
+            Ok(self
+                .connection
+                .prepare(&format!(
+                    "SELECT c.id, c.title, f.agent_name FROM chat_follow_ups f
+                     JOIN chats c ON c.id = f.{other}
+                     WHERE f.{this} = ?1 AND c.trashed = 0 ORDER BY f.rowid"
+                ))?
+                .query_map([chat_id], |row| {
+                    Ok(ChatFollowUp {
+                        chat_id: row.get(0)?,
+                        title: row.get(1)?,
+                        agent_name: row.get(2)?,
+                    })
+                })?
+                .collect::<Result<_, _>>()?)
+        };
+        Ok((
+            read("follows_chat_id", "chat_id")?.pop(),
+            read("chat_id", "follows_chat_id")?,
+        ))
+    }
+
+    fn last_chat_position(&self, chat_id: &str) -> Result<i64, Error> {
+        Ok(self.connection.query_row(
+            "SELECT COALESCE(MAX(position), 0) FROM chat_messages WHERE chat_id = ?1",
+            [chat_id],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// The messages and finished replies of a Chat as the person sees them, newest kept.
+    fn earlier_chat(
+        &self,
+        chat_id: &str,
+        through: i64,
+        excluded: &[String],
+    ) -> Result<Option<ContextSection>, Error> {
+        let id = format!("chat:{chat_id}:earlier");
+        if excluded.contains(&id) {
+            return Ok(None);
+        }
+        let messages = self
+            .connection
+            .prepare(&format!(
+                "SELECT m.id, m.role = 'user', m.text FROM chat_messages m
+                 WHERE m.chat_id = ?1 AND m.position <= ?2 AND m.sub_agent_id IS NULL
+                   AND m.complete = 1 AND trim(m.text) <> '' AND NOT ({QUEUED_CHAT_INPUT})
+                 ORDER BY m.position"
+            ))?
+            .query_map(params![chat_id, through], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        if messages.is_empty() {
+            return Ok(None);
+        }
+        let asked = self.chat_agent_inputs(chat_id)?;
+        let mut answering = None;
+        let mut said = Vec::new();
+        for (message_id, by_person, text) in messages {
+            if by_person {
+                answering = asked
+                    .iter()
+                    .find(|input| input.message_id == message_id)
+                    .map(|input| input.agent_name.as_str());
+                said.push(("The person", text));
+            } else {
+                said.push((answering.unwrap_or("The reply"), text));
+            }
+        }
+        let mut room = THREAD_CHARS;
+        let mut kept = Vec::new();
+        for (who, text) in said.iter().rev() {
+            let cut: String = text.chars().take(room).collect();
+            room -= cut.chars().count();
+            kept.push(format!("{who}:\n{}", quoted(&cut)));
+            if room == 0 {
+                break;
+            }
+        }
+        kept.reverse();
+        let shortened = if room == 0 {
+            ", and older text is left out"
+        } else {
+            ""
+        };
+        Ok(Some(ContextSection::new(
+            id,
+            ContextSectionKind::TaskContext,
+            format!(
+                "What was said in the Chat this one continues. You were not in it{shortened}:\
+                 \n\n{}",
+                kept.join("\n\n")
+            ),
+        )))
+    }
+}

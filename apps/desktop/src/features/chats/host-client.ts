@@ -5,6 +5,7 @@ import { z } from "zod";
 import { rawBytes } from "@/lib/api/attachments";
 import { chatFailureCodes } from "@/lib/api/bridge-failure";
 import type { BridgeCommand } from "@/lib/api/bridge-commands";
+import { sectionSchema } from "@/lib/api/agent-requests";
 import { ticketAgentsSchema } from "@/features/chats/ticket-agents";
 import { chatOverviewSchema } from "@/features/chats/chat-overview";
 import {
@@ -93,6 +94,38 @@ export type HostBridge = {
   pickFolder(): Promise<string | null>;
   saveFile(name: string): Promise<string | null>;
 };
+
+const agentChoiceSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  handle: z.string(),
+});
+
+const followedChatSchema = z.object({
+  chat_id: z.string(),
+  title: z.string(),
+  agent_name: z.string(),
+});
+
+const chatAgentsSchema = z.object({
+  follows: followedChatSchema.nullish(),
+  followed_by: z.array(followedChatSchema).optional(),
+  choices: z.array(agentChoiceSchema),
+  elsewhere: z
+    .array(agentChoiceSchema.extend({ reason: z.string() }))
+    .optional(),
+  answering: agentChoiceSchema.nullish(),
+  skipped: z
+    .array(z.object({ message_id: z.string(), excluded: z.array(z.string()) }))
+    .optional(),
+  inputs: z.array(
+    z.object({
+      message_id: z.string(),
+      agent_id: z.string(),
+      agent_name: z.string(),
+    }),
+  ),
+});
 
 export function tauriBridge(): HostBridge {
   return {
@@ -437,7 +470,7 @@ export function createHostChatClient(
         close(feed);
       };
     },
-    send: (id, text, links = [], attachments, queueEdit) =>
+    send: (id, text, links = [], attachments, queueEdit, recipient, excluded) =>
       run("chat_send", {
         chatId: id,
         text,
@@ -445,7 +478,31 @@ export function createHostChatClient(
         links,
         ...(attachments && { attachments }),
         ...(queueEdit && { queueEdit }),
+        ...(recipient && { recipient }),
+        ...(excluded?.length && { excluded }),
       }),
+    agents: async (chatId) =>
+      chatAgentsSchema.parse(await call("chat_agents", { chatId })),
+    continueChat: async (input) =>
+      createdChatSchema.parse(await call("chat_continue", { input })),
+    previewContext: async ({
+      chatId,
+      home,
+      recipient,
+      continues,
+      text,
+      links,
+    }) =>
+      z.array(sectionSchema).parse(
+        await call("chat_context_preview", {
+          ...(chatId && { chatId }),
+          ...(home && { home }),
+          ...(recipient && { recipient }),
+          ...(continues && { continues }),
+          text,
+          links,
+        }),
+      ),
     async captureAttachment(file) {
       const limit = z
         .number()
@@ -503,7 +560,15 @@ export function createHostChatClient(
           destination,
         });
     },
-    queue: (id, text, links = [], attachments, queueEdit) =>
+    queue: (
+      id,
+      text,
+      links = [],
+      attachments,
+      queueEdit,
+      recipient,
+      excluded,
+    ) =>
       run("chat_send", {
         chatId: id,
         text,
@@ -511,6 +576,8 @@ export function createHostChatClient(
         links,
         ...(attachments && { attachments }),
         ...(queueEdit && { queueEdit }),
+        ...(recipient && { recipient }),
+        ...(excluded?.length && { excluded }),
       }),
     linkedTo: async (link) =>
       z.array(chatSummarySchema).parse(await call("chat_linked_to", { link })),

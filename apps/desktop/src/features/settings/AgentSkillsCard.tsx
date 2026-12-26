@@ -399,7 +399,7 @@ export function AgentSkillsCard({
         )}
       </section>
       {load.phase !== "failed" && (
-        <SettingsSection title="Agents on this computer">
+        <SettingsSection title="Chat apps on this computer">
           {load.phase === "loading" ? (
             <SettingsList>
               {[0, 1].map((index) => (
@@ -501,7 +501,7 @@ export function AgentSkillsCard({
                 </SettingsLink>
                 {". To run these agents inside ticketd, see "}
                 <SettingsLink onClick={() => openPage("agents")}>
-                  Agents
+                  Chat apps
                 </SettingsLink>
                 .
               </SettingsListFooter>

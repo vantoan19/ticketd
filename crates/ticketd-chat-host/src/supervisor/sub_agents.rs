@@ -657,6 +657,7 @@ impl Supervisor {
             generation,
             kind: SubmissionKind::StartTurn,
             text,
+            context: Vec::new(),
             attachments: Vec::new(),
         };
         let done = self.done.clone();

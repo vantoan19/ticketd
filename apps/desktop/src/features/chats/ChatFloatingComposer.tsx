@@ -12,6 +12,7 @@ import { UserRound } from "@/lib/icons";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { ContextCount } from "@/features/chats/ChatContext";
 import { Composer } from "@/features/chats/Composer";
+import type { ComposerContext } from "@/features/chats/recipient";
 import type { ComposerMentions } from "@/features/chats/ComposerField";
 import { ComposerControls } from "@/features/chats/ComposerControls";
 import { ComposerQuotes } from "@/features/chats/ComposerQuote";
@@ -48,17 +49,24 @@ export type InspectorComposerBridge = {
     text: string,
     links: LinkRef[],
     attachments?: ChatAttachmentInput[],
+    recipient?: string,
+    excluded?: string[],
   ) => Promise<SaveResult>;
   onQueue: (
     text: string,
     links: LinkRef[],
     attachments?: ChatAttachmentInput[],
+    recipient?: string,
+    excluded?: string[],
   ) => Promise<SaveResult>;
   onStop?: (() => Promise<void> | void) | undefined;
   onChangeSetting: (
     setting: "model" | "effort" | "permission",
     value: string,
   ) => Promise<void> | void;
+  /** The saved Agents and context list of the composer this one stands in for. */
+  agents?: Pick<ComposerMentions, "agents" | "elsewhere">;
+  context?: ComposerContext | undefined;
   answering: boolean;
   answeringQuestion?: string | undefined;
   questionPending?: boolean | undefined;
@@ -261,7 +269,8 @@ export function FloatingComposerPill({
           above: <ComposerQuotes quotes={quotes} onRemove={removeQuote} />,
         })}
         {...(answeringQuestion !== undefined && { answeringQuestion })}
-        mentions={fallbackMentions}
+        mentions={{ ...fallbackMentions, ...bridge?.agents }}
+        context={bridge?.context}
         controls={(text, currentAttachments) => {
           const next = composerControls(
             chat,
@@ -276,22 +285,32 @@ export function FloatingComposerPill({
             ? { ...next, enabled: false }
             : next;
         }}
-        onSend={(text, linksToSend, attachmentsToSend) =>
+        onSend={(text, linksToSend, attachmentsToSend, ...addressed) =>
           runWithFailure(
             answering ? "send your answer" : "send the message",
             () =>
               bridge
-                ? bridge.onSend(text, linksToSend, attachmentsToSend)
+                ? bridge.onSend(
+                    text,
+                    linksToSend,
+                    attachmentsToSend,
+                    ...addressed,
+                  )
                 : submitDirect("send", text, linksToSend, attachmentsToSend),
             () => retryRef.current?.(),
           )
         }
-        onQueue={(text, linksToSend, attachmentsToSend) =>
+        onQueue={(text, linksToSend, attachmentsToSend, ...addressed) =>
           runWithFailure(
             "queue the message",
             () =>
               bridge
-                ? bridge.onQueue(text, linksToSend, attachmentsToSend)
+                ? bridge.onQueue(
+                    text,
+                    linksToSend,
+                    attachmentsToSend,
+                    ...addressed,
+                  )
                 : submitDirect("queue", text, linksToSend, attachmentsToSend),
             () => retryRef.current?.(),
           )

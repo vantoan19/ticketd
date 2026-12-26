@@ -245,7 +245,7 @@ test("Agent skills keeps installed rows and local recovery through a failed refr
   await user.click(nav.getByRole("button", { name: /^Agent skills/ }));
   const skill = await screen.findByRole("region", { name: "Skill status" });
   const agents = screen.getByRole("region", {
-    name: "Agents on this computer",
+    name: "Chat apps on this computer",
   });
   await within(skill).findByText("Installed");
   const codex = within(agents).getByRole("listitem");

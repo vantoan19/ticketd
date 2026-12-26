@@ -56,6 +56,15 @@ impl PermissionSettings {
     pub(super) fn start_with(&mut self, settings: StartSettings) {
         self.start = settings;
     }
+
+    /// The model a participant's session opens with, unless one was chosen for it;
+    /// `None` is the harness's default. What the Chat last ran with was another's.
+    pub(super) fn start_own_model(&mut self, model: Option<String>) {
+        if self.start.model.is_none() {
+            self.start.forget_recorded_model = model.is_none();
+            self.start.model = model;
+        }
+    }
 }
 
 #[derive(Default)]
