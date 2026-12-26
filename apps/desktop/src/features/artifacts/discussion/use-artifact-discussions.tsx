@@ -6,6 +6,7 @@
 import { useContext, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { IconButton } from "@/components/ui/icon-button";
 import { DiscussionPanel } from "@/features/discussions/DiscussionPanel";
 import type { Quote } from "@/features/discussions/PanelShell";
 import { formatTime } from "@/features/discussions/media-time";
@@ -102,6 +103,8 @@ export function useArtifactDiscussions({
   onReviewDraft = () => {},
   cover = null,
   narrow = false,
+  compact = false,
+  returns = true,
 }: {
   /** Null while no Artifact is open. */
   view: ArtifactView | null;
@@ -117,6 +120,10 @@ export function useArtifactDiscussions({
   cover?: ThumbSource;
   /** The panel covers the preview, so a place is picked with it away. */
   narrow?: boolean;
+  /** The button is its icon alone, where the header is short. */
+  compact?: boolean;
+  /** A tab never answers the way back from a Chat: that leads to the page. */
+  returns?: boolean;
 }) {
   const openTicket = useContext(TicketNavigation);
   const artifactId = view?.id ?? null;
@@ -205,6 +212,7 @@ export function useArtifactDiscussions({
       onPickCancel: endRelocation,
       marksTimes: true,
       keepsView: true,
+      returns,
       numberOf,
     },
     picture,
@@ -225,7 +233,7 @@ export function useArtifactDiscussions({
   const [sending, setSending] = useState<string | null>(null);
 
   // Coming back from the Chat: the version and File the pin is on are shown.
-  const back = useReturnedDiscussion(artifactId);
+  const back = useReturnedDiscussion(returns ? artifactId : null);
   const goal = items.find((item) => item.id === back)?.file?.pinned;
   const goalVersion = goal?.artifact?.version_id;
   const goalMember = goal?.artifact?.member;
@@ -462,20 +470,25 @@ export function useArtifactDiscussions({
     );
   };
 
-  const button = view && (
-    <Button
-      ref={toggle}
-      type="button"
-      variant="ghost"
-      size="control"
-      aria-pressed={open}
-      data-artifact-discussion
-      onClick={found.toggleOpen}
-    >
-      <DesktopIcon name="MessagesSquare" />
-      Discussion
-    </Button>
-  );
+  const toggleProps = {
+    ref: toggle,
+    type: "button" as const,
+    "aria-pressed": open,
+    "data-artifact-discussion": true,
+    onClick: found.toggleOpen,
+  };
+  const button =
+    view &&
+    (compact ? (
+      <IconButton label="Discussion" size="icon-compact" {...toggleProps}>
+        <DesktopIcon name="MessagesSquare" />
+      </IconButton>
+    ) : (
+      <Button variant="ghost" size="control" {...toggleProps}>
+        <DesktopIcon name="MessagesSquare" />
+        Discussion
+      </Button>
+    ));
 
   const thumbnailOf = (item: ArtifactFeedback) => (
     <ArtifactThumb

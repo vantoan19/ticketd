@@ -1,4 +1,5 @@
 import { useContext, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,
@@ -21,9 +22,11 @@ import { ArtifactDetails } from "../ArtifactDetails";
 import { ArtifactStage } from "../ArtifactStage";
 import { artifactRead, artifactVersionsRead } from "../artifact-reads";
 import { followsCurrent, typeIcons } from "../artifact-words";
+import { useArtifactDiscussions } from "../discussion/use-artifact-discussions";
 import { EarlierVersion } from "../history/EarlierVersion";
 import { tellApart } from "../history/history-words";
 import { MemberFile } from "../MemberFile";
+import { PreviewDiscussionContext } from "../preview-discussion";
 import { RefreshFailed } from "../RefreshFailed";
 import type { ViewerPlace } from "../viewer-place";
 import { ArtifactPageNavigation } from "./artifact-open";
@@ -109,9 +112,74 @@ export function ArtifactTabStage({
   const ticket = useContext(TicketNavigation);
   const plan = useContext(PlanNavigation);
   const openDocument = useContext(DocumentNavigation);
-  const [details, setDetails] = useState(false);
+  // Details and Discussion take the same place, so one is open at most.
+  const [panel, setPanel] = useState<"details" | "discussion" | null>(null);
   const [member, setMember] = useState<string | null>(null);
   const place = useRef<ViewerPlace | undefined>(undefined);
+  // A place a comment led to; `turn` opens it again after the person moved on.
+  const [shownPlace, setShownPlace] = useState<
+    ViewerPlace & { turn: number }
+  >();
+  const detailsButton = useRef<HTMLButtonElement>(null);
+
+  const section = useRef<HTMLElement>(null);
+  // What was under the panel is inert now, so focus goes into the panel.
+  useEffect(() => {
+    if (panel !== "discussion") return;
+    const open = section.current?.querySelector<HTMLElement>(
+      ":scope > .artifact-discussions",
+    );
+    if (open && !open.contains(document.activeElement)) open.focus();
+  }, [panel]);
+
+  const choose = (next: string | null) => {
+    setShownPlace(undefined);
+    onVersion(next);
+  };
+  const openPage = (more: { expanded?: boolean; choose?: boolean }) =>
+    page?.({
+      id,
+      version: version ?? null,
+      entry: place.current,
+      ...more,
+    });
+  const discussion = useArtifactDiscussions({
+    view: shown ?? null,
+    member,
+    cover: cover.value?.thumbnail ?? null,
+    open: panel === "discussion",
+    narrow: true,
+    compact: true,
+    returns: false,
+    onOpenChange: (open) => {
+      if (open) setPanel("discussion");
+      // Uncovered at once, so the button under the panel can take focus back.
+      else
+        flushSync(() => setPanel((now) => (now === "discussion" ? null : now)));
+    },
+    onOpenVersion: (artifactId, versionId) => {
+      if (artifactId !== id) page?.({ id: artifactId, version: versionId });
+      else if (shown)
+        choose(followsCurrent(shown, versionId) ? null : versionId);
+    },
+    onReviewDraft: () => openPage({ choose: true }),
+    onShowPlace: (spot) => {
+      if (!shown) return;
+      // Another version may have another primary File, so there the name is kept.
+      const primary =
+        spot.versionId === shown.version_id &&
+        shown.files.find((each) => each.primary)?.name;
+      if (spot.versionId !== shown.version_id)
+        onVersion(
+          followsCurrent(shown, spot.versionId) ? null : spot.versionId,
+        );
+      setMember(spot.member === primary ? null : spot.member);
+      const { place } = spot;
+      setShownPlace(
+        place && ((last) => ({ ...place, turn: (last?.turn ?? 0) + 1 })),
+      );
+    },
+  });
 
   const name = shown?.title;
   useEffect(() => {
@@ -128,61 +196,68 @@ export function ArtifactTabStage({
   const file = shown.files.find(
     (each) => each.name === member && !each.primary,
   );
-  const openPage = (more: { expanded?: boolean; choose?: boolean }) =>
-    page?.({
-      id,
-      version: version ?? null,
-      entry: place.current,
-      ...more,
-    });
   return (
-    <section className="artifact-tab" aria-label={shown.title}>
-      <div className="artifact-tab-bar">
-        <DesktopIcon name={typeIcons[shown.artifact_type]} />
-        <span className="artifact-tab-title truncate">{shown.title}</span>
-        <VersionMenu view={shown} onVersion={onVersion} />
-        <span className="artifact-tab-space" />
-        {page && (
-          <IconButton
-            label="Expand Artifact"
-            size="icon-compact"
-            onClick={() => openPage({ expanded: true })}
-          >
-            <DesktopIcon name="Maximize2" />
-          </IconButton>
-        )}
-        <IconButton
-          label="Artifact details"
-          size="icon-compact"
-          aria-pressed={details}
-          onClick={() => setDetails(!details)}
-        >
-          <DesktopIcon name="PanelRight" />
-        </IconButton>
+    <section ref={section} className="artifact-tab" aria-label={shown.title}>
+      <div className="artifact-tab-under" inert={panel !== null}>
+        <div className="artifact-tab-bar">
+          <DesktopIcon name={typeIcons[shown.artifact_type]} />
+          <span className="artifact-tab-title truncate">{shown.title}</span>
+          <VersionMenu view={shown} onVersion={choose} />
+          <span className="artifact-tab-space" />
+          <span className="artifact-tab-actions">
+            {page && (
+              <IconButton
+                label="Expand Artifact"
+                size="icon-compact"
+                onClick={() => openPage({ expanded: true })}
+              >
+                <DesktopIcon name="Maximize2" />
+              </IconButton>
+            )}
+            {discussion.button}
+            <IconButton
+              ref={detailsButton}
+              label="Artifact details"
+              size="icon-compact"
+              aria-pressed={panel === "details"}
+              onClick={() => setPanel(panel === "details" ? null : "details")}
+            >
+              <DesktopIcon name="PanelRight" />
+            </IconButton>
+          </span>
+        </div>
+        {view.failure && <RefreshFailed onRetry={() => void view.retry()} />}
+        <EarlierVersion
+          view={shown}
+          narrow={false}
+          historyOpen={false}
+          onVersion={choose}
+          onDialog={() => openPage({ choose: true })}
+          onChoose={page ? () => openPage({ choose: true }) : undefined}
+        />
+        <PreviewDiscussionContext.Provider value={discussion.preview}>
+          <div className="artifact-tab-stage">
+            {file ? (
+              <MemberFile
+                view={shown}
+                file={file}
+                onBack={() => setMember(null)}
+              />
+            ) : (
+              <ArtifactStage
+                view={shown}
+                expanded={false}
+                entry={shownPlace}
+                onPlace={(at) => {
+                  place.current = at;
+                }}
+              />
+            )}
+          </div>
+        </PreviewDiscussionContext.Provider>
       </div>
-      {view.failure && <RefreshFailed onRetry={() => void view.retry()} />}
-      <EarlierVersion
-        view={shown}
-        narrow={false}
-        historyOpen={false}
-        onVersion={onVersion}
-        onDialog={() => openPage({ choose: true })}
-        onChoose={page ? () => openPage({ choose: true }) : undefined}
-      />
-      <div className="artifact-tab-stage">
-        {file ? (
-          <MemberFile view={shown} file={file} onBack={() => setMember(null)} />
-        ) : (
-          <ArtifactStage
-            view={shown}
-            expanded={false}
-            onPlace={(at) => {
-              place.current = at;
-            }}
-          />
-        )}
-      </div>
-      {details && (
+      {discussion.panel}
+      {panel === "details" && (
         <ArtifactDetails
           view={shown}
           cover={cover.value?.thumbnail ?? null}
@@ -196,11 +271,14 @@ export function ArtifactTabStage({
           }}
           onKeepOpen={() => {}}
           onMember={setMember}
-          onVersion={onVersion}
+          onVersion={choose}
           onHistory={() => openPage({ choose: true })}
           onRetry={() => void view.retry()}
           narrow
-          onClose={() => setDetails(false)}
+          onClose={() => {
+            flushSync(() => setPanel(null));
+            detailsButton.current?.focus();
+          }}
         />
       )}
     </section>
