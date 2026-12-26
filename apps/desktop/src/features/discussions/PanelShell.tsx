@@ -1,10 +1,13 @@
 /** The panel's frame and the quote a discussion is on, shared by each of its views. */
+import { Button } from "@/components/ui/button";
 import type { ReactNode } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 
 export type PanelChrome = {
   back: ReactNode;
+  /** Goes to the list from a menu, where the header draws no way back. */
+  all?: (() => void) | undefined;
   onClose: () => void;
   /** What went wrong with the source's list or the last write. */
   failure: ReactNode;
@@ -24,6 +27,18 @@ export function PanelShell({
   return (
     <>
       <header className="discussion-bar">
+        {/* Shown only where the panel lies over its source. */}
+        <span className="discussion-source-back">
+          <Button
+            type="button"
+            variant="ghost-foreground"
+            size="control"
+            onClick={chrome.onClose}
+          >
+            <DesktopIcon name="ArrowLeft" />
+            Source
+          </Button>
+        </span>
         {chrome.back}
         <h2>Discussion</h2>
         <div className="discussion-bar-actions">
@@ -53,7 +68,7 @@ export type Quote = {
   label: string;
   /** The words themselves; nothing for a whole source. */
   text?: string | undefined;
-  /** The text names a place, such as a time, so it takes no quote marks. */
+  /** `text` names what is discussed, so it is not set in quotation marks. */
   plain?: boolean | undefined;
   /** The words are no longer where they were. */
   lost?: boolean | undefined;
@@ -64,35 +79,47 @@ export type Quote = {
 export function QuoteHeader({
   quote,
   aside,
+  jump,
 }: {
   quote: Quote;
   /** Beside the quote: what goes with the next message. */
   aside?: ReactNode;
+  /** Drawn where the quote's arrow stands, for a quote that leads elsewhere. */
+  jump?: { label: string; run: () => void } | null | undefined;
 }) {
   const words = (
-    <>
+    <span className="discussion-quote-words">
       <span className="discussion-muted">{quote.label}</span>
-      {quote.text &&
-        (quote.plain ? <span>{quote.text}</span> : <q>{quote.text}</q>)}
-    </>
+      {quote.text && (
+        <span className="discussion-quoted">
+          {quote.plain ? quote.text : `“${quote.text}”`}
+        </span>
+      )}
+    </span>
   );
+  const arrow = <DesktopIcon name="ArrowLeft" size={15} />;
   return (
     <div className="discussion-quote-row">
-      {quote.onShow ? (
-        <button
-          type="button"
-          className="discussion-quote"
-          data-lost={quote.lost || undefined}
-          aria-label="Show passage"
-          onClick={quote.onShow}
-        >
-          {words}
-        </button>
-      ) : (
-        <div className="discussion-quote" data-lost={quote.lost || undefined}>
-          {words}
-        </div>
-      )}
+      <div className="discussion-quote-box" data-lost={quote.lost || undefined}>
+        {quote.onShow ? (
+          <button
+            type="button"
+            className="discussion-quote"
+            aria-label="Show passage"
+            onClick={quote.onShow}
+          >
+            {words}
+            {!jump && <span className="discussion-jump">{arrow}</span>}
+          </button>
+        ) : (
+          <div className="discussion-quote">{words}</div>
+        )}
+        {jump && (
+          <IconButton label={jump.label} size="icon-control" onClick={jump.run}>
+            {arrow}
+          </IconButton>
+        )}
+      </div>
       {aside}
     </div>
   );

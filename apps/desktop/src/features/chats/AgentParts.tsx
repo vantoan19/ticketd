@@ -1,4 +1,6 @@
 /** How a saved Agent is named on the messages of a Chat. */
+import { SOURCE_WORDS } from "@/features/discussions/open-source";
+import { useAskedPlace } from "@/features/chats/use-agent-records";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { ReactNode } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -47,11 +49,16 @@ export function MessageRecipient({
 
 /** What one message supplied to the Agent it was for, folded. */
 export function MessageReferenceList({ messageId }: { messageId: string }) {
-  const { agents, references } = useAgentChat();
+  const { agents, references, discussionId } = useAgentChat();
+  const place = useAskedPlace(discussionId);
   const sent = references?.get(messageId);
   if (!sent?.items.length) return null;
   const name = agents?.get(sent.agent_id)?.name ?? "The Agent";
   const source = sent.items.filter((item) => item.kind === "task_context");
+  // The person can send a message without the passage.
+  const passageSent = source.some((item) =>
+    item.section_id.endsWith(":passage"),
+  );
   const line = (item: MessageReference) =>
     item.kind === "memory"
       ? {
@@ -60,7 +67,7 @@ export function MessageReferenceList({ messageId }: { messageId: string }) {
         }
       : {
           label: "Instructions",
-          words: `${name}’s instructions and preferences`,
+          words: `From ${name}`,
         };
   return (
     <details className="agent-references">
@@ -69,12 +76,22 @@ export function MessageReferenceList({ messageId }: { messageId: string }) {
         <span>Message references</span>
         <DesktopIcon name="ChevronDown" size={14} />
       </summary>
-      {source.length > 0 && (
-        <div>
-          <strong>From the source</strong> · {source.length}{" "}
-          {source.length === 1 ? "part" : "parts"}
-        </div>
-      )}
+      {source.length > 0 &&
+        (place?.passage && passageSent ? (
+          <div>
+            <strong>
+              {place.title ??
+                place.ticket_reference ??
+                SOURCE_WORDS[place.source.kind].name}
+            </strong>{" "}
+            · “{place.passage}”
+          </div>
+        ) : (
+          <div>
+            <strong>From the source</strong> · {source.length}{" "}
+            {source.length === 1 ? "part" : "parts"}
+          </div>
+        ))}
       {sent.items
         .filter((item) => item.kind !== "task_context")
         .map((item) => (

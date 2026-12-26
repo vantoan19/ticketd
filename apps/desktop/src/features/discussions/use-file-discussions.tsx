@@ -131,7 +131,11 @@ export function useFileDiscussions({
     if (!pinned) return { label: "Discussion", text: words, lost: moved(item) };
     // Words are filed under their place; a place with none is quoted by name.
     return {
-      label: words ? regionName(item) : pinned.filename,
+      label: moved(item)
+        ? "Original passage"
+        : words
+          ? regionName(item)
+          : pinned.filename,
       text: words || `${regionName(item)} · ${pinned.filename}`,
       lost: moved(item),
     };
@@ -155,7 +159,7 @@ export function useFileDiscussions({
             onViewRevision && (
               <Button
                 type="button"
-                variant="paper"
+                variant="edge"
                 size="control"
                 onClick={() => {
                   if (pinned.revision_id) onViewRevision(pinned.revision_id);
@@ -170,14 +174,9 @@ export function useFileDiscussions({
               {preview.controls}
               <Button
                 type="button"
-                variant="paper"
+                variant="edge"
                 size="control"
                 disabled={!to}
-                title={
-                  to
-                    ? undefined
-                    : `Pick a ${picture ? "region" : places === "media" ? "time" : "place"} first`
-                }
                 onClick={() => {
                   if (to) move(item, to);
                 }}
@@ -190,7 +189,7 @@ export function useFileDiscussions({
               </Button>
               <Button
                 type="button"
-                variant="ghost"
+                variant="edge"
                 size="control"
                 onClick={() => move(item, WHOLE)}
               >
@@ -207,7 +206,7 @@ export function useFileDiscussions({
     if (!anchor) return null;
     const pinned = anchor.pinned;
     return (
-      <div className="document-discussions-target">
+      <div className="document-discussions-target discussion-location">
         {anchor.original.filename !== pinned.filename && (
           <span className="discussion-muted">
             First pinned on {anchor.original.filename}
@@ -222,6 +221,10 @@ export function useFileDiscussions({
           >
             Show region
           </Button>
+        )}
+        {/* "Original passage" heads the quote, so the place is named here. */}
+        {moved(item) && placeWords(pinned.locator) && (
+          <span className="discussion-muted">{placeName(pinned.locator)}</span>
         )}
         {preview.reference(item)}
         {/* A discussion that moved has the controls, which say it already. */}

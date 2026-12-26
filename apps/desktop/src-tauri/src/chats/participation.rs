@@ -308,7 +308,7 @@ impl Chats {
             .workspace()
             .and_then(|mut workspace| Ok(workspace.publish_agent_answers()?));
         if let Err(error) = published {
-            tracing::warn!(error_code = error.code, "could not publish Agent answers");
+            tracing::warn!(error_kind = error.code, "could not publish Agent answers");
         }
     }
 }

@@ -135,7 +135,13 @@ export function DiscussionPanel({
       {shown ? (
         // Each discussion keeps its own state.
         <div className="discussion-view" key={shown.id}>
-          {thread(shown, chrome)}
+          {thread(
+            shown,
+            // The only discussion needs no arrow to a list of one.
+            items.length > 1 || indexed
+              ? chrome
+              : { ...chrome, back: false, all: () => onView("list") },
+          )}
         </div>
       ) : list && ownList ? (
         <PanelShell chrome={{ ...chrome, back: false }} footer={ownList.footer}>

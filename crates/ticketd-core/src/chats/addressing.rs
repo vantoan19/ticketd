@@ -355,6 +355,20 @@ impl Workspace {
             .collect::<Result<_, _>>()?)
     }
 
+    /// Whether what the participant's session holds is unknown, as after a restore.
+    pub(crate) fn chat_session_unknown(
+        &self,
+        chat_id: &str,
+        participant: &str,
+    ) -> Result<bool, Error> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM chat_session_resets
+             WHERE chat_id = ?1 AND participant = ?2 AND receipt_rowid = ?3)",
+            params![chat_id, participant, UNKNOWN_SESSION],
+            |row| row.get(0),
+        )?)
+    }
+
     /// The person's words of a saved input.
     pub(crate) fn chat_input_text(&self, message_id: &str) -> Result<String, Error> {
         super::read_message(&self.connection, message_id)?
@@ -419,6 +433,27 @@ impl Workspace {
     ) -> Result<ChatSettledResult, Error> {
         self.read(|workspace| settled(&workspace.connection, chat_id, message_id))
     }
+}
+
+/// Marks, in `chat_session_resets`, a session that must be replaced before its next use.
+const UNKNOWN_SESSION: i64 = -1;
+
+/// After a restore the receipts may be older than the sessions they describe, so no
+/// participant's session is resumed: a fact it was told since could still be in it.
+pub(crate) fn forget_restored_sessions(connection: &Connection) -> Result<(), Error> {
+    for table in ["chat_session_participants", "chat_session_resets"] {
+        if !crate::backup::table_exists(connection, table)? {
+            return Ok(());
+        }
+    }
+    connection.execute(
+        "INSERT INTO chat_session_resets (chat_id, participant, receipt_rowid)
+         SELECT DISTINCT chat_id, participant, ?1 FROM chat_session_participants
+         WHERE participant NOT LIKE '%#retired'
+         ON CONFLICT (chat_id, participant) DO UPDATE SET receipt_rowid = excluded.receipt_rowid",
+        [UNKNOWN_SESSION],
+    )?;
+    Ok(())
 }
 
 pub(super) fn participant(connection: &Connection, chat_id: &str) -> Result<Option<String>, Error> {

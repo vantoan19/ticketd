@@ -31,8 +31,10 @@ import type { OpenAgents } from "@/features/agents/route";
 import { MemoryForm } from "@/features/agents/MemoryForm";
 import { HomeSuggestions } from "@/features/agents/MemoryList";
 import { ChatDetail } from "@/features/chats/ChatDetail";
+import { useChatClient } from "@/features/chats/client";
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import { NewChat } from "@/features/chats/NewChat";
+import { useChatAgents } from "@/features/chats/use-chat-agents";
 import {
   describeFailure,
   type FailureDescription,
@@ -47,6 +49,26 @@ type Over =
   | { kind: "earlier"; chatId: string };
 
 const ignore = () => {};
+
+/** What other Agents asked in this Home Chat offered to remember. */
+function GuestSuggestions({
+  chatId,
+  homeId,
+  projects,
+}: {
+  chatId: string;
+  homeId: string;
+  projects?: readonly Project[] | undefined;
+}) {
+  const inputs = useChatAgents(useChatClient(), chatId, "")?.inputs ?? [];
+  const guests = new Map(
+    inputs.map((input) => [input.agent_id, input.agent_name]),
+  );
+  guests.delete(homeId);
+  return [...guests].map(([id, name]) => (
+    <HomeSuggestions key={id} agentId={id} name={name} projects={projects} />
+  ));
+}
 
 /**
  * One Agent's Home: its ongoing Chat, New Chat until the first message starts
@@ -84,8 +106,8 @@ export function HomePane({
   useEffect(load, [load]);
   useOnWorkspaceChange(load);
 
-  if (failure) return <FailureState failure={failure} onRetry={load} />;
-  if (!home) return null;
+  if (!home)
+    return failure ? <FailureState failure={failure} onRetry={load} /> : null;
 
   const head = (
     <IconButton label="Back to Agents" onClick={onBack}>
@@ -110,6 +132,7 @@ export function HomePane({
         agents={agents ?? [agent]}
         current={agent}
         onSwitch={(other) => go({ page: "home", agentId: other.id })}
+        onNew={() => go({ page: "new" })}
       />
     </div>
   );
@@ -179,8 +202,8 @@ export function HomePane({
             <h2>Start a new Home Chat?</h2>
             <p>
               It runs with {harnessName(agent.runs_with.harness)} and carries
-              {agent.name}’s instructions and preferences. This conversation
-              stays behind, readable under Earlier Home Chats.
+              the instructions and preferences of {agent.name}. This
+              conversation stays behind, readable under Earlier Home Chats.
             </p>
             {agent.instructions && (
               <pre className="agent-carried">{agent.instructions}</pre>
@@ -239,6 +262,9 @@ export function HomePane({
       focusRequest={false}
       notice={
         <>
+          {failure && (
+            <FailureAlert size="compact" failure={failure} onRetry={load} />
+          )}
           {moved && (
             <span>
               {agent.name} now runs with {harnessName(agent.runs_with.harness)}.
@@ -255,6 +281,11 @@ export function HomePane({
           <HomeSuggestions
             agentId={agent.id}
             name={agent.name}
+            projects={projects}
+          />
+          <GuestSuggestions
+            chatId={home.chat_id}
+            homeId={agent.id}
             projects={projects}
           />
         </>
@@ -328,7 +359,7 @@ function HomeMenu({
           projects={projects}
           onCancel={() => setRemembering(false)}
           onSave={(text, scope) =>
-            void memoryClient.save(agentId, { text, scope, source: null }).then(
+            memoryClient.save(agentId, { text, scope, source: null }).then(
               () => {
                 setFailure(null);
                 setRemembering(false);

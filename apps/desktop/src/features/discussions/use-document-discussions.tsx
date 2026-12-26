@@ -17,7 +17,7 @@ import { AskComposer } from "./AskComposer";
 import { DiscussionIndex } from "./DiscussionIndex";
 import { quotedWords } from "./row-words";
 import { DiscussionPanel, type PanelView } from "./DiscussionPanel";
-import { useKept } from "./kept";
+import { unlessSent, useKept } from "./kept";
 import {
   headingOf,
   showPassage,
@@ -191,6 +191,7 @@ export function useDiscussions({
     load,
     reloadKey,
     beforeWrite,
+    returning: back,
   });
 
   // Where showing a discussion last left the selection.
@@ -247,7 +248,7 @@ export function useDiscussions({
     [items, starting],
   );
   useMarks(root, marked, surface.elementOf);
-  const chips = useChips(root, marked, surface.elementOf);
+  const chips = useChips(root, marked, surface.elementOf, surface.inlineCounts);
 
   // Coming back from the Chat: the panel opens at the passage it is about.
   if (back && back !== focus) {
@@ -282,8 +283,8 @@ export function useDiscussions({
       },
     );
     if (saved) {
-      setDraft("");
-      setTarget(null);
+      // Words typed since keep their place.
+      if (!setDraft(unlessSent(words))) setTarget(null);
       setView(made);
     }
     return saved;
@@ -307,8 +308,8 @@ export function useDiscussions({
       },
     );
     if (sent) {
-      setDraft("");
-      setTarget(null);
+      // Words typed since keep their place.
+      if (!setDraft(unlessSent(words))) setTarget(null);
       setView(made);
     }
     return sent;
@@ -334,8 +335,8 @@ export function useDiscussions({
     <Button
       ref={toggle}
       type="button"
-      variant="ghost"
-      size={compact ? "compact" : "sm"}
+      variant="ghost-foreground"
+      size={compact ? "compact" : "control"}
       aria-pressed={open}
       aria-label={unresolved ? `Discussion (${count})` : "Discussion"}
       onClick={() => {
@@ -357,6 +358,7 @@ export function useDiscussions({
           item.source.kind === "ticket_update"
             ? "Whole update"
             : `Whole ${whole}`,
+        plain: true,
       };
     const gone = state.state === "ambiguous" || state.state === "missing";
     return {
@@ -385,6 +387,7 @@ export function useDiscussions({
           : {
               label: title,
               text: elsewhere ? "Whole update" : `Whole ${whole}`,
+              plain: true,
             }
       }
       clear={
@@ -413,6 +416,7 @@ export function useDiscussions({
           onComment={start}
           onAsk={ask}
           contextSlot={contextSlot}
+          about={{ title, text: target?.selection?.quote }}
         />
       )}
     />
@@ -446,6 +450,7 @@ export function useDiscussions({
           }
           whole={whole}
           quote={quoteOf(item)}
+          title={title}
           reloadKey={`${threadKey}:${revision}`}
           write={write}
           onResolved={() => {
@@ -492,7 +497,7 @@ export function useDiscussions({
             variant="ghost"
             size="control"
             aria-pressed={resolved}
-            onClick={() => setResolved((value) => !value)}
+            onClick={() => setResolved(!resolved)}
           >
             Show resolved
           </Button>
@@ -504,6 +509,7 @@ export function useDiscussions({
     <PassageChips
       root={root}
       chips={chips}
+      inline={surface.inlineCounts ?? false}
       onOpen={(id) => {
         const item = items.find((candidate) => candidate.id === id);
         if (item) openItem(item);
@@ -511,5 +517,27 @@ export function useDiscussions({
     />
   );
 
-  return { button, panel, index, marks, comment };
+  /** The discussion on the whole record, or the box that starts it. */
+  const onWhole = items.find(
+    (item) =>
+      !item.anchor &&
+      !item.resolved_at &&
+      !!source &&
+      sameSource(item.source, source),
+  );
+  const openWhole = () => {
+    if (onWhole) return openItem(onWhole);
+    setTarget(null);
+    setView("new");
+    setOpen(true);
+  };
+
+  return {
+    button,
+    panel,
+    index,
+    marks,
+    comment,
+    openWhole: source && (!readOnly || onWhole) ? openWhole : null,
+  };
 }

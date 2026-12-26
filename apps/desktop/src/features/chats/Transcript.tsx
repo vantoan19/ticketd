@@ -3,6 +3,8 @@ import {
   useCanSendQueued,
 } from "@/features/chats/recipient-context";
 import { useAgentChat } from "@/features/chats/agent-chat-context";
+import { AgentResults } from "@/features/chats/AgentResults";
+import { AgentReplyMenu } from "@/features/chats/AgentReplyMenu";
 import { AdviceFold } from "@/features/chats/AdviceFold";
 import {
   AgentAuthor,
@@ -434,7 +436,7 @@ function UserMessage({
   const { opening, waiting, harness, interruptsTools, chat } =
     useContext(UserMessageContext);
   const asked = useAskedAgent(item.id);
-  const { homeAgentId } = useAgentChat();
+  const { homeAgentId, paused } = useAgentChat();
   const named = asked && asked.id !== homeAgentId ? asked : undefined;
   const canSendNow = useCanSendQueued(chat);
   // An unsent message is still in the queue: its actions act on it there, so
@@ -459,8 +461,9 @@ function UserMessage({
   ];
   const openFile: OpenChatFile = (target, opener) =>
     preview?.(target, opener, messageFiles);
+  // A paused discussion's card says what became of the message.
   const caption =
-    opening && item.delivery === "sending"
+    paused || (opening && item.delivery === "sending")
       ? ""
       : waiting.has(item.id)
         ? steerCaption(harness, interruptsTools)
@@ -714,7 +717,41 @@ function ReplyActions({
   actions: TranscriptActions;
 }) {
   const quoteTarget = useContext(ChatQuoteContext);
+  const agent = useAgentChat();
   if (item.state !== "complete") return null;
+  const quote =
+    !readOnly && quoteTarget
+      ? () =>
+          addQuote(quoteTarget.chatId, {
+            source: quoteTarget.source,
+            text: item.text.trim(),
+            record: null,
+          })
+      : undefined;
+  // An Agent's own Chat keeps an answer's actions behind one control.
+  if (agent.discussion || agent.homeAgentId) {
+    const { results } = agent;
+    const menu = (
+      <AgentReplyMenu
+        text={item.text}
+        onSave={readOnly ? undefined : () => actions.saveAsDocument(item)}
+        onQuote={quote}
+      />
+    );
+    return results?.answerId === item.id ? (
+      <AgentResults
+        discussionId={results.discussionId}
+        conclusion={item.text}
+        readOnly={readOnly}
+        onReview={results.open}
+        onOpenTicket={results.openTicket}
+      >
+        {menu}
+      </AgentResults>
+    ) : (
+      menu
+    );
+  }
   return (
     <div className="turn-actions-bar">
       <CopyButton
@@ -735,18 +772,8 @@ function ReplyActions({
           <span className="chat-turn-save-compact">Save Document</span>
         </Button>
       )}
-      {!readOnly && quoteTarget && (
-        <Button
-          variant="ghost"
-          size="compact-caption"
-          onClick={() =>
-            addQuote(quoteTarget.chatId, {
-              source: quoteTarget.source,
-              text: item.text.trim(),
-              record: null,
-            })
-          }
-        >
+      {quote && (
+        <Button variant="ghost" size="compact-caption" onClick={quote}>
           <MessageSquare aria-hidden /> Quote
         </Button>
       )}
@@ -1831,7 +1858,14 @@ const TurnView = memo(function TurnView({
 }) {
   const density = useTranscriptDetail();
   const answering = useAskedAgent(...turn.ids);
-  const { adviceByAnswer, onAdviceChange = noop } = useAgentChat();
+  const {
+    adviceByAnswer,
+    onAdviceChange = noop,
+    discussion,
+    paused,
+  } = useAgentChat();
+  // An answer cut off before a word has no author to name: the card speaks.
+  const cut = discussion && paused === "Interrupted" && !turn.final;
   const asked = turn.ids
     .map((id) => adviceByAnswer?.get(id))
     .find((found) => found !== undefined);
@@ -1974,11 +2008,12 @@ const TurnView = memo(function TurnView({
     // One unit includes work, the response, changes, and its action row.
     <div
       className="chat-turn-unit"
-      data-agent={answering ? "" : undefined}
+      data-agent={answering && !cut ? "" : undefined}
+      data-cut={cut ? "" : undefined}
       data-chat-jump={turn.key}
       data-seen={turn.ids.at(-1)}
     >
-      {answering && (
+      {answering && !cut && (
         <AgentAuthor agent={answering} time={<TurnTime turn={turn} />} />
       )}
       {answering && asked && (
@@ -2085,6 +2120,10 @@ const TurnView = memo(function TurnView({
             })}
           />
         </div>
+      )}
+      {/* An answer that broke partway says so where its words end. */}
+      {discussion && turn.final && turn.marker?.reason === "failed" && (
+        <p className="agent-cut-line">The answer stops here.</p>
       )}
       <TurnArtifactCards
         chatId={chatId}

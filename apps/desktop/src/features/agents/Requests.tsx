@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { ShellLeading } from "@/components/ui/list-header";
 import { LoadingRows } from "@/components/ui/loading-rows";
 import {
   Select,
@@ -11,7 +12,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Spinner } from "@/components/ui/spinner";
 import { StatusDot } from "@/components/ui/status-dot";
+import { Tooltip } from "@/components/ui/tooltip";
 import { elapsed, type AgentItem } from "@/features/agents/activity";
 import { AgentFace } from "@/features/agents/AgentFace";
 import type { Agent } from "@/features/agents/client";
@@ -23,6 +26,8 @@ import { compactAgo } from "@/lib/format";
 
 const RECENT = 20;
 const EVERY = "all";
+/** A longer list is worked through here: rows show state and age, and approvals are answered in place. */
+export const LONG_LIST = 8;
 
 /** What Agents wait for from the person, and what they finished lately. */
 export function Requests({
@@ -36,19 +41,50 @@ export function Requests({
 }) {
   const { activity, known, failure, chatsFailure, retry } = useAgentActivity();
   const only = agents.find((agent) => agent.id === route.agentId);
-  const items = [...activity.values()]
+  const listed = [...activity.values()]
     .flatMap((entry) => entry.items)
-    .filter((item) => !only || item.agentId === only.id)
     .filter((item) => item.group !== "waiting")
     .sort((left, right) => right.at.localeCompare(left.at));
-  const groups = [
-    { label: "Needs you", rows: items.filter((i) => i.group === "needs") },
-    { label: "Working", rows: items.filter((i) => i.group === "working") },
-    {
-      label: "Recent",
-      rows: items.filter((i) => i.group === "recent").slice(0, RECENT),
-    },
-  ].filter((group) => group.rows.length > 0);
+  // Chosen once, when the lists arrive: answering must not rearrange the page.
+  const [long, setLong] = useState<boolean>();
+  if (long === undefined && known)
+    setLong(
+      listed.filter((item) => item.group !== "recent").length +
+        Math.min(RECENT, listed.filter((i) => i.group === "recent").length) >
+        LONG_LIST,
+    );
+  const busy = long ?? false;
+  const items = listed.filter((item) => !only || item.agentId === only.id);
+  const finished = items.filter((i) => i.group === "recent").slice(0, RECENT);
+  const today = new Date().toDateString();
+  const isToday = (item: AgentItem) =>
+    new Date(item.at).toDateString() === today;
+  const groups = (
+    busy
+      ? [
+          {
+            label: "Needs you",
+            rows: items.filter((i) => i.group === "needs"),
+          },
+          {
+            // The longest running first.
+            label: "Working",
+            rows: items.filter((i) => i.group === "working").reverse(),
+          },
+          { label: "Answered today", rows: finished.filter(isToday) },
+          { label: "Earlier", rows: finished.filter((i) => !isToday(i)) },
+        ]
+      : [
+          {
+            label: "Needs you",
+            rows: items.filter((i) => i.group === "needs"),
+          },
+          {
+            label: "Recent",
+            rows: items.filter((i) => i.group !== "needs").slice(0, RECENT),
+          },
+        ]
+  ).filter((group) => group.rows.length > 0);
   const shown = groups.flatMap((group) => group.rows);
   const keyOf = (item: AgentItem) => `${item.agentId}:${item.chatId}`;
   const chosen = shown.find((item) => keyOf(item) === route.requestId);
@@ -57,16 +93,39 @@ export function Requests({
   const [held, setHeld] = useState<string>();
   const open = chosen ?? shown.find((item) => keyOf(item) === held) ?? shown[0];
   if (known && open && keyOf(open) !== held) setHeld(keyOf(open));
-  const now = useNow(groups.some((group) => group.label === "Working"));
+  const now = useNow(busy && items.some((item) => item.group === "working"));
   const filter = only ? { agentId: only.id } : {};
+  // What was just answered, and the request the page opened after it.
+  const [sent, setSent] = useState<{
+    said: string;
+    next: string | undefined;
+  }>();
+  const needs = items.filter((item) => item.group === "needs");
+  function answered(item: AgentItem, choice: string) {
+    // The next one that needs the person, below first. The last answer stays.
+    const at = needs.indexOf(item);
+    const after = needs[at + 1] ?? needs[at - 1];
+    const next = after && keyOf(after);
+    setSent({ said: `Sent “${choice}” for ${item.title}.`, next });
+    if (next) go({ page: "requests", ...filter, requestId: next });
+  }
   const face = new Map(agents.map((agent) => [agent.id, agent]));
   const problem = failure ?? chatsFailure;
 
   return (
-    <div className="agent-requests" data-chosen={chosen ? "" : undefined}>
+    <div
+      className="agent-requests"
+      data-busy={busy ? "" : undefined}
+      data-chosen={chosen ? "" : undefined}
+    >
+      <p className="sr-only" role="status">
+        {sent?.said}
+      </p>
       <section className="agent-request-list" aria-label="Agent requests">
         <header className="agent-bar">
-          <DesktopIcon name="MessagesSquare" />
+          {/* The way back to the sidebar where it is hidden. */}
+          <ShellLeading navOnly />
+          {!busy && <DesktopIcon name="MessagesSquare" />}
           <strong>Agent requests</strong>
           <div className="agent-bar-actions">
             <Button
@@ -75,11 +134,15 @@ export function Requests({
               onClick={() => go({ page: "directory" })}
             >
               Agents
-              <DesktopIcon name="ChevronRight" data-icon="inline-end" />
+              <DesktopIcon
+                name="ChevronRight"
+                size={busy ? 16 : 14}
+                data-icon="inline-end"
+              />
             </Button>
           </div>
         </header>
-        <div className="agent-scroll">
+        <div className="agent-request-scroll">
           <Select
             value={only?.id ?? EVERY}
             onValueChange={(value) =>
@@ -105,13 +168,11 @@ export function Requests({
               ))}
             </SelectContent>
           </Select>
-          {problem && (
-            <FailureAlert size="compact" failure={problem} onRetry={retry} />
-          )}
+          {problem && <FailureAlert failure={problem} onRetry={retry} />}
           {!known && !problem && <LoadingRows kind="side" />}
           {groups.map((group) => (
-            <section key={group.label}>
-              <h2 className="agent-group-head">
+            <section key={group.label} className="agent-request-group">
+              <h2>
                 {group.label} <span>{group.rows.length}</span>
               </h2>
               <ul aria-label={group.label}>
@@ -119,19 +180,21 @@ export function Requests({
                   const agent = face.get(item.agentId);
                   return (
                     agent && (
-                      <li key={`${item.agentId}:${item.chatId}`}>
+                      <li key={keyOf(item)}>
                         <RequestRow
                           agent={agent}
                           item={item}
+                          busy={busy}
                           clock={now}
                           current={item === open}
-                          onOpen={() =>
+                          onOpen={() => {
+                            setSent(undefined);
                             go({
                               page: "requests",
                               ...filter,
-                              requestId: `${item.agentId}:${item.chatId}`,
-                            })
-                          }
+                              requestId: keyOf(item),
+                            });
+                          }}
                         />
                       </li>
                     )
@@ -151,10 +214,13 @@ export function Requests({
       </section>
       {open && face.has(open.agentId) ? (
         <RequestDetail
-          key={`${open.agentId}:${open.chatId}`}
+          key={keyOf(open)}
           agent={face.get(open.agentId) as Agent}
           item={open}
+          busy={busy}
           go={go}
+          arrived={sent?.next === keyOf(open)}
+          onAnswered={(choice) => answered(open, choice)}
           onBack={() => go({ page: "requests", ...filter })}
         />
       ) : (
@@ -175,12 +241,14 @@ export function Requests({
 function RequestRow({
   agent,
   item,
+  busy,
   clock,
   current,
   onOpen,
 }: {
   agent: Agent;
   item: AgentItem;
+  busy: boolean;
   clock: number;
   current: boolean;
   onOpen: () => void;
@@ -194,33 +262,50 @@ function RequestRow({
       onClick={onOpen}
     >
       <AgentFace agent={agent} />
-      <span className="agent-row-text">
-        <strong>{item.title}</strong>
+      <span className="agent-request-text">
+        <Tooltip content={item.title} overflowOnly focusTarget={rowOf}>
+          <strong>{item.title}</strong>
+        </Tooltip>
         <small>
-          {item.group === "needs" && <StatusDot tone="attention" />}
-          {item.unseen && item.group === "recent" && (
-            <StatusDot tone="unread" />
-          )}
-          {working && (
-            <span className="agent-spin animate-spin">
-              <DesktopIcon name="LoaderCircle" size={14} />
+          {busy && item.group === "needs" && <StatusDot tone="attention" />}
+          {busy && working && (
+            <span className="agent-request-spin">
+              <Spinner size={12} />
             </span>
           )}
-          <span className="agent-cut">{requestLine(item)}</span>
+          {busy ? requestLine(item) : `${stateWord(item)} · @${agent.handle}`}
         </small>
       </span>
-      <span className="sr-only">@{agent.handle}</span>
-      <time dateTime={item.at}>
-        {working ? elapsed(item.at, clock) : compactAgo(item.at)}
-      </time>
+      {busy ? (
+        <>
+          <span className="sr-only">@{agent.handle}</span>
+          <time dateTime={item.at}>
+            {working
+              ? elapsed(item.at, clock).split(" ")[0]
+              : compactAgo(item.at)}
+          </time>
+        </>
+      ) : (
+        <span className="agent-request-mark">
+          <DesktopIcon name="ChevronRight" size={14} />
+        </span>
+      )}
     </button>
   );
+}
+
+function rowOf(name: HTMLElement) {
+  return name.closest("button");
+}
+
+function stateWord(item: AgentItem) {
+  return item.group === "recent" && item.unseen ? "Unread reply" : item.state;
 }
 
 function requestLine(item: AgentItem) {
   if (item.group === "needs")
     return item.state === "Question" && item.detail ? item.detail : item.state;
-  return [item.state, item.group === "working" ? item.detail : null]
+  return [stateWord(item), item.group === "working" ? item.detail : null]
     .filter(Boolean)
     .join(" · ");
 }

@@ -43,6 +43,7 @@ const asked = (
       chat_id: chatId,
       state,
       resumable: false,
+      paused: false,
       ...more,
     },
     question: "Is this safe?",

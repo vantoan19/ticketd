@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { RadioGroup } from "radix-ui";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -24,14 +24,16 @@ import {
 } from "@/features/agents/client";
 import { FACE_CHOICES, faceOf } from "@/features/agents/faces";
 import type { Draft, ProfileDraft } from "@/features/agents/profile-draft";
+import { agentChatsRead } from "@/features/agents/reads";
 import { useChatClient, type HarnessOptions } from "@/features/chats/client";
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
+import { useChatList } from "@/features/chats/use-chats";
 import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { plural } from "@/lib/format";
-import { useWrote } from "@/lib/workspace-reads";
+import { skip, useRead, useWrote } from "@/lib/workspace-reads";
 import "@/features/agents/profile.css";
 
 const DEFAULT_MODEL = "default";
@@ -96,7 +98,6 @@ function AvatarChoices({
             key={key}
             value={key}
             aria-label={label}
-            title={label}
             className="agent-avatar-choice"
           >
             <AgentFace agent={{ id, avatar: key }} size={28} />
@@ -309,6 +310,18 @@ export function ProfileForm({
     };
   }, [id]);
 
+  // An edit reaches the Agent's Chats from their next Turn.
+  const agentChats = useRead(agentChatsRead, id ? null : skip).value;
+  const active = useChatList("active", Boolean(id))?.chats;
+  const openChats = useMemo(() => {
+    const mine = new Set(
+      agentChats
+        ?.filter((entry) => entry.agent_id === id)
+        .flatMap((entry) => entry.chat_ids),
+    );
+    return active?.filter((chat) => mine.has(chat.id)).length ?? 0;
+  }, [agentChats, active, id]);
+
   const { draft, changes, dirty } = form;
   const [drafted] = useState(() => Boolean(draft.preferences));
   const set = (edit: Partial<Draft>) => {
@@ -331,6 +344,13 @@ export function ProfileForm({
   const chatApp =
     apps.find((entry) => entry.id === draft.harness)?.name ?? draft.harness;
   const [unchanged, setUnchanged] = useState(false);
+
+  const reached = [
+    automations.length === 1
+      ? automations[0]
+      : automations.length > 1 && plural(automations.length, "Automation"),
+    openChats > 0 && plural(openChats, "open Chat"),
+  ].filter(Boolean);
 
   const impact = automations.length > 0 && (
     <p className="agent-impact">
@@ -514,12 +534,8 @@ export function ProfileForm({
           <p className="agent-save-note" role="status">
             Unsaved changes
             {shared &&
-              automations.length > 0 &&
-              ` · Applies to ${
-                automations.length === 1
-                  ? automations[0]
-                  : plural(automations.length, "Automation")
-              }`}
+              reached.length > 0 &&
+              ` · Applies to ${reached.join(" and ")}`}
           </p>
         )}
       </div>

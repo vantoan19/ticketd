@@ -456,6 +456,20 @@ fn set_runs_with(
     }
 }
 
+/// A profile says what an Agent is told, unattended Automations included, so only the
+/// person changes one. The Harness of a Chat or an Automation run proposes the change
+/// instead ([`Workspace::propose_change`]). Like [`crate::owner_memory_access`], a guard
+/// for well-behaved Harnesses.
+pub fn owner_profile_access(
+    chat_id: Option<&str>,
+    automation_run_id: Option<&str>,
+) -> Result<(), Error> {
+    if chat_id.is_some() || automation_run_id.is_some() {
+        return Err(Error::ProfileNeedsApproval);
+    }
+    Ok(())
+}
+
 impl Workspace {
     /// The saved Agents, by name.
     pub fn agents(&self) -> Result<Vec<Agent>, Error> {

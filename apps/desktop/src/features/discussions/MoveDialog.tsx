@@ -27,26 +27,34 @@ export function MoveDialog({
       open={open}
       onOpenChange={onOpenChange}
       title="Move discussion"
+      variant="centered"
       size="sm"
       primaryLabel="Attach here"
       blockedReason={selection ? null : "Select the new text first."}
       onSubmit={() => void move(selection)}
-      footerLeading={
-        <Button
-          type="button"
-          variant="ghost"
-          size="control"
-          onClick={() => void move(null)}
-        >
-          Move to whole {whole}
-        </Button>
-      }
     >
       <dl className="discussion-move">
         <dt>Original</dt>
         <dd>{original}</dd>
         <dt>New location</dt>
-        <dd>{selection?.quote ?? "Nothing selected"}</dd>
+        <dd>
+          {selection ? (
+            selection.quote
+          ) : (
+            <>
+              <p>Nothing selected</p>
+              <Button
+                type="button"
+                variant="ghost"
+                size="control"
+                className="-ml-2"
+                onClick={() => void move(null)}
+              >
+                Move to whole {whole}
+              </Button>
+            </>
+          )}
+        </dd>
       </dl>
     </DialogShell>
   );

@@ -8037,7 +8037,7 @@ async fn review_handoff_queues_in_order_waits_for_pause_and_can_be_undone() {
             .is_none()
     );
     f.chats.resume_queue(&chat).await.unwrap();
-    settle().await;
+    wait_until("the queue goes on", || f.submitted().len() > 1).await;
     assert_eq!(f.submitted(), ["first", "Earlier queued input"]);
 }
 

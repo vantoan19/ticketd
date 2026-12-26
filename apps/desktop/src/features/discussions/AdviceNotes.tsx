@@ -5,7 +5,7 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { AgentFace } from "@/features/agents/AgentFace";
 import type { Agent } from "@/features/agents/client";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { adviceClient, type Advice } from "@/lib/api/advice";
 import {
   describeFailure,
@@ -41,7 +41,7 @@ export function AdviceNotes({
   /** The lead's Turn was cut off; resuming sends the question again. */
   resumable?: boolean;
 }) {
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const [asked, setAsked] = useState<Advice[]>([]);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [version, setVersion] = useState(0);

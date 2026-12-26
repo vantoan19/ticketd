@@ -3694,6 +3694,17 @@ impl Supervisor {
                         return Ok(PreparedDispatch::NeedsNewTurn);
                     }
                 }
+                // Before the submission: a Workspace busy between the two writes must not
+                // leave an attempt that reads as sent. Without one, the receipt counts for
+                // nothing.
+                if starts_turn && let Some(address) = &address {
+                    core.record_chat_context_receipt(
+                        chat,
+                        attempt,
+                        native_session.as_ref().map(|id| id.0.as_str()),
+                        address,
+                    )?;
+                }
                 let message = if let Some(agent) = unattended {
                     let Some(message) = core.record_automation_chat_submission(
                         chat,
@@ -3717,14 +3728,6 @@ impl Supervisor {
                 } else {
                     core.record_chat_submission(chat, message_id, attempt, intent)?
                 };
-                if starts_turn && let Some(address) = &address {
-                    core.record_chat_context_receipt(
-                        chat,
-                        attempt,
-                        native_session.as_ref().map(|id| id.0.as_str()),
-                        address,
-                    )?;
-                }
                 let guide = if needs_guide {
                     core.chat_workflow_guide(chat)
                 } else {

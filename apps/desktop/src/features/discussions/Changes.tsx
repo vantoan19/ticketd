@@ -21,10 +21,18 @@ const count = (items: unknown[], one: string) =>
 const folderName = (path: string) =>
   path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
+/** What the closed row offers: a changed target is there to be read. */
+const rowName = ({ check }: ChangeRequest) =>
+  check.state === "document_changed"
+    ? "Review edit"
+    : check.state === "folder_changed"
+      ? "Review code change"
+      : "Requested change";
+
 const ended = (state: ChangeRequest["request"]["state"]) =>
   state === "answered" || state === "unanswered" || state === "stopped";
 
-function summary({ request, target, check }: ChangeRequest) {
+function summary({ request, target, check }: ChangeRequest, readOnly: boolean) {
   const place = target.kind === "document" ? "The Document" : "The folder";
   switch (check.state) {
     case "unchanged":
@@ -32,7 +40,12 @@ function summary({ request, target, check }: ChangeRequest) {
         ? `${place} reads as it did before. Open the Chat to see why, then ask again.`
         : `${request.agent_name} has not changed anything yet.`;
     case "document_changed":
-      return "The Document changed. Read it before you record the result.";
+      // No earlier text is kept, so there is nothing to mark: the person reads it.
+      return !ended(request.state)
+        ? `The Document has changed. ${request.agent_name} is still working.`
+        : readOnly
+          ? "The Document changed since you asked."
+          : "Read the changed Document, then record the result.";
     case "folder_changed":
       return `${[
         check.commits.length && count(check.commits, "commit"),
@@ -59,17 +72,22 @@ export function Changes({
   reloadKey,
   readOnly,
   onRecorded,
+  onShown,
 }: {
   discussionId: string;
   outcomes: DiscussionOutcome[];
   reloadKey: string;
   readOnly: boolean;
   onRecorded: () => void;
+  /** Whether a change has a row or a card here. */
+  onShown: (shown: boolean) => void;
 }) {
   const [items, setItems] = useState<ChangeRequest[]>([]);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [busy, setBusy] = useState(false);
   const [version, setVersion] = useState(0);
+  // The change whose row is open.
+  const [reading, setReading] = useState<string | null>(null);
 
   useEffect(() => {
     let stale = false;
@@ -113,37 +131,57 @@ export function Changes({
           outcome.id === `${request.id}:${check.revision}`,
       ),
   );
-  if (!open.length && !failure) return null;
+  const shown = open.length > 0;
+  useEffect(() => onShown(shown), [shown, onShown]);
+  if (!shown && !failure) return null;
 
   return (
-    <div className="document-discussion-changes">
+    <>
       {failure && <FailureAlert size="compact" failure={failure} />}
-      <ul>
-        {open.map((change) => {
-          const { request, check } = change;
-          const files =
-            check.state === "folder_changed"
-              ? [...new Set([...check.committed, ...check.uncommitted])]
-              : [];
+      {open.map((change) => {
+        const { request, check } = change;
+        const files =
+          check.state === "folder_changed"
+            ? [...new Set([...check.committed, ...check.uncommitted])]
+            : [];
+        if (reading !== request.id)
           return (
-            <li key={request.id}>
-              <h3>
-                <DesktopIcon name="FilePenLine" />
-                Requested change
-              </h3>
-              <p>{summary(change)}</p>
-              {files.length > 0 && (
-                <ul>
-                  {files.slice(0, FILES_SHOWN).map((file) => (
-                    <li key={file}>{file}</li>
-                  ))}
-                  {files.length > FILES_SHOWN && (
-                    <li>{files.length - FILES_SHOWN} more</li>
-                  )}
-                </ul>
-              )}
+            <button
+              type="button"
+              key={request.id}
+              className="discussion-result discussion-change-row"
+              aria-expanded={false}
+              onClick={() => setReading(request.id)}
+            >
+              <DesktopIcon name="FilePenLine" size={14} />
+              <span>{rowName(change)}</span>
+              <DesktopIcon name="ChevronRight" size={14} />
+            </button>
+          );
+        return (
+          <section
+            key={request.id}
+            className="discussion-result discussion-change-panel"
+            aria-label="Requested change"
+          >
+            <h3>
+              <DesktopIcon name="FilePenLine" />
+              Requested change
+            </h3>
+            <p>{summary(change, readOnly)}</p>
+            {files.length > 0 && (
+              <ul>
+                {files.slice(0, FILES_SHOWN).map((file) => (
+                  <li key={file}>{file}</li>
+                ))}
+                {files.length > FILES_SHOWN && (
+                  <li>{files.length - FILES_SHOWN} more</li>
+                )}
+              </ul>
+            )}
+            <div className="discussion-change-actions">
               {!readOnly && "revision" in check && (
-                <div className="document-discussion-actions">
+                <>
                   <Button
                     type="button"
                     size="control"
@@ -157,7 +195,7 @@ export function Changes({
                   </Button>
                   <Button
                     type="button"
-                    variant="ghost"
+                    variant="ghost-foreground"
                     size="control"
                     disabled={busy}
                     onClick={() =>
@@ -166,12 +204,20 @@ export function Changes({
                   >
                     Record as partly done
                   </Button>
-                </div>
+                </>
               )}
-            </li>
-          );
-        })}
-      </ul>
-    </div>
+              <Button
+                type="button"
+                variant="ghost-foreground"
+                size="control"
+                onClick={() => setReading(null)}
+              >
+                Cancel
+              </Button>
+            </div>
+          </section>
+        );
+      })}
+    </>
   );
 }

@@ -13,6 +13,8 @@ export type Surface = {
     node: Node,
   ) => { source: DiscussionSource; element: HTMLElement } | null;
   elementOf: (source: DiscussionSource) => HTMLElement | null;
+  /** A passage's count follows its words, instead of standing beside the text. */
+  inlineCounts?: boolean;
 };
 
 export const sameSource = (a: DiscussionSource, b: DiscussionSource) =>
@@ -36,6 +38,7 @@ export function ticketSurface(
   const description = () =>
     column?.querySelector<HTMLElement>(".description-document") ?? null;
   return {
+    inlineCounts: true,
     sourceAt: (node) => {
       const from = node instanceof Element ? node : node.parentElement;
       if (!from || !column?.contains(from)) return null;

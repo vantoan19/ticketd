@@ -6,12 +6,14 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { useWorkspaceChange } from "@/lib/workspace-change";
+import { returned } from "./return-to";
 
 export function useDiscussionList({
   sourceId,
   load,
   reloadKey = "",
   beforeWrite,
+  returning = null,
 }: {
   /** Null while there is nothing to discuss. */
   sourceId: string | null;
@@ -24,23 +26,35 @@ export function useDiscussionList({
   reloadKey?: string;
   /** Saves what is on screen, so a write sees the same source. */
   beforeWrite?: () => Promise<void>;
+  /** The discussion the person is coming back to, which may be on a later page. */
+  returning?: string | null;
 }) {
   const changes = useWorkspaceChange();
   const [resolved, setResolved] = useState(false);
   const [items, setItems] = useState<Discussion[]>([]);
   const [next, setNext] = useState<number | null>(null);
-  const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const [loadFailure, setLoadFailure] = useState<FailureDescription | null>(
+    null,
+  );
+  // Kept apart: the reload after a failed write must not take its message away.
+  const [writeFailure, setWriteFailure] = useState<FailureDescription | null>(
+    null,
+  );
   const [version, setVersion] = useState(0);
   const request = useRef<{ key: string; id: string } | null>(null);
   const [loaded, setLoaded] = useState(false);
+  /** Whether the last list read, or failed to, held resolved discussions too. */
+  const [readAll, setReadAll] = useState(false);
   const reload = useCallback(() => setVersion((value) => value + 1), []);
   const [shownSource, setShownSource] = useState(sourceId);
   if (shownSource !== sourceId) {
     setShownSource(sourceId);
     setItems([]);
     setNext(null);
-    setFailure(null);
+    setLoadFailure(null);
+    setWriteFailure(null);
     setLoaded(false);
+    setReadAll(false);
   }
 
   useEffect(() => {
@@ -51,11 +65,14 @@ export function useDiscussionList({
         if (stale) return;
         setItems(page.discussions);
         setNext(page.next_offset);
-        setFailure(null);
+        setLoadFailure(null);
         setLoaded(true);
+        setReadAll(resolved);
       },
       (reason: unknown) => {
-        if (!stale) setFailure(describeFailure(reason, "load the comments"));
+        if (stale) return;
+        setLoadFailure(describeFailure(reason, "load the comments"));
+        setReadAll(resolved);
       },
     );
     return () => {
@@ -75,26 +92,67 @@ export function useDiscussionList({
       await beforeWrite?.();
       await run(request.current.id);
       request.current = null;
-      setFailure(null);
+      setWriteFailure(null);
       reload();
       return true;
     } catch (reason) {
-      setFailure(describeFailure(reason, action, { readable: true }));
+      setWriteFailure(describeFailure(reason, action, { readable: true }));
       // A send can be saved and then fail to start; show where it stands.
       reload();
       return false;
     }
   };
 
-  const loadMore = async () => {
-    if (!sourceId || next === null) return;
-    try {
-      const page = await load(sourceId, resolved, next);
-      setItems((current) => [...current, ...page.discussions]);
-      setNext(page.next_offset);
-    } catch (reason) {
-      setFailure(describeFailure(reason, "load the comments"));
-    }
+  // One page at a time, and never into the list of another source.
+  const listed = `${sourceId}:${resolved}`;
+  const shownList = useRef(listed);
+  const paging = useRef<string | null>(null);
+  useEffect(() => {
+    shownList.current = listed;
+  }, [listed]);
+  const loadMore = useCallback((): void => {
+    if (!sourceId || next === null || paging.current === listed) return;
+    paging.current = listed;
+    const current = () => shownList.current === listed;
+    load(sourceId, resolved, next)
+      .then(
+        (page) => {
+          if (!current()) return;
+          setItems((items) => [
+            ...items,
+            ...page.discussions.filter(
+              (item) => !items.some((shown) => shown.id === item.id),
+            ),
+          ]);
+          setNext(page.next_offset);
+          setLoadFailure(null);
+        },
+        (reason: unknown) => {
+          if (current())
+            setLoadFailure(describeFailure(reason, "load the comments"));
+        },
+      )
+      .finally(() => {
+        if (paging.current === listed) paging.current = null;
+      });
+  }, [sourceId, next, listed, load, resolved]);
+
+  // Looks for it page by page. One that is not there must not hold the panel open.
+  const missing =
+    returning !== null &&
+    resolved &&
+    readAll &&
+    !items.some((item) => item.id === returning);
+  useEffect(() => {
+    if (!missing) return;
+    if (next !== null && !loadFailure) loadMore();
+    else returned();
+  }, [missing, next, loadFailure, loadMore]);
+
+  /** The person's own choice of what is listed ends the search too. */
+  const chooseResolved = (next: boolean) => {
+    if (returning !== null && !next) returned();
+    setResolved(next);
   };
 
   const unresolved = items.filter((item) => !item.resolved_at).length;
@@ -102,9 +160,9 @@ export function useDiscussionList({
     loaded,
     items,
     next,
-    failure,
+    failure: writeFailure ?? loadFailure,
     resolved,
-    setResolved,
+    setResolved: chooseResolved,
     reload,
     reloadKey: `${changes}:${version}`,
     write,

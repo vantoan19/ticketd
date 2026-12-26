@@ -43,6 +43,9 @@ import {
   DropdownMenuContent,
   DropdownMenuLabel,
   DropdownMenuItem,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuSeparator,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
@@ -202,6 +205,7 @@ export function NewChat({
   const accountButton = useRef<HTMLButtonElement>(null);
   const [usageView, setUsageView] = useState<string | null>(null);
   const [accountsOpen, setAccountsOpen] = useState(false);
+  const [linking, setLinking] = useState(false);
   const beside = useContext(BesideTicket) !== null;
   // An Agent's unsent Home message is its own, apart from New Chat's.
   const draftKey =
@@ -815,6 +819,129 @@ export function NewChat({
       failure?.failure ??
       catalogFailure?.failure ??
       (checks.phase === "failed" ? checks.failure : undefined));
+  const folderChoices = () => (
+    <ChatFolderChoices
+      draft={{
+        folder: displayFolder,
+        recent,
+        onScratch: () => chooseFolder(null),
+        worktrees: worktreeFolders,
+        tickets: currentLinks.filter((record) => record.kind === "ticket"),
+        onWorktree: (worktree) => chooseFolder(worktree.path, worktree),
+      }}
+      onPick={chooseFolder}
+      onBrowseError={(reason) =>
+        setFailure(chatFailure(reason, "choose the folder"))
+      }
+    />
+  );
+  const accountChoices = () => (
+    <>
+      <DropdownMenuLabel className="flex justify-between">
+        Codex account <span>Remaining</span>
+      </DropdownMenuLabel>
+      <DropdownMenuRadioGroup
+        value={accountId ?? "system"}
+        onValueChange={(id) => {
+          setHarnessId("codex");
+          setAccountPick(id === "system" ? null : id);
+        }}
+      >
+        {[null, ...accounts].map((account) => {
+          const key = account?.id ?? "system";
+          const name = account?.name ?? "System login";
+          const isDefault = defaultAccount === (account?.id ?? null);
+          const usageId = `${accountUsageId}-${key}`;
+          return (
+            <DropdownMenuRadioItem
+              key={key}
+              value={key}
+              textValue={name}
+              aria-label={name}
+              aria-describedby={
+                isDefault ? `${usageId}-default ${usageId}` : usageId
+              }
+            >
+              <div className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="min-w-0 wrap-anywhere">{name}</span>
+                  {isDefault && (
+                    <Badge variant="filled" size="sm" id={`${usageId}-default`}>
+                      Default
+                    </Badge>
+                  )}
+                </span>
+                <span className="chat-fine contents wrap-anywhere" id={usageId}>
+                  <CodexAccountUsage
+                    meter="picker"
+                    agent={
+                      account
+                        ? namedAccountAgent(account.id, profileReadiness)
+                        : harness
+                    }
+                    usage={usage}
+                    model={usageModel}
+                  />
+                </span>
+              </div>
+            </DropdownMenuRadioItem>
+          );
+        })}
+      </DropdownMenuRadioGroup>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem
+        onSelect={() => {
+          detailsOpener.current = null;
+          setUsageView("all");
+        }}
+      >
+        View usage
+      </DropdownMenuItem>
+      {goToSettings && (
+        <DropdownMenuItem onSelect={() => goToSettings(agentPageId("codex"))}>
+          Manage accounts
+        </DropdownMenuItem>
+      )}
+    </>
+  );
+  // A new Home Chat draws only the plus: what a Chat can be given beside files
+  // is offered there, and shows under the box once it is chosen.
+  const homeMenu = home
+    ? (handoff: () => void) => (
+        <>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              {folderName ? `Folder: ${folderName}` : SCRATCH_FOLDER}
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="w-72">
+              {folderChoices()}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+          {codex && (
+            <DropdownMenuSub
+              onOpenChange={(open) => {
+                if (open) setAccountCatalogRequest((previous) => previous + 1);
+              }}
+            >
+              <DropdownMenuSubTrigger>
+                Account: {accountName}
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="w-80 min-w-0">
+                {accountChoices()}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          )}
+          <DropdownMenuItem
+            onSelect={() => {
+              handoff();
+              setLinking(true);
+            }}
+          >
+            Link a record
+          </DropdownMenuItem>
+        </>
+      )
+    : undefined;
   return (
     <section className="ticket-detail chat-pane" aria-labelledby="chat-heading">
       <div className="detail-header" data-chat-header="">
@@ -888,7 +1015,9 @@ export function NewChat({
                   event.preventDefault();
               }}
             >
-              <AgentChatContext value={{ homeAgentId: home?.agentId }}>
+              <AgentChatContext
+                value={{ homeAgentId: home?.agentId, homeMenu }}
+              >
                 <Composer
                   key={composerKey}
                   autoFocus={!resting}
@@ -913,7 +1042,7 @@ export function NewChat({
                     <ComposerQuotes quotes={quotes} onRemove={removeQuote} />
                   }
                   controls={(text, hasAttachments) => ({
-                    send: "start",
+                    send: home ? "send" : "start",
                     enabled:
                       ready &&
                       (!worktreeEnabled ||
@@ -1103,77 +1232,64 @@ export function NewChat({
             </div>
             <div className="chat-chips">
               <div className="flex min-w-0 max-w-full items-center gap-1">
-                <DropdownMenu
-                  onOpenChange={(open) => {
-                    if (open) setFolderMenuOpenings((openings) => openings + 1);
-                  }}
-                >
-                  <Tooltip
-                    content={
-                      displayFolder
-                        ? selectedWorktree?.branch
-                          ? `${selectedWorktree.branch} · ${withoutVerbatim(displayFolder)}`
-                          : project && !preparedWorktree
-                            ? `${project.title} · ${withoutVerbatim(displayFolder)}`
-                            : withoutVerbatim(displayFolder)
-                        : "A new empty folder kept by ticketd"
-                    }
+                {(!home || displayFolder) && (
+                  <DropdownMenu
+                    onOpenChange={(open) => {
+                      if (open)
+                        setFolderMenuOpenings((openings) => openings + 1);
+                    }}
                   >
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        className="min-w-0 shrink"
-                        disabled={saving}
-                        aria-label={
-                          displayFolder
-                            ? `Folder: ${withoutVerbatim(displayFolder)}`
-                            : SCRATCH_FOLDER
-                        }
-                      >
-                        {selectedWorktree || preparedWorktree ? (
-                          <GitBranch aria-hidden />
-                        ) : project ? (
-                          <ProjectIcon project={project} />
-                        ) : (
-                          <Folder aria-hidden />
-                        )}
-                        <span className="chat-folder-label truncate">
-                          {folderName ? (
-                            <>
-                              <span className="chat-folder-prefix">
-                                Folder:
-                              </span>{" "}
-                              {folderName}
-                            </>
-                          ) : (
-                            SCRATCH_FOLDER
-                          )}
-                        </span>
-                        <ChevronDown aria-hidden />
-                      </Button>
-                    </DropdownMenuTrigger>
-                  </Tooltip>
-                  <DropdownMenuContent align="start" className="w-72">
-                    <ChatFolderChoices
-                      draft={{
-                        folder: displayFolder,
-                        recent,
-                        onScratch: () => chooseFolder(null),
-                        worktrees: worktreeFolders,
-                        tickets: currentLinks.filter(
-                          (record) => record.kind === "ticket",
-                        ),
-                        onWorktree: (worktree) =>
-                          chooseFolder(worktree.path, worktree),
-                      }}
-                      onPick={chooseFolder}
-                      onBrowseError={(reason) =>
-                        setFailure(chatFailure(reason, "choose the folder"))
+                    <Tooltip
+                      content={
+                        displayFolder
+                          ? selectedWorktree?.branch
+                            ? `${selectedWorktree.branch} · ${withoutVerbatim(displayFolder)}`
+                            : project && !preparedWorktree
+                              ? `${project.title} · ${withoutVerbatim(displayFolder)}`
+                              : withoutVerbatim(displayFolder)
+                          : "A new empty folder kept by ticketd"
                       }
-                    />
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                    >
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          className="min-w-0 shrink"
+                          disabled={saving}
+                          aria-label={
+                            displayFolder
+                              ? `Folder: ${withoutVerbatim(displayFolder)}`
+                              : SCRATCH_FOLDER
+                          }
+                        >
+                          {selectedWorktree || preparedWorktree ? (
+                            <GitBranch aria-hidden />
+                          ) : project ? (
+                            <ProjectIcon project={project} />
+                          ) : (
+                            <Folder aria-hidden />
+                          )}
+                          <span className="chat-folder-label truncate">
+                            {folderName ? (
+                              <>
+                                <span className="chat-folder-prefix">
+                                  Folder:
+                                </span>{" "}
+                                {folderName}
+                              </>
+                            ) : (
+                              SCRATCH_FOLDER
+                            )}
+                          </span>
+                          <ChevronDown aria-hidden />
+                        </Button>
+                      </DropdownMenuTrigger>
+                    </Tooltip>
+                    <DropdownMenuContent align="start" className="w-72">
+                      {folderChoices()}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
                 {!preparedWorktree &&
                   folder &&
                   worktreeEnabled &&
@@ -1188,7 +1304,7 @@ export function NewChat({
                     />
                   )}
               </div>
-              {codex && (
+              {codex && (!home || (accountId ?? null) !== defaultAccount) && (
                 <DropdownMenu
                   open={accountsOpen}
                   onOpenChange={(open) => {
@@ -1239,88 +1355,7 @@ export function NewChat({
                     align="start"
                     className="w-80 min-w-0 max-w-(--radix-dropdown-menu-content-available-width)"
                   >
-                    <DropdownMenuLabel className="flex justify-between">
-                      Codex account <span>Remaining</span>
-                    </DropdownMenuLabel>
-                    <DropdownMenuRadioGroup
-                      value={accountId ?? "system"}
-                      onValueChange={(id) => {
-                        setHarnessId("codex");
-                        setAccountPick(id === "system" ? null : id);
-                      }}
-                    >
-                      {[null, ...accounts].map((account) => {
-                        const key = account?.id ?? "system";
-                        const name = account?.name ?? "System login";
-                        const isDefault =
-                          defaultAccount === (account?.id ?? null);
-                        const usageId = `${accountUsageId}-${key}`;
-                        return (
-                          <DropdownMenuRadioItem
-                            key={key}
-                            value={key}
-                            textValue={name}
-                            aria-label={name}
-                            aria-describedby={
-                              isDefault
-                                ? `${usageId}-default ${usageId}`
-                                : usageId
-                            }
-                          >
-                            <div className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-                              <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                                <span className="min-w-0 wrap-anywhere">
-                                  {name}
-                                </span>
-                                {isDefault && (
-                                  <Badge
-                                    variant="filled"
-                                    size="sm"
-                                    id={`${usageId}-default`}
-                                  >
-                                    Default
-                                  </Badge>
-                                )}
-                              </span>
-                              <span
-                                className="chat-fine contents wrap-anywhere"
-                                id={usageId}
-                              >
-                                <CodexAccountUsage
-                                  meter="picker"
-                                  agent={
-                                    account
-                                      ? namedAccountAgent(
-                                          account.id,
-                                          profileReadiness,
-                                        )
-                                      : harness
-                                  }
-                                  usage={usage}
-                                  model={usageModel}
-                                />
-                              </span>
-                            </div>
-                          </DropdownMenuRadioItem>
-                        );
-                      })}
-                    </DropdownMenuRadioGroup>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        detailsOpener.current = null;
-                        setUsageView("all");
-                      }}
-                    >
-                      View usage
-                    </DropdownMenuItem>
-                    {goToSettings && (
-                      <DropdownMenuItem
-                        onSelect={() => goToSettings(agentPageId("codex"))}
-                      >
-                        Manage accounts
-                      </DropdownMenuItem>
-                    )}
+                    {accountChoices()}
                   </DropdownMenuContent>
                 </DropdownMenu>
               )}
@@ -1356,6 +1391,11 @@ export function NewChat({
               ))}
               <LinkPicker
                 withLabel
+                {...(home && {
+                  open: linking,
+                  onOpenChange: setLinking,
+                  anchorClassName: "agent-link-anchor",
+                })}
                 linked={currentLinks}
                 onPick={(record) => {
                   setLinks([...links, record]);

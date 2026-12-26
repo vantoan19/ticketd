@@ -171,12 +171,16 @@ import {
 } from "@/features/chats/recipient-context";
 import {
   addressedItems,
+  onlyAgent,
   recipientsByMessage,
   type ChatAgents,
   type ComposerContext,
 } from "@/features/chats/recipient";
 import { useChatAgents } from "@/features/chats/use-chat-agents";
 import { AgentChatContext } from "@/features/chats/agent-chat-context";
+import { agentIssue, type AgentIssue } from "@/features/chats/agent-issue";
+import { AgentSettingsMenu } from "@/features/chats/AgentSettingsMenu";
+import { AgentWorking } from "@/features/chats/AgentWorking";
 import { ContinuedLink } from "@/features/chats/ContinuedLink";
 import { useAgentChatParts } from "@/features/chats/agent-chat-parts";
 import type { ComposerMentions } from "@/features/chats/ComposerField";
@@ -764,10 +768,16 @@ function Conversation({
   chatAgents,
   homeAgentId,
   quote,
+  onDiscussion,
+  discussionId,
+  openResultTicket,
 }: {
   chatAgents: ChatAgents | undefined;
   homeAgentId: string | undefined;
   quote: ReactNode;
+  onDiscussion: (() => void) | undefined;
+  discussionId: string | undefined;
+  openResultTicket: (reference: string) => void;
   snapshot: ChatSnapshot;
   items: TranscriptItem[];
   parts: TranscriptPart[];
@@ -1139,6 +1149,51 @@ function Conversation({
     ),
     requestTarget?.id,
   );
+  const discussion = Boolean(quote);
+  const [contextSlot, setContextSlot] = useState<HTMLElement | null>(null);
+  const issue: AgentIssue = discussion
+    ? agentIssue({
+        chat,
+        items: all,
+        pending,
+        name: chatAgents?.answering?.name ?? "The Agent",
+        handle: chatAgents?.answering?.handle,
+        client,
+        run: (action, name) => quietly(action, name),
+        answer: (requestId, response) => answer(requestId, response),
+        drafts: draftOf(client, id).questions,
+      })
+    : {};
+  // A request the card does not take is answered in the dock, by the composer.
+  const paused =
+    issue.paused ??
+    (discussion && pending.length === 0 ? agentParts.paused : undefined);
+  let newestAnswer: string | undefined;
+  // Results wait for a running turn to end; an answer that broke has its card.
+  if (discussion && chat.activity !== "failed" && !chat.turn_running)
+    for (const item of items)
+      if (item.kind === "response" && item.state === "complete")
+        newestAnswer = item.id;
+  // Only a discussion's Chat adds to what its Agent parts read.
+  const agentChat = discussion
+    ? {
+        ...agentParts.value,
+        discussion,
+        discussionId,
+        paused,
+        results:
+          discussionId && onDiscussion && newestAnswer
+            ? {
+                discussionId,
+                answerId: newestAnswer,
+                open: onDiscussion,
+                openTicket: openResultTicket,
+              }
+            : undefined,
+        contextSlot,
+        setContextSlot,
+      }
+    : agentParts.value;
   const [answered, setAnswered] = useState<{
     id: string;
     origin: Element | null;
@@ -1805,7 +1860,7 @@ function Conversation({
     </DropdownMenu>
   );
   return (
-    <AgentChatContext value={agentParts.value}>
+    <AgentChatContext value={agentChat}>
       <AddressedContext value={addressed}>
         <TurnRecipientContext value={turnRecipient}>
           <OverlayBoundary element={body}>
@@ -1855,11 +1910,17 @@ function Conversation({
                         chatAgents?.followed_by?.length ? (
                           <>
                             {agentParts.trail}
+                            {issue.card}
                             <div className="agent-followed">
                               {chatAgents.followed_by.map((next) => (
                                 <ContinuedLink key={next.chat_id} chat={next} />
                               ))}
                             </div>
+                          </>
+                        ) : discussion ? (
+                          <>
+                            {agentParts.trail}
+                            {issue.card}
                           </>
                         ) : (
                           agentParts.trail
@@ -1996,12 +2057,36 @@ function Conversation({
                       folderPicker={folderPicker}
                     />
                   )
+                ) : paused ? (
+                  <div className="agent-paused">
+                    <span>{paused}</span>
+                    {onDiscussion && (
+                      <Button
+                        type="button"
+                        variant="edge"
+                        size="control"
+                        onClick={onDiscussion}
+                      >
+                        <DesktopIcon name="MessageSquare" />
+                        Comment only
+                      </Button>
+                    )}
+                  </div>
                 ) : (
                   // One composed tray (CH-22): the problem notice, the request, the
                   // plan pill and the queue sit inside the composer's one ring, as
                   // sections split by hairlines on one 16px inner edge. The top part
                   // glides as one block when something arrives or leaves.
                   <div className="chat-tray" ref={setTray}>
+                    {discussion &&
+                      chatAgents?.answering &&
+                      turnRuns(chat) &&
+                      pending.length === 0 && (
+                        <AgentWorking
+                          agent={chatAgents.answering}
+                          onStop={canStopFromComposer ? stop : undefined}
+                        />
+                      )}
                     {(() => {
                       // T-UB837 (variant B): what still runs floats as one pill per
                       // kind just above the composer, so the composer never moves.
@@ -2073,17 +2158,19 @@ function Conversation({
                           )}
                         />
                       )}
-                      {problem && !needsCodexSignIn && (
-                        <ProblemNotice
-                          flat
-                          problem={problem}
-                          harness={harness}
-                          onAction={onNotice}
-                          resumeButton={resumeButton}
-                          canStop={canStopFromComposer}
-                          folderPicker={folderPicker}
-                        />
-                      )}
+                      {problem &&
+                        !needsCodexSignIn &&
+                        issue.handles !== "problem" && (
+                          <ProblemNotice
+                            flat
+                            problem={problem}
+                            harness={harness}
+                            onAction={onNotice}
+                            resumeButton={resumeButton}
+                            canStop={canStopFromComposer}
+                            folderPicker={folderPicker}
+                          />
+                        )}
                       <ActivityDock
                         chat={chat}
                         showQueue={false}
@@ -2138,6 +2225,10 @@ function Conversation({
                           words === `Message ${name}` ||
                           words === `Queue for ${name}`;
                         if (!plain) return words;
+                        // An Agent's Home is one running Chat, not replies.
+                        if (homeAgentId) return `Message ${name}…`;
+                        if (discussion && chat.activity === "failed")
+                          return `Write to ${name}…`;
                         return lastInput
                           ? `Reply to ${name}…`
                           : `Message ${name}…`;
@@ -2302,6 +2393,8 @@ function Conversation({
                       stopping={chat.stopping || unconfirmedStart}
                       leading={
                         <ComposerControls
+                          hideModel={discussion}
+                          agentName={onlyAgent(chatAgents)}
                           chat={chat}
                           inputRef={messageBox}
                           openers={openers}
@@ -2321,7 +2414,12 @@ function Conversation({
                     />
                     {(() => {
                       const whisper: ReactNode[] = [];
-                      if (chat.harness.id === "codex") {
+                      // An Agent's Chat names the account in its menu.
+                      if (
+                        chat.harness.id === "codex" &&
+                        !discussion &&
+                        !homeAgentId
+                      ) {
                         whisper.push(
                           <span
                             key="account"
@@ -2431,6 +2529,8 @@ export const ChatDetail = memo(function ChatDetail({
   headerActions,
   homeAgentId,
   quote,
+  onDiscussion,
+  discussionId,
   besideTicket,
   onInspectingChange,
   onNewChat,
@@ -2471,6 +2571,10 @@ export const ChatDetail = memo(function ChatDetail({
   homeAgentId?: string | undefined;
   /** What the Chat was asked about, over its first message. */
   quote?: ReactNode;
+  /** Back to the discussion this Chat answers. */
+  onDiscussion?: (() => void) | undefined;
+  /** The discussion this Chat answers. */
+  discussionId?: string | undefined;
 }) {
   const client = useChatClient();
   const { requestChat } = useChatRequests();
@@ -3428,7 +3532,7 @@ export const ChatDetail = memo(function ChatDetail({
               {!heading && headerHandle && (
                 <span className="chat-recipient">@{headerHandle}</span>
               )}
-              {headerWorking && (
+              {headerWorking && !onDiscussion && (
                 <span
                   className="chat-head-status"
                   role="status"
@@ -3510,6 +3614,18 @@ export const ChatDetail = memo(function ChatDetail({
                 chat={chat}
                 label="Chat actions"
                 onResult={setFailure}
+                {...((onDiscussion || homeAgentId) && {
+                  extra: (
+                    <AgentSettingsMenu
+                      chat={chat}
+                      onChange={(setting, value) =>
+                        retain("change the setting", async () => {
+                          await client.changeSetting(id, setting, value);
+                        })
+                      }
+                    />
+                  ),
+                })}
                 {...(chat.retention !== "trashed" && {
                   onLink: () => setLinking(true),
                 })}
@@ -3647,6 +3763,17 @@ export const ChatDetail = memo(function ChatDetail({
               </IconButton>
             </>
           )}
+          {onDiscussion && (
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="icon-control"
+              label="Return to discussion"
+              onClick={onDiscussion}
+            >
+              <DesktopIcon name="Minimize2" />
+            </IconButton>
+          )}
         </div>
         {failure && (
           <FailureAlert
@@ -3730,6 +3857,9 @@ export const ChatDetail = memo(function ChatDetail({
               chatAgents={chatAgents}
               homeAgentId={homeAgentId}
               quote={quote}
+              onDiscussion={onDiscussion}
+              discussionId={discussionId}
+              openResultTicket={openTicketFromChat}
               composerBridge={composerBridge}
               onNewChat={onNewChat ?? (() => requestChat({ kind: "new" }))}
               visible={visible}

@@ -393,6 +393,8 @@ fn an_agent_is_given_what_the_discussion_gained_since_it_was_last_asked() {
     workspace
         .reply_to_discussion(&there.discussion, None, "Only cards.", None)
         .unwrap();
+    // Comments are in the order of their times, which a coarse clock can make equal.
+    std::thread::sleep(std::time::Duration::from_millis(20));
     let back = workspace
         .request_agent(draft("request-3", &there.discussion, &there.agent, "Now?"))
         .unwrap();

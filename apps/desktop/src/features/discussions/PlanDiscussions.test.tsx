@@ -128,6 +128,17 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+/** With one discussion shown, the list is under its "More actions". */
+async function allDiscussions() {
+  fireEvent.pointerDown(
+    await screen.findByRole("button", { name: "More actions" }),
+    { button: 0, ctrlKey: false },
+  );
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "All discussions" }),
+  );
+}
+
 describe("Plan discussions", () => {
   it("shows the Plan's comments and those on its spec, counted together", async () => {
     show();
@@ -166,7 +177,7 @@ describe("Plan discussions", () => {
   it("comments on the whole Plan", async () => {
     show({ spec: null });
     await open();
-    fireEvent.click(screen.getByRole("button", { name: "All discussions" }));
+    await allDiscussions();
     fireEvent.click(screen.getByRole("button", { name: "New comment" }));
     fireEvent.change(screen.getByRole("textbox", { name: "New comment" }), {
       target: { value: "Who owns this?" },

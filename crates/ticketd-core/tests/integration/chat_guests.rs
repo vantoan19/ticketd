@@ -523,3 +523,37 @@ fn a_removed_queued_input_still_says_who_it_was_for_and_what_it_skipped() {
     assert_eq!(agents.inputs[0].message_id, message);
     assert_eq!(agents.skipped[0].message_id, message);
 }
+
+#[test]
+fn a_restored_chat_starts_its_agents_in_new_sessions() {
+    let mut f = fixture();
+    let reviewer = f.reviewer.clone();
+    let message = f.queue("one", Some(&reviewer), "check this");
+    f.workspace
+        .set_chat_participant(&f.chat, Some(&reviewer))
+        .unwrap();
+    f.workspace
+        .record_chat_observations(
+            &f.chat,
+            vec![ticketd_core::ChatObservation::SessionIdentified {
+                native_session_id: "native-1".into(),
+                origin: ticketd_core::ChatSessionOrigin::New,
+            }],
+        )
+        .unwrap();
+    assert!(!f.delivered(&message, "a1").retire_session);
+
+    let backup = f._dir.path().join("backup.sqlite3");
+    let path = f._dir.path().join("workspace.sqlite3");
+    f.workspace.backup(&backup).unwrap();
+    f.workspace = Workspace::open(f._dir.path().join("other.sqlite3")).unwrap();
+    Workspace::restore(&path, &backup).unwrap();
+    f.workspace = Workspace::open(&path).unwrap();
+
+    let next = f.queue("two", Some(&reviewer), "and this");
+    assert!(f.addressed(&next).retire_session);
+    f.workspace
+        .retire_chat_participant_session(&f.chat, &reviewer)
+        .unwrap();
+    assert!(!f.addressed(&next).retire_session, "once");
+}

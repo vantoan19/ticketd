@@ -393,7 +393,7 @@ export function useArtifactDiscussions({
               {preview.controls}
               <Button
                 type="button"
-                variant="paper"
+                variant="edge"
                 size="control"
                 disabled={drafted?.kind !== "time"}
                 onClick={() => drafted && move(item.id, drafted)}
@@ -404,7 +404,7 @@ export function useArtifactDiscussions({
           )}
           <Button
             type="button"
-            variant="paper"
+            variant="edge"
             size="control"
             onClick={() => move(item.id, WHOLE)}
           >
@@ -428,7 +428,7 @@ export function useArtifactDiscussions({
           {number && (elsewhere || at.member !== shownMember) && (
             <Button
               type="button"
-              variant="paper"
+              variant="edge"
               size="control"
               onClick={() =>
                 onShowPlace({
@@ -444,7 +444,7 @@ export function useArtifactDiscussions({
           {elsewhere && (
             <Button
               type="button"
-              variant="paper"
+              variant="edge"
               size="control"
               onClick={() => relocate(item)}
             >

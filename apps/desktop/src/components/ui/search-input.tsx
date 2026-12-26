@@ -23,7 +23,7 @@ function SearchInput({
   fill = false,
   count,
   clearable = true,
-  clearIconSize = 14,
+  clearIconSize = variant === "filled" ? 16 : 14,
   className,
   onKeyDown,
   ...props
@@ -76,7 +76,7 @@ function SearchInput({
           type="button"
           data-slot="search-clear"
           label="Clear search"
-          size="icon-xs"
+          size={variant === "filled" ? "icon-control" : "icon-xs"}
           onClick={() => {
             onValueChange("");
             input.current?.focus();

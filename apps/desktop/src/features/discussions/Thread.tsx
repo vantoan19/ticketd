@@ -13,7 +13,7 @@ import { FailureAlert } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { AgentFace } from "@/features/agents/AgentFace";
 import type { Agent } from "@/features/agents/client";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { agentRequests, type AgentRequest } from "@/lib/api/agent-requests";
 import {
   describeFailure,
@@ -34,7 +34,7 @@ import { formatDateTime, formatTime } from "@/lib/format";
 import { AdviceNotes } from "./AdviceNotes";
 import { AskComposer } from "./AskComposer";
 import { Changes } from "./Changes";
-import { useKept } from "./kept";
+import { unlessSent, useKept } from "./kept";
 import { MoveDialog } from "./MoveDialog";
 import { CreateTicketForm, Outcomes } from "./Outcomes";
 import {
@@ -71,6 +71,7 @@ export function Thread({
   canSelect = true,
   whole = "Document",
   quote,
+  title,
   reloadKey,
   write,
   location,
@@ -92,6 +93,8 @@ export function Thread({
   /** What a discussion on no passage is on. */
   whole?: string;
   quote: Quote;
+  /** The source's own name, where the quote is headed by a part of it. */
+  title?: string;
   reloadKey: string;
   write: Write;
   /** What the source shows under the quote, such as a place in a File. */
@@ -124,7 +127,8 @@ export function Thread({
   const [reply, setReply] = useKept(`reply:${id}`, "");
   // The person chose to answer a discussion whose Chat is not on this computer.
   const [continued, setContinued] = useKept(`continue:${id}`, "");
-  const { requestChat } = useChatFeature();
+  const [changeShown, setChangeShown] = useState(false);
+  const { requestChat } = useChatRequests();
   const agents = useAgents() ?? [];
   const changed = state.state === "ambiguous" || state.state === "missing";
 
@@ -175,7 +179,12 @@ export function Thread({
     if (next === null) return;
     try {
       const thread = await discussions.thread(id, next);
-      setEntries((current) => [...current, ...thread.entries]);
+      setEntries((current) => [
+        ...current,
+        ...thread.entries.filter(
+          (entry) => !current.some((shown) => shown.id === entry.id),
+        ),
+      ]);
       setNext(thread.next_offset);
     } catch (reason) {
       setFailure(describeFailure(reason, "load the replies"));
@@ -191,7 +200,7 @@ export function Thread({
       "add the reply",
       (requestId) => discussions.reply(id, parent, words, requestId),
     );
-    if (saved) setReply("");
+    if (saved) setReply(unlessSent(words));
     return saved;
   };
 
@@ -222,7 +231,7 @@ export function Thread({
           change,
         }),
     );
-    if (sent) setReply("");
+    if (sent) setReply(unlessSent(words));
     return sent;
   };
   const stop = (requestId: string) =>
@@ -273,6 +282,39 @@ export function Thread({
   );
   const answered = new Set(shown.map((entry) => entry.id));
 
+  // A resolved discussion shows what came of it, not what could still be done.
+  const offersChange = changeShown && !resolved;
+  const hasResults = offersChange || discussion.outcomes.length > 0;
+  // A continuing message draws no author line to hold the menu.
+  let menuAt = shown.length - 1;
+  while (
+    menuAt > 0 &&
+    continuesOwn(shown[menuAt]!, shown[menuAt - 1], requests)
+  )
+    menuAt -= 1;
+  const canCreate = !resolved && kind !== "artifact";
+  const menu = !readOnly && (canCreate || chrome.all) && (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <IconButton label="More actions" size="icon-control">
+          <DesktopIcon name="Ellipsis" />
+        </IconButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {canCreate && (
+          <DropdownMenuItem onSelect={() => setCreating(true)}>
+            Create ticket
+          </DropdownMenuItem>
+        )}
+        {chrome.all && (
+          <DropdownMenuItem onSelect={chrome.all}>
+            All discussions
+          </DropdownMenuItem>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
   const composer = (
     <AskComposer
       keptKey={id}
@@ -286,6 +328,7 @@ export function Thread({
       onComment={send}
       onAsk={ask}
       contextSlot={slot}
+      about={{ title: title ?? quote.label, text: quote.text }}
       {...(kind === "attachment" && { quotedFrom: "About this File" })}
       {...(kind === "plan" && { quotedFrom: "About this Plan" })}
       {...(kind === "artifact" && { quotedFrom: "About this Artifact" })}
@@ -297,20 +340,6 @@ export function Thread({
       chrome={chrome}
       actions={
         <>
-          {!readOnly && kind !== "artifact" && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <IconButton label="More actions" size="icon-control">
-                  <DesktopIcon name="Ellipsis" />
-                </IconButton>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => setCreating(true)}>
-                  Create ticket
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
           {!readOnly && !resolved && (
             <IconButton
               label="Resolve discussion"
@@ -323,7 +352,7 @@ export function Thread({
           {last && !elsewhere && (
             <Button
               type="button"
-              variant="paper"
+              variant="edge"
               size="control"
               aria-label="Open Chat"
               onClick={() => openChat(last.chat_id)}
@@ -338,12 +367,12 @@ export function Thread({
       }
       footer={
         readOnly ? null : resolved ? (
-          <div className="discussion-closed">
-            <DesktopIcon name="CircleCheck" />
+          <div className="discussion-closed discussion-resolved">
+            <DesktopIcon name="CheckCheck" />
             Resolved
             <Button
               type="button"
-              variant="paper"
+              variant="edge"
               size="control"
               onClick={() => void setResolved(false)}
             >
@@ -355,7 +384,7 @@ export function Thread({
             <span className="discussion-muted">Synced</span>
             <Button
               type="button"
-              variant="paper"
+              variant="edge"
               size="control"
               onClick={() => setContinued(history)}
             >
@@ -397,7 +426,7 @@ export function Thread({
           {canSelect ? (
             <Button
               type="button"
-              variant="paper"
+              variant="edge"
               size="control"
               onClick={() => setMoving(true)}
             >
@@ -406,7 +435,7 @@ export function Thread({
           ) : (
             <Button
               type="button"
-              variant="paper"
+              variant="edge"
               size="control"
               onClick={() => void relocate(null)}
             >
@@ -423,6 +452,8 @@ export function Thread({
             previous={shown[index - 1]}
             requests={requests}
             agents={agents}
+            // With no result row to stand beside, the menu is the message's.
+            actions={!hasResults && index === menuAt ? menu : null}
           >
             {requests
               .filter((request) => request.answer_entry_id === entry.id)
@@ -458,12 +489,12 @@ export function Thread({
               ? "Restored from a backup"
               : "Synced discussion"
           }
-          text="You can read replies here. Start a new Chat to continue on this computer."
+          text="You can read replies here. Start a new Chat to continue on this desktop."
         >
           {!readOnly && !resolved && (
             <Button
               type="button"
-              variant="paper"
+              variant="edge"
               size="control"
               onClick={() => setContinued(history)}
             >
@@ -472,18 +503,25 @@ export function Thread({
           )}
         </Issue>
       )}
-      <Changes
-        discussionId={id}
-        outcomes={discussion.outcomes}
-        reloadKey={reloadKey}
-        readOnly={readOnly}
-        onRecorded={onSaved}
-      />
-      <Outcomes outcomes={discussion.outcomes} onOpenTicket={onOpenTicket} />
+      <div className="discussion-results">
+        {!resolved && (
+          <Changes
+            discussionId={id}
+            outcomes={discussion.outcomes}
+            reloadKey={reloadKey}
+            readOnly={readOnly}
+            onRecorded={onSaved}
+            onShown={setChangeShown}
+          />
+        )}
+        <Outcomes outcomes={discussion.outcomes} onOpenTicket={onOpenTicket} />
+        {hasResults && menu}
+      </div>
       {creating && !readOnly && (
         <CreateTicketForm
           discussionId={id}
           conclusion={shown.at(-1)?.body ?? ""}
+          about={{ title: title ?? quote.label, text: quote.text }}
           onCancel={() => setCreating(false)}
           onSaved={() => {
             setCreating(false);
@@ -514,17 +552,47 @@ function when(value: string) {
     : at.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
+/** The words with each saved Agent's handle set apart. */
+function mentioned(words: string, agents: Agent[]): ReactNode {
+  const handles = new Set(agents.map((agent) => agent.handle));
+  return words.split(/(?<=^|\s)(@[\p{L}\p{N}_-]+)/u).map((part, index) =>
+    index % 2 && handles.has(part.slice(1).toLowerCase()) ? (
+      <span className="discussion-mention" key={index}>
+        {part}
+      </span>
+    ) : (
+      part
+    ),
+  );
+}
+
+/** A question put to an Agent right after one's own words continues them. */
+function continuesOwn(
+  entry: DiscussionEntry,
+  previous: DiscussionEntry | undefined,
+  requests: AgentRequest[],
+) {
+  return (
+    requests.some((request) => request.question_entry_id === entry.id) &&
+    previous !== undefined &&
+    !previous.editing_agent &&
+    !requests.some((request) => request.answer_entry_id === previous.id)
+  );
+}
+
 function Message({
   entry,
   previous,
   requests,
   agents,
+  actions,
   children,
 }: {
   entry: DiscussionEntry;
   previous: DiscussionEntry | undefined;
   requests: AgentRequest[];
   agents: Agent[];
+  actions?: ReactNode;
   children?: ReactNode;
 }) {
   const question = requests.find(
@@ -548,20 +616,15 @@ function Message({
           avatar: "",
         })
       : null;
-  const asked =
-    question &&
-    (agents.find((agent) => agent.id === question.agent_id)?.handle ?? null);
-  const handle = asked ?? null;
+  const handle =
+    (question &&
+      agents.find((agent) => agent.id === question.agent_id)?.handle) ??
+    null;
   // The chip says who was asked, so a typed handle is not said twice.
-  const body = handle
-    ? entry.body.replace(new RegExp(`^\\s*@${handle}\\s+`, "iu"), "")
-    : entry.body;
-  // A question put to an Agent right after one's own words continues them.
-  const continues =
-    question !== undefined &&
-    previous !== undefined &&
-    !previous.editing_agent &&
-    !requests.some((request) => request.answer_entry_id === previous.id);
+  const typed =
+    handle !== null &&
+    new RegExp(`(^|\\s)@${handle}(?![\\p{L}\\p{N}_-])`, "iu").test(entry.body);
+  const continues = continuesOwn(entry, previous, requests);
 
   return (
     <li className="discussion-message" data-continues={continues || undefined}>
@@ -579,20 +642,21 @@ function Message({
         {author?.handle && (
           <span className="discussion-muted">@{author.handle}</span>
         )}
+        {actions}
         <Tooltip content={formatDateTime(entry.created_at)}>
           <time dateTime={entry.created_at}>{when(entry.created_at)}</time>
         </Tooltip>
       </div>
       <div className="discussion-words">
         <p>
-          {question && (
+          {question && !typed && (
             <>
               <span className="discussion-mention">
                 @{handle ?? question.agent_name}
               </span>{" "}
             </>
           )}
-          {body}
+          {mentioned(entry.body, agents)}
         </p>
         {children}
       </div>

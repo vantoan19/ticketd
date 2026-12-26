@@ -185,7 +185,7 @@ describe("Document discussions", () => {
     render(<Harness />);
     await open();
     selectText("retried");
-    expect(screen.getByText("retried", { selector: "q" })).toBeTruthy();
+    expect(screen.getByText("“retried”")).toBeTruthy();
     fireEvent.change(screen.getByRole("textbox", { name: "New comment" }), {
       target: { value: "Always?" },
     });
@@ -223,7 +223,7 @@ describe("Document discussions", () => {
     render(<Harness />);
     await open();
     expect(await screen.findByText("Passage changed")).toBeTruthy();
-    expect(screen.getByText("retried", { selector: "q" })).toBeTruthy();
+    expect(screen.getByText("“retried”")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Move discussion" }));
     const attach = await screen.findByRole<HTMLButtonElement>("button", {
       name: "Attach here",
@@ -304,7 +304,16 @@ describe("Document discussions", () => {
     act(() => {
       document.dispatchEvent(new Event("selectionchange"));
     });
-    fireEvent.click(screen.getByRole("button", { name: "All discussions" }));
+    fireEvent.pointerDown(
+      screen.getByRole("button", { name: "More actions" }),
+      {
+        button: 0,
+        ctrlKey: false,
+      },
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "All discussions" }),
+    );
     fireEvent.click(screen.getByRole("button", { name: "New comment" }));
     fireEvent.click(screen.getByRole("button", { name: "Comment" }));
     await waitFor(() =>
@@ -424,7 +433,7 @@ describe("Creating a ticket from a discussion", () => {
     });
   };
   const submit = () =>
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create ticket" }));
   const actionIds = () =>
     vi.mocked(discussions.createTicket).mock.calls.map((call) => call[1]);
 
@@ -493,10 +502,23 @@ describe("Creating a ticket from a discussion", () => {
     expect(
       await screen.findByText(/may or may not have been created/),
     ).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Create" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create ticket" })).toBeNull();
     vi.mocked(discussions.outcome).mockResolvedValue(null);
     fireEvent.click(screen.getByRole("button", { name: "Check again" }));
-    expect(await screen.findByRole("button", { name: "Create" })).toBeTruthy();
+    expect(
+      await screen.findByRole("button", { name: "Create ticket" }),
+    ).toBeTruthy();
+  });
+
+  it("is not offered once the discussion is resolved", async () => {
+    vi.mocked(discussions.list).mockResolvedValue(
+      page(discussion({ resolved_at: "2026-09-03T09:30:00Z" })),
+    );
+    render(<Harness />);
+    await open();
+    await screen.findByRole("button", { name: "Reopen" });
+    // Its menu held only this, so it goes too.
+    expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
   });
 
   it("starts from the latest reply without opening the thread first", async () => {

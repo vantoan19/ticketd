@@ -1,4 +1,5 @@
 import { MidName } from "@/features/chats/MidName";
+import { createPortal } from "react-dom";
 import {
   useCallback,
   useImperativeHandle,
@@ -12,12 +13,14 @@ import {
   TriangleAlert,
   File,
   Paperclip,
+  Plus,
   RotateCcw,
   Square,
   X,
 } from "@/lib/icons";
 import { formatSize } from "@/features/attachments/format-size";
 import { IconButton } from "@/components/ui/icon-button";
+import { HomeSourceMenu } from "@/features/chats/HomeSourceMenu";
 import { Spinner } from "@/components/ui/spinner";
 import type { LinkRef } from "@/features/chats/client";
 import { linksOf, type Token } from "@/features/chats/composer-mentions";
@@ -177,7 +180,8 @@ export function Composer({
   inputRef?: Ref<HTMLTextAreaElement>;
   autoFocus?: boolean;
 }) {
-  const { homeAgentId } = useAgentChat();
+  const { homeAgentId, homeMenu, discussion, contextSlot } = useAgentChat();
+  const [contextOpen, setContextOpen] = useState(false);
   const [localDraft] = useState(
     () =>
       sharedDraft ??
@@ -235,6 +239,9 @@ export function Composer({
     [load, recipient?.id, text, tokens, continuing],
   );
   const busy = saving || transfer !== null;
+  /** A discussion draws Context beside what the Chat is about. */
+  const inPlace = (context: ReactNode) =>
+    discussion && contextSlot ? createPortal(context, contextSlot) : context;
   const filePicker = useRef<HTMLInputElement>(null);
   const clipboardFilePicker = useRef<HTMLInputElement>(null);
   const clipboardImagePicker = useRef<HTMLInputElement>(null);
@@ -358,6 +365,8 @@ export function Composer({
     <form
       className="chat-composer"
       data-bare={framed ? undefined : ""}
+      data-discussion={discussion ? "" : undefined}
+      data-home={homeAgentId ? "" : undefined}
       onSubmit={(event) => {
         event.preventDefault();
         if (state.enabled) submit(primary);
@@ -547,7 +556,41 @@ export function Composer({
             elsewhereRefused={queueEdits.length > 0}
             disabled={busy}
             onPick={(agent) => draft.setRecipient(agent)}
+            {...(discussion &&
+              attachments !== NO_ATTACHMENTS && {
+                onAttach: () => filePicker.current?.click(),
+              })}
           />
+        )}
+        {homeAgentId && (homeMenu || (answeredBy && !unavailable)) ? (
+          <HomeSourceMenu
+            disabled={busy}
+            onAttach={
+              attachments === NO_ATTACHMENTS
+                ? undefined
+                : () => filePicker.current?.click()
+            }
+            onContext={
+              answeredBy && !unavailable
+                ? () => setContextOpen(true)
+                : undefined
+            }
+            items={homeMenu}
+          />
+        ) : (
+          homeAgentId &&
+          attachments !== NO_ATTACHMENTS && (
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="icon-compact"
+              label="Attach a source"
+              disabled={busy}
+              onClick={() => filePicker.current?.click()}
+            >
+              <Plus aria-hidden />
+            </IconButton>
+          )
         )}
         {leading}
         <div className="chat-composer-end">
@@ -559,16 +602,22 @@ export function Composer({
             </span>
           )}
           {beforeStop}
-          {answeredBy && !unavailable && (
-            <ContextList
-              owner={answeredBy.id}
-              load={loadContext}
-              quotedFrom="Quoted from the source"
-              fixedInstructions
-              excluded={skipped}
-              onExclude={(ids) => draft.setSkipped(ids)}
-            />
-          )}
+          {answeredBy &&
+            !unavailable &&
+            inPlace(
+              <ContextList
+                owner={answeredBy.id}
+                load={loadContext}
+                quotedFrom="Quoted from the source"
+                fixedInstructions
+                excluded={skipped}
+                onExclude={(ids) => draft.setSkipped(ids)}
+                {...(homeAgentId && {
+                  open: contextOpen,
+                  onOpenChange: setContextOpen,
+                })}
+              />,
+            )}
           {attachments !== NO_ATTACHMENTS && (
             <>
               <input
@@ -600,16 +649,20 @@ export function Composer({
                   />
                 </>
               )}
-              <IconButton
-                type="button"
-                variant="ghost"
-                size="icon-compact"
-                label="Attach files"
-                disabled={busy}
-                onClick={() => filePicker.current?.click()}
-              >
-                <Paperclip aria-hidden />
-              </IconButton>
+              {/* A discussion's box attaches from its Agent menu, and an
+                  Agent's Home from the plus that leads the row. */}
+              {!homeAgentId && !(discussion && shownRecipient) && (
+                <IconButton
+                  type="button"
+                  variant="ghost"
+                  size="icon-compact"
+                  label="Attach files"
+                  disabled={busy}
+                  onClick={() => filePicker.current?.click()}
+                >
+                  <Paperclip aria-hidden />
+                </IconButton>
+              )}
             </>
           )}
           {onStop && (
@@ -634,6 +687,7 @@ export function Composer({
           <SendButton
             controls={state}
             busy={busy}
+            iconOnly={Boolean(homeAgentId)}
             onSteer={() => submit(onSend)}
             onQueue={submitQueue}
           />

@@ -3,6 +3,7 @@ import { RadioGroup } from "radix-ui";
 import { Alert, AlertActions, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { FailureAlert } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { Label } from "@/components/ui/label";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -31,6 +32,10 @@ import { NewChat } from "@/features/chats/NewChat";
 import { useChat } from "@/features/chats/use-chats";
 import { useKept } from "@/features/discussions/kept";
 import type { Project } from "@/lib/api/client";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
 import { useRead, useWrote } from "@/lib/workspace-reads";
 import "@/features/agents/profile.css";
 
@@ -77,6 +82,7 @@ export function NewAgent({
 }) {
   const client = useChatClient();
   const [templates, setTemplates] = useState<AgentTemplate[]>([]);
+  const [unread, setUnread] = useState<FailureDescription>();
   const [held, hold] = useKept(DRAFT_KEY, EMPTY);
   const [drafting, setDrafting] = useState(false);
   useEffect(() => {
@@ -84,7 +90,8 @@ export function NewAgent({
     agentsClient.templates().then(
       (found) => current && setTemplates(found),
       // The profile can still be written by hand.
-      () => undefined,
+      (error: unknown) =>
+        current && setUnread(describeFailure(error, "read the templates")),
     );
     return () => {
       current = false;
@@ -142,10 +149,13 @@ export function NewAgent({
         <Start
           held={held}
           templates={templates}
+          unread={unread}
           hold={hold}
           onDraft={() => {
-            if (!held.chatId)
-              draftOf(client, DRAFT_KEY).setText(held.job.trim(), [], true);
+            const draft = draftOf(client, DRAFT_KEY);
+            // What was typed over it in the Chat stays.
+            if (!held.chatId && draft.canPrefill())
+              draft.setText(held.job.trim(), [], true);
             setDrafting(true);
           }}
           onReview={review}
@@ -159,6 +169,7 @@ export function NewAgent({
 function Start({
   held,
   templates,
+  unread,
   hold,
   onDraft,
   onReview,
@@ -166,6 +177,7 @@ function Start({
 }: {
   held: Held;
   templates: AgentTemplate[];
+  unread: FailureDescription | undefined;
   hold: (next: Held) => void;
   onDraft: () => void;
   onReview: (from: string, profile: AgentChanges) => void;
@@ -216,6 +228,9 @@ function Start({
             onChange={(event) => hold({ ...held, job: event.target.value })}
           />
         </div>
+      )}
+      {way === "template" && unread && (
+        <FailureAlert size="compact" failure={unread} />
       )}
       {way === "template" && (
         <RadioGroup.Root

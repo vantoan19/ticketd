@@ -90,7 +90,7 @@ export function ArtifactThread({
           <p>A newer version came first. The draft is kept.</p>
           <Button
             type="button"
-            variant="paper"
+            variant="edge"
             size="control"
             onClick={() => onReviewDraft(check.draft_version_id)}
           >
@@ -139,7 +139,7 @@ export function ArtifactThread({
           <div>
             <Button
               type="button"
-              variant="paper"
+              variant="edge"
               size="control"
               onClick={() =>
                 setAsking({

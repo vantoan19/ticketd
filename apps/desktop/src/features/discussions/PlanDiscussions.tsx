@@ -15,13 +15,14 @@ import { quotedWords } from "./row-words";
 import { DiscussionPanel, type PanelView } from "./DiscussionPanel";
 import { NewDiscussion } from "./NewDiscussion";
 import type { Quote } from "./PanelShell";
-import { useKept } from "./kept";
+import { unlessSent, useKept } from "./kept";
 import { PlanSideContext } from "./plan-side";
 import { returned, useReturnedDiscussion } from "./return-to";
 import { askOn } from "./surface";
 import { Thread } from "./Thread";
 import { useDiscussionList } from "./use-discussion-list";
 import "./discussions.css";
+import "./hosts.css";
 
 const listPlan = (id: string, includeResolved: boolean, offset?: number) =>
   discussions.list({ kind: "plan", id }, includeResolved, offset);
@@ -61,7 +62,11 @@ export function PlanDiscussions({
   // Also moves when an Agent's Chat does, so pickup is shown as it happens.
   const { revision } = useChatFeature();
   const toggle = useRef<HTMLButtonElement>(null);
-  const onPlan = useDiscussionList({ sourceId: planId, load: listPlan });
+  const onPlan = useDiscussionList({
+    sourceId: planId,
+    load: listPlan,
+    returning: back,
+  });
   const onSpec = useDiscussionList({
     sourceId: spec?.id ?? null,
     load: listSpec,
@@ -89,7 +94,7 @@ export function PlanDiscussions({
       },
     );
     if (saved) {
-      setDraft("");
+      setDraft(unlessSent(words));
       setView(made);
     }
     return saved;
@@ -113,7 +118,7 @@ export function PlanDiscussions({
       },
     );
     if (sent) {
-      setDraft("");
+      setDraft(unlessSent(words));
       setView(made);
     }
     return sent;
@@ -183,8 +188,8 @@ export function PlanDiscussions({
       more={
         more
           ? () => {
-              void onPlan.loadMore();
-              void onSpec.loadMore();
+              onPlan.loadMore();
+              onSpec.loadMore();
             }
           : undefined
       }
@@ -246,11 +251,10 @@ export function PlanDiscussions({
 
   return (
     <div className="plan-discussions">
-      <Button
+      <button
         ref={toggle}
         type="button"
-        variant="ghost"
-        size="control"
+        className="discussion-row"
         aria-expanded={open}
         aria-label={unresolved ? `Discussion (${count})` : "Discussion"}
         onClick={() => {
@@ -258,9 +262,17 @@ export function PlanDiscussions({
           setOpen((value) => !value);
         }}
       >
-        <DesktopIcon name="MessagesSquare" />
-        Discussion{unresolved > 0 && ` ${count}`}
-      </Button>
+        <DesktopIcon name="MessageSquare" />
+        <span className="discussion-row-words">
+          <strong>Discuss the Plan</strong>
+          <small>
+            {unresolved > 1 || more
+              ? `${count} discussions`
+              : `${name} · Whole Plan`}
+          </small>
+        </span>
+        <DesktopIcon name="ChevronRight" size={14} />
+      </button>
       {panel && host ? createPortal(panel, host) : panel}
     </div>
   );

@@ -6,6 +6,8 @@
 import { useEffect, useState } from "react";
 import { agentsClient, type Agent } from "@/features/agents/client";
 import { adviceClient, type Advice } from "@/lib/api/advice";
+import { changes } from "@/lib/api/discussion-changes";
+import { discussions, type DiscussionEntry } from "@/lib/api/discussions";
 import {
   agentWork,
   type AgentWork,
@@ -65,7 +67,51 @@ export function useAdvice(
 }
 
 /** The record and words a discussion's Chat was asked about. */
-export function useAskedPlace(discussionId: string): AgentWork | undefined {
-  const [work] = useQuietRead(discussionId, () => agentWork.list());
+export function useAskedPlace(
+  discussionId: string | undefined,
+): AgentWork | undefined {
+  const [work] = useQuietRead(discussionId ?? null, () => agentWork.list());
   return work?.find((item) => item.request.discussion_id === discussionId);
+}
+
+/** What the person said on the record before the question that asked an Agent. */
+export function useEarlierComments(
+  discussionId: string,
+  questionId: string | undefined,
+): DiscussionEntry[] | undefined {
+  return useQuietRead(
+    questionId ? `${discussionId}:${questionId}` : null,
+    async () => {
+      const { entries } = await discussions.thread(discussionId);
+      const asked = entries.findIndex((entry) => entry.id === questionId);
+      return entries.slice(0, asked).filter((entry) => !entry.editing_agent);
+    },
+  )[0];
+}
+
+/** The change there is to read in a discussion, and what it has already become. */
+export function useDiscussionResults(discussionId: string) {
+  const [read, reload] = useQuietRead(`results:${discussionId}`, async () => {
+    const [requested, { discussion }] = await Promise.all([
+      changes.list(discussionId),
+      discussions.thread(discussionId),
+    ]);
+    const open = requested.find(
+      ({ request, check }) =>
+        (check.state === "document_changed" ||
+          check.state === "folder_changed") &&
+        !discussion.outcomes.some(
+          (outcome) => outcome.id === `${request.id}:${check.revision}`,
+        ),
+    );
+    return {
+      review:
+        open &&
+        (open.check.state === "folder_changed"
+          ? "Review code change"
+          : "Review edit"),
+      outcomes: discussion.outcomes,
+    };
+  });
+  return { review: read?.review, outcomes: read?.outcomes ?? [], reload };
 }

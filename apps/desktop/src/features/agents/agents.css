@@ -633,6 +633,7 @@
   margin: 0;
 }
 .agent-facts p {
+  text-wrap-style: auto;
   margin: 4px 0 0;
   white-space: pre-line;
   overflow-wrap: anywhere;
@@ -707,201 +708,13 @@
   display: inline-flex;
 }
 
-/* Requests: the list beside the one that is open. */
-.agent-requests {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  height: 100%;
-}
-.agent-request-list {
-  display: flex;
-  flex-direction: column;
-  flex: none;
-  width: var(--record-inspector-width);
-  min-height: 0;
-  border-right: 1px solid var(--border);
-}
-.agent-request-list .agent-scroll {
-  padding: 8px 8px 24px;
-}
-.agent-request-list .agent-scroll > section {
-  margin-top: 16px;
-}
-.agent-request-list [data-slot="select-trigger"] {
-  width: 100%;
-}
-.agent-request {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 56px;
-  margin-bottom: 1px;
-  padding: 8px;
-  border-radius: var(--radius);
-  text-align: left;
-}
-.agent-request:hover {
-  background: var(--hover);
-}
-.agent-request[aria-current] {
-  background: var(--accent);
-}
-.agent-request .agent-row-text strong {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.agent-request small {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.agent-request time {
-  align-self: flex-start;
-  flex: none;
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-ui-line);
-  font-variant-numeric: tabular-nums;
-}
-.agent-request-back {
-  display: none;
-}
-.agent-request-detail .agent-bar [data-slot="status-dot"] {
-  flex: none;
-}
-.agent-request-state {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.agent-request-detail .agent-column {
-  display: block;
-}
-.agent-request-detail .agent-request-back + * {
-  margin-left: -8px;
-}
-.agent-request-detail h1 {
-  margin: 8px 0 16px;
-  overflow-wrap: anywhere;
-  font-size: var(--text-title);
+.agent-crumb-now {
   font-weight: 500;
-  line-height: var(--text-title-line);
-}
-.agent-request-quote {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 24px;
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.agent-crumb-now,
-.agent-request-who {
-  font-weight: 500;
-}
-.agent-request-who {
-  font-size: var(--text-row);
-}
-.agent-request-from {
-  margin: 0 0 16px;
-  overflow-wrap: anywhere;
-  font-size: var(--text-body);
-  line-height: var(--text-body-line);
-}
-.agent-request-chat {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.agent-request-command {
-  margin-bottom: 16px;
-  padding: 12px 16px;
-  border-radius: var(--radius-card);
-  background: var(--hover);
-}
-.agent-request-command pre {
-  margin: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-family: "Geist Mono", ui-monospace, monospace;
-  font-size: var(--text-diff);
-  line-height: var(--text-diff-line);
-}
-.agent-request-command button {
-  margin: 4px 0 -4px -10px;
-}
-.agent-request-choices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.agent-request-message {
-  display: grid;
-  grid-template-columns: 24px auto 1fr;
-  align-items: center;
-  column-gap: 8px;
-  margin-bottom: 24px;
-}
-.agent-request-message strong {
-  font-size: var(--text-ui);
-  font-weight: 500;
-}
-.agent-request-message time {
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-}
-.agent-request-message p {
-  grid-column: 2 / -1;
-  grid-row: 2;
-  margin: 4px 0 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-size: var(--text-body);
-  line-height: var(--text-body-line);
-}
-.agent-request-card {
-  margin-bottom: 16px;
-  padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
-}
-.agent-request-card h2 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  font-size: var(--text-row);
-  font-weight: 500;
-  line-height: var(--text-row-line);
-}
-.agent-request-card pre {
-  max-height: 160px;
-  margin: 12px 0 0;
-  padding: 12px 16px;
-  overflow: auto;
-  border-radius: var(--radius);
-  background: var(--recessed);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-family: "Geist Mono", ui-monospace, monospace;
-  font-size: var(--text-diff);
-  line-height: var(--text-diff-line);
-}
-.agent-request-card p {
-  margin: 12px 0 0;
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
 }
 
 /* Narrow panes (measured, see lib/width-queries). */
 :where([data-width~="max-999"]) .agent-row-identity {
-  width: 213px;
+  width: 215px;
 }
 :where([data-width~="max-860"]) .agent-row-identity {
   width: 189px;
@@ -940,32 +753,6 @@
 :where([data-width~="max-760"]) .agent-tools h1 {
   font-size: var(--text-agent-name);
   line-height: var(--text-agent-name-line);
-}
-:where([data-width~="max-760"]) .agent-request-list > .agent-scroll {
-  width: 100%;
-  max-width: 640px;
-  margin-inline: auto;
-}
-:where([data-width~="max-760"]) .agent-request-list {
-  flex: 1;
-  width: auto;
-  border-right: 0;
-}
-:where([data-width~="max-760"]) .agent-request-detail {
-  display: none;
-}
-:where([data-width~="max-760"])
-  .agent-requests[data-chosen]
-  .agent-request-list {
-  display: none;
-}
-:where([data-width~="max-760"])
-  .agent-requests[data-chosen]
-  .agent-request-detail {
-  display: flex;
-}
-:where([data-width~="max-760"]) .agent-request-back {
-  display: inline-flex;
 }
 :where([data-width~="max-860"]) .agent-facts {
   position: absolute;
@@ -1021,4 +808,66 @@
 }
 :where([data-width~="max-580"]) .agent-ledger .agent-find {
   width: 160px;
+}
+
+/* "Choose an Agent": one row per Agent, the one on screen marked. */
+.agent-picks {
+  margin: 0;
+  list-style: none;
+}
+.agent-picks button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  text-align: left;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-picks button:hover {
+  background: var(--hover);
+}
+.agent-picks button[aria-current] {
+  background: var(--accent);
+}
+.agent-picks button > svg:last-child,
+.agent-pick-text small {
+  color: var(--muted-foreground);
+}
+.agent-pick-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding-block: 0;
+}
+.agent-pick-text small {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+/* A failed read of what the Agents do sits above the rows, not on them. */
+.agent-ledger > [data-slot="failure-alert"] {
+  margin-bottom: 12px;
+}
+
+/* In the sidebar the handle gives way to the name, as in the directory. */
+.sidebar-nav[aria-label="Personal Agents"] .sidebar-count {
+  flex: 0 1000 auto;
+  min-width: 0;
+}
+.sidebar-nav[aria-label="Personal Agents"] .sidebar-count > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* An Agent with no job line still keeps its button clear of its name. */
+.agent-identity + [data-slot="button"] {
+  margin-top: 16px;
 }

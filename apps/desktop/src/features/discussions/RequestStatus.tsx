@@ -2,6 +2,7 @@
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { Spinner } from "@/components/ui/spinner";
 import { StatusDot } from "@/components/ui/status-dot";
 import { AgentFace } from "@/features/agents/AgentFace";
 import type { Agent } from "@/features/agents/client";
@@ -43,7 +44,7 @@ export function RequestStatus({
             size="control"
             onClick={() => onStop(request.id)}
           >
-            <DesktopIcon name="Square" />
+            <DesktopIcon name="Square" size={12} />
             Stop
           </Button>
         );
@@ -65,7 +66,7 @@ export function RequestStatus({
                 </span>
                 <Button
                   type="button"
-                  variant="paper"
+                  variant="edge"
                   size="control"
                   onClick={() => onReview(request.chat_id)}
                 >
@@ -100,16 +101,17 @@ function Running({
   const { chats = [] } = useChatList("active", true) ?? {};
   const chat = chats.find((item) => item.id === request.chat_id);
   // The Chat asks for approval or an answer there; here it would look like work.
-  if (request.state === "working" && chat?.needs_you)
+  const asks = request.state === "working" && chat?.needs_you;
+  if (asks || request.paused)
     return (
       <>
         <StatusDot tone="attention" />
         <span role="status">
-          {request.agent_name} · {chat.status.word}
+          {request.agent_name} · {asks ? chat.status.word : "Queue paused"}
         </span>
         <Button
           type="button"
-          variant="paper"
+          variant="edge"
           size="control"
           onClick={() => onReview(request.chat_id)}
         >
@@ -122,12 +124,16 @@ function Running({
     <>
       <AgentFace
         agent={agent ?? { id: request.agent_id, avatar: "" }}
-        size={20}
+        size={28}
       />
-      <span role="status">
+      <span role="status" className="discussion-muted">
         {request.state === "working"
           ? `${request.agent_name} is working`
           : `${request.agent_name} · Waiting to send`}
+      </span>
+      {agent && <span className="discussion-muted">@{agent.handle}</span>}
+      <span className="discussion-muted discussion-turning">
+        <Spinner size={16} />
       </span>
       {stop}
     </>

@@ -4,6 +4,7 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { Disclosure } from "@/components/ui/disclosure";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { LoadingRows } from "@/components/ui/loading-rows";
 import { IconButton } from "@/components/ui/icon-button";
 import { SearchInput } from "@/components/ui/search-input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -103,6 +104,8 @@ export function MemoryList({
     const was = forgotten;
     if (!was?.scope) return;
     const applies = was.scope;
+    // Gone at once, so a second press cannot bring it back twice.
+    setForgotten(null);
     void change(
       () =>
         memoryClient.save(agent.id, {
@@ -111,7 +114,7 @@ export function MemoryList({
           source: was.source,
         }),
       "bring the memory back",
-    ).then((restored) => restored && setForgotten(null));
+    ).then((restored) => !restored && setForgotten(was));
   };
 
   const suggested = memories.filter((memory) => memory.status === "suggested");
@@ -248,8 +251,9 @@ export function MemoryList({
       {many && !shown.length && (
         <p className="agent-hint">No memory matches.</p>
       )}
+      {!loaded && !failure && <LoadingRows kind="side" count={3} />}
       {loaded && !kept.length && (
-        <p className="agent-hint">
+        <p className="agent-hint agent-memory-none">
           No saved memories yet. Tell {agent.name} what to remember in Chat.
         </p>
       )}
@@ -274,7 +278,7 @@ export function MemoryList({
             forget(id);
           }}
           onSave={(text, applies) =>
-            void change(
+            change(
               () =>
                 editing
                   ? memoryClient.edit(editing.id, text, applies)
@@ -470,10 +474,11 @@ function MemoryDialog({
   onSave: (
     text: string,
     scope: ReturnType<typeof useMemoryDraft>["scope"],
-  ) => void;
+  ) => Promise<unknown>;
   onForget: (id: string) => void;
 }) {
   const draft = useMemoryDraft(memory ?? undefined);
+  const [saving, setSaving] = useState(false);
   return (
     <DialogShell
       variant="centered"
@@ -483,7 +488,13 @@ function MemoryDialog({
       title={memory ? "Edit memory" : "Add memory"}
       primaryLabel="Save memory"
       blockedReason={draft.text.trim() ? null : "Write what to remember."}
-      onSubmit={() => onSave(draft.text, draft.scope)}
+      busy={saving}
+      onSubmit={() => {
+        // A second press would save it twice.
+        if (saving) return;
+        setSaving(true);
+        void onSave(draft.text, draft.scope).finally(() => setSaving(false));
+      }}
       footerLeading={
         memory && (
           <Button

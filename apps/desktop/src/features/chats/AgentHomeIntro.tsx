@@ -32,11 +32,11 @@ export function AgentHomeIntro({
           <Button
             key={idea.label}
             type="button"
-            variant="secondary"
-            size="sm"
+            variant="ghost"
+            size="compact"
             onClick={() => onStart(idea.prompt)}
           >
-            <DesktopIcon name={idea.icon} data-icon="inline-start" />
+            <DesktopIcon name={idea.icon} size={14} data-icon="inline-start" />
             {idea.label}
           </Button>
         ))}

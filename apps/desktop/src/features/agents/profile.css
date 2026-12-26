@@ -297,8 +297,13 @@
   padding-inline: 6px;
   color: var(--muted-foreground);
 }
+.agent-memory-privacy .ui-disclosure-trigger:hover {
+  border-radius: var(--radius);
+  background: var(--hover);
+}
 .agent-memory-privacy .ui-disclosure-body {
-  padding-top: 4px;
+  max-width: 552px;
+  padding: 4px 0 0;
 }
 .agent-memory-offer,
 .agent-memory-offers {
@@ -371,42 +376,8 @@
   gap: 8px;
   padding: 24px 0;
 }
-/* One filled 28px box around the icon and the words, as drawn. */
 .agent-memory-tools > [data-slot="search-input"] {
   width: 232px;
-  height: 28px;
-  gap: 8px;
-  padding: 0 8px;
-  border-radius: var(--radius);
-  background: var(--recessed);
-}
-.agent-page .agent-memory-tools > [data-slot="search-input"] > svg {
-  position: static;
-  flex: none;
-  /* The field sets its icon's size inline. */
-  width: 14px !important;
-  height: 14px !important;
-  color: var(--icon-foreground);
-}
-.agent-page .agent-memory-tools [data-slot="search-input"] > input {
-  flex: 1;
-  min-width: 0;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.agent-page
-  .agent-memory-tools
-  [data-slot="search-input"]
-  > input:not(:placeholder-shown) {
-  padding-right: 28px;
-}
-.agent-memory-tools > [data-slot="search-input"]:focus-within {
-  box-shadow: inset 0 0 0 1px var(--input);
 }
 .agent-memory .agent-memory-group > h3 {
   color: var(--muted-foreground);
@@ -584,6 +555,9 @@
   box-shadow: inset 0 0 0 1px var(--input);
   text-align: left;
 }
+.agent-template:hover {
+  background: var(--well);
+}
 .agent-template[data-state="checked"] {
   background: var(--well);
   box-shadow: inset 0 0 0 1px var(--foreground);
@@ -684,4 +658,30 @@
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
+}
+
+/* A narrow pane: smaller titles and faces, as drawn at 760. */
+:where([data-width~="max-760"]) .agent-creator h1,
+:where([data-width~="max-760"]) .agent-review-head h1 {
+  font-size: var(--text-agent-name);
+  line-height: var(--text-agent-name-line);
+}
+:where([data-width~="max-760"]) :is(.agent-avatar-row, .agent-avatars) {
+  gap: 4px;
+}
+:where([data-width~="max-760"])
+  .agent-profile-form
+  .agent-avatar-row
+  > .agent-face {
+  width: 40px;
+  height: 40px;
+  margin-right: 4px;
+}
+
+.agent-memory .agent-memory-none {
+  margin: 16px 0 0;
+}
+
+.agent-unread {
+  margin-bottom: 16px;
 }

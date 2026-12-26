@@ -622,6 +622,6 @@ impl Workspace {
     }
 }
 
-fn other_app(chat: &str, agent: &str, harness: &str) -> String {
+pub(super) fn other_app(chat: &str, agent: &str, harness: &str) -> String {
     format!("this Chat runs on {chat}, and {agent} runs with {harness}")
 }

@@ -29,6 +29,7 @@ export const requestSchema = lazySchema(() =>
       "stopped",
     ]),
     resumable: z.boolean(),
+    paused: z.boolean(),
   }),
 );
 

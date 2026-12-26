@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { X } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import type { HtmlPlacing } from "@/features/attachments/HtmlStage";
 import type { PdfPlacing, PdfReader } from "@/features/attachments/PdfStage";
@@ -228,7 +229,7 @@ export function usePreviewPlaces({
         <div className="document-discussions-target">
           <Button
             type="button"
-            variant="outline"
+            variant="edge"
             size="control"
             aria-pressed={picking}
             onClick={() => {
@@ -236,6 +237,7 @@ export function usePreviewPlaces({
               setPicking(!picking);
             }}
           >
+            <DesktopIcon name="MapPin" />
             {draft ? `Pick another ${name}` : `Pick a ${name}`}
           </Button>
           {draft && (

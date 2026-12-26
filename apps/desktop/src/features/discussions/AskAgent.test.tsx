@@ -99,6 +99,7 @@ const request = (patch: Partial<AgentRequest> = {}): AgentRequest => ({
   answer_entry_id: null,
   message_id: "m1",
   resumable: false,
+  paused: false,
   state: "working",
   ...patch,
 });
@@ -169,6 +170,11 @@ const choose = async (name: string) => {
   fireEvent.click(await screen.findByRole("button", { name: /^Recipient/ }));
   fireEvent.click(
     await screen.findByRole("option", { name: new RegExp(name) }),
+  );
+  // The list hands the focus back a tick after it closes, which would close anything
+  // opened before then.
+  await waitFor(() =>
+    expect(document.activeElement).toBeInstanceOf(HTMLTextAreaElement),
   );
 };
 
@@ -247,6 +253,43 @@ describe("asking a saved Agent from a discussion", () => {
       ),
     );
     expect(discussions.start).not.toHaveBeenCalled();
+  });
+
+  it("keeps words typed while the ones before them are being sent", async () => {
+    vi.mocked(discussions.list).mockResolvedValue(page(discussion));
+    let save: (saved: ReturnType<typeof entry>) => void = () => {};
+    vi.mocked(discussions.reply).mockReturnValue(
+      new Promise((resolve) => (save = resolve)),
+    );
+    render(<Wrapped />);
+    await openPanel();
+    await screen.findByRole("textbox", { name: "Your reply" });
+    type("Your reply", "Noted");
+    fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+    await waitFor(() => expect(discussions.reply).toHaveBeenCalled());
+
+    type("Your reply", "And refunds?");
+    await act(async () => save(entry("Noted")));
+
+    expect(
+      screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Your reply" })
+        .value,
+    ).toBe("And refunds?");
+  });
+
+  it("starts the next new comment with nobody chosen", async () => {
+    render(<Wrapped />);
+    await openPanel();
+    await screen.findByRole("button", { name: "Ask an Agent" });
+    await choose("Release Helper");
+    type("New comment", "Is this safe?");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Send to Release Helper" }),
+    );
+    await waitFor(() => expect(agentRequests.send).toHaveBeenCalled());
+
+    type("New comment", "A note to myself");
+    expect(await screen.findByRole("button", { name: "Comment" })).toBeTruthy();
   });
 
   it("keeps an unknown @word an ordinary comment", async () => {
@@ -332,9 +375,9 @@ describe("asking a saved Agent from a discussion", () => {
     const quoted = await screen.findByRole("region", {
       name: "Quoted from the Document",
     });
-    expect(
-      screen.getByRole("region", { name: "Instructions" }).textContent,
-    ).toContain("You are Payment Reviewer.");
+    screen.getByRole("checkbox", {
+      name: "Include instructions from Payment Reviewer",
+    });
     fireEvent.click(quoted.querySelector("input")!);
     fireEvent.click(
       screen.getByRole("button", { name: "Send to Payment Reviewer" }),
@@ -377,6 +420,24 @@ describe("asking a saved Agent from a discussion", () => {
       await screen.findByText("Payment Reviewer · Interrupted"),
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+  });
+
+  it("says when a paused queue holds the question", async () => {
+    vi.mocked(discussions.list).mockResolvedValue(page(discussion));
+    vi.mocked(agentRequests.list).mockResolvedValue([
+      request({ state: "waiting", paused: true }),
+    ]);
+    render(<Wrapped />);
+    await openPanel();
+    expect(
+      await screen.findByText("Payment Reviewer · Queue paused"),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Review in Chat" }));
+    expect(requestChat).toHaveBeenCalledWith({
+      kind: "open",
+      chatId: "chat-1",
+      retention: "active",
+    });
   });
 
   it("says when the Agent waits on the person, and leads to its Chat", async () => {

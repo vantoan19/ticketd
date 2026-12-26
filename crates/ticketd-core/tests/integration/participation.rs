@@ -304,12 +304,12 @@ fn an_excluded_section_is_left_out_of_that_message_only() {
             .iter()
             .all(|section| section.id != surrounding)
     );
-    assert_eq!(
+    assert!(
         f.workspace
             .preview_agent_context(&f.discussion, &f.agent, "Can it charge twice?", &[])
             .unwrap()
-            .len(),
-        3
+            .iter()
+            .any(|section| section.id == surrounding)
     );
 }
 
@@ -1995,4 +1995,126 @@ fn an_agent_on_another_app_answers_in_the_discussions_own_chat_there() {
         second.chat_id
     );
     assert_eq!(f.chats(), 2);
+}
+
+fn supplied(f: &Fixture, request: &AgentRequest, message: &str) -> String {
+    let Addressing::Addressed(input) = f
+        .workspace
+        .address_chat_input(&request.chat_id, message)
+        .unwrap()
+    else {
+        panic!("addressed");
+    };
+    input
+        .sections
+        .iter()
+        .map(|section| section.body.as_str())
+        .collect()
+}
+
+#[test]
+fn comments_from_a_question_stopped_before_it_left_are_given_with_the_next_one() {
+    let mut f = fixture();
+    f.workspace
+        .reply_to_discussion(&f.discussion, None, "Refunds matter too.", None)
+        .unwrap();
+    f.ask("request-1", "Can it charge twice?");
+    f.workspace.stop_agent_request("request-1").unwrap();
+
+    let second = f.ask("request-2", "And now?");
+    let message = f
+        .workspace
+        .save_chat_input(Some("request-2"), &second.chat_id, "And now?")
+        .unwrap();
+    let told = supplied(&f, &second, &message.id);
+    assert!(told.contains("Refunds matter too."), "{told}");
+    assert!(told.contains("Can it charge twice?"), "{told}");
+}
+
+#[test]
+fn comments_left_out_of_one_question_are_offered_with_the_next() {
+    let mut f = fixture();
+    f.workspace
+        .reply_to_discussion(&f.discussion, None, "Refunds matter too.", None)
+        .unwrap();
+    let mut draft = f.draft("request-1", "Can it charge twice?");
+    draft.excluded = vec![format!("discussion:{}:thread", f.discussion)];
+    let first = f.workspace.request_agent(draft).unwrap();
+    f.send(&first, "Can it charge twice?");
+
+    let second = f.ask("request-2", "And now?");
+    let message = f
+        .workspace
+        .save_chat_input(Some("request-2"), &second.chat_id, "And now?")
+        .unwrap();
+    let told = supplied(&f, &second, &message.id);
+    assert!(told.contains("Refunds matter too."), "{told}");
+}
+
+#[test]
+fn a_question_behind_another_is_not_held_when_that_one_leaves_or_is_stopped() {
+    for leaves in [true, false] {
+        let mut f = fixture();
+        let first = f.ask("request-1", "Can it charge twice?");
+        let second = f.ask("request-2", "How often?");
+        let message = f
+            .workspace
+            .save_chat_input(Some("request-2"), &second.chat_id, "How often?")
+            .unwrap();
+        if leaves {
+            f.send(&first, "Can it charge twice?");
+        } else {
+            f.workspace.stop_agent_request("request-1").unwrap();
+        }
+
+        // Not held as changed, and nothing the first one would have told is missing.
+        let told = supplied(&f, &second, &message.id);
+        assert!(told.contains("Can it charge twice?"), "{leaves}: {told}");
+    }
+}
+
+#[test]
+fn a_question_in_a_paused_queue_says_so() {
+    let mut f = fixture();
+    let request = f.ask("request-1", "Can it charge twice?");
+    f.workspace
+        .save_chat_input(Some("request-1"), &request.chat_id, "Can it charge twice?")
+        .unwrap();
+    let paused = |f: &Fixture| f.workspace.agent_requests(&f.discussion).unwrap()[0].paused;
+    assert!(!paused(&f));
+    f.workspace
+        .set_chat_queue_paused(&request.chat_id, true)
+        .unwrap();
+    assert!(paused(&f));
+}
+
+#[test]
+fn a_waiting_question_is_held_once_its_agent_moves_to_another_app() {
+    let mut f = fixture();
+    let request = f.ask("request-1", "Can it charge twice?");
+    let message = f
+        .workspace
+        .save_chat_input(Some("request-1"), &request.chat_id, "Can it charge twice?")
+        .unwrap();
+    f.workspace
+        .update_agent(
+            &f.agent,
+            AgentChanges {
+                runs_with: Some(ticketd_core::RunsWith {
+                    harness: ticketd_core::AgentHarness::Codex,
+                    model: None,
+                }),
+                ..AgentChanges::default()
+            },
+        )
+        .unwrap();
+
+    let Addressing::Held { reason } = f
+        .workspace
+        .address_chat_input(&request.chat_id, &message.id)
+        .unwrap()
+    else {
+        panic!("held");
+    };
+    assert!(reason.contains("runs with codex"), "{reason}");
 }

@@ -16,7 +16,7 @@ import { agentRequests, type AskTarget } from "@/lib/api/agent-requests";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { AskComposer } from "./AskComposer";
 import { type PanelView } from "./DiscussionPanel";
-import { useKept } from "./kept";
+import { unlessSent, useKept } from "./kept";
 import { NewDiscussion } from "./NewDiscussion";
 import type { PanelChrome, Quote } from "./PanelShell";
 import { placeName, placeWords } from "./place-words";
@@ -25,6 +25,7 @@ import { returned, useReturnedDiscussion } from "./return-to";
 import { useDiscussionList } from "./use-discussion-list";
 import { usePreviewPlaces, type PreviewPlaceKind } from "./use-preview-places";
 import "./discussions.css";
+import "./hosts.css";
 
 export const WHOLE: FileLocator = { kind: "whole" };
 
@@ -98,12 +99,25 @@ export function usePlaceDiscussions({
     subject.returns === false ? null : sourceId,
   );
   const [picking, setPicking] = useState(false);
+  // The picker goes away with the focus it had.
+  const pickButton = useRef<HTMLButtonElement>(null);
+  const wasPicking = useRef(false);
+  useEffect(() => {
+    if (
+      wasPicking.current &&
+      !picking &&
+      document.activeElement === document.body
+    )
+      pickButton.current?.focus();
+    wasPicking.current = picking;
+  }, [picking]);
   const [view, setView] = useState<PanelView>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const list = useDiscussionList({
     sourceId,
     load: subject.load,
     reloadKey: subject.reloadKey,
+    returning: back,
   });
   const { items, write } = list;
   // The discussion on screen, when one is: the panel picks the only one by itself.
@@ -193,11 +207,15 @@ export function usePlaceDiscussions({
       : [];
   });
 
-  const written = (made: string | null) => {
-    setDraft("");
-    setPlace(null);
+  const endPicking = () => {
     setPicking(false);
     preview.stopPicking();
+  };
+  const written = (words: string, made: string | null) => {
+    // Words typed since keep their place.
+    if (!setDraft(unlessSent(words))) setPlace(null);
+    // The picker would stay over a comment that is already sent.
+    endPicking();
     setView(made);
   };
   const start = async () => {
@@ -212,7 +230,7 @@ export function usePlaceDiscussions({
         made = (await subject.start(locator, words, requestId))?.id ?? null;
       },
     );
-    if (saved) written(made);
+    if (saved) written(words, made);
     return saved;
   };
   const ask = async (agentId: string, excluded: string[]) => {
@@ -233,32 +251,32 @@ export function usePlaceDiscussions({
         made = request?.discussion_id ?? null;
       },
     );
-    if (sent) written(made);
+    if (sent) written(words, made);
     return sent;
   };
   const hide = () => {
     setOpen(false);
-    setPicking(false);
-    preview.stopPicking();
+    endPicking();
   };
   const close = () => {
     hide();
     toggle.current?.focus();
   };
   const toggleOpen = () => {
-    if (open) hide();
-    else setOpen(true);
+    setOpen(!open);
     setView(null);
-    setPicking(false);
+    endPicking();
   };
   const pickRegion = picture && (
     <Button
+      ref={pickButton}
       type="button"
-      variant="paper"
+      variant="edge"
       size="control"
       aria-pressed={picking}
       onClick={() => setPicking(!picking)}
     >
+      <DesktopIcon name="MapPin" />
       {region ? "Pick another region" : "Pick a region"}
     </Button>
   );

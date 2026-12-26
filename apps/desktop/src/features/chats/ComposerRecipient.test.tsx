@@ -130,7 +130,7 @@ test("changes who is asked from the composer, and Escape leaves it alone", async
   await user.keyboard("{Escape}");
   expect(chip("Reviewer")).toBeTruthy();
   await user.click(chip("Reviewer")!);
-  await user.click(screen.getByRole("menuitem", { name: /Payments/ }));
+  await user.click(screen.getByRole("menuitemradio", { name: /Payments/ }));
   expect(chip("Payments")).toBeTruthy();
   expect(box.value).toBe("Look at the retry");
   expect(onSend).not.toHaveBeenCalled();

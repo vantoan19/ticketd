@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 #[allow(clippy::unwrap_used)] // A CLI that cannot start fails the test.
-fn ticketd(dir: &Path, args: &[&str], automation: bool) -> Output {
+fn ticketd(dir: &Path, args: &[&str], inside: Option<&str>) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ticketd"));
     command
         .args(args)
@@ -11,15 +11,15 @@ fn ticketd(dir: &Path, args: &[&str], automation: bool) -> Output {
         .env("TICKETD_TEST_WORKSPACE", dir.join("workspace.sqlite3"))
         .env_remove("TICKETD_CHAT_ID")
         .env_remove("TICKETD_AUTOMATION_RUN_ID");
-    if automation {
-        command.env(ticketd_core::AUTOMATION_RUN_ID_VARIABLE, "run");
+    if let Some(variable) = inside {
+        command.env(variable, "one");
     }
     command.output().unwrap()
 }
 
 #[allow(clippy::unwrap_used)]
 fn json(dir: &Path, args: &[&str]) -> serde_json::Value {
-    let output = ticketd(dir, args, false);
+    let output = ticketd(dir, args, None);
     assert!(
         output.status.success(),
         "{}",
@@ -75,22 +75,26 @@ fn a_profile_is_created_edited_and_found_by_its_handle() {
 }
 
 #[test]
-fn an_automation_run_cannot_change_a_profile() {
+fn a_chat_or_an_automation_run_cannot_change_a_profile() {
     let dir = tempfile::tempdir().unwrap();
     json(dir.path(), &["agent", "create", "Reviewer"]);
 
-    for args in [
-        &["agent", "create", "Other"][..],
-        &["agent", "edit", "reviewer", "--instructions", "Do more."],
-    ] {
-        let output = ticketd(dir.path(), args, true);
-        assert!(!output.status.success(), "{args:?}");
+    for inside in ["TICKETD_CHAT_ID", ticketd_core::AUTOMATION_RUN_ID_VARIABLE] {
+        for args in [
+            &["agent", "create", "Other"][..],
+            &["agent", "edit", "reviewer", "--instructions", "Do more."],
+        ] {
+            let output = ticketd(dir.path(), args, Some(inside));
+            assert!(!output.status.success(), "{inside} {args:?}");
+            let said = String::from_utf8_lossy(&output.stderr);
+            assert!(said.contains("ticketd proposal add"), "{inside}: {said}");
+        }
+        assert!(
+            ticketd(dir.path(), &["agent", "list"], Some(inside))
+                .status
+                .success()
+        );
     }
-    assert!(
-        ticketd(dir.path(), &["agent", "list"], true)
-            .status
-            .success()
-    );
     assert_eq!(
         json(dir.path(), &["agent", "show", "reviewer"])["instructions"],
         ""

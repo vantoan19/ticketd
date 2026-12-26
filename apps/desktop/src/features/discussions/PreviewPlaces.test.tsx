@@ -131,7 +131,7 @@ test("a PDF region picked by keyboard is sent with its page and words", async ()
   act(() => pdf!.onReader({ excerpt }));
   await user.click(screen.getByRole("button", { name: "Pick a region" }));
   await user.keyboard("{Enter}");
-  expect(await screen.findByText("Words there")).toBeTruthy();
+  expect(await screen.findByText("“Words there”")).toBeTruthy();
   await user.type(screen.getByLabelText("New comment"), "Why?");
   await user.click(screen.getByRole("button", { name: "Comment" }));
 
@@ -153,7 +153,7 @@ test("a PDF thread keeps its page and words, is drawn there and scrolls back", a
   await open(user);
 
   expect(screen.getByText("Page 2")).toBeTruthy();
-  expect(screen.getByText("Retry automatically.")).toBeTruthy();
+  expect(screen.getByText("“Retry automatically.”")).toBeTruthy();
   expect(
     screen.getByTestId("page-2").querySelector("[aria-label='Pin 1']"),
   ).toBeTruthy();
@@ -200,7 +200,7 @@ test("a changed or unpreviewable File keeps the reference and offers relocation"
   await open(user);
 
   expect(screen.getByText("Delivery")).toBeTruthy();
-  expect(screen.getByText("Retry automatically")).toBeTruthy();
+  expect(screen.getByText("“Retry automatically”")).toBeTruthy();
   expect(screen.getByText("File replaced")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Show place" })).toBeNull();
   expect(

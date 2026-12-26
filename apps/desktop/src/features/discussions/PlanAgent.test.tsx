@@ -144,6 +144,39 @@ describe("Agents on a Plan", () => {
     await screen.findByRole("textbox", { name: "Your reply" });
   });
 
+  it("finds the discussion the person came back to on a later page", async () => {
+    vi.mocked(discussions.list).mockImplementation(
+      async (_source, _resolved, offset) =>
+        offset
+          ? { discussions: [onPlan], next_offset: null }
+          : {
+              discussions: [{ ...onPlan, id: "d0" }],
+              next_offset: 1,
+            },
+    );
+    returnToDiscussion({ sourceId: "plan-1", discussionId: "d1" });
+
+    show();
+
+    await screen.findByRole("textbox", { name: "Your reply" });
+    expect(discussions.thread).toHaveBeenCalledWith("d1");
+  });
+
+  it("can be closed when the discussion the person came back to is gone", async () => {
+    returnToDiscussion({ sourceId: "plan-1", discussionId: "gone" });
+    show();
+
+    await waitFor(() => {
+      const close = screen.queryByRole("button", { name: "Close discussion" });
+      if (close) fireEvent.click(close);
+      expect(
+        screen
+          .getByRole("button", { name: /^Discussion/ })
+          .getAttribute("aria-expanded"),
+      ).toBe("false");
+    });
+  });
+
   it("leads from the Chat back to the Plan", () => {
     const openPlan = vi.fn();
     const openDocument = vi.fn();
