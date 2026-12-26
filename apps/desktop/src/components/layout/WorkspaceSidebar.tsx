@@ -10,12 +10,11 @@ import {
   DesktopIcon,
   type DesktopIconName,
 } from "@/components/ui/desktop-icon";
-import { plansClient } from "@/lib/api/plans";
+import { usePlanProgress } from "@/features/plans/plan-reads";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { PlanRing } from "@/features/plans/PlanProgress";
 import { PlanRowMenu } from "@/features/plans/PlanRowMenu";
 import { ProjectSidebarMenu } from "@/features/projects/ProjectSidebarMenu";
-import { read, useReadMany } from "@/lib/workspace-reads";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import {
   Sidebar,
@@ -70,12 +69,6 @@ import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 
 const ProjectSidebarItem = m.create(SidebarMenuItem);
-
-const planCountsRead = read({
-  key: "plan-counts",
-  call: async (id: string) => (await plansClient.show(id, 0, 0, false)).counts,
-  failure: "load Plan progress",
-});
 
 /** The content pane, where the status line posts for the whole window. */
 const mainPane = {
@@ -393,10 +386,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   // The sheet below 768px is never collapsed to icons.
   const collapsed = !isMobile && sidebarFolded;
   const openGraph = useContext(ContextGraphNavigation);
-  const planProgress = useReadMany(
-    planCountsRead,
-    plans.filter((plan) => !plan.archived).map((plan) => plan.id),
-  );
+  const planProgress = usePlanProgress(plans);
   const attention = useInboxBadge();
   const { perform: performInbox } = useInboxAction(
     () => attention?.reload(),
@@ -488,7 +478,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   const planEntries: GroupEntry[] = recentFirst(plans)
     .filter((plan) => !plan.archived)
     .map((plan) => {
-      const progress = planProgress.value(plan.id);
+      const progress = planProgress(plan.id);
       return {
         key: plan.id,
         label: plan.name,

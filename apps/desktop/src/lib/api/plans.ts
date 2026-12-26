@@ -6,6 +6,7 @@ import { attachmentSchema } from "./attachments";
 import {
   evidencePageSchema,
   evidenceSchema,
+  statusCountsSchema,
   ticketSchema,
   type Evidence,
   type EvidenceInput,
@@ -26,6 +27,12 @@ const planSchema = lazySchema(() =>
     archived: z.boolean(),
     purpose: z.string().default(""),
   }),
+);
+const activePlanCountsSchema = lazySchema(() =>
+  z.record(
+    z.string().min(1),
+    statusCountsSchema.omit({ counted: true, total: true }),
+  ),
 );
 const workGroupSchema = lazySchema(() =>
   z.enum([
@@ -193,6 +200,11 @@ export type PlanFlowSnapshot = z.infer<typeof flowSchema>;
 export type PlanActivity = z.infer<typeof activitySchema>[number];
 export type PlanTicketFiles = z.infer<typeof filesSchema>[number];
 export const plansClient = {
+  async activeCounts(ids: string[]) {
+    return activePlanCountsSchema.parse(
+      await invoke("active_plan_counts", { ids }),
+    );
+  },
   async files(id: string) {
     return filesSchema.parse(await invoke("plan_files", { id }));
   },
