@@ -4698,6 +4698,116 @@ async fn browser_login_canceled_during_verification_ignores_the_late_account() {
     assert_eq!(outcome, super::CodexSignIn::Canceled);
 }
 
+#[tokio::test(start_paused = true)]
+async fn branching_calls_thread_fork_inclusively_and_rejects_same_thread_or_error() {
+    let (mut peer, io) = pipes();
+    let request = OpenRequest {
+        generation: GENERATION,
+        chat_id: "chat-branch".into(),
+        working_directory: PathBuf::from("/work/chat-1"),
+        session: SessionStart::Branch {
+            session: NativeSessionId::new("thr_source"),
+            up_to: "turn_prev".into(),
+        },
+        unattended: None,
+        isolate_memory: false,
+        ticketd_cli: None,
+        codex_account: None,
+        taken_over: false,
+        recorded_settings: None,
+        settings: StartSettings {
+            model: Some("gpt-5".into()),
+            ..StartSettings::default()
+        },
+    };
+    let (opened, ()) = tokio::join!(open_over(io, &request, options()), async {
+        let init = peer.written().await;
+        assert_eq!(init["method"], "initialize");
+        peer.send(&format!(
+            "{}\n",
+            json!({"id": init["id"], "result": {"userAgent": "codex-cli/0.177.4", "platformOs": "macos"}})
+        ))
+        .await;
+        let _initialized = peer.written().await;
+        let fork = peer.written().await;
+        assert_eq!(fork["method"], "thread/fork");
+        assert_eq!(
+            fork["params"],
+            json!({
+                "threadId": "thr_source",
+                "lastTurnId": "turn_prev",
+                "cwd": "/work/chat-1",
+                "excludeTurns": true,
+                "model": "gpt-5",
+            })
+        );
+        peer.send(&format!(
+            "{}\n",
+            json!({
+                "id": fork["id"],
+                "result": {
+                    "thread": {"id": "thr_forked", "cliVersion": "0.177.4"},
+                    "model": "gpt-5",
+                    "approvalPolicy": "on-request",
+                    "sandbox": {"type": "workspaceWrite"},
+                }
+            })
+        ))
+        .await;
+    });
+    let mut opened = opened.expect("fork succeeds");
+    let seen = drain(&mut opened.events).await;
+    assert!(seen.iter().any(|event| matches!(
+        event,
+        EventKind::SessionIdentified { native_session } if native_session.0 == "thr_forked"
+    )));
+
+    // Same thread ID returned by server must be refused so the source Chat is never mutated.
+    let (mut peer, io) = pipes();
+    let (same_err, ()) = tokio::join!(open_over(io, &request, options()), async {
+        let init = peer.written().await;
+        peer.send(&format!(
+            "{}\n",
+            json!({"id": init["id"], "result": {"userAgent": "codex-cli/0.177.4", "platformOs": "macos"}})
+        ))
+        .await;
+        let _initialized = peer.written().await;
+        let fork = peer.written().await;
+        peer.send(&format!(
+            "{}\n",
+            json!({
+                "id": fork["id"],
+                "result": {"thread": {"id": "thr_source", "cliVersion": "0.177.4"}}
+            })
+        ))
+        .await;
+    });
+    assert!(same_err.is_err());
+
+    // Error response maps to Problem.
+    let (mut peer, io) = pipes();
+    let (rpc_err, ()) = tokio::join!(open_over(io, &request, options()), async {
+        let init = peer.written().await;
+        peer.send(&format!(
+            "{}\n",
+            json!({"id": init["id"], "result": {"userAgent": "codex-cli/0.177.4", "platformOs": "macos"}})
+        ))
+        .await;
+        let _initialized = peer.written().await;
+        let fork = peer.written().await;
+        peer.send(&format!(
+            "{}\n",
+            json!({
+                "id": fork["id"],
+                "error": {"code": -32600, "message": "no rollout found for thread id thr_source"}
+            })
+        ))
+        .await;
+    });
+    let err = rpc_err.expect_err("fork error");
+    assert_eq!(err.kind, ProblemKind::NativeHistoryUnavailable);
+}
+
 #[test]
 fn version_from_user_agent_parses_only_first_token() {
     assert_eq!(

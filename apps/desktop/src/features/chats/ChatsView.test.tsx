@@ -506,9 +506,9 @@ test("an idle Chat sends what was typed and shows the turn as working, not done"
   await waitFor(() =>
     expect(composer("Queue for Codex")).toHaveProperty("value", ""),
   );
-  // A turn runs: Stop sits beside the button, which now reads Steer.
+  // A turn runs and the box is empty: named Stop takes Queue's place.
   expect(button("Stop").getAttribute("aria-keyshortcuts")).toBe("Escape");
-  expect(button("Queue")).toHaveProperty("disabled", true);
+  noButton("Queue");
   noButton("Send");
 });
 
@@ -538,8 +538,9 @@ test("while a turn runs, Enter queues, Cmd+Enter steers, and the caret holds bot
   expect(await screen.findByText("use Redis")).toBeTruthy();
   expect(within(queue).queryByText("use Redis")).toBeNull();
 
-  // With nothing typed there is nothing to send another way.
-  expect(button("More ways to send")).toHaveProperty("disabled", true);
+  // With nothing typed, Stop replaces Queue and there is no caret menu.
+  noButton("More ways to send");
+  noButton("Queue");
   type("and the reset link", "Queue for Codex");
   openMenu("More ways to send");
   const menu = await screen.findByRole("menu");
@@ -2878,7 +2879,13 @@ test("failures say exactly what stopped the Chat and how to recover", async () =
     ),
   );
   const notice = screen.getByRole("alert");
+  expect(
+    notice.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
+  ).not.toBeNull();
   expect(notice.textContent).toContain("Codex reached your usage limit");
+  expect(notice.querySelector(".chat-request-age")?.textContent).toBe(
+    "Resets on Nov 12 at 3:00 PM",
+  );
   expect(notice.textContent).toContain(
     "It resets on Nov 12 at 3:00 PM. The last turn stopped there; your work so far is kept.",
   );
@@ -2906,11 +2913,15 @@ test("failures say exactly what stopped the Chat and how to recover", async () =
     }),
   );
   const sandbox = await screen.findByText("Codex can't run commands here");
-  expect(sandbox.closest("[data-tone]")?.getAttribute("data-tone")).toBe(
-    "error",
-  );
+  const sandboxAlert = sandbox.closest("[data-tone]");
+  expect(sandboxAlert?.getAttribute("data-tone")).toBe("error");
+  expect(
+    sandboxAlert?.querySelector(
+      '[data-slot="status-dot"][data-tone="attention"]',
+    ),
+  ).not.toBeNull();
   // #387 M18: the harness's message ends as a sentence before ticketd's.
-  expect(sandbox.parentElement?.textContent).toContain(
+  expect(sandboxAlert?.textContent).toContain(
     "setup refresh had errors. ticketd won't lower its permissions",
   );
   expect(button(/Sandbox help/)).toBeTruthy();
@@ -2921,8 +2932,9 @@ test("failures say exactly what stopped the Chat and how to recover", async () =
     }),
   );
   expect(
-    (await screen.findByText("Codex stopped with an error")).parentElement
-      ?.textContent,
+    (await screen.findByText("Codex stopped with an error")).closest(
+      '[data-slot="alert"]',
+    )?.textContent,
   ).toContain(
     "The process exited with code 1. What it finished before that is kept; the turn is not complete.",
   );
@@ -3931,6 +3943,115 @@ test.each([
   },
 );
 
+test("usage limit waiting card lets you opt in to continue once, hides Continue when missing or past, and collapses to Cancel line", async () => {
+  const fixedNow = new Date(2026, 11, 25, 18, 0).getTime();
+  const sameDay = new Date(2026, 11, 25, 19, 31).getTime() / 1000;
+  const nextDay = new Date(2026, 11, 26, 10, 15).getTime() / 1000;
+  const past = new Date(2026, 11, 25, 17, 0).getTime() / 1000;
+  const sameClock = new Date(sameDay * 1000).toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  const nextDayStr = new Date(nextDay * 1000).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+  });
+  const nextClock = new Date(nextDay * 1000).toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  const dateSpy = vi.spyOn(Date, "now").mockReturnValue(fixedNow);
+  try {
+    const client = await open(
+      one(
+        {
+          id: "c-limit",
+          title: "Rate limit chat",
+          harness: { id: "codex", name: "Codex" },
+          activity: "failed",
+          problem: {
+            kind: "usage_limit",
+            past: true,
+            resets_at: sameDay,
+          },
+        },
+        [youSaid],
+      ),
+    );
+    const schedule = vi.spyOn(client, "scheduleContinue");
+    const cancel = vi.spyOn(client, "cancelContinue");
+
+    const card = await screen.findByRole("alert");
+    expect(card.textContent).toContain("Codex reached your usage limit");
+    expect(card.textContent).toContain(`Resets at ${sameClock}`);
+    // Fact appears once on the card, in WaitingCardHead's right-aligned time slot.
+    expect(card.querySelector(".chat-request-age")?.textContent).toBe(
+      `Resets at ${sameClock}`,
+    );
+    expect(
+      card.querySelector('[data-slot="alert-description"]')?.textContent,
+    ).not.toContain("Resets ");
+    expect(card.textContent?.split(`Resets at ${sameClock}`)).toHaveLength(2);
+    const buttons = within(card).getAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      "Check again",
+      `Continue at ${sameClock}`,
+    ]);
+
+    fireEvent.click(buttons[1]!);
+    await waitFor(() =>
+      expect(schedule).toHaveBeenCalledWith(
+        "c-limit",
+        new Date(sameDay * 1000).toISOString(),
+      ),
+    );
+    const scheduledText = await screen.findByText(
+      (_, node) =>
+        node?.tagName === "SPAN" &&
+        node.textContent ===
+          `Continues at ${sameClock}. If ticketd is closed then, it continues when ticketd next starts.`,
+    );
+    const scheduled = scheduledText.closest('[role="status"]') as HTMLElement;
+    expect(scheduled).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    fireEvent.click(within(scheduled).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith("c-limit"));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+
+    // Another day includes the date on the button.
+    act(() =>
+      client.patch("c-limit", {
+        problem: { kind: "usage_limit", past: true, resets_at: nextDay },
+      }),
+    );
+    expect(
+      await screen.findByRole("button", {
+        name: `Continue on ${nextDayStr} at ${nextClock}`,
+      }),
+    ).toBeTruthy();
+
+    // Past or missing reset time shows only Check again.
+    act(() =>
+      client.patch("c-limit", {
+        problem: { kind: "usage_limit", past: true, resets_at: past },
+      }),
+    );
+    expect(screen.queryByRole("button", { name: /^Continue/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
+
+    act(() =>
+      client.patch("c-limit", {
+        problem: { kind: "usage_limit", past: true, resets_at: null },
+      }),
+    );
+    expect(screen.queryByRole("button", { name: /^Continue/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
+  } finally {
+    dateSpy.mockRestore();
+  }
+});
+
 const failedRun: Step = {
   kind: "run",
   target: "npm run test:all",
@@ -4035,13 +4156,14 @@ test("a turn whose only work started background tasks keeps its work line, with 
       inTurn(reply("r1", "Started.")),
     ]),
   );
-  expect(button("Worked for 2m 13s").getAttribute("aria-expanded")).toBe(
-    "false",
-  );
-  expect(button(/^Background task, completed/)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /^Ran 1 command/ })).toBeNull();
+  const summary = button("Codex · Worked for 2m 13s · 1 step");
+  expect(summary.getAttribute("aria-expanded")).toBe("false");
+  // Finished background tasks fold inside the turn summary line (T-UB956).
+  expect(
+    screen.queryByRole("button", { name: /^Background task, completed/ }),
+  ).toBeNull();
   // Opened, the Step still shows as itself, not behind a "Ran 1 command" row.
-  fireEvent.click(button("Worked for 2m 13s"));
+  fireEvent.click(summary);
   expect(button(/^Background task, completed/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^Ran 1 command/ })).toBeNull();
 });
@@ -4087,7 +4209,9 @@ test("a finished turn shows its start once, on the work line, with the exact tim
   const time = document.querySelector<HTMLElement>(".chat-turn-time")!;
   expect(time.textContent).toMatch(/^Nov\s+10$/);
   // The time is not part of the fold button's name: that stays the work line's words.
-  expect(button("Worked for 2m 13s").textContent).not.toMatch(/Nov/);
+  expect(button("Codex · Worked for 2m 13s · 1 step").textContent).not.toMatch(
+    /Nov/,
+  );
   fireEvent.pointerMove(time);
   expect((await screen.findByRole("tooltip")).textContent).toMatch(
     /^Started Nov 10(, 2026)?, .+ · Ended .+$/,
@@ -4116,11 +4240,13 @@ test("Copy and Save as Document belong to a turn's final response, not its progr
   const count = () =>
     names.map((name) => screen.queryAllByRole("button", { name }).length);
   expect(count()).toEqual([1, 1]);
+  // The harness name shows once on the summary line, not duplicated above the answer.
   expect(
-    conversation().getByText("Codex", { selector: ".chat-reply-author" }),
+    conversation().getByText("Codex", { selector: ".chat-turn-author" }),
   ).toBeTruthy();
+  expect(document.querySelector(".chat-reply-author")).toBeNull();
   // Opening the work shows the progress note, and it still has no actions.
-  fireEvent.click(button("Worked for 2m 13s"));
+  fireEvent.click(button("Codex · Worked for 2m 13s · 1 step"));
   expect(conversation().getByText("Reading the limiter first.")).toBeTruthy();
   expect(count()).toEqual([1, 1]);
   // The actions sit at the end of the turn, below everything it shows.
@@ -4240,7 +4366,7 @@ test("a finished turn folds under one row, its final response outside, and opens
       inTurn(reply("r1", "The limiter is in.")),
     ]),
   );
-  const row = button("Worked for 2m 13s · 1 failed");
+  const row = button("Codex · Worked for 2m 13s · 2 steps");
   expect(row.getAttribute("aria-expanded")).toBe("false");
   // Result first: the answer is outside the fold, the work inside it.
   expect(conversation().getByText("The limiter is in.")).toBeTruthy();
@@ -4248,7 +4374,7 @@ test("a finished turn folds under one row, its final response outside, and opens
   fireEvent.click(row);
   expect(row.getAttribute("aria-expanded")).toBe("true");
   const body = screen.getByRole("group", {
-    name: "Worked for 2m 13s · 1 failed",
+    name: "Codex · Worked for 2m 13s · 2 steps",
   });
   expect(row.getAttribute("aria-controls")).toBe(body.id);
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
@@ -4292,7 +4418,9 @@ test("a stopped turn folds too, with its stop marker below the response", async 
     ]),
     "Migrate",
   );
-  fireEvent.click(button("Stopped after 40s · 1 not finished"));
+  fireEvent.click(
+    button("Codex · Stopped after 40s · 1 not finished · 1 step"),
+  );
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
   expect(button("Run npm run test:all, Not finished")).toBeTruthy();
   expect(
@@ -4344,8 +4472,9 @@ test("a failure message without a full stop still ends its sentence", async () =
     }),
   );
   expect(
-    (await screen.findByText("Codex stopped with an error")).parentElement
-      ?.textContent,
+    (await screen.findByText("Codex stopped with an error")).closest(
+      '[data-slot="alert"]',
+    )?.textContent,
   ).toContain(
     "The Claude bridge did not answer open within 30 seconds. What it finished before that is kept;",
   );
@@ -4469,9 +4598,9 @@ test("what the agent changed in ticketd is a step row, verb first", async () => 
       }),
     ]),
   );
-  fireEvent.click(button("Worked for 30s"));
+  fireEvent.click(button("Codex · Worked for 30s"));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
-  const body = screen.getByRole("group", { name: "Worked for 30s" });
+  const body = screen.getByRole("group", { name: "Codex · Worked for 30s" });
   expect(body.textContent).toContain("Moved T-12 to In review");
   expect(body.textContent).toContain("Posted an update on T-12");
   expect(within(body).getAllByText("T-12")[0]?.dataset.slot).toBe("reference");
@@ -4580,7 +4709,9 @@ test("a finished turn's record changes are one receipt row under it, whose more 
     ]),
   );
   // Outside the folded turn: two sentences whose references open, then 1 more.
-  expect(screen.queryByRole("group", { name: "Worked for 30s" })).toBeNull();
+  expect(
+    screen.queryByRole("group", { name: "Codex · Worked for 30s" }),
+  ).toBeNull();
   expect(screen.getAllByRole("button", { name: "T-12" })).toHaveLength(2);
   expect(document.querySelector(".chat-records-items")?.textContent).toBe(
     "Moved T-12 to In review · Posted an update on T-12",
@@ -4589,7 +4720,7 @@ test("a finished turn's record changes are one receipt row under it, whose more 
   // The turn's fold opens directly at one level: no nested stretch row.
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
   expect(
-    screen.getByRole("group", { name: "Worked for 30s" }).textContent,
+    screen.getByRole("group", { name: "Codex · Worked for 30s" }).textContent,
   ).toContain("Created the Document Reset email copy");
 });
 
@@ -4610,14 +4741,14 @@ test("more keeps the turn's fold open with all record changes revealed when alre
       }),
     ]),
   );
-  fireEvent.click(button("Worked for 30s"));
+  fireEvent.click(button("Codex · Worked for 30s"));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
   expect(
-    screen.getByRole("group", { name: "Worked for 30s" }).textContent,
+    screen.getByRole("group", { name: "Codex · Worked for 30s" }).textContent,
   ).toContain("Created the Document Reset email copy");
   fireEvent.click(button("1 more"));
   expect(
-    screen.getByRole("group", { name: "Worked for 30s" }).textContent,
+    screen.getByRole("group", { name: "Codex · Worked for 30s" }).textContent,
   ).toContain("Created the Document Reset email copy");
 });
 
@@ -4661,9 +4792,9 @@ test("a ticket moved twice in a turn reads as the host's net move in the receipt
   // Two sentences: nothing more to open.
   expect(screen.queryByRole("button", { name: /more/ })).toBeNull();
   // The fold still lists each change as its own step row.
-  fireEvent.click(button(/^Worked for 30s/));
+  fireEvent.click(button(/Worked for 30s/));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
-  const fold = screen.getByRole("group", { name: "Worked for 30s" });
+  const fold = screen.getByRole("group", { name: "Codex · Worked for 30s" });
   expect(fold.textContent).toContain("Moved T-12 to In progress");
   expect(fold.textContent).toContain("Moved T-12 to In review");
 });
@@ -4750,7 +4881,7 @@ test("opening a row at the bottom keeps following; only scrolling up stops it", 
     ]),
   );
   const jump = document.querySelector<HTMLElement>(".chat-jump")!;
-  fireEvent.click(button("Worked for 2m 13s · 1 failed"));
+  fireEvent.click(button("Codex · Worked for 2m 13s · 1 step"));
   expect(jump.hasAttribute("inert")).toBe(true);
 });
 
@@ -4923,7 +5054,7 @@ test("records are linked by title and unlinked from Details", async () => {
 });
 
 const contextSample = {
-  used: 124_000,
+  used: 164_000,
   window: 200_000,
   categories: [],
   at: Date.now(),
@@ -5145,7 +5276,7 @@ test("the context count explains a changed guide and opens its current Document"
       title: "Limiter",
       activity: "working",
       context: {
-        used: 124_000,
+        used: 164_000,
         window: 200_000,
         categories: [],
         at: Date.now(),
@@ -6226,14 +6357,28 @@ test("a saved Chat recovers its original account and refocuses its draft", async
   fireEvent.change(draft, { target: { value: "Keep my next question" } });
   expect(await screen.findByText("Work needs sign-in")).toBeTruthy();
   expect(screen.getAllByText("Prior response").length).toBeGreaterThan(0);
-  const notice = within(screen.getByRole("alert"));
+  const noticeEl = screen.getByRole("alert");
+  expect(noticeEl.className).not.toContain("ui-notice-callout");
+  expect(
+    noticeEl.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
+  ).not.toBeNull();
+  const notice = within(noticeEl);
+  const newChat = notice.getByRole("button", { name: "New Chat" });
   const signInAgain = notice.getByRole("button", { name: "Sign in again" });
-  signInAgain.focus();
+  expect(
+    noticeEl
+      .querySelector('[data-slot="alert-actions-leading"]')
+      ?.contains(newChat),
+  ).toBe(true);
+  expect(
+    noticeEl
+      .querySelector('[data-slot="alert-actions-trailing"]')
+      ?.contains(signInAgain),
+  ).toBe(true);
+  expect(signInAgain.getAttribute("data-variant")).toBe("default");
+  newChat.focus();
   await user.tab();
-  expect(document.activeElement).toBe(
-    notice.getByRole("button", { name: "New Chat" }),
-  );
-  await user.tab({ shift: true });
+  expect(document.activeElement).toBe(signInAgain);
   await user.keyboard("{Enter}");
   await waitFor(() => expect(document.activeElement).toBe(draft));
   expect((draft as HTMLTextAreaElement).value).toBe("Keep my next question");
@@ -6596,9 +6741,11 @@ test("a sent message starts its turn at once: one Starting line, and the compose
   // Before the host reports the turn, the view already shows it starting.
   expect(working()).toBe("Starting Codex…");
   expect(screen.queryByText("Sending…")).toBeNull();
-  expect(button("Queue")).toBeTruthy();
-  // Stop waits until the host knows of the turn.
+  // Empty box during a live turn: named Stop waits in Queue's place until the host knows of the turn.
+  noButton("Queue");
   expect(button("Stop")).toHaveProperty("disabled", true);
+  type("next step", "Queue for Codex");
+  expect(button("Queue")).toBeTruthy();
 });
 
 test("a Chat started in New Chat keeps its picks on the triggers until the session reports", async () => {
@@ -7234,7 +7381,8 @@ test("a follow-up queues while Full access is waiting for the next turn", async 
       },
     }),
   );
-  expect(button("Queue")).toHaveProperty("disabled", true);
+  noButton("Queue");
+  expect(button("Stop")).toBeTruthy();
   openMenu("Permissions: Codex settings");
   fireEvent.click(
     await screen.findByRole("menuitemradio", { name: "Full access" }),
@@ -7242,14 +7390,12 @@ test("a follow-up queues while Full access is waiting for the next turn", async 
   fireEvent.click(
     await screen.findByRole("button", { name: "Allow full access" }),
   );
-  expect(await screen.findByRole("button", { name: "Queue" })).toHaveProperty(
-    "disabled",
-    true,
-  );
+  noButton("Queue");
   expect(
     button("Permissions: Full access, applies on the next turn"),
   ).toBeTruthy();
   type("Continue with Full access", "Queue for Codex");
+  expect(button("Queue")).toHaveProperty("disabled", false);
   fireEvent.keyDown(composer("Queue for Codex"), { key: "Enter" });
 
   const queue = await screen.findByRole("list", { name: "Queued messages" });
@@ -7263,7 +7409,8 @@ test("a follow-up queues while Full access is waiting for the next turn", async 
   expect(
     await screen.findByRole("button", { name: "Permissions: Full access" }),
   ).toBeTruthy();
-  expect(button("Queue")).toBeTruthy();
+  noButton("Queue");
+  expect(button("Stop")).toBeTruthy();
 });
 
 test("a refused change names its choice after the options go, and Stop clears it (#387 M16)", async () => {
@@ -7449,8 +7596,8 @@ test("CH-12: Expand keeps New Chat's links and harness check, and the list stays
   expect(linked()).not.toBeNull();
 });
 
-test("the notice, the request and the message box are one tray; options carry no number badge", async () => {
-  await open(
+test("the notice, the request and the message box are one tray with unified waiting card headers and numbered options", async () => {
+  const client = await open(
     one(
       {
         id: "c1",
@@ -7461,22 +7608,47 @@ test("the notice, the request and the message box are one tray; options carry no
       [question],
     ),
   );
+  const answer = vi.spyOn(client, "answer");
   const request = await screen.findByRole("group", {
     name: /Redis is unreachable/,
   });
   const tray = request.closest<HTMLElement>(".chat-tray")!;
   expect(tray).not.toBeNull();
   expect(within(tray).getByText(/^It didn't say when it resets/)).toBeTruthy();
-  expect(within(tray).getByLabelText(/^Answer/)).toBeTruthy();
-  // A usage limit ends by itself, so its title has no attention dot (CH-35).
+  const box = within(tray).getByLabelText(/^Answer/);
+  // Usage limits and questions share the amber dot first line.
   expect(
-    within(tray).getByRole("alert").querySelector('[data-slot="status-dot"]'),
-  ).toBeNull();
+    within(tray)
+      .getByRole("alert")
+      .querySelector('[data-slot="status-dot"][data-tone="attention"]'),
+  ).not.toBeNull();
+  expect(
+    request.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
+  ).not.toBeNull();
+  expect(
+    [...request.querySelectorAll(".chat-request-age")].some((el) =>
+      /^Asked /.test(el.textContent?.trim() ?? ""),
+    ),
+  ).toBe(true);
   const option = within(tray).getByRole("button", { name: /^Fail open/ });
-  expect(option.textContent).toBe(
-    "Fail openLet logins through and log a warning",
-  );
+  expect(
+    option.querySelector('[data-slot="button-key-hint"]')?.textContent,
+  ).toBe("1");
   expect(option.getAttribute("aria-keyshortcuts")).toBe("1");
+  const closed = within(tray).getByRole("button", { name: /^Fail closed/ });
+  expect(
+    closed.querySelector('[data-slot="button-key-hint"]')?.textContent,
+  ).toBe("2");
+  // Typing a digit in the message box never answers the waiting card.
+  box.focus();
+  fireEvent.keyDown(box, { key: "1" });
+  expect(answer).not.toHaveBeenCalled();
+  // Pressing a digit while the card itself has focus selects that choice.
+  request.focus();
+  fireEvent.keyDown(request, { key: "2" });
+  await waitFor(() =>
+    expect(answer).toHaveBeenCalledWith("c1", "q-1", { option_id: "closed" }),
+  );
 });
 
 const workflowGuide = {
@@ -7883,13 +8055,13 @@ test("a finished turn opens directly to its notes and steps at one level", async
     ]),
   );
   expect(screen.queryByText("Reading the limiter first.")).toBeNull();
-  fireEvent.click(button("Worked for 2m 13s · 1 failed"));
+  fireEvent.click(button("Codex · Worked for 2m 13s · 3 steps"));
   expect(conversation().getByText("Reading the limiter first.")).toBeTruthy();
   expect(conversation().getByText("Checking the tests.")).toBeTruthy();
   // Flat 1-level disclosure: no nested stretch rows inside Worked for ...
   expect(stretchRows()).toEqual([]);
   const body = screen.getByRole("group", {
-    name: "Worked for 2m 13s · 1 failed",
+    name: "Codex · Worked for 2m 13s · 3 steps",
   });
   expect(button("Ran npm test")).toBeTruthy();
   expect(button("Run npm run lint, Failed")).toBeTruthy();
@@ -7908,7 +8080,7 @@ test("a finished turn with no progress notes opens directly to its steps on one 
       inTurn(reply("r1", "The limiter is in.")),
     ]),
   );
-  fireEvent.click(button("Worked for 30s"));
+  fireEvent.click(button("Codex · Worked for 30s · 2 steps"));
   expect(stretchRows()).toEqual([]);
   expect(button("Ran npm test")).toBeTruthy();
   expect(
@@ -7939,7 +8111,7 @@ test("a finished turn with an Explored row reveals it on one click and expands i
       inTurn(reply("r1", "The limiter is in.")),
     ]),
   );
-  fireEvent.click(button("Worked for 30s"));
+  fireEvent.click(button("Codex · Worked for 30s · 1 step"));
   expect(stretchRows()).toEqual([]);
   fireEvent.click(button("Explored 1 file · 1 search"));
   // The files are right there; the same words are not said a second time.
@@ -9119,4 +9291,277 @@ test("the Chat you answered keeps its row under Needs you until another is opene
 
   const list = within(screen.getByRole("list", { name: "Chats" }));
   expect(list.getByRole("button", { name: /^Limiter/ })).toBeTruthy();
+});
+
+test.each([
+  {
+    name: "a failed Chat under All",
+    activity: "failed" as const,
+    filter: null,
+    expectedWhileOpen: [
+      "Needs you & Active",
+      "First failed",
+      "Second failed",
+      "Working Chat",
+      "Settled",
+      "Settled Chat",
+    ],
+    expectedAfterFilterSwitch: {
+      filter: "Needs you",
+      rows: ["Needs you & Active", "Second failed"],
+    },
+  },
+  {
+    name: "a failed Chat under Needs you",
+    activity: "failed" as const,
+    filter: "Needs you",
+    expectedWhileOpen: ["Needs you & Active", "First failed", "Second failed"],
+    expectedAfterFilterSwitch: {
+      filter: "All",
+      rows: [
+        "Needs you & Active",
+        "Second failed",
+        "Working Chat",
+        "Settled",
+        "First failed",
+        "Settled Chat",
+      ],
+    },
+  },
+  {
+    name: "a failed Chat under Unread",
+    activity: "failed" as const,
+    filter: "Unread",
+    expectedWhileOpen: ["Needs you & Active", "First failed", "Second failed"],
+    expectedAfterFilterSwitch: {
+      filter: "All",
+      rows: [
+        "Needs you & Active",
+        "Second failed",
+        "Working Chat",
+        "Settled",
+        "First failed",
+        "Settled Chat",
+      ],
+    },
+  },
+  {
+    name: "an interrupted Chat under All",
+    activity: "interrupted" as const,
+    filter: null,
+    expectedWhileOpen: [
+      "Needs you & Active",
+      "First failed",
+      "Second failed",
+      "Working Chat",
+      "Settled",
+      "Settled Chat",
+    ],
+    expectedAfterFilterSwitch: {
+      filter: "Needs you",
+      rows: ["Needs you & Active", "Second failed"],
+    },
+  },
+])(
+  "T-UB952: opening $name keeps it in its place until left",
+  async ({
+    activity,
+    filter,
+    expectedWhileOpen,
+    expectedAfterFilterSwitch,
+  }) => {
+    const createClient = () =>
+      createMockChatClient({
+        chats: [
+          {
+            chat: chatState({
+              id: "c-failed-1",
+              title: "First failed",
+              activity,
+              unseen: true,
+            }),
+            created_at: "2026-11-10T08:00:00Z",
+            updated_at: "2026-11-10T10:05:00Z",
+          },
+          {
+            chat: chatState({
+              id: "c-failed-2",
+              title: "Second failed",
+              activity: "failed",
+              unseen: true,
+            }),
+            created_at: "2026-11-10T09:00:00Z",
+            updated_at: "2026-11-10T10:04:00Z",
+          },
+          {
+            chat: chatState({
+              id: "c-working",
+              title: "Working Chat",
+              activity: "working",
+            }),
+            created_at: "2026-11-10T09:30:00Z",
+            updated_at: "2026-11-10T10:06:00Z",
+          },
+          {
+            chat: chatState({
+              id: "c-settled",
+              title: "Settled Chat",
+              activity: "idle",
+            }),
+            items: [reply("r-1", "Done.")],
+            created_at: "2026-11-10T09:00:00Z",
+            updated_at: "2026-11-10T10:03:00Z",
+          },
+        ],
+      });
+    const mount = (client: ChatClient) =>
+      render(
+        <TestReads>
+          <ChatClientContext value={client}>
+            <ChatProvider>
+              <StatusLineRegion>
+                <ChatsView projects={[]} />
+              </StatusLineRegion>
+            </ChatProvider>
+          </ChatClientContext>
+        </TestReads>,
+      );
+    const placement = () =>
+      [...screen.getByRole("list", { name: "Chats" }).children].map(
+        (item) =>
+          item.querySelector(".chat-list-group-label")?.textContent ??
+          item.querySelector(".chat-row-title")?.firstChild?.textContent ??
+          item.textContent,
+      );
+    const openAndWaitSeen = async (client: ChatClient) => {
+      if (filter) fireEvent.click(screen.getByRole("radio", { name: filter }));
+      const firstFailed = await screen.findByRole("button", {
+        name: /^First failed/,
+      });
+      expect(placement()).toEqual(expectedWhileOpen);
+      fireEvent.click(firstFailed);
+      await screen.findByRole("heading", { name: "First failed" });
+      await waitFor(async () => {
+        const row = (await client.listChats("active")).find(
+          (item) => item.id === "c-failed-1",
+        );
+        expect(row?.status.unseen).toBe(false);
+        expect(row?.status.rank).toBe("idle");
+      });
+      expect(placement()).toEqual(expectedWhileOpen);
+    };
+
+    const firstClient = createClient();
+    mount(firstClient);
+    await openAndWaitSeen(firstClient);
+    fireEvent.click(
+      screen.getByRole("radio", { name: expectedAfterFilterSwitch.filter }),
+    );
+    expect(placement()).toEqual(expectedAfterFilterSwitch.rows);
+
+    cleanup();
+
+    const secondClient = createClient();
+    mount(secondClient);
+    await openAndWaitSeen(secondClient);
+    fireEvent.click(screen.getByRole("button", { name: "New Chat" }));
+    await waitFor(() =>
+      expect(placement()).toEqual(
+        filter
+          ? ["Needs you & Active", "Second failed"]
+          : [
+              "Needs you & Active",
+              "Second failed",
+              "Working Chat",
+              "Settled",
+              "First failed",
+              "Settled Chat",
+            ],
+      ),
+    );
+  },
+);
+
+test("T-UB952: opening another Chat releases the held failed Chat into Settled", async () => {
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "c-failed-1",
+          title: "First failed",
+          activity: "failed",
+          unseen: true,
+        }),
+        created_at: "2026-11-10T08:00:00Z",
+        updated_at: "2026-11-10T10:05:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-failed-2",
+          title: "Second failed",
+          activity: "failed",
+          unseen: true,
+        }),
+        created_at: "2026-11-10T09:00:00Z",
+        updated_at: "2026-11-10T10:04:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-settled",
+          title: "Settled Chat",
+          activity: "idle",
+        }),
+        items: [reply("r-1", "Done.")],
+        created_at: "2026-11-10T09:00:00Z",
+        updated_at: "2026-11-10T10:03:00Z",
+      },
+    ],
+  });
+  render(
+    <TestReads>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <StatusLineRegion>
+            <ChatsView projects={[]} />
+          </StatusLineRegion>
+        </ChatProvider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+  const placement = () =>
+    [...screen.getByRole("list", { name: "Chats" }).children].map(
+      (item) =>
+        item.querySelector(".chat-list-group-label")?.textContent ??
+        item.querySelector(".chat-row-title")?.firstChild?.textContent ??
+        item.textContent,
+    );
+
+  fireEvent.click(await screen.findByRole("button", { name: /^First failed/ }));
+  await screen.findByRole("heading", { name: "First failed" });
+  await waitFor(async () => {
+    const row = (await client.listChats("active")).find(
+      (item) => item.id === "c-failed-1",
+    );
+    expect(row?.status.unseen).toBe(false);
+    expect(row?.status.rank).toBe("idle");
+  });
+  expect(placement()).toEqual([
+    "Needs you & Active",
+    "First failed",
+    "Second failed",
+    "Settled",
+    "Settled Chat",
+  ]);
+
+  fireEvent.click(screen.getByRole("button", { name: /^Settled Chat/ }));
+  await screen.findByRole("heading", { name: "Settled Chat" });
+  await waitFor(() =>
+    expect(placement()).toEqual([
+      "Needs you & Active",
+      "Second failed",
+      "Settled",
+      "First failed",
+      "Settled Chat",
+    ]),
+  );
 });

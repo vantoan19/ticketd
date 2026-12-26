@@ -49,6 +49,7 @@
         "title": "Update the refund calls",
         "model": "gpt-test",
         "status": "completed",
+        "result": "child-done",
         "started_at": "2026-11-27T10:00:00.000Z",
         "ended_at": "2026-11-27T10:00:00.000Z",
         "runs": 1,
@@ -57,6 +58,7 @@
         "brief": {
           "source": "main_agent"
         },
+        "background": true,
         "capabilities": {
           "brief": false,
           "text": true,
@@ -83,6 +85,7 @@
         "brief": {
           "source": "main_agent"
         },
+        "background": true,
         "capabilities": {
           "brief": false,
           "text": true,

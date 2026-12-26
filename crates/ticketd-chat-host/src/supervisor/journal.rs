@@ -519,6 +519,54 @@ impl Supervisor {
         result.map_err(Into::into)
     }
 
+    /// Clears a scheduled usage-limit continuation if one is set, without marking the
+    /// Chat's storage failed when an unrelated writer holds the Workspace lock.
+    pub(super) async fn clear_continue_at_if_set(&mut self) {
+        if self.journal.failure().is_some() {
+            return;
+        }
+        let chat_id = self.chat_id.clone();
+        let scheduled = matches!(
+            self.run_workspace_io(
+                INPUT_CHECKOUT_TIMEOUT,
+                WorkspaceAccess::Read,
+                None,
+                move |core| Ok(core.chat(&chat_id)?.continue_at.is_some()),
+            )
+            .await,
+            Ok(Ok(true))
+        );
+        if !scheduled {
+            return;
+        }
+        let chat_id = self.chat_id.clone();
+        match self
+            .run_workspace_io(
+                INPUT_CHECKOUT_TIMEOUT,
+                WorkspaceAccess::Write,
+                None,
+                move |core| core.set_chat_continue_at(&chat_id, None),
+            )
+            .await
+        {
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => {
+                tracing::warn!(
+                    chat_id = %self.chat_id,
+                    error = %error,
+                    "failed to clear scheduled usage-limit continuation"
+                );
+            }
+            Err(error) => {
+                tracing::warn!(
+                    chat_id = %self.chat_id,
+                    error = %error,
+                    "workspace write failed while clearing scheduled usage-limit continuation"
+                );
+            }
+        }
+    }
+
     pub(super) async fn run_input_storage<T: Send + 'static>(
         &mut self,
         busy_timeout: Duration,

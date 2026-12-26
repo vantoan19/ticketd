@@ -2145,8 +2145,8 @@ test("a linked ticket takes the Chat details slot and gives it back on Escape or
       name: new RegExp(`^${chat.chat.title}`),
     }),
   );
-  // Design v4: the Activity filter only shows once something has finished or
-  // runs in the background, which this Chat has not.
+  // Details starts closed (T-UB951); open it before checking the sidebar slot.
+  fireEvent.click(await screen.findByRole("button", { name: /^Details/ }));
   await screen.findByRole("complementary", { name: "Chat details" });
   const conversation = screen.getByRole("region", { name: chat.chat.title });
   const contextTrigger = await findChatContextTrigger(conversation);
@@ -2199,6 +2199,7 @@ test("Escape from the pinned Chat details returns to Main Chat after Tree Switch
     }),
   );
 
+  fireEvent.click(await screen.findByRole("button", { name: /^Details/ }));
   const sidebar = within(
     await screen.findByRole("complementary", { name: "Chat details" }),
   );
@@ -2268,8 +2269,7 @@ test.each([
         name: new RegExp(`^${chat.chat.title}`),
       }),
     );
-    if (compact)
-      fireEvent.click(await screen.findByRole("button", { name: /^Details/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Details/ }));
 
     const role = compact ? "dialog" : "complementary";
     const detailsName = compact ? "Details" : "Chat details";

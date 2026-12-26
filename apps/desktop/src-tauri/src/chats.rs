@@ -355,6 +355,34 @@ pub struct NewChatInput {
     pub permission: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BranchChatInput {
+    pub command_id: String,
+    pub source_chat_id: String,
+    pub message_id: String,
+    pub message: String,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub links: Vec<LinkRef>,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub source_attachment_ids: Vec<String>,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub attachments: Vec<AttachmentInput>,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub model: Option<String>,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub effort: Option<String>,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub permission: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Answer {
@@ -1092,7 +1120,7 @@ fn surroundings(
             retention: if other.archived { "archived" } else { "active" },
         })
         .collect();
-    let links = links(workspace, &chat.id)?;
+    let chat_links = links(workspace, &chat.id)?;
     let trashed_links = workspace
         .chat_linked_records(&chat.id)?
         .into_iter()
@@ -1105,6 +1133,41 @@ fn surroundings(
         .map(|task| task.id)
         .collect();
     let sub_agent_links = workspace.sub_agent_linked_tickets(&chat.id)?;
+    let continued_from = match (
+        chat.continued_from_chat_id.as_deref(),
+        chat.continued_from_message_id.as_deref(),
+    ) {
+        (Some(source_id), Some(message_id)) => {
+            let (title, retention, available) = match workspace.chat(source_id) {
+                Ok(source) => {
+                    let source_links = links(workspace, source_id).unwrap_or_default();
+                    let source_around = Surroundings {
+                        links: source_links,
+                        ..Surroundings::default()
+                    };
+                    (
+                        chat_view::display_title(&source, &source_around),
+                        chat_view::retention(&source),
+                        !source.trashed,
+                    )
+                }
+                Err(_) => ("an earlier Chat".to_owned(), "active", false),
+            };
+            Some(chat_view::ContinuedFromView {
+                chat_id: source_id.to_owned(),
+                title,
+                message_id: message_id.to_owned(),
+                retention,
+                available,
+            })
+        }
+        _ => None,
+    };
+    let mut editable_message_ids: Vec<String> = workspace
+        .chat_branch_targets(&chat.id)?
+        .into_keys()
+        .collect();
+    editable_message_ids.sort();
     Ok(Surroundings {
         local_codex_name: chat.codex_account.as_ref().and_then(|account| {
             Some(
@@ -1117,6 +1180,8 @@ fn surroundings(
         background_restart_notice,
         trashed_links,
         sub_agent_links,
+        continued_from,
+        editable_message_ids,
         frozen_workflow_guide: workspace.chat_workflow_guide_view(&chat.id)?,
         checked_turn: base.checked_turn,
         folder_missing: base.folder_missing,
@@ -1125,9 +1190,37 @@ fn surroundings(
         first_line: base.first_line,
         project: base.project,
         branch: None,
-        links,
+        links: chat_links,
         queue: visible_queue(workspace.chat_queue(&chat.id)?, live),
     })
+}
+
+fn recorded_start_settings(recorded: Option<&str>) -> StartSettings {
+    let Some(value) = recorded.and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+    else {
+        return StartSettings::default();
+    };
+    let model = value
+        .get("model")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    let effort = value
+        .pointer("/reopen_with/effort")
+        .or_else(|| value.get("reasoningEffort"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    let permission = value
+        .pointer("/reopen_with/permission")
+        .or_else(|| value.pointer("/reopen_with/permission_mode"))
+        .or_else(|| value.get("permission_mode"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    StartSettings {
+        model,
+        effort,
+        permission,
+        ..StartSettings::default()
+    }
 }
 
 /// Input the host holds to send is being sent, so it is hidden from the queue.
@@ -1699,6 +1792,13 @@ impl Chats {
     pub fn automations_on(&self) -> bool {
         self.workspace()
             .is_ok_and(|workspace| workspace.any_automation_on().unwrap_or(false))
+    }
+
+    /// Whether any non-trashed user Chat waits to continue after a usage limit resets.
+    /// Keeps ticketd in the tray when the window closes, just like an Automation that is on.
+    pub fn continues_scheduled(&self) -> bool {
+        self.workspace()
+            .is_ok_and(|workspace| workspace.any_chat_continue_scheduled().unwrap_or(false))
     }
 
     /// Stops running Chats and refuses requests from existing clones of the host.
@@ -2852,6 +2952,173 @@ impl Chats {
         Ok(created(
             sent.err().map(|error| ChatFailure::from(error).message),
         ))
+    }
+
+    /// Creates a new Chat branching from an earlier turn-starting message. The native fork
+    /// runs before the new Chat row is created, so a failure leaves no broken Chat behind
+    /// and never modifies the source Chat.
+    pub async fn branch_from_message(self: &Arc<Self>, input: BranchChatInput) -> Outcome<Created> {
+        let generation = lock(&self.restore_state).generation;
+        let host = self.host()?;
+        let request_id = uuid::Uuid::parse_str(&input.command_id)
+            .map_err(|_| failed("the request id must be a UUID"))?;
+        let command_id = request_id.to_string();
+        let create = format!("{command_id}:chat");
+        let first = format!("{command_id}:first");
+        let (source, target, worktree_id, all_attachments, new_chat, picks) = {
+            let workspace = self.workspace()?;
+            let source = workspace.chat(&input.source_chat_id)?;
+            let targets = workspace.chat_branch_targets(&source.id)?;
+            let target = targets
+                .get(&input.message_id)
+                .cloned()
+                .ok_or_else(|| failed("This message can't be edited in a new Chat."))?;
+            let source_message = match workspace.chat_history_item(&source.id, &input.message_id)? {
+                Some(ChatItem::Message(message)) => message,
+                _ => return Err(failed("That message could not be found in the Chat.")),
+            };
+            let mut kept_attachments = Vec::with_capacity(input.source_attachment_ids.len());
+            for att_id in &input.source_attachment_ids {
+                if !source_message
+                    .attachments
+                    .iter()
+                    .any(|file| &file.id == att_id)
+                {
+                    return Err(failed(
+                        "One of the original attachments could not be found on that message.",
+                    ));
+                }
+                kept_attachments.push(workspace.chat_attachment_content(&source.id, att_id)?);
+            }
+            let new_limit = if input.attachments.is_empty() {
+                0
+            } else {
+                workspace.attachment_upload_limit()?
+            };
+            let added_attachments =
+                Self::decode_message_attachments(&input.message, input.attachments, new_limit)?;
+            let mut all_attachments = kept_attachments;
+            all_attachments.extend(added_attachments);
+            if input.message.trim().is_empty() && all_attachments.is_empty() {
+                return Err(failed("Enter a message or attach a file before sending."));
+            }
+            let worktree_id = workspace.chat_worktree_id(&source.id)?;
+            if worktree_id.is_some() && !workspace.chat_execution_folder_available(&source)? {
+                return Err(failed(
+                    "The Chat's folder is unavailable. Restore it, or pick another folder.",
+                ));
+            }
+            if !source.folder_managed && worktree_id.is_none() {
+                folder_argument(&source.execution_folder)?;
+            }
+            let mut merged_links = source.links.clone();
+            for link in input.links.into_iter().map(ChatLink::from) {
+                if !merged_links.contains(&link) {
+                    merged_links.push(link);
+                }
+            }
+            workspace.validate_chat_links(&merged_links)?;
+            let attachment_title = all_attachments.first().map(|file| file.name().to_owned());
+            let first_line = chat_view::first_line_of(&input.message).or(attachment_title);
+            let new_chat = NewChat {
+                title: first_line
+                    .as_deref()
+                    .map(|line| chat_view::cut_at_word(line, chat_view::TITLE_LIMIT)),
+                harness: source.harness.clone(),
+                execution_folder: source.execution_folder.clone(),
+                folder_managed: source.folder_managed,
+                links: merged_links,
+            };
+            let recorded = recorded_start_settings(source.effective_settings.as_deref());
+            let model_changed = input.model.is_some() && input.model != recorded.model;
+            let picks = StartSettings {
+                model: input.model.or(recorded.model),
+                effort: input
+                    .effort
+                    .or(if model_changed { None } else { recorded.effort }),
+                permission: input.permission.or(recorded.permission),
+                ..StartSettings::default()
+            };
+            (
+                source,
+                target,
+                worktree_id,
+                all_attachments,
+                new_chat,
+                picks,
+            )
+        };
+        let served = |adapter: &Arc<dyn HarnessAdapter>| adapter.harness().key.as_str();
+        if !self.adapters.iter().any(|a| served(a) == source.harness) {
+            return Err(failed(self.unavailable(&source.harness)));
+        }
+        host.check_attachment_input(&source.harness, &all_attachments)?;
+        self.check_new_chat_generation(generation)?;
+        let forked_session = match target {
+            ticketd_core::ChatBranchTarget::NewSession => None,
+            ticketd_core::ChatBranchTarget::Fork { session, up_to } => Some(
+                host.branch_session(ticketd_chat_host::BranchSessionRequest {
+                    harness: source.harness.clone(),
+                    codex_account: source.codex_account.clone(),
+                    working_directory: PathBuf::from(&source.execution_folder),
+                    source_session: ticketd_chat_host::NativeSessionId::new(session),
+                    up_to,
+                    settings: picks.clone(),
+                    recorded_settings: source.effective_settings.clone(),
+                })
+                .await
+                .map_err(ChatFailure::from)?,
+            ),
+        };
+        let chats = Arc::clone(self);
+        let effective_settings = source.effective_settings.clone();
+        let codex_account = source.codex_account.clone();
+        let source_chat_id = source.id.clone();
+        let source_message_id = input.message_id.clone();
+        let forked_id = forked_session.as_ref().map(|id| id.0.clone());
+        let chat = blocking(move || -> Outcome<Chat> {
+            chats.check_new_chat_generation(generation)?;
+            let chat = chats.workspace()?.create_chat_for_branch(
+                &create,
+                ticketd_core::NewBranchChat {
+                    chat: new_chat,
+                    source_chat_id: &source_chat_id,
+                    source_message_id: &source_message_id,
+                    forked_native_session_id: forked_id.as_deref(),
+                    codex_account: codex_account.as_ref(),
+                    effective_settings: effective_settings.as_deref(),
+                    worktree_id,
+                },
+            )?;
+            Ok(chat)
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))??;
+        if !picks.is_empty() {
+            host.start_with(&chat.id, picks)
+                .await
+                .map_err(ChatFailure::from)?;
+        }
+        let note = ticketd_core::ChatMessageNote {
+            kind: ticketd_core::ChatMessageNoteKind::BranchedFilesChanged,
+            sub_agents: Vec::new(),
+            background_tasks: Vec::new(),
+            text: "Note from ticketd: This Chat continues from an earlier message in another Chat. Files in the working folder may have changed since then.".to_owned(),
+        };
+        let sent = host
+            .send_branched(
+                &chat.id,
+                Some(&first),
+                &input.message,
+                all_attachments,
+                Vec::new(),
+                Some(note),
+            )
+            .await;
+        Ok(Created {
+            chat_id: chat.id,
+            send_error: sent.err().map(|error| ChatFailure::from(error).message),
+        })
     }
 
     fn fresh(&self, chat_id: &str) -> Option<FreshHistory> {
@@ -4433,6 +4700,71 @@ impl Chats {
             self.resync(chat_id);
         }
         Ok(host.notify_changed(chat_id).await?)
+    }
+
+    /// Schedules one automatic continuation after a usage limit resets (`RFC 3339` in the future).
+    pub async fn schedule_continue(
+        self: &Arc<Self>,
+        chat_id: &str,
+        continue_at: &str,
+    ) -> Outcome<()> {
+        let parsed = chrono::DateTime::parse_from_rfc3339(continue_at.trim())
+            .map_err(|_| failed("The reset time could not be read.".to_owned()))?
+            .with_timezone(&chrono::Utc);
+        if parsed <= chrono::Utc::now() {
+            return Err(failed("That reset time has already passed.".to_owned()));
+        }
+        let normalized = parsed.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let (host, _) = self
+            .save_workspace_change(chat_id, move |_, workspace, id| {
+                Ok(workspace.set_chat_continue_at(id, Some(&normalized))?)
+            })
+            .await?;
+        crate::wake::CHANGED.notify();
+        Ok(host.notify_changed(chat_id).await?)
+    }
+
+    /// Cancels a scheduled continuation for `chat_id`.
+    pub async fn cancel_continue(self: &Arc<Self>, chat_id: &str) -> Outcome<()> {
+        let (host, _) = self
+            .save_workspace_change(chat_id, |_, workspace, id| {
+                Ok(workspace.set_chat_continue_at(id, None)?)
+            })
+            .await?;
+        crate::wake::CHANGED.notify();
+        Ok(host.notify_changed(chat_id).await?)
+    }
+
+    /// How long until the earliest scheduled continuation comes due.
+    pub fn next_continue_due_in(&self) -> Outcome<Option<Duration>> {
+        Ok(self.workspace()?.next_chat_continue_due_in()?)
+    }
+
+    /// Atomically claims and starts every scheduled continuation due now.
+    pub async fn continue_due(self: &Arc<Self>) -> Outcome<usize> {
+        self.continue_due_at(chrono::Utc::now()).await
+    }
+
+    /// Atomically claims and starts every scheduled continuation due at or before `now`.
+    pub async fn continue_due_at(
+        self: &Arc<Self>,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Outcome<usize> {
+        if self.workspace()?.next_chat_continue_due_in_at(now)? != Some(Duration::ZERO) {
+            return Ok(0);
+        }
+        let host = self.host()?;
+        let ids = self.workspace()?.take_due_chat_continues_at(now)?;
+        for chat_id in &ids {
+            if let Err(error) = host.continue_after_limit(chat_id).await {
+                tracing::warn!(
+                    chat_id = chat_id.as_str(),
+                    error = %error,
+                    "could not continue Chat after usage limit reset"
+                );
+            }
+        }
+        Ok(ids.len())
     }
 
     /// "Pick another folder": the Chat keeps its history and runs there from now on.

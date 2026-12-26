@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
-import { ChevronDown, Info, Unplug } from "@/lib/icons";
+import { ChevronDown, Info } from "@/lib/icons";
 import type { ChatState, MessageNote } from "@/features/chats/client";
+import { WaitingCard } from "@/features/chats/WaitingCard";
 
 const agents = (n: number) => `${n} ${n === 1 ? "sub-agent" : "sub-agents"}`;
 const tasks = (n: number) => `${n} background ${n === 1 ? "task" : "tasks"}`;
@@ -28,15 +29,15 @@ export function RestartNotice({
   if (n === 0 && m === 0) return null;
   const resume = notice.resume && n > 0;
   return (
-    <section className="chat-restart-notice" role="status">
-      <p className="chat-restart-notice-title">
-        <Unplug size={16} aria-hidden />
-        <span>{`${lost(n, m)} lost contact when ticketd quit`}</span>
-      </p>
-      <p className="chat-restart-notice-body">
+    <WaitingCard
+      kind="notice"
+      role="status"
+      title={`${lost(n, m)} lost contact when ticketd quit`}
+    >
+      <p>
         {`Your next message tells ${harness}${resume ? `, which can resume ${n === 1 ? "it" : "them"}` : m > 0 ? ", so it can check on them" : ""}.`}
       </p>
-    </section>
+    </WaitingCard>
   );
 }
 
@@ -58,6 +59,10 @@ const noteWords = (note: MessageNote) =>
 export function NoteCaption({ note }: { note: MessageNote }) {
   const [open, setOpen] = useState(false);
   const id = useId();
+  const label =
+    note.kind === "branched_files_changed"
+      ? "With a note that files may have changed"
+      : `With a note on ${noteWords(note)}`;
   return (
     <>
       <div className="chat-caption">
@@ -69,7 +74,7 @@ export function NoteCaption({ note }: { note: MessageNote }) {
           onClick={() => setOpen(!open)}
         >
           <Info size={14} aria-hidden />
-          {`With a note on ${noteWords(note)}`}
+          {label}
           <ChevronDown size={14} aria-hidden />
         </button>
       </div>

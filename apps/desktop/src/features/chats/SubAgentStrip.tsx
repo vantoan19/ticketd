@@ -6,7 +6,7 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
-import { ChevronRight, ChevronUp, Square } from "@/lib/icons";
+import { Bot, ChevronRight, ChevronUp, Square } from "@/lib/icons";
 import { CrossfadeText } from "@/components/ui/motion";
 import { Spinner } from "@/components/ui/spinner";
 import { IconButton } from "@/components/ui/icon-button";
@@ -18,7 +18,11 @@ import {
 import { Reference } from "@/components/ui/reference";
 import { StatusDot } from "@/components/ui/status-dot";
 import type { SubAgent } from "@/features/chats/client";
-import { duration } from "@/features/chats/model";
+import {
+  duration,
+  REQUEST_WAIT,
+  subAgentSecondLine,
+} from "@/features/chats/model";
 import { SubAgentTicketAnchors } from "@/features/chats/SubAgentRow";
 import {
   runningTree,
@@ -185,9 +189,13 @@ export function SubAgentStrip({
           onMouseDown={(event) => event.preventDefault()}
         >
           <span className="chat-plan-pill-icon" aria-hidden="true">
-            <span className="chat-plan-pill-mark inline-flex">
-              <Spinner />
-            </span>
+            {waits.length > 0 ? (
+              <span className="chat-plan-pill-mark">
+                <StatusDot tone="attention" size={6} />
+              </span>
+            ) : (
+              <Bot size={14} className="chat-plan-pill-mark" />
+            )}
             <ChevronUp className="chat-chevron" />
           </span>
           <span className="chat-plan-pill-count" aria-live="polite">
@@ -207,55 +215,76 @@ export function SubAgentStrip({
         onKeyDown={move}
       >
         <ul className="chat-subagent-list">
-          {listed.map(({ agent, depth }) => (
-            <li
-              key={agent.id}
-              ref={noteLeaving}
-              data-depth={depth || undefined}
-              style={
-                {
-                  "--strip-indent": `${8 + Math.min(depth, 4) * 16}px`,
-                } as CSSProperties
-              }
-            >
-              <button
-                type="button"
-                className="chat-subagent-item"
-                onClick={() => {
-                  setOpen(false);
-                  onOpen(agent);
-                }}
+          {listed.map(({ agent, depth }) => {
+            const needs = waiting.get(agent.id);
+            const secondLine = subAgentSecondLine(
+              { status: agent.status, run: agent.runs, detail: agent.detail },
+              agent,
+              {
+                needsApproval: needs === REQUEST_WAIT.approval,
+                needsReply: needs === REQUEST_WAIT.question,
+              },
+            );
+            return (
+              <li
+                key={agent.id}
+                ref={noteLeaving}
+                data-depth={depth || undefined}
+                style={
+                  {
+                    "--strip-indent": `${8 + Math.min(depth, 4) * 16}px`,
+                  } as CSSProperties
+                }
               >
-                <span className="chat-row-icon" aria-hidden="true">
-                  {waiting.has(agent.id) ? (
-                    <StatusDot tone="attention" size={6} />
-                  ) : (
-                    <Spinner size={12} />
-                  )}
-                </span>
-                <span className="chat-subagent-title">{agent.title}</span>
-                <span className="chat-subagent-time">
-                  {waiting.get(agent.id) ?? clock(agent, now)}
-                </span>
-              </button>
-              <SubAgentTicketAnchors
-                tickets={agent.linked_tickets ?? []}
-                agentTitle={agent.title}
-                onNavigate={() => setOpen(false)}
-              />
-              {agent.capabilities.stop && (
-                <IconButton
-                  label={`Stop ${agent.title}`}
-                  variant="ghost"
-                  size="icon-row-action"
-                  tooltipSide="top"
-                  onClick={() => onStop(agent)}
+                <button
+                  type="button"
+                  className="chat-subagent-item"
+                  onClick={() => {
+                    setOpen(false);
+                    onOpen(agent);
+                  }}
                 >
-                  <Square className="chat-stop-mark" fill="currentColor" />
-                </IconButton>
-              )}
-            </li>
-          ))}
+                  <span className="chat-row-icon" aria-hidden="true">
+                    {needs ? (
+                      <StatusDot tone="attention" size={6} />
+                    ) : (
+                      <Spinner size={12} />
+                    )}
+                  </span>
+                  <span className="chat-subagent-item-lines">
+                    <span className="chat-subagent-title">{agent.title}</span>
+                    {secondLine.text && (
+                      <span
+                        className="chat-subagent-detail"
+                        data-tone={secondLine.tone}
+                      >
+                        {secondLine.text}
+                      </span>
+                    )}
+                  </span>
+                  <span className="chat-subagent-time">
+                    {clock(agent, now)}
+                  </span>
+                </button>
+                <SubAgentTicketAnchors
+                  tickets={agent.linked_tickets ?? []}
+                  agentTitle={agent.title}
+                  onNavigate={() => setOpen(false)}
+                />
+                {agent.capabilities.stop && (
+                  <IconButton
+                    label={`Stop ${agent.title}`}
+                    variant="ghost"
+                    size="icon-row-action"
+                    tooltipSide="top"
+                    onClick={() => onStop(agent)}
+                  >
+                    <Square className="chat-stop-mark" fill="currentColor" />
+                  </IconButton>
+                )}
+              </li>
+            );
+          })}
         </ul>
       </PopoverContent>
     </Popover>
