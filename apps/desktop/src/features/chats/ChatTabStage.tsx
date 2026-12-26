@@ -10,7 +10,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { Spinner } from "@/components/ui/spinner";
-import { startChatTab } from "@/features/chats/chat-tab";
+import { useStatusLine } from "@/components/ui/use-status-line";
+import { chatLink, startChatTab } from "@/features/chats/chat-tab";
 import { ChatDetail, type ChatTabBarInfo } from "@/features/chats/ChatDetail";
 import { useChatClient } from "@/features/chats/client";
 import { draftOf } from "@/features/chats/drafts";
@@ -21,6 +22,7 @@ import { PlanNavigation } from "@/features/documents/navigation";
 import { isNewChat } from "@/features/tabs/closed-chats";
 import type { OwnerTab, OwnerTabs } from "@/features/tabs/owner-tabs";
 import { BesideTicket, TicketNavigation } from "@/features/tickets/navigation";
+import { writeClipboard } from "@/lib/clipboard";
 import { shortcutLabel } from "@/lib/shortcuts";
 import "@/features/tabs/record-tab.css";
 import "./chat-tab.css";
@@ -30,17 +32,29 @@ const nothing = () => {};
 /** The bar over a Chat in a tab: its menu and the way to the main view. */
 function ChatTabBar({
   title,
+  link,
   working = null,
   retention,
   onOpen,
   onClose,
 }: {
   title: string;
+  /** Missing until the Chat exists. */
+  link?: string;
   working?: string | null;
   retention?: ChatTabBarInfo["retention"];
   onOpen: () => void;
   onClose: () => void;
 }) {
+  const statusLine = useStatusLine();
+  const copyLink = () =>
+    void writeClipboard(link!).then((failure) =>
+      statusLine.show(
+        failure
+          ? { message: `Could not copy the link: ${failure}`, tone: "error" }
+          : { message: "Copied the link" },
+      ),
+    );
   return (
     <div className="ui-reader-bar reader-bar" data-reader-bar="chat">
       <span className="chat-tab-id">
@@ -62,6 +76,11 @@ function ChatTabBar({
           </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-64">
+          <DropdownMenuItem disabled={!link} onSelect={copyLink}>
+            <DesktopIcon name="Link" size={14} />
+            Copy link
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={onOpen}>
             <DesktopIcon name="ArrowUpRight" size={14} />
             Open in main view
@@ -185,6 +204,7 @@ export function ChatTabStage({
                 tabBar={({ chat, working, retention }) => (
                   <ChatTabBar
                     title={chat?.title ?? tab.title}
+                    link={chatLink(tab.chatId, chat?.title ?? tab.title)}
                     working={working}
                     retention={retention}
                     onOpen={() =>
