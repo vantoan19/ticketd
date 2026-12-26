@@ -115,7 +115,7 @@ it("puts what is written on the sheet on the desk with Enter", async () => {
 
 it("puts a pasted or chosen picture on the note", async () => {
   vi.spyOn(attachments, "upload").mockImplementation(
-    async (file) => ({ id: file.name }) as never,
+    async (file) => ({ id: (file as File).name }) as never,
   );
   vi.spyOn(attachments, "uri").mockImplementation(
     async (id) => `ticketd://attachment/${id}`,
