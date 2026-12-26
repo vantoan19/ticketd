@@ -99,6 +99,7 @@ const request = (patch: Partial<AgentRequest> = {}): AgentRequest => ({
   answer_entry_id: null,
   message_id: "m1",
   resumable: false,
+  paused: false,
   state: "working",
   ...patch,
 });
@@ -249,6 +250,21 @@ describe("asking a saved Agent from a discussion", () => {
     expect(discussions.start).not.toHaveBeenCalled();
   });
 
+  it("starts the next new comment with nobody chosen", async () => {
+    render(<Wrapped />);
+    await openPanel();
+    await screen.findByRole("button", { name: "Ask an Agent" });
+    await choose("Release Helper");
+    type("New comment", "Is this safe?");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Send to Release Helper" }),
+    );
+    await waitFor(() => expect(agentRequests.send).toHaveBeenCalled());
+
+    type("New comment", "A note to myself");
+    expect(await screen.findByRole("button", { name: "Comment" })).toBeTruthy();
+  });
+
   it("keeps an unknown @word an ordinary comment", async () => {
     vi.mocked(discussions.start).mockResolvedValue(discussion);
     render(<Wrapped />);
@@ -377,6 +393,24 @@ describe("asking a saved Agent from a discussion", () => {
       await screen.findByText("Payment Reviewer · Interrupted"),
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+  });
+
+  it("says when a paused queue holds the question", async () => {
+    vi.mocked(discussions.list).mockResolvedValue(page(discussion));
+    vi.mocked(agentRequests.list).mockResolvedValue([
+      request({ state: "waiting", paused: true }),
+    ]);
+    render(<Wrapped />);
+    await openPanel();
+    expect(
+      await screen.findByText("Payment Reviewer · Queue paused"),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Review in Chat" }));
+    expect(requestChat).toHaveBeenCalledWith({
+      kind: "open",
+      chatId: "chat-1",
+      retention: "active",
+    });
   });
 
   it("says when the Agent waits on the person, and leads to its Chat", async () => {

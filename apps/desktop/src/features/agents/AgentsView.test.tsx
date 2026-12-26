@@ -594,6 +594,7 @@ test("an answered discussion question opens its discussion", async () => {
         message_id: "m1",
         state: "answered",
         resumable: false,
+        paused: false,
       },
       question: "Is this safe?",
       asked_at: "2026-09-01T10:00:00Z",
@@ -620,4 +621,9 @@ test("an answered discussion question opens its discussion", async () => {
   );
 
   expect(openDocument).toHaveBeenCalledWith("doc-1");
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Open discussion: Payment retries" }),
+  );
+  expect(openDocument).toHaveBeenCalledTimes(2);
 });

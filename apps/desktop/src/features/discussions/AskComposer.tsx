@@ -172,6 +172,8 @@ export function AskComposer({
     if (!done) return;
     setLeft(NOTHING_LEFT);
     setAsking(NO_CHANGE);
+    // A reply goes on with the same Agent. A new comment starts with nobody chosen.
+    if (target.discussionId === null) setChoice(null);
   };
   const stopped = busy || blocked || unavailable || !value.trim();
   const submit = async (event?: FormEvent) => {

@@ -1962,17 +1962,40 @@ fn comments_from_a_question_stopped_before_it_left_are_given_with_the_next_one()
 }
 
 #[test]
-fn a_question_behind_one_that_still_waits_is_not_held_when_that_one_leaves() {
-    let mut f = fixture();
-    let first = f.ask("request-1", "Can it charge twice?");
-    let second = f.ask("request-2", "How often?");
-    let message = f
-        .workspace
-        .save_chat_input(Some("request-2"), &second.chat_id, "How often?")
-        .unwrap();
-    f.send(&first, "Can it charge twice?");
+fn a_question_behind_another_is_not_held_when_that_one_leaves_or_is_stopped() {
+    for leaves in [true, false] {
+        let mut f = fixture();
+        let first = f.ask("request-1", "Can it charge twice?");
+        let second = f.ask("request-2", "How often?");
+        let message = f
+            .workspace
+            .save_chat_input(Some("request-2"), &second.chat_id, "How often?")
+            .unwrap();
+        if leaves {
+            f.send(&first, "Can it charge twice?");
+        } else {
+            f.workspace.stop_agent_request("request-1").unwrap();
+        }
 
-    supplied(&f, &second, &message.id);
+        // Not held as changed, and nothing the first one would have told is missing.
+        let told = supplied(&f, &second, &message.id);
+        assert!(told.contains("Can it charge twice?"), "{leaves}: {told}");
+    }
+}
+
+#[test]
+fn a_question_in_a_paused_queue_says_so() {
+    let mut f = fixture();
+    let request = f.ask("request-1", "Can it charge twice?");
+    f.workspace
+        .save_chat_input(Some("request-1"), &request.chat_id, "Can it charge twice?")
+        .unwrap();
+    let paused = |f: &Fixture| f.workspace.agent_requests(&f.discussion).unwrap()[0].paused;
+    assert!(!paused(&f));
+    f.workspace
+        .set_chat_queue_paused(&request.chat_id, true)
+        .unwrap();
+    assert!(paused(&f));
 }
 
 #[test]

@@ -286,6 +286,15 @@ impl Workspace {
                 }
                 return workspace.advice_view(known);
             }
+            let unattended: bool = workspace.connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM chats
+                 WHERE id = ?1 AND automation_run_id IS NOT NULL)",
+                [&request.lead_chat_id],
+                |row| row.get(0),
+            )?;
+            if unattended {
+                return Err(refused("an Automation run cannot ask for advice"));
+            }
             if workspace.advice_of_chat(&request.lead_chat_id)?.is_some() {
                 return Err(refused(
                     "an Agent that was asked for advice cannot ask another. Answer yourself.",

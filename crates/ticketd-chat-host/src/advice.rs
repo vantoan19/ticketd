@@ -97,8 +97,12 @@ impl AdviceCoordinator {
     pub async fn stop(&self, lead_chat_id: &str) -> Result<(), HostError> {
         let advisers = match self.revoke(lead_chat_id).await {
             Ok(advisers) => advisers,
-            Err(_) => {
-                tracing::warn!("could not save a Stop yet");
+            Err(error) => {
+                let error_kind = match &error {
+                    HostError::Core(error) => error.kind().code(),
+                    _ => "chat_host",
+                };
+                tracing::warn!(error_kind, "could not save a Stop yet");
                 self.host.unsaved_stops().insert(lead_chat_id.to_owned());
                 // Reading often still works, and the advisers should not keep running.
                 let lead = lead_chat_id.to_owned();

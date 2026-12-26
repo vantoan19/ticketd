@@ -72,6 +72,12 @@ pub(crate) const STORAGE: Storage = Storage {
             ],
         },
         RESUME,
+        Migration {
+            id: "participation.given",
+            requires: &["participation.create"],
+            apply: |tx| add_column_if_missing(tx, "agent_requests", "given_entry_id", "TEXT"),
+            tables: &[],
+        },
     ],
 };
 
@@ -142,6 +148,8 @@ pub struct AgentRequest {
     pub state: AgentRequestState,
     /// Its Turn was cut off; resuming the Chat sends it again.
     pub resumable: bool,
+    /// It waits in a paused queue, so it goes nowhere until the person looks at the Chat.
+    pub paused: bool,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -200,10 +208,15 @@ struct Stored {
     answer_entry_id: Option<String>,
     stopped: bool,
     generation: String,
+    /// The question up to which the Agent had already been given the thread, as it was
+    /// when this one was asked. Kept, so that what was approved does not change with
+    /// the fate of another question.
+    given_entry_id: Option<String>,
 }
 
 const COLUMNS: &str = "id, discussion_id, agent_id, agent_name, chat_id, question, excluded, \
-    approved, question_entry_id, answer_entry_id, stopped, generation";
+    approved, question_entry_id, answer_entry_id, stopped, generation, \
+    given_entry_id";
 
 fn stored_row(row: &Row<'_>) -> rusqlite::Result<Stored> {
     Ok(Stored {
@@ -219,6 +232,7 @@ fn stored_row(row: &Row<'_>) -> rusqlite::Result<Stored> {
         answer_entry_id: row.get(9)?,
         stopped: row.get(10)?,
         generation: row.get(11)?,
+        given_entry_id: row.get(12)?,
     })
 }
 
@@ -313,7 +327,14 @@ impl Workspace {
         self.read(|workspace| {
             let harness = workspace.agent(agent_id)?.runs_with.harness;
             let chat = workspace.usable_discussion_chat(discussion_id, harness.as_str())?;
-            let thread = workspace.unseen_thread(discussion_id, agent_id, chat.as_deref(), None)?;
+            let given = workspace.given_through(discussion_id, agent_id, chat.as_deref())?;
+            let thread = workspace.unseen_thread(
+                discussion_id,
+                agent_id,
+                chat.as_deref(),
+                given.as_deref(),
+                None,
+            )?;
             let asked = Asked {
                 question,
                 harness: None,
@@ -371,49 +392,54 @@ impl Workspace {
         })
     }
 
-    /// Whether a request was sent to its Agent or still waits to be. One that was stopped
-    /// or removed before it left told the Agent nothing.
-    fn reaches_its_agent(&self, request: &Stored) -> Result<bool, Error> {
-        // The first send counts too: the latest resume may not have left yet.
-        for input in [
-            saved_input(&self.connection, &request.id)?,
-            input_of(&self.connection, &request.id)?,
-        ] {
-            if let Some(message) = input
-                && self.input_was_handed_over(&message)?
-            {
-                return Ok(true);
+    /// The latest question that reached the Agent in `chat_id`, the Chat it answers in:
+    /// its session holds the thread up to there. One that still waits, or was stopped or
+    /// removed before it left, told the Agent nothing.
+    fn given_through(
+        &self,
+        discussion_id: &str,
+        agent_id: &str,
+        chat_id: Option<&str>,
+    ) -> Result<Option<String>, Error> {
+        let Some(chat_id) = chat_id else {
+            return Ok(None);
+        };
+        for request in stored(&self.connection, "chat_id = ?1", chat_id)?
+            .into_iter()
+            .rev()
+            .filter(|request| request.discussion_id == discussion_id)
+            .filter(|request| request.agent_id == agent_id)
+        {
+            // The first send counts too: the latest resume may not have left yet.
+            for input in [
+                saved_input(&self.connection, &request.id)?,
+                input_of(&self.connection, &request.id)?,
+            ] {
+                if let Some(message) = input
+                    && self.input_was_handed_over(&message)?
+                {
+                    return Ok(Some(request.question_entry_id));
+                }
             }
         }
-        if request.stopped {
-            return Ok(false);
-        }
-        let Some(message) = input_of(&self.connection, &request.id)? else {
-            return Ok(true);
-        };
-        match self.chat_settled_result(&request.chat_id, &message) {
-            Ok(result) => Ok(result != ChatSettledResult::SetAside),
-            Err(Error::Chat(_)) => Ok(false),
-            Err(error) => Err(error),
-        }
+        Ok(None)
     }
 
-    /// What was written in the discussion before the entry `before` that the Agent has
-    /// not been given in `chat_id`, the Chat it answers in: everything when it was never
-    /// asked there, and otherwise what came after the latest question that reached it or
-    /// still will. `None` when it has missed nothing.
+    /// What was written in the discussion after the entry `given` and before the entry
+    /// `before`, without the Agent's own answers in `chat_id`, which its session holds.
+    /// `None` when it has missed nothing.
     fn unseen_thread(
         &self,
         discussion_id: &str,
         agent_id: &str,
         chat_id: Option<&str>,
+        given: Option<&str>,
         before: Option<&str>,
     ) -> Result<Option<String>, Error> {
         let asked: Vec<_> = match chat_id {
             Some(chat_id) => stored(&self.connection, "chat_id = ?1", chat_id)?
                 .into_iter()
                 .filter(|request| request.discussion_id == discussion_id)
-                .take_while(|request| Some(request.question_entry_id.as_str()) != before)
                 .filter(|request| request.agent_id == agent_id)
                 .collect(),
             None => Vec::new(),
@@ -435,13 +461,6 @@ impl Workspace {
             .into_iter()
             .take_while(|(id, ..)| Some(id.as_str()) != before)
             .collect();
-        let mut given = None;
-        for request in asked.iter().rev() {
-            if self.reaches_its_agent(request)? {
-                given = Some(&request.question_entry_id);
-                break;
-            }
-        }
         let last = given.and_then(|given| earlier.iter().rposition(|(id, ..)| id == given));
         if let Some(last) = last {
             earlier.drain(..=last);
@@ -1024,11 +1043,14 @@ impl Workspace {
         let change = self.change_instruction(&request.request_id)?;
         let agent = self.agent(&request.agent_id)?;
         let harness = agent.runs_with.harness.as_str();
+        let chat = self.usable_discussion_chat(&request.discussion_id, harness)?;
+        let given =
+            self.given_through(&request.discussion_id, &request.agent_id, chat.as_deref())?;
         let thread = self.unseen_thread(
             &request.discussion_id,
             &request.agent_id,
-            self.usable_discussion_chat(&request.discussion_id, harness)?
-                .as_deref(),
+            chat.as_deref(),
+            given.as_deref(),
             Some(&question_entry_id),
         )?;
         let sections = self.agent_context(
@@ -1046,8 +1068,8 @@ impl Workspace {
         let generation = crate::chats::journal::workspace_generation(&self.connection)?;
         self.connection.execute(
             "INSERT INTO agent_requests (id, discussion_id, agent_id, agent_name, chat_id,
-               question, excluded, approved, question_entry_id, generation)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+               question, excluded, approved, question_entry_id, generation, given_entry_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 request.request_id,
                 request.discussion_id,
@@ -1059,6 +1081,7 @@ impl Workspace {
                 approved(&sections)?,
                 question_entry_id,
                 generation,
+                given,
             ],
         )?;
         let known = one(&self.connection, &request.request_id)?
@@ -1216,6 +1239,13 @@ impl Workspace {
         };
         let resumable =
             self.interrupted_input(&request)?.is_some() || self.unsent_resume(&request)?.is_some();
+        let paused = state == AgentRequestState::Waiting
+            && message_id.is_some()
+            && self.connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM chats WHERE id = ?1 AND queue_paused = 1)",
+                [&request.chat_id],
+                |row| row.get(0),
+            )?;
         Ok(AgentRequest {
             id: request.id,
             discussion_id: request.discussion_id,
@@ -1225,6 +1255,7 @@ impl Workspace {
             question_entry_id: request.question_entry_id,
             answer_entry_id: request.answer_entry_id,
             resumable,
+            paused,
             message_id,
             state,
         })
@@ -1398,6 +1429,7 @@ impl Workspace {
                     &own.discussion_id,
                     &own.agent_id,
                     Some(chat_id),
+                    own.given_entry_id.as_deref(),
                     Some(&own.question_entry_id),
                 )?,
                 None => None,
@@ -1483,6 +1515,7 @@ impl Workspace {
             &request.discussion_id,
             &request.agent_id,
             Some(chat_id),
+            request.given_entry_id.as_deref(),
             Some(&request.question_entry_id),
         )?;
         let change = self.change_instruction(&request.id)?;
@@ -1506,7 +1539,8 @@ impl Workspace {
     }
 
     /// A resume whose question was never saved to the Chat: sending it failed, or ticketd
-    /// quit first. Returns the command and question to send again.
+    /// quit first. Only while the cut-off Turn is still the Chat's last: once the person
+    /// carried on, the old question stays unsent. Returns the command and question.
     fn unsent_resume(&self, request: &Stored) -> Result<Option<(String, String)>, Error> {
         if request.stopped
             || request.answer_entry_id.is_some()
@@ -1514,11 +1548,17 @@ impl Workspace {
         {
             return Ok(None);
         }
-        let command: Option<String> = self.connection.query_row(
-            "SELECT resume_command FROM agent_requests WHERE id = ?1",
-            [&request.id],
-            |row| row.get(0),
-        )?;
+        let command: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT resume_command FROM agent_requests r WHERE id = ?1
+                 AND (SELECT state FROM chat_turns WHERE chat_id = r.chat_id
+                      ORDER BY position DESC LIMIT 1) IN ('interrupted', 'unknown')",
+                [&request.id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
         Ok(match command {
             Some(command) if saved_input(&self.connection, &command)?.is_none() => {
                 Some((command, request.question.clone()))

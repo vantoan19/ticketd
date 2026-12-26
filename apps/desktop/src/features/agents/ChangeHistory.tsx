@@ -1,5 +1,5 @@
 import { Tooltip } from "@/components/ui/tooltip";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -14,6 +14,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { AgentFace } from "@/features/agents/AgentFace";
+import { agentsClient } from "@/features/agents/client";
 import {
   changeLines,
   type Line,
@@ -146,6 +147,20 @@ export function ChangeHistory({
   onReview?: (changes: ProfileChanges) => void;
 }) {
   const { revisions, failure, load } = history;
+  // An Agent's settings reach the Automations that run it.
+  const [runs, setRuns] = useState<string[]>([]);
+  const agentId = current.kind === "agent" ? current.agent_id : null;
+  useEffect(() => {
+    if (!agentId) return;
+    let live = true;
+    agentsClient.automations(agentId).then(
+      (found) => live && setRuns(found),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [agentId]);
   const [picked, setPicked] = useState(0);
   const [view, setView] = useState<"changes" | "full">("changes");
   const [busy, setBusy] = useState(false);
@@ -315,6 +330,9 @@ export function ChangeHistory({
                   {inUse
                     ? "This is the version in use."
                     : `${plural(picked, "newer change")} will be kept in the history.`}
+                  {!inUse && runs.length > 0 && (
+                    <> Also used by {listed(runs)}, from the next run.</>
+                  )}
                 </span>
                 <Button
                   variant="edge"

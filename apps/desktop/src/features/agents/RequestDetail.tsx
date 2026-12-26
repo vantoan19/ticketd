@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -23,6 +23,7 @@ import {
 } from "@/features/chats/use-request-answer";
 import { useChat } from "@/features/chats/use-chats";
 import { useOpenSource } from "@/features/discussions/open-source";
+import { TicketNavigation } from "@/features/tickets/navigation";
 import { compactAgo, formatTime } from "@/lib/format";
 import "@/features/agents/requests.css";
 
@@ -50,8 +51,7 @@ export function RequestDetail({
 }) {
   const { snapshot, error, retry } = useChat(item.chatId);
   const openItem = useOpenItem(go);
-  // A Ticket opens from the shell, which these pages are not handed.
-  const source = useOpenSource(undefined);
+  const source = useOpenSource(useContext(TicketNavigation));
   // Newest first: the last message and what still waits are what matter.
   const items = [...(snapshot?.items ?? [])].reverse();
   const asked = items.find((entry) => entry.kind === "user");
@@ -76,12 +76,14 @@ export function RequestDetail({
   useEffect(() => {
     if (arrived) heading.current?.focus();
   }, [arrived]);
-  const answeredIn =
-    item.group !== "needs" &&
+  const asker =
     item.work &&
     source.canOpen(item.work.source.kind, item.work.ticket_reference)
       ? item.work
       : null;
+  const openAsker = (work: NonNullable<typeof asker>) =>
+    source.open(work.source, work.request.discussion_id, work.ticket_reference);
+  const answeredIn = item.group !== "needs" ? asker : null;
   const quote = item.work?.passage ?? item.work?.title;
   const question = item.work?.question ?? asked?.text;
   const askedAt = item.work?.asked_at ?? asked?.at;
@@ -156,7 +158,18 @@ export function RequestDetail({
               {quote && (
                 <p className="agent-request-quote">
                   <DesktopIcon name="Quote" />
-                  <span>{quote}</span>
+                  {asker ? (
+                    <button
+                      type="button"
+                      className="agent-request-source"
+                      aria-label={`Open discussion: ${quote}`}
+                      onClick={() => openAsker(asker)}
+                    >
+                      {quote}
+                    </button>
+                  ) : (
+                    <span>{quote}</span>
+                  )}
                 </p>
               )}
               {error && (
@@ -208,13 +221,7 @@ export function RequestDetail({
                 <Button
                   size="control"
                   onClick={() =>
-                    answeredIn
-                      ? source.open(
-                          answeredIn.source,
-                          answeredIn.request.discussion_id,
-                          answeredIn.ticket_reference,
-                        )
-                      : openItem(item)
+                    answeredIn ? openAsker(answeredIn) : openItem(item)
                   }
                 >
                   {answeredIn

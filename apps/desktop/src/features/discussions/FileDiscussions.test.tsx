@@ -365,6 +365,7 @@ describe("File discussions", () => {
         message_id: "m1",
         state: "answered",
         resumable: false,
+        paused: false,
       },
     ]);
     vi.mocked(adviceClient.asked).mockResolvedValue([

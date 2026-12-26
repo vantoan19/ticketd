@@ -9,4 +9,8 @@ agent_name: string, chat_id: string, question_entry_id: string, answer_entry_id:
 /**
  * Its Turn was cut off; resuming the Chat sends it again.
  */
-resumable: boolean, };
+resumable: boolean,
+/**
+ * It waits in a paused queue, so it goes nowhere until the person looks at the Chat.
+ */
+paused: boolean, };

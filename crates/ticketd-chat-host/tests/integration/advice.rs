@@ -1004,3 +1004,24 @@ async fn an_adviser_is_shown_nothing_of_a_source_that_changed_since_it_was_appro
     assert!(asked.text.contains("Is the retry idempotent?"));
     assert!(!asked.context.join("\n").contains("hunter2"));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_resume_that_never_left_is_dropped_once_the_person_carried_on() {
+    let mut f = Fixture::new();
+    f.invite_lead("r1", "turn-1").await;
+    end(&f.lead, "turn-1", TurnOutcome::Interrupted).await;
+    f.core().resume_advice(&f.chat).unwrap();
+    f.host
+        .send(&f.chat, None, "Never mind.", SendMode::Auto)
+        .await
+        .unwrap();
+    settle().await;
+    begin(&f.lead, "turn-2").await;
+    f.lead_answers("turn-2", "All right.").await;
+    let before = submits(&f.lead).len();
+
+    assert_eq!(f.resumable(), [false]);
+    f.advice.resume(&f.chat).await.unwrap();
+    settle().await;
+    assert_eq!(submits(&f.lead).len(), before);
+}

@@ -17,6 +17,7 @@ const bridge = vi.hoisted(() => ({
   review: {} as unknown,
   revisions: [] as unknown[],
   refuse: null as string | null,
+  agents: [] as unknown[],
   calls: [] as [string, unknown][],
 }));
 
@@ -26,6 +27,7 @@ vi.mock("@tauri-apps/api/core", () => ({
     bridge.calls.push([command, args]);
     if (command === "proposal_review") return bridge.review;
     if (command === "revision_list") return bridge.revisions;
+    if (command === "automation_agent_list") return bridge.agents;
     if (command === "proposal_accept" && bridge.refuse) throw bridge.refuse;
     return { target_id: "a1", unattended_kept: null };
   },
@@ -64,6 +66,7 @@ beforeEach(() => {
   };
   bridge.revisions = [];
   bridge.refuse = null;
+  bridge.agents = [];
   bridge.calls = [];
 });
 afterEach(cleanup);
@@ -165,6 +168,26 @@ test("history restores the chosen earlier version", async () => {
       replaced_at: "2026-12-22T10:00:00.000Z",
     },
   ];
+  bridge.agents = [
+    {
+      id: "a1",
+      name: "Scout",
+      harness: "claude-code",
+      model: null,
+      instructions: "",
+      tools: {
+        read_files: true,
+        edit_files: false,
+        run_commands: false,
+        any_command: false,
+        allowed_commands: [],
+        use_web: false,
+      },
+      turn_limit: 1,
+      time_limit_minutes: 1,
+      used_by: ["Morning triage"],
+    },
+  ];
   render(<History />);
 
   // The version in use is the only one until the kept ones are read.
@@ -172,6 +195,9 @@ test("history restores the chosen earlier version", async () => {
   fireEvent.click(
     screen.getByRole("button", { name: /Earliest kept version/ }),
   );
+  expect(
+    await screen.findByText(/Also used by Morning triage, from the next run\./),
+  ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Restore this version" }));
 
   await waitFor(() => expect(sent("revision_restore")).toEqual([{ id: "r1" }]));

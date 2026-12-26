@@ -101,12 +101,13 @@ function Running({
   const { chats = [] } = useChatList("active", true) ?? {};
   const chat = chats.find((item) => item.id === request.chat_id);
   // The Chat asks for approval or an answer there; here it would look like work.
-  if (request.state === "working" && chat?.needs_you)
+  const asks = request.state === "working" && chat?.needs_you;
+  if (asks || request.paused)
     return (
       <>
         <StatusDot tone="attention" />
         <span role="status">
-          {request.agent_name} · {chat.status.word}
+          {request.agent_name} · {asks ? chat.status.word : "Queue paused"}
         </span>
         <Button
           type="button"

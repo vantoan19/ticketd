@@ -192,9 +192,17 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.agent-request-quote span {
+.agent-request-quote span,
+.agent-request-source {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.agent-request-source {
+  text-align: start;
+}
+.agent-request-source:hover {
+  color: var(--foreground);
+  text-decoration: underline;
 }
 .agent-request-message {
   display: grid;
