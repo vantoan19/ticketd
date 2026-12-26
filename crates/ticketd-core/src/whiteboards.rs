@@ -23,11 +23,12 @@ const ROW: i64 = 112;
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
-    migrations: &[Migration {
-        id: "whiteboards.create",
-        requires: &[],
-        apply: |transaction| {
-            transaction.execute_batch(
+    migrations: &[
+        Migration {
+            id: "whiteboards.create",
+            requires: &[],
+            apply: |transaction| {
+                transaction.execute_batch(
                 "CREATE TABLE boards (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, created_at TEXT NOT NULL);
                  CREATE TABLE notes (
                      id TEXT PRIMARY KEY NOT NULL,
@@ -43,14 +44,27 @@ pub(crate) const STORAGE: Storage = Storage {
                  INSERT INTO boards (id, name, created_at)
                  VALUES ('6b0b1d5e-93a4-4b5f-9a0e-2f4f3f0c7a11', 'Scratchpad', '2026-12-26T00:00:00.000Z');",
             )?;
-            // After the seed: every desktop makes its own Scratchpad, so it is not a change.
-            crate::sync::migrate_capture(transaction)
+                // After the seed: every desktop makes its own Scratchpad, so it is not a change.
+                crate::sync::migrate_capture(transaction)
+            },
+            tables: &[
+                Table::omitted("boards", "export of Whiteboards comes later", Moves),
+                Table::omitted("notes", "export of Whiteboards comes later", Moves),
+            ],
         },
-        tables: &[
-            Table::omitted("boards", "export of Whiteboards comes later", Moves),
-            Table::omitted("notes", "export of Whiteboards comes later", Moves),
-        ],
-    }],
+        // Both are flags, not deletions: sync carries records, never their removal.
+        Migration {
+            id: "whiteboards.hide",
+            requires: &["whiteboards.create"],
+            apply: |transaction| {
+                Ok(transaction.execute_batch(
+                    "ALTER TABLE boards ADD COLUMN trashed INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE notes ADD COLUMN withdrawn INTEGER NOT NULL DEFAULT 0;",
+                )?)
+            },
+            tables: &[],
+        },
+    ],
 };
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -95,7 +109,7 @@ fn note_from_row(row: &Row<'_>) -> rusqlite::Result<Note> {
 
 fn read_note(c: &Connection, id: &str) -> Result<Note, Error> {
     c.query_row(
-        &format!("SELECT {NOTE_COLUMNS} FROM notes WHERE id = ?1"),
+        &format!("SELECT {NOTE_COLUMNS} FROM notes WHERE id = ?1 AND NOT withdrawn"),
         [id],
         note_from_row,
     )
@@ -105,7 +119,8 @@ fn read_note(c: &Connection, id: &str) -> Result<Note, Error> {
 
 fn read_notes(c: &Connection, board_id: &str) -> Result<Vec<Note>, Error> {
     let mut statement = c.prepare(&format!(
-        "SELECT {NOTE_COLUMNS} FROM notes WHERE board_id = ?1 ORDER BY created_at, rowid"
+        "SELECT {NOTE_COLUMNS} FROM notes WHERE board_id = ?1 AND NOT withdrawn
+         ORDER BY created_at, rowid"
     ))?;
     Ok(statement
         .query_map([board_id], note_from_row)?
@@ -211,9 +226,10 @@ fn on_top(taken: &[Bounds], height: i64) -> (i64, i64) {
 impl Workspace {
     /// Every board, Scratchpad first, then by age.
     pub fn boards(&self) -> Result<Vec<Board>, Error> {
-        let mut statement = self
-            .connection
-            .prepare("SELECT id, name, created_at FROM boards ORDER BY id != ?1, created_at, id")?;
+        let mut statement = self.connection.prepare(
+            "SELECT id, name, created_at FROM boards WHERE NOT trashed
+                 ORDER BY id != ?1, created_at, id",
+        )?;
         Ok(statement
             .query_map([SCRATCHPAD_BOARD_ID], |row| {
                 Ok(Board {
@@ -225,6 +241,11 @@ impl Workspace {
             .collect::<Result<_, _>>()?)
     }
 
+    /// One note, wherever it lies: how a link to it finds its board.
+    pub fn note(&self, id: &str) -> Result<Note, Error> {
+        read_note(&self.connection, id)
+    }
+
     /// The notes of one board, oldest first.
     pub fn board_notes(&self, board_id: &str) -> Result<Vec<Note>, Error> {
         read_notes(&self.connection, board_id)
@@ -232,6 +253,56 @@ impl Workspace {
 
     pub fn show_note(&self, id: &str) -> Result<Note, Error> {
         read_note(&self.connection, id)
+    }
+
+    /// Rename a named board. Scratchpad is permanent and keeps its name.
+    pub fn rename_board(&mut self, id: &str, name: &str) -> Result<(), Error> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::EmptyTitle);
+        }
+        self.change_board(id, "name", name)
+    }
+
+    /// Move a named board to Trash, or bring it back. Scratchpad cannot be trashed.
+    pub fn set_board_trashed(&mut self, id: &str, trashed: bool) -> Result<(), Error> {
+        self.change_board(id, "trashed", trashed)
+    }
+
+    fn change_board(
+        &mut self,
+        id: &str,
+        column: &'static str,
+        value: impl rusqlite::ToSql,
+    ) -> Result<(), Error> {
+        if id == SCRATCHPAD_BOARD_ID {
+            return Err(Error::ScratchpadPermanent);
+        }
+        write_scope::run(&self.connection, |tx| {
+            let changed = tx.execute(
+                &format!("UPDATE boards SET {column} = ?2 WHERE id = ?1"),
+                params![id, value],
+            )?;
+            if changed == 0 {
+                return Err(Error::BoardNotFound(id.to_owned()));
+            }
+            Ok(())
+        })
+    }
+
+    /// Take a note back off its board, or put it back, as Undo and Redo do. It is
+    /// not Trash, and nothing is deleted: the text and its pictures stay.
+    pub fn set_note_withdrawn(&mut self, id: &str, withdrawn: bool) -> Result<(), Error> {
+        write_scope::run(&self.connection, |tx| {
+            let changed = tx.execute(
+                "UPDATE notes SET withdrawn = ?2 WHERE id = ?1",
+                params![id, withdrawn],
+            )?;
+            if changed == 0 {
+                return Err(Error::NoteNotFound(id.to_owned()));
+            }
+            Ok(())
+        })
     }
 
     /// Put a new note on Scratchpad. It needs only text or a picture.

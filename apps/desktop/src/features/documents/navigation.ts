@@ -10,6 +10,11 @@ export const PlanNavigation = createContext<
   ((id: string, options?: RecordClickOptions) => void) | null
 >(null);
 
+/** Opens a board, or a note on its board. */
+export const WhiteboardNavigation = createContext<
+  ((link: { board: string } | { note: string }) => void) | null
+>(null);
+
 /** Opens a Project's tickets, by its id. */
 export const ProjectNavigation = createContext<((id: string) => void) | null>(
   null,

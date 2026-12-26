@@ -34,6 +34,7 @@ import {
 import {
   DocumentNavigation,
   PlanNavigation,
+  WhiteboardNavigation,
 } from "@/features/documents/navigation";
 import { documents } from "@/features/documents/api";
 import {
@@ -730,6 +731,7 @@ function MarkdownLink({ href, children, node }: DocumentLinkProps) {
   const { select, revision } = useContext(TicketNavigation);
   const openDocument = useContext(DocumentNavigation);
   const openPlan = useContext(PlanNavigation);
+  const openBoard = useContext(WhiteboardNavigation);
   const { requestChat } = useChatRequests();
   const replacement = useContext(AttachmentReplacement);
   const glyph = useContext(AttachmentCards);
@@ -795,6 +797,23 @@ function MarkdownLink({ href, children, node }: DocumentLinkProps) {
           {children}
           <TrashedMark id={id} revision={revision} />
         </RecordLink>
+      </RecordChipMenu>
+    ) : (
+      <>{children}</>
+    );
+  }
+  const whiteboard = href && /^ticketd:\/\/(board|note)\/(.+)$/.exec(href);
+  if (whiteboard) {
+    const [, kind, id = ""] = whiteboard;
+    const open = () =>
+      openBoard?.(kind === "board" ? { board: id } : { note: id });
+    return openBoard ? (
+      <RecordChipMenu
+        label="Whiteboard link actions"
+        markdown={`[${nodeText(children)}](${href})`}
+        onOpen={open}
+      >
+        <RecordLink onClick={open}>{children}</RecordLink>
       </RecordChipMenu>
     ) : (
       <>{children}</>

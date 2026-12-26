@@ -24,6 +24,7 @@ import {
   ContextGraphNavigation,
   DocumentNavigation,
   PlanNavigation,
+  WhiteboardNavigation,
   ProjectNavigation,
 } from "@/features/documents/navigation";
 import type { DocumentCommands } from "@/features/documents/Documents";
@@ -34,6 +35,7 @@ import {
 } from "@/features/attachments/files-place";
 import type { AttachmentCommands } from "@/features/attachments/AttachmentLibrary";
 import type { NoteTarget } from "@/features/whiteboards/Whiteboards";
+import { SCRATCHPAD_BOARD_ID, whiteboardApi } from "@/features/whiteboards/api";
 import {
   initialSettingsPage,
   navSectionOf,
@@ -133,6 +135,7 @@ import {
   type SetupActions,
 } from "@/features/setup/setup-actions";
 import {
+  DraftRecoveryGate,
   useDraftRecovery,
   useDraftRecoveryGeneration,
   useDraftRecoveryNotices,
@@ -523,6 +526,11 @@ function AppContent() {
       setDocumentTarget(null);
       setDocumentListRequest((count) => count + 1);
     }
+    // Sidebar "Whiteboards" on an open board returns to the gallery.
+    if (next === "whiteboards" && view === "whiteboards") {
+      openBoard(null);
+      return;
+    }
     if (next === "settings" && view !== "settings") {
       settingsEvidenceOrigin.current = evidence ?? null;
       setInboxPausedForEvidence(view === "inbox" && evidence !== undefined);
@@ -667,6 +675,26 @@ function AppContent() {
   // The note Quick Capture asked to show.
   const noteTargetKey = useRef(0);
   const [noteTarget, setNoteTarget] = useState<NoteTarget>();
+  // The open board is the page's record; it stays while another page shows.
+  const [shownBoard, setShownBoard] = useState<string | null>(null);
+  if (view === "whiteboards" && shownBoard !== nav.place.record)
+    setShownBoard(nav.place.record);
+  const openBoard = (board: string | null) =>
+    nav.openRecord("whiteboards", { record: board });
+  const openBoardLink = (link: { board: string } | { note: string }) => {
+    if ("board" in link) return openBoard(link.board);
+    const key = ++noteTargetKey.current;
+    void whiteboardApi.note(link.note).then(
+      (note) => {
+        setNoteTarget({ noteId: note.id, key });
+        openBoard(note.board_id);
+      },
+      (error) => {
+        setNoteTarget({ noteId: link.note, key, error: String(error) });
+        openBoard(null);
+      },
+    );
+  };
   const [creating, setCreating] = useState(false);
   // The status a group's Add action asked for; the sidebar's New ticket has none.
   const [createStatus, setCreateStatus] = useState<string | undefined>();
@@ -1044,7 +1072,7 @@ function AppContent() {
     onOpenNote: (id) => {
       void reportChange();
       setNoteTarget({ noteId: id, key: ++noteTargetKey.current });
-      openView("whiteboards");
+      openBoard(SCRATCHPAD_BOARD_ID);
     },
     onOpenChats: () => {
       openView("chats");
@@ -1435,6 +1463,10 @@ function AppContent() {
             }}
           >
             <SteadyProvider
+              context={WhiteboardNavigation}
+              value={openBoardLink}
+            >
+              <SteadyProvider
               context={PlanNavigation}
               value={(id, options) => {
                 if (options?.promote) {
@@ -1458,7 +1490,10 @@ function AppContent() {
                 <SteadyProvider
                   context={DocumentNavigation}
                   value={(id, backLabel) => {
-                    setDocumentTarget({ id, key: ++documentTargetKey.current });
+                      setDocumentTarget({
+                        id,
+                        key: ++documentTargetKey.current,
+                      });
                     nav.openRecord("documents", {
                       record: id,
                       origin: {
@@ -1486,7 +1521,9 @@ function AppContent() {
                             href="#main-content"
                             onClick={(event) => {
                               event.preventDefault();
-                              document.getElementById("main-content")?.focus();
+                                document
+                                  .getElementById("main-content")
+                                  ?.focus();
                             }}
                           >
                             Skip to content
@@ -1498,7 +1535,8 @@ function AppContent() {
                               suppressed={
                                 (view === "settings" &&
                                   settingsSection === "about") ||
-                                editingBlockedReason(workspaceProblem) !== null
+                                  editingBlockedReason(workspaceProblem) !==
+                                    null
                               }
                             />
                             <PageZoomStatus zoom={pageZoom} />
@@ -1536,13 +1574,17 @@ function AppContent() {
                                         const ticketActionReason =
                                           ticketReason ??
                                           ticketUnavailable(
-                                            reference ? inboxRecord : undefined,
+                                              reference
+                                                ? inboxRecord
+                                                : undefined,
                                           );
                                         // A reminder is the person's own, so Trash does not block it.
                                         const reminderActionReason =
                                           ticketReason ??
                                           ticketUnavailable(
-                                            reference ? inboxRecord : undefined,
+                                              reference
+                                                ? inboxRecord
+                                                : undefined,
                                             { allowTrashed: true },
                                           );
                                         const isReview =
@@ -1602,7 +1644,8 @@ function AppContent() {
                                           {
                                             id: "inbox-reply" as const,
                                             label: "Reply on this Ticket",
-                                            disabledReason: ticketActionReason,
+                                              disabledReason:
+                                                ticketActionReason,
                                             run: () =>
                                               requestInboxAction("reply"),
                                           },
@@ -1777,7 +1820,9 @@ function AppContent() {
                                 scope={scopeFromSidebar}
                                 navigation={navigation}
                                 onError={workspace.setError}
-                                onProjectChange={workspace.refreshCurrentScope}
+                                  onProjectChange={
+                                    workspace.refreshCurrentScope
+                                  }
                                 onProjectCommitted={workspace.patchProject}
                                 setCreating={createFromSidebar}
                                 createTriggerRef={createTriggerRef}
@@ -1868,7 +1913,9 @@ function AppContent() {
                                       // save works; a list load never clears it.
                                       <PreferenceFailure
                                         message={error}
-                                        onDismiss={() => workspace.setError("")}
+                                          onDismiss={() =>
+                                            workspace.setError("")
+                                          }
                                       />
                                     )}
                                     <CreateTicketDialog
@@ -1884,7 +1931,9 @@ function AppContent() {
                                       {...(createStatus && {
                                         initialStatus: createStatus,
                                       })}
-                                      {...(createSeed && { seed: createSeed })}
+                                        {...(createSeed && {
+                                          seed: createSeed,
+                                        })}
                                       projects={projects}
                                       plans={plans}
                                       create={createTicket}
@@ -1892,19 +1941,24 @@ function AppContent() {
                                     {projectSource?.mode === "review" && (
                                       <ConnectProjectSource
                                         projectId={projectSource.projectId}
-                                        closing={projectSource.closing ?? false}
+                                          closing={
+                                            projectSource.closing ?? false
+                                          }
                                         {...(sourceProject?.remote && {
                                           projectRemote: sourceProject.remote,
                                         })}
                                         {...(projectSource.connection && {
-                                          connection: projectSource.connection,
+                                            connection:
+                                              projectSource.connection,
                                         })}
                                         resumeAfterSetup={
                                           projectSource.resumed ?? false
                                         }
                                         onClose={() => setProjectSource(null)}
                                         onSetup={setupProjectSource}
-                                        onConnected={() => void reportChange()}
+                                          onConnected={() =>
+                                            void reportChange()
+                                          }
                                         fallbackFocus={() => contentPanel}
                                         {...(sourceProject && {
                                           onEditRemote: () =>
@@ -1930,7 +1984,10 @@ function AppContent() {
                                             !open &&
                                             setProjectSource((current) =>
                                               current === projectSource
-                                                ? { ...current, exit: "close" }
+                                                  ? {
+                                                      ...current,
+                                                      exit: "close",
+                                                    }
                                                 : current,
                                             )
                                           }
@@ -2053,7 +2110,14 @@ function AppContent() {
                                             shown={whiteboardsShown}
                                             asLeft
                                           >
-                                            <Whiteboards target={noteTarget} />
+                                              <DraftRecoveryGate>
+                                                <Whiteboards
+                                                  board={shownBoard}
+                                                  onBoard={openBoard}
+                                                  active={whiteboardsShown}
+                                                  target={noteTarget}
+                                                />
+                                              </DraftRecoveryGate>
                                           </Kept>
                                         </div>
                                       )}
@@ -2082,7 +2146,9 @@ function AppContent() {
                                                 archived={
                                                   view === "archived-projects"
                                                 }
-                                                onArchivedChange={(archived) =>
+                                                  onArchivedChange={(
+                                                    archived,
+                                                  ) =>
                                                   nav.goTo(
                                                     archived
                                                       ? "archived-projects"
@@ -2092,11 +2158,15 @@ function AppContent() {
                                                 loading={
                                                   workspace.projectsWaiting
                                                 }
-                                                known={workspace.projectsKnown}
+                                                  known={
+                                                    workspace.projectsKnown
+                                                  }
                                                 failure={
                                                   workspace.projectsFailure
                                                 }
-                                                retry={workspace.retryProjects}
+                                                  retry={
+                                                    workspace.retryProjects
+                                                  }
                                                 onChange={
                                                   workspace.refreshCurrentScope
                                                 }
@@ -2128,7 +2198,9 @@ function AppContent() {
                                             known={workspace.plansKnown}
                                             failure={workspace.plansFailure}
                                             retry={workspace.refreshPlans}
-                                            archived={view === "archived-plans"}
+                                              archived={
+                                                view === "archived-plans"
+                                              }
                                             onOpen={(id) =>
                                               scope("all", "all", id)
                                             }
@@ -2167,7 +2239,9 @@ function AppContent() {
                                                 view === "documents" &&
                                                 graphOrigin === null
                                               }
-                                              listRequest={documentListRequest}
+                                                listRequest={
+                                                  documentListRequest
+                                                }
                                               target={documentTarget}
                                               // The step takes the Document opened
                                               // from the list, as it takes a ticket.
@@ -2236,7 +2310,8 @@ function AppContent() {
                                               projects={projects}
                                               planId={workspaceGraphPlan}
                                               active={
-                                                graphOrigin === WORKSPACE_GRAPH
+                                                  graphOrigin ===
+                                                  WORKSPACE_GRAPH
                                               }
                                               revision={revision}
                                               onBack={() => {
@@ -2268,7 +2343,8 @@ function AppContent() {
                                           >
                                             <ContextGraph
                                               active={
-                                                graphOrigin === localGraphOrigin
+                                                  graphOrigin ===
+                                                  localGraphOrigin
                                               }
                                               origin={localGraphOrigin}
                                               dependencies={graphDependencies}
@@ -2276,7 +2352,8 @@ function AppContent() {
                                               projects={projects}
                                               plans={plans}
                                               {...(workspaceGraphOpen && {
-                                                originLabel: "Workspace graph",
+                                                  originLabel:
+                                                    "Workspace graph",
                                               })}
                                               onBack={(origin) => {
                                                 nav.closeGraph("local");
@@ -2325,14 +2402,18 @@ function AppContent() {
                                               }
                                             >
                                               <ChatsView
-                                                newChatRequest={newChatRequest}
+                                                  newChatRequest={
+                                                    newChatRequest
+                                                  }
                                                 projects={projects}
                                                 plans={plans}
                                                 active={
                                                   view === "chats" &&
                                                   graphOrigin === null
                                                 }
-                                                onOpenChatChange={noteOpenChat}
+                                                  onOpenChatChange={
+                                                    noteOpenChat
+                                                  }
                                                 // A ticket beside a Chat is a step of
                                                 // the window history, tied to that Chat.
                                                 beside={
@@ -2350,7 +2431,8 @@ function AppContent() {
                                                   how,
                                                   chatId,
                                                 ) => {
-                                                  if (view !== "chats") return;
+                                                    if (view !== "chats")
+                                                      return;
                                                   if (
                                                     reference &&
                                                     how === "open"
@@ -2420,7 +2502,9 @@ function AppContent() {
                                                   HTMLElement
                                                     ? document.activeElement
                                                     : null);
-                                                setPaletteReference(reference);
+                                                  setPaletteReference(
+                                                    reference,
+                                                  );
                                                 setPaletteScope(scope);
                                                 setPaletteOpen(true);
                                               }}
@@ -2433,7 +2517,9 @@ function AppContent() {
                                                   onCreate={(trigger) => {
                                                     createTriggerRef.current =
                                                       trigger;
-                                                    setCreateStatus(undefined);
+                                                      setCreateStatus(
+                                                        undefined,
+                                                      );
                                                     setCreating(true);
                                                   }}
                                                 />
@@ -2471,7 +2557,9 @@ function AppContent() {
                                                   projectNotice={
                                                     !scopedProject?.archived && (
                                                       <ProjectRemoteNote
-                                                        project={scopedProject}
+                                                          project={
+                                                            scopedProject
+                                                          }
                                                         sourceRevision={
                                                           sourceRevision
                                                         }
@@ -2533,7 +2621,8 @@ function AppContent() {
                                                           noteId,
                                                         ) => {
                                                           setInboxTarget(
-                                                            noteId && reference
+                                                              noteId &&
+                                                                reference
                                                               ? {
                                                                   reference,
                                                                   id: noteId,
@@ -2577,6 +2666,7 @@ function AppContent() {
                 </SteadyProvider>
               </SteadyProvider>
             </SteadyProvider>
+          </SteadyProvider>
           </SteadyProvider>
         </ShellNavigation>
       </SteadyProvider>
