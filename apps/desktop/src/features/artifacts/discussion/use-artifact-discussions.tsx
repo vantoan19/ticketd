@@ -227,12 +227,18 @@ export function useArtifactDiscussions({
   )
     setRelocation(null);
   // The other viewers end their own picking on Escape.
-  const cancelable =
-    relocating !== null && active && (exact === "slide" || exact === "cells");
+  const cancelable = relocating !== null && active && exact !== undefined;
   useEffect(() => {
     if (!cancelable) return;
     const cancel = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
+      // One pressed in a menu, a dialog or the Chat beside it is theirs.
+      const from = event.target instanceof Element ? event.target : null;
+      if (
+        from !== document.body &&
+        !from?.closest(".artifacts-page, .artifact-tab")
+      )
+        return;
       event.preventDefault();
       event.stopPropagation();
       setRelocation(null);
@@ -541,7 +547,7 @@ export function useArtifactDiscussions({
       <DiscussionPanel
         className="artifact-discussions"
         active={active}
-        takesFocus={tab !== undefined}
+        takesFocus={narrow}
         groups={[{ label: "On the Artifact", items }]}
         words={placeHeading}
         view={found.view}

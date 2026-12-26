@@ -17,6 +17,8 @@ import { useNow } from "@/lib/use-now";
 import { useRead } from "@/lib/workspace-reads";
 import { artifactVersionsRead } from "../artifact-reads";
 import { followsCurrent } from "../artifact-words";
+import { MissingFiles } from "../MissingFiles";
+import type { MissingFilesTry } from "../use-missing-files";
 import { unfinishedSentence } from "../writing/writing-words";
 import { artifactCleanupRead } from "./history-reads";
 import type { HistoryDialog } from "./HistoryDialogs";
@@ -47,10 +49,9 @@ type HistoryItem = {
 /** Every version of the open Artifact, and what can be done with the shown one. */
 export function VersionHistory({
   view,
-  retrying,
+  missingFiles,
   onVersion,
   onDialog,
-  onRetry,
   narrow,
   onClose,
   attempts,
@@ -62,10 +63,9 @@ export function VersionHistory({
   attempts: ArtifactAttempt[];
   shownAttempt: string | null;
   onAttempt: (id: string) => void;
-  retrying: boolean;
+  missingFiles: MissingFilesTry;
   onVersion: (version: string | null) => void;
   onDialog: (dialog: HistoryDialog) => void;
-  onRetry: () => void;
   /** The panel covers the whole page, so it takes focus. */
   narrow: boolean;
   onClose: () => void;
@@ -395,15 +395,7 @@ export function VersionHistory({
         {note && <p className="version-note">{note}</p>}
         {incomplete && (
           <>
-            <div className="artifact-repair" role="status">
-              <DesktopIcon name="TriangleAlert" />
-              {retrying ? "Getting the missing Files…" : "Incomplete version"}
-              {!retrying && (
-                <Button variant="outline" size="compact" onClick={onRetry}>
-                  Retry
-                </Button>
-              )}
-            </div>
+            <MissingFiles view={view} files={missingFiles} />
             <p className="version-note">
               Approval and restore wait for the complete version.
             </p>

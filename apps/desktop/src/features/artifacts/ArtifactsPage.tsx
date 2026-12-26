@@ -1,5 +1,6 @@
 import { open as chooseFile } from "@tauri-apps/plugin-dialog";
 import { useDeferredValue, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { Places } from "@/app/navigation";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { useContainerWidth } from "@/features/tabs/use-container-width";
@@ -23,7 +24,8 @@ import { HistoryDialogs, type HistoryDialog } from "./history/HistoryDialogs";
 import { VersionHistory } from "./history/VersionHistory";
 import { RefreshFailed } from "./RefreshFailed";
 import { SaveArtifactDialog } from "./SaveArtifactDialog";
-import { useArtifactWrite, useFetchMissing } from "./use-artifact-write";
+import { useArtifactWrite } from "./use-artifact-write";
+import { useMissingFiles } from "./use-missing-files";
 import { useShownPlace } from "./use-shown-place";
 import { AttemptStage, type AttemptActions } from "./writing/AttemptStage";
 import { NewAttemptViewer } from "./writing/NewAttemptViewer";
@@ -101,7 +103,6 @@ export function ArtifactsPage({
     (place.draft
       ? { kind: "newer", draftId: place.draft, reopened: false }
       : null);
-  const missingFiles = useFetchMissing();
 
   const { write, failure } = useArtifactWrite();
   const main = useRef<HTMLDivElement>(null);
@@ -144,6 +145,7 @@ export function ArtifactsPage({
     artifactRead,
     openId ? { id: openId, version: place.open?.version ?? null } : skip,
   );
+  const missingFiles = useMissingFiles(view.value);
   const shown = useShownPlace(view.value);
   const { member } = shown;
   // A link that arrives says where to go instead of the place a comment led to.
@@ -178,11 +180,11 @@ export function ArtifactsPage({
         ?.thumbnail ?? null,
     open: Boolean(place.discussion),
     narrow,
-    onOpenChange: (open) =>
-      change({
-        discussion: open,
-        ...(open && { details: false, history: false }),
-      }),
+    onOpenChange: (open) => {
+      if (open) change({ discussion: true, details: false, history: false });
+      // Uncovered at once, so the button under the panel can take focus back.
+      else flushSync(() => change({ discussion: false }));
+    },
     onOpenVersion: (id, version) => show(id, version),
     onReviewDraft: (draftId) =>
       setDialog({ kind: "newer", draftId, reopened: true }),
@@ -233,13 +235,6 @@ export function ArtifactsPage({
       data-narrow={narrow || undefined}
     >
       {stale && <RefreshFailed onRetry={stale} />}
-      {missingFiles.failure && (
-        <FailureAlert
-          size="compact"
-          failure={missingFiles.failure}
-          onRetry={missingFiles.again}
-        />
-      )}
       {showLibrary && (
         <ArtifactLibrary
           list={list}
@@ -361,7 +356,7 @@ export function ArtifactsPage({
           knownTags={[
             ...new Set(list.value?.entries.flatMap((entry) => entry.tags)),
           ]}
-          retrying={missingFiles.retrying}
+          missingFiles={missingFiles}
           links={links}
           onKeepOpen={() =>
             change({
@@ -380,7 +375,6 @@ export function ArtifactsPage({
           onHistory={() =>
             change({ history: true, details: false, discussion: false })
           }
-          onRetry={() => void missingFiles.fetch(view.value!)}
           narrow={narrow}
           onClose={() => {
             change({ details: false });
@@ -399,10 +393,9 @@ export function ArtifactsPage({
           attempts={attempts.value ?? []}
           shownAttempt={writing?.id ?? null}
           onAttempt={(id) => show(view.value!.id, null, id)}
-          retrying={missingFiles.retrying}
+          missingFiles={missingFiles}
           onVersion={(version) => show(view.value!.id, version)}
           onDialog={setDialog}
-          onRetry={() => void missingFiles.fetch(view.value!)}
           narrow={narrow}
           onClose={() => {
             change({ history: false });

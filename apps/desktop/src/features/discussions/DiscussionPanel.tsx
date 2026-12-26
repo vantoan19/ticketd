@@ -86,11 +86,20 @@ export function DiscussionPanel({
   }, [read]);
 
   const frame = useRef<HTMLElement>(null);
-  // Also when a discussion opens: the row that held focus is gone.
   useEffect(() => {
     if (!takesFocus || frame.current?.contains(document.activeElement)) return;
     frame.current?.focus({ preventScroll: true });
-  }, [takesFocus, view]);
+  }, [takesFocus]);
+  // The row or box that held focus is gone when another view opens. Focus that the
+  // person has moved elsewhere since stays there.
+  const keepsFocus = takesFocus || ownList !== undefined;
+  const lastView = useRef(view);
+  useEffect(() => {
+    if (lastView.current === view) return;
+    lastView.current = view;
+    if (keepsFocus && document.activeElement === document.body)
+      frame.current?.focus({ preventScroll: true });
+  }, [keepsFocus, view]);
 
   const chrome: PanelChrome = {
     onClose,

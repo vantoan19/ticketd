@@ -8,7 +8,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
+import { FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
 import {
@@ -23,7 +23,7 @@ import { ArtifactStage } from "../ArtifactStage";
 import { artifactRead, artifactVersionsRead } from "../artifact-reads";
 import { followsCurrent, typeIcons } from "../artifact-words";
 import { useArtifactDiscussions } from "../discussion/use-artifact-discussions";
-import { useFetchMissing } from "../use-artifact-write";
+import { useMissingFiles } from "../use-missing-files";
 import { useShownPlace } from "../use-shown-place";
 import { EarlierVersion } from "../history/EarlierVersion";
 import { tellApart } from "../history/history-words";
@@ -166,7 +166,7 @@ export function ArtifactTabStage({
       at.goTo(spot);
     },
   });
-  const missingFiles = useFetchMissing();
+  const missingFiles = useMissingFiles(shown);
 
   const name = shown?.title;
   useEffect(() => {
@@ -214,13 +214,6 @@ export function ArtifactTabStage({
           </span>
         </div>
         {view.failure && <RefreshFailed onRetry={() => void view.retry()} />}
-        {missingFiles.failure && (
-          <FailureAlert
-            size="compact"
-            failure={missingFiles.failure}
-            onRetry={missingFiles.again}
-          />
-        )}
         <EarlierVersion
           view={shown}
           narrow={false}
@@ -257,7 +250,7 @@ export function ArtifactTabStage({
           cover={cover.value?.thumbnail ?? null}
           member={member}
           knownTags={[]}
-          retrying={missingFiles.retrying}
+          missingFiles={missingFiles}
           links={{
             ticket: (reference) => ticket?.(reference),
             plan: (planId) => plan?.(planId),
@@ -271,10 +264,6 @@ export function ArtifactTabStage({
           }}
           onVersion={choose}
           onHistory={() => openPage({ choose: true })}
-          onRetry={() =>
-            // The failure is said under the details, so they make way for it.
-            void missingFiles.fetch(shown).then((got) => got || closeDetails())
-          }
           narrow
           onClose={closeDetails}
         />

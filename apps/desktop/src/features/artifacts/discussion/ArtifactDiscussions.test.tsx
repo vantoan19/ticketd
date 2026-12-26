@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -454,11 +455,21 @@ describe("Artifact discussions", () => {
         { kind: "slide", number: 1, id: 1, title: "Plan" },
       ),
     );
-    render(<Harness version={2} picture={false} exact="slide" narrow />);
+    render(
+      <>
+        <input aria-label="Message" />
+        <Harness version={2} picture={false} exact="slide" narrow />
+      </>,
+    );
     await openPanel(user);
     await user.click(await screen.findByRole("button", { name: "Relocate…" }));
     const waiting = screen.getByLabelText("Waiting for a slide");
     expect(waiting.textContent).toBe("true");
+
+    // The Chat beside it has its own use for the key.
+    await user.type(screen.getByLabelText("Message"), "{Escape}");
+    expect(waiting.textContent).toBe("true");
+    act(() => screen.getByLabelText("Message").blur());
 
     await user.keyboard("{Escape}");
     expect(waiting.textContent).toBe("false");

@@ -234,6 +234,28 @@ test("A comment written in the tab names the version and File on screen", async 
   );
 });
 
+test("A comment that is saved late leaves focus where the person has gone", async () => {
+  const user = userEvent.setup();
+  let saved: (saved: Discussion) => void = () => {};
+  vi.mocked(discussions.startArtifact).mockReturnValue(
+    new Promise((resolve) => (saved = resolve)),
+  );
+  render(<input aria-label="Message" />);
+  show(1);
+  await user.click(await button("Discussion"));
+  await user.type(screen.getByLabelText("New comment"), "Too dark");
+  await user.click(screen.getByRole("button", { name: "Comment" }));
+  await user.click(screen.getByLabelText("Message"));
+
+  listed(pinned);
+  saved(pinned);
+  await screen.findByText("Too dark");
+  await vi.waitFor(() =>
+    expect(screen.queryByLabelText("New comment")).toBeNull(),
+  );
+  expect(document.activeElement).toBe(screen.getByLabelText("Message"));
+});
+
 test("A pin on the picture opens its thread", async () => {
   const user = userEvent.setup();
   listed(pinned);

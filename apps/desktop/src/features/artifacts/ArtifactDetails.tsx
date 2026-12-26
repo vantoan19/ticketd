@@ -1,5 +1,4 @@
 import { useState, type ReactNode } from "react";
-import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import {
@@ -17,8 +16,10 @@ import { compactAgo } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { fileIcon, roleLabel, typeNames } from "./artifact-words";
 import { ArtifactThumb, type ThumbSource } from "./ArtifactThumb";
+import { MissingFiles } from "./MissingFiles";
 import { LinkedWork } from "./organize/LinkedWork";
 import { useArtifactWrite } from "./use-artifact-write";
+import type { MissingFilesTry } from "./use-missing-files";
 
 function Section({ name, children }: { name: string; children: ReactNode }) {
   const [open, setOpen] = useState(true);
@@ -96,13 +97,12 @@ export function ArtifactDetails({
   cover,
   member,
   knownTags,
-  retrying,
+  missingFiles,
   links,
   onKeepOpen,
   onMember,
   onVersion,
   onHistory,
-  onRetry,
   narrow,
   onClose,
 }: {
@@ -111,14 +111,13 @@ export function ArtifactDetails({
   cover: ThumbSource;
   member: string | null;
   knownTags: string[];
-  retrying: boolean;
+  missingFiles: MissingFilesTry;
   links: ArtifactLinkTargets;
   /** Stay on this Artifact when a change takes it out of the library's list. */
   onKeepOpen: () => void;
   onMember: (name: string | null) => void;
   onVersion: (version: string | null) => void;
   onHistory: () => void;
-  onRetry: () => void;
   /** The panel covers the whole page, so it takes focus. */
   narrow: boolean;
   onClose: () => void;
@@ -127,7 +126,6 @@ export function ArtifactDetails({
   const [renaming, setRenaming] = useState(false);
   const { write, failure, retry } = useArtifactWrite();
   const age = compactAgo(view.updated_at, now);
-  const missing = view.files.filter((file) => file.missing !== null);
   const tags = [...new Set([...view.tags, ...knownTags])].sort();
   return (
     <aside className="artifacts-details" aria-label="Artifact details">
@@ -270,19 +268,7 @@ export function ArtifactDetails({
               </button>
             );
           })}
-          {missing.length > 0 && (
-            <div className="artifact-repair" role="status">
-              <DesktopIcon name="TriangleAlert" />
-              {retrying
-                ? `Getting ${missing[0]?.filename}…`
-                : "Incomplete version"}
-              {!retrying && (
-                <Button variant="outline" size="compact" onClick={onRetry}>
-                  Retry
-                </Button>
-              )}
-            </div>
-          )}
+          <MissingFiles view={view} files={missingFiles} />
         </Section>
         <Section name="Linked work">
           <LinkedWork view={view} links={links} />

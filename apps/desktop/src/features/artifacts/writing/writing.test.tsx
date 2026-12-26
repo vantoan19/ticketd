@@ -237,10 +237,9 @@ describe("version history", () => {
         attempts={[{ ...attempt, reason: "stopped" }]}
         shownAttempt={shownAttempt}
         onAttempt={() => {}}
-        retrying={false}
+        missingFiles={{ trying: false, failure: null, retry: () => {} }}
         onVersion={() => {}}
         onDialog={() => {}}
-        onRetry={() => {}}
         narrow={false}
         onClose={() => {}}
       />
