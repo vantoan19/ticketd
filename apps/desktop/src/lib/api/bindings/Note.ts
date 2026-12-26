@@ -8,4 +8,4 @@ export type Note = { id: string, board_id: string,
 /**
  * Markdown. A picture is an Attachment embedded in it.
  */
-body: string, x: number, y: number, width: number, color: string | null, created_at: string, };
+body: string, x: number, y: number, width: number, color: string | null, created_at: string, tags?: Array<string>, };

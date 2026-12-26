@@ -374,6 +374,10 @@ html.qc-window body {
   cursor: pointer;
 }
 
+.qc-tag-remove svg {
+  color: var(--icon-foreground);
+}
+
 .qc-footer {
   flex: none;
   display: flex;

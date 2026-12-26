@@ -86,6 +86,9 @@ button.wb-tag {
   gap: 4px;
   padding-right: 5px;
 }
+button.wb-tag svg {
+  color: var(--icon-foreground);
+}
 button.wb-tag:hover {
   background: color-mix(in srgb, var(--foreground) 9%, transparent);
   color: var(--foreground);
@@ -220,6 +223,9 @@ button.wb-tag:hover {
 }
 
 /* The bar's Tags button is lit while its list is open. */
+.wb-selection [data-icon-action][aria-expanded="true"] svg {
+  color: var(--foreground);
+}
 .wb-selection [data-icon-action][aria-expanded="true"] {
   background: var(--accent);
   color: var(--foreground);
