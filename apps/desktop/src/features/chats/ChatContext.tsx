@@ -64,7 +64,7 @@ import { useChatGitStatus } from "@/features/chats/chat-git";
 import {
   useAgentChecks,
   useTrackedCodexAccounts,
-} from "@/features/settings/agent-checks";
+} from "@/features/chats/harness-store";
 import "./chat-git.css";
 import { chatFailure, type ChatFailureNotice } from "./failure";
 import {
@@ -196,11 +196,17 @@ function HarnessGroup({ chat }: { chat: ChatState }) {
   const ready = status != null && !word;
   const version = status?.version;
   const executable = status?.path;
+  const markId = chat.harness.mark_id ?? status?.mark_id;
   return (
     <section aria-label="Harness">
       <div className="chat-pop-harness">
         <span className="chat-pop-line">
-          <HarnessMark harness={id} name={chat.harness.name} decorative />
+          <HarnessMark
+            harness={id}
+            {...(markId && { markId })}
+            name={chat.harness.name}
+            decorative
+          />
           <span className="chat-pop-truncate">{chat.harness.name}</span>
         </span>
         <span className="chat-pop-status" role="status">
@@ -806,10 +812,10 @@ export function ChatContext({
 }
 
 /**
- * How full the context window is, as a quiet count before Stop ("144k"); from
- * 80% it says the share in darker text, with no amber mark: the agent makes room
- * by itself. It opens the same popover as
- * the header, at its Context group, and closing it returns to the message box.
+ * How full the context window is, hidden in the message box below 80% (Details
+ * still shows it). From 80% it shows the share with an amber StatusDot before
+ * Stop. It opens the same popover as the header, at its Context group, and
+ * closing it returns to the message box.
  */
 export function ContextCount({
   chat,
@@ -823,6 +829,7 @@ export function ContextCount({
   returnTo: RefObject<HTMLElement | null>;
 }) {
   const words = contextWords(context);
+  if (!words.full) return null;
   return (
     <ContextPopover chat={chat} asOf={asOf} returnTo={returnTo} focusContext>
       <PopoverTrigger asChild>
@@ -831,17 +838,18 @@ export function ContextCount({
           variant="ghost"
           size="xs"
           data-context-count=""
-          data-full={words.full ? "" : undefined}
+          data-full=""
           aria-label={words.label}
           // The message box keeps focus while the popover opens.
           onMouseDown={(event) => event.preventDefault()}
         >
-          {words.full ? `${words.percent}% context` : tokens(context.used)}
+          <StatusDot tone="attention" size={6} />
+          {`${words.percent}% context`}
         </Button>
       </PopoverTrigger>
       {/* Said once when the window passes 80%. */}
       <span className="sr-only" role="status">
-        {words.full ? `Context window ${words.percent}% full` : ""}
+        {`Context window ${words.percent}% full`}
       </span>
     </ContextPopover>
   );

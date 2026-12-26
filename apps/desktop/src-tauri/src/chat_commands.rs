@@ -22,9 +22,9 @@ use tauri_plugin_opener::OpenerExt;
 use crate::chat_reports::SettingChangeView;
 use crate::chat_view::{LinkedRecord, Summary};
 use crate::chats::{
-    Answer, AttachmentInput, AttentionChats, ChatFailure, Chats, CloseAction, Created,
-    DocumentSelection, FolderFile, HarnessStatus, HistorySelection, LinkRef, NewChatInput, Opened,
-    Overview, QueueEditSave, QueueEditStatus, QueuedDraft, QuitAction, Restored, Retention,
+    Answer, AttachmentInput, AttentionChats, BranchChatInput, ChatFailure, Chats, CloseAction,
+    Created, DocumentSelection, FolderFile, HarnessStatus, HistorySelection, LinkRef, NewChatInput,
+    Opened, Overview, QueueEditSave, QueueEditStatus, QueuedDraft, QuitAction, Restored, Retention,
     UncertainDecision, close_action, quit_action,
 };
 use crate::quick_capture_prefs::QuickCaptureSettings;
@@ -85,11 +85,13 @@ impl ChatBridge {
         }
     }
 
-    pub fn new(app_version: String) -> Self {
+    pub fn new(app_version: String, cache_dir: Option<PathBuf>) -> Self {
+        let locator = Arc::new(cli::Locator::with_cache_dir(cache_dir));
         let resources = HostResources {
             executable_directory: std::env::current_exe()
                 .ok()
                 .and_then(|exe| exe.parent().map(std::path::Path::to_owned)),
+            locator: Some(Arc::clone(&locator)),
         };
         let mut adapters = Vec::new();
         let mut unavailable = Vec::new();
@@ -105,11 +107,12 @@ impl ChatBridge {
             unavailable.clear();
         }
         Self {
-            chats: Chats::new(
+            chats: Chats::with_locator(
                 Arc::new(crate::open_workspace),
                 adapters,
                 unavailable,
                 Some(context_source(app_version)),
+                locator,
             ),
             quit_confirmed: AtomicBool::new(false),
             notifications: Mutex::new(HashMap::new()),
@@ -644,14 +647,41 @@ pub async fn chat_harnesses(
 }
 
 #[tauri::command]
+pub fn chat_harness_snapshots(
+    bridge: State<'_, ChatBridge>,
+) -> Outcome<Vec<crate::chats::HarnessSnapshotView>> {
+    bridge.chats.harness_snapshots()
+}
+
+#[tauri::command]
+pub async fn chat_refresh_harness_target(
+    bridge: State<'_, ChatBridge>,
+    harness_id: String,
+    account_id: Option<uuid::Uuid>,
+    force: Option<bool>,
+    with_usage: Option<bool>,
+) -> Outcome<crate::chats::HarnessSnapshotView> {
+    bridge
+        .chats
+        .refresh_harness_target(
+            &harness_id,
+            account_id,
+            force.unwrap_or(false),
+            with_usage.unwrap_or(false),
+        )
+        .await
+}
+
+#[tauri::command]
 pub async fn chat_harness_usage(
     bridge: State<'_, ChatBridge>,
     harness_id: String,
+    account_id: Option<uuid::Uuid>,
     force: Option<bool>,
 ) -> Outcome<ticketd_chat_host::HarnessUsage> {
     bridge
         .chats
-        .read_usage(&harness_id, force.unwrap_or(false))
+        .read_usage(&harness_id, account_id, force.unwrap_or(false))
         .await
 }
 
@@ -675,10 +705,11 @@ pub async fn chat_harness_options(
     bridge: State<'_, ChatBridge>,
     harness_id: String,
     codex_account_id: Option<uuid::Uuid>,
+    force: Option<bool>,
 ) -> Outcome<crate::chat_reports::HarnessOptionsView> {
     bridge
         .chats
-        .chat_options(&harness_id, codex_account_id)
+        .chat_options_with(&harness_id, codex_account_id, force.unwrap_or(false))
         .await
 }
 
@@ -688,10 +719,16 @@ pub async fn chat_harness_skills(
     harness_id: String,
     folder: Option<String>,
     codex_account_id: Option<uuid::Uuid>,
+    force: Option<bool>,
 ) -> Outcome<Vec<ticketd_chat_host::HarnessSkill>> {
     bridge
         .chats
-        .skills(&harness_id, folder.as_deref(), codex_account_id)
+        .skills_with(
+            &harness_id,
+            folder.as_deref(),
+            codex_account_id,
+            force.unwrap_or(false),
+        )
         .await
 }
 
@@ -727,6 +764,14 @@ pub fn chat_worktree_folders(
 #[tauri::command]
 pub async fn chat_create(bridge: State<'_, ChatBridge>, input: NewChatInput) -> Outcome<Created> {
     bridge.chats.create(input).await
+}
+
+#[tauri::command]
+pub async fn chat_branch_from_message(
+    bridge: State<'_, ChatBridge>,
+    input: BranchChatInput,
+) -> Outcome<Created> {
+    bridge.chats.branch_from_message(input).await
 }
 
 /// Attaches a view. Changes after the snapshot arrive on `changes` in order, numbered
@@ -1179,6 +1224,20 @@ pub async fn chat_check_again(bridge: State<'_, ChatBridge>, chat_id: String) ->
 }
 
 #[tauri::command]
+pub async fn chat_schedule_continue(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    continue_at: String,
+) -> Outcome<()> {
+    bridge.chats.schedule_continue(&chat_id, &continue_at).await
+}
+
+#[tauri::command]
+pub async fn chat_cancel_continue(bridge: State<'_, ChatBridge>, chat_id: String) -> Outcome<()> {
+    bridge.chats.cancel_continue(&chat_id).await
+}
+
+#[tauri::command]
 pub async fn chat_set_folder(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -1360,7 +1419,54 @@ fn page_close_keeps_running(bridge: &ChatBridge, prefs: &QuickCaptureSettings) -
 }
 
 fn chat_close_action(bridge: &ChatBridge) -> CloseAction {
-    close_action(bridge.chats.stopping(), bridge.chats.automations_on())
+    close_action(
+        bridge.chats.stopping(),
+        bridge.chats.automations_on() || bridge.chats.continues_scheduled(),
+    )
+}
+
+/// Fires scheduled usage-limit continuations once they come due (including overdue ones
+/// on startup), following the same wakeable timer pattern as reminders.
+pub fn start_continue_timer(app: &AppHandle) {
+    let chats = app.state::<ChatBridge>().chats();
+    let spawned = std::thread::Builder::new()
+        .name("chat-continue".into())
+        .spawn(move || {
+            let mut reported: Option<String> = None;
+            let mut seen = 0;
+            loop {
+                let next = chats.next_continue_due_in().and_then(|due| {
+                    if due == Some(Duration::ZERO) {
+                        let running = Arc::clone(&chats);
+                        let _ = tauri::async_runtime::block_on(running.continue_due())?;
+                        chats.next_continue_due_in()
+                    } else {
+                        Ok(due)
+                    }
+                });
+                let wait = match next {
+                    Ok(next) => {
+                        reported = None;
+                        next.map_or(crate::wake::IDLE, |due| due.min(crate::wake::IDLE))
+                    }
+                    Err(error) => {
+                        let message = error.message;
+                        if reported.as_deref() != Some(message.as_str()) {
+                            tracing::warn!(
+                                error_code = error.code,
+                                "scheduled Chat continuations could not be checked"
+                            );
+                            reported = Some(message);
+                        }
+                        crate::wake::IDLE
+                    }
+                };
+                crate::wake::CHANGED.wait(&mut seen, wait);
+            }
+        });
+    if let Err(error) = spawned {
+        tracing::error!(%error, "could not start the Chat continue timer");
+    }
 }
 
 fn keeps_running(bridge: &ChatBridge, prefs: &QuickCaptureSettings) -> bool {
@@ -1733,13 +1839,16 @@ command_family![
     chat_list: blocking,
     chat_list_attention: blocking,
     chat_harnesses,
+    chat_harness_snapshots: blocking,
+    chat_refresh_harness_target,
     chat_harness_usage,
-    chat_harness_usage_cached,
+    chat_harness_usage_cached: blocking,
     chat_harness_catalog,
     chat_harness_options,
     chat_harness_skills,
     chat_folder_use: blocking,
     chat_create,
+    chat_branch_from_message,
     chat_open,
     chat_earlier,
     chat_close,
@@ -1767,6 +1876,8 @@ command_family![
     chat_answer,
     chat_resolve_uncertain,
     chat_check_again,
+    chat_schedule_continue,
+    chat_cancel_continue,
     chat_set_folder,
     chat_rename,
     chat_set_retention,

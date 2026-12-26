@@ -4,6 +4,7 @@ import type { Plan } from "@/lib/api/plans";
 import type { OwnerTab, OwnerTabs } from "./owner-tabs";
 import type { MainObjectTabsExtensions } from "./main-object-tabs-context";
 import type { RecordTabTarget } from "./record-tab-navigation";
+import { pinned } from "@/features/artifacts/chat/pinned-tab";
 import { RecordTabStage } from "./RecordTabStage";
 
 export type RecordTabExtensionOptions = {
@@ -86,6 +87,8 @@ export function createRecordTabExtension({
               )
             }
             onCloseTab={() => store.close(tab.key)}
+            version={tab.version}
+            onVersion={(version) => store.update(tab.key, pinned(version))}
           />
         );
       },

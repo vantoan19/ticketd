@@ -7,12 +7,12 @@ import { cn } from "cn";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import {
   Fragment,
-  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
+  useCallback,
   type ReactNode,
   type Ref,
 } from "react";
@@ -24,7 +24,6 @@ import {
   ChevronRight,
   CornerDownRight,
   CornerUpRight,
-  MessageCircleQuestionMark,
   Paperclip,
   Pencil,
   TriangleAlert,
@@ -43,7 +42,7 @@ import { Disclosure } from "@/components/ui/disclosure";
 import { Tooltip } from "@/components/ui/tooltip";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
-import { StatusDot } from "@/components/ui/status-dot";
+import { WaitingCardHead } from "@/features/chats/WaitingCard";
 import type {
   ChatState,
   RequestAnswer,
@@ -80,7 +79,6 @@ export type RequestFocusTarget = {
   id: string;
   n?: number | undefined;
 } | null;
-type ApprovalHeading = { label: string; actions: ReactNode };
 
 type IndexedOption = {
   option: PendingRequest["options"][number];
@@ -96,7 +94,7 @@ export type RequestAsker = {
   open?: (agent: SubAgent, opener: string) => void;
 };
 
-/** The sub-agent can open its view directly from an approval heading. */
+/** The sub-agent can open its view directly from a request heading. */
 function ApprovalTitle({
   request,
   asker,
@@ -105,10 +103,14 @@ function ApprovalTitle({
   asker: RequestAsker | undefined;
 }) {
   const agent = asker && askerOf(request, asker.agents);
+  const label =
+    request.request === "question" ? requestLabel(request) : request.title;
   const [name, title] = approvalTitleParts(
-    request.title,
+    label,
     requestAskerTitle(request, asker?.agents ?? []),
   );
+  const separator =
+    request.request === "question" && name && title ? " · " : " ";
   return (
     <>
       {name &&
@@ -123,7 +125,7 @@ function ApprovalTitle({
         ) : (
           <span>{name}</span>
         ))}
-      {name && title && " "}
+      {name && title && separator}
       {title}
     </>
   );
@@ -205,7 +207,6 @@ function Request({
   answerDraft,
   questionDrafts,
   focusTitle = false,
-  approvalHeading,
 }: {
   request: PendingRequest;
   /** Names the Chat's linked records by their titles. */
@@ -218,8 +219,6 @@ function Request({
   onPagerFocusRestored?: (requestId: string) => void;
   /** Take focus on the title when shown. */
   focusTitle?: RequestFocus;
-  /** In a sub-agent, the approval shares the compact footer status row. */
-  approvalHeading?: ApprovalHeading;
   onAnswer: (answer: RequestAnswer) => Promise<void | false>;
   answerInComposer: boolean;
   answerDraft?: AnswerDraft | undefined;
@@ -259,13 +258,10 @@ function Request({
   const text = answerDraft?.text ?? "";
   const [showCommand, setShowCommand] = useState(false);
   const question = request.request === "question";
-  const compactApproval = question ? undefined : approvalHeading;
   const showAnswerField = question && request.free_text && !answerInComposer;
   const structured = !!request.ticketd?.length;
   const command =
-    !question && (!structured || compactApproval)
-      ? request.command || (!structured ? request.subject : undefined)
-      : undefined;
+    !question && !structured ? request.command || request.subject : undefined;
   const subject =
     command && request.subject !== command ? request.subject : undefined;
   const exact = command
@@ -397,7 +393,11 @@ function Request({
               <X className="chat-option-deny" aria-hidden />
             )}
             <span>{option.label}</span>
-            {selected === option.id && <Spinner size={12} aria-hidden />}
+            {selected === option.id ? (
+              <Spinner size={12} aria-hidden />
+            ) : (
+              index < 9 && <ButtonKeyHint>{index + 1}</ButtonKeyHint>
+            )}
             {described && (
               <small id={descriptionId} aria-hidden="true">
                 {option.description}
@@ -416,7 +416,11 @@ function Request({
     </div>
   );
   const titleContent = question ? (
-    requestLabel(request)
+    request.owner && asker?.open ? (
+      <ApprovalTitle request={request} asker={asker} />
+    ) : (
+      requestLabel(request)
+    )
   ) : (
     <>
       <ApprovalTitle request={request} asker={asker} />
@@ -437,93 +441,68 @@ function Request({
       ) : null}
     </>
   );
+  const pager = count > 1 && (
+    <span className="chat-request-pager">
+      <span className="chat-request-count">
+        {position} of {count}
+      </span>
+      {onStep && (
+        <>
+          <IconButton
+            ref={prevButton}
+            type="button"
+            variant="ghost"
+            size="icon-card"
+            label="Previous request"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => onStep("prev", event.detail === 0)}
+          >
+            <ChevronLeft aria-hidden />
+          </IconButton>
+          <IconButton
+            ref={nextButton}
+            type="button"
+            variant="ghost"
+            size="icon-card"
+            label="Next request"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => onStep("next", event.detail === 0)}
+          >
+            <ChevronRight aria-hidden />
+          </IconButton>
+        </>
+      )}
+    </span>
+  );
   const header = (
-    <div
-      className={cn(
-        "chat-request-head",
-        compactApproval && "chat-subagent-foot",
-      )}
-    >
-      {question ? (
-        <MessageCircleQuestionMark size={16} aria-hidden />
-      ) : compactApproval ? (
-        <StatusDot tone="attention" size={6} />
-      ) : (
-        <StatusDot tone="attention" />
-      )}
-      {/* Focusable so a notification can bring the person straight to it. */}
-      <h3
-        ref={title}
-        id={titleId}
-        className="chat-request-title"
-        tabIndex={-1}
-        aria-describedby={command ? commandId : undefined}
-      >
-        {compactApproval ? (
-          <>
-            <span aria-hidden>{compactApproval.label}</span>
-            <span className="sr-only">{titleContent}</span>
-          </>
-        ) : (
-          titleContent
-        )}
-      </h3>
-      {!question && (
-        <span className="chat-request-age shrink-0">
-          Asked{" "}
-          <Time
-            value={request.at}
-            format={compactApproval ? "compact" : "sentence"}
-          />
-        </span>
-      )}
-      {parts && parts.length > 1 && (
-        <span className="chat-request-age shrink-0">
-          {answeredParts} of {parts.length} answered
-        </span>
-      )}
-      {count > 1 && (
-        <span className="chat-request-pager">
-          <span className="chat-request-count">
-            {position} of {count}
+    <WaitingCardHead
+      title={titleContent}
+      titleId={titleId}
+      titleRef={title}
+      titleTabIndex={-1}
+      titleDescribedBy={command ? commandId : undefined}
+      meta={
+        parts && parts.length > 1 ? (
+          <span className="chat-request-age shrink-0">
+            {answeredParts} of {parts.length} answered
           </span>
-          {onStep && (
-            <>
-              <IconButton
-                ref={prevButton}
-                type="button"
-                variant="ghost"
-                size="icon-card"
-                label="Previous request"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={(event) => onStep("prev", event.detail === 0)}
-              >
-                <ChevronLeft aria-hidden />
-              </IconButton>
-              <IconButton
-                ref={nextButton}
-                type="button"
-                variant="ghost"
-                size="icon-card"
-                label="Next request"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={(event) => onStep("next", event.detail === 0)}
-              >
-                <ChevronRight aria-hidden />
-              </IconButton>
-            </>
-          )}
-        </span>
-      )}
-      {compactApproval?.actions}
-    </div>
+        ) : undefined
+      }
+      time={
+        <>
+          Asked <Time value={request.at} format="sentence" />
+        </>
+      }
+      aside={pager}
+    />
   );
   return (
     <Rise
       role="group"
+      tabIndex={-1}
       data-request={request.request}
+      data-wait-card={request.request}
       data-parts={parts ? "" : undefined}
-      data-compact-approval={compactApproval ? "" : undefined}
       aria-labelledby={
         command && request.subject
           ? `${titleId} ${subject ? subjectId : commandId}`
@@ -541,15 +520,18 @@ function Request({
           return;
         }
         const list = choices(event.currentTarget);
-        // A question in parts moves through its own rows; from its title the
-        // keys still reach the open part.
+        const onCardHead =
+          event.target === title.current ||
+          event.target === event.currentTarget;
+        // A question in parts moves through its own rows; from its title or
+        // card frame the keys still reach the open part.
         if (parts) {
           const digit = /^[1-9]$/.test(event.key);
           const choice =
             list[
               digit ? Number(event.key) - 1 : event.key === "ArrowDown" ? 0 : -1
             ];
-          if (event.target !== title.current || !choice) return;
+          if (!onCardHead || !choice) return;
           event.preventDefault();
           choice.focus();
           if (digit) choice.click();
@@ -559,7 +541,7 @@ function Request({
         // Opening an approval from Inbox or a notification focuses its title
         // so the request is announced before the person chooses an answer.
         if (
-          (at < 0 && event.target !== title.current) ||
+          (at < 0 && !onCardHead) ||
           event.altKey ||
           event.metaKey ||
           event.ctrlKey ||
@@ -639,13 +621,9 @@ function Request({
         </>
       ) : (
         <>
-          {compactApproval && header}
           <div className="chat-approval-content">
-            {!compactApproval && header}
+            {header}
             <div className="chat-request-body">
-              {compactApproval && (structured || !request.command) && (
-                <p className="chat-request-reason">{titleContent}</p>
-              )}
               {subject && (
                 <p id={subjectId} className="chat-request-reason">
                   <CodeSpans text={subject} />
@@ -925,7 +903,6 @@ export function ActivityDock({
   showQueue = true,
   focusTarget = null,
   focusFirst = false,
-  approvalHeading,
   selection: shownSelection,
 }: {
   chat: ChatState;
@@ -935,7 +912,6 @@ export function ActivityDock({
   focusTarget?: RequestFocusTarget;
   /** Focuses the fallback first request title when no paged request is selected. */
   focusFirst?: RequestFocus;
-  approvalHeading?: ApprovalHeading;
   /** Pending requests in display order; the first one is shown. */
   requests: PendingRequest[];
   /** The plan pill, when the turn has a plan. */
@@ -1047,7 +1023,6 @@ export function ActivityDock({
             name={recordNamer(chat.links)}
             {...(asker && { asker })}
             focusTitle={focusTitle}
-            {...(approvalHeading && { approvalHeading })}
           />
         )}
       </Presence>

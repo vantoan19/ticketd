@@ -118,14 +118,15 @@ fn files_live_in_a_visible_folder_identified_by_properties_with_readable_names()
         "record_origins",
         "boards",
         "notes",
+        "artifacts",
         "discussions",
     ] {
         assert_eq!(named(name)["parents"], json!([root["id"]]));
     }
     assert_eq!(
         items.len(),
-        19,
-        "one folder, sixteen subfolders and two files"
+        20,
+        "one folder, seventeen subfolders and two files"
     );
 }
 

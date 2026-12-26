@@ -1,0 +1,56 @@
+import { useContext, useState } from "react";
+import { ArtifactFilePreview } from "./ArtifactFilePreview";
+import { keepPlace, lastPlace } from "./last-place";
+import { MissingFilesNotice } from "./MissingFiles";
+import { primaryFile } from "./primary-file";
+import { MissingFilesContext, missingIn } from "./use-missing-files";
+import { artifactViewers, type ArtifactViewerProps } from "./viewers";
+
+function PrimaryFile({ view }: Pick<ArtifactViewerProps, "view">) {
+  const primary = primaryFile(view);
+  return primary ? <ArtifactFilePreview file={primary} /> : null;
+}
+
+function OpenedStage(props: ArtifactViewerProps) {
+  const { view, entry, onPlace } = props;
+  const Viewer = artifactViewers[view.artifact_type] ?? PrimaryFile;
+  const [start] = useState(() => entry ?? lastPlace(view.id, view.version_id));
+  return (
+    <Viewer
+      {...props}
+      entry={start}
+      onPlace={(place) => {
+        keepPlace(view.id, view.version_id, place);
+        onPlace?.(place);
+      }}
+    />
+  );
+}
+
+/** Opens at the place a link names, else where this version was left. */
+export function ArtifactStage(props: ArtifactViewerProps) {
+  const { view, entry } = props;
+  const files = useContext(MissingFilesContext);
+  const missing = missingIn(view);
+  // A Design shows the screens it has; any other type is its primary File.
+  const nothing =
+    view.artifact_type === "design"
+      ? missing.length > 0 && missing.length === view.files.length
+      : missing.includes(primaryFile(view)!);
+  if (nothing) return <PrimaryFile view={view} />;
+  // A link to another place in the same version opens the viewer anew, as do the
+  // Files it lacked once they are here.
+  const place = entry ? JSON.stringify(entry) : "";
+  const lacking = missing.map((file) => file.name).join("/");
+  return (
+    <>
+      {files && missing.length > 0 && (
+        <MissingFilesNotice missing={missing} files={files} />
+      )}
+      <OpenedStage
+        key={`${view.id}~${view.version_id}~${lacking}${place}`}
+        {...props}
+      />
+    </>
+  );
+}

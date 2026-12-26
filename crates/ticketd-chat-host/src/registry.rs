@@ -8,9 +8,12 @@ use ticketd_core::harnesses::{ANTIGRAVITY, CLAUDE_CODE, CODEX, HarnessDescriptor
 use crate::codex::steps::read_codex_steps;
 use crate::{CodexAdapter, HarnessAdapter, Problem, StepReader, read_claude_steps};
 
+#[derive(Clone, Default)]
 pub struct HostResources {
     /// The application directory where its bundled sidecars are installed.
     pub executable_directory: Option<PathBuf>,
+    /// Shared CLI discovery and non-sensitive cache handle.
+    pub locator: Option<Arc<crate::cli::Locator>>,
 }
 
 pub struct Registration {
@@ -47,8 +50,12 @@ pub static REGISTRATIONS: &[Registration] = &[
     },
 ];
 
-fn make_codex(_: &HostResources) -> Result<Arc<dyn HarnessAdapter>, Problem> {
-    Ok(Arc::new(CodexAdapter::new()))
+fn make_codex(resources: &HostResources) -> Result<Arc<dyn HarnessAdapter>, Problem> {
+    let locator = resources
+        .locator
+        .clone()
+        .unwrap_or_else(crate::cli::Locator::shared);
+    Ok(Arc::new(CodexAdapter::new().with_locator(locator)))
 }
 
 pub fn registration(key: &str) -> Option<&'static Registration> {

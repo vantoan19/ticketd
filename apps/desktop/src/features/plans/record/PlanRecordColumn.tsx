@@ -1,3 +1,4 @@
+import { LinkedArtifacts } from "@/features/artifacts/organize/LinkedArtifacts";
 import { useEffect, useRef, useState, type ReactNode, useContext } from "react";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { PlanEmptyState } from "../PlanEmptyState";
@@ -228,6 +229,7 @@ export function PlanRecordColumn({
             fileRequest={fileRequest}
             onChanged={refresh}
           />
+          <LinkedArtifacts owner={{ kind: "plan", record: planId }} />
           <PlanActivity
             planId={planId}
             archived={view.plan.archived}

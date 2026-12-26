@@ -29,6 +29,7 @@ const ICONS: Record<SyncPendingItem["kind"], DesktopIconName> = {
   attachment: "Paperclip",
   attachment_tags: "Tags",
   record_origin: "FileText",
+  artifact: "Box",
   discussion: "MessageSquare",
 };
 

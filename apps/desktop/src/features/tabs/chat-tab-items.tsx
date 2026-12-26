@@ -1,5 +1,5 @@
 import { Spinner } from "@/components/ui/spinner";
-import { rememberedHarness } from "@/features/chats/harness-pick";
+import { rememberedHarness } from "@/features/chats/harness-selection";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useChatList } from "@/features/chats/use-chats";
 import { ChatPlusRows } from "./ChatPlusRows";

@@ -122,7 +122,7 @@ test("opening a sub-agent from outside lands in its view, and Back returns to th
     .getByRole("heading", { name: "Check limiter test coverage" })
     .closest("section") as HTMLElement;
   fireEvent.click(
-    within(pane).getByRole("button", { name: "Back to Main Chat" }),
+    within(pane).getByRole("button", { name: `Back to ${chat.chat.title}` }),
   );
   const heading = await screen.findByRole("heading", { name: chat.chat.title });
   expect(heading).toBeTruthy();
@@ -243,7 +243,9 @@ test("opening a sub-agent from a Ticket shows a 1-click Back crumb to the Ticket
   const backToTicket = within(pane).getByRole("button", {
     name: "Back to T-KQ29",
   });
-  expect(within(pane).getByRole("button", { name: /Main Chat/ })).toBeTruthy();
+  expect(
+    within(pane).getByRole("button", { name: `Back to ${chat.chat.title}` }),
+  ).toBeTruthy();
   fireEvent.click(backToTicket);
   expect(openTicket).toHaveBeenCalledWith("T-KQ29");
 });
@@ -320,6 +322,7 @@ test("a deep approval remains visible in the L2 thread guide and marks collapsed
   const chat = deepApprovalChat();
   show(chat, { kind: "open", chatId: chat.chat.id, retention: "active" });
   await ask(chat.chat.title);
+  fireEvent.click(await screen.findByRole("button", { name: /^Details/ }));
 
   const sidebar = within(
     await screen.findByRole("complementary", { name: "Chat details" }),
@@ -365,6 +368,7 @@ test("Agents filters keep deep parents and finished top-level branches fold into
   );
   show(chat, { kind: "open", chatId: chat.chat.id, retention: "active" });
   await ask(chat.chat.title);
+  fireEvent.click(await screen.findByRole("button", { name: /^Details/ }));
   const sidebar = within(
     await screen.findByRole("complementary", { name: "Chat details" }),
   );
@@ -448,6 +452,10 @@ test("Tree Switch offers the whole path at L5, keeps hidden ancestors reachable 
   const chat = deepApprovalChat();
   show(chat, { kind: "open", chatId: chat.chat.id, retention: "active" });
   await ask(chat.chat.title);
+  const detailsToggle = await screen.findByRole("button", { name: /^Details/ });
+  if (detailsToggle.getAttribute("aria-pressed") !== "true") {
+    fireEvent.click(detailsToggle);
+  }
   const sidebar = within(
     await screen.findByRole("complementary", { name: "Chat details" }),
   );
@@ -466,19 +474,23 @@ test("Tree Switch offers the whole path at L5, keeps hidden ancestors reachable 
       .getAllByRole("button")
       .map((button) => button.getAttribute("aria-label")),
   ).toEqual([
-    "Back to Main Chat",
+    `Back to ${chat.chat.title}`,
     "Back to Review request scheduling",
     "Back to Verify Retry-After headers",
     "Back to Inspect fetch wrapper retries",
     "Back to Patch retry jitter bounds",
   ]);
+  expect(crumbs.getByText("Sub-agent")).toBeTruthy();
 
   resize(breadcrumbs, 290);
+  expect(
+    crumbs.getByRole("button", { name: `Back to ${chat.chat.title}` }),
+  ).toBeTruthy();
   const overflow = crumbs.getByRole("button", { name: "Show 4 ancestors" });
   fireEvent.keyDown(overflow, { key: "Enter" });
   const menu = await screen.findByRole("menu");
   expect(within(menu).getAllByRole("menuitem")[0]?.textContent).toBe(
-    "Main Chat",
+    "Review request scheduling",
   );
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("menu")).toBeNull();
@@ -491,7 +503,7 @@ test("Tree Switch offers the whole path at L5, keeps hidden ancestors reachable 
   });
   expect(
     within(await screen.findByRole("menu")).getByRole("menuitem", {
-      name: "Main Chat",
+      name: chat.chat.title,
     }),
   ).toBeTruthy();
   fireEvent.click(
@@ -548,7 +560,7 @@ test("Chat details opens as a drawer at 460 px, and Escape closes it before leav
   ).toBeTruthy();
 });
 
-test("can close the Chat from a compact sub-agent's details", async () => {
+test("can close the Chat from the … menu in a narrow sub-agent page", async () => {
   const user = userEvent.setup();
   const chat = deepApprovalChat();
   show(chat, {
@@ -564,12 +576,13 @@ test("can close the Chat from a compact sub-agent's details", async () => {
   });
   resize(heading.closest(".chat-layout")!, 240);
   expect(screen.queryByRole("button", { name: "Close Chat" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: /^Sub-agent details/ }),
+  ).toBeNull();
 
-  await user.click(screen.getByRole("button", { name: /^Sub-agent details/ }));
-  const details = await screen.findByRole("dialog", {
-    name: "Sub-agent details",
-  });
-  await user.click(within(details).getByRole("button", { name: "Close Chat" }));
+  await user.click(screen.getByRole("button", { name: "Chat actions" }));
+  const menu = await screen.findByRole("menu", { name: "Chat actions" });
+  await user.click(within(menu).getByRole("menuitem", { name: "Close Chat" }));
 
   await waitFor(() => expect(heading.isConnected).toBe(false));
   const row = screen.getByRole("button", {
@@ -807,6 +820,10 @@ test("returning from a child with Chat details hidden focuses the Main Chat head
   const chat = deepApprovalChat();
   show(chat, { kind: "open", chatId: chat.chat.id, retention: "active" });
   await ask(chat.chat.title);
+  const detailsToggle = await screen.findByRole("button", { name: /^Details/ });
+  if (detailsToggle.getAttribute("aria-pressed") !== "true") {
+    fireEvent.click(detailsToggle);
+  }
   const sidebar = within(
     await screen.findByRole("complementary", { name: "Chat details" }),
   );
@@ -817,7 +834,9 @@ test("returning from a child with Chat details hidden focuses the Main Chat head
   fireEvent.click(
     screen.getByRole("button", { name: /^Details/, pressed: true }),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Back to Main Chat" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: `Back to ${chat.chat.title}` }),
+  );
   expect(document.activeElement).toBe(
     await screen.findByRole("heading", { name: chat.chat.title }),
   );
@@ -909,6 +928,7 @@ test("file tabs persist across agents and Chats, and Escape returns focus before
     await screen.findByRole("heading", { name: chat.chat.title }),
   ).toBeTruthy();
   // Re-open child and its attachment, then switch Chats to verify per-Chat tabs and panel state persist.
+  await user.click(await screen.findByRole("button", { name: /^Details/ }));
   await user.click(
     within(
       screen.getByRole("complementary", { name: "Chat details" }),
@@ -940,7 +960,7 @@ test("file tabs persist across agents and Chats, and Escape returns focus before
   expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
 });
 
-test("Sub-agent header shows breadcrumb path, [L2] .header-context-ghost trigger, and Sub-agent details popover", async () => {
+test("Sub-agent header shows Chat breadcrumb path and Sub-agent pill without L2 depth button", async () => {
   const chat = subAgentFixtures().running;
   const l1 = chat.chat.sub_agents.find((agent) => agent.id === "sa-tests")!;
   const l2 = {
@@ -962,13 +982,12 @@ test("Sub-agent header shows breadcrumb path, [L2] .header-context-ghost trigger
     missing: false,
   };
 
-  const client = show(chat, {
+  show(chat, {
     kind: "open",
     chatId: chat.chat.id,
     retention: "active",
     subAgent: l2.id,
   });
-  const stop = vi.spyOn(client, "stopSubAgent").mockResolvedValue();
   await ask(chat.chat.title);
 
   const heading = await screen.findByRole("heading", {
@@ -983,51 +1002,27 @@ test("Sub-agent header shows breadcrumb path, [L2] .header-context-ghost trigger
   });
   expect(nav.className).toContain("chat-crumb-path");
   expect(nav.querySelectorAll('[data-slot="return-crumb"]')).toHaveLength(2);
+  expect(
+    within(nav).getByRole("button", { name: `Back to ${chat.chat.title}` }),
+  ).toBeTruthy();
+  expect(
+    within(nav).getByRole("button", { name: `Back to ${l1.title}` }),
+  ).toBeTruthy();
+  expect(within(nav).getByText("Sub-agent")).toBeTruthy();
   expect(heading.className).toContain("chat-head-title");
 
-  const trigger = within(header).getByRole("button", {
-    name: /Sub-agent details.*L2/,
-  });
-  expect(trigger.hasAttribute("data-header-context")).toBe(true);
-  expect(trigger.textContent).toContain("L2");
-
-  fireEvent.click(trigger);
-  const dialog = await screen.findByRole("dialog", {
-    name: "Sub-agent details",
-  });
-  expect(dialog.textContent).toContain("Reviewer");
-  expect(dialog.textContent).toContain("Claude Sonnet 4.5");
-  expect(dialog.textContent).toContain("Depth L2");
-  expect(dialog.textContent).toContain("ticketd");
-
-  expect(dialog.className).not.toContain("w-76");
-  expect(dialog.className).toContain("w-72");
-
-  const spawnedBy = within(dialog).getByRole("group", { name: "Spawned by" });
   expect(
-    within(spawnedBy).getByRole("button", { name: l1.title }),
-  ).toBeTruthy();
+    within(header).queryByRole("button", { name: /Sub-agent details/ }),
+  ).toBeNull();
+  expect(header.querySelector("[data-subagent-level]")).toBeNull();
 
   fireEvent.click(
-    within(dialog).getByRole("button", { name: "Stop sub-agent" }),
-  );
-  expect(stop).toHaveBeenCalledWith(chat.chat.id, l2.id);
-
-  fireEvent.click(
-    within(header).getByRole("button", { name: /Sub-agent details.*L2/ }),
-  );
-  const reopened = await screen.findByRole("dialog", {
-    name: "Sub-agent details",
-  });
-  fireEvent.click(
-    within(
-      within(reopened).getByRole("group", { name: "Spawned by" }),
-    ).getByRole("button", { name: l1.title }),
+    within(nav).getByRole("button", { name: `Back to ${l1.title}` }),
   );
   expect(await screen.findByRole("heading", { name: l1.title })).toBeTruthy();
 });
 
-test("Sub-agent details Linked records chips navigate cleanly and close the popover without stealing focus", async () => {
+test("Sub-agent page removes header ticket chips while Details keeps its linked Tickets navigable", async () => {
   const user = userEvent.setup();
   const chat = subAgentFixtures().running;
   const l1 = chat.chat.sub_agents.find((agent) => agent.id === "sa-tests")!;
@@ -1075,16 +1070,19 @@ test("Sub-agent details Linked records chips navigate cleanly and close the popo
     await ask(chat.chat.title);
     await screen.findByRole("heading", { name: l1.title });
 
-    const trigger = screen.getByRole("button", {
-      name: /Sub-agent details.*L1/,
+    expect(
+      screen.queryByRole("button", { name: /^Sub-agent details/ }),
+    ).toBeNull();
+    expect(screen.queryByRole("group", { name: "Linked tickets" })).toBeNull();
+
+    const detailsToggle = screen.getByRole("button", { name: /^Details/ });
+    if (detailsToggle.getAttribute("aria-pressed") !== "true") {
+      await user.click(detailsToggle);
+    }
+    const details = await screen.findByRole("complementary", {
+      name: "Chat details",
     });
-    await user.click(trigger);
-    const dialog = await screen.findByRole("dialog", {
-      name: "Sub-agent details",
-    });
-    const linked = within(dialog).getByRole("group", {
-      name: "Linked records",
-    });
+    const linked = within(details).getByRole("region", { name: "Tickets" });
     await user.click(
       within(linked).getByRole("button", {
         name: "Open T-KQ29 Rate limit the public API",
@@ -1092,12 +1090,6 @@ test("Sub-agent details Linked records chips navigate cleanly and close the popo
     );
 
     expect(onBeside).toHaveBeenCalledWith("T-KQ29", "open", chat.chat.id);
-    await waitFor(() =>
-      expect(
-        screen.queryByRole("dialog", { name: "Sub-agent details" }),
-      ).toBeNull(),
-    );
-    expect(document.activeElement).not.toBe(trigger);
     expect(document.activeElement).toBe(destination);
   } finally {
     destination.remove();
@@ -1238,4 +1230,25 @@ test("Chat details v19 rail renders quiet 500 header, Files with typographic min
       name: /Instructions.*AGENTS\.md/,
     }),
   ).toBeTruthy();
+});
+
+test("Escape on document.body returns from a sub-agent page to the main Chat (WebKit)", async () => {
+  const chat = deepApprovalChat();
+  show(chat, {
+    kind: "open",
+    chatId: chat.chat.id,
+    retention: "active",
+    subAgent: "review-2",
+  });
+  await ask(chat.chat.title);
+  await screen.findByRole("heading", { name: "Verify Retry-After headers" });
+
+  // Open the wide Details rail (not a dialog) so focus mimics WebKit button click on body.
+  fireEvent.click(await screen.findByRole("button", { name: /^Details/ }));
+  await screen.findByRole("complementary", { name: "Chat details" });
+  (document.activeElement as HTMLElement | null)?.blur?.();
+  expect(document.activeElement).toBe(document.body);
+
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  await screen.findByRole("heading", { name: chat.chat.title });
 });

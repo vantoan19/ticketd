@@ -6,7 +6,7 @@ import type {
   QueueEditSave,
   QueueEditStatus,
 } from "@/features/chats/client";
-import type { Pick as HarnessPick } from "@/features/chats/harness-pick";
+import type { Pick as HarnessPick } from "@/features/chats/harness-selection";
 import { clearQuoteDrafts, type Quote } from "@/features/chats/quotes";
 import type { FailureDescription } from "@/lib/api/describe-failure";
 import {
@@ -449,6 +449,7 @@ export function discardChatDrafts(client: ChatClient) {
   discardSubAgentDrafts(client);
   discardSubAgentLinkWrites(client);
   arrivals.clear();
+  arrivalFailures.clear();
   clearQuoteDrafts();
 }
 
@@ -478,3 +479,5 @@ export function hasDraft(client: ChatClient, id: string): boolean {
 
 /** Why a first message was carried into a Chat, shown once when it opens. */
 export const arrivals = new Map<string, string>();
+/** Structured send failure carried into a newly branched Chat, shown once with Details. */
+export const arrivalFailures = new Map<string, FailureDescription>();

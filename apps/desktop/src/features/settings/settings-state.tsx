@@ -18,7 +18,7 @@ import { useSyncStatus } from "@/features/sync/sync-status";
 import { useSources } from "@/features/settings/sources/use-sources";
 import { deriveSetup } from "@/features/setup/setup-state";
 import { useChatClient } from "@/features/chats/client";
-import { agentChecksStore } from "@/features/settings/agent-checks";
+import { harnessStore } from "@/features/chats/harness-store";
 import {
   chatNeedsSetup,
   cliNeedsSetup,
@@ -131,16 +131,16 @@ export function SettingsStateProvider({
             // Unread: the step stays unticked and the next reading tries again.
           }
         })();
-      if (reads("agents")) void agentChecksStore(chats).refresh();
+      if (reads("agents")) void harnessStore(chats).refresh();
     },
     [chats],
   );
   // The dot follows every answer to the agents' check, whoever asked: the
   // sidebar at startup, the page's Check again, or the window regaining focus.
   useEffect(() => {
-    const store = agentChecksStore(chats);
+    const store = harnessStore(chats);
     const follow = () => {
-      const checks = store.getSnapshot();
+      const checks = store.getChecks();
       setNeedsSetup((current) => {
         const next = { ...current };
         if (checks.phase === "idle" || checks.phase === "failed")

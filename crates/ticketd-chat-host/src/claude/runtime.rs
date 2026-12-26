@@ -450,7 +450,10 @@ impl Connection {
             // Nor does Claude Code's own `defaultMode` decide for a Chat that already
             // ran when its record names no mode ticketd offers: it asks before edits.
             let reopened = request.recorded_settings.is_some()
-                || matches!(request.session, SessionStart::Resume(_));
+                || matches!(
+                    request.session,
+                    SessionStart::Resume(_) | SessionStart::Branch { .. }
+                );
             if reopened {
                 picks
                     .permission
@@ -481,6 +484,11 @@ impl Connection {
             SessionStart::New => false,
             SessionStart::Resume(session) => {
                 open["resume_session_id"] = json!(session.0);
+                true
+            }
+            SessionStart::Branch { session, up_to } => {
+                open["branch_from_session_id"] = json!(session.0);
+                open["up_to_message_id"] = json!(up_to);
                 true
             }
         };
@@ -567,7 +575,7 @@ impl Connection {
         let id = event["id"].as_str().unwrap_or_default();
         let by_id = |command: &str, _: &Kind| command == id;
         match name {
-            "hello" | "inspection" | "options" | "usage" | "interrupt_result"
+            "hello" | "inspection" | "options" | "usage" | "probe" | "interrupt_result"
             | "stop_task_result" => {
                 state.settle(by_id, Reply::Event(event.clone()));
             }
@@ -607,8 +615,17 @@ impl Connection {
                     );
                 }
             }
-            // The SDK object exists; Claude Code has not answered yet.
-            "session_opened" => {}
+            // The SDK object exists; Claude Code has not answered yet. A forked open
+            // reports its newly created session ID immediately so the host can bind it.
+            "session_opened" => {
+                let mut identified = Vec::new();
+                state
+                    .session
+                    .identify_from_event(event["session_id"].as_str(), &mut identified);
+                if !identified.is_empty() {
+                    return events(identified);
+                }
+            }
             "session_initialized" => {
                 state.settle(
                     |_, kind| matches!(kind, Kind::Open),
@@ -618,6 +635,9 @@ impl Connection {
             }
             "input_handed_to_sdk" => {
                 let submission = event["submission_id"].as_str().unwrap_or_default();
+                state
+                    .session
+                    .input_handed_to_sdk(submission, event["uuid"].as_str());
                 let wanted =
                     |_: &str, kind: &Kind| matches!(kind, Kind::Submit(id) if id.0 == submission);
                 state.settle(wanted, Reply::Event(event.clone()));
@@ -1024,6 +1044,91 @@ pub(super) async fn open_over(
     }
 }
 
+/// Runs handshake and a single combined `probe` command (models + account + usage).
+pub(super) async fn probe_combined(
+    io: Io,
+    claude: &Path,
+    options: Options,
+) -> (
+    Inspection,
+    Option<HarnessUsage>,
+    Option<Result<HarnessOptions, String>>,
+) {
+    let (connection, _events) = Connection::start(io, RuntimeGeneration(0), options);
+    let result = match connection.handshake(claude).await {
+        Ok(inspection) => match super::verdict(claude, &inspection) {
+            Inspection::Installed {
+                executable,
+                version,
+                mut login,
+                capabilities,
+            } => {
+                let ask = json!({
+                    "cmd": "probe",
+                    "claude_executable": claude.to_string_lossy(),
+                    "include_usage": true,
+                });
+                let reply = timeout(
+                    crate::CHECK_TIMEOUT,
+                    connection.call(|_| Ok((ask, Kind::Plain))),
+                )
+                .await;
+                let (usage, listed) = match reply {
+                    Ok(CallOutcome::Event(event)) => {
+                        let usage = event
+                            .get("usage")
+                            .filter(|value| value.is_object())
+                            .map(usage_report);
+                        let account_login_state = account_login(&event["account"]);
+                        if login == LoginState::Unknown {
+                            login = account_login_state;
+                        }
+                        if login == LoginState::Unknown
+                            && usage
+                                .as_ref()
+                                .is_some_and(|report| report.state == UsageState::SignedOut)
+                        {
+                            login = LoginState::SignedOut;
+                        }
+                        let offered = match event["error"].as_str() {
+                            Some(error) => {
+                                Err(format!("Claude Code did not list its models: {error}"))
+                            }
+                            None => Ok(super::report::listed_options(
+                                event["models"].as_array().map_or(&[][..], Vec::as_slice),
+                            )),
+                        };
+                        (usage, offered)
+                    }
+                    Ok(CallOutcome::Rejected(reason)) => (None, Err(reason)),
+                    Ok(_) => (None, Err("the Claude bridge did not answer".to_owned())),
+                    Err(_) => (None, Err("Claude Code took too long to start".to_owned())),
+                };
+                (
+                    Inspection::Installed {
+                        executable,
+                        version,
+                        login,
+                        capabilities,
+                    },
+                    usage,
+                    Some(listed),
+                )
+            }
+            other => (other, None, None),
+        },
+        Err(problem) => (
+            Inspection::ProbeFailed {
+                reason: problem.message,
+            },
+            None,
+            None,
+        ),
+    };
+    connection.close().await;
+    result
+}
+
 /// Has the bridge report on the installed Claude Code, then, when it can be used,
 /// what it offers. Starts no session that reaches a model and reads no credential:
 /// sign-in is what Claude Code itself says of its account while it initializes. The
@@ -1199,6 +1304,7 @@ fn usage_report(event: &Value) -> HarnessUsage {
                 })
             })
             .collect(),
+        Some("signed_out") => return HarnessUsage::empty(UsageState::SignedOut),
         Some("not_reported" | "unavailable") => Vec::new(),
         _ => return HarnessUsage::empty(UsageState::Unavailable),
     };

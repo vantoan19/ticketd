@@ -379,7 +379,10 @@ impl Session {
             }),
             "account/rateLimits/updated" => params.get("rateLimits").map(|limits| {
                 self.rate_limits = Some(limits.clone());
-                Vec::new()
+                super::usage::live_rate_limits_update(params)
+                    .map(EventKind::RateLimitsUpdated)
+                    .into_iter()
+                    .collect()
             }),
             "modelProvider/authRecoveryStarted" => Some(vec![notice(
                 NoticeKind::Retrying,

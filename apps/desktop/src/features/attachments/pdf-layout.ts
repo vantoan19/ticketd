@@ -31,21 +31,45 @@ export function stepZoom(scale: number, direction: 1 | -1) {
   return next ?? scale;
 }
 
+/** A docked viewer fits a whole page, and enlarges it up to 128%. */
+export function fitPage(
+  pages: readonly PdfPageSize[],
+  width: number,
+  height: number,
+) {
+  const widest = Math.max(...pages.map((page) => page.width));
+  const tallest = Math.max(...pages.map((page) => page.height));
+  const inside = Math.min(width / widest, height / tallest, 1.28);
+  return Math.max(inside, ZOOM_STEPS[0]);
+}
+
+/** The room around the column of pages: at its edges, between pages and past the last. */
+export type ColumnSpace = { pad: number; gap: number; end: number };
+export const COLUMN_SPACE: ColumnSpace = {
+  pad: COLUMN_PADDING,
+  gap: PAGE_GAP,
+  end: BAR_CLEARANCE,
+};
+
 /** Where each page sits in the column, in pixels from the top of its content. */
-export function pageTops(pages: readonly PdfPageSize[], scale: number) {
-  let top = COLUMN_PADDING;
+export function pageTops(
+  pages: readonly PdfPageSize[],
+  scale: number,
+  space: ColumnSpace = COLUMN_SPACE,
+) {
+  let top = space.pad;
   const tops: number[] = [];
   const heights: number[] = [];
   for (const page of pages) {
     const height = Math.round(page.height * scale);
     tops.push(top);
     heights.push(height);
-    top += height + PAGE_GAP;
+    top += height + space.gap;
   }
   return {
     tops,
     heights,
-    total: top - PAGE_GAP + COLUMN_PADDING + BAR_CLEARANCE,
+    total: top - space.gap + space.pad + space.end,
   };
 }
 

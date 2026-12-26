@@ -29,6 +29,7 @@ import {
   harnessInfoSchema,
   harnessOptionsSchema,
   harnessSkillSchema,
+  harnessSnapshotSchema,
   harnessStatusSchema,
   harnessReadinessSchema,
   linkedRecordSchema,
@@ -297,6 +298,23 @@ export function createHostChatClient(
             force ? { force } : readinessOnly ? { readinessOnly } : undefined,
           ),
         ),
+    harnessSnapshots: async () =>
+      z
+        .array(harnessSnapshotSchema)
+        .parse(await call("chat_harness_snapshots")),
+    onHarnessSnapshot: (listener) =>
+      subscribeTo("chat-harness-snapshot", harnessSnapshotSchema, listener),
+    refreshHarnessTarget: async (harnessId, options) =>
+      harnessSnapshotSchema.parse(
+        await call("chat_refresh_harness_target", {
+          harnessId,
+          ...(options?.accountId && { accountId: options.accountId }),
+          ...(options?.force !== undefined && { force: options.force }),
+          ...(options?.withUsage !== undefined && {
+            withUsage: options.withUsage,
+          }),
+        }),
+      ),
     onHarnessReadiness: (listener) =>
       subscribeTo("chat-harness-readiness", harnessReadinessSchema, listener),
     trackCodexAccounts: async (accountIds) =>
@@ -353,11 +371,12 @@ export function createHostChatClient(
     },
     harnessCatalog: async () =>
       z.array(harnessInfoSchema).parse(await call("chat_harness_catalog")),
-    harnessOptions: async (harnessId, codexAccountId) =>
+    harnessOptions: async (harnessId, codexAccountId, force) =>
       harnessOptionsSchema.parse(
         await call("chat_harness_options", {
           harnessId,
           ...(codexAccountId && { codexAccountId }),
+          ...(force && { force }),
         }),
       ),
     harnessSkills: async (harnessId, folder, codexAccountId) =>
@@ -398,6 +417,10 @@ export function createHostChatClient(
         .parse(await call("chat_folder_use", { path })),
     createChat: async (input) =>
       createdChatSchema.parse(await call("chat_create", { input })),
+    branchFromMessage: async (input) =>
+      createdChatSchema.parse(
+        await call("chat_branch_from_message", { input }),
+      ),
     async openChat(id, signal, history) {
       const key = signal ?? id;
       const feed: Feed = { key, waiting: [], last: 0, closed: false };
@@ -661,6 +684,9 @@ export function createHostChatClient(
     resolveUncertain: (id, messageId, decision) =>
       run("chat_resolve_uncertain", { chatId: id, messageId, decision }),
     checkAgain: (id) => run("chat_check_again", { chatId: id }),
+    scheduleContinue: (id, continueAt) =>
+      run("chat_schedule_continue", { chatId: id, continueAt }),
+    cancelContinue: (id) => run("chat_cancel_continue", { chatId: id }),
     setFolder: (id, path) => run("chat_set_folder", { chatId: id, path }),
     rename: (id, title) => run("chat_rename", { chatId: id, title }),
     archive: (id) =>

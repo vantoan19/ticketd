@@ -16,11 +16,13 @@ const CRUMB_GAP = 4;
 
 export function ChatBreadcrumbs({
   crumb,
+  chatTitle,
   ancestors,
   agent,
   onSelect,
 }: {
   crumb?: ReactNode;
+  chatTitle: string;
   ancestors: readonly SubAgent[];
   agent: SubAgent;
   onSelect: (id: string | null) => void;
@@ -85,7 +87,7 @@ export function ChatBreadcrumbs({
       {crumb}
       {!collapseMain && (
         <ReturnCrumb
-          origin="Main Chat"
+          origin={chatTitle}
           arrow={!crumb}
           onReturn={() => onSelect(null)}
         />
@@ -105,9 +107,11 @@ export function ChatBreadcrumbs({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start">
-              <DropdownMenuItem onSelect={() => onSelect(null)}>
-                Main Chat
-              </DropdownMenuItem>
+              {collapseMain && (
+                <DropdownMenuItem onSelect={() => onSelect(null)}>
+                  {chatTitle}
+                </DropdownMenuItem>
+              )}
               {ancestors.map((each) => (
                 <DropdownMenuItem
                   key={each.id}
@@ -143,6 +147,7 @@ export function ChatBreadcrumbs({
           {agent.title}
         </h2>
       </Tooltip>
+      <span className="chat-subagent-kind">Sub-agent</span>
     </nav>
   );
 }

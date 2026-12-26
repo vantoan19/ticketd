@@ -1,4 +1,5 @@
 import {
+  use,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -25,7 +26,8 @@ import { excerptAt } from "./pdf-excerpt";
 import { openPdf, PdfUnreadable, type PdfDocument } from "./pdf-document";
 import {
   COLUMN_PADDING,
-  PAGE_GAP,
+  COLUMN_SPACE,
+  fitPage,
   fitScale,
   outputScale,
   pageInView,
@@ -34,7 +36,9 @@ import {
 } from "./pdf-layout";
 import { extensionLabel } from "./file-words";
 import { PreviewLoading, PreviewState } from "./PreviewState";
+import { DockedViewBar } from "./docked-view-bar";
 import { ViewBar, ViewBarGroup } from "./ViewBar";
+import { FitValue } from "./FitValue";
 import { hasPanOverflow, useDragPan } from "./use-drag-pan";
 
 type Loaded =
@@ -202,7 +206,9 @@ function PdfPages({
 }) {
   const { pages } = document;
   const columnRef = useRef<HTMLDivElement>(null);
+  const docked = use(DockedViewBar) !== null;
   const [width, setWidth] = useState(0);
+  const [height, setHeight] = useState(0);
   const [pannable, setPannable] = useState(false);
   const { dragging, startPan } = useDragPan(scrollerRef);
   const [zoom, setZoom] = useState(readingPosition?.zoom ?? "fit");
@@ -226,6 +232,7 @@ function PdfPages({
     if (!stage || !column) return;
     const measure = () => {
       setWidth(stage.clientWidth);
+      setHeight(stage.clientHeight);
       setPannable(hasPanOverflow(stage));
     };
     measure();
@@ -236,10 +243,15 @@ function PdfPages({
     return () => observer.disconnect();
   }, [scrollerRef]);
 
-  const available = (width || 800) - 2 * COLUMN_PADDING;
-  const fit = fitScale(pages, available);
+  const fit = docked
+    ? fitPage(pages, (width || 800) - 48, (height || 600) - 42)
+    : fitScale(pages, (width || 800) - 2 * COLUMN_PADDING);
   const scale = zoom === "fit" ? fit : zoom;
-  const layout = pageTops(pages, scale);
+  // Docked, the first page sits in the middle and the next one starts below the view.
+  const inset = Math.max(21, (height - (pages[0]?.height ?? 0) * scale) / 2);
+  // One more pixel than the inset keeps the edge of the next page out of sight.
+  const space = docked ? { pad: inset, gap: inset + 1, end: 0 } : COLUMN_SPACE;
+  const layout = pageTops(pages, scale, space);
 
   /** The column's top, in the stage's scrolling content. */
   const origin = useCallback((stage: HTMLElement) => {
@@ -385,7 +397,7 @@ function PdfPages({
     setPage(index + 1);
     setDraft(null);
     if (stage) {
-      stage.scrollTop = origin(stage) + layout.tops[index]! - PAGE_GAP;
+      stage.scrollTop = origin(stage) + layout.tops[index]! - space.gap;
       jumped.current = { index, top: stage.scrollTop };
     }
   }
@@ -424,6 +436,9 @@ function PdfPages({
         className="attachment-pdf"
         data-pannable={pannable ? "" : undefined}
         data-dragging={dragging ? "" : undefined}
+        style={
+          docked ? { padding: `${inset}px 24px`, gap: space.gap } : undefined
+        }
         onPointerDown={startPan}
       >
         {pages.map((size, index) => (
@@ -442,7 +457,52 @@ function PdfPages({
         ))}
       </div>
       <ViewBar label="View" stageWidth={width}>
-        {pages.length > 1 && (
+        {docked && (
+          <>
+            {pages.length > 1 && (
+              <ViewBarGroup label="Pages">
+                <IconButton
+                  label="Previous page"
+                  size="icon-compact"
+                  disabled={page <= 1}
+                  onClick={() => jump(page - 1)}
+                >
+                  <DesktopIcon name="ChevronLeft" />
+                </IconButton>
+                <span className="view-bar-value">{`${page} / ${pages.length}`}</span>
+                <IconButton
+                  label="Next page"
+                  size="icon-compact"
+                  disabled={page >= pages.length}
+                  onClick={() => jump(page + 1)}
+                >
+                  <DesktopIcon name="ChevronRight" />
+                </IconButton>
+                <span className="view-bar-divider" aria-hidden="true" />
+              </ViewBarGroup>
+            )}
+            <ViewBarGroup label="Zoom">
+              <IconButton
+                label="Zoom out"
+                size="icon-compact"
+                shortcut="-"
+                onClick={() => changeZoom(stepZoom(scale, -1))}
+              >
+                <DesktopIcon name="Minus" />
+              </IconButton>
+              <FitValue scale={scale} onFit={() => changeZoom("fit")} />
+              <IconButton
+                label="Zoom in"
+                size="icon-compact"
+                shortcut="+"
+                onClick={() => changeZoom(stepZoom(scale, 1))}
+              >
+                <DesktopIcon name="Plus" />
+              </IconButton>
+            </ViewBarGroup>
+          </>
+        )}
+        {!docked && pages.length > 1 && (
           <ViewBarGroup label="Pages">
             <IconButton
               label="Previous page"
@@ -484,31 +544,33 @@ function PdfPages({
             </IconButton>
           </ViewBarGroup>
         )}
-        <ViewBarGroup label="Zoom">
-          <IconButton
-            label="Zoom out"
-            shortcut="-"
-            onClick={() => changeZoom(stepZoom(scale, -1))}
-          >
-            <DesktopIcon name="ZoomOut" />
-          </IconButton>
-          <span className="view-bar-value">{Math.round(scale * 100)}%</span>
-          <IconButton
-            label="Zoom in"
-            shortcut="+"
-            onClick={() => changeZoom(stepZoom(scale, 1))}
-          >
-            <DesktopIcon name="ZoomIn" />
-          </IconButton>
-          <Button
-            variant="ghost"
-            size="compact"
-            aria-pressed={zoom === "fit"}
-            onClick={() => changeZoom("fit")}
-          >
-            Fit
-          </Button>
-        </ViewBarGroup>
+        {!docked && (
+          <ViewBarGroup label="Zoom">
+            <IconButton
+              label="Zoom out"
+              shortcut="-"
+              onClick={() => changeZoom(stepZoom(scale, -1))}
+            >
+              <DesktopIcon name="ZoomOut" />
+            </IconButton>
+            <span className="view-bar-value">{Math.round(scale * 100)}%</span>
+            <IconButton
+              label="Zoom in"
+              shortcut="+"
+              onClick={() => changeZoom(stepZoom(scale, 1))}
+            >
+              <DesktopIcon name="ZoomIn" />
+            </IconButton>
+            <Button
+              variant="ghost"
+              size="compact"
+              aria-pressed={zoom === "fit"}
+              onClick={() => changeZoom("fit")}
+            >
+              Fit
+            </Button>
+          </ViewBarGroup>
+        )}
       </ViewBar>
     </>
   );

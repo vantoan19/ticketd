@@ -8,6 +8,7 @@ import {
   chatStateSchema,
   chatSummarySchema,
   harnessOptionsSchema,
+  harnessSnapshotSchema,
   type BackgroundTask,
   type BackgroundTaskKind,
   rankSchema,
@@ -659,6 +660,8 @@ export function createMockChatClient(
   const now = seed.now ?? "2026-11-10T10:00:00Z";
   const logLimit = seed.logLimit ?? 1000;
   let harnesses = (seed.harnesses ?? READY).map(harnessStatus);
+  let snapshotSeq = 0;
+  const snapshotTargetSeq = new Map<string, number>();
   let created = 0;
   const requests = new Map<
     string,
@@ -1232,6 +1235,7 @@ export function createMockChatClient(
     const { chat } = get(id);
     if (chat.retention === "trashed")
       throw new ChatError("failed", "This Chat is in Trash.");
+    if (chat.continue_at != null) patch(id, { continue_at: null });
     if (!turnRuns(chat)) startTurn(id, text, files);
     else if (
       canSteer(
@@ -1413,6 +1417,29 @@ export function createMockChatClient(
       };
     },
     harnesses: async () => harnesses,
+    async refreshHarnessTarget(harnessId, options) {
+      const status = harnesses.find((item) => item.id === harnessId) ?? null;
+      const accountId = options?.accountId;
+      const key = accountId ? `${harnessId}:${accountId}` : harnessId;
+      const target_seq = (snapshotTargetSeq.get(key) ?? 0) + 1;
+      snapshotTargetSeq.set(key, target_seq);
+      return harnessSnapshotSchema.parse({
+        seq: ++snapshotSeq,
+        target_seq,
+        harness_id: harnessId,
+        ...(accountId && { account_id: accountId }),
+        status,
+        usage: null,
+        catalog: {
+          options: null,
+          error: null,
+          stale: false,
+          version: status?.version ?? null,
+        },
+        paused: false,
+        removed: false,
+      });
+    },
     codexAccounts: async () => [],
     codexDefaultAccount: async () => null,
     setCodexDefaultAccount: async () => {},
@@ -1434,6 +1461,7 @@ export function createMockChatClient(
         id,
         name,
         mark_id: mark_id ?? id,
+        supports_profiles: id === "codex",
         editing_agent_aliases:
           id === "claude-code" ? ["claude", id, "claude code"] : [id],
         unattended: {
@@ -1557,6 +1585,97 @@ export function createMockChatClient(
         chats.delete(id);
         throw error;
       }
+      return { chat_id: id };
+    },
+    async branchFromMessage(input) {
+      const source = get(input.source_chat_id);
+      if (source.chat.harness.id === "antigravity") {
+        throw new ChatError(
+          "failed",
+          "Antigravity does not support branching from an earlier message yet.",
+        );
+      }
+      const sourceMsg = source.items.find(
+        (item): item is Extract<TranscriptItem, { kind: "user" }> =>
+          item.kind === "user" && item.id === input.message_id,
+      );
+      if (!sourceMsg) {
+        throw new ChatError(
+          "failed",
+          "This message can't be edited in a new Chat.",
+        );
+      }
+      if (
+        source.chat.editable_message_ids &&
+        !source.chat.editable_message_ids.includes(input.message_id)
+      ) {
+        throw new ChatError(
+          "failed",
+          "This message can't be edited in a new Chat.",
+        );
+      }
+      const keptFiles: ChatAttachmentInput[] = (
+        input.source_attachment_ids ?? []
+      ).flatMap((attId) => {
+        const found = sourceMsg.attachments?.find((file) => file.id === attId);
+        return found
+          ? [{ name: found.name, dataUrl: "data:text/plain;base64," }]
+          : [];
+      });
+      const files = [...keptFiles, ...copyAttachments(input.attachments)];
+      let id: string;
+      do id = `chat-${(created += 1)}`;
+      while (chats.has(id));
+      const mergedLinks = [...source.chat.links];
+      for (const link of input.links ?? []) {
+        const record = (seed.records ?? []).find(
+          (item) => item.kind === link.kind && item.id === link.id,
+        );
+        if (
+          record &&
+          !mergedLinks.some(
+            (existing) =>
+              existing.kind === record.kind && existing.id === record.id,
+          )
+        ) {
+          mergedLinks.push(record);
+        }
+      }
+      store({
+        chat: chatState({
+          id,
+          title:
+            input.message.trim().slice(0, 60) ||
+            files[0]?.name ||
+            "Untitled Chat",
+          harness: source.chat.harness,
+          ...(source.chat.codex_account && {
+            codex_account: source.chat.codex_account,
+          }),
+          folder: source.chat.folder,
+          links: mergedLinks,
+          continued_from: {
+            chat_id: source.chat.id,
+            title: source.chat.title,
+            message_id: sourceMsg.id,
+            retention: source.chat.retention,
+            available: source.chat.retention !== "trashed",
+          },
+        }),
+      });
+      commit(get(id), () => {
+        startTurn(id, input.message, files);
+        const branched = get(id);
+        const firstUser = branched.items.find((item) => item.kind === "user");
+        if (firstUser && firstUser.kind === "user") {
+          firstUser.note = {
+            kind: "branched_files_changed",
+            sub_agents: [],
+            background_tasks: [],
+            text: "Note from ticketd: This Chat continues from an earlier message in another Chat. Files in the working folder may have changed since then.",
+          };
+        }
+      });
       return { chat_id: id };
     },
     async openChat(id, _signal, history) {
@@ -1915,9 +2034,11 @@ export function createMockChatClient(
       if (!live(entry.chat)) {
         if (entry.chat.background_tasks.some((one) => one.state === "running"))
           commit(entry, endTasks);
+        if (entry.chat.continue_at != null) patch(id, { continue_at: null });
         return;
       }
       commit(entry, () => {
+        if (entry.chat.continue_at != null) patch(id, { continue_at: null });
         endTasks();
         const agents = runningAgents(id);
         if (entry.chat.turn_running === false) {
@@ -2066,6 +2187,20 @@ export function createMockChatClient(
       const harness = harnesses.find((item) => item.id === chat.harness.id);
       if (harness?.usable) patch(id, { activity: "idle", problem: null });
     },
+    async scheduleContinue(id, continueAt) {
+      const entry = get(id);
+      if (entry.chat.retention === "trashed")
+        throw new ChatError("failed", "This Chat is in Trash.");
+      const parsed = Date.parse(continueAt);
+      if (Number.isNaN(parsed))
+        throw new ChatError("failed", "The reset time could not be read.");
+      if (parsed <= Date.now())
+        throw new ChatError("failed", "That reset time has already passed.");
+      patch(id, { continue_at: new Date(parsed).toISOString() });
+    },
+    async cancelContinue(id) {
+      patch(id, { continue_at: null });
+    },
     async setFolder(id, path) {
       const { chat } = get(id);
       patch(id, {
@@ -2101,7 +2236,7 @@ export function createMockChatClient(
         // Trash stops running background tasks first, with the Chat idle or not.
         stopTasks(id, () => true, { reason: "trashed" });
         if (live(entry.chat)) halt(id, "stopped");
-        patch(id, { retention: "trashed" });
+        patch(id, { retention: "trashed", continue_at: null });
       });
     },
     // Restoring changes where the Chat is listed and nothing else.

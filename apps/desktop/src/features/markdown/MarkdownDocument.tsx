@@ -32,6 +32,7 @@ import {
   type MarkdownBlockRange,
 } from "./block-ranges";
 import {
+  ArtifactNavigation,
   DocumentNavigation,
   PlanNavigation,
   WhiteboardNavigation,
@@ -346,6 +347,8 @@ type RenderTicketCard = (
 const TicketCardOptions = createContext<{
   enabled: boolean;
   render?: RenderTicketCard | undefined;
+  /** A `ticketd://artifact/` link standing alone; `link` draws where no card can. */
+  artifact?: ((uri: string, link: ReactNode) => ReactNode) | undefined;
 }>({ enabled: false });
 
 const VisualActions = createContext<{
@@ -506,9 +509,11 @@ function groupProofBlocks() {
 }
 
 const TICKET_LINK_PREFIX = "ticketd://ticket/";
+const ARTIFACT_LINK_PREFIX = "ticketd://artifact/";
 
 function extractStandaloneTicketLinks(
   node: ExtraProps["node"],
+  prefix: string = TICKET_LINK_PREFIX,
 ): Array<{ reference: string; label: string | undefined }> | null {
   if (!node) return null;
   const links: Array<{ reference: string; label: string | undefined }> = [];
@@ -522,11 +527,11 @@ function extractStandaloneTicketLinks(
     if (
       child.type !== "element" ||
       typeof href !== "string" ||
-      !href.startsWith(TICKET_LINK_PREFIX)
+      !href.startsWith(prefix)
     ) {
       return null;
     }
-    const reference = href.slice(TICKET_LINK_PREFIX.length);
+    const reference = href.slice(prefix.length);
     if (!reference) return null;
     const label = hastText(child as unknown as HastNode).trim();
     links.push({
@@ -732,6 +737,7 @@ function MarkdownLink({ href, children, node }: DocumentLinkProps) {
   const openDocument = useContext(DocumentNavigation);
   const openPlan = useContext(PlanNavigation);
   const openBoard = useContext(WhiteboardNavigation);
+  const openArtifact = useContext(ArtifactNavigation);
   const { requestChat } = useChatRequests();
   const replacement = useContext(AttachmentReplacement);
   const glyph = useContext(AttachmentCards);
@@ -816,9 +822,21 @@ function MarkdownLink({ href, children, node }: DocumentLinkProps) {
         <RecordLink onClick={open}>{children}</RecordLink>
       </RecordChipMenu>
     ) : (
-      <>{children}</>
+      children
     );
   }
+  if (href?.startsWith("ticketd://artifact/"))
+    return openArtifact ? (
+      <RecordChipMenu
+        label="Artifact link actions"
+        markdown={`[${nodeText(children)}](${href})`}
+        onOpen={() => openArtifact(href)}
+      >
+        <RecordLink onClick={() => openArtifact(href)}>{children}</RecordLink>
+      </RecordChipMenu>
+    ) : (
+      <>{children}</>
+    );
   if (href?.startsWith("ticketd://ticket/"))
     return select ? (
       <TicketReference
@@ -1171,6 +1189,10 @@ function mentionBlock(tag: string) {
       !alone && tag === "p" && (ticketCards.enabled || ticketCards.render)
         ? extractStandaloneTicketLinks(node)
         : null;
+    const loneArtifacts =
+      !alone && tag === "p" && ticketCards.artifact
+        ? extractStandaloneTicketLinks(node, ARTIFACT_LINK_PREFIX)
+        : null;
     const blockAttributes = {
       ...attributes,
       ...(marked && {
@@ -1197,6 +1219,25 @@ function mentionBlock(tag: string) {
               />
             ),
           )}
+        </div>
+      );
+    }
+    if (loneArtifacts) {
+      return (
+        <div {...blockAttributes}>
+          {loneArtifacts.map((item, index) => {
+            const uri = `${ARTIFACT_LINK_PREFIX}${item.reference}`;
+            return (
+              <Fragment key={`${uri}-${index}`}>
+                {ticketCards.artifact!(
+                  uri,
+                  <p>
+                    <MarkdownLink href={uri}>{item.label ?? uri}</MarkdownLink>
+                  </p>,
+                )}
+              </Fragment>
+            );
+          })}
         </div>
       );
     }
@@ -1489,6 +1530,7 @@ export function MarkdownDocument({
   richMedia = false,
   renderUnattachedImage,
   renderTicketCard,
+  renderArtifactCard,
   renderProofGroup,
   onSendToChat,
   onOpenVisualPreview,
@@ -1521,6 +1563,9 @@ export function MarkdownDocument({
   renderUnattachedImage?: RenderImage | undefined;
   /** Custom renderer for standalone `ticketd://ticket/...` entity cards. */
   renderTicketCard?: RenderTicketCard | undefined;
+  /** Draws a standalone `ticketd://artifact/` link as a card. */
+  renderArtifactCard?:
+    ((uri: string, link: ReactNode) => ReactNode) | undefined;
   /** Custom renderer for 2-up proof groups in transcripts. */
   renderProofGroup?:
     ((proofs: readonly MarkdownProofItem[]) => ReactNode) | undefined;
@@ -1674,6 +1719,7 @@ export function MarkdownDocument({
                               value={{
                                 enabled: entityCards,
                                 render: renderTicketCard,
+                                artifact: renderArtifactCard,
                               }}
                             >
                               <VisualActions.Provider

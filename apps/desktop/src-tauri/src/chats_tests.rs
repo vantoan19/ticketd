@@ -427,7 +427,7 @@ async fn options_refresh_after_ttl_or_when_harness_becomes_unusable() {
     f.fake.set_options(updated);
 
     // Within OPTIONS_TTL, the cached list is reused.
-    tokio::time::advance(OPTIONS_TTL - Duration::from_secs(1)).await;
+    tokio::time::advance(ticketd_chat_host::OPTIONS_TTL - Duration::from_secs(1)).await;
     assert_eq!(f.chats.options("codex").await.unwrap().models.len(), 2);
     assert_eq!(f.fake.options_asked(), 1);
 
@@ -503,12 +503,17 @@ async fn stale_in_flight_options_probe_cannot_restore_invalidated_or_overwrite_n
     assert_eq!(models, ["gpt-a", "gpt-b", "gpt-c"]);
     assert_eq!(f.fake.options_asked(), 2);
 
-    // Now test overlapping refreshes: an older probe finishing after a newer one
-    // cannot overwrite or evict the newer cached result.
-    tokio::time::advance(OPTIONS_TTL).await;
+    // Now test SingleFlight coalescing and overlapping forced refresh: concurrent
+    // non-forced calls share one probe, while an overlapping forced refresh runs a
+    // newer probe that cannot be overwritten by the slower earlier probe.
+    tokio::time::advance(ticketd_chat_host::OPTIONS_TTL).await;
     f.fake.set_options(codex_options());
     let (probing_older, finish_older) = f.fake.hold_next_options();
     let older_task = {
+        let chats = Arc::clone(&f.chats);
+        tokio::spawn(async move { chats.options("codex").await.unwrap() })
+    };
+    let joined_task = {
         let chats = Arc::clone(&f.chats);
         tokio::spawn(async move { chats.options("codex").await.unwrap() })
     };
@@ -521,20 +526,122 @@ async fn stale_in_flight_options_probe_cannot_restore_invalidated_or_overwrite_n
         runs_as: None,
     });
     f.fake.set_options(newest_options);
-    let newest = f.chats.options("codex").await.unwrap();
+    let newest = f
+        .chats
+        .chat_options_with("codex", None, true)
+        .await
+        .unwrap();
     let models: Vec<_> = newest.models.iter().map(|m| m.model.id.as_str()).collect();
     assert_eq!(models, ["gpt-a", "gpt-b", "gpt-d"]);
     assert_eq!(f.fake.options_asked(), 4);
 
     finish_older.send(()).unwrap();
     let older = older_task.await.unwrap();
+    let joined = joined_task.await.unwrap();
     assert_eq!(older.models.len(), 2);
+    assert_eq!(joined.models.len(), 2);
 
     // The newer cached result remains in place without another probe.
     let cached = f.chats.options("codex").await.unwrap();
     let models: Vec<_> = cached.models.iter().map(|m| m.model.id.as_str()).collect();
     assert_eq!(models, ["gpt-a", "gpt-b", "gpt-d"]);
     assert_eq!(f.fake.options_asked(), 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn named_account_options_route_through_harness_monitor_and_reject_unsupported_harnesses() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    drop(Workspace::open(&path).unwrap());
+    let account_id = uuid::Uuid::new_v4();
+    let options_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    struct ProfileOptionsAdapter {
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+    impl HarnessAdapter for ProfileOptionsAdapter {
+        fn harness(&self) -> Harness {
+            &ticketd_core::harnesses::CODEX
+        }
+        fn supports_profiles(&self) -> bool {
+            true
+        }
+        fn inspect<'a, 'async_trait>(
+            &'a self,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Inspection> + Send + 'async_trait>>
+        where
+            'a: 'async_trait,
+            Self: 'async_trait,
+        {
+            Box::pin(async { Inspection::NotInstalled })
+        }
+        fn options_target<'a, 'async_trait>(
+            &'a self,
+            target: ticketd_chat_host::HarnessTarget,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<Output = Result<ticketd_chat_host::HarnessOptions, String>>
+                    + Send
+                    + 'async_trait,
+            >,
+        >
+        where
+            'a: 'async_trait,
+            Self: 'async_trait,
+        {
+            Box::pin(async move {
+                assert!(target.profile_id.is_some());
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                Ok(codex_options())
+            })
+        }
+        fn open<'a, 'async_trait>(
+            &'a self,
+            _request: ticketd_chat_host::OpenRequest,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<
+                        Output = Result<
+                            ticketd_chat_host::OpenedRuntime,
+                            ticketd_chat_host::Problem,
+                        >,
+                    > + Send
+                    + 'async_trait,
+            >,
+        >
+        where
+            'a: 'async_trait,
+            Self: 'async_trait,
+        {
+            panic!("not used")
+        }
+    }
+    let chats = Chats::new(
+        Arc::new(move || ticketd_core::WorkspaceSession::for_file(&path)?.workspace()),
+        vec![
+            Arc::new(ProfileOptionsAdapter {
+                calls: Arc::clone(&options_calls),
+            }),
+            Arc::new(FakeAdapter::claude()),
+        ],
+        Vec::new(),
+        None,
+    );
+
+    let first = chats.chat_options("codex", Some(account_id)).await.unwrap();
+    let second = chats.chat_options("codex", Some(account_id)).await.unwrap();
+    assert_eq!(first.models.len(), 2);
+    assert_eq!(second.models.len(), 2);
+    assert_eq!(options_calls.load(Ordering::SeqCst), 1);
+
+    let rejected = chats
+        .chat_options("claude-code", Some(account_id))
+        .await
+        .unwrap_err();
+    assert!(
+        rejected
+            .message
+            .contains("Named accounts are not supported")
+    );
 }
 
 #[cfg(unix)]
@@ -600,6 +707,7 @@ esac
         .unwrap()
         .make_adapter)(&ticketd_chat_host::HostResources {
         executable_directory: None,
+        locator: None,
     })
     .unwrap();
     let chats = Chats::new(
@@ -5290,6 +5398,122 @@ async fn a_usage_limit_shows_its_reset_time_when_the_provider_gave_one() {
         (shown.kind, shown.resets_at),
         (ChatProblemKind::UsageLimit, None)
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn schedule_continue_validates_time_keeps_tray_alive_and_fires_once_without_rescheduling() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let mut limit = failure(ProblemKind::QuotaExhausted);
+    limit.resets_at = Some(1_730_948_100);
+    f.emit(failed_turn("turn-1", limit)).await;
+    settle().await;
+
+    // Invalid and past reset times are refused.
+    assert!(f.chats.schedule_continue(&id, "not-a-time").await.is_err());
+    assert!(
+        f.chats
+            .schedule_continue(&id, "2020-01-01T00:00:00Z")
+            .await
+            .is_err()
+    );
+
+    let future = chrono::Utc::now() + chrono::Duration::hours(2);
+    let future_str = future.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    f.chats.schedule_continue(&id, &future_str).await.unwrap();
+    let (opened, _) = f.open(&id).await;
+    assert_eq!(
+        opened.snapshot.chat.continue_at.as_deref(),
+        Some(future_str.as_str())
+    );
+    assert!(f.chats.continues_scheduled());
+    assert_eq!(
+        close_action(
+            f.chats.stopping(),
+            f.chats.automations_on() || f.chats.continues_scheduled()
+        ),
+        CloseAction::KeepRunning
+    );
+    // Scheduled continuation does not count as active work for Quit confirmation.
+    assert_eq!(f.chats.stopping(), Stopping::default());
+
+    // Cancel clears it and allows exiting when the window closes.
+    f.chats.cancel_continue(&id).await.unwrap();
+    assert!(!f.chats.continues_scheduled());
+    assert_eq!(
+        close_action(
+            f.chats.stopping(),
+            f.chats.automations_on() || f.chats.continues_scheduled()
+        ),
+        CloseAction::Exit
+    );
+
+    // Re-schedule: does not fire early, fires once when due, marks turn TicketdContinue,
+    // and never reschedules automatically when hit by the usage limit again.
+    f.chats.schedule_continue(&id, &future_str).await.unwrap();
+    let before = future - chrono::Duration::minutes(1);
+    assert_eq!(f.chats.continue_due_at(before).await.unwrap(), 0);
+    assert!(f.chats.continues_scheduled());
+
+    let submissions_before = f.fake.written().len();
+    assert_eq!(f.chats.continue_due_at(future).await.unwrap(), 1);
+    settle().await;
+    assert!(!f.chats.continues_scheduled());
+    assert_eq!(f.chats.continue_due_at(future).await.unwrap(), 0);
+    let new_submissions: Vec<_> = f
+        .fake
+        .written()
+        .into_iter()
+        .skip(submissions_before)
+        .filter_map(|command| match command {
+            Written::Submit(sub) => Some(sub),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(new_submissions.len(), 1);
+    assert_eq!(new_submissions[0].text, "Continue where you left off.");
+
+    // Second usage limit returns the card with the new reset time without rescheduling.
+    wait_until("continuation turn started", || {
+        f.core()
+            .chat_latest_turn(&id)
+            .ok()
+            .flatten()
+            .is_some_and(|turn| turn.state == ticketd_core::ChatTurnState::Active)
+    })
+    .await;
+    let continued_native = f
+        .core()
+        .chat_latest_turn(&id)
+        .unwrap()
+        .unwrap()
+        .native_turn_id
+        .unwrap();
+    let mut second_limit = failure(ProblemKind::QuotaExhausted);
+    second_limit.resets_at = Some(1_900_000_000);
+    f.emit(failed_turn(&continued_native, second_limit)).await;
+    wait_until("continuation turn failed", || {
+        f.core()
+            .chat_latest_turn(&id)
+            .ok()
+            .flatten()
+            .is_some_and(|turn| turn.state == ticketd_core::ChatTurnState::Failed)
+    })
+    .await;
+    let (opened, _) = f.open(&id).await;
+    assert_eq!(opened.snapshot.chat.continue_at, None);
+    let shown = opened.snapshot.chat.problem.unwrap_or_else(|| {
+        panic!(
+            "expected usage limit problem; activity={}, items={:?}",
+            opened.snapshot.chat.activity, opened.snapshot.items
+        )
+    });
+    assert_eq!(shown.kind, ChatProblemKind::UsageLimit);
+    assert_eq!(shown.resets_at, Some(1_900_000_000));
+    assert!(opened.snapshot.items.iter().any(|item| matches!(
+        item,
+        Item::Turn { origin: Some(origin), .. } if origin.by == "ticketd_continue"
+    )));
 }
 
 #[tokio::test(start_paused = true)]
@@ -10739,6 +10963,295 @@ fn choice(label: &str, description: Option<&str>) -> ticketd_chat_host::Question
         label: label.to_owned(),
         description: description.map(str::to_owned),
     }
+}
+
+#[tokio::test]
+async fn branch_from_message_copies_setup_links_and_attachments_without_copying_history() {
+    let f = Fixture::new().await;
+    let ticket = f.core().create_ticket("Retry policy").unwrap();
+    let mut first_input = f.input("First message");
+    first_input.links = vec![LinkRef {
+        kind: LinkKind::Ticket,
+        id: ticket.id.clone(),
+    }];
+    let source_id = f.chats.create(first_input).await.unwrap().chat_id;
+    settle().await;
+    f.core()
+        .record_chat_session(
+            &source_id,
+            "codex-source-sess",
+            ticketd_core::ChatSessionOrigin::New,
+        )
+        .unwrap();
+    f.core()
+        .set_chat_effective_settings(
+            &source_id,
+            r#"{"model":"gpt-5","reasoningEffort":"medium","reopen_with":{"permission":"own"}}"#,
+        )
+        .unwrap();
+    settle().await;
+    // Complete turn 1 with native_turn_id "codex-turn-1".
+    let u1 = f
+        .core()
+        .chat_snapshot(&source_id, 20)
+        .unwrap()
+        .items
+        .into_iter()
+        .find_map(|item| match item {
+            ChatItem::Message(msg) if msg.role == ChatRole::User => Some(msg),
+            _ => None,
+        })
+        .unwrap();
+    let u1_id = u1.id.clone();
+    let u1_att = if let Some(attempt) = u1.attempts.first() {
+        attempt.id.clone()
+    } else {
+        f.core()
+            .record_chat_submission(
+                &source_id,
+                &u1_id,
+                "att-u1",
+                ticketd_core::ChatSubmissionIntent::NewTurn,
+            )
+            .unwrap();
+        "att-u1".to_owned()
+    };
+    f.core()
+        .record_chat_observations(
+            &source_id,
+            vec![
+                ChatObservation::TurnStarted {
+                    turn_id: "turn-1".into(),
+                    native_turn_id: Some("codex-turn-1".into()),
+                    origin: None,
+                },
+                ChatObservation::SubmissionProcessing {
+                    attempt_id: u1_att,
+                    turn_id: "turn-1".into(),
+                },
+                ChatObservation::AssistantText {
+                    message_id: "reply-1".into(),
+                    turn_id: Some("turn-1".into()),
+                    owner: ChatOwner::Main,
+                    text: "First answer".into(),
+                    complete: true,
+                },
+                ChatObservation::TurnEnded {
+                    turn_id: "turn-1".into(),
+                    state: ChatTurnState::Completed,
+                    detail: None,
+                    problem: None,
+                    problem_resets_at: None,
+                    ending: Some("completed".into()),
+                },
+            ],
+        )
+        .unwrap();
+    let att_data = "data:text/plain;base64,aGVsbG8=";
+    f.chats
+        .send_linking_to(
+            &source_id,
+            "Second message",
+            SendMode::Auto,
+            &[],
+            vec![AttachmentInput {
+                name: "notes.txt".into(),
+                data_url: att_data.into(),
+            }],
+            None,
+            None,
+            &[],
+        )
+        .await
+        .unwrap();
+    settle().await;
+    let u2 = f
+        .core()
+        .chat_snapshot(&source_id, 20)
+        .unwrap()
+        .items
+        .into_iter()
+        .find_map(|item| match item {
+            ChatItem::Message(msg) if msg.text == "Second message" => Some(msg),
+            _ => None,
+        })
+        .unwrap();
+    let kept_att_id = u2.attachments[0].id.clone();
+    let attempt_id = if let Some(attempt) = u2.attempts.first() {
+        attempt.id.clone()
+    } else {
+        f.core()
+            .record_chat_submission(
+                &source_id,
+                &u2.id,
+                "att-u2",
+                ticketd_core::ChatSubmissionIntent::NewTurn,
+            )
+            .unwrap();
+        "att-u2".to_owned()
+    };
+    f.core()
+        .record_chat_observations(
+            &source_id,
+            vec![
+                ChatObservation::TurnStarted {
+                    turn_id: "turn-2".into(),
+                    native_turn_id: Some("codex-turn-2".into()),
+                    origin: None,
+                },
+                ChatObservation::SubmissionProcessing {
+                    attempt_id,
+                    turn_id: "turn-2".into(),
+                },
+            ],
+        )
+        .unwrap();
+
+    // 1. Fork failure creates NO broken Chat and leaves the source Chat untouched.
+    let before_count = f.core().list_chats(ChatListFilter::Active).unwrap().len();
+    let targets = f.core().chat_branch_targets(&source_id).unwrap();
+    assert!(targets.contains_key(&u2.id), "targets={targets:?}");
+    f.fake.fail_next_open(failure(ProblemKind::Other));
+    let fail = f
+        .chats
+        .branch_from_message(BranchChatInput {
+            command_id: uuid::Uuid::new_v4().to_string(),
+            source_chat_id: source_id.clone(),
+            message_id: u2.id.clone(),
+            message: "Second message edited".into(),
+            links: Vec::new(),
+            source_attachment_ids: vec![kept_att_id.clone()],
+            attachments: Vec::new(),
+            model: None,
+            effort: Some("high".into()),
+            permission: None,
+        })
+        .await;
+    let err = fail.unwrap_err();
+    assert!(
+        !err.message.contains("can't be edited"),
+        "expected fork error, got: {err:?}"
+    );
+    assert_eq!(
+        f.core().list_chats(ChatListFilter::Active).unwrap().len(),
+        before_count
+    );
+
+    // 2. Successful branch for T_2 forks inclusively at T_1 ("codex-turn-1").
+    let branched = f
+        .chats
+        .branch_from_message(BranchChatInput {
+            command_id: uuid::Uuid::new_v4().to_string(),
+            source_chat_id: source_id.clone(),
+            message_id: u2.id.clone(),
+            message: "Second message edited".into(),
+            links: Vec::new(),
+            source_attachment_ids: vec![kept_att_id],
+            attachments: Vec::new(),
+            model: None,
+            effort: Some("high".into()),
+            permission: None,
+        })
+        .await
+        .unwrap();
+    settle().await;
+    let branch_open = f
+        .fake
+        .opens()
+        .into_iter()
+        .find(|open| {
+            matches!(
+                &open.session,
+                ticketd_chat_host::SessionStart::Branch { session, up_to }
+                    if session.0 == "codex-source-sess" && up_to == "codex-turn-1"
+            )
+        })
+        .expect("branch open recorded");
+    assert_eq!(branch_open.settings.model.as_deref(), Some("gpt-5"));
+    assert_eq!(branch_open.settings.effort.as_deref(), Some("high"));
+    assert_eq!(branch_open.settings.permission.as_deref(), Some("own"));
+
+    let (opened, _) = f.open(&branched.chat_id).await;
+    let continued = opened
+        .snapshot
+        .chat
+        .continued_from
+        .expect("continued_from populated");
+    assert_eq!(continued.chat_id, source_id);
+    assert_eq!(continued.message_id, u2.id);
+    assert_eq!(continued.retention, "active");
+    assert!(continued.available);
+    // Archiving the source keeps `available: true` and reports `retention: "archived"`.
+    f.core().set_chat_archived(&source_id, true).unwrap();
+    let (archived_opened, _) = f.open(&branched.chat_id).await;
+    let archived_continued = archived_opened
+        .snapshot
+        .chat
+        .continued_from
+        .expect("continued_from populated for archived source");
+    assert!(archived_continued.available);
+    assert_eq!(archived_continued.retention, "archived");
+    f.core().set_chat_archived(&source_id, false).unwrap();
+    // Earlier messages are NOT copied.
+    assert!(
+        !opened
+            .snapshot
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::Response { text, .. } if text == "First answer"))
+    );
+    // Kept attachment & BranchedFilesChanged note are present on the new Chat's first message.
+    assert!(opened.snapshot.items.iter().any(|item| matches!(
+        item,
+        Item::User { text, attachments, note, .. }
+            if text == "Second message edited"
+                && attachments.len() == 1
+                && attachments[0].name == "notes.txt"
+                && note.as_ref().map(|n| n.kind) == Some(ticketd_core::ChatMessageNoteKind::BranchedFilesChanged)
+    )));
+    // Copied linked ticket.
+    assert!(
+        opened
+            .snapshot
+            .chat
+            .links
+            .iter()
+            .any(|link| matches!(link, LinkedRecord::Ticket { id, .. } if id == &ticket.id))
+    );
+
+    // 3. Editing T_1 uses SessionStart::New without a fork call.
+    let opens_before = f.fake.opens().len();
+    let t1_branch = f
+        .chats
+        .branch_from_message(BranchChatInput {
+            command_id: uuid::Uuid::new_v4().to_string(),
+            source_chat_id: source_id.clone(),
+            message_id: u1_id,
+            message: "First message edited".into(),
+            links: Vec::new(),
+            source_attachment_ids: Vec::new(),
+            attachments: Vec::new(),
+            model: None,
+            effort: None,
+            permission: None,
+        })
+        .await
+        .unwrap();
+    settle().await;
+    assert_eq!(t1_branch.send_error, None);
+    let t1_chat = f.core().chat(&t1_branch.chat_id).unwrap();
+    assert_eq!(
+        t1_chat.continued_from_chat_id.as_deref(),
+        Some(source_id.as_str())
+    );
+    assert_eq!(t1_chat.native_session_id, None);
+    assert!(
+        !f.fake.opens()[opens_before..]
+            .iter()
+            .any(|open| matches!(open.session, ticketd_chat_host::SessionStart::Branch { .. })),
+        "T_1 edit must not fork"
+    );
+    assert_ne!(t1_branch.chat_id, source_id);
 }
 
 #[tokio::test(start_paused = true)]
