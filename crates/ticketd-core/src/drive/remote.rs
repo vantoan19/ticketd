@@ -5,6 +5,7 @@
 //! updates only files it created there; it never deletes or shares anything.
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -39,6 +40,13 @@ const KIND: &str = "ticketdKind";
 const ID: &str = "ticketdId";
 /// ROLE of the Workspace folder itself; a subfolder's ROLE is its name.
 const WORKSPACE: &str = "workspace";
+/// Entries of one listing page. The transport refuses a response above 1 MiB, and only
+/// the names of records are short enough for the most Drive gives, which is 1,000.
+const PAGE: &str = "500";
+const RECORDS_PAGE: &str = "1000";
+/// How many raw files a run finds one by one before it lists them all, which costs a
+/// request for each 500.
+const RAW_LOOKUPS: usize = 16;
 
 impl From<DriveError> for RemoteError {
     fn from(error: DriveError) -> Self {
@@ -77,17 +85,23 @@ struct Folders {
     /// Every Drive folder of the Workspace folder, duplicates included, so a
     /// file is found wherever a device put it.
     all: Vec<String>,
+    /// Those of `all` that hold the raw bytes of Attachments.
+    raw: Vec<String>,
 }
 
 impl Folders {
     fn parents(&self) -> String {
-        let terms: Vec<String> = self
-            .all
-            .iter()
-            .map(|id| format!("'{id}' in parents"))
-            .collect();
-        format!("({})", terms.join(" or "))
+        within(self.all.iter())
     }
+
+    fn records(&self) -> String {
+        within(self.all.iter().filter(|id| !self.raw.contains(id)))
+    }
+}
+
+fn within<'a>(folders: impl Iterator<Item = &'a String>) -> String {
+    let terms: Vec<String> = folders.map(|id| format!("'{id}' in parents")).collect();
+    format!("({})", terms.join(" or "))
 }
 
 /// `docs/contracts/sync-file-format.md` names these folders; the device registry sits beside them.
@@ -158,6 +172,8 @@ pub struct DriveRemote<'a> {
     client: DriveClient<'a>,
     folders: Mutex<HashMap<String, Folders>>,
     files: Mutex<HashMap<(String, RemoteKey), String>>,
+    /// Raw files looked up since the last listing, which left them out.
+    raw_lookups: AtomicUsize,
 }
 
 impl SyncUploadsFolder for DriveRemote<'_> {
@@ -235,6 +251,7 @@ impl<'a> DriveRemote<'a> {
             client: DriveClient::new(connection_id, vault, transport),
             folders: Mutex::new(HashMap::new()),
             files: Mutex::new(HashMap::new()),
+            raw_lookups: AtomicUsize::new(0),
         }
     }
 
@@ -327,6 +344,10 @@ impl<'a> DriveRemote<'a> {
 
     /// Every match of a `files.list` query, across pages.
     fn query(&self, q: &str) -> Result<Vec<Entry>, RemoteError> {
+        self.query_by(q, PAGE)
+    }
+
+    fn query_by(&self, q: &str, page_size: &str) -> Result<Vec<Entry>, RemoteError> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Page {
@@ -342,7 +363,7 @@ impl<'a> DriveRemote<'a> {
                 let mut parameters = vec![
                     ("q", q),
                     ("fields", fields.as_str()),
-                    ("pageSize", "500"),
+                    ("pageSize", page_size),
                     ("spaces", "drive"),
                 ];
                 if let Some(token) = token {
@@ -393,8 +414,13 @@ impl<'a> DriveRemote<'a> {
         found.sort_by(|a, b| a.age().cmp(&b.age()));
         let mut root = None;
         let mut subfolders = HashMap::new();
+        let mut raw = Vec::new();
         for entry in &found {
-            match entry.app_properties.get(ROLE).map(String::as_str) {
+            let role = entry.app_properties.get(ROLE).map(String::as_str);
+            if role == subfolder(RemoteKind::Attachment) {
+                raw.push(entry.id.clone());
+            }
+            match role {
                 Some(WORKSPACE) => {
                     root.get_or_insert_with(|| entry.id.clone());
                 }
@@ -413,6 +439,7 @@ impl<'a> DriveRemote<'a> {
             root,
             subfolders,
             all: found.iter().map(|entry| entry.id.clone()).collect(),
+            raw,
         };
         lock(&self.folders).insert(folder.into(), folders.clone());
         Ok(folders)
@@ -475,6 +502,9 @@ impl<'a> DriveRemote<'a> {
         if let Some(cached) = lock(&self.folders).get_mut(folder) {
             cached.subfolders.insert(name.into(), id.clone());
             cached.all.push(id.clone());
+            if kind == RemoteKind::Attachment {
+                cached.raw.push(id.clone());
+            }
         }
         Ok(id)
     }
@@ -518,10 +548,50 @@ impl<'a> DriveRemote<'a> {
             return Ok(id.clone());
         }
         let folders = self.resolve(folder, true)?;
+        if key.kind == RemoteKind::Attachment
+            && !folders.raw.is_empty()
+            && self.raw_lookups.fetch_add(1, Ordering::Relaxed) == RAW_LOOKUPS
+        {
+            self.listing(folder, &within(folders.raw.iter()), PAGE)?;
+            if let Some(id) = lock(&self.files).get(&cache_key) {
+                return Ok(id.clone());
+            }
+        }
         Ok(self
             .current(folder, &folders, key)?
             .ok_or(RemoteError::NotFound)?
             .id)
+    }
+
+    /// The files in `parents`, whose Drive IDs are remembered for later calls.
+    // ponytail: a full listing per poll (one request per page). Switch to
+    // `changes.list` or a `modifiedTime` filter if the live check shows it works
+    // under `drive.file` and Workspaces grow large.
+    fn listing(
+        &self,
+        folder: &str,
+        parents: &str,
+        page_size: &str,
+    ) -> Result<Vec<RemoteFile>, RemoteError> {
+        let entries = self.query_by(&format!("{parents} and trashed=false"), page_size)?;
+        let mut oldest: BTreeMap<RemoteKey, (&Entry, RemoteFile)> = BTreeMap::new();
+        for entry in &entries {
+            let Some(file) = entry.file() else { continue };
+            match oldest.get(&file.key) {
+                Some((kept, _)) if kept.age() <= entry.age() => {}
+                _ => {
+                    oldest.insert(file.key.clone(), (entry, file));
+                }
+            }
+        }
+        let mut ids = lock(&self.files);
+        Ok(oldest
+            .into_values()
+            .map(|(entry, file)| {
+                ids.insert((folder.to_owned(), file.key.clone()), entry.id.clone());
+                file
+            })
+            .collect())
     }
 
     fn forget(&self, folder: &str, key: &RemoteKey) {
@@ -697,6 +767,7 @@ impl RemoteStorage for DriveRemote<'_> {
                     root: root.clone(),
                     subfolders: HashMap::new(),
                     all: vec![root],
+                    raw: Vec::new(),
                 };
                 lock(&self.folders).insert(folder.into(), folders.clone());
                 folders
@@ -711,31 +782,17 @@ impl RemoteStorage for DriveRemote<'_> {
         Ok(())
     }
 
-    // ponytail: a full listing per poll (one request per 500 files). Switch to
-    // `changes.list` or a `modifiedTime` filter if the live check shows it works
-    // under `drive.file` and Workspaces grow large.
     fn list(&self, folder: &str) -> Result<Vec<RemoteFile>, RemoteError> {
         check(folder, None)?;
         let folders = self.resolve(folder, false)?;
-        let entries = self.query(&format!("{} and trashed=false", folders.parents()))?;
-        let mut oldest: BTreeMap<RemoteKey, (&Entry, RemoteFile)> = BTreeMap::new();
-        for entry in &entries {
-            let Some(file) = entry.file() else { continue };
-            match oldest.get(&file.key) {
-                Some((kept, _)) if kept.age() <= entry.age() => {}
-                _ => {
-                    oldest.insert(file.key.clone(), (entry, file));
-                }
-            }
-        }
-        let mut ids = lock(&self.files);
-        Ok(oldest
-            .into_values()
-            .map(|(entry, file)| {
-                ids.insert((folder.to_owned(), file.key.clone()), entry.id.clone());
-                file
-            })
-            .collect())
+        self.listing(folder, &folders.parents(), PAGE)
+    }
+
+    fn list_records(&self, folder: &str) -> Result<Vec<RemoteFile>, RemoteError> {
+        check(folder, None)?;
+        let folders = self.resolve(folder, false)?;
+        self.raw_lookups.store(0, Ordering::Relaxed);
+        self.listing(folder, &folders.records(), RECORDS_PAGE)
     }
 
     fn download(

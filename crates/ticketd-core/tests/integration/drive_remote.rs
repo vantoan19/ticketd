@@ -183,6 +183,57 @@ fn listings_and_revisions_follow_every_page() {
 }
 
 #[test]
+fn a_run_lists_raw_files_only_once_it_has_many_of_them_to_find() {
+    let sim = DriveSim::default();
+    let writer = connected(&sim);
+    let ticket = put(&writer, &key("ticket"), None, b"record").unwrap();
+    let raw: Vec<RemoteFile> = (0..40)
+        .map(|n| {
+            let key = RemoteKey::new(RemoteKind::Attachment, format!("raw-{n}"));
+            put(&writer, &key, None, format!("bytes {n}").as_bytes()).unwrap()
+        })
+        .collect();
+    let reader = remote(&sim);
+    assert_eq!(reader.list_records(FOLDER).unwrap(), [ticket]);
+
+    let before = sim.count("GET", "/files?");
+    for (n, file) in raw.iter().enumerate() {
+        let mut bytes = Vec::new();
+        reader
+            .download(FOLDER, &file.key, &file.version, &mut bytes)
+            .unwrap();
+        assert_eq!(bytes, format!("bytes {n}").as_bytes());
+    }
+    assert_eq!(
+        sim.count("GET", "/files?") - before,
+        17,
+        "16 are looked up one by one, then one listing finds the rest"
+    );
+}
+
+#[test]
+fn raw_files_of_a_folder_removed_in_drive_are_each_missing() {
+    let sim = DriveSim::default();
+    let writer = connected(&sim);
+    let raw = RemoteKey::new(RemoteKind::Attachment, "raw");
+    let stored = put(&writer, &raw, None, b"bytes").unwrap();
+    let folder = sim
+        .items()
+        .into_iter()
+        .find(|item| item["name"] == "attachments")
+        .unwrap();
+    sim.trash(folder["id"].as_str().unwrap());
+    let reader = remote(&sim);
+    assert_eq!(reader.list_records(FOLDER), Ok(vec![]));
+    for _ in 0..20 {
+        assert_eq!(
+            reader.download(FOLDER, &raw, &stored.version, &mut Vec::new()),
+            Err(RemoteError::NotFound)
+        );
+    }
+}
+
+#[test]
 fn rate_limits_are_retried_with_growing_jittered_waits_then_reported() {
     let sim = DriveSim::default();
     connected(&sim);

@@ -202,6 +202,13 @@ pub trait RemoteStorage: Send + Sync {
     /// absent from one listing and present in the next.
     fn list(&self, folder: &str) -> Result<Vec<RemoteFile>, RemoteError>;
 
+    /// The files a sync run compares: like [`RemoteStorage::list`], but a storage that
+    /// can leave out the raw bytes of Attachments does. The Attachment manifest names
+    /// those, and there can be more of them than of everything else.
+    fn list_records(&self, folder: &str) -> Result<Vec<RemoteFile>, RemoteError> {
+        self.list(folder)
+    }
+
     /// Write the bytes of one version, current or past, to `output`.
     fn download(
         &self,

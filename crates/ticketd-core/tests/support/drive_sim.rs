@@ -179,6 +179,7 @@ impl State {
         let values = quoted(q, "' and value='");
         let mime = quoted(q, "mimeType='");
         assert!(q.contains("trashed=false"), "queries must skip Drive trash");
+        assert!(!q.contains("()"), "Drive refuses an empty group");
         self.items
             .iter()
             .filter(|item| !self.trashed(item))

@@ -1910,7 +1910,7 @@ impl Workspace {
         observe: &mut dyn FnMut(Option<SyncUploadProgress>),
     ) -> Result<SyncRunStats, Error> {
         let list_started = Instant::now();
-        let listing = remote.list(folder)?;
+        let listing = remote.list_records(folder)?;
         let list_ms = crate::elapsed_ms(list_started);
         let records = listing
             .iter()
