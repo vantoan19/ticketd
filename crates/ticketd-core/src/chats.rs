@@ -5692,13 +5692,7 @@ impl Workspace {
     pub fn ticket_writing_agents(&self, reference: &str) -> Result<Vec<TicketWritingAgent>, Error> {
         self.read(|_| {
             let ticket = self.show_ticket(reference)?;
-            credit::writing_agents(
-                &self.connection,
-                &ticket.id,
-                &ticket.reference,
-                false,
-                &mut credit::Placings::new(),
-            )
+            credit::writing_agents(&self.connection, &ticket.id, &ticket.reference)
         })
     }
 
@@ -5709,16 +5703,7 @@ impl Workspace {
         &self,
         tickets: &BTreeMap<String, String>,
     ) -> Result<HashMap<String, Vec<TicketWritingAgent>>, Error> {
-        self.read(|_| {
-            let mut placings = credit::Placings::new();
-            tickets
-                .iter()
-                .map(|(id, reference)| {
-                    credit::writing_agents(&self.connection, id, reference, true, &mut placings)
-                        .map(|agents| (id.clone(), agents))
-                })
-                .collect()
-        })
+        self.read(|_| credit::writing_agents_at_work(&self.connection, tickets))
     }
 
     /// The tickets (ID and reference) that a Chat with something running now has a

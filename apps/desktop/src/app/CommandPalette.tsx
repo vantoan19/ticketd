@@ -17,7 +17,7 @@ import {
   DocumentNavigation,
   PlanNavigation,
 } from "@/features/documents/navigation";
-import { plansClient, type PlanCounts } from "@/lib/api/plans";
+import { usePlanProgress } from "@/features/plans/plan-reads";
 import { useInboxAttention } from "@/features/tickets/use-inbox-attention";
 import {
   workspaceGraphCommand,
@@ -201,7 +201,7 @@ export function CommandPalette({
   } | null>(null);
   const [recentAttempt, setRecentAttempt] = useState(0);
   const [documentAttempt, setDocumentAttempt] = useState(0);
-  const [planCounts, setPlanCounts] = useState<Record<string, PlanCounts>>({});
+  const planCounts = usePlanProgress(open ? plans : []);
   const [query, setQuery] = useState("");
   const [custom, setCustom] = useState(false);
   const [draft, setDraft] = useState("");
@@ -236,32 +236,6 @@ export function CommandPalette({
       active = false;
     };
   }, [open, recentAttempt]);
-  useEffect(() => {
-    if (!open) return;
-    let active = true;
-    void Promise.all(
-      plans
-        .filter((plan) => !plan.archived)
-        .map(async (plan) => {
-          try {
-            return [
-              plan.id,
-              (await plansClient.show(plan.id, 0, 0, false)).counts,
-            ] as const;
-          } catch {
-            return null;
-          }
-        }),
-    ).then((entries) => {
-      if (active)
-        setPlanCounts(
-          Object.fromEntries(entries.filter((entry) => entry !== null)),
-        );
-    });
-    return () => {
-      active = false;
-    };
-  }, [open, plans]);
   useEffect(() => {
     if (!open || commandsOnly || referencesOnly || !query.trim()) return;
     let active = true;
@@ -1307,7 +1281,7 @@ export function CommandPalette({
                         !commandsOnly && !plan.archived && matches(plan.name),
                     )
                     .map((plan) => {
-                      const counts = planCounts[plan.id];
+                      const counts = planCounts(plan.id);
                       return (
                         <CommandItem
                           key={plan.id}

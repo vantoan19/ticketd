@@ -550,26 +550,50 @@ pub(super) fn selected_connection(
     provider: &str,
     part: &str,
 ) -> Result<Option<String>, Error> {
-    if connection_removed_at(connection, ticket_id)?.is_some() {
-        return Ok(None);
+    RefreshRoutes::new(connection).selected(ticket_id, provider, part)
+}
+
+/// Saved settings are stable within a read snapshot or one batch after its
+/// configuration checks. Ticket bindings can change as each issue is applied.
+pub(super) struct RefreshRoutes<'a> {
+    pub(super) connection: &'a Connection,
+    sources: Option<Vec<ConfiguredSource>>,
+}
+
+impl<'a> RefreshRoutes<'a> {
+    pub(super) fn new(connection: &'a Connection) -> Self {
+        Self {
+            connection,
+            sources: None,
+        }
     }
-    let affinity: Option<String> = connection
-        .query_row(
-            "SELECT connection_id FROM source_connection_tickets WHERE ticket_id = ?1",
-            [ticket_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if uses_repository_routing(provider, affinity.as_deref())
-        && let Some(job) = github_integration::selected_job(connection, ticket_id, part)?
-    {
-        return Ok(Some(job));
+
+    pub(super) fn selected(
+        &mut self,
+        ticket_id: &str,
+        provider: &str,
+        part: &str,
+    ) -> Result<Option<String>, Error> {
+        if connection_removed_at(self.connection, ticket_id)?.is_some() {
+            return Ok(None);
+        }
+        let affinity: Option<String> = self
+            .connection
+            .prepare_cached(
+                "SELECT connection_id FROM source_connection_tickets WHERE ticket_id = ?1",
+            )?
+            .query_row([ticket_id], |row| row.get(0))
+            .optional()?;
+        if uses_repository_routing(provider, affinity.as_deref())
+            && let Some(job) = github_integration::selected_job(self.connection, ticket_id, part)?
+        {
+            return Ok(Some(job));
+        }
+        let sources = match &mut self.sources {
+            Some(sources) => sources,
+            None => self.sources.insert(configured_sources(self.connection)?),
+        };
+        let selected = select_connection(sources, affinity.as_deref(), provider, part);
+        Ok(selected.map(|source| source.saved.id.clone()))
     }
-    Ok(select_connection(
-        &configured_sources(connection)?,
-        affinity.as_deref(),
-        provider,
-        part,
-    )
-    .map(|source| source.saved.id.clone()))
 }

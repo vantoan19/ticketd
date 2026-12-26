@@ -575,7 +575,7 @@ fn encode(definition: &AutomationDefinition) -> Result<String, Error> {
     .map_err(|error| Error::InvalidAutomation(error.to_string()))
 }
 
-fn decode(name: String, stored: &str) -> Result<AutomationDefinition, Error> {
+pub(crate) fn decode(name: String, stored: &str) -> Result<AutomationDefinition, Error> {
     let stored: Stored = serde_json::from_str(stored)
         .map_err(|error| Error::InvalidAutomation(error.to_string()))?;
     if stored.schema_version > SCHEMA_VERSION {

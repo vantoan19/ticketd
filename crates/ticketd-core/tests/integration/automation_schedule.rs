@@ -156,6 +156,44 @@ fn a_schedule_missed_while_ticketd_was_not_running_fires_once_at_the_next_start(
 }
 
 #[test]
+fn a_newer_schedule_waits_while_the_others_start_in_switch_on_order() {
+    let (dir, mut workspace) = workspace();
+    let second = automation(&mut workspace, every(1));
+    let newer = automation(&mut workspace, every(1));
+    let first = automation(&mut workspace, every(1));
+    let third = automation(&mut workspace, every(1));
+    for automation in [&newer, &first, &second, &third] {
+        workspace
+            .set_automation_enabled(&automation.id, true)
+            .unwrap();
+    }
+    assert_eq!(fired(&mut workspace, SUNDAY_NOON), 0);
+
+    let db = rusqlite::Connection::open(dir.path().join("schedule.sqlite3")).unwrap();
+    let set_version = |version: u32| {
+        db.execute(
+            "UPDATE automations SET definition = json_set(definition, '$.schema_version', ?2) WHERE id = ?1",
+            rusqlite::params![newer.id, version],
+        ).unwrap();
+    };
+    set_version(99);
+    let now = "2026-11-15T13:00:00";
+    assert_eq!(fired(&mut workspace, now), 3);
+    let started = workspace.start_automation_runs(3).unwrap();
+    assert_eq!(
+        started
+            .into_iter()
+            .map(|run| run.automation_id)
+            .collect::<Vec<_>>(),
+        [first.id, second.id, third.id]
+    );
+
+    set_version(1);
+    assert_eq!(fired(&mut workspace, now), 1);
+    assert_eq!(runs(&workspace, &newer)[0].definition, newer.definition);
+}
+
+#[test]
 fn a_schedule_that_comes_due_while_its_last_run_is_still_going_starts_no_second_run() {
     let (_dir, mut workspace) = workspace();
     let automation = scheduled(&mut workspace, every(1));

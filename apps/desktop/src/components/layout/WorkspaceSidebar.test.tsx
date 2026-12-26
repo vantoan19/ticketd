@@ -27,7 +27,7 @@ import type { Attention } from "@/features/tickets/use-inbox-attention";
 const setRead = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("@/lib/api/inbox", () => ({ inboxClient: { setRead } }));
 vi.mock("@/lib/api/plans", () => ({
-  plansClient: { show: vi.fn(async () => ({ counts: null })) },
+  plansClient: { activeCounts: vi.fn(async () => ({})) },
 }));
 
 // It is drawn whenever the sidebar itself is, so it counts those draws.
@@ -165,21 +165,27 @@ test("stays still when its parent re-renders with unchanged props", () => {
 
 test("a change that leaves its Plans unchanged does not draw it again, and a real change updates counts immediately", async () => {
   let done = 2;
-  vi.mocked(plansClient.show).mockImplementation(
-    async () =>
-      ({
-        counts: { todo: 1, in_progress: 0, in_review: 0, done },
-      }) as never,
-  );
+  const activeCounts = vi.mocked(plansClient.activeCounts);
+  activeCounts.mockImplementation(async () => ({
+    p1: {
+      todo: 1,
+      in_progress: 0,
+      in_review: 0,
+      done,
+      canceled: 0,
+      duplicate: 0,
+    },
+  }));
   const signal = fakeChangeSignal();
   mount({ plans: [{ id: "p1", name: "Launch", archived: false }], signal });
   await screen.findByText("2/3");
   expect(drawn).toHaveBeenCalled();
   drawn.mockClear();
-  vi.mocked(plansClient.show).mockClear();
+  activeCounts.mockClear();
 
   await act(async () => signal.change());
-  expect(plansClient.show).toHaveBeenCalledTimes(1);
+  expect(activeCounts).toHaveBeenCalledTimes(1);
+  expect(activeCounts).toHaveBeenCalledWith(["p1"]);
   expect(drawn).not.toHaveBeenCalled();
 
   done = 3;

@@ -520,11 +520,8 @@ fn connection_removed_at(
     ticket_id: &str,
 ) -> Result<Option<String>, Error> {
     Ok(connection
-        .query_row(
-            "SELECT removed_at FROM source_connection_removals WHERE ticket_id = ?1",
-            [ticket_id],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT removed_at FROM source_connection_removals WHERE ticket_id = ?1")?
+        .query_row([ticket_id], |row| row.get(0))
         .optional()?)
 }
 
