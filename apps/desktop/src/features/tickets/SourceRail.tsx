@@ -17,8 +17,9 @@ import {
 } from "@/components/ui/popover-footer";
 import { StatusDot } from "@/components/ui/status-dot";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
-import { sourceConnectionPageId } from "@/features/settings/sources/source-rows";
+import { sourceProviderPageId } from "@/features/settings/sources/source-rows";
 import { client, type Ticket } from "@/lib/api/client";
+import type { SourceEntry } from "@/lib/api/sources";
 import { LocalPublication } from "./PublishToSource";
 import { RailRow, RailSection } from "./RailSection";
 import { SourceLink } from "./SourceLink";
@@ -32,6 +33,18 @@ import {
 import { useNow } from "@/lib/use-now";
 import { formatDateTime } from "@/lib/format";
 import { useTicketRefresh } from "./useTicketRefresh";
+
+function discoverySettingsTarget(
+  provider: string,
+  entries: readonly SourceEntry[] | null,
+): string {
+  if (provider === "github") return "github";
+  const saved = entries?.find(
+    (entry) => entry.connector.provider === provider && entry.saved,
+  );
+  if (saved?.saved) return saved.saved.id ?? provider;
+  return sourceProviderPageId(provider);
+}
 
 /**
  * The rail's Source section: who owns the ticket, how fresh it is, and the actions
@@ -170,7 +183,10 @@ export function SourceRail({
                 muted
                 onClick={() =>
                   activity.openSettings(
-                    sourceConnectionPageId(availableOwner.provider),
+                    discoverySettingsTarget(
+                      availableOwner.provider,
+                      activity.entries,
+                    ),
                   )
                 }
               >
@@ -232,7 +248,10 @@ export function SourceRail({
           <PopoverFooterRow
             onClick={() =>
               activity.openSettings(
-                sourceConnectionPageId(availableOwner.provider),
+                discoverySettingsTarget(
+                  availableOwner.provider,
+                  activity.entries,
+                ),
               )
             }
           >
