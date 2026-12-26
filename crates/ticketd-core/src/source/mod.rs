@@ -99,6 +99,8 @@ pub use connect_source::{
     ConnectSourceAction, ConnectSourceMatchCount, ConnectSourceOutcome, ConnectSourcePreview,
     ProjectSourceCandidate,
 };
+#[doc(hidden)]
+pub use contract::FetchedIssue;
 pub use contract::{
     CONTRACT_VERSION, Capability, ConnectionCheck, ConnectionInfo, Connector, ConnectorDescriptor,
     Conversation, DerivedConfiguration, DestinationRules, DestinationValidation, DiscoveryPage,
@@ -107,8 +109,6 @@ pub use contract::{
     PublicationCandidates, PublicationSearch, PublishRequest, SkippedPartition, SourceError,
     StateCategory, Surface,
 };
-#[doc(hidden)]
-pub use contract::{EmptyConversationParts, FetchedIssue};
 pub use conversation::ConversationEntry;
 pub(crate) use credentials::migrate as migrate_source_secret_references;
 pub use engine::{DiscoveryPreview, DiscoverySummary, Engine, PreviewIssue};

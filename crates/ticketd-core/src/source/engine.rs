@@ -6,11 +6,7 @@
 //! on [`crate::Workspace`] fetch through the engine first and then apply the
 //! result in a short transaction.
 
-use std::{
-    collections::{HashMap, HashSet},
-    ops::ControlFlow,
-    sync::OnceLock,
-};
+use std::{collections::HashSet, ops::ControlFlow, sync::OnceLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -19,9 +15,9 @@ use super::{
     contract::{
         CONTRACT_VERSION, Capability, ConnectionCheck, ConnectionInfo, Connector,
         ConnectorDescriptor, Conversation, DerivedConfiguration, DiscoveryRequest,
-        EmptyConversationParts, ExternalIdentity, ExternalIssue, ExternalRef, ExternalState,
-        FetchedIssue, Publication, PublicationCandidates, PublicationSearch, PublishRequest,
-        SkippedPartition, SourceError, StateCategory,
+        ExternalIdentity, ExternalIssue, ExternalRef, ExternalState, FetchedIssue, Publication,
+        PublicationCandidates, PublicationSearch, PublishRequest, SkippedPartition, SourceError,
+        StateCategory,
     },
     schema::{ChoiceOption, ConfigValues, FieldKind, OptionSource},
 };
@@ -645,17 +641,17 @@ impl Engine {
         Ok(found)
     }
 
-    pub(super) fn empty_conversation_parts(
+    pub(super) fn empty_conversations(
         &self,
         provider: &str,
         references: &[&ExternalRef],
-    ) -> Result<HashMap<ExternalIdentity, EmptyConversationParts>, SourceError> {
+    ) -> Result<HashSet<ExternalIdentity>, SourceError> {
         const BATCH_SIZE: usize = 25;
         let connector = self.connector(provider)?;
-        let mut empty = HashMap::new();
+        let mut empty = HashSet::new();
         for chunk in references.chunks(BATCH_SIZE) {
             self.check_refresh_canceled()?;
-            empty.extend(connector.empty_conversation_parts(chunk));
+            empty.extend(connector.empty_conversations(chunk));
         }
         Ok(empty)
     }
@@ -670,19 +666,6 @@ impl Engine {
         raw: &ConfigValues,
         reference: &ExternalRef,
     ) -> Result<Option<Conversation>, SourceError> {
-        self.conversation_with_empty_parts(provider, raw, reference, None)
-    }
-
-    pub(super) fn conversation_with_empty_parts(
-        &self,
-        provider: &str,
-        raw: &ConfigValues,
-        reference: &ExternalRef,
-        empty: Option<EmptyConversationParts>,
-    ) -> Result<Option<Conversation>, SourceError> {
-        if empty == Some(EmptyConversationParts::BOTH) {
-            return Ok(Some(Conversation::default()));
-        }
         let connector = self.connector(provider)?;
         if !connector
             .descriptor()
@@ -692,11 +675,8 @@ impl Engine {
             return Ok(None);
         }
         let config = connector.configuration_for_request(raw)?;
-        let read = match empty {
-            Some(parts) => connector.conversation_with_empty_parts(&config, reference, parts),
-            None => connector.conversation(&config, reference),
-        };
-        let mut conversation = with_guidance(connector, read)?;
+        let mut conversation =
+            with_guidance(connector, connector.conversation(&config, reference))?;
         let mut comments = HashSet::new();
         conversation
             .comments

@@ -335,21 +335,6 @@ pub struct FetchedIssue {
     pub(crate) transferred_from: Option<ExternalRef>,
 }
 
-/// Parts a connector proved empty for one issue in the current refresh.
-#[doc(hidden)]
-#[derive(Default, PartialEq, Eq)]
-pub struct EmptyConversationParts {
-    pub(crate) comments: bool,
-    pub(crate) events: bool,
-}
-
-impl EmptyConversationParts {
-    pub(crate) const BOTH: Self = Self {
-        comments: true,
-        events: true,
-    };
-}
-
 /// A provider integration. Every method is synchronous and may block on the
 /// network; the engine never calls one while holding a database transaction.
 pub trait Connector: Send + Sync {
@@ -524,27 +509,6 @@ pub trait Connector: Send + Sync {
     #[doc(hidden)]
     fn empty_conversations(&self, _references: &[&ExternalRef]) -> Vec<ExternalIdentity> {
         Vec::new()
-    }
-
-    #[doc(hidden)]
-    fn empty_conversation_parts(
-        &self,
-        references: &[&ExternalRef],
-    ) -> Vec<(ExternalIdentity, EmptyConversationParts)> {
-        self.empty_conversations(references)
-            .into_iter()
-            .map(|identity| (identity, EmptyConversationParts::BOTH))
-            .collect()
-    }
-
-    #[doc(hidden)]
-    fn conversation_with_empty_parts(
-        &self,
-        config: &ConfigValues,
-        reference: &ExternalRef,
-        _empty: EmptyConversationParts,
-    ) -> Result<Conversation, SourceError> {
-        self.conversation(config, reference)
     }
 
     /// Provides all three publication operations when the descriptor declares
