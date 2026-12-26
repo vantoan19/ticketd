@@ -22,8 +22,8 @@ use ticketd_core::harnesses::ResumePolicy;
 use ticketd_core::{
     BackgroundTaskState, BackupCheck, Chat, ChatAgentChange, ChatAttachmentContent,
     ChatBackgroundTask, ChatCreationReplay, ChatDelivery, ChatHistoryPage, ChatInputStanding,
-    ChatItem, ChatLink, ChatLinkKind, ChatListFilter, ChatMessage, ChatOwner, ChatQueueEdit,
-    ChatRecord, ChatRole, ChatStartPicks, ChatSubmissionIntent, ChatTurnState,
+    ChatItem, ChatLink, ChatLinkKind, ChatListFilter, ChatListTicket, ChatMessage, ChatOwner,
+    ChatQueueEdit, ChatRecord, ChatRole, ChatStartPicks, ChatSubmissionIntent, ChatTurnState,
     MAX_BACKUP_FILE_BYTES, ManagedWorktree, NewChat, NewManagedWorktree, Project, ReviewHandoff,
     Workspace, WorkspaceGuard, WorktreeAvailability, WorktreeBranchChoices,
 };
@@ -898,7 +898,21 @@ fn linked_ticket(
 fn ticket_links(
     workspace: &Workspace,
     chat_id: &str,
+    prefetched: Option<Vec<ChatListTicket>>,
 ) -> Result<Vec<LinkedRecord>, ticketd_core::Error> {
+    if let Some(tickets) = prefetched {
+        return tickets
+            .into_iter()
+            .map(|ticket| {
+                Ok(LinkedRecord::Ticket {
+                    id: ticket.id,
+                    reference: ticket.reference,
+                    title: ticket.title,
+                    status: status_name(ticket.status)?,
+                })
+            })
+            .collect();
+    }
     let mut links = Vec::new();
     for record in workspace.chat_linked_records(chat_id)? {
         if let (ChatLinkKind::Ticket, Some(reference)) = (record.kind, record.reference) {
@@ -1059,9 +1073,10 @@ fn list_surroundings(
     checked_turn: Option<String>,
     live: &ChatLive,
     missing_folders: &Mutex<HashSet<String>>,
+    tickets: Option<Vec<ChatListTicket>>,
 ) -> Result<Surroundings, ticketd_core::Error> {
     let base = base_surroundings(workspace, chat, projects, checked_turn, missing_folders)?;
-    let links = ticket_links(workspace, &chat.id)?;
+    let links = ticket_links(workspace, &chat.id, tickets)?;
     let queue = if matches!(live.problem, Some(ChatProblem::DispatchRefused { .. })) {
         visible_queue(workspace.chat_queue(&chat.id)?, live)
     } else {
@@ -2083,9 +2098,10 @@ impl Chats {
         // ponytail: one bounded history read per relevant Chat; add a core summary query when a
         // workspace holds enough Chats for the list to feel slow.
         let mut summaries = Vec::with_capacity(chats.len());
-        for chat in chats {
+        let tickets = workspace.chat_list_tickets(chats)?;
+        for (chat, tickets) in chats.iter().zip(tickets) {
             let live = live.get(&chat.id).cloned().unwrap_or_else(ChatLive::idle);
-            summaries.push(self.summary(workspace, chat, projects, &live)?);
+            summaries.push(self.summary(workspace, chat, projects, &live, Some(tickets))?);
         }
         Ok(summaries)
     }
@@ -2145,6 +2161,7 @@ impl Chats {
         chat: &Chat,
         projects: &[Project],
         live: &ChatLive,
+        tickets: Option<Vec<ChatListTicket>>,
     ) -> Outcome<Summary> {
         #[cfg(test)]
         self.rows_built.fetch_add(1, Ordering::SeqCst);
@@ -2169,6 +2186,7 @@ impl Chats {
                 self.checked(&chat.id),
                 live,
                 &self.missing_folders,
+                tickets,
             )?,
         );
         summary.tracked_main_turn = tracked_main_turn;
@@ -2221,7 +2239,7 @@ impl Chats {
                     }
                     row.summary
                 }
-                _ => self.summary(&workspace, chat, &projects, &live)?,
+                _ => self.summary(&workspace, chat, &projects, &live, None)?,
             };
             kept.insert(
                 chat.id.clone(),
@@ -2277,7 +2295,7 @@ impl Chats {
         let chats = folder_users(workspace)?;
         let projects = workspace.list_projects()?;
         let summarize =
-            |chat: &Chat, live: &ChatLive| self.summary(workspace, chat, &projects, live);
+            |chat: &Chat, live: &ChatLive| self.summary(workspace, chat, &projects, live, None);
         read(&mut ticket_agents::Reader::new(
             workspace, &chats, &live, &summarize,
         )?)
@@ -2287,9 +2305,10 @@ impl Chats {
     pub fn list_attention(&self) -> Outcome<AttentionChats> {
         self.host()?;
         let workspace = self.workspace()?;
-        let active_chats = workspace.list_chats(ChatListFilter::Active)?;
-        let archived_chats = workspace.list_chats(ChatListFilter::Archived)?;
-        if active_chats.is_empty() && archived_chats.is_empty() {
+        let mut chats = workspace.list_chats(ChatListFilter::Active)?;
+        let active_count = chats.len();
+        chats.extend(workspace.list_chats(ChatListFilter::Archived)?);
+        if chats.is_empty() {
             return Ok(AttentionChats {
                 active: Vec::new(),
                 archived: Vec::new(),
@@ -2297,8 +2316,8 @@ impl Chats {
         }
         let live = self.live_states();
         let projects = workspace.list_projects()?;
-        let mut active = self.summaries_for(&workspace, &active_chats, &projects, &live)?;
-        let archived = self.summaries_for(&workspace, &archived_chats, &projects, &live)?;
+        let mut active = self.summaries_for(&workspace, &chats, &projects, &live)?;
+        let archived = active.split_off(active_count);
         // An archived Chat that asks the person something shows in Active until answered.
         active.extend(
             archived

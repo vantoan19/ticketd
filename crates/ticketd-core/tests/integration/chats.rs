@@ -2248,6 +2248,103 @@ fn linked_records_are_read_as_they_are_now_not_as_they_were_when_linked() {
 }
 
 #[test]
+fn chat_list_tickets_follow_resolved_links_and_read_current_labels() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    assert!(workspace.chat_list_tickets(&[]).unwrap().is_empty());
+    let first = workspace.create_ticket(&"界".repeat(201)).unwrap();
+    let shared = workspace.create_ticket("Before\0after").unwrap();
+    let plan = workspace.create_plan("Release").unwrap();
+    let link = |kind, id: &str| ChatLink {
+        kind,
+        id: id.into(),
+    };
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                links: vec![
+                    link(ChatLinkKind::Ticket, &shared.id),
+                    link(ChatLinkKind::Plan, &plan.id),
+                    link(ChatLinkKind::Ticket, &first.id),
+                ],
+                ..new_chat()
+            },
+        )
+        .unwrap();
+    let other = workspace.create_chat(None, new_chat()).unwrap();
+    workspace.set_trashed(&first.reference, true, None).unwrap();
+
+    // A missing target and a pending CLI write visible only in the resolved Chat.
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute(
+        "INSERT INTO chat_links (chat_id, kind, target_id) VALUES (?1, 'ticket', 'missing')",
+        [&chat.id],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO chat_link_observations (chat_id, action, kind, target_id, target_reference, source)
+         VALUES (?1, 'auto_write', 'ticket', ?2, ?3, 'cli')",
+        rusqlite::params![other.id, shared.id, shared.reference],
+    )
+    .unwrap();
+    let chats = [
+        workspace.chat(&chat.id).unwrap(),
+        workspace.chat(&other.id).unwrap(),
+    ];
+    let rows = workspace.chat_list_tickets(&chats).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].len(), 2);
+    assert_eq!(rows[0][0].id, shared.id);
+    assert_eq!(rows[0][0].reference, shared.reference);
+    assert_eq!(rows[0][0].title, "Before");
+    assert_eq!(rows[0][0].status, Status::Todo);
+    assert_eq!(rows[0][1].id, first.id);
+    assert_eq!(rows[0][1].title, "界".repeat(200));
+    assert_eq!(rows[1], rows[0][..1]);
+
+    workspace
+        .change_ticket(
+            &shared.reference,
+            TicketPatch {
+                title: Some("Edited".into()),
+                status: Some(Status::InReview),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    for row in workspace.chat_list_tickets(&chats).unwrap() {
+        assert_eq!(row[0].title, "Edited");
+        assert_eq!(row[0].status, Status::InReview);
+    }
+
+    db.execute_batch("UPDATE plans SET name = x'FF'").unwrap();
+    assert!(matches!(
+        workspace.chat_list_tickets(&chats),
+        Err(Error::Database(_))
+    ));
+    db.execute_batch("UPDATE plans SET name = 'Release'")
+        .unwrap();
+    db.execute(
+        "UPDATE tickets SET status = 'bad' WHERE id = ?1",
+        [&first.id],
+    )
+    .unwrap();
+    assert_eq!(
+        workspace.chat_list_tickets(&chats).unwrap_err().to_string(),
+        workspace
+            .ticket_status_of(&first.id)
+            .unwrap_err()
+            .to_string()
+    );
+    assert_eq!(
+        workspace.chat_list_tickets(&chats[1..]).unwrap()[0].len(),
+        1
+    );
+}
+
+#[test]
 fn withdrawing_held_input_requests_a_fresh_snapshot() {
     let dir = tempfile::tempdir().unwrap();
     let (mut workspace, chat) = workspace_with_chat(&dir);
