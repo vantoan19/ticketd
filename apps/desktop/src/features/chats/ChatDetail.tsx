@@ -1158,9 +1158,13 @@ function Conversation({
         client,
         run: (action, name) => quietly(action, name),
         answer: (requestId, response) => answer(requestId, response),
+        drafts: draftOf(client, id).questions,
       })
     : {};
-  const paused = issue.paused ?? (discussion ? agentParts.paused : undefined);
+  // A request the card does not take is answered in the dock, by the composer.
+  const paused =
+    issue.paused ??
+    (discussion && pending.length === 0 ? agentParts.paused : undefined);
   let newestAnswer: string | undefined;
   // Results wait for a running turn to end; an answer that broke has its card.
   if (discussion && chat.activity !== "failed" && !chat.turn_running)

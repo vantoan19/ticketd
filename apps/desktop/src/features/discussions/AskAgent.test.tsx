@@ -250,6 +250,28 @@ describe("asking a saved Agent from a discussion", () => {
     expect(discussions.start).not.toHaveBeenCalled();
   });
 
+  it("keeps words typed while the ones before them are being sent", async () => {
+    vi.mocked(discussions.list).mockResolvedValue(page(discussion));
+    let save: (saved: ReturnType<typeof entry>) => void = () => {};
+    vi.mocked(discussions.reply).mockReturnValue(
+      new Promise((resolve) => (save = resolve)),
+    );
+    render(<Wrapped />);
+    await openPanel();
+    await screen.findByRole("textbox", { name: "Your reply" });
+    type("Your reply", "Noted");
+    fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+    await waitFor(() => expect(discussions.reply).toHaveBeenCalled());
+
+    type("Your reply", "And refunds?");
+    await act(async () => save(entry("Noted")));
+
+    expect(
+      screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Your reply" })
+        .value,
+    ).toBe("And refunds?");
+  });
+
   it("starts the next new comment with nobody chosen", async () => {
     render(<Wrapped />);
     await openPanel();

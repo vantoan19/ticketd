@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
@@ -69,10 +69,12 @@ export function MemoryForm({
 }: {
   projects?: readonly Project[] | undefined;
   initial?: Pick<AgentMemory, "text" | "scope">;
-  onSave: (text: string, scope: MemoryScope) => void;
+  /** Resolves once it was saved or could not be. */
+  onSave: (text: string, scope: MemoryScope) => Promise<unknown>;
   onCancel: () => void;
 }) {
   const draft = useMemoryDraft(initial);
+  const [saving, setSaving] = useState(false);
   return (
     <form
       className="agent-profile-field"
@@ -80,12 +82,20 @@ export function MemoryForm({
         event.preventDefault();
         // A popover's form is still inside the page's: keep the event here.
         event.stopPropagation();
-        if (draft.text.trim()) onSave(draft.text, draft.scope);
+        // A second press would save it twice.
+        if (saving || !draft.text.trim()) return;
+        setSaving(true);
+        void onSave(draft.text, draft.scope).finally(() => setSaving(false));
       }}
     >
       <MemoryFields draft={draft} projects={projects} />
       <div className="agent-home-actions">
-        <Button type="submit" size="control" disabled={!draft.text.trim()}>
+        <Button
+          type="submit"
+          size="control"
+          busy={saving}
+          disabled={!draft.text.trim()}
+        >
           Save
         </Button>
         <Button type="button" size="control" variant="ghost" onClick={onCancel}>

@@ -581,6 +581,12 @@ test("a press from assistive technology answers once the buttons have settled", 
 
 test("an answered discussion question opens its discussion", async () => {
   const openDocument = vi.fn();
+  client = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Payment retries" }) }],
+  });
+  bridge.agentChats = [
+    { agent_id: "a1", name: "Scout", harness: "claude-code", chat_ids: ["c1"] },
+  ];
   bridge.work = [
     {
       request: {

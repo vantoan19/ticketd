@@ -17,7 +17,7 @@ import { AskComposer } from "./AskComposer";
 import { DiscussionIndex } from "./DiscussionIndex";
 import { quotedWords } from "./row-words";
 import { DiscussionPanel, type PanelView } from "./DiscussionPanel";
-import { useKept } from "./kept";
+import { unlessSent, useKept } from "./kept";
 import {
   headingOf,
   showPassage,
@@ -191,6 +191,7 @@ export function useDiscussions({
     load,
     reloadKey,
     beforeWrite,
+    returning: back,
   });
 
   // Where showing a discussion last left the selection.
@@ -282,8 +283,8 @@ export function useDiscussions({
       },
     );
     if (saved) {
-      setDraft("");
-      setTarget(null);
+      // Words typed since keep their place.
+      if (!setDraft(unlessSent(words))) setTarget(null);
       setView(made);
     }
     return saved;
@@ -307,8 +308,8 @@ export function useDiscussions({
       },
     );
     if (sent) {
-      setDraft("");
-      setTarget(null);
+      // Words typed since keep their place.
+      if (!setDraft(unlessSent(words))) setTarget(null);
       setView(made);
     }
     return sent;

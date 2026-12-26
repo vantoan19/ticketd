@@ -516,14 +516,9 @@ describe("Creating a ticket from a discussion", () => {
     );
     render(<Harness />);
     await open();
-    fireEvent.pointerDown(
-      await screen.findByRole("button", { name: "More actions" }),
-      { button: 0, ctrlKey: false },
-    );
-    await screen.findByRole("menuitem", { name: "All discussions" });
-    expect(
-      screen.queryByRole("menuitem", { name: "Create ticket" }),
-    ).toBeNull();
+    await screen.findByRole("button", { name: "Reopen" });
+    // Its menu held only this, so it goes too.
+    expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
   });
 
   it("starts from the latest reply without opening the thread first", async () => {

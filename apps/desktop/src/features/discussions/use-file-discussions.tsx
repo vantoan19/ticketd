@@ -16,7 +16,7 @@ import { useChatFeature } from "@/features/chats/use-chats";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import { AskComposer } from "./AskComposer";
 import { DiscussionPanel, type PanelView } from "./DiscussionPanel";
-import { useKept } from "./kept";
+import { unlessSent, useKept } from "./kept";
 import { NewDiscussion } from "./NewDiscussion";
 import type { PanelChrome, Quote } from "./PanelShell";
 import { placeName, placeWords } from "./place-words";
@@ -61,12 +61,25 @@ export function useFileDiscussions({
   const [draft, setDraft] = useKept(`file:${fileId}`, "");
   const back = useReturnedDiscussion(fileId);
   const [picking, setPicking] = useState(false);
+  // The picker goes away with the focus it had.
+  const pickButton = useRef<HTMLButtonElement>(null);
+  const wasPicking = useRef(false);
+  useEffect(() => {
+    if (
+      wasPicking.current &&
+      !picking &&
+      document.activeElement === document.body
+    )
+      pickButton.current?.focus();
+    wasPicking.current = picking;
+  }, [picking]);
   const [view, setView] = useState<PanelView>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const list = useDiscussionList({
     sourceId: fileId,
     load: discussions.listFile,
     reloadKey: shownLocator ?? "",
+    returning: back,
   });
   const { items, write } = list;
   // The discussion on screen, when one is: the panel picks the only one by itself.
@@ -172,8 +185,8 @@ export function useFileDiscussions({
       },
     );
     if (saved) {
-      setDraft("");
-      setPlace(null);
+      // Words typed since keep their place.
+      if (!setDraft(unlessSent(words))) setPlace(null);
       setView(made);
     }
     return saved;
@@ -203,8 +216,8 @@ export function useFileDiscussions({
       },
     );
     if (sent) {
-      setDraft("");
-      setPlace(null);
+      // Words typed since keep their place.
+      if (!setDraft(unlessSent(words))) setPlace(null);
       setView(made);
     }
     return sent;
@@ -268,6 +281,7 @@ export function useFileDiscussions({
   };
   const pickRegion = picture && (
     <Button
+      ref={pickButton}
       type="button"
       variant="edge"
       size="control"
@@ -316,11 +330,6 @@ export function useFileDiscussions({
                 variant="edge"
                 size="control"
                 disabled={!to}
-                title={
-                  to
-                    ? undefined
-                    : `Pick a ${picture ? "region" : places === "media" ? "time" : "place"} first`
-                }
                 onClick={() => {
                   if (to) move(item, to);
                 }}

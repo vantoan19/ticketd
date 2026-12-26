@@ -10,13 +10,13 @@ import type { Agent } from "@/features/agents/client";
 import type { OpenAgents } from "@/features/agents/route";
 import { useDeliberatePress } from "@/features/agents/use-deliberate-press";
 import { useOpenItem } from "@/features/agents/use-open-item";
-import {
-  ChatError,
-  useChatClient,
-  type TranscriptItem,
-} from "@/features/chats/client";
+import { ChatError, useChatClient } from "@/features/chats/client";
 import { draftOf } from "@/features/chats/drafts";
-import { isDenyOption } from "@/features/chats/model";
+import {
+  isDenyOption,
+  isPlainApproval,
+  type PendingRequest,
+} from "@/features/chats/model";
 import {
   REQUEST_CLOSED,
   useRequestAnswer,
@@ -64,7 +64,7 @@ export function RequestDetail({
         )
       : undefined;
   const approval =
-    busy && pending && answerableHere(pending) ? pending : undefined;
+    busy && pending && isPlainApproval(pending) ? pending : undefined;
   // A later approval here stands where the first one's buttons were pressed.
   const [firstApproval, setFirstApproval] = useState(approval?.id);
   if (approval && !firstApproval) setFirstApproval(approval.id);
@@ -241,25 +241,8 @@ export function RequestDetail({
   );
 }
 
-type PendingRequest = Extract<TranscriptItem, { kind: "request" }>;
-
 /** The command lines shown before the rest is asked for. */
 const COMMAND_LINES = 5;
-
-/**
- * A plain approval. A question, a ticketd change, a sub-agent's request and
- * choices that carry a note or a warning need the Chat's own view of them.
- */
-function answerableHere(request: PendingRequest) {
-  return (
-    request.request === "approval" &&
-    !request.ticketd?.length &&
-    !request.owner &&
-    request.options.length > 0 &&
-    request.options.length <= 3 &&
-    !request.options.some((option) => option.warning || option.description)
-  );
-}
 
 /** What would run and the request's own choices, answered where they stand. */
 function Approval({

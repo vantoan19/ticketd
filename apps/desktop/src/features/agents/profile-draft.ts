@@ -99,7 +99,11 @@ export function useProfileDraft(agent: Agent | null, initial?: AgentChanges) {
     },
     done(result: Agent) {
       if (agent) setAnswer({ from: agent, to: result });
-      setPatch({});
+      // `draft` is what this save sent. What was typed since stays.
+      const since = (now: Partial<Draft>) =>
+        patchOf(changesFrom(draft, { ...draft, ...now }));
+      if (agent) setKept(since);
+      else setOwn(since);
     },
   };
 }

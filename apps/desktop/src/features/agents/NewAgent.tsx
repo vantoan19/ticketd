@@ -152,8 +152,10 @@ export function NewAgent({
           unread={unread}
           hold={hold}
           onDraft={() => {
-            if (!held.chatId)
-              draftOf(client, DRAFT_KEY).setText(held.job.trim(), [], true);
+            const draft = draftOf(client, DRAFT_KEY);
+            // What was typed over it in the Chat stays.
+            if (!held.chatId && draft.canPrefill())
+              draft.setText(held.job.trim(), [], true);
             setDrafting(true);
           }}
           onReview={review}

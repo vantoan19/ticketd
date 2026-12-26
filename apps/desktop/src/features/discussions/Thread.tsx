@@ -34,7 +34,7 @@ import { formatDateTime, formatTime } from "@/lib/format";
 import { AdviceNotes } from "./AdviceNotes";
 import { AskComposer } from "./AskComposer";
 import { Changes } from "./Changes";
-import { useKept } from "./kept";
+import { unlessSent, useKept } from "./kept";
 import { MoveDialog } from "./MoveDialog";
 import { CreateTicketForm, Outcomes } from "./Outcomes";
 import {
@@ -164,7 +164,12 @@ export function Thread({
     if (next === null) return;
     try {
       const thread = await discussions.thread(id, next);
-      setEntries((current) => [...current, ...thread.entries]);
+      setEntries((current) => [
+        ...current,
+        ...thread.entries.filter(
+          (entry) => !current.some((shown) => shown.id === entry.id),
+        ),
+      ]);
       setNext(thread.next_offset);
     } catch (reason) {
       setFailure(describeFailure(reason, "load the replies"));
@@ -180,7 +185,7 @@ export function Thread({
       "add the reply",
       (requestId) => discussions.reply(id, parent, words, requestId),
     );
-    if (saved) setReply("");
+    if (saved) setReply(unlessSent(words));
     return saved;
   };
 
@@ -211,7 +216,7 @@ export function Thread({
           change,
         }),
     );
-    if (sent) setReply("");
+    if (sent) setReply(unlessSent(words));
     return sent;
   };
   const stop = (requestId: string) =>

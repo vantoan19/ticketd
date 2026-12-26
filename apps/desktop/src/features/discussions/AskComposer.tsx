@@ -4,6 +4,7 @@
  */
 import {
   useCallback,
+  useRef,
   useState,
   type FormEvent,
   type KeyboardEvent,
@@ -159,12 +160,16 @@ export function AskComposer({
   const change = agent && asking.agentId === agent.id ? asking.target : null;
 
   const [picking, setPicking] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null);
+  /** The list goes back to the words when opened from them, or once it has chosen. */
+  const toWords = useRef(false);
   const [busy, setBusy] = useState(false);
   const pick = (id: string) => {
     // The "@" that opened the list is not part of the message.
     const words = value.replace(OPENS_PICKER, "$1");
     if (words !== value) onChange(words);
     setChoice({ id, over: addressed(words) });
+    toWords.current = true;
     setPicking(false);
   };
 
@@ -211,7 +216,15 @@ export function AskComposer({
       )}
       <RecipientPicker
         open={picking}
-        onOpenChange={setPicking}
+        onOpenChange={(open) => {
+          if (open) toWords.current = false;
+          setPicking(open);
+        }}
+        onClosed={(event) => {
+          if (!toWords.current) return;
+          event.preventDefault();
+          box.current?.focus();
+        }}
         agents={agents}
         agent={agent}
         unavailable={unavailable}
@@ -234,6 +247,7 @@ export function AskComposer({
             </div>
           )}
           <Textarea
+            ref={box}
             aria-label={label}
             rows={2}
             value={value}
@@ -245,8 +259,10 @@ export function AskComposer({
               const next = event.target.value;
               onChange(next);
               const typed = (event.nativeEvent as InputEvent).data;
-              if (typed === "@" && agents.length && OPENS_PICKER.test(next))
-                setPicking(true);
+              if (typed !== "@" || !agents.length || !OPENS_PICKER.test(next))
+                return;
+              toWords.current = true;
+              setPicking(true);
             }}
             onKeyDown={keys}
           />
@@ -260,7 +276,10 @@ export function AskComposer({
                 type="button"
                 label="Ask an Agent"
                 size="icon-control"
-                onClick={() => setPicking(true)}
+                onClick={() => {
+                  toWords.current = false;
+                  setPicking(true);
+                }}
               >
                 <DesktopIcon name="AtSign" />
               </IconButton>
@@ -334,6 +353,7 @@ function RecipientTrigger({
 function RecipientPicker({
   open,
   onOpenChange,
+  onClosed,
   agents,
   agent,
   unavailable,
@@ -342,6 +362,8 @@ function RecipientPicker({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Decides where the focus goes. */
+  onClosed: (event: Event) => void;
   agents: Agent[];
   agent: Agent | undefined;
   unavailable: boolean;
@@ -358,6 +380,7 @@ function RecipientPicker({
         align="start"
         sideOffset={6}
         aria-label="Choose a recipient"
+        onCloseAutoFocus={onClosed}
       >
         <div className="discussion-recipients">
           <Command defaultValue={agent?.id ?? agents[0]?.id ?? NOBODY_VALUE}>
@@ -556,7 +579,6 @@ function Context({
 /** What the next send would supply: the Agent's instructions apart from quoted text. */
 export function ContextList({
   owner,
-  name,
   load,
   quotedFrom,
   fixedInstructions = false,
@@ -573,8 +595,6 @@ export function ContextList({
   onOpenChange?: (open: boolean) => void;
   /** Who would be sent to: another recipient's context is never shown as theirs. */
   owner: string;
-  /** Heads the list with who it is for, where that is not said beside it. */
-  name?: string;
   /** Read each time the list is open and this changes. */
   load: () => Promise<ContextSection[]>;
   quotedFrom: string;
@@ -645,27 +665,8 @@ export function ContextList({
           </Button>
         </PopoverTrigger>
       )}
-      <PopoverContent
-        align="end"
-        {...(name && { "aria-label": "Message context" })}
-      >
+      <PopoverContent align="end">
         <div className="document-discussions-context">
-          {name && (
-            <header>
-              <h3>Context for {name}</h3>
-              <Button
-                type="button"
-                variant="ghost"
-                size="control"
-                onClick={() => setOpen(false)}
-              >
-                Done
-              </Button>
-              <p className="discussion-muted">
-                Untick what to skip for this message.
-              </p>
-            </header>
-          )}
           {failure && <p role="alert">{failure.title}</p>}
           {group(
             "Instructions",

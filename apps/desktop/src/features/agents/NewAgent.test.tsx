@@ -179,6 +179,20 @@ test("describing the job drafts in a Chat, and the draft is reviewed before it i
   expect(screen.getByRole("button", { name: "Back to the Chat" })).toBeTruthy();
 });
 
+test("words changed in the drafting Chat are not replaced by the job", async () => {
+  await openNewAgent();
+  await describe("Catch double charges");
+  fireEvent.click(screen.getByRole("button", { name: "Draft in Chat" }));
+  fireEvent.change(await screen.findByDisplayValue("Catch double charges"), {
+    target: { value: "Catch double refunds" },
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Back to the profile" }));
+  fireEvent.click(screen.getByRole("button", { name: "Draft in Chat" }));
+
+  expect(await screen.findByDisplayValue("Catch double refunds")).toBeTruthy();
+});
+
 test("typed words and the drafting Chat stay until the Agent is created or discarded", async () => {
   await openNewAgent();
   await describe("Catch double charges");

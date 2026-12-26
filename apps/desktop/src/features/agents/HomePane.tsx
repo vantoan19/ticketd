@@ -84,8 +84,8 @@ export function HomePane({
   useEffect(load, [load]);
   useOnWorkspaceChange(load);
 
-  if (failure) return <FailureState failure={failure} onRetry={load} />;
-  if (!home) return null;
+  if (!home)
+    return failure ? <FailureState failure={failure} onRetry={load} /> : null;
 
   const head = (
     <IconButton label="Back to Agents" onClick={onBack}>
@@ -240,6 +240,9 @@ export function HomePane({
       focusRequest={false}
       notice={
         <>
+          {failure && (
+            <FailureAlert size="compact" failure={failure} onRetry={load} />
+          )}
           {moved && (
             <span>
               {agent.name} now runs with {harnessName(agent.runs_with.harness)}.
@@ -329,7 +332,7 @@ function HomeMenu({
           projects={projects}
           onCancel={() => setRemembering(false)}
           onSave={(text, scope) =>
-            void memoryClient.save(agentId, { text, scope, source: null }).then(
+            memoryClient.save(agentId, { text, scope, source: null }).then(
               () => {
                 setFailure(null);
                 setRemembering(false);

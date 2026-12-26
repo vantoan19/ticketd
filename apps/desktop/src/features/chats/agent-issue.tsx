@@ -1,13 +1,14 @@
 /** What an Agent's discussion Chat asks of the person, as one card in the reading. */
 import type { ReactNode } from "react";
-import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { AgentApprovalCard } from "@/features/chats/AgentApprovalCard";
 import {
   CopyDetails,
   IssueButton,
   IssueCard,
   Undelivered,
 } from "@/features/chats/AgentIssueCard";
-import { isDenyOption, type PendingRequest } from "@/features/chats/model";
+import { isPlainApproval, type PendingRequest } from "@/features/chats/model";
+import type { QuestionDrafts } from "@/features/chats/question-drafts";
 import type {
   ChatClient,
   ChatState,
@@ -37,6 +38,7 @@ export function agentIssue({
   client,
   run,
   answer,
+  drafts,
 }: {
   chat: ChatState;
   items: readonly TranscriptItem[];
@@ -46,44 +48,24 @@ export function agentIssue({
   handle: string | undefined;
   client: ChatClient;
   run: Run;
-  answer: (requestId: string, response: RequestAnswer) => Promise<unknown>;
+  /** Resolves `false` when the request had already closed. */
+  answer: (requestId: string, response: RequestAnswer) => Promise<void | false>;
+  drafts: QuestionDrafts;
 }): AgentIssue {
   const [request] = pending;
-  if (pending.length === 1 && request?.request === "approval") {
-    const options = [...request.options].sort(
-      (a, b) => Number(isDenyOption(a)) - Number(isDenyOption(b)),
-    );
+  // Anything else keeps the dock, which shows all there is to decide on.
+  if (pending.length === 1 && request && isPlainApproval(request)) {
     return {
       paused: "Needs approval",
       handles: "approval",
       card: (
-        <IssueCard
-          icon="approval"
+        <AgentApprovalCard
+          key={request.id}
+          request={request}
           title={`${handle ? `@${handle}` : name} needs approval`}
-          text={request.reason}
-          actions={options.map((option, index) => (
-            <IssueButton
-              key={option.id}
-              primary={index === 0 && !isDenyOption(option)}
-              onClick={() =>
-                run(
-                  answer(request.id, { option_id: option.id }),
-                  "answer the request",
-                )
-              }
-            >
-              {option.label}
-            </IssueButton>
-          ))}
-        >
-          {request.folder && (
-            <div className="agent-issue-folder">
-              <DesktopIcon name="Folder" size={16} />
-              <span>{request.folder}</span>
-            </div>
-          )}
-          {request.subject && <code>{request.subject}</code>}
-        </IssueCard>
+          drafts={drafts}
+          onAnswer={(response) => answer(request.id, response)}
+        />
       ),
     };
   }

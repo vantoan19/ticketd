@@ -98,7 +98,6 @@ function AvatarChoices({
             key={key}
             value={key}
             aria-label={label}
-            title={label}
             className="agent-avatar-choice"
           >
             <AgentFace agent={{ id, avatar: key }} size={28} />

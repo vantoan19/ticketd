@@ -15,7 +15,7 @@ import { quotedWords } from "./row-words";
 import { DiscussionPanel, type PanelView } from "./DiscussionPanel";
 import { NewDiscussion } from "./NewDiscussion";
 import type { Quote } from "./PanelShell";
-import { useKept } from "./kept";
+import { unlessSent, useKept } from "./kept";
 import { PlanSideContext } from "./plan-side";
 import { returned, useReturnedDiscussion } from "./return-to";
 import { askOn } from "./surface";
@@ -62,7 +62,11 @@ export function PlanDiscussions({
   // Also moves when an Agent's Chat does, so pickup is shown as it happens.
   const { revision } = useChatFeature();
   const toggle = useRef<HTMLButtonElement>(null);
-  const onPlan = useDiscussionList({ sourceId: planId, load: listPlan });
+  const onPlan = useDiscussionList({
+    sourceId: planId,
+    load: listPlan,
+    returning: back,
+  });
   const onSpec = useDiscussionList({
     sourceId: spec?.id ?? null,
     load: listSpec,
@@ -90,7 +94,7 @@ export function PlanDiscussions({
       },
     );
     if (saved) {
-      setDraft("");
+      setDraft(unlessSent(words));
       setView(made);
     }
     return saved;
@@ -114,7 +118,7 @@ export function PlanDiscussions({
       },
     );
     if (sent) {
-      setDraft("");
+      setDraft(unlessSent(words));
       setView(made);
     }
     return sent;
@@ -184,8 +188,8 @@ export function PlanDiscussions({
       more={
         more
           ? () => {
-              void onPlan.loadMore();
-              void onSpec.loadMore();
+              onPlan.loadMore();
+              onSpec.loadMore();
             }
           : undefined
       }

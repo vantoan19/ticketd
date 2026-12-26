@@ -146,6 +146,22 @@ test("an added memory is saved for all Projects by default", async () => {
   );
 });
 
+test("pressing Save twice saves one memory", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Add memory" }));
+  fireEvent.change(screen.getByLabelText("Memory"), {
+    target: { value: "Be brief." },
+  });
+  const save = screen.getByRole("button", { name: "Save memory" });
+  fireEvent.click(save);
+  fireEvent.click(save);
+
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(
+    bridge.calls.filter(([command]) => command === "agent_memory_save"),
+  ).toHaveLength(1);
+});
+
 test("a memory changed on two desktops offers both versions", async () => {
   bridge.memories = [
     {

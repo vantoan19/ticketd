@@ -104,6 +104,8 @@ export function MemoryList({
     const was = forgotten;
     if (!was?.scope) return;
     const applies = was.scope;
+    // Gone at once, so a second press cannot bring it back twice.
+    setForgotten(null);
     void change(
       () =>
         memoryClient.save(agent.id, {
@@ -112,7 +114,7 @@ export function MemoryList({
           source: was.source,
         }),
       "bring the memory back",
-    ).then((restored) => restored && setForgotten(null));
+    ).then((restored) => !restored && setForgotten(was));
   };
 
   const suggested = memories.filter((memory) => memory.status === "suggested");
@@ -276,7 +278,7 @@ export function MemoryList({
             forget(id);
           }}
           onSave={(text, applies) =>
-            void change(
+            change(
               () =>
                 editing
                   ? memoryClient.edit(editing.id, text, applies)
@@ -472,10 +474,11 @@ function MemoryDialog({
   onSave: (
     text: string,
     scope: ReturnType<typeof useMemoryDraft>["scope"],
-  ) => void;
+  ) => Promise<unknown>;
   onForget: (id: string) => void;
 }) {
   const draft = useMemoryDraft(memory ?? undefined);
+  const [saving, setSaving] = useState(false);
   return (
     <DialogShell
       variant="centered"
@@ -485,7 +488,13 @@ function MemoryDialog({
       title={memory ? "Edit memory" : "Add memory"}
       primaryLabel="Save memory"
       blockedReason={draft.text.trim() ? null : "Write what to remember."}
-      onSubmit={() => onSave(draft.text, draft.scope)}
+      busy={saving}
+      onSubmit={() => {
+        // A second press would save it twice.
+        if (saving) return;
+        setSaving(true);
+        void onSave(draft.text, draft.scope).finally(() => setSaving(false));
+      }}
       footerLeading={
         memory && (
           <Button
