@@ -1,3 +1,5 @@
+import { setNoteLink } from "@/features/whiteboards/note-links";
+import type { NewTicketSeed } from "./new-ticket-request";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import {
@@ -42,6 +44,7 @@ type Draft = {
   requestId?: string | undefined;
   followCreated?: boolean | undefined;
   createMore?: boolean | undefined;
+  note?: string | undefined;
 };
 const draftSchema = z.object({
   title: z.string(),
@@ -55,6 +58,8 @@ const draftSchema = z.object({
   requestId: z.string().uuid().optional(),
   followCreated: z.boolean().optional(),
   createMore: z.boolean().optional(),
+  /** The note this ticket is made from. */
+  note: z.string().optional(),
 });
 type CreateTicketDialogProps = {
   open: boolean;
@@ -65,7 +70,7 @@ type CreateTicketDialogProps = {
    * The title stays empty and nothing saves until Create; a new `key` seeds
    * again, and an unsent draft keeps what it has and gains the passage below.
    */
-  seed?: { key: number; body: string; project: string | null };
+  seed?: NewTicketSeed & { key: number; project: string | null };
   onOpenChange: (open: boolean) => void;
   triggerRef: RefObject<HTMLElement | null>;
   navigation: { project: string; plan: string };
@@ -187,23 +192,34 @@ function RecoveredCreateTicketDialog({
   if (open && seed && seed.key !== seeded) {
     setSeeded(seed.key);
     const base = savedDraft ?? blankDraft();
-    // A ticket already being submitted is not edited under its retry.
-    if (!base.requestId) {
+    // A ticket already being submitted is not edited under its retry, and a
+    // draft already made from this note comes back as it was left.
+    if (!base.requestId && !(seed.note && base.note === seed.note)) {
       const used = base.title.trim() || base.body.trim();
       const project = projects.find(
         (candidate) => candidate.id === seed.project && !candidate.archived,
       );
       setEditorGeneration((value) => value + 1);
-      setDraft(
-        used
-          ? { ...base, body: `${base.body.trimEnd()}\n\n${seed.body}` }
+      setDraft({
+        ...(used
+          ? {
+              ...base,
+              body: [base.body.trimEnd(), seed.title, seed.body]
+                .filter(Boolean)
+                .join("\n\n"),
+            }
           : {
               ...base,
+              title: seed.title ?? base.title,
               body: seed.body,
-              project: project?.id ?? base.project,
+              tags: seed.tags ?? base.tags,
+              // A note fills in the whole ticket: no Project or Plan of its own.
+              project: project?.id ?? (seed.note ? "" : base.project),
+              plan: seed.note ? "" : base.plan,
               restored: false,
-            },
-      );
+            }),
+        ...(seed.note && { note: seed.note }),
+      });
     }
   }
   useEffect(() => {
@@ -295,6 +311,11 @@ function RecoveredCreateTicketDialog({
           submission.followCreated,
           ...(submission.blockers?.length ? [submission.blockers] : []),
         );
+        // Before the draft goes: a retry creates nothing new and links again.
+        if (submission.note) {
+          await setNoteLink(submission.note, reference, true);
+          if (seed?.note === submission.note) seed.onLinked?.(reference);
+        }
         submittedCreation = { reference, createMore };
         setCompletedCreation(submittedCreation);
       }
@@ -468,7 +489,12 @@ function RecoveredCreateTicketDialog({
               aria-label="Discard draft"
               disabled={fieldsLocked || hasSubmission}
               onClick={() => {
-                update({ title: "", body: "", restored: false });
+                update({
+                  title: "",
+                  body: "",
+                  note: undefined,
+                  restored: false,
+                });
                 setEditorGeneration((value) => value + 1);
                 titleRef.current?.focus();
               }}

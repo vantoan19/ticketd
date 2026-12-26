@@ -76,6 +76,8 @@ export type NoteActions = {
   duplicate: () => void;
   copyLink: () => void;
   copyMarkdown: () => void;
+  createTicket: () => void;
+  createDocument: () => void;
 };
 
 /**
@@ -112,6 +114,19 @@ export function NoteMenuRows({
             Color…
           </Item>
           <Separator />
+        </>
+      )}
+      {/* One note at a time makes linked work. */}
+      {one && (
+        <>
+          <Item onSelect={actions.createTicket}>
+            <DesktopIcon name="SquarePen" size={14} />
+            Create ticket…
+          </Item>
+          <Item onSelect={actions.createDocument}>
+            <DesktopIcon name="FilePlus2" size={14} />
+            Create Document…
+          </Item>
         </>
       )}
       <Item onSelect={actions.duplicate}>

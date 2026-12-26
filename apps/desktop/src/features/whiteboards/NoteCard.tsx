@@ -7,6 +7,8 @@ import { boldOnly } from "@/features/markdown/bold-only";
 import { htmlAsText } from "@/features/markdown/html-as-text";
 import { useInlineImage } from "@/features/markdown/use-inline-image";
 import type { Note } from "./api";
+import type { NoteLink } from "./note-links";
+import { NoteRefs } from "./NoteRefs";
 
 type MdNode = { type: string; value?: string; children?: MdNode[] | undefined };
 
@@ -106,10 +108,14 @@ export function NoteCard({
   note,
   selected,
   writer,
+  links,
+  onOpenLink,
 }: {
   note: Note;
   selected: boolean;
   writer?: React.ReactNode;
+  links?: readonly NoteLink[] | undefined;
+  onOpenLink?: ((link: NoteLink) => void) | undefined;
 }) {
   return (
     <article
@@ -131,6 +137,11 @@ export function NoteCard({
           </ReactMarkdown>
         )}
       </div>
+      {links && (
+        <footer className="wb-note-foot">
+          <NoteRefs links={links} onOpen={onOpenLink} />
+        </footer>
+      )}
     </article>
   );
 }

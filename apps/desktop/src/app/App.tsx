@@ -59,7 +59,10 @@ import { client, type ContextGraph as GraphData } from "@/lib/api/client";
 import { countsClient, type SidebarCounts } from "@/lib/api/counts";
 import { InboxAttentionProvider } from "@/features/tickets/inbox-attention";
 import { CreateTicketDialog } from "@/features/tickets/CreateTicketDialog";
-import { setNewTicketHandler } from "@/features/tickets/new-ticket-request";
+import {
+  setNewTicketHandler,
+  type NewTicketSeed,
+} from "@/features/tickets/new-ticket-request";
 import { useTicketWorkspace } from "@/features/tickets/useTicketWorkspace";
 import { useQuickCaptureBridge } from "@/features/quick-capture/use-quick-capture-bridge";
 import { useBulkEdit } from "@/features/tickets/useBulkEdit";
@@ -734,11 +737,9 @@ function AppContent() {
   const [createStatus, setCreateStatus] = useState<string | undefined>();
   const createTriggerRef = useRef<HTMLElement | null>(null);
   // Create ticket from selection: the passage the dialog starts with.
-  const [createSeed, setCreateSeed] = useState<{
-    key: number;
-    body: string;
-    project: string | null;
-  } | null>(null);
+  const [createSeed, setCreateSeed] = useState<
+    (NewTicketSeed & { key: number; project: string | null }) | null
+  >(null);
   const seedCount = useRef(0);
   const newTicketBlocked = editingBlockedReason(workspaceProblem);
   useEffect(() => {
@@ -754,7 +755,7 @@ function AppContent() {
         createTriggerRef.current = null;
         setCreateStatus(undefined);
         seedCount.current += 1;
-        setCreateSeed({ key: seedCount.current, body: seed.body, project });
+        setCreateSeed({ ...seed, key: seedCount.current, project });
         setCreating(true);
       })();
     }, newTicketBlocked);

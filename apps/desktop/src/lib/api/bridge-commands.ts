@@ -483,6 +483,8 @@ export type BridgeCommand =
   | "set_github_project_login"
   | "set_inbox_read"
   | "set_note_withdrawn"
+  | "set_note_link"
+  | "board_note_links"
   | "set_parent"
   | "set_plan"
   | "set_plan_attachment"

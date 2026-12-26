@@ -1188,3 +1188,43 @@ span.wb-shot {
 [data-slot="context-menu-content"][data-side="right"]:has([data-wb-menu]) {
   translate: -2px 0;
 }
+
+/* What was made from a note, under its text. */
+.wb-note-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+.wb-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 20px;
+  border-radius: var(--tag-radius);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  white-space: nowrap;
+}
+.wb-ref span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wb-ref svg {
+  color: var(--icon-foreground);
+  flex: none;
+}
+button.wb-ref:hover {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+/* New ticket, opened from a note, covers the bar over that note. */
+body:has(.create-form) .wb-selection {
+  visibility: hidden;
+}
