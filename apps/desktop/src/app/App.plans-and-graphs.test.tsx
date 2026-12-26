@@ -1788,26 +1788,29 @@ test("Workspace graph pages a large Plan without losing membership when connecti
     within(graph).getByText(/Some Plan tickets or Documents are not loaded/),
   ).toBeTruthy();
   await user.click(within(graph).getByRole("button", { name: "Load more" }));
-  await within(graph).findByText("11 tickets, 0 Documents");
+  await within(graph).findByText("130 tickets, 0 Documents");
   expect(within(graph).queryByText(/Not in a Plan/)).toBeNull();
+  expect(
+    within(graph).queryByText(/Some Plan tickets or Documents are not loaded/),
+  ).toBeNull();
   await user.click(within(graph).getByRole("radio", { name: "List" }));
   expect(
     within(graph).getByRole("button", { name: "T-KQ130 · Window member 130" }),
   ).toBeTruthy();
   expect(
-    within(graph).queryByRole("button", { name: "T-KQ1 · Window member 1" }),
-  ).toBeNull();
+    within(graph).getByRole("button", { name: "T-KQ1 · Window member 1" }),
+  ).toBeTruthy();
   await user.click(
     within(graph).getByRole("button", { name: "Show more connections" }),
   );
-  await within(graph).findByText(/Showing 12 of 131 items/);
+  await within(graph).findByText(/Showing 131 of 131 items/);
   expect(
     within(graph).getByRole("button", { name: "T-KQ130 · Window member 130" }),
   ).toBeTruthy();
   expect(
-    within(graph).queryByRole("button", { name: "T-KQ1 · Window member 1" }),
-  ).toBeNull();
-  expect(within(graph).getByText(/Showing 12 of 131 items/)).toBeTruthy();
+    within(graph).getByRole("button", { name: "T-KQ1 · Window member 1" }),
+  ).toBeTruthy();
+  expect(within(graph).getByText(/Showing 131 of 131 items/)).toBeTruthy();
 });
 
 test("Workspace graph retries an incomplete island and preserves members and mandatory links across hydration batches", async () => {
