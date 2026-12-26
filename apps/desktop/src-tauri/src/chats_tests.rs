@@ -214,6 +214,7 @@ impl Fixture {
             links: Vec::new(),
             message: message.to_owned(),
             attachments: Vec::new(),
+            notes: Vec::new(),
             model: None,
             effort: None,
             permission: None,

@@ -52,3 +52,9 @@ export const whiteboardApi = {
       requestId: crypto.randomUUID(),
     })),
 };
+
+export const noteRead = read({
+  key: "note",
+  call: (id: string) => whiteboardApi.note(id),
+  failure: "load the note",
+});

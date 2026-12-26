@@ -1,3 +1,4 @@
+import { SentNotes, useSharedNotes } from "@/features/chats/shared-notes";
 import {
   useAskedAgent,
   useCanSendQueued,
@@ -108,6 +109,7 @@ import {
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import {
   useChatClient,
+  type ChatSharedNotes,
   type ChatAttachment,
   type ChatFileDiff,
   type ChatState,
@@ -248,6 +250,8 @@ const UserMessageContext = createContext<{
   waiting: ReadonlySet<string>;
   harness: string;
   interruptsTools: boolean;
+  /** The Whiteboard notes each message shared. */
+  notes?: ReadonlyMap<string, ChatSharedNotes["notes"]> | undefined;
   /** What an unsent message's actions depend on. */
   chat?: Pick<ChatState, "queue" | "activity" | "steering">;
 }>({
@@ -432,8 +436,9 @@ function UserMessage({
   item: ItemOf<"user">;
   actions: TranscriptActions;
 }) {
-  const { opening, waiting, harness, interruptsTools, chat } =
+  const { opening, waiting, harness, interruptsTools, chat, notes } =
     useContext(UserMessageContext);
+  const shared = notes?.get(item.id);
   const asked = useAskedAgent(item.id);
   const { homeAgentId, paused } = useAgentChat();
   const named = asked && asked.id !== homeAgentId ? asked : undefined;
@@ -516,6 +521,7 @@ function UserMessage({
             </div>
           </div>
         )}
+        {shared && <SentNotes notes={shared} />}
         {!!item.attachments?.length &&
           (preview && chatId ? (
             <ChatSentAttachments
@@ -2714,6 +2720,18 @@ export function Transcript({
     [items, working],
   );
   const { queue, activity, steering } = chat;
+  const shared = useSharedNotes(
+    client,
+    chat.id,
+    items
+      .filter((item) => item.kind === "user")
+      .map((item) => item.id)
+      .join(),
+  );
+  const notes = useMemo(
+    () => new Map(shared?.map((each) => [each.message_id, each.notes])),
+    [shared],
+  );
   const userMessages = useMemo(
     () => ({
       opening,
@@ -2721,8 +2739,9 @@ export function Transcript({
       harness,
       interruptsTools: steering.interrupts_tools === true,
       chat: { queue, activity, steering },
+      notes,
     }),
-    [opening, waiting, harness, queue, activity, steering],
+    [opening, waiting, harness, queue, activity, steering, notes],
   );
   const subAgentBranch = useMemo(
     () => agentBranches(chat.sub_agents, requests ?? []).branchOf,

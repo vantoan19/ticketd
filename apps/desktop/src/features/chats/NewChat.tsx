@@ -781,6 +781,7 @@ export function NewChat({
           text: request.message,
           attachments: request.attachments ?? [],
           excluded: request.home?.excluded,
+          notes: request.notes,
         });
         if (!draft.belongsToWorkspace()) return;
         arrivals.set(
@@ -1182,6 +1183,9 @@ export function NewChat({
                       links: firstMessageLinks(mentioned),
                       message,
                       ...(attachments && { attachments }),
+                      ...(draft.snapshot().notes.length && {
+                        notes: draft.snapshot().notes,
+                      }),
                       ...(home && {
                         home: {
                           agent_id: home.agentId,

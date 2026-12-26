@@ -37,6 +37,8 @@ type Snapshot = {
   recipient: AgentChoice | null;
   /** Context sections the next message leaves out. */
   skipped: string[];
+  /** Whiteboard notes that go with the next message. */
+  notes: string[];
 };
 export type PendingCreate = {
   request: Parameters<ChatClient["createChat"]>[0];
@@ -56,6 +58,8 @@ type QueuedDraft = {
   recipient?: AgentChoice | null;
   /** What the queued message leaves out. */
   excluded?: string[] | undefined;
+  /** The notes the queued message shares. */
+  notes?: string[] | undefined;
 };
 
 type QueueSave = {
@@ -65,6 +69,11 @@ type QueueSave = {
   linkKey: string;
   attachmentIds: Set<number>;
   quotes: Quote[];
+};
+
+const union = (first: string[], then: string[] = []) => {
+  const added = then.filter((each) => !first.includes(each));
+  return added.length ? [...first, ...added] : first;
 };
 
 /** One draft and its in-flight operations, independent of the mounted pane. */
@@ -105,6 +114,7 @@ export class ComposerDraft {
       queueEdits: [],
       recipient: null,
       skipped: [],
+      notes: [],
     };
     this.view = this.state;
     if (attachments !== NO_ATTACHMENTS)
@@ -128,6 +138,7 @@ export class ComposerDraft {
           ...this.state,
           ...this.appendedText(staged.payload.text),
           items: [...this.state.items, ...staged.cards],
+          notes: union(this.state.notes, staged.payload.notes),
         }
       : this.state;
     for (const listener of this.listeners) listener();
@@ -173,6 +184,15 @@ export class ComposerDraft {
     if (!this.locked()) this.update({ skipped });
   }
 
+  addNotes(ids: string[]) {
+    if (!this.locked()) this.update({ notes: union(this.state.notes, ids) });
+  }
+
+  removeNote = (id: string) => {
+    if (!this.locked() && this.state.notes.includes(id))
+      this.update({ notes: this.state.notes.filter((each) => each !== id) });
+  };
+
   setPendingCreate(pendingCreate: PendingCreate | null) {
     this.update({ pendingCreate });
   }
@@ -194,6 +214,7 @@ export class ComposerDraft {
       current.tokens !== submitted.tokens ||
       current.items !== submitted.items ||
       current.skipped !== submitted.skipped ||
+      current.notes !== submitted.notes ||
       current.queueEdits !== submitted.queueEdits
     );
   }
@@ -218,6 +239,7 @@ export class ComposerDraft {
           failedAction: null,
           queueEdits: [],
           skipped: [],
+          notes: [],
           ...(result === "continued" && { recipient: null }),
         };
         this.removeAttachmentCards(this.state.items);
@@ -232,7 +254,7 @@ export class ComposerDraft {
   settleCreateInput({ text, tokens, items }: PendingCreate["submitted"]) {
     this.clearAcceptedCaption(text.trim(), JSON.stringify(linksOf(tokens)));
     this.removeAttachmentCards(items);
-    this.update({ skipped: [] });
+    this.update({ skipped: [], notes: [] });
   }
 
   private removeAttachmentCards(items: Snapshot["items"]) {
@@ -246,12 +268,13 @@ export class ComposerDraft {
     if (this.current) this.append(payload);
   }
 
-  private append({ text, attachments, excluded = [] }: QueuedDraft) {
+  private append({ text, attachments, excluded = [], notes }: QueuedDraft) {
     this.state = {
       ...this.state,
       ...this.appendedText(text),
       // Merged drafts leave out what either of them did.
-      skipped: [...new Set([...this.state.skipped, ...excluded])],
+      skipped: union(this.state.skipped, excluded),
+      notes: union(this.state.notes, notes),
     };
     this.attachments.addCaptured(attachments);
   }
@@ -301,7 +324,13 @@ export class ComposerDraft {
       JSON.stringify(linksOf(this.state.tokens)) === linkKey
     ) {
       this.prefilled = null;
-      this.update({ text: "", tokens: [], restored: false, skipped: [] });
+      this.update({
+        text: "",
+        tokens: [],
+        restored: false,
+        skipped: [],
+        notes: [],
+      });
     }
   }
 
@@ -439,7 +468,12 @@ export function draftOf(client: ChatClient, id: string): ComposerDraft {
 /** Whether a Chat's composer holds unsent words or files; never makes a draft. */
 export function hasDraft(client: ChatClient, id: string): boolean {
   const state = drafts.get(client)?.get(id)?.snapshot();
-  return !!state && (state.text.trim() !== "" || state.items.length > 0);
+  return (
+    !!state &&
+    (state.text.trim() !== "" ||
+      state.items.length > 0 ||
+      state.notes.length > 0)
+  );
 }
 
 /** Why a first message was carried into a Chat, shown once when it opens. */

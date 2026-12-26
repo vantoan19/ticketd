@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)] // Setup that fails must fail the test.
 
 use ticketd_core::{
-    Error, SCRATCHPAD_BOARD_ID, SyncKind, SyncValue, Workspace, WriteRequest, WriteResult,
+    Error, NewChat, SCRATCHPAD_BOARD_ID, SyncKind, SyncValue, Workspace, WriteRequest, WriteResult,
 };
 
 use crate::support::sync_desks::Devices;
@@ -271,4 +271,98 @@ fn scratchpad_cannot_be_renamed_or_trashed() {
         workspace.set_board_trashed("missing", true),
         Err(Error::BoardNotFound(_))
     ));
+}
+
+fn chat(workspace: &mut Workspace) -> String {
+    workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: "/work/app".into(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap()
+        .id
+}
+
+/// Saves a message with these notes, as the Chat host does when it is queued or sent.
+fn say(workspace: &mut Workspace, chat_id: &str, request: &str, notes: &[&str]) -> String {
+    let notes: Vec<String> = notes.iter().map(|id| (*id).to_owned()).collect();
+    workspace
+        .prepare_chat_input_notes(request, chat_id, &notes)
+        .unwrap();
+    workspace
+        .save_chat_input(Some(request), chat_id, "What do you make of these?")
+        .unwrap()
+        .id
+}
+
+#[test]
+fn a_message_keeps_its_notes_as_they_were_and_says_when_one_is_gone() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = workspace(&directory);
+    let file = workspace
+        .import_attachment_bytes(
+            "image",
+            "tide.png",
+            b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDRnot really",
+            |_, _| true,
+        )
+        .unwrap();
+    let picture = format!("![tide.png]({})", workspace.attachment_uri(&file.id).unwrap());
+    let first = workspace.create_note("Sample pack").unwrap();
+    let second = workspace.create_note(&picture).unwrap();
+    let chat_id = chat(&mut workspace);
+    let message = say(&mut workspace, &chat_id, "send-1", &[&first.id, &second.id]);
+
+    let (text, pictures) = workspace
+        .chat_input_note_context(&chat_id, &message)
+        .unwrap()
+        .unwrap();
+    for part in ["Scratchpad", SCRATCHPAD_BOARD_ID, &first.id, "Sample pack"] {
+        assert!(text.contains(part), "{part} is missing from {text}");
+    }
+    assert_eq!(pictures.len(), 1);
+    assert_eq!(pictures[0].media_type(), "image/png");
+
+    workspace.set_note_withdrawn(&second.id, true).unwrap();
+    let shared = workspace.chat_shared_notes(&chat_id).unwrap();
+    assert_eq!(shared[0].message_id, message);
+    let kept: Vec<_> = shared[0]
+        .notes
+        .iter()
+        .map(|note| (note.body.as_str(), note.changed, note.gone))
+        .collect();
+    assert_eq!(
+        kept,
+        [("Sample pack", false, false), (picture.as_str(), false, true)]
+    );
+    // The snapshot alone keeps the picture in use.
+    assert!(
+        workspace
+            .attachment_usage(&file.id)
+            .unwrap()
+            .protections
+            .iter()
+            .any(|protection| protection.kind == "chat_note")
+    );
+}
+
+#[test]
+fn a_message_without_notes_tells_the_harness_nothing_more() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = workspace(&directory);
+    let chat_id = chat(&mut workspace);
+    let message = say(&mut workspace, &chat_id, "send-1", &[]);
+    assert!(
+        workspace
+            .chat_input_note_context(&chat_id, &message)
+            .unwrap()
+            .is_none()
+    );
+    assert!(workspace.chat_shared_notes(&chat_id).unwrap().is_empty());
 }

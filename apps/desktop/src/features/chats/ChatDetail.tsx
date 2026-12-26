@@ -582,6 +582,7 @@ const queueRequestKey = (
     messageIds,
     recipient: draft.recipient?.id,
     ...(draft.skipped.length && { excluded: draft.skipped }),
+    ...(draft.notes.length && { notes: draft.notes }),
   });
 
 /**
@@ -1442,6 +1443,10 @@ function Conversation({
             payload && {
               ...payload,
               excluded,
+              notes: (await client.sharedNotes?.(id))
+                ?.find((shared) => shared.message_id === queuedId)
+                ?.notes.filter((note) => !note.gone)
+                .map((note) => note.note_id),
               // A removed Agent stays named, so the edit cannot go elsewhere.
               recipient: original
                 ? (choice ?? { ...original, handle: "" })
@@ -1596,7 +1601,18 @@ function Conversation({
         queueEdit = { commandId: draft.requestId(key), messageIds };
         draft.rememberQueueSave(queueEdit, key, attemptedDraft, quotes);
       }
-      if (excluded) {
+      if (submitted.notes.length) {
+        await client[action](
+          id,
+          outgoingText,
+          outgoingLinks,
+          attachments,
+          queueEdit,
+          recipient,
+          excluded,
+          submitted.notes,
+        );
+      } else if (excluded) {
         await client[action](
           id,
           outgoingText,
@@ -1664,6 +1680,7 @@ function Conversation({
       links: [...links, ...quoteLinks(quotes)],
       attachments,
       excluded,
+      notes: draft.snapshot().notes,
     };
     // A retry of the same message finds the same new Chat.
     const command_id = draft.requestId(
@@ -1691,6 +1708,7 @@ function Conversation({
         text: input.message,
         attachments,
         excluded,
+        notes: input.notes,
       });
       arrivals.set(
         created.chat_id,

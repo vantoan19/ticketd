@@ -160,7 +160,7 @@ impl ChatAttachmentContent {
         Self::from_bytes(name, claimed_type, bytes, limit)
     }
 
-    fn from_bytes(
+    pub(crate) fn from_bytes(
         name: &str,
         claimed_type: &str,
         bytes: Vec<u8>,

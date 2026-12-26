@@ -213,6 +213,39 @@ async fn an_ordinary_input_is_given_as_it_was() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn shared_notes_go_with_the_words_and_change_nothing_on_the_board() {
+    let f = Fixture::new();
+    let note = f.core().create_note("Sample pack, $12 off.").unwrap();
+    f.core()
+        .prepare_chat_input_notes("send-1", &f.chat, std::slice::from_ref(&note.id))
+        .unwrap();
+    // Edited after it was queued: the message keeps what it had.
+    f.core().create_note("A later thought").unwrap();
+    f.host
+        .send_identified(
+            &f.chat,
+            "send-1",
+            "What do you make of this?",
+            SendMode::Auto,
+            Vec::new(),
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+    wait_until("the input is submitted", || !f.submits().is_empty()).await;
+
+    let text = f.submits()[0].text.clone();
+    assert!(text.contains("Sample pack, $12 off."), "{text}");
+    assert!(text.ends_with("What do you make of this?"), "{text}");
+    assert!(!text.contains("A later thought"), "{text}");
+    f.identify("native-1").await;
+    f.end("turn-1").await;
+    let board = f.core().board_notes(ticketd_core::SCRATCHPAD_BOARD_ID).unwrap();
+    assert_eq!(board.len(), 2);
+    assert_eq!(board[0], note);
+}
+
+#[tokio::test(start_paused = true)]
 async fn addressed_input_carries_labelled_sections_ahead_of_the_persons_exact_words() {
     let f = Fixture::new();
     f.answer("Can it charge twice? /now", reviewer("1"));

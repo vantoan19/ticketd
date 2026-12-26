@@ -61,11 +61,13 @@ pub use participation::{
     MessageReferences, NewAgentRequest,
 };
 mod documents;
+mod whiteboard_chat;
 mod whiteboards;
 pub use documents::{
     Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,
     DocumentSummary, DocumentTicketContext,
 };
+pub use whiteboard_chat::{ChatSharedNotes, SharedNote};
 pub use whiteboards::{Board, NOTE_WIDTH, Note, SCRATCHPAD_BOARD_ID};
 mod duplicates;
 pub use duplicates::{

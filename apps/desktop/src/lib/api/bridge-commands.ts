@@ -145,6 +145,7 @@ export type BridgeCommand =
   | "chat_harness_usage_cached"
   | "chat_harnesses"
   | "chat_linked_to"
+  | "chat_shared_notes"
   | "chat_list"
   | "chat_list_attention"
   | "chat_mark_read"

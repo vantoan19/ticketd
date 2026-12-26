@@ -773,6 +773,7 @@ pub async fn chat_send(
     queue_edit: Option<QueueEditSave>,
     recipient: Option<String>,
     excluded: Option<Vec<String>>,
+    notes: Option<Vec<String>>,
 ) -> Outcome<()> {
     let mode = if queue {
         SendMode::Queue
@@ -782,7 +783,7 @@ pub async fn chat_send(
     let links = links.unwrap_or_default();
     bridge
         .chats
-        .send_linking_to(
+        .send_sharing(
             &chat_id,
             &text,
             mode,
@@ -791,6 +792,7 @@ pub async fn chat_send(
             queue_edit,
             recipient.as_deref(),
             &excluded.unwrap_or_default(),
+            &notes.unwrap_or_default(),
         )
         .await
 }

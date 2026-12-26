@@ -109,6 +109,7 @@ impl Chats {
                 links,
                 message: input.message,
                 attachments: input.attachments,
+                notes: Vec::new(),
                 model: agent.runs_with.model,
                 effort: None,
                 permission: None,
