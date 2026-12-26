@@ -166,7 +166,47 @@ pub(super) struct AppServer {
     options: Options,
 }
 
+#[derive(Debug, Clone, Default)]
+pub(super) struct InitializeInfo {
+    pub platform: Option<String>,
+    pub user_agent: Option<String>,
+}
+
+/// Parses Codex's version from `initialize.userAgent` (first `<name>/<semver>` token only).
+/// Never matches OS or client versions later in the string.
+pub(super) fn version_from_user_agent(user_agent: &str) -> Option<String> {
+    let first = user_agent.split_whitespace().next()?;
+    let (name, raw) = first.split_once('/')?;
+    if name.is_empty() {
+        return None;
+    }
+    discovery::parse_version(raw)?;
+    Some(raw.to_owned())
+}
+
+pub(super) enum ListError {
+    App(String),
+    TransportLost(String),
+}
+
+impl ListError {
+    #[cfg(test)]
+    pub(super) fn into_message(self) -> String {
+        match self {
+            Self::App(msg) | Self::TransportLost(msg) => msg,
+        }
+    }
+}
+
 impl AppServer {
+    pub(super) fn is_alive(&self) -> bool {
+        !self.rpc.state().is_closed()
+    }
+
+    pub(super) fn close_on_drop(&self) {
+        self.rpc.close_on_drop();
+    }
+
     pub(super) fn login_completions(&self) -> tokio::sync::mpsc::Receiver<(String, bool)> {
         let (send, receive) = tokio::sync::mpsc::channel(4);
         self.rpc.state().peer.login_completions = Some(send);
@@ -212,7 +252,7 @@ impl AppServer {
     /// experimental API, which declaring a tool on the thread needs and which ending a
     /// sub-agent's commands needs (`thread/backgroundTerminals/clean`); the probes do not
     /// use it.
-    pub(super) async fn initialize(&self, experimental: bool) -> Result<Option<String>, Problem> {
+    pub(super) async fn initialize(&self, experimental: bool) -> Result<InitializeInfo, Problem> {
         let client = json!({
             "name": "ticketd",
             "title": "ticketd",
@@ -224,12 +264,15 @@ impl AppServer {
         }
         match self.request("initialize", params).await {
             CallOutcome::Reply(reply) => {
-                let platform = reply["platformOs"].as_str().map(str::to_owned);
+                let info = InitializeInfo {
+                    platform: reply["platformOs"].as_str().map(str::to_owned),
+                    user_agent: reply["userAgent"].as_str().map(str::to_owned),
+                };
                 self.rpc
                     .write(|_| Ok(json!({"method": "initialized"})))
                     .await
                     .map_err(|_| self.startup_problem("initialized", CallOutcome::Lost))?;
-                Ok(platform)
+                Ok(info)
             }
             failure => Err(self.startup_problem("initialize", failure)),
         }
@@ -290,14 +333,14 @@ impl AppServer {
     }
 
     async fn open_thread(&self, request: &OpenRequest) -> Result<Capabilities, Problem> {
-        let platform = self.initialize(true).await?;
+        let init = self.initialize(true).await?;
         if let Some(account) = &request.codex_account
             && !self.profile_verified().await
         {
             return Err(super::account_unavailable(&account.name));
         }
         if request.unattended.is_some()
-            && platform.as_deref() == Some("windows")
+            && init.platform.as_deref() == Some("windows")
             && let Some(problem) = self.windows_sandbox_problem().await
         {
             return Err(problem);
@@ -713,6 +756,63 @@ pub(super) fn profile_login(reply: &Value, expected: &str) -> LoginState {
     }
 }
 
+/// Reads account sign-in and rate limits on an already-initialized [`AppServer`].
+/// Returns `None` if the connection was lost or did not answer `account/read`.
+pub(super) async fn read_login_and_usage(
+    connection: &AppServer,
+    expected: Option<&str>,
+) -> Option<(LoginState, HarnessUsage)> {
+    let profile_problem = |reply: &Value| {
+        let expected = expected?;
+        match profile_login(reply, expected) {
+            LoginState::SignedIn => None,
+            LoginState::SignedOut => Some((LoginState::SignedOut, UsageState::SignedOut)),
+            LoginState::NonSubscription => {
+                Some((LoginState::NonSubscription, UsageState::NotReported))
+            }
+            LoginState::Unknown => Some((LoginState::Unknown, UsageState::IdentityUnknown)),
+        }
+    };
+    let mut before = connection.read_account().await?;
+    if let Some((login, state)) = profile_problem(&before) {
+        return Some((login, HarnessUsage::empty(state)));
+    }
+    let before_login = login_state(&before);
+    if before_login != LoginState::SignedIn {
+        return Some((before_login, super::usage::account_usage(&before)));
+    }
+    // Codex 0.177.4 emits an asynchronous startup `account/updated` notification
+    // right after `initialize`; retry once on the same connection when the account
+    // stays signed in so valid limits are not discarded by that startup race.
+    for attempt in 0..2 {
+        let updates = connection.rpc.state().peer.account_updates;
+        let limits = connection
+            .request("account/rateLimits/read", Value::Null)
+            .await;
+        let after = connection.read_account().await?;
+        if let Some((login, state)) = profile_problem(&after) {
+            return Some((login, HarnessUsage::empty(state)));
+        }
+        let after_login = login_state(&after);
+        if updates != connection.rpc.state().peer.account_updates {
+            if attempt == 0 && after_login == LoginState::SignedIn {
+                before = after;
+                continue;
+            }
+            return Some((after_login, HarnessUsage::empty(UsageState::Unavailable)));
+        }
+        let mut usage = super::usage::account_usage(&after);
+        if let CallOutcome::Reply(limits) = limits
+            && super::usage::same_account(&before, &after)
+            && super::usage::limits_for_account(&limits, &after)
+        {
+            super::usage::apply_limits(&mut usage, &limits);
+        }
+        return Some((after_login, usage));
+    }
+    None
+}
+
 /// No session or turn is needed to read an account's usage. Check the account
 /// again after the rate-limit request, which takes a network round trip.
 pub(super) async fn probe_usage(io: Io, options: Options) -> HarnessUsage {
@@ -724,43 +824,12 @@ pub(super) async fn probe_profile_usage(io: Io, options: Options, expected: &str
 }
 
 async fn read_usage(io: Io, options: Options, expected: Option<&str>) -> HarnessUsage {
-    let profile_problem = |reply: &Value| {
-        let expected = expected?;
-        match profile_login(reply, expected) {
-            LoginState::SignedIn => None,
-            LoginState::SignedOut | LoginState::NonSubscription => Some(UsageState::SignedOut),
-            LoginState::Unknown => Some(UsageState::IdentityUnknown),
-        }
-    };
     let (connection, _events) = AppServer::start(io, RuntimeGeneration(0), options);
     let read = async {
         connection.initialize(expected.is_some()).await.ok()?;
-        let before = connection.read_account().await?;
-        if let Some(state) = profile_problem(&before) {
-            return Some(HarnessUsage::empty(state));
-        }
-        if login_state(&before) != LoginState::SignedIn {
-            return Some(super::usage::account_usage(&before));
-        }
-        let updates = connection.rpc.state().peer.account_updates;
-        let limits = connection
-            .request("account/rateLimits/read", Value::Null)
-            .await;
-        let after = connection.read_account().await?;
-        if let Some(state) = profile_problem(&after) {
-            return Some(HarnessUsage::empty(state));
-        }
-        if updates != connection.rpc.state().peer.account_updates {
-            return None;
-        }
-        let mut usage = super::usage::account_usage(&after);
-        if let CallOutcome::Reply(limits) = limits
-            && super::usage::same_account(&before, &after)
-            && super::usage::limits_for_account(&limits, &after)
-        {
-            super::usage::apply_limits(&mut usage, &limits);
-        }
-        Some(usage)
+        read_login_and_usage(&connection, expected)
+            .await
+            .map(|(_, usage)| usage)
     };
     let usage = timeout(crate::CHECK_TIMEOUT, read).await.ok().flatten();
     connection.close().await;
@@ -770,105 +839,138 @@ async fn read_usage(io: Io, options: Options, expected: Option<&str>) -> Harness
 /// Asks app-server for its models, each with its efforts, and its permission
 /// profiles. Starts no thread and sends nothing to a model; the process is closed
 /// afterwards. `Err` says why Codex did not list its models.
+#[cfg(test)]
 pub(super) async fn probe_options(io: Io, options: Options) -> Result<HarnessOptions, String> {
     let (connection, _events) = AppServer::start(io, RuntimeGeneration(0), options);
-    let listed = list_options(&connection).await;
+    let listed = timeout(crate::CHECK_TIMEOUT, async {
+        connection
+            .initialize(false)
+            .await
+            .map_err(|problem| problem.message)?;
+        list_options_initialized(&connection)
+            .await
+            .map_err(ListError::into_message)
+    })
+    .await
+    .unwrap_or_else(|_| Err("Codex took too long to list its models".to_owned()));
     connection.close().await;
     listed
 }
 
-async fn list_options(connection: &AppServer) -> Result<HarnessOptions, String> {
-    connection
-        .initialize(false)
-        .await
-        .map_err(|problem| problem.message)?;
+/// Lists models and optional permission profiles on an already-initialized [`AppServer`].
+pub(super) async fn list_options_initialized(
+    connection: &AppServer,
+) -> Result<HarnessOptions, ListError> {
     let models = list_all(connection, "model/list", json!({})).await?;
-    // Profiles are optional: an older Codex has no such list.
-    let profiles = list_all(connection, "permissionProfile/list", json!({}))
-        .await
-        .ok();
+    // Profiles are optional: an older Codex has no such list, unless transport died.
+    let profiles = match list_all(connection, "permissionProfile/list", json!({})).await {
+        Ok(profiles) => Some(profiles),
+        Err(ListError::App(_)) => None,
+        Err(err @ ListError::TransportLost(_)) => return Err(err),
+    };
     Ok(report::listed_options(&models, profiles.as_deref()))
 }
 
+/// Lists enabled skills for `folder` on an already-initialized [`AppServer`].
+pub(super) async fn list_skills_initialized(
+    connection: &AppServer,
+    folder: &std::path::Path,
+) -> Result<Vec<crate::HarnessSkill>, ListError> {
+    let entries = list_all(
+        connection,
+        "skills/list",
+        json!({"cwds": [folder.to_string_lossy()]}),
+    )
+    .await?;
+    let skills = entries
+        .first()
+        .and_then(|entry| entry["skills"].as_array())
+        .ok_or_else(|| {
+            ListError::App("Codex answered skills/list without skills for the folder".to_owned())
+        })?;
+    let mut names = std::collections::HashSet::new();
+    Ok(skills
+        .iter()
+        .filter_map(|skill| {
+            let name = skill["name"].as_str()?;
+            if skill["enabled"].as_bool() != Some(true) || name.is_empty() || !names.insert(name) {
+                return None;
+            }
+            Some(crate::HarnessSkill {
+                name: name.to_owned(),
+                description: skill["shortDescription"]
+                    .as_str()
+                    .or_else(|| skill["description"].as_str())
+                    .unwrap_or_default()
+                    .to_owned(),
+            })
+        })
+        .collect())
+}
+
 /// Probes the installed Codex's skill catalog without opening a thread.
+#[cfg(test)]
 pub(super) async fn probe_skills(
     io: Io,
     options: Options,
     folder: &std::path::Path,
 ) -> Result<Vec<crate::HarnessSkill>, String> {
     let (connection, _events) = AppServer::start(io, RuntimeGeneration(0), options);
-    let listed = async {
+    let listed = timeout(crate::CHECK_TIMEOUT, async {
         connection
             .initialize(false)
             .await
             .map_err(|problem| problem.message)?;
-        let entries = list_all(
-            &connection,
-            "skills/list",
-            json!({"cwds": [folder.to_string_lossy()]}),
-        )
-        .await?;
-        let skills = entries
-            .first()
-            .and_then(|entry| entry["skills"].as_array())
-            .ok_or_else(|| "Codex answered skills/list without skills for the folder".to_owned())?;
-        let mut names = std::collections::HashSet::new();
-        Ok(skills
-            .iter()
-            .filter_map(|skill| {
-                let name = skill["name"].as_str()?;
-                if skill["enabled"].as_bool() != Some(true)
-                    || name.is_empty()
-                    || !names.insert(name)
-                {
-                    return None;
-                }
-                Some(crate::HarnessSkill {
-                    name: name.to_owned(),
-                    description: skill["shortDescription"]
-                        .as_str()
-                        .or_else(|| skill["description"].as_str())
-                        .unwrap_or_default()
-                        .to_owned(),
-                })
-            })
-            .collect())
-    }
-    .await;
+        list_skills_initialized(&connection, folder)
+            .await
+            .map_err(ListError::into_message)
+    })
+    .await
+    .unwrap_or_else(|_| Err("Codex took too long to list its skills".to_owned()));
     connection.close().await;
     listed
 }
 
-/// Every page of a `*/list` request, following `nextCursor`.
+pub(super) const MAX_LIST_PAGES: usize = 64;
+
+/// Every page of a `*/list` request, following `nextCursor` with full cycle detection.
 async fn list_all(
     connection: &AppServer,
     method: &str,
     mut params: Value,
-) -> Result<Vec<Value>, String> {
+) -> Result<Vec<Value>, ListError> {
     let mut all = Vec::new();
-    let mut cursor: Option<String> = None;
-    loop {
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..MAX_LIST_PAGES {
         let reply = match connection.request(method, params.clone()).await {
             CallOutcome::Reply(reply) => reply,
-            CallOutcome::Error(error) => return Err(rejection_reason(&error)),
-            CallOutcome::TimedOut => return Err(format!("Codex did not answer {method}")),
+            CallOutcome::Error(error) => return Err(ListError::App(rejection_reason(&error))),
+            CallOutcome::TimedOut => {
+                return Err(ListError::TransportLost(format!(
+                    "Codex did not answer {method}"
+                )));
+            }
             CallOutcome::Lost | CallOutcome::Refused(_) => {
-                return Err(format!("Codex app-server stopped during {method}"));
+                return Err(ListError::TransportLost(format!(
+                    "Codex app-server stopped during {method}"
+                )));
             }
         };
         let page = reply
             .get("data")
             .and_then(Value::as_array)
-            .ok_or_else(|| format!("Codex answered {method} without a list"))?;
+            .ok_or_else(|| ListError::App(format!("Codex answered {method} without a list")))?;
         all.extend(page.iter().cloned());
         match reply.get("nextCursor").and_then(Value::as_str) {
-            Some(next) if cursor.as_deref() != Some(next) => {
+            Some(next) if !next.is_empty() && seen.insert(next.to_owned()) => {
                 params["cursor"] = json!(next);
-                cursor = Some(next.to_owned());
             }
             _ => return Ok(all),
         }
     }
+    Err(ListError::App(format!(
+        "Codex returned too many pages for {method}"
+    )))
 }
 
 pub(super) fn login_state(account: &Value) -> LoginState {

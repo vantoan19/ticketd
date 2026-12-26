@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useChatClient, type CodexAccount } from "@/features/chats/client";
-import { useTrackedCodexAccounts } from "./agent-checks";
+import { useTrackedCodexAccounts } from "@/features/chats/harness-store";
 
 /**
  * The named Codex accounts and the one new Chats use, for the lines that speak

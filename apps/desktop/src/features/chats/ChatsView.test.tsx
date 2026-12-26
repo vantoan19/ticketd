@@ -34,7 +34,7 @@ import { resetNotificationPermission } from "@/lib/notification-permission";
 import { setPreference } from "@/lib/preferences";
 import { addQuote, clearQuotes, quoteDraft } from "@/features/chats/quotes";
 import { ChatsView } from "@/features/chats/ChatsView";
-import { rememberHarness } from "@/features/chats/harness-pick";
+import { rememberHarness } from "@/features/chats/harness-selection";
 import {
   createHostChatClient,
   type HostBridge,
@@ -45,7 +45,6 @@ import {
   ProjectNavigation,
 } from "@/features/documents/navigation";
 import { SettingsNavigation } from "@/lib/settings-navigation";
-import { agentUsageClient } from "@/features/sync-status/agent-usage";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { deferred } from "@/lib/workspace-reads/test-support";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -1578,7 +1577,8 @@ test("New Chat can disable worktree creation after branch refresh fails", async 
 
 test("an edited New Chat uses current harness picks after reopening the draft", async () => {
   const client = await open(one({ id: "c1", title: "Limiter" }));
-  const harness = (await client.harnesses()).find((item) => item.usable);
+  const allHarnesses = await client.harnesses();
+  const harness = allHarnesses.find((item) => item.usable);
   if (!harness) throw new Error("Missing a usable harness.");
   const initialOptions = client.harnessOptions;
   const { models } = await initialOptions(harness.id);
@@ -1609,6 +1609,15 @@ test("an edited New Chat uses current harness picks after reopening the draft", 
   expect(create.mock.calls[0]?.[0].model).toBe(firstModel.id);
 
   modelChanged = true;
+  client.setHarnesses(
+    allHarnesses.map((item) => ({
+      id: item.id,
+      name: item.name,
+      status: item.status,
+      version:
+        item.id === harness.id ? "2.0.0-updated" : (item.version ?? null),
+    })),
+  );
   fireEvent.click(button(/^Limiter/));
   await screen.findByRole("heading", { name: "Limiter" });
   fireEvent.click(button("New Chat"));
@@ -1630,12 +1639,11 @@ test.each(["unchanged", "model changed", "harness changed"])(
     client.setHarnesses([{ id: "codex", name: "Codex", status: "ready" }]);
     const probe = vi.spyOn(client, "harnesses");
     const initialOptions = client.harnessOptions;
-    let finishOptions!: () => void;
-    const loading = new Promise<void>((resolve) => {
-      finishOptions = resolve;
-    });
+    const failOptions = { current: true };
     vi.spyOn(client, "harnessOptions").mockImplementation(async (harness) => {
-      await loading;
+      if (failOptions.current) {
+        throw new Error("Options unavailable");
+      }
       return initialOptions(harness);
     });
     const save = client.createChat;
@@ -1665,20 +1673,18 @@ test.each(["unchanged", "model changed", "harness changed"])(
       { id: "claude-code", name: "Claude Code", status: "ready" },
       { id: "codex", name: "Codex", status: "ready" },
     ]);
+    failOptions.current = false;
     const previousProbes = probe.mock.calls.length;
     fireEvent.click(button("New Chat"));
     await waitFor(() =>
       expect(probe.mock.calls.length).toBeGreaterThan(previousProbes),
     );
-    await act(async () => finishOptions());
     const modelPicker = await screen.findByRole("button", {
       name: "Codex, model GPT-5.5 Codex, effort Medium",
     });
     if (choice === "model changed") {
       fireEvent.click(modelPicker);
-      fireEvent.click(
-        await screen.findByRole("radio", { name: /Broad world knowledge/ }),
-      );
+      fireEvent.click(await screen.findByRole("radio", { name: "GPT-5.5" }));
     } else if (choice === "harness changed") {
       fireEvent.click(modelPicker);
       fireEvent.click(await screen.findByRole("tab", { name: "Claude Code" }));
@@ -1698,6 +1704,80 @@ test.each(["unchanged", "model changed", "harness changed"])(
     }
   },
 );
+
+test("New Chat blocks Start Chat while harnessOptions is pending", async () => {
+  localStorage.clear();
+  const client = await open([]);
+  client.setHarnesses([{ id: "codex", name: "Codex", status: "ready" }]);
+  const initialOptions = client.harnessOptions;
+  let resolveOptions!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    resolveOptions = resolve;
+  });
+  const optionsSpy = vi
+    .spyOn(client, "harnessOptions")
+    .mockImplementation(async (harness) => {
+      await gate;
+      return initialOptions(harness);
+    });
+  const create = vi.spyOn(client, "createChat");
+
+  fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+  await waitFor(() =>
+    expect(optionsSpy).toHaveBeenCalledWith("codex", undefined),
+  );
+  type("Wait for options", "Describe a task or ask a question");
+  expect((button("Start Chat") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(button("Start Chat"));
+  expect(create).not.toHaveBeenCalled();
+
+  await act(async () => resolveOptions());
+  await waitFor(() =>
+    expect((button("Start Chat") as HTMLButtonElement).disabled).toBe(false),
+  );
+  fireEvent.click(button("Start Chat"));
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+  expect(create.mock.calls[0]?.[0].model).toBe("gpt-5.5-codex");
+});
+
+test("Refresh models in New Chat retries failed harnessOptions even when path and version are unchanged", async () => {
+  localStorage.clear();
+  const client = await open([]);
+  client.setHarnesses([
+    {
+      id: "codex",
+      name: "Codex",
+      status: "sign_in_unknown",
+      path: "/usr/local/bin/codex",
+      version: "0.177.4",
+    },
+  ]);
+  let failOptions = true;
+  const initialOptions = client.harnessOptions;
+  const optionsSpy = vi
+    .spyOn(client, "harnessOptions")
+    .mockImplementation(async (harness) => {
+      if (failOptions) throw new Error("Temporary failure");
+      return initialOptions(harness);
+    });
+
+  fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+  await waitFor(() => expect(optionsSpy).toHaveBeenCalled());
+  const before = optionsSpy.mock.calls.length;
+  failOptions = false;
+  fireEvent.click(await screen.findByRole("button", { name: /^Codex/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Refresh models" }),
+  );
+  await waitFor(() =>
+    expect(optionsSpy.mock.calls.length).toBeGreaterThan(before),
+  );
+  expect(
+    await screen.findByRole("button", {
+      name: /Codex, model GPT-5\.5 Codex/,
+    }),
+  ).toBeTruthy();
+});
 
 test.each(["another Chat", "narrow list"])(
   "a late New Chat success leaves the current pane alone (%s)",
@@ -5937,7 +6017,9 @@ test("New Chat picks harness, model and effort in one composer picker and starts
     within(tabs).getByRole("tab", { name: "Fixture Harness" }),
   ).toBeTruthy();
   fireEvent.click(await screen.findByRole("radio", { name: /^Sonnet 5/ }));
-  fireEvent.click(await screen.findByRole("radio", { name: "High" }));
+  fireEvent.keyDown(screen.getByRole("slider", { name: "Effort" }), {
+    key: "End",
+  });
   expect(
     screen.getByRole("button", {
       name: "Claude Code, model Sonnet 5, effort High",
@@ -5965,14 +6047,21 @@ test("New Chat picks a named Codex account while System login is signed out", as
     id: "1b108625-037a-4124-9c68-20d3eb109bd0",
     name: "Personal",
   };
-  let pushReadiness:
-    Parameters<NonNullable<ChatClient["onHarnessReadiness"]>>[0] | undefined;
+  let snapSeq = 0;
+  let pushSnapshot:
+    Parameters<NonNullable<ChatClient["onHarnessSnapshot"]>>[0] | undefined;
+  const emptyCatalog = {
+    options: null,
+    error: null,
+    stale: false,
+    version: null,
+  };
   const client = await open([], undefined, {
     wrapClient: (client) => ({
       ...client,
       codexAccounts: async () => [work, personal],
-      onHarnessReadiness: (listener) => {
-        pushReadiness = listener;
+      onHarnessSnapshot: (listener) => {
+        pushSnapshot = listener;
         return () => {};
       },
     }),
@@ -6007,7 +6096,9 @@ test("New Chat picks a named Codex account while System login is signed out", as
   expect(button("Force refresh")).toBeTruthy();
   type("Use the Work profile", "Describe a task or ask a question");
   act(() => {
-    pushReadiness?.({
+    pushSnapshot?.({
+      seq: ++snapSeq,
+      target_seq: snapSeq,
       harness_id: "claude-code",
       status: {
         id: "claude-code",
@@ -6015,15 +6106,30 @@ test("New Chat picks a named Codex account while System login is signed out", as
         status: "ready",
         usable: true,
       },
+      usage: null,
+      catalog: emptyCatalog,
+      paused: false,
+      removed: false,
     });
-    pushReadiness?.({ harness_id: "codex", status: null });
+    pushSnapshot?.({
+      seq: ++snapSeq,
+      target_seq: snapSeq,
+      harness_id: "codex",
+      status: null,
+      usage: null,
+      catalog: emptyCatalog,
+      paused: false,
+      removed: false,
+    });
   });
   expect(screen.getByRole("button", { name: "Account: Work" })).toBeTruthy();
   expect((button("Start Chat") as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(button("Start Chat"));
   expect(client.created).toHaveLength(0);
   act(() =>
-    pushReadiness?.({
+    pushSnapshot?.({
+      seq: ++snapSeq,
+      target_seq: snapSeq,
       harness_id: "codex",
       status: {
         id: "codex",
@@ -6031,6 +6137,10 @@ test("New Chat picks a named Codex account while System login is signed out", as
         status: "not_signed_in",
         usable: false,
       },
+      usage: null,
+      catalog: emptyCatalog,
+      paused: false,
+      removed: false,
     }),
   );
   fireEvent.click(button("Start Chat"));
@@ -6284,8 +6394,9 @@ test("a saved Chat recovers its original account and refocuses its draft", async
 test("saved Chat keeps account recovery and the draft blocked while readiness is invalidated for sign-in", async () => {
   const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
   const outcome = deferred<"canceled">();
-  let pushReadiness:
-    Parameters<NonNullable<ChatClient["onHarnessReadiness"]>>[0] | undefined;
+  let snapSeq = 0;
+  let pushSnapshot:
+    Parameters<NonNullable<ChatClient["onHarnessSnapshot"]>>[0] | undefined;
   const signedOut = {
     id: "codex",
     name: "Codex",
@@ -6299,8 +6410,8 @@ test("saved Chat keeps account recovery and the draft blocked while readiness is
     {
       wrapClient: (client) => ({
         ...client,
-        onHarnessReadiness: (listener) => {
-          pushReadiness = listener;
+        onHarnessSnapshot: (listener) => {
+          pushSnapshot = listener;
           return () => {};
         },
         trackCodexAccounts: async (ids) =>
@@ -6310,10 +6421,21 @@ test("saved Chat keeps account recovery and the draft blocked while readiness is
             status: signedOut,
           })),
         signInToCodex: (_attempt, progress) => {
-          pushReadiness?.({
+          pushSnapshot?.({
+            seq: ++snapSeq,
+            target_seq: snapSeq,
             harness_id: "codex",
             account_id: work.id,
             status: null,
+            usage: null,
+            catalog: {
+              options: null,
+              error: null,
+              stale: false,
+              version: null,
+            },
+            paused: false,
+            removed: false,
           });
           progress("browser_opened");
           return outcome.promise;
@@ -6338,9 +6460,16 @@ test("a restored Chat recovers its original Codex account and keeps the draft af
     name: "Work",
     can_restore: true,
   };
-  let pushReadiness:
-    Parameters<NonNullable<ChatClient["onHarnessReadiness"]>>[0] | undefined;
+  let snapSeq = 0;
+  let pushSnapshot:
+    Parameters<NonNullable<ChatClient["onHarnessSnapshot"]>>[0] | undefined;
   const pending = deferred<"different_account">();
+  const emptyCatalog = {
+    options: null,
+    error: null,
+    stale: false,
+    version: null,
+  };
   const removed = {
     harness_id: "codex",
     account_id: work.id,
@@ -6350,16 +6479,29 @@ test("a restored Chat recovers its original Codex account and keeps the draft af
   const signIn = vi
     .fn<ChatClient["signInToCodex"]>()
     .mockImplementationOnce((_attempt, progress) => {
-      pushReadiness?.({ ...removed, removed: false });
+      pushSnapshot?.({
+        seq: ++snapSeq,
+        target_seq: snapSeq,
+        ...removed,
+        removed: false,
+        usage: null,
+        catalog: emptyCatalog,
+        paused: false,
+      });
       progress("browser_opened");
       return pending.promise;
     })
     .mockResolvedValueOnce("signed_in");
   const checkAgain = vi.fn(async () => {
-    pushReadiness?.({
+    pushSnapshot?.({
+      seq: ++snapSeq,
+      target_seq: snapSeq,
       ...removed,
       removed: false,
       status: { id: "codex", name: "Codex", status: "ready", usable: true },
+      usage: null,
+      catalog: emptyCatalog,
+      paused: false,
     });
   });
   await open(
@@ -6368,8 +6510,8 @@ test("a restored Chat recovers its original Codex account and keeps the draft af
     {
       wrapClient: (client) => ({
         ...client,
-        onHarnessReadiness: (listener) => {
-          pushReadiness = listener;
+        onHarnessSnapshot: (listener) => {
+          pushSnapshot = listener;
           return () => {};
         },
         trackCodexAccounts: async () => [removed],
@@ -6402,7 +6544,14 @@ test("a restored Chat recovers its original Codex account and keeps the draft af
   expect(button("Cancel sign-in")).toHaveProperty("disabled", false);
   expect(button("Send")).toHaveProperty("disabled", true);
   await act(async () => {
-    pushReadiness?.(removed);
+    pushSnapshot?.({
+      seq: ++snapSeq,
+      target_seq: snapSeq,
+      ...removed,
+      usage: null,
+      catalog: emptyCatalog,
+      paused: false,
+    });
     pending.resolve("different_account");
   });
   expect(
@@ -6428,32 +6577,6 @@ test.each(["New Chat", "saved Chat"])(
       is_default: true,
       allowed: true,
     };
-    vi.spyOn(agentUsageClient, "cached").mockResolvedValue([
-      {
-        harness_id: harness.id,
-        usage: {
-          state: "reported",
-          identity: "system-account",
-          account: null,
-          plan: null,
-          read_at: Math.floor(Date.now() / 1000),
-          windows: [
-            {
-              label: "Weekly",
-              scope: "account",
-              used_percent: 25,
-              resets_at: null,
-            },
-            {
-              label: "Sonnet",
-              scope: { model: sonnet.resolved },
-              used_percent: 100,
-              resets_at: null,
-            },
-          ],
-        },
-      },
-    ]);
     const saved = one({
       id: "model-limit",
       title: "Review the changes",
@@ -6467,11 +6590,59 @@ test.each(["New Chat", "saved Chat"])(
         },
       },
     });
+    const claudeStatus = {
+      ...harness,
+      status: "ready" as const,
+      usable: true,
+      supports_usage: true,
+    };
     await open(view === "saved Chat" ? saved : [], undefined, {
       wrapClient: (client) => ({
         ...client,
-        harnesses: async () => [
-          { ...harness, status: "ready", usable: true, supports_usage: true },
+        harnesses: async () => [claudeStatus],
+        onHarnessSnapshot: () => () => {},
+        harnessSnapshots: async () => [
+          {
+            seq: 1,
+            target_seq: 1,
+            harness_id: harness.id,
+            status: claudeStatus,
+            usage: {
+              generation: 0,
+              usage: {
+                state: "reported",
+                identity: "system-account",
+                account: null,
+                plan: null,
+                read_at: Math.floor(Date.now() / 1000),
+                windows: [
+                  {
+                    label: "Weekly",
+                    scope: "account",
+                    used_percent: 25,
+                    resets_at: null,
+                  },
+                  {
+                    label: "Sonnet",
+                    scope: { model: sonnet.resolved },
+                    used_percent: 100,
+                    resets_at: null,
+                  },
+                ],
+              },
+            },
+            catalog: {
+              options: {
+                harness_id: harness.id,
+                models: [{ ...sonnet, efforts: [] }],
+              },
+              error: null,
+              stale: false,
+              version: null,
+            },
+            paused: false,
+            removed: false,
+          },
         ],
         harnessOptions: async () => ({
           harness_id: harness.id,
@@ -6538,7 +6709,11 @@ test("New Chat starts with the model and effort its picker shows, even when they
   });
   fireEvent.click(trigger);
   fireEvent.click(await screen.findByRole("radio", { name: /^GPT-5.5 Codex/ }));
-  fireEvent.click(await screen.findByRole("radio", { name: "Medium" }));
+  expect(
+    screen
+      .getByRole("slider", { name: "Effort" })
+      .getAttribute("aria-valuetext"),
+  ).toBe("Medium");
   type("Add a limiter", "Describe a task or ask a question");
   fireEvent.click(button("Start Chat"));
 
@@ -6586,7 +6761,9 @@ test("a Chat started in New Chat keeps its picks on the triggers until the sessi
     }),
   );
   fireEvent.click(await screen.findByRole("radio", { name: /^Sonnet 5/ }));
-  fireEvent.click(await screen.findByRole("radio", { name: "High" }));
+  fireEvent.keyDown(screen.getByRole("slider", { name: "Effort" }), {
+    key: "End",
+  });
   type("Add a limiter", "Describe a task or ask a question");
   fireEvent.click(button("Start Chat"));
 
@@ -6631,7 +6808,7 @@ test("the picker keeps the default and the latest models, moves between harnesse
 
   const codex = screen.getByRole("tab", { name: "Codex" });
   codex.focus();
-  fireEvent.keyDown(codex, { key: "ArrowLeft" });
+  fireEvent.keyDown(codex, { key: "ArrowUp" });
   const claude = screen.getByRole("tab", { name: "Claude Code" });
   expect(document.activeElement).toBe(claude);
   expect(claude.getAttribute("aria-selected")).toBe("true");
@@ -6672,7 +6849,7 @@ test("LIVE2-4: only the harness's default is tagged Default, and only once", asy
     name: /Default|Fable|Opus/,
   });
   expect(radios.map((radio) => radio.textContent)).toEqual([
-    "DefaultFor your toughest challenges",
+    "Default",
     "Fable 5.2",
     "Opus 5.5",
   ]);
@@ -7105,9 +7282,9 @@ test("a Chat's picker changes model on its own harness; a refusal is one dock li
   expect(
     await screen.findByText("Applies from your next message."),
   ).toBeTruthy();
-  // A Chat keeps its harness: only its own tab shows.
-  expect(screen.getByRole("tab", { name: "Claude Code" })).toBeTruthy();
-  expect(screen.queryByRole("tab", { name: "Codex" })).toBeNull();
+  // A Chat keeps its harness: no rail shows and search is scoped to this Chat's models.
+  expect(screen.queryByRole("tablist", { name: "Harness" })).toBeNull();
+  expect(screen.getByPlaceholderText("Search models…")).toBeTruthy();
   fireEvent.click(await screen.findByRole("radio", { name: /^Sonnet 5/ }));
   fireEvent.keyDown(document.activeElement ?? document.body, {
     key: "Escape",

@@ -40,7 +40,7 @@ import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { ChatUsageProblem } from "@/features/sync-status/AgentUsageSummary";
-import { useTrackedCodexAccounts } from "@/features/settings/agent-checks";
+import { useTrackedCodexAccounts } from "@/features/chats/harness-store";
 import {
   FailureAlert,
   FailureDetails,
@@ -2908,6 +2908,7 @@ function Conversation({
                           chat={editingBranch ? branchChat : chat}
                           inputRef={messageBox}
                           openers={openers}
+                          shortcutActive={visible && !inspectorMaximized}
                           onChange={changeSettingFromComposer}
                         />
                       }
@@ -4028,6 +4029,9 @@ export const ChatDetail = memo(function ChatDetail({
               {!heading && chat && (
                 <HarnessMark
                   harness={chat.harness.id}
+                  {...(chat.harness.mark_id && {
+                    markId: chat.harness.mark_id,
+                  })}
                   name={chat.harness.name}
                   className="chat-head-mark"
                 />

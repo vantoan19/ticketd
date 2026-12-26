@@ -12,6 +12,106 @@ use super::{CodexAdapter, CodexSignIn, runtime};
 use crate::LoginState;
 
 type Revisions = HashMap<PathBuf, Weak<RwLock<u64>>>;
+type Coordinators = HashMap<PathBuf, Weak<SignInCoordinator>>;
+
+#[derive(Default)]
+struct SignInCoordinator {
+    active_ids: Mutex<HashSet<Uuid>>,
+    reserved_names: Mutex<HashMap<String, Uuid>>,
+    account_locks: Mutex<HashMap<Uuid, Weak<tokio::sync::Mutex<()>>>>,
+}
+
+impl SignInCoordinator {
+    fn for_root(root: &Path) -> io::Result<Arc<Self>> {
+        static COORDINATORS: OnceLock<Mutex<Coordinators>> = OnceLock::new();
+        let canonical = root.canonicalize()?;
+        let mut map = COORDINATORS
+            .get_or_init(Mutex::default)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        map.retain(|_, coordinator| coordinator.strong_count() > 0);
+        let entry = map.entry(canonical).or_default();
+        if let Some(existing) = entry.upgrade() {
+            return Ok(existing);
+        }
+        let coordinator = Arc::new(Self::default());
+        *entry = Arc::downgrade(&coordinator);
+        Ok(coordinator)
+    }
+
+    fn account_lock(&self, id: Uuid) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self
+            .account_locks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        locks.retain(|_, lock| lock.strong_count() > 0);
+        if let Some(existing) = locks.get(&id).and_then(Weak::upgrade) {
+            return existing;
+        }
+        let lock = Arc::new(tokio::sync::Mutex::new(()));
+        locks.insert(id, Arc::downgrade(&lock));
+        lock
+    }
+
+    fn is_active(&self, id: Uuid) -> bool {
+        self.active_ids
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&id)
+    }
+
+    fn reserve(
+        self: &Arc<Self>,
+        id: Uuid,
+        name_key: Option<String>,
+    ) -> Result<ActiveSignInGuard, CodexSignIn> {
+        if let Some(key) = &name_key {
+            let mut names = self
+                .reserved_names
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if names.contains_key(key) {
+                return Err(CodexSignIn::NameInUse);
+            }
+            names.insert(key.clone(), id);
+        }
+        self.active_ids
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id);
+        Ok(ActiveSignInGuard {
+            coordinator: Arc::clone(self),
+            id,
+            name_key,
+        })
+    }
+}
+
+struct ActiveSignInGuard {
+    coordinator: Arc<SignInCoordinator>,
+    id: Uuid,
+    name_key: Option<String>,
+}
+
+impl Drop for ActiveSignInGuard {
+    fn drop(&mut self) {
+        self.coordinator
+            .active_ids
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.id);
+        if let Some(key) = &self.name_key {
+            let mut names = self
+                .coordinator
+                .reserved_names
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if names.get(key) == Some(&self.id) {
+                names.remove(key);
+            }
+        }
+    }
+}
 
 /// The device-local account catalog. Codex owns everything under each home.
 #[derive(Debug, Clone)]
@@ -119,7 +219,7 @@ impl CodexAccounts {
 
     pub fn set_default(&self, id: Option<Uuid>) -> io::Result<()> {
         std::fs::create_dir_all(&self.root)?;
-        let _catalog = self.lock_catalog()?;
+        let _catalog = self.lock_catalog_brief()?;
         if let Some(id) = id
             && self.get(id)?.is_none()
         {
@@ -155,6 +255,50 @@ impl CodexAccounts {
         Ok(file)
     }
 
+    // Brief retry loop for short metadata reads/writes so concurrent operations
+    // do not spuriously fail with WouldBlock.
+    fn lock_catalog_brief(&self) -> io::Result<std::fs::File> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(50);
+        loop {
+            match self.lock_catalog() {
+                Ok(file) => return Ok(file),
+                Err(error)
+                    if error.kind() == ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    async fn lock_catalog_brief_async(&self) -> io::Result<std::fs::File> {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(50);
+        loop {
+            match self.lock_catalog() {
+                Ok(file) => return Ok(file),
+                Err(error)
+                    if error.kind() == ErrorKind::WouldBlock
+                        && tokio::time::Instant::now() < deadline =>
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    fn staging_is_locked(dir: &Path) -> bool {
+        let path = dir.join("staging.lock");
+        let file = match std::fs::File::options().read(true).write(true).open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::NotFound => return false,
+            Err(_) => return true,
+        };
+        file.try_lock().is_err()
+    }
+
     pub fn remove(&self, id: Uuid) -> io::Result<()> {
         self.remove_files(id, false)
     }
@@ -168,7 +312,7 @@ impl CodexAccounts {
         if !self.root.try_exists()? {
             return Ok(());
         }
-        let _catalog = self.lock_catalog()?;
+        let _catalog = self.lock_catalog_brief()?;
         let revision = self.revision(id)?;
         let mut revision = revision
             .try_write()
@@ -191,6 +335,12 @@ impl CodexAccounts {
                 ));
             }
             Err(error) if error.kind() == ErrorKind::NotFound && cleanup_only => {
+                if Self::staging_is_locked(&dir) {
+                    return Err(io::Error::new(
+                        ErrorKind::WouldBlock,
+                        "The Codex account is busy",
+                    ));
+                }
                 discard_unpublished(&dir)?;
                 return Ok(());
             }
@@ -207,6 +357,7 @@ impl CodexAccounts {
             Err(error) => return Err(error),
         }
         self.clear_default_if_matches(id)?;
+        super::warm::WarmPool::evict_home_on_drop(&dir.join("home"));
         match safe_directory(&dir) {
             Ok(()) => std::fs::remove_dir_all(dir)?,
             Err(error) if error.kind() == ErrorKind::NotFound => {}
@@ -227,6 +378,7 @@ impl CodexAccounts {
             Err(error) if error.kind() == ErrorKind::WouldBlock => None,
             Err(error) => return Err(error),
         };
+        let coordinator = SignInCoordinator::for_root(&self.root).ok();
         let mut ids = HashSet::new();
         for entry in entries {
             let entry = entry?;
@@ -242,6 +394,8 @@ impl CodexAccounts {
                 && name == id.to_string()
                 && entry.file_type()?.is_dir()
                 && !entry_exists(&entry.path().join("name"))?
+                && !coordinator.as_ref().is_some_and(|c| c.is_active(id))
+                && !Self::staging_is_locked(&entry.path())
             {
                 ids.insert(id);
             }
@@ -296,6 +450,18 @@ impl CodexAccounts {
         mut cancel: oneshot::Receiver<()>,
         open_browser: impl FnOnce(&str) -> bool,
     ) -> CodexSignIn {
+        let Ok(coordinator) = SignInCoordinator::for_root(&self.root) else {
+            return CodexSignIn::Unavailable;
+        };
+        let account_lock = coordinator.account_lock(id);
+        let _account_guard = tokio::select! {
+            biased;
+            _ = &mut cancel => return CodexSignIn::Canceled,
+            guard = account_lock.lock() => guard,
+        };
+        let Ok(_active) = coordinator.reserve(id, None) else {
+            return CodexSignIn::Unavailable;
+        };
         let Ok(revision) = self.revision(id) else {
             return CodexSignIn::Unavailable;
         };
@@ -304,19 +470,23 @@ impl CodexAccounts {
             _ = &mut cancel => return CodexSignIn::Canceled,
             guard = revision.write() => guard,
         };
-        let Ok(_catalog) = self.lock_catalog() else {
-            return CodexSignIn::Unavailable;
-        };
-        if !self.get(id).is_ok_and(|account| account.is_some()) {
-            return CodexSignIn::Unavailable;
-        }
-        let Ok(home) = self.home(id) else {
-            return CodexSignIn::Unavailable;
+        // Hold catalog.lock only briefly to validate metadata and read home/identity.
+        let (home, expected) = {
+            let Ok(_catalog) = self.lock_catalog_brief_async().await else {
+                return CodexSignIn::Unavailable;
+            };
+            if !self.get(id).is_ok_and(|account| account.is_some()) {
+                return CodexSignIn::Unavailable;
+            }
+            let Ok(home) = self.home(id) else {
+                return CodexSignIn::Unavailable;
+            };
+            let Ok(expected) = self.identity(id) else {
+                return CodexSignIn::VerificationFailed;
+            };
+            (home, expected)
         };
         let adapter = adapter.with_home(home);
-        let Ok(expected) = self.identity(id) else {
-            return CodexSignIn::VerificationFailed;
-        };
         let executable = match adapter.named_executable().await {
             Ok(path) => path,
             Err(reason) => return reason,
@@ -438,25 +608,27 @@ impl CodexAccounts {
             return Ok(CodexSignIn::NameInUse);
         }
         std::fs::create_dir_all(&self.root)?;
-        let _catalog = self.lock_catalog()?;
+        let coordinator = SignInCoordinator::for_root(&self.root)?;
         let id = restore.map_or_else(Uuid::new_v4, |saved| saved.id);
-        let dir = self.root.canonicalize()?.join(id.to_string());
-        if restore.is_some()
-            && (entry_exists(&self.root.join(format!("removed-{id}")))?
-                || !discard_unpublished(&dir)?)
-        {
-            return Ok(CodexSignIn::Unavailable);
-        }
-        let names: HashSet<_> = self
-            .list()?
-            .iter()
-            .map(|account| label(&account.name))
-            .collect();
-        let mut local_name = name.to_owned();
-        if names.contains(&key) {
-            if restore.is_none() {
-                return Ok(CodexSignIn::NameInUse);
+        let account_lock = restore.map(|_| coordinator.account_lock(id));
+        let _account_guard = if let Some(lock) = &account_lock {
+            Some(tokio::select! {
+                biased;
+                _ = &mut cancel => return Ok(CodexSignIn::Canceled),
+                guard = lock.lock() => guard,
+            })
+        } else {
+            None
+        };
+        let _active = match coordinator.reserve(id, restore.is_none().then(|| key.clone())) {
+            Ok(guard) => guard,
+            Err(outcome) => return Ok(outcome),
+        };
+        let disambiguate = |existing: &HashSet<String>, base: &str| -> Option<String> {
+            if !existing.contains(&key) {
+                return Some(base.to_owned());
             }
+            restore?;
             // The backup's label is fixed. Preserve the profile ID and disambiguate only on this device.
             let mut index = 1;
             loop {
@@ -465,39 +637,80 @@ impl CodexAccounts {
                 } else {
                     format!(" (restored {index})")
                 };
-                let prefix: String = name.chars().take(80 - suffix.len()).collect();
-                local_name = format!("{}{suffix}", prefix.trim_end());
-                if !names.contains(&label(&local_name)) {
-                    break;
+                let prefix: String = base.chars().take(80 - suffix.len()).collect();
+                let candidate = format!("{}{suffix}", prefix.trim_end());
+                if !existing.contains(&label(&candidate)) {
+                    return Some(candidate);
                 }
                 index += 1;
             }
-        }
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
-        }
-        #[cfg(not(unix))]
-        std::fs::create_dir(&dir)?;
-        let mut pending = PendingAccount {
-            dir,
-            published: false,
         };
-        let dir = &pending.dir;
-        std::fs::create_dir(dir.join("home"))?;
+        // Phase 1: briefly lock catalog to validate uniqueness and stage the directory.
+        let (mut pending, mut staging_lock, home) = {
+            let _catalog = self.lock_catalog_brief_async().await?;
+            let dir = self.root.canonicalize()?.join(id.to_string());
+            if restore.is_some()
+                && (entry_exists(&self.root.join(format!("removed-{id}")))?
+                    || !discard_unpublished(&dir)?)
+            {
+                return Ok(CodexSignIn::Unavailable);
+            }
+            let names: HashSet<_> = self
+                .list()?
+                .iter()
+                .map(|account| label(&account.name))
+                .collect();
+            if disambiguate(&names, name).is_none() {
+                return Ok(CodexSignIn::NameInUse);
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+            }
+            #[cfg(not(unix))]
+            std::fs::create_dir(&dir)?;
+            // Declaration order ensures staging_lock drops BEFORE PendingAccount removes dir.
+            let pending = PendingAccount {
+                dir: dir.clone(),
+                published: false,
+            };
+            let staging_file = std::fs::File::options()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(dir.join("staging.lock"))?;
+            staging_file.try_lock()?;
+            std::fs::create_dir(dir.join("home"))?;
+            let home = self.home(id)?;
+            (pending, Some(staging_file), home)
+        };
+        // Phase 2: run browser OAuth without holding catalog.lock.
         let (outcome, identity) = adapter
             .clone()
-            .with_home(self.home(id)?)
+            .with_home(home)
             .sign_in_with_identity(&mut cancel, open_browser)
             .await;
+        // Phase 3: briefly lock catalog to verify uniqueness and atomically publish.
         if let Some(identity) = identity {
             if let Some(saved) = restore
                 && saved.recovery.as_deref() != Some(&recovery_proof(id, &identity))
             {
                 return Ok(CodexSignIn::DifferentAccount);
             }
+            let _catalog = self.lock_catalog_brief_async().await?;
+            if restore.is_some() && entry_exists(&self.root.join(format!("removed-{id}")))? {
+                return Ok(CodexSignIn::Unavailable);
+            }
+            let names: HashSet<_> = self
+                .list()?
+                .iter()
+                .map(|account| label(&account.name))
+                .collect();
+            let Some(local_name) = disambiguate(&names, name) else {
+                return Ok(CodexSignIn::NameInUse);
+            };
+            let dir = &pending.dir;
             std::fs::write(dir.join("identity"), identity)?;
             // A reader sees either a complete name or the still-unpublished profile.
             let mut file = std::fs::File::create_new(dir.join("pending-name"))?;
@@ -515,6 +728,8 @@ impl CodexAccounts {
             }
             std::fs::rename(dir.join("pending-name"), dir.join("name"))?;
             pending.published = true;
+            drop(staging_lock.take());
+            let _ = std::fs::remove_file(dir.join("staging.lock"));
         }
         Ok(outcome)
     }
@@ -534,7 +749,7 @@ fn discard_unpublished(dir: &Path) -> io::Result<bool> {
         return Ok(true);
     }
     safe_directory(dir)?;
-    if entry_exists(&dir.join("name"))? {
+    if entry_exists(&dir.join("name"))? || CodexAccounts::staging_is_locked(dir) {
         return Ok(false);
     }
     std::fs::remove_dir_all(dir)?;

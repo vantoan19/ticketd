@@ -650,6 +650,8 @@ pub(crate) struct Supervisor {
     views: Views,
     workspace_generation: u64,
     adapter: Option<Arc<dyn HarnessAdapter>>,
+    harness_target: Option<crate::HarnessTarget>,
+    monitor: Arc<crate::HarnessMonitor>,
     context: Option<ContextSource>,
     addressing: Option<AddressSource>,
     /// The section versions the running turn was started with.
@@ -780,12 +782,15 @@ pub(crate) struct Sources {
 }
 
 impl Supervisor {
+    // Passing the host's core dependencies individually keeps `Supervisor`'s boundary explicit.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn spawn(
         chat: &Chat,
         persistence: Arc<Persistence>,
         adapter: Option<Arc<dyn HarnessAdapter>>,
         sources: Sources,
         board: Arc<Board>,
+        monitor: Arc<crate::HarnessMonitor>,
         unattended: Option<Arc<UnattendedChat>>,
         lifecycle: Arc<HostLifecycle>,
     ) -> CommandSender {
@@ -795,6 +800,7 @@ impl Supervisor {
             adapter,
             sources.context,
             board,
+            monitor,
             unattended,
             lifecycle,
         );
@@ -804,12 +810,15 @@ impl Supervisor {
         sender
     }
 
+    // Matches `Supervisor::spawn`; dependencies are already owned by `ChatHost`.
+    #[allow(clippy::too_many_arguments)]
     fn new(
         chat: &Chat,
         persistence: Arc<Persistence>,
         adapter: Option<Arc<dyn HarnessAdapter>>,
         context: Option<ContextSource>,
         board: Arc<Board>,
+        monitor: Arc<crate::HarnessMonitor>,
         unattended: Option<Arc<UnattendedChat>>,
         lifecycle: Arc<HostLifecycle>,
     ) -> (Self, CommandSender) {
@@ -825,6 +834,10 @@ impl Supervisor {
                 .as_ref()
                 .map(|unattended| unattended.settings.run_id.as_str()),
         );
+        let harness_target = adapter.as_ref().map(|adapter| crate::HarnessTarget {
+            harness_id: adapter.harness().key.as_str(),
+            profile_id: chat.codex_account.as_ref().map(|account| account.id),
+        });
         let supervisor = Self {
             span,
             chat_id: chat.id.clone(),
@@ -836,6 +849,8 @@ impl Supervisor {
             views: Views::new(),
             workspace_generation: lifecycle.workspace_generation(),
             adapter,
+            harness_target,
+            monitor,
             context,
             addressing: None,
             turn_context: Vec::new(),
@@ -5292,6 +5307,11 @@ impl Supervisor {
                     });
                 }
             }
+            EventKind::RateLimitsUpdated(update) => {
+                if let Some(target) = self.harness_target {
+                    self.monitor.ingest_live_rate_limits(target, update);
+                }
+            }
             EventKind::Compacted => {
                 if let Some(runtime) = &mut self.runtime {
                     let at = Some(now_millis());
@@ -6609,12 +6629,17 @@ mod tests {
             reader,
             store,
         );
+        let monitor = Arc::new(crate::HarnessMonitor::new(
+            Vec::new(),
+            crate::cli::Locator::shared(),
+        ));
         let (supervisor, _) = Supervisor::new(
             &chat,
             persistence,
             Some(Arc::new(fake)),
             None,
             Arc::new(Board::new()),
+            monitor,
             None,
             lifecycle,
         );

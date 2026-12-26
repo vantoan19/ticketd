@@ -593,6 +593,12 @@ pub(crate) fn brief(kind: &EventKind) -> String {
                 .collect::<Vec<_>>(),
             usage.compacts_at
         ),
+        EventKind::RateLimitsUpdated(update) => format!(
+            "rate_limits {:?} replaces={} windows={}",
+            update.status,
+            update.replaces_all,
+            update.windows.len()
+        ),
         EventKind::Compacted => "compacted".to_owned(),
         EventKind::CommandsListed(commands) => format!(
             "commands {}",

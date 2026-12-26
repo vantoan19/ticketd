@@ -7,7 +7,7 @@ import {
   namedAccountAgent,
   useAgentChecks,
   useTrackedCodexAccounts,
-} from "@/features/settings/agent-checks";
+} from "@/features/chats/harness-store";
 import { agentLine } from "@/features/settings/agents";
 import { ago } from "@/features/tickets/ticket-source";
 import {

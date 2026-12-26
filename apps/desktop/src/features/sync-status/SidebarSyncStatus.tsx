@@ -1,7 +1,7 @@
 import { useContext, useState } from "react";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { useSyncStatus } from "@/features/sync/sync-status";
-import { useAgentChecks } from "@/features/settings/agent-checks";
+import { useAgentChecks } from "@/features/chats/harness-store";
 import { useAgentSyncRows } from "./AgentSyncRows";
 import { useBackupsSyncRow } from "./BackupsSyncRow";
 import { useSourceSyncRows } from "./SourceSyncRows";

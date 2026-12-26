@@ -1779,60 +1779,93 @@ button.web-source-pill {
   justify-content: space-between;
   gap: 8px;
 }
-/* Normally only the model list scrolls (CH-18). When the controls and a
-   model row cannot fit, scroll the picker as well, inside the popover. */
+/* Variant D (Minimal Notched Track) picker layout: top 38px search bar,
+   optional 44px left icon rail, fixed 216px single-line model pane,
+   44px effort slider bar, and 30px transparent hairline usage strip. */
 .chat-picker {
   display: flex;
   flex-direction: column;
   gap: 0;
   max-height: var(--radix-popover-content-available-height);
-  overflow-y: auto;
+  overflow: hidden;
 }
-.chat-picker-left {
+.chat-picker-search {
   display: flex;
   flex: none;
   align-items: center;
   gap: 8px;
-  height: 40px;
-  padding: 0 8px 0 16px;
+  height: 38px;
+  padding: 0 8px 0 12px;
 }
-.chat-picker-left > span {
-  flex: auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.chat-picker-head {
+.chat-picker-search-icon {
   flex: none;
-  padding: 8px;
 }
-.chat-picker-head:has(> [data-variant="plain"]) {
-  padding: 8px 16px;
+.chat-picker-search > input.chat-picker-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  border: 0;
+  padding: 0 2px;
 }
-/* S2 (T-UB713): Harness tabs keep one strip without inline status prose
-   so narrow 3-up segments never clip mid-phrase. Unready harnesses show a
-   persistent 6px caution dot and move prose into the active panel alert. */
-.chat-picker
-  [data-slot="segmented-control"]:not([data-variant="plain"])
-  > :is([role="tab"], [role="radio"]) {
+.chat-picker-search-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+}
+.chat-picker-split {
+  display: flex;
+  min-height: 0;
+  overflow: hidden;
+}
+.chat-picker-split:not(:has(> .chat-picker-body > [data-slot="alert"])) {
+  height: 216px;
+}
+.chat-picker-rail {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
   gap: 4px;
-  padding-inline: 4px;
+  width: 44px;
+  padding: 6px 0;
+  overflow-y: auto;
+}
+.chat-picker-rail-tab {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  padding: 0;
+}
+.chat-picker-rail-tab > .harness-mark,
+.chat-picker-rail-tab > .harness-mark > svg {
+  width: 16px;
+  height: 16px;
+}
+.chat-picker-rail-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: inline-flex;
+}
+.chat-picker-rail-match-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 4px;
+  height: 4px;
 }
 /* Keep the model list stable while probing. Sign-in notices use their content height. */
 [data-chat-harness-picker] {
   max-width: var(--radix-popover-content-available-width);
-}
-[data-chat-harness-picker]:not([data-compact-harness-picker])
-  .chat-picker-head
-  [role="tablist"]:not([data-variant="plain"]) {
-  height: 32px;
-}
-[data-chat-harness-picker]:not([data-compact-harness-picker])
-  .chat-picker-head
-  [role="tablist"]:not([data-variant="plain"])
-  > [role="tab"] {
-  height: 28px;
 }
 [data-chat-harness-picker] [data-slot="alert"] {
   gap: 12px;
@@ -1848,15 +1881,6 @@ button.web-source-pill {
 [data-chat-harness-picker] [data-slot="alert-actions"][data-layout="footer"] {
   margin-top: 0;
   padding-block: 8px;
-}
-[data-chat-harness-picker] .chat-picker-head [role="tab"] > .harness-mark,
-[data-chat-harness-picker]
-  .chat-picker-head
-  [role="tab"]
-  > .harness-mark
-  > svg {
-  width: 13px;
-  height: 13px;
 }
 [data-chat-harness-picker]
   [data-slot="alert-title"]
@@ -1878,16 +1902,13 @@ button.web-source-pill {
 [data-compact-harness-picker] {
   max-width: var(--radix-popover-content-available-width);
 }
-
 [data-compact-harness-picker],
 [data-compact-harness-picker] .chat-picker {
   overflow: hidden;
 }
-
 [data-compact-harness-picker] .chat-picker-body {
   overflow: hidden auto;
 }
-
 /* Keep the notice actions visible while its explanatory content scrolls. */
 .chat-picker-body > [data-slot="alert"]:has(> .chat-harness-notice-content) {
   flex: 1 1 auto;
@@ -1900,134 +1921,202 @@ button.web-source-pill {
   flex: none;
   margin-inline: 0;
 }
-
-[data-compact-harness-picker] .chat-picker-models {
-  flex: none;
-  overflow-y: visible;
-}
-
-[data-compact-harness-picker]
-  .chat-picker-head
-  [role="tablist"]:not([data-variant="plain"]) {
-  grid-auto-flow: row;
-  height: auto;
-}
-
-[data-compact-harness-picker] .chat-picker-head [role="tab"] {
-  height: auto;
-  justify-content: flex-start;
-}
-@media (pointer: fine) {
-  [data-compact-harness-picker] .chat-picker-head [role="tab"] {
-    min-height: 28px;
-  }
-}
-
-[data-compact-harness-picker] .chat-picker-harness-name {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
 [data-compact-harness-picker] .harness-cmd-box {
   flex-wrap: wrap;
 }
-
 [data-compact-harness-picker] .harness-cmd-box > code {
   flex-basis: 100%;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-
 .chat-picker-body {
   display: flex;
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 0;
+  min-width: 0;
   min-height: 0;
-}
-.chat-picker[data-switch] .chat-picker-body:not(:has(> [data-slot="alert"])) {
-  height: 348px;
+  overflow: hidden;
 }
 .chat-picker-models {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 2px;
-  min-height: 48px;
-  padding: 0 8px 8px;
+  gap: 0;
+  min-width: 0;
+  min-height: 0;
+  padding: 6px;
   overflow-y: auto;
 }
 .chat-picker-model-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
 }
-.chat-picker-models > [data-slot="button"] {
-  flex: none;
-  align-self: flex-start;
-}
-.chat-picker-skeleton-model {
-  flex: none;
-  height: 40px;
-  margin: 0 8px;
-}
-.chat-picker-skeleton-row {
-  height: 28px;
-}
-.chat-picker-model {
+.chat-picker-model,
+.chat-picker-more {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 6px 8px;
-}
-.chat-picker-model-line {
-  display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
+  width: 100%;
+  height: 34px;
+  min-height: 34px;
+  border: 0;
+  padding: 0 10px;
 }
-.chat-picker-model-line > svg {
+.chat-picker-model-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-picker-model-meta {
+  flex: none;
+  margin-left: auto;
+  white-space: nowrap;
+}
+.chat-picker-model-check {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+}
+.chat-picker-model-check[data-push] {
+  margin-left: auto;
+}
+.chat-picker-more-chev {
+  flex: none;
   width: 14px;
   height: 14px;
   margin-left: auto;
 }
-/* Effort sits above the models. Its segments share the
-   width and never push past the popover's edge. */
+.chat-picker-empty {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 16px;
+  text-align: center;
+}
+.chat-picker-empty-note {
+  padding: 6px 10px;
+}
+.chat-picker-skeleton-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+}
+.chat-picker-skeleton-model {
+  display: block;
+  flex: none;
+  height: 22px;
+}
+.chat-picker-skeleton-effort {
+  display: block;
+  flex: 1 1 auto;
+  height: 18px;
+}
 .chat-picker-effort {
   display: flex;
   flex: none;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 16px;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 12px;
 }
-.chat-picker-effort > [data-slot="segmented-control"] {
+.chat-picker-effort-word {
   display: grid;
+  flex: none;
+  align-items: center;
+  min-width: 60px;
+}
+.chat-picker-effort-word > span {
+  grid-area: 1 / 1;
+}
+.chat-picker-effort-sizer {
+  visibility: hidden;
+  pointer-events: none;
+}
+.chat-picker-effort-track {
+  position: relative;
+  flex: 1 1 auto;
   min-width: 0;
+  height: 28px;
+  touch-action: none;
+  user-select: none;
 }
-@media (max-width: 340px) {
-  .chat-picker-effort > [data-slot="segmented-control"] {
-    grid-auto-columns: auto;
-  }
-  .chat-picker
-    .chat-picker-effort
-    > [data-slot="segmented-control"]
-    > [role="radio"] {
-    padding-inline: 1px;
-  }
+.chat-picker-effort-capsule {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  left: 0;
+  height: 6px;
+  transform: translateY(-50%);
 }
-@media (max-width: 340px) and (pointer: coarse) {
-  .chat-picker-effort > [data-slot="segmented-control"] {
-    grid-auto-flow: row;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    height: auto;
-  }
+.chat-picker-effort-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
 }
-.chat-picker-body > .chat-picker-label {
+.chat-picker-effort-tick {
+  position: absolute;
+  top: 50%;
+  width: 2px;
+  height: 4px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.chat-picker-effort-thumb {
+  position: absolute;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.chat-picker-footer {
+  display: flex;
   flex: none;
-  padding: 12px 16px 4px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+  padding: 4px 12px;
 }
-.chat-picker-body > .chat-picker-note {
+.chat-picker-footer-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-picker-footer-dot,
+.chat-control-usage-dot {
+  display: inline-block;
   flex: none;
-  padding: 10px 16px 12px;
+  width: 6px;
+  height: 6px;
+}
+.chat-picker-footer-version {
+  flex: none;
+}
+.chat-picker-usage-link {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  border: 0;
+  padding: 2px 4px;
+  white-space: nowrap;
 }
 /* A trigger whose change waits for the turn to end: a small clock, with what
    applies next in its tooltip; the value itself is never squeezed (CH-19). */

@@ -4,7 +4,7 @@
 //! Everything here is synchronous and runs on the protocol reader in arrival order.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
 use tokio::time::Instant;
@@ -12,11 +12,12 @@ use tokio::time::Instant;
 use crate::runtime::RuntimeState;
 use crate::{
     ApprovalDecision, BackgroundTaskStopper, DeliveryEvidence, EventKind, HarnessCommand,
-    InteractionAnswer, InteractionKind, InteractionRequest, InteractionResolution, NativeItemId,
-    NativeRequestId, NativeSessionId, NativeSubAgentId, NativeTurnId, NoticeKind, Problem,
-    ProblemKind, ProviderDetail, Question, QuestionOption, Refusal, SettingKey, SubAgentOutcome,
-    SubAgentStart, SubAgentStopper, SubmissionId, ToolStatus, TurnEvidence, TurnOrigin,
-    TurnOutcome, TurnStarter, reset_time,
+    InteractionAnswer, InteractionKind, InteractionRequest, InteractionResolution,
+    LiveRateLimitUpdate, LiveUsageWindow, NativeItemId, NativeRequestId, NativeSessionId,
+    NativeSubAgentId, NativeTurnId, NoticeKind, Problem, ProblemKind, ProviderDetail, Question,
+    QuestionOption, RateLimitStatus, Refusal, SettingKey, SubAgentOutcome, SubAgentStart,
+    SubAgentStopper, SubmissionId, ToolStatus, TurnEvidence, TurnOrigin, TurnOutcome, TurnStarter,
+    UsageScope, reset_time,
 };
 
 use super::background::{Polls, Tasks};
@@ -458,8 +459,8 @@ impl Session {
             }
             "input_rejected" => self.input_rejected(event, &mut events),
             "turn_result" => self.turn_result(event, &mut events),
-            // The bridge passes rate-limit changes through as they are. They are kept
-            // for the failure they explain and are not shown as unknown traffic.
+            "rate_limit" => self.rate_limit(event, &mut events),
+            // Legacy bridge fallback: keep `resetsAt` for rejected-limit diagnostics.
             "sdk_message_unmapped" if text(event, "sdk_type") == Some("rate_limit_event") => {
                 let info = text(event, "json")
                     .and_then(|json| serde_json::from_str::<Value>(json).ok())
@@ -479,6 +480,48 @@ impl Session {
             _ => return None,
         }
         Some((events, decline))
+    }
+
+    fn rate_limit(&mut self, event: &Value, events: &mut Vec<EventKind>) {
+        let status = match text(event, "status") {
+            Some("allowed") => Some(RateLimitStatus::Allowed),
+            Some("allowed_warning") => Some(RateLimitStatus::Warning),
+            Some("rejected") => Some(RateLimitStatus::Rejected),
+            _ => None,
+        };
+        let raw_reset = &event["resets_at"];
+        let resets_at = reset_time(raw_reset).and_then(|s| u64::try_from(s).ok());
+        self.limit_resets_at = (status == Some(RateLimitStatus::Rejected))
+            .then(|| reset_time(raw_reset))
+            .flatten();
+        let window_meta = match text(event, "rate_limit_type") {
+            Some("five_hour") => Some(("Session", Some(UsageScope::Account))),
+            Some("seven_day") => Some(("Weekly", Some(UsageScope::Account))),
+            Some("seven_day_opus") => Some(("Opus weekly", Some(UsageScope::Model(None)))),
+            Some("seven_day_sonnet") => Some(("Sonnet weekly", Some(UsageScope::Model(None)))),
+            _ => None,
+        };
+        // SDKRateLimitInfo.utilization is documented as a 0.0..=1.0 fraction.
+        let used_percent_x100 = event["utilization"].as_f64().and_then(|u| {
+            (u.is_finite() && (0.0..=1.0).contains(&u))
+                .then(|| LiveUsageWindow::from_percent(u * 100.0))
+                .flatten()
+        });
+        if let Some((label, scope)) = window_meta
+            && let Ok(observed_at) = SystemTime::now().duration_since(UNIX_EPOCH)
+        {
+            events.push(EventKind::RateLimitsUpdated(LiveRateLimitUpdate {
+                status,
+                replaces_all: false,
+                windows: vec![LiveUsageWindow {
+                    label: label.to_owned(),
+                    used_percent_x100,
+                    resets_at,
+                    scope,
+                }],
+                observed_at: observed_at.as_secs(),
+            }));
+        }
     }
 
     fn session_info(&mut self, event: &Value, events: &mut Vec<EventKind>) {

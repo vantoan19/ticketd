@@ -1,7 +1,9 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use ticketd_chat_host::{OpenRequest, OpenedRuntime, Problem};
+use ticketd_chat_host::{
+    HarnessTarget, OpenRequest, OpenedRuntime, Problem, READINESS_RETRY_DELAY, TargetState,
+};
 use ticketd_core::harnesses::{CLAUDE_CODE, CODEX};
 use ticketd_core::{Workspace, WorkspaceSession};
 use tokio::sync::mpsc;
@@ -16,26 +18,32 @@ fn running_profiles_retry_a_failed_chat_read_and_ignore_deleted_chats() {
     let new = Uuid::new_v4();
     let mut live = LiveProfiles {
         chats: HashSet::from(["current".to_owned()]),
-        profiles: HashSet::from([current]),
+        profiles: HashMap::from([("codex", HashSet::from([current]))]),
     };
     let running = HashSet::from(["current".to_owned(), "new".to_owned(), "deleted".to_owned()]);
     let refreshed = live.refresh(running.clone(), |id| match id {
-        "current" => Ok(Some(current)),
+        "current" => Ok(Some(("codex", current))),
         "new" => Err(ticketd_core::Error::NoDataDirectory),
         _ => Err(ticketd_core::Error::ChatNotFound(id.to_owned())),
     });
     assert!(!refreshed);
     assert_eq!(live.chats, HashSet::from(["current".to_owned()]));
-    assert_eq!(live.profiles, HashSet::from([current]));
+    assert_eq!(
+        live.profiles,
+        HashMap::from([("codex", HashSet::from([current]))])
+    );
 
     let refreshed = live.refresh(running.clone(), |id| match id {
-        "current" => Ok(Some(current)),
-        "new" => Ok(Some(new)),
+        "current" => Ok(Some(("codex", current))),
+        "new" => Ok(Some(("codex", new))),
         _ => Err(ticketd_core::Error::ChatNotFound(id.to_owned())),
     });
     assert!(refreshed);
     assert_eq!(live.chats, running);
-    assert_eq!(live.profiles, HashSet::from([current, new]));
+    assert_eq!(
+        live.profiles,
+        HashMap::from([("codex", HashSet::from([current, new]))])
+    );
 }
 
 struct ControlledAdapter {
@@ -122,7 +130,8 @@ async fn two_probes(
 #[tokio::test]
 async fn publishes_independent_results_and_shares_one_post_click_follow_up() {
     let (_dir, chats, mut probes) = fixture();
-    let mut updates = chats.subscribe_readiness();
+    let host = chats.host().unwrap();
+    let mut updates = host.monitor().subscribe();
     let first = check(&chats, false);
     let second = check(&chats, false);
     let (codex, claude) = two_probes(&mut probes).await;
@@ -130,8 +139,11 @@ async fn publishes_independent_results_and_shares_one_post_click_follow_up() {
     claude.send(Inspection::NotInstalled).unwrap();
     loop {
         let update = updates.recv().await.unwrap();
-        if update.harness_id == "claude-code" {
-            assert_eq!(update.status.unwrap().status, HarnessState::NotInstalled);
+        if update.target.harness_id == "claude-code" {
+            assert_eq!(
+                update.readiness,
+                TargetState::Inspected(Inspection::NotInstalled)
+            );
             break;
         }
     }
@@ -198,7 +210,8 @@ async fn settings_refocus_forces_signed_out_system_harnesses_only() {
 #[tokio::test]
 async fn invalidation_discards_an_obsolete_probe_before_it_can_publish() {
     let (_dir, chats, mut probes) = fixture();
-    let mut updates = chats.subscribe_readiness();
+    let host = chats.host().unwrap();
+    let mut updates = host.monitor().subscribe();
     let pending = check(&chats, false);
     let (old, claude) = two_probes(&mut probes).await;
     claude.send(Inspection::NotInstalled).unwrap();
@@ -206,8 +219,8 @@ async fn invalidation_discards_an_obsolete_probe_before_it_can_publish() {
     chats.invalidate_harness_readiness("codex");
     loop {
         let update = updates.recv().await.unwrap();
-        if update.harness_id == "codex" {
-            assert!(update.status.is_none());
+        if update.target.harness_id == "codex" {
+            assert_eq!(update.readiness, TargetState::Pending);
             break;
         }
     }
@@ -231,8 +244,11 @@ async fn invalidation_discards_an_obsolete_probe_before_it_can_publish() {
     );
     loop {
         let update = updates.recv().await.unwrap();
-        if update.harness_id == "codex" {
-            assert_eq!(update.status.unwrap().status, HarnessState::Unknown);
+        if update.target.harness_id == "codex" {
+            assert!(matches!(
+                update.readiness,
+                TargetState::Inspected(Inspection::ProbeFailed { .. })
+            ));
             break;
         }
     }
@@ -257,6 +273,10 @@ struct ProfileAdapter {
 impl HarnessAdapter for ProfileAdapter {
     fn harness(&self) -> Harness {
         &CODEX
+    }
+
+    fn supports_profiles(&self) -> bool {
+        true
     }
 
     fn usage_profiles(&self) -> std::io::Result<(Vec<Uuid>, Option<Uuid>)> {
@@ -427,19 +447,21 @@ async fn named_profiles_refresh_independently_and_force_checks_the_idle_account(
         Vec::new(),
         None,
     );
-    let mut updated = chats.subscribe_readiness();
+    let host = chats.host().unwrap();
+    let monitor = Arc::clone(host.monitor());
+    let mut updated = monitor.subscribe();
     let tracked = chats.track_codex_accounts(HashSet::from([work])).unwrap();
     assert_eq!(tracked[0].account_id, Some(work));
     assert!(tracked[0].status.is_none());
-    chats.refresh_due_readiness();
+    let _ = monitor.tick_due(Instant::now(), false).await;
     let (id, done) = login_rx.recv().await.unwrap();
     assert_eq!(id, Some(work));
     assert!(login_rx.try_recv().is_err());
     done.send(SignedIn).unwrap();
-    assert_eq!(updated.recv().await.unwrap().account_id, Some(work));
-    let host = chats.started_usage_host().unwrap();
-    assert_eq!(chats.ready_usage_targets(&host), [UsageTarget::codex(work)]);
-    host.trigger_target_usage(UsageTarget::codex(work));
+    assert_eq!(updated.recv().await.unwrap().target.profile_id, Some(work));
+    let work_target = HarnessTarget::profile("codex", work);
+    let personal_target = HarnessTarget::profile("codex", personal);
+    monitor.trigger_usage(work_target);
     let (_, old_work) = usage_rx.recv().await.unwrap();
     // Settings can keep its local installation facts while restore blocks the shared check.
     lock(&chats.restore_state).replacing = true;
@@ -468,7 +490,7 @@ async fn named_profiles_refresh_independently_and_force_checks_the_idle_account(
         .unwrap();
     let (id, done) = usage_rx.recv().await.unwrap();
     assert_eq!(id, Some(personal));
-    let mut usage_updates = host.subscribe_usage();
+    let mut usage_updates = monitor.subscribe_usage();
     assert!(done.send(usage(25.0)).is_ok());
     let personal_update = usage_updates.recv().await.unwrap();
     assert_eq!(personal_update.account_id, Some(personal));
@@ -485,7 +507,8 @@ async fn named_profiles_refresh_independently_and_force_checks_the_idle_account(
     assert!(done.send(usage(50.0)).is_ok());
     assert_eq!(forcing.await.unwrap().len(), 3);
     assert!(
-        host.cached_usages()
+        monitor
+            .cached_usages()
             .iter()
             .all(|update| update.account_id != Some(work))
     );
@@ -495,16 +518,20 @@ async fn named_profiles_refresh_independently_and_force_checks_the_idle_account(
     chats.track_codex_accounts(HashSet::new()).unwrap();
     tokio::time::advance(Duration::from_secs(3 * 60)).await;
     assert_eq!(
-        host.due_usage_targets(&chats.ready_usage_targets(&host), Instant::now())
+        monitor
+            .due_usage_targets(
+                &[HarnessTarget::system("codex"), personal_target],
+                Instant::now()
+            )
             .len(),
         2
     );
-    assert!(chats.refresh_due_readiness().unwrap() > Instant::now());
+    assert!(monitor.tick_due(Instant::now(), false).await.unwrap() > Instant::now());
     assert!(login_rx.try_recv().is_err());
 
     // The 15-minute login clock is independent of the 3-minute usage clock.
     tokio::time::advance(Duration::from_secs(12 * 60)).await;
-    chats.refresh_due_readiness();
+    let _ = monitor.tick_due(Instant::now(), false).await;
     let mut due = HashSet::new();
     for _ in 0..2 {
         let (id, reply) = login_rx.recv().await.unwrap();
@@ -546,19 +573,16 @@ async fn named_profiles_refresh_independently_and_force_checks_the_idle_account(
             .unwrap();
         chats_by_account.insert(id, saved.id);
     }
-    // A running process can still be opening its session when we interrupt Workspace reads.
     for chat in chats_by_account.values() {
         wait_for_turn(&chats.workspace().unwrap(), chat, ChatTurnState::Active).await;
     }
     workspace_readable.store(false, Ordering::Relaxed);
-    assert_eq!(
-        chats.refresh_due_readiness(),
-        Some(Instant::now() + RETRY_DELAY)
-    );
+    assert!(chats.sync_live_profiles(&host));
     assert!(login_rx.try_recv().is_err());
     workspace_readable.store(true, Ordering::Relaxed);
-    tokio::time::advance(RETRY_DELAY).await;
-    chats.refresh_due_readiness();
+    tokio::time::advance(READINESS_RETRY_DELAY).await;
+    assert!(!chats.sync_live_profiles(&host));
+    let _ = monitor.tick_due(Instant::now(), false).await;
     let (id, reply) = login_rx.recv().await.unwrap();
     assert_eq!(
         id,
@@ -625,7 +649,7 @@ async fn named_profiles_refresh_independently_and_force_checks_the_idle_account(
             .any(|account| account.account_id == Some(replacement) && account.status.is_none())
     );
     assert!(
-        !host
+        !monitor
             .cached_usages()
             .iter()
             .any(|update| update.account_id == Some(work))
@@ -686,14 +710,23 @@ async fn catalog_errors_and_installation_changes_never_publish_obsolete_readines
         Vec::new(),
         None,
     );
-    let mut updates = chats.subscribe_readiness();
+    let host = chats.host().unwrap();
+    let monitor = Arc::clone(host.monitor());
+    let mut updates = monitor.subscribe();
     chats.track_codex_accounts(HashSet::from([work])).unwrap();
-    let host = chats.started_usage_host().unwrap();
-    chats.refresh_due_readiness();
+    let _ = monitor.tick_due(Instant::now(), false).await;
     let (id, ready) = login_rx.recv().await.unwrap();
     assert_eq!(id, Some(work));
     ready.send(ticketd_chat_host::LoginState::Unknown).unwrap();
-    let unknown = updates.recv().await.unwrap().status.unwrap();
+    let unknown_snap = loop {
+        let snap = updates.recv().await.unwrap();
+        if snap.target == HarnessTarget::profile("codex", work)
+            && snap.readiness != TargetState::Pending
+        {
+            break snap;
+        }
+    };
+    let unknown = chats.status_from_snapshot(&CODEX, &unknown_snap).unwrap();
     assert_eq!(unknown.status, HarnessState::SignInUnknown);
     assert!(!unknown.usable);
     let tracked = HashSet::from([work]);
@@ -702,33 +735,537 @@ async fn catalog_errors_and_installation_changes_never_publish_obsolete_readines
     assert!(!during_failure[0].removed);
     assert!(during_failure[0].status.is_none());
     *lock(&adapter.profiles) = Some((vec![work, personal], Some(work)));
-    chats.refresh_due_readiness();
+    let _ = monitor.tick_due(Instant::now(), false).await;
     let (id, ready) = login_rx.recv().await.unwrap();
     assert_eq!(id, Some(work));
     ready.send(SignedIn).unwrap();
-    assert!(updates.recv().await.unwrap().status.is_none());
-    assert!(updates.recv().await.unwrap().status.unwrap().usable);
+    assert_eq!(
+        updates.recv().await.unwrap().readiness,
+        TargetState::Pending
+    );
+    let ready_snap = updates.recv().await.unwrap();
     assert!(
         chats
-            .ready_usage_targets(&host)
-            .contains(&UsageTarget::codex(work))
+            .status_from_snapshot(&CODEX, &ready_snap)
+            .unwrap()
+            .usable
     );
+
+    let work_target = HarnessTarget::profile("codex", work);
     let checking = tokio::spawn({
-        let host = host.clone();
-        async move {
-            host.read_target_usage(UsageTarget::codex(work), true)
-                .await
-                .unwrap()
-        }
+        let monitor = Arc::clone(&monitor);
+        async move { monitor.read_usage(work_target, true).await }
     });
     let (id, old_reading) = usage_rx.recv().await.unwrap();
     assert_eq!(id, Some(work));
     adapter.fingerprint.fetch_add(1, Ordering::Relaxed);
-    assert!(chats.ready_usage_targets(&host).is_empty());
+    monitor.check_installation("codex").await;
+    assert_eq!(
+        monitor.snapshot(work_target).unwrap().readiness,
+        TargetState::Pending
+    );
     assert!(old_reading.send(usage(99.0)).is_ok());
     assert!(checking.await.unwrap().windows.is_empty());
-    assert!(host.cached_usages().is_empty());
+    assert!(monitor.cached_usages().is_empty());
 
     assert_eq!(adapter.installs.load(Ordering::Relaxed), 1);
     chats.quit().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancel_quit_rebinds_ready_codex_slots_and_named_identity_unknown_stays_unusable() {
+    use ticketd_chat_host::LoginState::SignedIn;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    drop(Workspace::open(&path).unwrap());
+    let work = Uuid::new_v4();
+    let (login_tx, mut login_rx) = mpsc::unbounded_channel();
+    let (usage_tx, mut usage_rx) = mpsc::unbounded_channel();
+    let adapter = Arc::new(ProfileAdapter {
+        profiles: Mutex::new(Some((vec![work], Some(work)))),
+        installs: AtomicU64::new(0),
+        fingerprint: AtomicU64::new(0),
+        logins: login_tx,
+        usage: usage_tx,
+        runtimes: HashMap::new(),
+    });
+    let chats = Chats::new(
+        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        vec![adapter],
+        Vec::new(),
+        None,
+    );
+    let host = chats.host().unwrap();
+    let monitor = Arc::clone(host.monitor());
+    let mut updates = monitor.subscribe();
+    chats.track_codex_accounts(HashSet::from([work])).unwrap();
+    let _ = monitor.tick_due(Instant::now(), false).await;
+    let (id, ready) = login_rx.recv().await.unwrap();
+    assert_eq!(id, Some(work));
+    ready.send(SignedIn).unwrap();
+    let ready_snap = loop {
+        let snap = updates.recv().await.unwrap();
+        if snap.target == HarnessTarget::profile("codex", work)
+            && snap.readiness != TargetState::Pending
+        {
+            break snap;
+        }
+    };
+    assert!(
+        chats
+            .status_from_snapshot(&CODEX, &ready_snap)
+            .unwrap()
+            .usable
+    );
+
+    let target = HarnessTarget::profile("codex", work);
+    let before_gen = monitor.usage_generation(target);
+    assert_eq!(
+        monitor.due_usage_targets(&[target], Instant::now()),
+        [target]
+    );
+    monitor.invalidate_all_usage();
+    assert!(
+        monitor
+            .due_usage_targets(&[target], Instant::now())
+            .is_empty(),
+        "Invalidated slot must be skipped while stranded"
+    );
+    chats.cancel_quit();
+    let after_gen = monitor.usage_generation(target);
+    assert!(after_gen > before_gen);
+    assert_eq!(
+        monitor.due_usage_targets(&[target], Instant::now()),
+        [target],
+        "cancel_quit must rebind ready Codex slots so usage polling resumes"
+    );
+    let mut got_refreshed = None;
+    while let Ok(ev) = updates.try_recv() {
+        if ev.target == target {
+            got_refreshed = Some(ev);
+        }
+    }
+    assert_eq!(got_refreshed.unwrap().usage_generation, after_gen);
+
+    // Named Codex account receiving IdentityUnknown stays unusable with problem/command.
+    let read = tokio::spawn({
+        let monitor = Arc::clone(&monitor);
+        async move {
+            let _ = monitor.read_usage(target, true).await;
+        }
+    });
+    let (usage_id, usage_reply) = usage_rx.recv().await.unwrap();
+    assert_eq!(usage_id, Some(work));
+    assert!(
+        usage_reply
+            .send(ticketd_chat_host::HarnessUsage::empty(
+                ticketd_chat_host::UsageState::IdentityUnknown,
+            ))
+            .is_ok()
+    );
+    read.await.unwrap();
+    let latest_snap = monitor.snapshot(target).unwrap();
+    let status = chats
+        .status_from_snapshot(&CODEX, &latest_snap)
+        .expect("expected SignInUnknown status update for named account");
+    assert_eq!(status.status, HarnessState::SignInUnknown);
+    assert!(
+        !status.usable,
+        "named Codex account must stay unusable on SignInUnknown"
+    );
+    assert!(status.problem.is_some());
+    assert!(status.command.is_some());
+    chats.quit().await;
+}
+
+#[tokio::test]
+async fn event_driven_path_refresh_runs_on_force_and_focus_only_while_not_installed() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    drop(Workspace::open(&path).unwrap());
+
+    let installed = |login| Inspection::Installed {
+        executable: PathBuf::from("fixture"),
+        version: Some("1.0.0".to_owned()),
+        login,
+        capabilities: ticketd_chat_host::Capabilities {
+            steering: ticketd_chat_host::Capability::Unsupported {
+                reason: "test".to_owned(),
+            },
+        },
+    };
+    let (inspect_tx, mut inspect_rx) = mpsc::unbounded_channel();
+    let path_calls = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&path_calls);
+    let locator = Arc::new(ticketd_chat_host::cli::Locator::with_path_refresher(
+        Arc::new(move || {
+            let n = count.fetch_add(1, Ordering::SeqCst) + 1;
+            Some(format!("/fake/bin-{n}"))
+        }),
+    ));
+    let chats = Chats::with_locator(
+        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        vec![Arc::new(ControlledAdapter {
+            descriptor: &CODEX,
+            probes: inspect_tx,
+        })],
+        Vec::new(),
+        None,
+        locator,
+    );
+
+    let initial = tokio::spawn({
+        let chats = chats.clone();
+        async move { chats.harnesses().await.unwrap() }
+    });
+    let (_, reply) = inspect_rx.recv().await.unwrap();
+    reply.send(Inspection::NotInstalled).unwrap();
+    let statuses = initial.await.unwrap();
+    assert!(
+        statuses
+            .iter()
+            .any(|s| s.id == "codex" && s.status == HarnessState::NotInstalled)
+    );
+    assert_eq!(path_calls.load(Ordering::SeqCst), 0);
+
+    let host = chats.host().unwrap();
+    let mut updates = host.monitor().subscribe();
+    chats.set_focused(true).await;
+    let invalidation = tokio::time::timeout(Duration::from_secs(2), updates.recv())
+        .await
+        .expect("focus PATH refresh should invalidate NotInstalled Codex")
+        .unwrap();
+    assert_eq!(path_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(invalidation.target.harness_id, "codex");
+    assert_eq!(invalidation.readiness, TargetState::Pending);
+
+    let recovered = tokio::spawn({
+        let chats = chats.clone();
+        async move { chats.harnesses().await.unwrap() }
+    });
+    let (_, reply) = inspect_rx.recv().await.unwrap();
+    reply.send(installed(LoginState::SignedIn)).unwrap();
+    let statuses = recovered.await.unwrap();
+    assert!(
+        statuses
+            .iter()
+            .any(|s| s.id == "codex" && s.status == HarnessState::Ready)
+    );
+
+    chats.set_focused(true).await;
+    tokio::task::yield_now().await;
+    assert_eq!(path_calls.load(Ordering::SeqCst), 1);
+
+    let forced = tokio::spawn({
+        let chats = chats.clone();
+        async move { chats.force_refresh_harnesses().await.unwrap() }
+    });
+    let (_, reply) = inspect_rx.recv().await.unwrap();
+    reply.send(installed(LoginState::SignedIn)).unwrap();
+    forced.await.unwrap();
+    assert_eq!(path_calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn focus_path_refresh_does_not_invalidate_a_harness_that_became_ready_mid_await() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    drop(Workspace::open(&path).unwrap());
+
+    let (inspect_tx, mut inspect_rx) = mpsc::unbounded_channel();
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let entered = Arc::new(Mutex::new(Some(entered_tx)));
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let release = Arc::new(Mutex::new(release_rx));
+    let path_calls = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&path_calls);
+    let locator = Arc::new(ticketd_chat_host::cli::Locator::with_path_refresher(
+        Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+            if let Some(tx) = entered.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            let _ = release.lock().unwrap().recv();
+            Some("/new/bin".to_owned())
+        }),
+    ));
+    let chats = Chats::with_locator(
+        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        vec![Arc::new(ControlledAdapter {
+            descriptor: &CODEX,
+            probes: inspect_tx,
+        })],
+        Vec::new(),
+        None,
+        locator,
+    );
+
+    let initial = tokio::spawn({
+        let chats = chats.clone();
+        async move { chats.harnesses().await.unwrap() }
+    });
+    let (_, reply) = inspect_rx.recv().await.unwrap();
+    reply.send(Inspection::NotInstalled).unwrap();
+    initial.await.unwrap();
+
+    let host = chats.host().unwrap();
+    let monitor = Arc::clone(host.monitor());
+    let mut updates = monitor.subscribe();
+    chats.set_focused(true).await;
+    entered_rx.await.unwrap();
+
+    let became_ready = tokio::spawn({
+        let monitor = Arc::clone(&monitor);
+        async move {
+            monitor
+                .probe_target(HarnessTarget::system("codex"), true, false)
+                .await
+        }
+    });
+    let (_, reply) = inspect_rx.recv().await.unwrap();
+    reply
+        .send(Inspection::Installed {
+            executable: PathBuf::from("fixture"),
+            version: Some("1.0.0".to_owned()),
+            login: LoginState::SignedIn,
+            capabilities: ticketd_chat_host::Capabilities {
+                steering: ticketd_chat_host::Capability::Unsupported {
+                    reason: "test".to_owned(),
+                },
+            },
+        })
+        .unwrap();
+    became_ready.await.unwrap();
+    let snap = updates.recv().await.unwrap();
+    assert_eq!(
+        chats.status_from_snapshot(&CODEX, &snap).unwrap().status,
+        HarnessState::Ready
+    );
+
+    release_tx.send(()).unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(path_calls.load(Ordering::SeqCst), 1);
+    assert!(
+        updates.try_recv().is_err(),
+        "stale focus PATH refresh must not invalidate a Harness that became Ready"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn observe_installation_does_not_bump_generation_on_triggering_probe() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    drop(Workspace::open(&path).unwrap());
+    let (login_tx, mut login_rx) = mpsc::unbounded_channel();
+    let (usage_tx, _usage_rx) = mpsc::unbounded_channel();
+    let adapter = Arc::new(ProfileAdapter {
+        profiles: Mutex::new(Some((Vec::new(), None))),
+        installs: AtomicU64::new(0),
+        fingerprint: AtomicU64::new(1),
+        logins: login_tx,
+        usage: usage_tx,
+        runtimes: HashMap::new(),
+    });
+    let chats = Chats::new(
+        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        vec![adapter.clone()],
+        Vec::new(),
+        None,
+    );
+    let first = check(&chats, false);
+    let (id, reply) = login_rx.recv().await.unwrap();
+    assert_eq!(id, None);
+    reply.send(LoginState::SignedIn).unwrap();
+    first.await.unwrap();
+
+    adapter.fingerprint.fetch_add(1, Ordering::Relaxed);
+    let second = check(&chats, true);
+    let (id2, reply2) = login_rx.recv().await.unwrap();
+    assert_eq!(id2, None);
+    reply2.send(LoginState::SignedIn).unwrap();
+    let statuses = tokio::time::timeout(Duration::from_secs(1), second)
+        .await
+        .expect("triggering probe must complete without generation bump")
+        .unwrap();
+    assert!(login_rx.try_recv().is_err());
+    assert!(
+        statuses
+            .iter()
+            .any(|s| s.id == "codex" && s.status == HarnessState::Ready)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn removed_codex_account_reports_distinct_error_while_paused_reports_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    drop(Workspace::open(&path).unwrap());
+    let removed_id = Uuid::new_v4();
+    let paused_id = Uuid::new_v4();
+    let (login_tx, _login_rx) = mpsc::unbounded_channel();
+    let (usage_tx, _usage_rx) = mpsc::unbounded_channel();
+    let adapter = Arc::new(ProfileAdapter {
+        profiles: Mutex::new(Some((Vec::new(), None))),
+        installs: AtomicU64::new(0),
+        fingerprint: AtomicU64::new(1),
+        logins: login_tx,
+        usage: usage_tx,
+        runtimes: HashMap::new(),
+    });
+    let chats = Chats::new(
+        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        vec![adapter],
+        Vec::new(),
+        None,
+    );
+    let host = chats.host().unwrap();
+
+    chats.invalidate_codex_login(Some(removed_id), false, true);
+    let removed_snap = host
+        .monitor()
+        .probe_target(HarnessTarget::profile("codex", removed_id), true, false)
+        .await;
+    let removed_status = chats.status_from_snapshot(&CODEX, &removed_snap).unwrap();
+    assert_eq!(
+        removed_status.message.as_deref(),
+        Some(ticketd_chat_host::REMOVED_ACCOUNT_REASON)
+    );
+    assert_ne!(
+        removed_status.message.as_deref(),
+        Some(ticketd_chat_host::PAUSED_ACCOUNT_REASON)
+    );
+
+    chats.invalidate_codex_login(Some(paused_id), true, true);
+    let paused_snap = host
+        .monitor()
+        .probe_target(HarnessTarget::profile("codex", paused_id), true, false)
+        .await;
+    let paused_status = chats.status_from_snapshot(&CODEX, &paused_snap).unwrap();
+    assert_eq!(
+        paused_status.message.as_deref(),
+        Some(ticketd_chat_host::PAUSED_ACCOUNT_REASON)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn focus_recheck_probes_signed_out_named_codex_accounts_and_skips_ready_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    drop(Workspace::open(&path).unwrap());
+    let ready_acct = Uuid::new_v4();
+    let signed_out_acct = Uuid::new_v4();
+    let (login_tx, mut login_rx) = mpsc::unbounded_channel();
+    let (usage_tx, _usage_rx) = mpsc::unbounded_channel();
+    let adapter = Arc::new(ProfileAdapter {
+        profiles: Mutex::new(Some((vec![ready_acct, signed_out_acct], Some(ready_acct)))),
+        installs: AtomicU64::new(0),
+        fingerprint: AtomicU64::new(1),
+        logins: login_tx,
+        usage: usage_tx,
+        runtimes: HashMap::new(),
+    });
+    let chats = Chats::new(
+        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        vec![adapter],
+        Vec::new(),
+        None,
+    );
+    let host = chats.host().unwrap();
+    let monitor = Arc::clone(host.monitor());
+
+    let m1 = Arc::clone(&monitor);
+    let h1 = tokio::spawn(async move {
+        m1.probe_target(HarnessTarget::system("codex"), false, false)
+            .await
+    });
+    let m2 = Arc::clone(&monitor);
+    let h2 = tokio::spawn(async move {
+        m2.probe_target(HarnessTarget::profile("codex", ready_acct), false, false)
+            .await
+    });
+    let m3 = Arc::clone(&monitor);
+    let h3 = tokio::spawn(async move {
+        m3.probe_target(
+            HarnessTarget::profile("codex", signed_out_acct),
+            false,
+            false,
+        )
+        .await
+    });
+    for _ in 0..3 {
+        let (id, reply) = login_rx.recv().await.unwrap();
+        let state = if id == Some(signed_out_acct) {
+            LoginState::SignedOut
+        } else {
+            LoginState::SignedIn
+        };
+        reply.send(state).unwrap();
+    }
+    let _ = (h1.await.unwrap(), h2.await.unwrap(), h3.await.unwrap());
+
+    let refocus = tokio::spawn({
+        let chats = chats.clone();
+        async move { chats.recheck_signed_out_harnesses().await.unwrap() }
+    });
+    let (id, reply) = login_rx.recv().await.unwrap();
+    assert_eq!(id, Some(signed_out_acct));
+    assert!(login_rx.try_recv().is_err());
+    reply.send(LoginState::SignedIn).unwrap();
+    refocus.await.unwrap();
+    let updated_snap = monitor
+        .probe_target(
+            HarnessTarget::profile("codex", signed_out_acct),
+            false,
+            false,
+        )
+        .await;
+    assert_eq!(
+        chats
+            .status_from_snapshot(&CODEX, &updated_snap)
+            .unwrap()
+            .status,
+        HarnessState::Ready
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn notify_codex_account_added_registers_profile_in_monitor_and_wakes_usage() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    drop(Workspace::open(&path).unwrap());
+    let added_acct = Uuid::new_v4();
+    let (login_tx, _login_rx) = mpsc::unbounded_channel();
+    let (usage_tx, _usage_rx) = mpsc::unbounded_channel();
+    let adapter = Arc::new(ProfileAdapter {
+        profiles: Mutex::new(Some((Vec::new(), None))),
+        installs: AtomicU64::new(0),
+        fingerprint: AtomicU64::new(1),
+        logins: login_tx,
+        usage: usage_tx,
+        runtimes: HashMap::new(),
+    });
+    let chats = Chats::new(
+        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        vec![adapter.clone()],
+        Vec::new(),
+        None,
+    );
+    let host = chats.host().unwrap();
+    let mut wake = chats.usage_wake();
+    wake.borrow_and_update();
+
+    *lock(&adapter.profiles) = Some((vec![added_acct], None));
+    chats.notify_codex_account_added_async().await;
+
+    assert!(wake.has_changed().unwrap());
+    assert!(
+        host.monitor()
+            .snapshot(HarnessTarget::profile("codex", added_acct))
+            .is_some(),
+        "notify_codex_account_added must register the new profile in HarnessMonitor"
+    );
 }

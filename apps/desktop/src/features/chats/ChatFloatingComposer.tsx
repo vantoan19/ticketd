@@ -92,9 +92,11 @@ const nullSnapshot = (): InspectorComposerBridge | null => null;
 export function FloatingComposerPill({
   snapshot,
   bridgeStore,
+  shortcutActive = true,
 }: {
   snapshot: ChatSnapshot;
   bridgeStore?: InspectorComposerBridgeStore | undefined;
+  shortcutActive?: boolean | undefined;
 }) {
   const client = useChatClient();
   const { items } = snapshot;
@@ -337,6 +339,7 @@ export function FloatingComposerPill({
             chat={chat}
             inputRef={inputRef}
             openers={openers}
+            shortcutActive={shortcutActive}
             onChange={handleChangeSetting}
           />
         }

@@ -26,7 +26,6 @@ const reported: HarnessUsage = {
   ],
 };
 const reading: UsageReading = {
-  binding: null,
   phase: "done",
   answer: reported,
   observation: reported,
