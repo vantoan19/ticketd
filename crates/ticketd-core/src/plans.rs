@@ -1102,7 +1102,7 @@ mod tests {
         assert!(workspace.active_plan_counts(&[]).unwrap().is_empty());
         let ids = vec![plan.id.clone(); 500];
         let counts = workspace.active_plan_counts(&ids).unwrap();
-        assert_eq!(counts.into_keys().collect::<Vec<_>>(), [plan.id.clone()]);
+        assert_eq!(counts.keys().collect::<Vec<_>>(), [&plan.id]);
         for invalid in [
             vec![plan.id; 501],
             vec![String::new()],

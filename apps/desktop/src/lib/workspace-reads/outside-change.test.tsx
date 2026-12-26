@@ -240,12 +240,16 @@ test("an outside update stays well below 10,000 component draws with Files, Tick
         : [];
     if (command === "ticket_tag_vocabulary")
       return { groups: [], tags: [], read_only: false };
-    if (command === "show_plan")
+    if (command === "active_plan_counts")
       return {
-        plan: { id: "p1", name: "Launch", archived: false },
-        members: [],
-        documents: [],
-        counts: { todo: 2, in_progress: 0, in_review: 0, done: 3 },
+        p1: {
+          todo: 2,
+          in_progress: 0,
+          in_review: 0,
+          done: 3,
+          canceled: 0,
+          duplicate: 0,
+        },
       };
     if (command === "show_ticket") return tickets[0];
     if (command === "automation_run_list_for_ticket") return [];
@@ -472,7 +476,10 @@ test("an outside update stays well below 10,000 component draws with Files, Tick
     fireEvent.click(screen.getByRole("button", { name: `open-${page}` }));
     await act(async () => {});
   }
-  expect(await screen.findByText("3/5")).toBeTruthy();
+  const planScopes = within(
+    screen.getByRole("navigation", { name: "Plan scopes" }),
+  );
+  expect(await planScopes.findByText("3/5")).toBeTruthy();
 
   // For each open page, an unchanged outside update draws 0 unchanged regions (<< 10,000).
   for (const page of pages) {
