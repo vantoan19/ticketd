@@ -38,7 +38,7 @@
 .wb-trash-row > .ui-button {
   margin-left: 8px;
   padding: 0 13px;
-  box-shadow: inset 0 0 0 1px var(--border);
+  box-shadow: inset 0 0 0 1px var(--input);
 }
 .wb-trash-open {
   display: flex;
