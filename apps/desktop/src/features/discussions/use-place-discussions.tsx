@@ -193,6 +193,13 @@ export function usePlaceDiscussions({
       : [];
   });
 
+  const written = (made: string | null) => {
+    setDraft("");
+    setPlace(null);
+    setPicking(false);
+    preview.stopPicking();
+    setView(made);
+  };
   const start = async () => {
     const words = draft.trim();
     if (!sourceId || !words || stale) return false;
@@ -205,11 +212,7 @@ export function usePlaceDiscussions({
         made = (await subject.start(locator, words, requestId))?.id ?? null;
       },
     );
-    if (saved) {
-      setDraft("");
-      setPlace(null);
-      setView(made);
-    }
+    if (saved) written(made);
     return saved;
   };
   const ask = async (agentId: string, excluded: string[]) => {
@@ -230,11 +233,7 @@ export function usePlaceDiscussions({
         made = request?.discussion_id ?? null;
       },
     );
-    if (sent) {
-      setDraft("");
-      setPlace(null);
-      setView(made);
-    }
+    if (sent) written(made);
     return sent;
   };
   const hide = () => {

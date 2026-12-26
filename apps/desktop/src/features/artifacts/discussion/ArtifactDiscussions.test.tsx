@@ -445,6 +445,25 @@ describe("Artifact discussions", () => {
     expect(screen.queryByText("Choose a new location")).toBeNull();
   });
 
+  test("a comment sent without the region it was picking ends the picking", async () => {
+    const user = userEvent.setup();
+    vi.mocked(discussions.startArtifact).mockResolvedValue(
+      discussion("d1", "Too dark", {}, { kind: "whole" }),
+    );
+    render(<Harness version={1} />);
+    await openPanel(user);
+    await user.click(screen.getByRole("button", { name: "Pick a region" }));
+    screen.getByLabelText(/^Pick a region\. Arrows move/);
+    await user.type(screen.getByLabelText("New comment"), "Too dark");
+    await user.click(screen.getByRole("button", { name: "Comment" }));
+
+    await waitFor(() =>
+      expect(
+        screen.queryByLabelText(/^Pick a region\. Arrows move/),
+      ).toBeNull(),
+    );
+  });
+
   test("Escape gives up moving a comment to another slide", async () => {
     const user = userEvent.setup();
     listed(

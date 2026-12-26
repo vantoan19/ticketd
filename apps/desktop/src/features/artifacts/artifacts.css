@@ -469,6 +469,11 @@
   background: var(--recessed);
   color: var(--muted-foreground);
 }
+/* A version named after its author gives way before the title does. */
+.ui-pane-header-title > .artifact-bar-button.is-version[data-author] {
+  flex: 0 100 auto;
+  min-width: 56px;
+}
 .artifact-member-bar > :last-child {
   margin-inline-start: auto;
 }
