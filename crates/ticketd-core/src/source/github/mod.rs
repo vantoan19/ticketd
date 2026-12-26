@@ -27,11 +27,10 @@ use super::{
     contract::{
         CONTRACT_VERSION, Capability, ConnectionCheck, ConnectionInfo, Connector,
         ConnectorDescriptor, Conversation, DerivedConfiguration, DestinationRules,
-        DestinationValidation, DiscoveryPage, DiscoveryRequest, EmptyConversationParts,
-        ExternalComment, ExternalEvent, ExternalEventKind, ExternalIdentity, ExternalIssue,
-        ExternalRef, ExternalState, FetchedIssue, Publication, PublicationCandidates,
-        PublicationSearch, PublishRequest, SkippedPartition, SourceError, StateCategory,
-        check_publication_deadline,
+        DestinationValidation, DiscoveryPage, DiscoveryRequest, ExternalComment, ExternalEvent,
+        ExternalEventKind, ExternalIdentity, ExternalIssue, ExternalRef, ExternalState,
+        FetchedIssue, Publication, PublicationCandidates, PublicationSearch, PublishRequest,
+        SkippedPartition, SourceError, StateCategory, check_publication_deadline,
     },
     schema::{
         ChoiceOption, ConfigSchema, ConfigValues, FieldIssue, FieldKind, FieldPattern,
@@ -977,17 +976,8 @@ impl Connector for GithubConnector {
 
     fn conversation(
         &self,
-        config: &ConfigValues,
-        reference: &ExternalRef,
-    ) -> Result<Conversation, SourceError> {
-        self.conversation_with_empty_parts(config, reference, EmptyConversationParts::default())
-    }
-
-    fn conversation_with_empty_parts(
-        &self,
         _config: &ConfigValues,
         reference: &ExternalRef,
-        empty: EmptyConversationParts,
     ) -> Result<Conversation, SourceError> {
         self.check_issue_host(reference)?;
         let (repository, number) = split_locator(&reference.locator)?;
@@ -997,39 +987,20 @@ impl Connector for GithubConnector {
             self.api_url,
             encode_path(repository)
         );
-        let read_lists = |comments: bool, events: bool| -> Result<Conversation, SourceError> {
-            let mut conversation = Conversation::default();
-            if comments {
-                for item in self.all_pages(&format!("{base}/comments?per_page=100"), &subject)? {
-                    conversation.comments.push(translate_comment(&item)?);
-                }
+        let mut conversation = Conversation::default();
+        for item in self.all_pages(&format!("{base}/comments?per_page=100"), &subject)? {
+            conversation.comments.push(translate_comment(&item)?);
+        }
+        for item in self.all_pages(&format!("{base}/events?per_page=100"), &subject)? {
+            if let Some(event) = translate_event(&item)? {
+                conversation.events.push(event);
             }
-            if events {
-                for item in self.all_pages(&format!("{base}/events?per_page=100"), &subject)? {
-                    if let Some(event) = translate_event(&item)? {
-                        conversation.events.push(event);
-                    }
-                }
-            }
-            Ok(conversation)
-        };
-        let conversation = read_lists(!empty.comments, !empty.events)?;
-        // If REST contradicts the probe, check the skipped list before reporting
-        // an empty conversation. Unrelated events such as labels don't count.
-        if empty.comments != empty.events
-            && conversation.comments.is_empty()
-            && conversation.events.is_empty()
-        {
-            return read_lists(empty.comments, empty.events);
         }
         Ok(conversation)
     }
 
-    fn empty_conversation_parts(
-        &self,
-        references: &[&ExternalRef],
-    ) -> Vec<(ExternalIdentity, EmptyConversationParts)> {
-        self.probe_empty_conversation_parts(references)
+    fn empty_conversations(&self, references: &[&ExternalRef]) -> Vec<ExternalIdentity> {
+        self.probe_empty_conversations(references)
             .unwrap_or_default()
     }
 
@@ -1220,10 +1191,10 @@ impl GithubConnector {
         }
     }
 
-    fn probe_empty_conversation_parts(
+    fn probe_empty_conversations(
         &self,
         references: &[&ExternalRef],
-    ) -> Option<Vec<(ExternalIdentity, EmptyConversationParts)>> {
+    ) -> Option<Vec<ExternalIdentity>> {
         self.api.as_ref()?;
         let mut query = String::from("query TicketdEmptyConversations {");
         for (index, reference) in references.iter().enumerate() {
@@ -1231,9 +1202,6 @@ impl GithubConnector {
             let (repository, number) = split_locator(&reference.locator).ok()?;
             let (owner, name) = repository.split_once('/')?;
             let number = number.parse::<i32>().ok()?;
-            if number <= 0 {
-                return None;
-            }
             let owner = serde_json::to_string(owner).ok()?;
             let name = serde_json::to_string(name).ok()?;
             query.push_str(&format!(
@@ -1253,26 +1221,32 @@ impl GithubConnector {
                 "issue conversations",
             )
             .ok()?;
-        let result = response_json(&response).ok()?;
-        if response.status != 200 || result.get("errors").is_some() {
-            return None;
-        }
-        let data = result.get("data")?.as_object()?;
-        if data.len() != references.len() {
-            return None;
-        }
+        let data = response_json(&response)
+            .ok()?
+            .get("data")?
+            .as_object()?
+            .clone();
         Some(
             references
                 .iter()
                 .enumerate()
                 .filter_map(|(index, reference)| {
                     let issue = data.get(&format!("i{index}"))?.get("issue")?;
-                    let database_id = issue.get("databaseId")?.as_u64()?;
-                    let identity = self.issue_identity(database_id).ok()?;
-                    if database_id == 0 || identity != reference.identity {
-                        return None;
-                    }
-                    Some((identity, proven_empty_parts(issue)?))
+                    let database_id = issue.get("databaseId")?.as_u64()?.to_string();
+                    let expected_id = reference.identity.id.rsplit(':').next()?;
+                    // The REST contract has stable numeric event IDs. GraphQL only
+                    // establishes that there is nothing to reconcile, for this issue
+                    // identity and with no omitted timeline pages.
+                    (database_id == expected_id
+                        && issue.pointer("/comments/totalCount")?.as_u64()? == 0
+                        && issue
+                            .pointer("/timelineItems/nodes")?
+                            .as_array()?
+                            .is_empty()
+                        && !issue
+                            .pointer("/timelineItems/pageInfo/hasNextPage")?
+                            .as_bool()?)
+                    .then(|| reference.identity.clone())
                 })
                 .collect(),
         )
@@ -1732,25 +1706,6 @@ pub(super) fn issue_location_from_url(issue_url: &str) -> Option<(String, String
         web_host_for_api(url.host_str()?)
     ))?;
     Some((format!("{url_repository}#{url_number}"), repository))
-}
-
-// GraphQL only proves absence. REST supplies stable numeric IDs and all pages.
-fn proven_empty_parts(issue: &Value) -> Option<EmptyConversationParts> {
-    let count = issue.pointer("/comments/totalCount")?.as_u64()?;
-    let comments = i32::try_from(count).ok()? == 0;
-    let timeline = issue.get("timelineItems")?;
-    if timeline.pointer("/pageInfo/hasNextPage")?.as_bool()? {
-        return None;
-    }
-    let events = match timeline.get("nodes")?.as_array()?.as_slice() {
-        [] => true,
-        [node] => match node.get("__typename")?.as_str()? {
-            "ClosedEvent" | "ReopenedEvent" | "AssignedEvent" | "UnassignedEvent" => false,
-            _ => return None,
-        },
-        _ => return None,
-    };
-    (comments || events).then_some(EmptyConversationParts { comments, events })
 }
 
 fn translate_comment(item: &Value) -> Result<ExternalComment, SourceError> {

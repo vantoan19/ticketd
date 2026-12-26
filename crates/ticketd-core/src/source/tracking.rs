@@ -1781,7 +1781,7 @@ fn gather_conversations(
         }
     }
 
-    let mut empty = engine.empty_conversation_parts(
+    let empty = engine.empty_conversations(
         &source.saved.provider,
         &eligible
             .iter()
@@ -1792,12 +1792,11 @@ fn gather_conversations(
         engine.check_refresh_canceled()?;
         let identity = &issue.reference.identity;
         let key = (identity.provider.clone(), identity.id.clone());
-        let read = engine.conversation_with_empty_parts(
-            &identity.provider,
-            &source.saved.config,
-            &issue.reference,
-            empty.remove(identity),
-        );
+        let read = if empty.contains(identity) {
+            Ok(Some(super::Conversation::default()))
+        } else {
+            engine.conversation(&identity.provider, &source.saved.config, &issue.reference)
+        };
         match read {
             Ok(Some(mut read)) => {
                 // REST timeline closes may omit a reason. Only the latest
