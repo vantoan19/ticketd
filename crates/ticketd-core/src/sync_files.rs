@@ -170,9 +170,12 @@ const FILE_FORMAT_WITH_ARTIFACTS: i64 = 17;
 /// A discussion on an Artifact, or with an Artifact as an outcome. A ticketd that reads
 /// other discussions must leave these alone.
 const FILE_FORMAT_WITH_ARTIFACT_DISCUSSIONS: i64 = 18;
+/// A board file with groups, or a note file in a group or with connectors. A desktop
+/// that reads notes without these must leave such a file alone, not rewrite it.
+const FILE_FORMAT_WITH_NOTE_ARRANGEMENT: i64 = 19;
 /// The highest format this version reads. A file that says a higher number
 /// is left alone until this desktop runs a ticketd that reads it.
-const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_ARTIFACT_DISCUSSIONS;
+const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_NOTE_ARRANGEMENT;
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The records kept as sections of their ticket's file.
@@ -586,6 +589,10 @@ const NOTE: &[Field] = &[
     ("created_at", Type::Time, true),
     ("withdrawn", Type::Flag, false),
 ];
+/// A board's groups, each `<id> <name>`.
+const BOARD_ARRANGEMENT: &[Field] = &[("groups", Type::Texts, false)];
+/// The group a note is in, and the notes it points at.
+const NOTE_ARRANGEMENT: &[Field] = &[("group", Type::Id, false), ("connects", Type::Ids, false)];
 const PROJECT_ARCHIVE: &[Field] = &[("archived", Type::Flag, false)];
 const PROJECT_INSTRUCTIONS: &[Field] = &[(PROJECT_GUIDE_FIELD, Type::ProjectGuide, false)];
 /// The text after the header is what the Agent remembers; a forgotten memory has none.
@@ -855,9 +862,19 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         }
         _ => &[],
     };
+    let arrangement: &[Field] = match block {
+        Block::Record(SyncKind::Board) if format >= FILE_FORMAT_WITH_NOTE_ARRANGEMENT => {
+            BOARD_ARRANGEMENT
+        }
+        Block::Record(SyncKind::Note) if format >= FILE_FORMAT_WITH_NOTE_ARRANGEMENT => {
+            NOTE_ARRANGEMENT
+        }
+        _ => &[],
+    };
     (
         fields
             .iter()
+            .chain(arrangement)
             .chain(agent_profile)
             .chain(agent_advisers)
             .chain(versioned_fields)
@@ -1247,6 +1264,14 @@ fn write_block(
             .keys()
             .any(|field| ticket_tags::group_id(field).is_some());
     let format = match block {
+        Block::Record(SyncKind::Board) if fields.contains_key("groups") => {
+            FILE_FORMAT_WITH_NOTE_ARRANGEMENT
+        }
+        Block::Record(SyncKind::Note)
+            if fields.contains_key("group") || fields.contains_key("connects") =>
+        {
+            FILE_FORMAT_WITH_NOTE_ARRANGEMENT
+        }
         Block::Record(SyncKind::Project) if fields.contains_key(PROJECT_GUIDE_FIELD) => {
             FILE_FORMAT_WITH_PROJECT_INSTRUCTIONS
         }
@@ -2504,6 +2529,17 @@ fn redact_worktree_paths(parts: &mut [SyncPart]) -> Result<(), Error> {
     Ok(())
 }
 
+/// A set kept in a column as a JSON array; an empty one is no field at all.
+fn stored_set(fields: &mut Fields, name: &str) -> Result<(), Error> {
+    let members: BTreeSet<String> = serde_json::from_str(text(fields, name).unwrap_or("[]"))
+        .map_err(|error| Error::SyncFile(error.to_string()))?;
+    fields.remove(name);
+    if !members.is_empty() {
+        fields.insert(name.to_owned(), SyncValue::Set(members));
+    }
+    Ok(())
+}
+
 /// Format 92 reads tickets without the later source presentation fields.
 pub(crate) fn read_ticket_before_source_presentation(
     c: &Connection,
@@ -2566,12 +2602,15 @@ fn read_record_before_source_presentation(
         )],
         SyncKind::WorkspaceInstructions => &[(READ_GUIDE_SELECTION, &[GUIDE_FIELD])],
         SyncKind::Board => &[(
-            "SELECT name, created_at, trashed FROM boards WHERE id = ?1",
-            &["name", "created_at", "trashed"],
+            "SELECT name, created_at, trashed, groups FROM boards WHERE id = ?1",
+            &["name", "created_at", "trashed", "groups"],
         )],
         SyncKind::Note => &[(
-            "SELECT board_id, CAST(x AS TEXT), CAST(y AS TEXT), CAST(width AS TEXT), color, created_at, body, withdrawn FROM notes WHERE id = ?1",
-            &["board", "x", "y", "width", "color", "created_at", "body", "withdrawn"],
+            "SELECT board_id, CAST(x AS TEXT), CAST(y AS TEXT), CAST(width AS TEXT), color, created_at, body, withdrawn, group_id, connects FROM notes WHERE id = ?1",
+            &[
+                "board", "x", "y", "width", "color", "created_at", "body", "withdrawn", "group",
+                "connects",
+            ],
         )],
         SyncKind::Plan => &[(
             "SELECT name, purpose, archived, spec_document_id FROM plans WHERE id = ?1",
@@ -2693,10 +2732,10 @@ fn read_record_before_source_presentation(
             let body = crate::automations::file_body(text(&fields, "body").unwrap_or(""))?;
             fields.insert("body".into(), SyncValue::Text(body));
         }
+        SyncKind::Board => stored_set(&mut fields, "groups")?,
+        SyncKind::Note => stored_set(&mut fields, "connects")?,
         SyncKind::Project
         | SyncKind::Document
-        | SyncKind::Board
-        | SyncKind::Note
         | SyncKind::WorkspaceInstructions
         | SyncKind::Plan
         | SyncKind::Ticket
@@ -3254,6 +3293,12 @@ impl Apply<'_> {
                 )?;
             }
             (SyncKind::Note, "color") => put(c, table, field, id, &value)?,
+            (SyncKind::Note, "group") => put(c, table, "group_id", id, &value)?,
+            (SyncKind::Note, "connects") | (SyncKind::Board, "groups") => {
+                let members = serde_json::to_string(&set(fields, field))
+                    .map_err(|error| bad(error.to_string()))?;
+                put(c, table, field, id, &members)?;
+            }
             (SyncKind::AutomationAgent, "body") => {
                 put(c, table, "instructions", id, &value.unwrap_or(""))?;
             }

@@ -111,7 +111,9 @@ pub use participation::{
     MessageReferences, NewAgentRequest,
 };
 mod documents;
+mod whiteboard_arrangement;
 mod whiteboards;
+pub use whiteboard_arrangement::Group;
 pub use documents::{
     Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,
     DocumentSummary, DocumentTicketContext,
@@ -794,6 +796,8 @@ pub enum Error {
     NoteChanged,
     #[error("{0} is not a note color")]
     UnknownNoteColor(String),
+    #[error("choose notes of one board")]
+    NotesNotOnOneBoard,
     #[error("note not found: {0}")]
     NoteNotFound(String),
     #[error("board not found: {0}")]

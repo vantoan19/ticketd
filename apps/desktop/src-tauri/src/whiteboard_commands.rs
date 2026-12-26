@@ -1,5 +1,7 @@
 use crate::{BridgeFailure, open_workspace};
-use ticketd_core::{Board, BoardPreview, NewNote, Note, NoteChange, WriteRequest, WriteResult};
+use ticketd_core::{
+    Board, BoardPreview, Group, NewNote, Note, NoteChange, WriteRequest, WriteResult,
+};
 
 #[tauri::command]
 fn list_boards() -> Result<Vec<Board>, BridgeFailure> {
@@ -90,6 +92,53 @@ fn duplicate_notes(ids: Vec<String>, request_id: String) -> Result<Vec<Note>, Br
     }
 }
 
+#[tauri::command]
+fn board_groups(board_id: String) -> Result<Vec<Group>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.board_groups(&board_id))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn group_notes(ids: Vec<String>, request_id: String) -> Result<Group, BridgeFailure> {
+    match write(&request_id, WriteRequest::GroupNotes { ids })? {
+        WriteResult::Group(group) => Ok(group),
+        _ => Err("Unexpected group creation result".into()),
+    }
+}
+
+#[tauri::command]
+fn rename_group(
+    board_id: String,
+    id: String,
+    name: String,
+    request_id: String,
+) -> Result<(), BridgeFailure> {
+    write(
+        &request_id,
+        WriteRequest::RenameGroup { board_id, id, name },
+    )
+    .map(drop)
+}
+
+#[tauri::command]
+fn connect_notes(
+    from: String,
+    to: String,
+    connected: bool,
+    request_id: String,
+) -> Result<(), BridgeFailure> {
+    write(
+        &request_id,
+        WriteRequest::ConnectNotes {
+            from,
+            to,
+            connected,
+        },
+    )
+    .map(drop)
+}
+
 command_family![
     list_boards: blocking,
     board_notes: blocking,
@@ -101,4 +150,8 @@ command_family![
     add_note: blocking,
     change_notes: blocking,
     duplicate_notes: blocking,
+    board_groups: blocking,
+    group_notes: blocking,
+    rename_group: blocking,
+    connect_notes: blocking,
 ];

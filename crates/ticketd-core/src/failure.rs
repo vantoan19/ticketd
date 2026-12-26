@@ -147,6 +147,7 @@ impl Error {
             Self::NoteNotFound(_) => "note_not_found",
             Self::BoardNotFound(_) => "board_not_found",
             Self::ScratchpadPermanent => "scratchpad_permanent",
+            Self::NotesNotOnOneBoard => "notes_not_on_one_board",
             Self::NoteChanged => "note_changed",
             Self::UnknownNoteColor(_) => "unknown_note_color",
             Self::EvidenceNotFound(_) => "evidence_not_found",
@@ -460,6 +461,7 @@ impl Error {
             | Self::EmptyNote
             | Self::UnknownNoteColor(_)
             | Self::ScratchpadPermanent
+            | Self::NotesNotOnOneBoard
             | Self::TitleNotOneLine
             | Self::TitleTooLong(_)
             | Self::InvalidEvidence(_)

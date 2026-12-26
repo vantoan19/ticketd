@@ -1177,7 +1177,7 @@ fn reconcile_document_scope(fields: &mut Fields) {
 /// changed them, the greater value wins, so both desktops pick the same one. A
 /// place is one value: its board and position move together.
 fn settle_note_layout(local: &Fields, remote: &Fields, merged: &mut Merged) {
-    let groups: [&[&str]; 3] = [&["board", "y", "x"], &["width"], &["color"]];
+    let groups: [&[&str]; 4] = [&["board", "y", "x"], &["width"], &["color"], &["group"]];
     for group in groups {
         let clashed = merged
             .conflicts
