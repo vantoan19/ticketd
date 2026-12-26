@@ -224,7 +224,9 @@ export function foldLines(value: string, against: string): FoldedLine[] | null {
     if (count >= 3) {
       out.push({ kind: "folded", count });
       folded = true;
-    } else out.push(...same.map((parts) => ({ kind: "line" as const, parts })));
+    } else {
+      for (const parts of same) out.push({ kind: "line", parts });
+    }
     same = [];
   };
   for (const parts of lines) {

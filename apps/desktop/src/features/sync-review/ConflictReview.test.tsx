@@ -16,6 +16,7 @@ import {
   type ConflictSummary,
 } from "@/lib/sync-review-api";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { renderWithReads as render } from "@/test/render-with-reads";
 import { ConflictReview } from "./ConflictReview";
@@ -572,6 +573,40 @@ test("a review that a newer change settles while open says so and stays open", a
   // Nothing is left to put off.
   expect(screen.queryByRole("button", { name: "Later" })).toBeNull();
   expect(onClose).not.toHaveBeenCalled();
+});
+
+test("a late comparison leaves the settled review open without choices", async () => {
+  const signal = fakeChangeSignal();
+  const details = deferred<Conflict>();
+  vi.mocked(syncReview.conflict).mockReturnValueOnce(details.promise);
+  vi.mocked(syncReview.conflicts).mockResolvedValueOnce([
+    summary,
+    { ...summary, id: "guid-13" },
+  ]);
+  render(
+    <TestReads signal={signal}>
+      <ConflictReview conflict={summary} onClose={onClose} />
+    </TestReads>,
+  );
+  await screen.findByText("1 of 2");
+  vi.mocked(syncReview.conflicts).mockResolvedValue([]);
+  await act(async () => signal.change());
+  const settled = await screen.findByText(/A newer change settled this/);
+  await act(async () =>
+    details.resolve({
+      ...conflict,
+      fields: [
+        {
+          ...conflict.fields[1]!,
+          // This run used to exceed the argument limit during comparison.
+          local: "A" + "\n".repeat(140_000) + "L",
+          remote: "A\nR",
+        },
+      ],
+    }),
+  );
+  expect(screen.getByRole("status")).toBe(settled);
+  expect(screen.queryByRole("radio")).toBeNull();
 });
 
 test.each(["ticket", "document", "attachment_tags"] as const)(
