@@ -330,9 +330,10 @@ export function sourceSection(
   provider: string,
   name: string,
   iconSvg?: string | null,
+  id: SettingsPageId = `source-${provider}`,
 ) {
   return {
-    id: `source-${provider}` as const,
+    id,
     label: name,
     group: "Connections" as const,
     icon: CircleDot as SettingsIcon,

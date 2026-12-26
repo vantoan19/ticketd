@@ -222,14 +222,15 @@ test("a new connection can be configured while the shared source list is refresh
   };
   const readAfterSave = vi.fn(() => new Promise(() => {}));
   let saved = false;
+  const addSource = vi.fn(() => {
+    saved = true;
+    return { source, preview };
+  });
   await renderReviewApp({
     list_sources: () => (saved ? readAfterSave() : [available]),
     source_check_connection: { account: "demo" },
     source_preview: preview,
-    save_source: () => {
-      saved = true;
-      return { source, preview };
-    },
+    add_source_connection: addSource,
   });
 
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
@@ -247,6 +248,12 @@ test("a new connection can be configured while the shared source list is refresh
   await screen.findByText(/No open issues match these rules/);
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(readAfterSave).toHaveBeenCalled());
+  expect(addSource).toHaveBeenCalledWith({
+    provider: "beacon",
+    connection: "beacon",
+    name: "Beacon Tracker",
+    config: { team: "PLATFORM" },
+  });
   expect(await screen.findByText("Saved configuration")).toBeTruthy();
 });
 

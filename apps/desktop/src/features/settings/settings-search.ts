@@ -407,8 +407,8 @@ export function sourceEntries(
   name: string,
   fields: string[] = [],
   label: string = name,
+  section: SettingsPageId = `source-${connection}`,
 ): SettingsEntry[] {
-  const section: SettingsPageId = `source-${connection}`;
   if (connection === "github")
     return [
       {
