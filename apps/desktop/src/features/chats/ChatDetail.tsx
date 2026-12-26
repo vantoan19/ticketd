@@ -2106,6 +2106,15 @@ export type ViewTarget = {
   requestId?: string;
 };
 
+/** What a tab beside a board draws in place of the Chat's header. */
+export type ChatTabBarInfo = {
+  chat: ChatState | undefined;
+  /** What the turn is doing, or null between turns. */
+  working: string | null;
+  /** Unarchive or Restore, when the Chat needs bringing back. */
+  retention: ReactNode;
+};
+
 /** One open Chat: its header, linked records, conversation and composer. */
 export const ChatDetail = memo(function ChatDetail({
   id,
@@ -2125,8 +2134,10 @@ export const ChatDetail = memo(function ChatDetail({
   besideTicket,
   onInspectingChange,
   onNewChat,
+  tabBar,
 }: {
   id: string;
+  tabBar?: ((info: ChatTabBarInfo) => ReactNode) | undefined;
   /** Where a narrow window's way back goes: the list this Chat replaced. */
   returnLabel?: string;
   /** The title to show until the Chat is read, when the opener knows it. */
@@ -3037,6 +3048,47 @@ export const ChatDetail = memo(function ChatDetail({
       (reason: unknown) =>
         setFailure(chatFailure(reason, name, () => retain(name, action))),
     );
+  const workingWords =
+    chat?.problem?.kind === "stop_unconfirmed" && !chat.problem.past
+      ? "Stop not confirmed"
+      : chat?.stopping
+        ? "Stopping"
+        : "Working";
+  /* Bringing a Chat back is the pane's one primary, archived or trashed
+    alike (CH-07). */
+  const retentionActions = !view && (
+    <>
+      {chat?.retention === "archived" && (
+        <Button
+          size="sm"
+          data-retention-action="unarchive"
+          onClick={() =>
+            retain("unarchive the Chat", () => client.unarchive(id))
+          }
+        >
+          Unarchive
+        </Button>
+      )}
+      {chat?.retention === "trashed" && (
+        <Button
+          size="sm"
+          data-retention-action="restore"
+          onClick={() => retain("restore the Chat", () => client.restore(id))}
+        >
+          Restore
+        </Button>
+      )}
+    </>
+  );
+  // A tab draws its own bar; a sub-agent's view keeps the header's way back.
+  const barShown = Boolean(tabBar && !view);
+  const failureAlert = failure && (
+    <FailureAlert
+      size="compact"
+      failure={failure.failure}
+      {...(failure.retry && { onRetry: failure.retry })}
+    />
+  );
   const pane = (
     <section
       className="ticket-detail chat-pane relative"
@@ -3045,7 +3097,7 @@ export const ChatDetail = memo(function ChatDetail({
       inert={maximized || undefined}
     >
       <div
-        className="detail-header"
+        className={barShown ? "hidden" : "detail-header"}
         data-chat-header=""
         data-chat-compact={compactHeader ? "" : undefined}
       >
@@ -3087,14 +3139,7 @@ export const ChatDetail = memo(function ChatDetail({
                   data-working=""
                 >
                   <Spinner size={12} aria-hidden="true" />
-                  <span>
-                    {chat?.problem?.kind === "stop_unconfirmed" &&
-                    !chat.problem.past
-                      ? "Stop not confirmed"
-                      : chat?.stopping
-                        ? "Stopping"
-                        : "Working"}
-                  </span>
+                  <span>{workingWords}</span>
                 </span>
               )}
               {/* A slow history save, beside the title where nothing moves;
@@ -3131,30 +3176,7 @@ export const ChatDetail = memo(function ChatDetail({
               }
             />
           )}
-          {/* Bringing a Chat back is the pane's one primary, archived or
-            trashed alike (CH-07). */}
-          {!view && chat?.retention === "archived" && (
-            <Button
-              size="sm"
-              data-retention-action="unarchive"
-              onClick={() =>
-                retain("unarchive the Chat", () => client.unarchive(id))
-              }
-            >
-              Unarchive
-            </Button>
-          )}
-          {!view && chat?.retention === "trashed" && (
-            <Button
-              size="sm"
-              data-retention-action="restore"
-              onClick={() =>
-                retain("restore the Chat", () => client.restore(id))
-              }
-            >
-              Restore
-            </Button>
-          )}
+          {retentionActions}
           {!view && chat ? (
             <>
               <ChatActionsMenu
@@ -3299,14 +3321,18 @@ export const ChatDetail = memo(function ChatDetail({
             </>
           )}
         </div>
-        {failure && (
-          <FailureAlert
-            size="compact"
-            failure={failure.failure}
-            {...(failure.retry && { onRetry: failure.retry })}
-          />
-        )}
+        {!barShown && failureAlert}
       </div>
+      {barShown && (
+        <>
+          {tabBar?.({
+            chat,
+            working: headerWorking ? workingWords : null,
+            retention: retentionActions,
+          })}
+          {failureAlert}
+        </>
+      )}
       {drop.failure && (
         <p className="px-3 py-2 text-sm text-muted-foreground" role="alert">
           {drop.failure}

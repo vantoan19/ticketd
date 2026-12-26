@@ -195,9 +195,12 @@ export function useOwnerTabsRuntime({
   store,
   defaultFolder,
   options,
+  plusRows,
 }: {
   owner: MainObjectOwner;
   store: OwnerTabs;
+  /** Rows of the owner's own, over Terminal under `+`. */
+  plusRows?: ReactNode;
   /** Folder a Chat's Terminals start in when none is picked. */
   defaultFolder?: string | undefined;
   options?: OwnerTabsRuntimeOptions | undefined;
@@ -574,6 +577,7 @@ export function useOwnerTabsRuntime({
 
   const newTabControl = (
     <TabsPlusMenu
+      leading={plusRows}
       defaultFolder={defaultFolder}
       chooseFolder={chooseTerminalFolder}
       onNewTerminal={openTerminal}

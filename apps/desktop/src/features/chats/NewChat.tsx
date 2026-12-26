@@ -151,8 +151,17 @@ export function NewChat({
   resting = false,
   focusRequest = 0,
   projects,
+  inTab = false,
+  draftId = NEW_CHAT,
 }: {
   projects?: readonly Project[] | undefined;
+  /**
+   * In a tab beside a board: the message box and account alone, at the foot of
+   * the pane, starting in a folder ticketd keeps.
+   */
+  inTab?: boolean;
+  /** Where the unsent message is kept; each New Chat tab keeps its own. */
+  draftId?: string;
   /**
    * Shown because no Chat is open (U1): nothing to close, and it waits for
    * the person instead of taking focus.
@@ -178,7 +187,7 @@ export function NewChat({
   const [usageView, setUsageView] = useState<string | null>(null);
   const [accountsOpen, setAccountsOpen] = useState(false);
   const beside = useContext(BesideTicket) !== null;
-  const draft = draftOf(client, NEW_CHAT);
+  const draft = draftOf(client, draftId);
   // A prefill nobody edited is replaced; a draft someone typed is kept, with
   // the offered prompt one click away.
   const [prompt] = useState(() => {
@@ -198,7 +207,7 @@ export function NewChat({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [folderMissing, setFolderMissing] = useState(false);
   const [recent] = useState(recentFolders);
-  const { quotes, remove: removeQuote } = useQuotes(NEW_CHAT);
+  const { quotes, remove: removeQuote } = useQuotes(draftId);
   const { checks, refresh, checkAgain } = useAgentChecks();
   const usage = useAgentUsage(checks.harnesses, false);
   const harnesses =
@@ -212,7 +221,9 @@ export function NewChat({
       ? start.folder
       : pendingCreate
         ? pendingCreate.request.folder
-        : rememberedFolder(),
+        : inTab
+          ? null
+          : rememberedFolder(),
     check: Boolean(start || !pendingCreate),
   }));
   const [worktreeDraft, setWorktreeDraft] = useState<{
@@ -706,7 +717,7 @@ export function NewChat({
       if (!draft.belongsToWorkspace()) return;
       if (options) rememberStart(created.chat_id, options, pick);
       if (request.folder) rememberFolder(request.folder);
-      clearQuotes(NEW_CHAT, quotes);
+      clearQuotes(draftId, quotes);
       // The Chat exists but holds no message. Open it with the captured draft.
       if (created.send_error) {
         await draftOf(client, created.chat_id).recover({
@@ -723,9 +734,11 @@ export function NewChat({
       draft.setPendingCreate(null);
       setRestoredPick(null);
       setFailure(null);
+      // A tab waits for its Chat even while another one is on screen.
       if (
-        input.current?.isConnected &&
-        !input.current.closest('[hidden], [data-single="list"]')
+        inTab ||
+        (input.current?.isConnected &&
+          !input.current.closest('[hidden], [data-single="list"]'))
       )
         onCreated(created.chat_id);
     } catch (reason) {
@@ -762,7 +775,11 @@ export function NewChat({
       catalogFailure?.failure ??
       (checks.phase === "failed" ? checks.failure : undefined));
   return (
-    <section className="ticket-detail chat-pane" aria-labelledby="chat-heading">
+    <section
+      className="ticket-detail chat-pane"
+      aria-labelledby="chat-heading"
+      data-in-tab={inTab ? "" : undefined}
+    >
       <div className="detail-header" data-chat-header="">
         <div className="detail-title-group">
           {!crumb && single && !expanded && !beside && (
@@ -796,7 +813,11 @@ export function NewChat({
         </div>
       </div>
       <OverlayBoundary element={body}>
-        <div ref={setBody} className="chat-new">
+        <div
+          ref={setBody}
+          className="chat-new"
+          data-in-tab={inTab ? "" : undefined}
+        >
           <div>
             <h2>What should we work on?</h2>
             <div
@@ -819,7 +840,11 @@ export function NewChat({
                 key={composerKey}
                 autoFocus={!resting}
                 inputRef={input}
-                placeholder="Describe a task or ask a question"
+                placeholder={
+                  inTab
+                    ? `Message ${harness?.name ?? "Codex"}`
+                    : "Describe a task or ask a question"
+                }
                 draft={draft}
                 onText={(text) => {
                   if (before && text !== before.prompt) setBefore(null);
@@ -834,7 +859,8 @@ export function NewChat({
                   <ComposerQuotes quotes={quotes} onRemove={removeQuote} />
                 }
                 controls={(text, hasAttachments) => ({
-                  send: "start",
+                  // A tab reads "Send", as every Chat's message box does.
+                  send: inTab ? "send" : "start",
                   enabled:
                     ready &&
                     (!worktreeEnabled ||
@@ -1006,7 +1032,10 @@ export function NewChat({
               />
             </div>
             <div className="chat-chips">
-              <div className="flex min-w-0 max-w-full items-center gap-1">
+              <div
+                className="flex min-w-0 max-w-full items-center gap-1"
+                data-chat-folder=""
+              >
                 <DropdownMenu
                   onOpenChange={(open) => {
                     if (open) setFolderMenuOpenings((openings) => openings + 1);
@@ -1102,42 +1131,58 @@ export function NewChat({
                   }}
                 >
                   <DropdownMenuTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="compact-wrap"
-                      ref={accountButton}
-                      aria-label={`Account: ${accountName}`}
-                      aria-describedby={
-                        !accountsOpen &&
-                        accountAgent?.status === "ready" &&
-                        accountAgent.supports_usage
-                          ? accountUsageId
-                          : undefined
-                      }
-                      disabled={saving}
-                    >
-                      <UserRound aria-hidden />
-                      <span className="min-w-0 wrap-anywhere">
-                        Account: {accountName}
-                      </span>
-                      {accountAgent?.status === "ready" &&
-                        accountAgent.supports_usage &&
-                        !accountsOpen && (
-                          <span
-                            id={accountUsageId}
-                            className="inline-flex min-w-0"
-                          >
-                            <CodexAccountUsage
-                              agent={accountAgent}
-                              usage={usage}
-                              model={usageModel}
-                              meter="trigger"
-                            />
-                          </span>
-                        )}
-                      <ChevronDown aria-hidden />
-                    </Button>
+                    {inTab ? (
+                      // As the account reads under every Chat's message box.
+                      <button
+                        type="button"
+                        ref={accountButton}
+                        disabled={saving}
+                        aria-label={`Account: ${accountName}`}
+                        className="chat-fine inline-flex min-w-0 cursor-pointer items-center gap-1.5"
+                      >
+                        <UserRound size={14} aria-hidden className="shrink-0" />
+                        <span className="wrap-anywhere">
+                          Account: {accountName}
+                        </span>
+                      </button>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="compact-wrap"
+                        ref={accountButton}
+                        aria-label={`Account: ${accountName}`}
+                        aria-describedby={
+                          !accountsOpen &&
+                          accountAgent?.status === "ready" &&
+                          accountAgent.supports_usage
+                            ? accountUsageId
+                            : undefined
+                        }
+                        disabled={saving}
+                      >
+                        <UserRound aria-hidden />
+                        <span className="min-w-0 wrap-anywhere">
+                          Account: {accountName}
+                        </span>
+                        {accountAgent?.status === "ready" &&
+                          accountAgent.supports_usage &&
+                          !accountsOpen && (
+                            <span
+                              id={accountUsageId}
+                              className="inline-flex min-w-0"
+                            >
+                              <CodexAccountUsage
+                                agent={accountAgent}
+                                usage={usage}
+                                model={usageModel}
+                                meter="trigger"
+                              />
+                            </span>
+                          )}
+                        <ChevronDown aria-hidden />
+                      </Button>
+                    )}
                   </DropdownMenuTrigger>
                   <DropdownMenuContent
                     align="start"
@@ -1244,43 +1289,48 @@ export function NewChat({
                   }
                 />
               )}
-              {currentLinks.map((record) => (
-                <RecordChip
-                  key={`${record.kind}:${record.id}`}
-                  record={record}
-                  onRemove={() =>
-                    setLinks((linked) =>
-                      linked.filter(
-                        (item) =>
-                          item.kind !== record.kind || item.id !== record.id,
-                      ),
-                    )
-                  }
-                />
-              ))}
-              <LinkPicker
-                withLabel
-                linked={currentLinks}
-                onPick={(record) => {
-                  setLinks([...links, record]);
-                  // A linked Project's folder is where its work happens: chosen
-                  // for the Chat unless a folder was already picked.
-                  if (record.kind !== "project" || folder !== null) return;
-                  void client.projectFolder(record.id).then(
-                    (path) => {
-                      if (!path) return;
-                      setFolderChoice((chosen) =>
-                        chosen.path === null
-                          ? { path, worktree: null }
-                          : chosen,
+              {!inTab && (
+                <>
+                  {currentLinks.map((record) => (
+                    <RecordChip
+                      key={`${record.kind}:${record.id}`}
+                      record={record}
+                      onRemove={() =>
+                        setLinks((linked) =>
+                          linked.filter(
+                            (item) =>
+                              item.kind !== record.kind ||
+                              item.id !== record.id,
+                          ),
+                        )
+                      }
+                    />
+                  ))}
+                  <LinkPicker
+                    withLabel
+                    linked={currentLinks}
+                    onPick={(record) => {
+                      setLinks([...links, record]);
+                      // A linked Project's folder is where its work happens: chosen
+                      // for the Chat unless a folder was already picked.
+                      if (record.kind !== "project" || folder !== null) return;
+                      void client.projectFolder(record.id).then(
+                        (path) => {
+                          if (!path) return;
+                          setFolderChoice((chosen) =>
+                            chosen.path === null
+                              ? { path, worktree: null }
+                              : chosen,
+                          );
+                          setLinkedNote(`Using ${record.title}'s folder.`);
+                        },
+                        () => {},
                       );
-                      setLinkedNote(`Using ${record.title}'s folder.`);
-                    },
-                    () => {},
-                  );
-                }}
-              />
-              <NewChatGuide input={input} scope={guideScope} />
+                    }}
+                  />
+                  <NewChatGuide input={input} scope={guideScope} />
+                </>
+              )}
             </div>
           </div>
           <div>
@@ -1301,7 +1351,8 @@ export function NewChat({
                 </Button>
               </p>
             )}
-            {codex &&
+            {!inTab &&
+              codex &&
               !accountsOpen &&
               accountAgent?.status === "ready" &&
               accountAgent.supports_usage && (
@@ -1318,7 +1369,8 @@ export function NewChat({
               )}
             {/* Suggestions or the harness's notice, never both: the notice's
               actions come next in Tab order. */}
-            {found.length > 0 &&
+            {!inTab &&
+              found.length > 0 &&
               (!codex || accountAgent?.status !== "ready") &&
               (Boolean(accountId) ||
                 Boolean(harness && !codex && harness.usable)) && (
@@ -1367,7 +1419,7 @@ export function NewChat({
                   </IconButton>
                 </div>
               )}
-            {typed.trim() === "" && !saving && !harnessProblem && (
+            {!inTab && typed.trim() === "" && !saving && !harnessProblem && (
               <Suggestions
                 folder={folder}
                 linked={links.flatMap((record) =>

@@ -1,0 +1,36 @@
+/* Sizes from the Whiteboards design's Chat tab. */
+.chat-tab-stage > .chat-layout {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.chat-tab-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+}
+
+.chat-tab-busy {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-right: 4px;
+}
+
+/* New Chat in a tab: the message box and account at the foot, as in a Chat. */
+.chat-pane[data-in-tab] > .detail-header,
+.chat-new[data-in-tab] h2,
+.chat-new[data-in-tab] [data-chat-folder] {
+  display: none;
+}
+
+.chat-new[data-in-tab] {
+  justify-content: flex-end;
+  padding: 8px var(--chat-gutter) 16px;
+}
+
+.chat-new[data-in-tab] > div {
+  gap: 8px;
+}

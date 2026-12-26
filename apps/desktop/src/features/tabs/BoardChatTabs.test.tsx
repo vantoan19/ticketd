@@ -1,0 +1,167 @@
+// @vitest-environment jsdom
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useSyncExternalStore } from "react";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { StatusLineRegion } from "@/components/ui/status-line";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { ChatProvider } from "@/features/chats/ChatProvider";
+import { ChatTabStage } from "@/features/chats/ChatTabStage";
+import { ChatClientContext } from "@/features/chats/client";
+import { chatState, createMockChatClient } from "@/features/chats/mock-client";
+import { MainObjectTabsPanel } from "./MainObjectTabsPanel";
+import { MainObjectTabsProvider } from "./MainObjectTabsProvider";
+import { createOwnerTabsRegistry, type OwnerTabs } from "./owner-tabs";
+
+const bridge = vi.hoisted(() => ({ invoke: vi.fn(async () => null) }));
+vi.mock("@tauri-apps/api/core", () => bridge);
+Element.prototype.scrollIntoView = () => {};
+Element.prototype.hasPointerCapture = () => false;
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
+
+const board = { kind: "board" as const, id: "b1", label: "Spring collection" };
+
+function Panel({ store }: { store: OwnerTabs }) {
+  const { open } = useSyncExternalStore(store.subscribe, store.snapshot);
+  return (
+    <>
+      <button type="button" onClick={() => store.togglePanel()}>
+        Show Tabs
+      </button>
+      <span data-testid="count">{open.length}</span>
+      <MainObjectTabsPanel
+        owner={board}
+        store={store}
+        open={store.snapshot().panelOpen}
+        width={520}
+        canvasWidth={1400}
+        expanded={false}
+        onWidthChange={() => {}}
+        onToggleExpand={() => {}}
+        onOpenPanel={() => {}}
+      />
+    </>
+  );
+}
+
+function setup(client = createMockChatClient({})) {
+  const registry = createOwnerTabsRegistry();
+  const store = registry.forOwner(board);
+  render(
+    <TooltipProvider>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <MainObjectTabsProvider
+            registry={registry}
+            extensions={{
+              stageRenderers: {
+                chat: ({ tab, active, store }) =>
+                  tab.kind === "chat" && active ? (
+                    <ChatTabStage
+                      tab={tab}
+                      store={store}
+                      boardName="Spring collection"
+                    />
+                  ) : null,
+              },
+            }}
+          >
+            <StatusLineRegion>
+              <Panel store={store} />
+            </StatusLineRegion>
+          </MainObjectTabsProvider>
+        </ChatProvider>
+      </ChatClientContext>
+    </TooltipProvider>,
+  );
+  return { client, store };
+}
+
+const existing = () =>
+  createMockChatClient({
+    chats: [
+      { chat: chatState({ id: "c1", title: "Launch order" }), items: [] },
+      { chat: chatState({ id: "c2", title: "Cover photos" }), items: [] },
+    ],
+  });
+
+async function newChat(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "New tab" }));
+  await user.click(await screen.findByRole("menuitem", { name: "New Chat" }));
+  return await screen.findByRole("textbox", { name: /message/i });
+}
+
+describe("Chat tabs beside a board", () => {
+  test("a new Chat takes the place of an unused one; a written one stays, with its words", async () => {
+    const user = userEvent.setup();
+    const { store } = setup();
+    await user.click(screen.getByRole("button", { name: "Show Tabs" }));
+    await newChat(user);
+    await newChat(user);
+    expect(store.snapshot().open).toHaveLength(1);
+
+    await user.type(screen.getByRole("textbox", { name: /message/i }), "Hold");
+    await newChat(user);
+    expect(store.snapshot().open).toHaveLength(2);
+    await user.click(screen.getAllByRole("tab")[0]!);
+    expect(
+      (screen.getByRole("textbox", { name: /message/i }) as HTMLTextAreaElement)
+        .value,
+    ).toBe("Hold");
+  });
+
+  test("the first message makes the Chat, and the tab holds it", async () => {
+    const user = userEvent.setup();
+    const { client, store } = setup();
+    const create = vi.spyOn(client, "createChat");
+    await user.click(screen.getByRole("button", { name: "Show Tabs" }));
+    const box = await newChat(user);
+    await user.type(box, "What should the sample pack hold?");
+    await user.click(await screen.findByRole("button", { name: /^send/i }));
+
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0]![0]).toMatchObject({ folder: null, links: [] });
+    await waitFor(() => {
+      const [tab] = store.snapshot().open;
+      expect(tab?.kind === "chat" && !tab.chatId.startsWith("new:")).toBe(true);
+    });
+    expect(
+      await screen.findByRole("button", { name: /^Open .* as main view$/ }),
+    ).toBeTruthy();
+  });
+
+  test("an open Chat sends from the tab, and + brings it back after closing", async () => {
+    const user = userEvent.setup();
+    const client = existing();
+    const send = vi.spyOn(client, "send");
+    const { store } = setup(client);
+    store.open({ kind: "chat", chatId: "c1", title: "Launch order" });
+    const box = await screen.findByRole("textbox", { name: /message/i });
+    await user.type(box, "Photos first?{Enter}");
+    await waitFor(() => expect(send).toHaveBeenCalled());
+
+    await user.click(
+      screen.getByRole("button", { name: "Close Launch order" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Show Tabs" }));
+    if (!store.snapshot().panelOpen)
+      await user.click(screen.getByRole("button", { name: "Show Tabs" }));
+    await user.click(screen.getByRole("button", { name: "New tab" }));
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).queryByText("Cover photos")).toBeNull();
+    await user.click(within(menu).getByText("Launch order"));
+    expect(store.snapshot().open).toMatchObject([
+      { kind: "chat", chatId: "c1" },
+    ]);
+  });
+});

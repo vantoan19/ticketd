@@ -15,6 +15,7 @@ import {
   tabKey,
   type TabTarget,
 } from "./owner-tabs";
+import { closedChats } from "./closed-chats";
 
 afterEach(() => {
   localStorage.clear();
@@ -590,5 +591,49 @@ describe("ending an owner", () => {
     expect(
       createOwnerTabsRegistry().forOwner(plan("p2")).snapshot().open,
     ).toHaveLength(1);
+  });
+});
+
+describe("a board's Chat tabs", () => {
+  const board = { kind: "board" as const, id: "b1" };
+  const talk = (chatId: string): TabTarget => ({
+    kind: "chat",
+    chatId,
+    title: chatId,
+  });
+
+  test("each board keeps its own tabs and panel across a restart", () => {
+    const registry = createOwnerTabsRegistry();
+    registry.forOwner(board).open(talk("c1"), { keep: true });
+    registry.forOwner(board).setPanelOpen(false);
+
+    const again = createOwnerTabsRegistry();
+    expect(again.forOwner(board).snapshot()).toMatchObject({
+      panelOpen: false,
+      open: [{ kind: "chat", chatId: "c1", preview: false }],
+    });
+    expect(again.forOwner({ kind: "board", id: "b2" }).snapshot().open).toEqual(
+      [],
+    );
+  });
+
+  test("closed Chats are remembered until reopened; an unsent New Chat is not", () => {
+    const store = createOwnerTabsRegistry().forOwner(board);
+    store.open(talk("c1"), { keep: true });
+    store.open(talk("c2"), { keep: true });
+    store.open(talk("new:x"), { keep: true });
+    store.closeOthers(null);
+    expect(closedChats("b1")).toEqual(["c1", "c2"]);
+    store.open(talk("c1"), { keep: true });
+    expect(closedChats("b1")).toEqual(["c2"]);
+  });
+
+  test("a New Chat becomes its Chat in place", () => {
+    const store = createOwnerTabsRegistry().forOwner(board);
+    const fresh = store.open(talk("new:x"), { keep: true });
+    store.open(talk("c2"), { keep: true });
+    store.replace(fresh, talk("c9"));
+    expect(store.snapshot().open.map((tab) => tab.title)).toEqual(["c9", "c2"]);
+    expect(store.snapshot().active).toBe(tabKey(talk("c2")));
   });
 });
