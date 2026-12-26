@@ -1,10 +1,5 @@
 /** The player of an audio or video Artifact, where a moment of it is commented on. */
-import {
-  useCallback,
-  useReducer,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
+import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { scrubTo } from "@/features/discussions/media-player";
@@ -26,6 +21,44 @@ const EVENTS = [
   "emptied",
 ];
 
+const NOTHING = { now: 0, length: 0, paused: true };
+
+/**
+ * What the recording last reported. Its clock runs between any two looks while it
+ * plays, so it is read when something happened, never while drawing.
+ */
+function readings(media: HTMLMediaElement | null) {
+  const read = () =>
+    media
+      ? {
+          now: media.currentTime,
+          length: Number.isFinite(media.duration) ? media.duration : 0,
+          paused: media.paused,
+        }
+      : NOTHING;
+  let last = read();
+  const heard = new Set<() => void>();
+  const look = () => {
+    last = read();
+    for (const changed of heard) changed();
+  };
+  return {
+    look,
+    last: () => last,
+    subscribe: (changed: () => void) => {
+      if (heard.size === 0)
+        for (const event of EVENTS) media?.addEventListener(event, look);
+      heard.add(changed);
+      last = read();
+      return () => {
+        heard.delete(changed);
+        if (heard.size === 0)
+          for (const event of EVENTS) media?.removeEventListener(event, look);
+      };
+    },
+  };
+}
+
 const at = (ms: number) => formatTime({ start_ms: ms, end_ms: null });
 
 export function ArtifactPlayer({
@@ -40,23 +73,11 @@ export function ArtifactPlayer({
   /** The audio or video element, without the browser's controls. */
   children: ReactNode;
 }) {
-  const subscribe = useCallback(
-    (changed: () => void) => {
-      for (const event of EVENTS) media?.addEventListener(event, changed);
-      return () => {
-        for (const event of EVENTS) media?.removeEventListener(event, changed);
-      };
-    },
-    [media],
+  const player = useMemo(() => readings(media), [media]);
+  const { now, length, paused } = useSyncExternalStore(
+    player.subscribe,
+    player.last,
   );
-  const now = useSyncExternalStore(subscribe, () => media?.currentTime ?? 0);
-  const length = useSyncExternalStore(subscribe, () =>
-    media && Number.isFinite(media.duration) ? media.duration : 0,
-  );
-  const paused = useSyncExternalStore(subscribe, () => media?.paused ?? true);
-
-  // The line follows a key press before the player says it has moved.
-  const [, moved] = useReducer((count: number) => count + 1, 0);
 
   const toggle = () => {
     if (!media) return;
@@ -101,7 +122,8 @@ export function ArtifactPlayer({
         disabled={!length}
         onChange={(event) => {
           if (media) scrubTo(media, Number(event.target.value));
-          moved();
+          // The line follows a key press before the player says it has moved.
+          player.look();
         }}
       />
       <div className="artifact-player-row">

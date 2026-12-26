@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { ArtifactPlayer } from "./ArtifactPlayer";
@@ -10,7 +10,11 @@ function player(at: number, duration: number) {
   const media = document.createElement("audio");
   Object.defineProperty(media, "duration", { value: duration });
   media.pause = () => {};
-  Object.defineProperty(media, "currentTime", { value: at, writable: true });
+  Object.defineProperty(media, "currentTime", {
+    value: at,
+    writable: true,
+    configurable: true,
+  });
   return media;
 }
 
@@ -35,4 +39,21 @@ test.each([
   );
 
   expect(onMark).toHaveBeenCalledWith({ start_ms, end_ms });
+});
+
+test("stays on screen while the clock runs between two looks", () => {
+  const media = player(0, 14);
+  let clock = 0;
+  Object.defineProperty(media, "currentTime", { get: () => (clock += 0.5) });
+  render(
+    <ArtifactPlayer media={media} audio onMark={vi.fn()}>
+      <span />
+    </ArtifactPlayer>,
+  );
+  const line = screen.getByRole<HTMLInputElement>("slider", { name: "Seek" });
+  const before = Number(line.value);
+
+  act(() => void media.dispatchEvent(new Event("timeupdate")));
+
+  expect(Number(line.value)).toBeGreaterThan(before);
 });
