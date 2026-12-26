@@ -135,8 +135,16 @@ fn routing_from_settings_requires_a_checkout_and_a_still_saved_repository() {
         .create_source_repository_project(&f.engine, "fake", "other/repo", "Current", path)
         .unwrap();
     assert_eq!(created.remote.as_deref(), Some("example.test/other/repo"));
-    let canonical = std::fs::canonicalize(path).unwrap();
-    assert_eq!(created.paths, [canonical.to_str().unwrap()]);
+    assert_eq!(
+        created.paths,
+        [f.workspace.show_project(&created.id).unwrap().path]
+    );
+    assert_eq!(
+        std::path::Path::new(&created.path).canonicalize().unwrap(),
+        std::fs::canonicalize(path).unwrap()
+    );
+    #[cfg(windows)]
+    assert!(!created.path.starts_with(r"\\?\"), "{created:?}");
 }
 
 #[test]
