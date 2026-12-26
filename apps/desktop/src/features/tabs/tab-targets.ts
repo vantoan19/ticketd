@@ -10,9 +10,11 @@ import { attachmentSchema } from "@/lib/api/attachments";
  */
 export type RecordTabFields = {
   kind: "record";
-  recordKind: "ticket" | "plan" | "document";
+  recordKind: "ticket" | "plan" | "document" | "artifact";
   id: string;
   reference?: string | undefined;
+  /** The Artifact version the tab shows; absent follows current. */
+  version?: string | undefined;
 };
 
 export type TerminalTabTarget = {
@@ -121,9 +123,10 @@ export const attachmentTabSchema = z.object({
 export const recordTabSchema = z.object({
   kind: z.literal("record"),
   title,
-  recordKind: z.enum(["ticket", "plan", "document"]),
+  recordKind: z.enum(["ticket", "plan", "document", "artifact"]),
   id: nonEmpty,
   reference: optional(z.string()),
+  version: optional(z.string()),
 });
 
 export const terminalTabSchema = z.object({

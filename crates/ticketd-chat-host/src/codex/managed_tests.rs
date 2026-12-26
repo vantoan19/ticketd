@@ -744,6 +744,8 @@ fn main() {
             }
         } else if line.contains("model/list") {
             r#"{"data":[]}"#
+        } else if line.contains("skills/list") {
+            r#"{"data":[{"skills":[]}]}"#
         } else {
             "{}"
         };
@@ -826,6 +828,7 @@ while IFS= read -r line; do
       result='{"userAgent":"fixture"}';;
     *initialize*) result='{"userAgent":"fixture"}';;
     *model/list*) result='{"data":[]}';;
+    *skills/list*) result='{"data":[{"skills":[]}]}';;
     *) result='{}';;
   esac
   printf '{"id":%s,"result":%s}\n' "$id" "$result"
@@ -978,4 +981,353 @@ async fn a_managed_update_preserves_the_old_runtime_and_can_retry() {
     assert!(
         matches!(updated.events.recv().await.unwrap().kind, EventKind::SessionIdentified { native_session } if native_session.0 == "managed-0.169.0")
     );
+}
+
+#[tokio::test]
+async fn version_probe_is_reused_across_installations_sign_in_and_open() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let temp = tempfile::tempdir().unwrap();
+    let exe = fixture_codex(temp.path(), "0.169.0");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&calls);
+    let locator = Arc::new(crate::cli::Locator::with_providers(
+        Os::current(),
+        std::env::consts::ARCH,
+        Arc::new(crate::install::LaunchEnvironment::default),
+        None,
+        Arc::new(|| None),
+        Arc::new(move |path, env| {
+            count.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                let borrowed: Vec<(&str, &str)> =
+                    env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+                crate::stdio::version_output(&path, &borrowed).await
+            })
+        }),
+        None,
+    ));
+    let adapter = CodexAdapter::with_executable(&exe).with_locator(locator);
+
+    assert!(matches!(
+        adapter.installations().await.system,
+        Inspection::Installed { .. }
+    ));
+    let (_stop, mut cancel) = tokio::sync::oneshot::channel();
+    assert_eq!(
+        adapter.sign_in_at(&exe, &mut cancel, |_| true).await.0,
+        CodexSignIn::SignedIn
+    );
+    let mut opened = adapter
+        .open(crate::OpenRequest {
+            generation: RuntimeGeneration(1),
+            chat_id: "version-cache-chat".to_owned(),
+            codex_account: None,
+            working_directory: temp.path().to_owned(),
+            session: SessionStart::New,
+            unattended: None,
+            ticketd_cli: None,
+            taken_over: false,
+            isolate_memory: false,
+            recorded_settings: None,
+            settings: StartSettings::default(),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        opened.events.recv().await.unwrap().kind,
+        EventKind::SessionIdentified { .. }
+    ));
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "installations(), sign_in_at(), and open() must share one cached --version probe"
+    );
+}
+
+#[tokio::test]
+async fn managed_install_prunes_superseded_releases() {
+    let temp = tempfile::tempdir().unwrap();
+    let v1 = fixture_codex(temp.path(), "0.169.0");
+    let v2 = fixture_codex(temp.path(), "0.170.0");
+    let v3 = fixture_codex(temp.path(), "0.171.0");
+    let managed = ManagedCodex::at(temp.path().join("managed"));
+    let (url1, digest1) = release_server(&v1);
+    managed
+        .install(&Release::fixture_version(url1, digest1, "0.169.0"), |_| {
+            true
+        })
+        .await
+        .unwrap();
+    let first_release = managed
+        .active()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_owned();
+    assert!(first_release.is_dir());
+
+    let (url2, digest2) = release_server(&v2);
+    managed
+        .install(&Release::fixture_version(url2, digest2, "0.170.0"), |_| {
+            true
+        })
+        .await
+        .unwrap();
+    let second_release = managed
+        .active()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_owned();
+    assert_ne!(first_release, second_release);
+    assert!(
+        first_release.is_dir(),
+        "immediately preceding release should be retained for running sessions"
+    );
+    assert!(second_release.is_dir());
+
+    let (url3, digest3) = release_server(&v3);
+    managed
+        .install(&Release::fixture_version(url3, digest3, "0.171.0"), |_| {
+            true
+        })
+        .await
+        .unwrap();
+    let third_release = managed
+        .active()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_owned();
+    assert_ne!(second_release, third_release);
+    assert!(
+        !first_release.exists(),
+        "superseded release directory older than the previous version should be pruned after activation"
+    );
+    assert!(second_release.is_dir());
+    assert!(third_release.is_dir());
+}
+
+#[tokio::test]
+async fn warm_helper_reuses_process_expires_on_idle_and_closes_on_prepare_update() {
+    let temp = tempfile::tempdir().unwrap();
+    let exe = fixture_codex(temp.path(), "0.169.0");
+    let adapter =
+        CodexAdapter::with_executable(&exe).with_warm_idle_ttl(std::time::Duration::from_secs(2));
+    let target = crate::HarnessTarget::system("codex");
+    let key = super::warm::WarmKey {
+        executable: exe.clone(),
+        home: None,
+        experimental: false,
+    };
+
+    let probe = adapter.probe_target(target).await;
+    assert!(matches!(probe.inspection, Inspection::Installed { .. }));
+    assert!(adapter.warm.has_warm_entry(&key).await);
+    assert_eq!(adapter.warm.spawns(), 1);
+    let _ = adapter.options_target(target).await.unwrap();
+    assert!(adapter.warm.has_warm_entry(&key).await);
+    assert_eq!(
+        adapter.warm.spawns(),
+        1,
+        "options_target must reuse the warm helper started by probe_target"
+    );
+
+    // prepare_update closes the warm helper immediately.
+    adapter.prepare_update().await;
+    assert!(!adapter.warm.has_warm_entry(&key).await);
+
+    // Re-warm and confirm idle TTL closes the helper automatically.
+    let _ = adapter.options_target(target).await.unwrap();
+    assert!(adapter.warm.has_warm_entry(&key).await);
+    assert_eq!(adapter.warm.spawns(), 2);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while adapter.warm.has_warm_entry(&key).await {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "idle warm helper did not expire before deadline"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_account_operations_succeed_during_browser_oauth() {
+    let temp = tempfile::tempdir().unwrap();
+    let accounts = CodexAccounts::at(temp.path().join("accounts"));
+    let adapter = CodexAdapter {
+        accounts: Some(accounts.clone()),
+        ..CodexAdapter::with_executable(fixture_codex(temp.path(), "0.169.0"))
+    };
+    for name in ["Existing", "ToRemove"] {
+        let (_cancel, cancellation) = tokio::sync::oneshot::channel();
+        assert_eq!(
+            accounts
+                .add(&adapter, name, cancellation, |_| true)
+                .await
+                .unwrap(),
+            CodexSignIn::SignedIn
+        );
+    }
+    let seeded = accounts.list().unwrap();
+    let existing = seeded
+        .iter()
+        .find(|a| a.name == "Existing")
+        .unwrap()
+        .clone();
+    let to_remove = seeded
+        .iter()
+        .find(|a| a.name == "ToRemove")
+        .unwrap()
+        .clone();
+
+    let (browser_opened_tx, browser_opened_rx) = tokio::sync::oneshot::channel();
+    let release_oauth = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (cancel_oauth, oauth_cancel) = tokio::sync::oneshot::channel();
+    let add_task = {
+        let accounts = accounts.clone();
+        let adapter = adapter.clone();
+        let release_oauth = Arc::clone(&release_oauth);
+        tokio::spawn(async move {
+            accounts
+                .add(&adapter, "NewAccount", oauth_cancel, move |_| {
+                    let _ = browser_opened_tx.send(());
+                    while !release_oauth.load(std::sync::atomic::Ordering::Acquire) {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    true
+                })
+                .await
+        })
+    };
+    browser_opened_rx.await.unwrap();
+    // While "NewAccount" is paused inside browser OAuth, catalog.lock must NOT block these.
+    accounts.set_default(Some(existing.id)).unwrap();
+    assert_eq!(accounts.default_account().unwrap(), Some(existing.id));
+    accounts.remove(to_remove.id).unwrap();
+    assert!(accounts.get(to_remove.id).unwrap().is_none());
+    let (_cancel2, cancellation2) = tokio::sync::oneshot::channel();
+    assert_eq!(
+        accounts
+            .add(&adapter, "ConcurrentAdd", cancellation2, |_| true)
+            .await
+            .unwrap(),
+        CodexSignIn::SignedIn
+    );
+    assert!(accounts.pending_cleanup().unwrap().is_empty());
+    release_oauth.store(true, std::sync::atomic::Ordering::Release);
+    let _ = cancel_oauth.send(());
+    let _ = add_task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn skills_target_reuses_warm_helper_across_different_folders() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir_a = temp.path().join("a");
+    let dir_b = temp.path().join("b");
+    std::fs::create_dir_all(&dir_a).unwrap();
+    std::fs::create_dir_all(&dir_b).unwrap();
+    let exe = fixture_codex(temp.path(), "0.169.0");
+    let adapter =
+        CodexAdapter::with_executable(&exe).with_warm_idle_ttl(std::time::Duration::from_secs(30));
+    let target = crate::HarnessTarget::system("codex");
+    assert!(
+        adapter
+            .skills_target(target, &dir_a)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        adapter
+            .skills_target(target, &dir_b)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(adapter.warm.spawns(), 1);
+    adapter.prepare_update().await;
+}
+
+#[tokio::test]
+async fn evict_target_closes_named_helper_before_account_removal() {
+    let temp = tempfile::tempdir().unwrap();
+    let accounts = CodexAccounts::at(temp.path().join("accounts"));
+    let exe = fixture_codex(temp.path(), "0.169.0");
+    let adapter = CodexAdapter {
+        accounts: Some(accounts.clone()),
+        ..CodexAdapter::with_executable(&exe)
+    };
+    let (_cancel, cancellation) = tokio::sync::oneshot::channel();
+    assert_eq!(
+        accounts
+            .add(&adapter, "Removable", cancellation, |_| true)
+            .await
+            .unwrap(),
+        CodexSignIn::SignedIn
+    );
+    let saved = accounts.list().unwrap().remove(0);
+    let home = accounts.home(saved.id).unwrap();
+    let profile = crate::HarnessTarget::profile("codex", saved.id);
+    let key = super::warm::WarmKey {
+        executable: exe,
+        home: Some(home),
+        experimental: true,
+    };
+
+    let probe = adapter.probe_target(profile).await;
+    assert!(matches!(probe.inspection, Inspection::Installed { .. }));
+    assert!(adapter.warm.has_warm_entry(&key).await);
+    adapter.evict_target(profile).await;
+    assert!(!adapter.warm.has_warm_entry(&key).await);
+    accounts.remove(saved.id).unwrap();
+    assert!(accounts.get(saved.id).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn restore_and_pending_cleanup_skip_locked_staging_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let accounts = CodexAccounts::at(temp.path().join("accounts"));
+    let exe = fixture_codex(temp.path(), "0.169.0");
+    let adapter = CodexAdapter {
+        accounts: Some(accounts.clone()),
+        ..CodexAdapter::with_executable(&exe)
+    };
+    let id = Uuid::new_v4();
+    let dir = temp.path().join("accounts").join(id.to_string());
+    std::fs::create_dir_all(dir.join("home")).unwrap();
+    let lock = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(dir.join("staging.lock"))
+        .unwrap();
+    lock.try_lock().unwrap();
+
+    assert!(accounts.pending_cleanup().unwrap().is_empty());
+    let saved = ticketd_core::CodexAccount {
+        id,
+        name: "Locked".to_owned(),
+        recovery: Some("0".repeat(64)),
+    };
+    let (_cancel, cancellation) = tokio::sync::oneshot::channel();
+    assert_eq!(
+        accounts
+            .restore(&adapter, &saved, cancellation, |_| panic!(
+                "must not open browser"
+            ))
+            .await
+            .unwrap(),
+        CodexSignIn::Unavailable
+    );
+    assert!(dir.exists(), "locked staging directory must not be deleted");
+    drop(lock);
+    assert_eq!(accounts.pending_cleanup().unwrap(), [id]);
 }

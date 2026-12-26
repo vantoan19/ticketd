@@ -4,7 +4,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
-use crate::{HarnessUsage, LoginState, UsageScope, UsageState, UsageWindow, device_usage_identity};
+use crate::{
+    HarnessUsage, LiveRateLimitUpdate, LiveUsageWindow, LoginState, UsageScope, UsageState,
+    UsageWindow, device_usage_identity,
+};
 
 use super::runtime::{account_identity, account_workspace, login_state};
 
@@ -56,35 +59,85 @@ pub(super) fn limits_for_account(limits: &Value, account: &Value) -> bool {
     }
 }
 
-pub(super) fn apply_limits(usage: &mut HarnessUsage, limits: &Value) {
+fn collect_limit_windows(limits: &Value, now: u64) -> Vec<UsageWindow> {
     let legacy = &limits["rateLimits"];
     let mut windows = Vec::new();
     let mut has_legacy_bucket = false;
+    let mut has_codex_bucket = false;
     if let Some(buckets) = limits["rateLimitsByLimitId"].as_object() {
         let legacy_id = text(&legacy["limitId"]).unwrap_or("codex");
+        let mut primary_buckets = Vec::new();
+        let mut other_buckets = Vec::new();
         for (key, bucket) in buckets {
             let id = text(&bucket["limitId"]).unwrap_or(key);
             let is_legacy = id == legacy_id || key == legacy_id;
-            let name = (!is_legacy).then(|| text(&bucket["limitName"]).unwrap_or(id));
+            let is_codex = id == "codex" || key == "codex";
+            if is_codex || is_legacy {
+                primary_buckets.push((id, bucket, is_legacy, is_codex));
+            } else {
+                other_buckets.push((id, bucket));
+            }
+        }
+        // Pin account-wide ("codex") bucket before legacy and alphabetically earlier model buckets.
+        primary_buckets.sort_by_key(|(_, _, _, is_codex)| if *is_codex { 0 } else { 1 });
+        for (id, bucket, is_legacy, is_codex) in primary_buckets {
+            let name = (!is_codex).then(|| text(&bucket["limitName"]).unwrap_or(id));
             let fallback = if is_legacy { legacy } else { &Value::Null };
-            windows.extend(bucket_windows(bucket, fallback, name, id == "codex"));
+            windows.extend(bucket_windows(bucket, fallback, name, is_codex));
             has_legacy_bucket |= is_legacy;
+            has_codex_bucket |= is_codex;
+        }
+        for (id, bucket) in other_buckets {
+            let name = Some(text(&bucket["limitName"]).unwrap_or(id));
+            windows.extend(bucket_windows(bucket, &Value::Null, name, false));
         }
     }
     if !has_legacy_bucket {
         let account_wide = text(&legacy["limitId"]).is_none_or(|id| id == "codex");
         let primary: Vec<_> = bucket_windows(legacy, &Value::Null, None, account_wide).collect();
-        windows.splice(..0, primary);
-    }
-    if let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) {
-        let now = now.as_secs();
-        windows.retain(|window| window.resets_at.is_none_or(|reset| reset > now));
-        if !windows.is_empty() {
-            usage.read_at = Some(now);
-            usage.state = UsageState::Reported;
-            usage.windows = windows;
+        if account_wide || !has_codex_bucket {
+            windows.splice(..0, primary);
+        } else {
+            windows.extend(primary);
         }
     }
+    windows.retain(|window| window.resets_at.is_none_or(|reset| reset > now));
+    windows
+}
+
+pub(super) fn apply_limits(usage: &mut HarnessUsage, limits: &Value) {
+    let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
+        return;
+    };
+    let now = now.as_secs();
+    let windows = collect_limit_windows(limits, now);
+    if !windows.is_empty() {
+        usage.read_at = Some(now);
+        usage.state = UsageState::Reported;
+        usage.windows = windows;
+    }
+}
+
+pub(super) fn live_rate_limits_update(params: &Value) -> Option<LiveRateLimitUpdate> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+    let windows: Vec<_> = collect_limit_windows(params, now)
+        .into_iter()
+        .filter_map(|window| {
+            let used_percent_x100 = LiveUsageWindow::from_percent(window.used_percent)?;
+            Some(LiveUsageWindow {
+                label: window.label,
+                used_percent_x100: Some(used_percent_x100),
+                resets_at: window.resets_at,
+                scope: window.scope,
+            })
+        })
+        .collect();
+    (!windows.is_empty()).then_some(LiveRateLimitUpdate {
+        status: None,
+        replaces_all: true,
+        windows,
+        observed_at: now,
+    })
 }
 
 fn bucket_windows<'a>(

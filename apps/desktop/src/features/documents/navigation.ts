@@ -15,6 +15,16 @@ export const WhiteboardNavigation = createContext<
   ((link: { board: string } | { note: string }) => void) | null
 >(null);
 
+/** Follows a `ticketd://artifact/` link. */
+export const ArtifactNavigation = createContext<((uri: string) => void) | null>(
+  null,
+);
+
+/** Opens an Artifact, by its id, at its current version. */
+export const ArtifactOpener = createContext<((id: string) => void) | null>(
+  null,
+);
+
 /** Opens a Project's tickets, by its id. */
 export const ProjectNavigation = createContext<((id: string) => void) | null>(
   null,

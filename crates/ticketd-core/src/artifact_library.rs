@@ -1,0 +1,688 @@
+//! The Artifact library: every deliverable once, with what a list needs to show and
+//! filter it, plus the person's own marks on it (ADR 0058, ADR 0063).
+//!
+//! The query reads the whole library in a fixed handful of statements and filters in
+//! memory, so its cost does not grow with a statement per Artifact.
+
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    fs,
+    path::Path,
+};
+
+use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    Artifact, ArtifactAttempt, ArtifactType, Error, RecordOrigin, Workspace, artifacts,
+    format::{ChangeToken::Moves, Storage, Table, named::Migration},
+    read_scope,
+    sync::{RecordKind, capture},
+    write_scope,
+};
+
+pub(crate) const STORAGE: Storage = Storage {
+    baseline: &[],
+    migrations: &[Migration {
+        id: "artifacts.library",
+        requires: &["artifacts.sync"],
+        apply: |tx| {
+            tx.execute_batch(
+                "ALTER TABLE artifacts ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+                -- One line saved with a version. It never changes.
+                ALTER TABLE artifact_versions ADD COLUMN note TEXT;
+                -- The person's own marks, as Document pins are.
+                CREATE TABLE artifact_favorites (
+                    artifact_id TEXT NOT NULL PRIMARY KEY
+                        REFERENCES artifacts(id) ON DELETE CASCADE
+                );",
+            )?;
+            capture::capture_table(
+                tx,
+                "artifact_favorites",
+                RecordKind::Artifact,
+                "artifact_id",
+            )?;
+            Ok(())
+        },
+        tables: &[
+            Table::exported(
+                "artifacts",
+                "id, title, summary, type, origin, current_version_id, alternative_of_id, archived",
+                Moves,
+            ),
+            Table::exported(
+                "artifact_versions",
+                "id, artifact_id, number, predecessor_id, primary_member, origin, starting_version_id, restored_from_id, note",
+                Moves,
+            ),
+            Table::exported("artifact_favorites", "artifact_id", Moves),
+        ],
+    }],
+};
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtifactLibraryView {
+    /// Everything that is not archived.
+    #[default]
+    All,
+    Favorites,
+    /// Linked to no work that belongs to a Project.
+    Unassigned,
+    Archived,
+}
+
+/// Every filter given must hold. Archived Artifacts are only in the Archived view.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct ArtifactLibraryQuery {
+    pub view: ArtifactLibraryView,
+    pub project_id: Option<String>,
+    /// Words that must all appear in the title, summary, type, tags, author, Plan names
+    /// or ticket references.
+    pub text: String,
+    /// Any of these; empty means every type.
+    pub types: Vec<ArtifactType>,
+    /// All of these.
+    pub tags: Vec<String>,
+    /// The Agent that saved the current version; empty for a person.
+    pub author: Option<String>,
+    /// A ticket ID or reference the Artifact is directly linked to.
+    pub ticket_id: Option<String>,
+    /// A Plan the Artifact is directly linked to.
+    pub plan_id: Option<String>,
+    /// Inclusive, as an RFC 3339 UTC time or a date.
+    pub changed_since: Option<String>,
+    /// Inclusive, to the precision given: a date covers its whole day.
+    pub changed_until: Option<String>,
+    pub limit: u32,
+    pub offset: u32,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ArtifactProject {
+    pub id: String,
+    pub name: String,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ArtifactPlanLink {
+    pub id: String,
+    pub name: String,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ArtifactTicketLink {
+    pub id: String,
+    pub reference: String,
+}
+
+/// The File whose picture stands for an Artifact: its primary member, else its first
+/// picture, else the primary video itself.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ArtifactThumbnail {
+    pub attachment_id: String,
+    /// `file~revision`: the preview target showing exactly these bytes.
+    pub target: Option<String>,
+    /// The exact stored bytes, inside the Files folder.
+    pub locator: String,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ArtifactLibraryEntry {
+    pub id: String,
+    pub title: String,
+    pub summary: Option<String>,
+    pub artifact_type: ArtifactType,
+    /// While offline saves compete, the version they share.
+    pub current_version_id: String,
+    pub number: u32,
+    /// When the newest of the current or competing versions was saved. Renaming and
+    /// other edits of the Artifact do not count.
+    pub changed_at: String,
+    /// The Agent that saved it; absent for a person.
+    pub author: Option<String>,
+    pub projects: Vec<ArtifactProject>,
+    /// Directly linked Plans. A ticket link is never its Plan's.
+    pub plans: Vec<ArtifactPlanLink>,
+    /// Directly linked tickets.
+    pub tickets: Vec<ArtifactTicketLink>,
+    pub tags: Vec<String>,
+    pub favorite: bool,
+    pub archived: bool,
+    pub unresolved: bool,
+    /// A member's contents are not on this computer.
+    pub incomplete: bool,
+    pub member_count: u32,
+    /// The member name that opens first, and the filename it was saved from.
+    pub primary: String,
+    pub primary_filename: String,
+    pub thumbnail: Option<ArtifactThumbnail>,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ArtifactLibraryPage {
+    pub entries: Vec<ArtifactLibraryEntry>,
+    /// How many match, of which `entries` is one page.
+    pub total: u32,
+}
+
+/// An open or unfinished attempt as the library lists it.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ArtifactLibraryAttempt {
+    pub attempt: ArtifactAttempt,
+    /// The Artifact it writes; absent while the attempt would create one.
+    pub entry: Option<ArtifactLibraryEntry>,
+}
+
+/// What the filter menus offer: the values in use outside the archive.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ArtifactLibraryFilters {
+    /// Agents that saved a current version.
+    pub authors: Vec<String>,
+    /// Whether a person saved one.
+    pub by_person: bool,
+    pub tags: Vec<String>,
+    pub tickets: Vec<ArtifactTicketLink>,
+    pub plans: Vec<ArtifactPlanLink>,
+    pub projects: Vec<ArtifactProject>,
+}
+
+const PICTURES: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif", "pdf",
+];
+const VIDEOS: &[&str] = &["mp4", "m4v", "mov", "webm"];
+
+fn is_one_of(filename: &str, extensions: &[&str]) -> bool {
+    Path::new(filename)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extensions
+                .iter()
+                .any(|known| extension.eq_ignore_ascii_case(known))
+        })
+}
+
+/// Whether this member stands for the Artifact better than the one found before it.
+pub(crate) fn stands_for(filename: &str, primary: bool, found: Option<&ArtifactThumbnail>) -> bool {
+    if is_one_of(filename, PICTURES) {
+        primary || found.is_none_or(|found| is_one_of(&found.locator, VIDEOS))
+    } else {
+        primary && found.is_none() && is_one_of(filename, VIDEOS)
+    }
+}
+
+/// Every Artifact, newest change first.
+fn entries(tx: &Connection, files: &Path) -> Result<Vec<ArtifactLibraryEntry>, Error> {
+    let mut found = tx
+        .prepare(
+            "SELECT a.id, a.title, a.summary, a.type, a.current_version_id, v.number, v.origin,
+                    a.archived,
+                    EXISTS(SELECT 1 FROM artifact_favorites f WHERE f.artifact_id = a.id)
+             FROM artifacts a JOIN artifact_versions v ON v.id = a.current_version_id",
+        )?
+        .query_map([], |row| {
+            let origin: String = row.get(6)?;
+            Ok((
+                ArtifactLibraryEntry {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    summary: row.get(2)?,
+                    artifact_type: artifacts::artifact_type(row, 3)?,
+                    current_version_id: row.get(4)?,
+                    number: row.get(5)?,
+                    changed_at: String::new(),
+                    author: None,
+                    projects: Vec::new(),
+                    plans: Vec::new(),
+                    tickets: Vec::new(),
+                    tags: Vec::new(),
+                    favorite: row.get(8)?,
+                    archived: row.get(7)?,
+                    unresolved: false,
+                    incomplete: false,
+                    member_count: 0,
+                    primary: String::new(),
+                    primary_filename: String::new(),
+                    thumbnail: None,
+                },
+                origin,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .map(|(mut entry, origin)| {
+            let origin: RecordOrigin = serde_json::from_str(&origin)?;
+            entry.author = origin.agent();
+            entry.changed_at = origin.created_at;
+            Ok((entry.id.clone(), entry))
+        })
+        .collect::<Result<HashMap<_, _>, Error>>()?;
+
+    let mut statement = tx.prepare(
+        "SELECT c.artifact_id, v.origin FROM artifact_contenders c
+         JOIN artifact_versions v ON v.id = c.version_id ORDER BY v.id",
+    )?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let Some(entry) = found.get_mut(&row.get::<_, String>(0)?) else {
+            continue;
+        };
+        entry.unresolved = true;
+        let origin: RecordOrigin = serde_json::from_str(&row.get::<_, String>(1)?)?;
+        if origin.created_at > entry.changed_at {
+            entry.author = origin.agent();
+            entry.changed_at = origin.created_at;
+        }
+    }
+
+    let mut statement = tx.prepare(
+        "SELECT a.id, m.name = v.primary_member, m.attachment_id, m.payload_id, m.filename,
+                m.size_bytes, v.primary_member
+         FROM artifacts a
+         JOIN artifact_versions v ON v.id = a.current_version_id
+         JOIN artifact_members m ON m.version_id = v.id
+         ORDER BY a.id, m.position",
+    )?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let Some(entry) = found.get_mut(&row.get::<_, String>(0)?) else {
+            continue;
+        };
+        let primary: bool = row.get(1)?;
+        let attachment_id: String = row.get(2)?;
+        let filename: String = row.get(4)?;
+        let size: u64 = row.get(5)?;
+        let payload_id: String = row.get(3)?;
+        let locator = artifacts::locator(&attachment_id, &payload_id, &filename);
+        let here = fs::metadata(files.join(&locator))
+            .is_ok_and(|metadata| metadata.is_file() && metadata.len() == size);
+        entry.member_count += 1;
+        entry.incomplete |= !here;
+        if primary {
+            entry.primary = row.get(6)?;
+            entry.primary_filename.clone_from(&filename);
+        }
+        if here && stands_for(&filename, primary, entry.thumbnail.as_ref()) {
+            entry.thumbnail = Some(ArtifactThumbnail {
+                target: artifacts::view::member_target(tx, &attachment_id, &payload_id, "")?,
+                attachment_id,
+                locator,
+            });
+        }
+    }
+
+    let mut statement =
+        tx.prepare("SELECT artifact_id, tag_name FROM artifact_tags ORDER BY tag_name")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        if let Some(entry) = found.get_mut(&row.get::<_, String>(0)?) {
+            entry.tags.push(row.get(1)?);
+        }
+    }
+
+    link_work(tx, &mut found)?;
+
+    let mut entries: Vec<_> = found.into_values().collect();
+    entries.sort_by(|a, b| (&b.changed_at, &a.id).cmp(&(&a.changed_at, &b.id)));
+    Ok(entries)
+}
+
+/// The tickets and Plans linked directly, and the Projects of the tickets, Plans and
+/// Documents linked. Work in Trash counts for nothing.
+fn link_work(
+    tx: &Connection,
+    found: &mut HashMap<String, ArtifactLibraryEntry>,
+) -> Result<(), Error> {
+    let projects = tx
+        .prepare("SELECT id, name FROM projects")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<HashMap<String, String>, _>>()?;
+    // Sorted and without repeats, however many links name the same thing.
+    let mut tickets: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
+    let mut plans: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
+    let mut linked: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
+    let mut statement = tx.prepare(
+        "WITH links AS (SELECT DISTINCT artifact_id, owner_kind, owner_id FROM artifact_references
+                        WHERE owner_kind IN ('ticket', 'plan', 'document')),
+         -- The tickets whose Project a link brings with it.
+         through(artifact_id, ticket_id) AS (
+             SELECT artifact_id, owner_id FROM links WHERE owner_kind = 'ticket'
+             UNION
+             SELECT l.artifact_id, t.id FROM links l JOIN tickets t ON t.plan_id = l.owner_id
+             WHERE l.owner_kind = 'plan'
+             UNION
+             SELECT l.artifact_id, d.ticket_id FROM links l
+             JOIN documents x ON x.id = l.owner_id AND NOT x.trashed
+             JOIN ticket_documents d ON d.document_id = x.id
+             WHERE l.owner_kind = 'document'
+             UNION
+             SELECT l.artifact_id, t.id FROM links l
+             JOIN documents x ON x.id = l.owner_id AND NOT x.trashed
+             JOIN plan_documents d ON d.document_id = x.id
+             JOIN tickets t ON t.plan_id = d.plan_id
+             WHERE l.owner_kind = 'document'
+         )
+         SELECT l.artifact_id, 'ticket', t.id, t.reference FROM links l
+         JOIN tickets t ON t.id = l.owner_id AND NOT t.trashed WHERE l.owner_kind = 'ticket'
+         UNION ALL
+         SELECT l.artifact_id, 'plan', p.id, p.name FROM links l
+         JOIN plans p ON p.id = l.owner_id WHERE l.owner_kind = 'plan'
+         UNION ALL
+         SELECT g.artifact_id, 'project', t.project_id, NULL FROM through g
+         JOIN tickets t ON t.id = g.ticket_id AND NOT t.trashed WHERE t.project_id IS NOT NULL
+         UNION ALL
+         SELECT l.artifact_id, 'project', x.project_id, NULL FROM links l
+         JOIN documents x ON x.id = l.owner_id AND NOT x.trashed
+         WHERE l.owner_kind = 'document' AND x.project_id IS NOT NULL",
+    )?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let artifact: String = row.get(0)?;
+        let id: String = row.get(2)?;
+        match row.get::<_, String>(1)?.as_str() {
+            "ticket" => tickets
+                .entry(artifact)
+                .or_default()
+                .insert((row.get(3)?, id)),
+            "plan" => plans.entry(artifact).or_default().insert((row.get(3)?, id)),
+            _ => match projects.get(&id) {
+                Some(name) => linked
+                    .entry(artifact)
+                    .or_default()
+                    .insert((name.clone(), id)),
+                None => false,
+            },
+        };
+    }
+    for (id, entry) in found {
+        entry.tickets = tickets
+            .remove(id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(reference, id)| ArtifactTicketLink { id, reference })
+            .collect();
+        entry.plans = plans
+            .remove(id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(name, id)| ArtifactPlanLink { id, name })
+            .collect();
+        entry.projects = linked
+            .remove(id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(name, id)| ArtifactProject { id, name })
+            .collect();
+    }
+    Ok(())
+}
+
+/// A time as changes are recorded, in UTC to the millisecond, so the two compare as text.
+/// `to_second` keeps a bound without a fraction covering its whole second. A date stays.
+fn recorded_time(bound: &str, to_second: bool) -> String {
+    let Ok(time) = chrono::DateTime::parse_from_rfc3339(bound) else {
+        return bound.to_owned();
+    };
+    let format = if to_second && !bound.contains('.') {
+        "%Y-%m-%dT%H:%M:%SZ"
+    } else {
+        "%Y-%m-%dT%H:%M:%S%.3fZ"
+    };
+    time.to_utc().format(format).to_string()
+}
+
+impl ArtifactLibraryQuery {
+    fn recorded(&self) -> Self {
+        let bound = |time: &Option<String>, to_second| {
+            time.as_deref().map(|time| recorded_time(time, to_second))
+        };
+        Self {
+            changed_since: bound(&self.changed_since, false),
+            changed_until: bound(&self.changed_until, true),
+            ..self.clone()
+        }
+    }
+
+    fn matches(&self, entry: &ArtifactLibraryEntry, words: &[String]) -> bool {
+        let in_view = match self.view {
+            ArtifactLibraryView::All => !entry.archived,
+            ArtifactLibraryView::Favorites => !entry.archived && entry.favorite,
+            ArtifactLibraryView::Unassigned => !entry.archived && entry.projects.is_empty(),
+            ArtifactLibraryView::Archived => entry.archived,
+        };
+        in_view
+            && self
+                .project_id
+                .as_ref()
+                .is_none_or(|id| entry.projects.iter().any(|project| &project.id == id))
+            && (self.types.is_empty() || self.types.contains(&entry.artifact_type))
+            && self.tags.iter().all(|wanted| {
+                entry
+                    .tags
+                    .iter()
+                    .any(|tag| tag.to_lowercase() == wanted.to_lowercase())
+            })
+            && self
+                .author
+                .as_deref()
+                .is_none_or(|author| entry.author.as_deref().unwrap_or_default() == author)
+            && self.ticket_id.as_ref().is_none_or(|wanted| {
+                entry.tickets.iter().any(|ticket| {
+                    &ticket.id == wanted || ticket.reference.eq_ignore_ascii_case(wanted)
+                })
+            })
+            && self
+                .plan_id
+                .as_ref()
+                .is_none_or(|id| entry.plans.iter().any(|plan| &plan.id == id))
+            && self
+                .changed_since
+                .as_ref()
+                .is_none_or(|since| &entry.changed_at >= since)
+            && self.changed_until.as_ref().is_none_or(|until| {
+                entry
+                    .changed_at
+                    .get(..until.len())
+                    .unwrap_or(&entry.changed_at)
+                    <= until.as_str()
+            })
+            && (words.is_empty() || {
+                let text = searchable(entry);
+                words.iter().all(|word| text.contains(word))
+            })
+    }
+}
+
+/// What a new Artifact's attempt has for the library to match: no work links or tags.
+fn unsaved_entry(attempt: &ArtifactAttempt) -> ArtifactLibraryEntry {
+    ArtifactLibraryEntry {
+        id: attempt.id.clone(),
+        title: attempt.title.clone(),
+        summary: None,
+        artifact_type: attempt.artifact_type,
+        current_version_id: String::new(),
+        number: attempt.number,
+        changed_at: String::new(),
+        author: None,
+        projects: Vec::new(),
+        plans: Vec::new(),
+        tickets: Vec::new(),
+        tags: Vec::new(),
+        favorite: false,
+        archived: false,
+        unresolved: false,
+        incomplete: false,
+        member_count: 0,
+        primary: String::new(),
+        primary_filename: String::new(),
+        thumbnail: None,
+    }
+}
+
+/// Everything about an entry that typed words can find, lowercase.
+fn searchable(entry: &ArtifactLibraryEntry) -> String {
+    let mut parts = vec![entry.title.as_str(), entry.artifact_type.as_str()];
+    parts.extend(entry.summary.as_deref());
+    parts.extend(entry.author.as_deref());
+    parts.extend(entry.tags.iter().map(String::as_str));
+    parts.extend(entry.plans.iter().map(|plan| plan.name.as_str()));
+    parts.extend(entry.tickets.iter().map(|ticket| ticket.reference.as_str()));
+    parts.join("\n").to_lowercase()
+}
+
+impl Workspace {
+    /// Set an Artifact aside or bring it back. Nothing else about it changes: versions,
+    /// tags, acceptances, links and favorites stay, and its links still open.
+    pub fn set_artifact_archived(&mut self, id: &str, archived: bool) -> Result<Artifact, Error> {
+        write_scope::run(&self.connection, |tx| {
+            artifacts::read_artifact(tx, id, None)?;
+            tx.execute(
+                "UPDATE artifacts SET archived=?2 WHERE id=?1 AND archived<>?2",
+                params![id, archived],
+            )?;
+            artifacts::read_artifact(tx, id, None)
+        })
+    }
+
+    /// Set or clear the person's own mark.
+    pub fn set_artifact_favorite(&mut self, id: &str, favorite: bool) -> Result<Artifact, Error> {
+        write_scope::run(&self.connection, |tx| {
+            artifacts::read_artifact(tx, id, None)?;
+            tx.execute(
+                if favorite {
+                    "INSERT OR IGNORE INTO artifact_favorites(artifact_id) VALUES (?1)"
+                } else {
+                    "DELETE FROM artifact_favorites WHERE artifact_id=?1"
+                },
+                [id],
+            )?;
+            artifacts::read_artifact(tx, id, None)
+        })
+    }
+
+    /// One page of the library, newest change first. Each Artifact appears once.
+    pub fn artifact_library(
+        &self,
+        query: &ArtifactLibraryQuery,
+    ) -> Result<ArtifactLibraryPage, Error> {
+        let query = &query.recorded();
+        let files = self.attachment_directory()?;
+        let words: Vec<String> = query
+            .text
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .collect();
+        read_scope::run(&self.connection, |tx| {
+            let mut entries = entries(tx, &files)?;
+            entries.retain(|entry| query.matches(entry, &words));
+            let total = u32::try_from(entries.len()).unwrap_or(u32::MAX);
+            Ok(ArtifactLibraryPage {
+                entries: entries
+                    .into_iter()
+                    .skip(query.offset as usize)
+                    .take(query.limit as usize)
+                    .collect(),
+                total,
+            })
+        })
+    }
+
+    /// The open and unfinished attempts that match the library's query, newest first and
+    /// unpaged. An attempt is matched as its Artifact is, but by who is writing it and when
+    /// it last did. One for a new Artifact has only its title, type and author.
+    pub fn artifact_library_attempts(
+        &self,
+        query: &ArtifactLibraryQuery,
+    ) -> Result<Vec<ArtifactLibraryAttempt>, Error> {
+        let query = &query.recorded();
+        let files = self.attachment_directory()?;
+        let words: Vec<String> = query
+            .text
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .collect();
+        let attempts = self.artifact_attempts(None)?;
+        if attempts.is_empty() {
+            return Ok(Vec::new());
+        }
+        let entries: HashMap<String, ArtifactLibraryEntry> =
+            read_scope::run(&self.connection, |tx| entries(tx, &files))?
+                .into_iter()
+                .map(|entry| (entry.id.clone(), entry))
+                .collect();
+        Ok(attempts
+            .into_iter()
+            .filter_map(|attempt| {
+                let entry = attempt
+                    .artifact_id
+                    .as_ref()
+                    .and_then(|id| entries.get(id))
+                    .cloned();
+                let mut matched = entry.clone().unwrap_or_else(|| unsaved_entry(&attempt));
+                matched.author.clone_from(&attempt.agent);
+                matched.changed_at.clone_from(&attempt.last_activity_at);
+                query
+                    .matches(&matched, &words)
+                    .then_some(ArtifactLibraryAttempt { attempt, entry })
+            })
+            .collect())
+    }
+
+    /// The values the library's filter menus offer.
+    pub fn artifact_library_filters(&self) -> Result<ArtifactLibraryFilters, Error> {
+        let files = self.attachment_directory()?;
+        read_scope::run(&self.connection, |tx| {
+            let mut authors = BTreeSet::new();
+            let mut tags = BTreeSet::new();
+            let mut tickets = BTreeMap::new();
+            let mut plans = BTreeMap::new();
+            let mut projects = BTreeMap::new();
+            let mut by_person = false;
+            for entry in entries(tx, &files)?
+                .into_iter()
+                .filter(|entry| !entry.archived)
+            {
+                match entry.author {
+                    Some(author) => {
+                        authors.insert(author);
+                    }
+                    None => by_person = true,
+                }
+                tags.extend(entry.tags);
+                tickets.extend(entry.tickets.into_iter().map(|t| (t.reference, t.id)));
+                plans.extend(entry.plans.into_iter().map(|p| ((p.name, p.id), ())));
+                projects.extend(entry.projects.into_iter().map(|p| ((p.name, p.id), ())));
+            }
+            Ok(ArtifactLibraryFilters {
+                authors: authors.into_iter().collect(),
+                by_person,
+                tags: tags.into_iter().collect(),
+                tickets: tickets
+                    .into_iter()
+                    .map(|(reference, id)| ArtifactTicketLink { id, reference })
+                    .collect(),
+                plans: plans
+                    .into_keys()
+                    .map(|(name, id)| ArtifactPlanLink { id, name })
+                    .collect(),
+                projects: projects
+                    .into_keys()
+                    .map(|(name, id)| ArtifactProject { id, name })
+                    .collect(),
+            })
+        })
+    }
+}

@@ -66,6 +66,7 @@ import {
   sidebarNewTicket,
   viewportState,
   withHealthyCli,
+  openFiles,
 } from "./app-test-harness";
 
 setupAppTestLifecycle();
@@ -148,11 +149,11 @@ test("with nothing to fix, Settings opens on the page last used", async () => {
   ).toBeTruthy();
 });
 
-test("Files opens from the existing Context navigation without replacing ticket views", async () => {
+test("Files opens from the command palette without replacing ticket views", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
-  const context = await screen.findByRole("navigation", { name: "Context" });
-  fireEvent.click(within(context).getByRole("button", { name: "Files" }));
+  await screen.findByRole("navigation", { name: "Context" });
+  await openFiles();
   const files = await screen.findByRole("region", { name: "Files" });
   expect(within(files).getByRole("heading", { name: "Files" })).toBeTruthy();
   // An empty library says so, with no search over nothing (P9).
@@ -170,7 +171,7 @@ test("Storage settings opens worktrees and the upload settings", async () => {
       : bridgeDefault(command, args),
   );
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: "Files" }));
+  await openFiles();
   fireEvent.keyDown(
     await screen.findByRole("button", { name: "More library actions" }),
     { key: "Enter" },
@@ -783,7 +784,7 @@ test("Settings' way back names the view it returns to", async () => {
     return bridgeDefault(command, args);
   }, bridge.invoke);
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Files" }));
+  await openFiles();
   // Shell SH-21: it said "Back to tickets" whatever the origin.
   await user.click(screen.getByRole("button", { name: "Settings" }));
   await user.click(
@@ -899,7 +900,7 @@ test("Back to a Documents step shows the Document opened there from the list", a
   await user.click(screen.getByRole("button", { name: "Documents" }));
   await user.click(await screen.findByRole("button", { name: doc.title }));
   await screen.findByRole("heading", { name: doc.title });
-  await user.click(screen.getByRole("button", { name: "Files" }));
+  await openFiles();
   await screen.findByRole("heading", { name: "Files" });
   await user.click(screen.getByRole("button", { name: "Documents" }));
   await user.click(screen.getByRole("button", { name: "Back to Documents" }));
@@ -945,7 +946,7 @@ test("C opens New ticket from anywhere, but not while typing", async () => {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
-  fireEvent.click(screen.getByRole("button", { name: "Files" }));
+  await openFiles();
   const search = document.createElement("input");
   document.body.append(search);
   fireEvent.keyDown(search, { key: "c" });
@@ -984,7 +985,7 @@ test("New ticket opens over the current view instead of switching to Tickets", a
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
-  fireEvent.click(screen.getByRole("button", { name: "Files" }));
+  await openFiles();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });

@@ -307,6 +307,7 @@ fn remote_kind(kind: SyncKind) -> RemoteKind {
         SyncKind::Board => RemoteKind::Board,
         SyncKind::Note => RemoteKind::Note,
         SyncKind::AttachmentTags => RemoteKind::AttachmentTags,
+        SyncKind::Artifact => RemoteKind::Artifact,
         SyncKind::WorkspaceInstructions => RemoteKind::WorkspaceInstructions,
         SyncKind::Plan => RemoteKind::Plan,
         SyncKind::Ticket => RemoteKind::Ticket,
@@ -327,6 +328,7 @@ pub(super) fn dirty_kind(kind: SyncKind) -> RecordKind {
         SyncKind::Board => RecordKind::Board,
         SyncKind::Note => RecordKind::Note,
         SyncKind::AttachmentTags => RecordKind::AttachmentTags,
+        SyncKind::Artifact => RecordKind::Artifact,
         SyncKind::WorkspaceInstructions => RecordKind::WorkspaceInstructions,
         SyncKind::Plan => RecordKind::Plan,
         SyncKind::Ticket => RecordKind::Ticket,
@@ -1311,6 +1313,19 @@ fn merge_records(
             part(Some(remote), id),
         );
         let kept = match (b, l, r) {
+            // Artifact sections are never removed: a side without one has not seen it.
+            (_, Some(kept), None) | (_, None, Some(kept))
+                if matches!(
+                    kept.kind,
+                    SyncPartKind::ArtifactVersion
+                        | SyncPartKind::ArtifactChoice
+                        | SyncPartKind::ArtifactAcceptance
+                        | SyncPartKind::ArtifactGrouping
+                        | SyncPartKind::ArtifactRelease
+                ) =>
+            {
+                Some(kept)
+            }
             (b, Some(l), Some(r)) => {
                 let (part, part_conflicts) = if l.kind == SyncPartKind::Evidence {
                     merge_evidence_part(b.as_ref(), &l, &r)?
@@ -1340,12 +1355,13 @@ fn merge_records(
         parts.extend(kept);
     }
     parts.sort_by(|a, b| a.order().cmp(&b.order()));
-    let merged = SyncRecord {
+    let mut merged = SyncRecord {
         kind: local.kind,
         id: local.id.clone(),
         fields: top.fields,
         parts,
     };
+    crate::artifacts::grouping::sync::merge_twins(local, remote, &mut merged, &mut conflicts);
     Ok((merged, conflicts))
 }
 
@@ -1648,6 +1664,13 @@ fn winning_layout(
     Ok(record.filter(|record| record.kind == SyncKind::TicketTagLayout && record.id == key.id))
 }
 
+/// What the run's listing told the upload step about the storage.
+struct Listed {
+    layout: Option<LayoutStatus>,
+    /// Artifact member payloads already stored.
+    payloads: BTreeSet<String>,
+}
+
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Progress through the fixed cohort of changed records a pass checks for
 /// upload. A processed record may have been written, already match the remote,
@@ -1783,10 +1806,14 @@ impl Workspace {
                     && file.key.id == ticket_tags::LAYOUT_ID
             })
             .map(|file| file.version.clone());
+        let payloads = super::artifacts::stored_payloads(self, &listing)?;
         let held = self.retry_displaced_pages(remote, folder)?;
         let arrived = self.download(remote, folder, listing, &held)?;
         self.withdraw_agreed_conflicts()?;
         self.retry_waiting(&arrived)?;
+        self.applying_incoming(None, |workspace| {
+            crate::artifacts::grouping::sync::reconcile_all(&workspace.connection)
+        })?;
         let layout = layout_version
             .as_deref()
             .map(|version| ticket_tags::layout_status(&self.connection, version))
@@ -1796,7 +1823,8 @@ impl Workspace {
         }
         ticket_tags::withdraw_obsolete_conflicts(&self.connection)?;
         self.drop_loops()?;
-        self.upload(remote, folder, device, layout, &held, observe)
+        let mut listed = Listed { layout, payloads };
+        self.upload(remote, folder, device, &mut listed, &held, observe)
     }
 
     fn retry_displaced_pages(
@@ -2416,7 +2444,12 @@ impl Workspace {
                     let (_, conflicts) = merge_records(Some(applied), &local, wanted)?;
                     record_conflicts(connection, kind, &id, None, &conflicts)?;
                 }
-                let Some(mut wanted) = local_view(connection, kind, &id, &stored)? else {
+                // An Artifact whose Files had not arrived is not here at all yet.
+                let new_artifact = (kind == SyncKind::Artifact && stored.applied.is_none())
+                    .then(|| stored.wanted.clone())
+                    .flatten();
+                let Some(mut wanted) = local_view(connection, kind, &id, &stored)?.or(new_artifact)
+                else {
                     return Ok(());
                 };
                 if kind == SyncKind::AttachmentTags
@@ -2665,7 +2698,7 @@ impl Workspace {
         remote: &dyn RemoteStorage,
         folder: &str,
         device: &str,
-        listed_layout: Option<LayoutStatus>,
+        listed: &mut Listed,
         held: &BTreeSet<RemoteKey>,
         observe: &mut dyn FnMut(Option<SyncUploadProgress>),
     ) -> Result<usize, Error> {
@@ -2747,7 +2780,7 @@ impl Workspace {
             .iter()
             .any(|(kind, _)| ticket_tags::collection(*kind).is_some())
         {
-            if listed_layout == Some(LayoutStatus::Unreadable) {
+            if listed.layout == Some(LayoutStatus::Unreadable) {
                 held_membership = MembershipHold::Unconfirmed;
             } else {
                 let layout = stored(
@@ -2755,7 +2788,7 @@ impl Workspace {
                     SyncKind::TicketTagLayout,
                     ticket_tags::LAYOUT_ID,
                 )?;
-                if listed_layout == Some(LayoutStatus::Pending) || layout.wanted.is_some() {
+                if listed.layout == Some(LayoutStatus::Pending) || layout.wanted.is_some() {
                     held_membership = MembershipHold::Changed(ticket_tags::unpublished_membership(
                         &self.connection,
                         layout.base.as_ref(),
@@ -2767,6 +2800,18 @@ impl Workspace {
         let result = (|| {
             let mut uploaded = 0;
             for (index, (kind, dirty)) in cohort.into_iter().enumerate() {
+                // Every payload is in the storage before the file that names it.
+                if kind == SyncKind::Artifact
+                    && !super::artifacts::upload_payloads(
+                        self,
+                        remote,
+                        folder,
+                        &dirty.id,
+                        &mut listed.payloads,
+                    )?
+                {
+                    continue;
+                }
                 let upload =
                     self.upload_record(remote, folder, device, kind, &dirty, &mut held_membership)?;
                 observe(Some(SyncUploadProgress {
@@ -3101,6 +3146,9 @@ impl Workspace {
                 SyncKind::TicketTagLayout => "Ticket tag groups".into(),
                 SyncKind::WorkspaceInstructions => "Workflow guide".into(),
                 SyncKind::RecordOrigin => "Record origin".into(),
+                SyncKind::Artifact => {
+                    crate::artifacts::grouping::sync::title(&self.connection, id)?
+                }
                 SyncKind::Discussion => "Discussion".into(),
                 SyncKind::AttachmentTags => self.connection.query_row(
                     "SELECT display_name FROM attachments WHERE id = ?1",

@@ -34,6 +34,7 @@ const ICON: Record<AgentWork["source"]["kind"], DesktopIconName> = {
   ticket_update: "Ticket",
   plan: "ListTodo",
   attachment: "File",
+  artifact: "Box",
 };
 
 /** What one Agent was asked, and its own Chat. */

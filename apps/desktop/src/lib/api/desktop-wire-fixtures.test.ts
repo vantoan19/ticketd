@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { harnessSnapshotSchema } from "@/features/chats/client";
 import type { NewChatInput } from "./bindings/NewChatInput";
 import type { TicketPatch } from "./bindings/TicketPatch";
 import fixtures from "./bindings/wire-fixtures.json";
@@ -35,5 +36,15 @@ describe("Rust desktop wire examples", () => {
         to_heading: null,
       },
     });
+  });
+
+  it("parses the monotonic HarnessSnapshotView fixture with retained usage and stale catalog", () => {
+    const parsed = harnessSnapshotSchema.parse(fixtures.harnessSnapshot);
+    expect(parsed.seq).toBe(3);
+    expect(parsed.target_seq).toBe(2);
+    expect(parsed.harness_id).toBe("codex");
+    expect(parsed.usage?.previous?.windows[0]?.used_percent).toBe(25);
+    expect(parsed.catalog.stale).toBe(true);
+    expect(parsed.catalog.options?.models[0]?.id).toBe("model-default");
   });
 });

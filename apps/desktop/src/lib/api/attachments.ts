@@ -12,7 +12,7 @@ import type { AttachmentProtectionSummary as WireAttachmentProtectionSummary } f
 import type { AttachmentSearchRow as WireAttachmentSearchResult } from "./bindings/AttachmentSearchRow";
 import type { ValidatedWire } from "./validated-wire";
 
-const htmlPreviewSessionSchema = lazySchema(() =>
+export const htmlPreviewSessionSchema = lazySchema(() =>
   z
     .object({
       url: z.url(),

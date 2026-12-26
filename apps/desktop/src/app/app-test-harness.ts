@@ -392,3 +392,22 @@ export async function openLinkedTicketFromHeader(
   );
   return trigger;
 }
+
+/** Files has no sidebar row: a person opens it from the command palette. */
+export async function openFiles() {
+  const mac = window.navigator.platform.startsWith("Mac");
+  await act(async () => {
+    fireEvent.keyDown(document.body, {
+      key: "k",
+      ...(mac ? { metaKey: true } : { ctrlKey: true }),
+    });
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("option", { name: "Files" }));
+  });
+}
+
+/** The Files page is the one on screen. A hidden page is not counted. */
+export function filesShown() {
+  return screen.queryByRole("heading", { name: "Files" }) !== null;
+}

@@ -1008,3 +1008,118 @@ conformance!(
 conformance!(claude, crate::claude::tests::provider());
 conformance!(codex, crate::codex::tests::provider());
 conformance!(antigravity, crate::antigravity::tests::provider());
+
+mod target_seam {
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use crate::{
+        HarnessAdapter, HarnessTarget, Inspection, OpenRequest, RuntimeGeneration, SessionStart,
+        StartSettings, UsageState,
+    };
+
+    fn dummy_open() -> OpenRequest {
+        OpenRequest {
+            generation: RuntimeGeneration(1),
+            chat_id: "conformance-target".to_owned(),
+            codex_account: None,
+            working_directory: Path::new(".").to_owned(),
+            session: SessionStart::New,
+            unattended: None,
+            settings: StartSettings::default(),
+            recorded_settings: None,
+            ticketd_cli: None,
+            taken_over: false,
+            isolate_memory: false,
+        }
+    }
+
+    async fn check_adapter(adapter: Arc<dyn HarnessAdapter>, supports_profiles: bool) {
+        let wrong = HarnessTarget::system("other-harness");
+        assert!(matches!(
+            adapter.probe_target(wrong).await.inspection,
+            Inspection::ProbeFailed { .. }
+        ));
+        assert!(matches!(
+            adapter.inspect_target(wrong).await,
+            Inspection::ProbeFailed { .. }
+        ));
+        assert_eq!(
+            adapter.read_usage_target(wrong).await.state,
+            UsageState::Unavailable
+        );
+        assert!(adapter.options_target(wrong).await.is_err());
+        assert!(adapter.skills_target(wrong, Path::new(".")).await.is_err());
+        assert!(adapter.open_target(wrong, dummy_open()).await.is_err());
+
+        if supports_profiles {
+            let profile =
+                HarnessTarget::profile(adapter.harness().key.as_str(), uuid::Uuid::new_v4());
+            assert!(adapter.validate_target(profile).is_ok());
+        } else {
+            let profile =
+                HarnessTarget::profile(adapter.harness().key.as_str(), uuid::Uuid::new_v4());
+            assert!(matches!(
+                adapter.probe_target(profile).await.inspection,
+                Inspection::ProbeFailed { .. }
+            ));
+            assert!(matches!(
+                adapter.inspect_target(profile).await,
+                Inspection::ProbeFailed { .. }
+            ));
+            assert_eq!(
+                adapter.read_usage_target(profile).await.state,
+                UsageState::NotReported
+            );
+            assert!(adapter.options_target(profile).await.is_err());
+            assert!(
+                adapter
+                    .skills_target(profile, Path::new("."))
+                    .await
+                    .is_err()
+            );
+            assert!(adapter.open_target(profile, dummy_open()).await.is_err());
+        }
+
+        // prepare_update and evict_target must be safe and idempotent on every adapter.
+        adapter.evict_target(wrong).await;
+        adapter.prepare_update().await;
+        adapter.prepare_update().await;
+    }
+
+    #[tokio::test]
+    async fn fake_codex_enforces_target_seam() {
+        check_adapter(Arc::new(super::FakeAdapter::codex()), false).await;
+    }
+
+    #[tokio::test]
+    async fn fake_claude_enforces_target_seam() {
+        check_adapter(Arc::new(super::FakeAdapter::claude()), false).await;
+    }
+
+    #[tokio::test]
+    async fn codex_enforces_target_seam() {
+        check_adapter(
+            Arc::new(crate::CodexAdapter::with_executable("/nonexistent-codex")),
+            true,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn claude_enforces_target_seam() {
+        check_adapter(
+            Arc::new(crate::ClaudeAdapter::with_executable(
+                "/nonexistent-bridge",
+                "/nonexistent-claude",
+            )),
+            false,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn antigravity_enforces_target_seam() {
+        check_adapter(crate::antigravity::adapter_for_conformance(), false).await;
+    }
+}

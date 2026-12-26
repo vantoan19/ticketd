@@ -71,12 +71,18 @@ pub(crate) fn attachment_tags_from_row(row: &Row<'_>) -> rusqlite::Result<Vec<St
     })
 }
 
-pub(crate) const USED_ATTACHMENTS: &str = "used AS (
+pub(crate) const USED_ATTACHMENTS: &str = concat!(
+    "used AS (
     SELECT attachment_id FROM ticket_attachments
     UNION SELECT attachment_id FROM plan_attachments
+    UNION SELECT attachment_id FROM artifact_members WHERE version_id NOT IN (",
+    crate::artifacts::release::released_versions!(),
+    ")
+    UNION SELECT attachment_id FROM artifact_attempt_files
     UNION SELECT attachment_id FROM embedded_attachments WHERE attachment_id IS NOT NULL
     UNION SELECT attachment_id FROM attachment_draft_references WHERE attachment_id IS NOT NULL
-)";
+)"
+);
 
 impl Workspace {
     /// Changes metadata only. Authored Markdown, upload replay outcomes and bytes stay literal.
