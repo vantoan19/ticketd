@@ -274,7 +274,7 @@ test("Relocate hides the panel over the tab, to pick on the preview", async () =
   await user.click(await button("Discussion"));
   await user.click(await button("Relocate…"));
   expect(await pressed("Discussion")).toBe("false");
-  await user.keyboard("{Enter}");
+  await user.keyboard("{Enter}{Enter}");
 
   expect(discussions.relocateArtifact).toHaveBeenCalledWith(
     "d1",

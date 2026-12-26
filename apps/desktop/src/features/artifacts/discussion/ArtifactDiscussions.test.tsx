@@ -312,7 +312,7 @@ describe("Artifact discussions", () => {
     expect(screen.queryByRole("button", { name: "Pin 1" })).toBeNull();
 
     await user.click(await screen.findByRole("button", { name: "Relocate…" }));
-    await user.keyboard("{Enter}");
+    await user.keyboard("{Enter}{Enter}");
 
     expect(discussions.relocateArtifact).toHaveBeenCalledWith(
       "d1",
@@ -334,7 +334,7 @@ describe("Artifact discussions", () => {
     render(<Harness version={1} />);
     await openPanel(user);
     await user.click(screen.getByRole("button", { name: "Pick a region" }));
-    await user.keyboard("{Enter}");
+    await user.keyboard("{Enter}{Enter}");
     await user.type(screen.getByLabelText("New comment"), "Here");
     await user.click(screen.getByRole("button", { name: "Comment" }));
 

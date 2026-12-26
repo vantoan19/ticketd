@@ -381,7 +381,7 @@ describe("File discussions", () => {
     render(<Harness />);
     await openPanel(user);
     await user.click(screen.getByRole("button", { name: "Pick a region" }));
-    await user.keyboard("{Enter}");
+    await user.keyboard("{Enter}{Enter}");
     await user.click(await screen.findByRole("button", { name: /^Recipient/ }));
     await user.click(await screen.findByRole("option", { name: /Designer/ }));
     await user.type(screen.getByLabelText("New comment"), "Why?");
@@ -498,7 +498,7 @@ describe("File discussions", () => {
   const draftRegion = async (user: ReturnType<typeof userEvent.setup>) => {
     await openPanel(user);
     await user.click(screen.getByRole("button", { name: "Pick a region" }));
-    await user.keyboard("{Enter}");
+    await user.keyboard("{Enter}{Enter}");
     await user.type(screen.getByLabelText("New comment"), "Here");
   };
 
