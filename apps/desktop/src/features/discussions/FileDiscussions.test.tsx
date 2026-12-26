@@ -199,6 +199,21 @@ describe("File discussions", () => {
     );
   });
 
+  test("a comment typed while picking is sent whole and ends the picking", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await openPanel(user);
+    await user.click(screen.getByRole("button", { name: "Pick a region" }));
+    await user.type(screen.getByLabelText("New comment"), "All of it");
+    expect(screen.getByRole("application")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Comment" }));
+
+    await waitFor(() => expect(screen.queryByRole("application")).toBeNull());
+    expect(vi.mocked(discussions.startFile).mock.calls[0]?.[2]).toBe(
+      "All of it",
+    );
+  });
+
   test("a region is picked by dragging on the picture", async () => {
     const user = userEvent.setup();
     render(<Harness />);

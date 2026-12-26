@@ -11,6 +11,10 @@ const START: Region = {
   height: 1000,
 };
 
+/** The same function every time: a new one would take the focus again on each update. */
+const takeFocus = (node: HTMLElement | null) =>
+  node?.focus({ preventScroll: true });
+
 export type Pin = { id: string; number: number; region: Region };
 
 export function RegionLayer({
@@ -66,7 +70,7 @@ export function RegionLayer({
           role="application"
           aria-label="Pick a region. Arrows move, Shift and arrows resize, Enter confirms, Escape cancels."
           tabIndex={0}
-          ref={(node) => node?.focus({ preventScroll: true })}
+          ref={takeFocus}
           onKeyDown={keys}
           onPointerDown={(event) => {
             start.current = at(event);

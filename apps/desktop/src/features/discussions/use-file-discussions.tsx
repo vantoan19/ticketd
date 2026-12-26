@@ -172,6 +172,17 @@ export function useFileDiscussions({
       : [];
   });
 
+  const endPicking = () => {
+    setPicking(false);
+    preview.stopPicking();
+  };
+  const written = (words: string, made: string | null) => {
+    // Words typed since keep their place.
+    if (!setDraft(unlessSent(words))) setPlace(null);
+    // The picker would stay over a comment that is already sent.
+    endPicking();
+    setView(made);
+  };
   const start = async () => {
     const words = draft.trim();
     if (!fileId || !words || stale) return false;
@@ -184,11 +195,7 @@ export function useFileDiscussions({
         made = (await discussions.startFile(fileId, to, words, requestId))?.id;
       },
     );
-    if (saved) {
-      // Words typed since keep their place.
-      if (!setDraft(unlessSent(words))) setPlace(null);
-      setView(made);
-    }
+    if (saved) written(words, made);
     return saved;
   };
   const askAbout = (to: ReturnType<typeof target>) => ({
@@ -215,11 +222,7 @@ export function useFileDiscussions({
         made = request?.discussion_id ?? null;
       },
     );
-    if (sent) {
-      // Words typed since keep their place.
-      if (!setDraft(unlessSent(words))) setPlace(null);
-      setView(made);
-    }
+    if (sent) written(words, made);
     return sent;
   };
   const move = (item: Discussion, locator: FileLocator) => {
@@ -232,8 +235,7 @@ export function useFileDiscussions({
   };
   const close = () => {
     setOpen(false);
-    setPicking(false);
-    preview.stopPicking();
+    endPicking();
     toggle.current?.focus();
   };
 
@@ -248,7 +250,7 @@ export function useFileDiscussions({
       onClick={() => {
         setOpen(!open);
         setView(null);
-        setPicking(false);
+        endPicking();
       }}
     >
       <DesktopIcon name="MessagesSquare" />
@@ -529,8 +531,7 @@ export function useFileDiscussions({
     open,
     hide: () => {
       setOpen(false);
-      setPicking(false);
-      preview.stopPicking();
+      endPicking();
     },
   };
 }
