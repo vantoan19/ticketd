@@ -4134,6 +4134,148 @@ fn refresh_only_reads_nonempty_parts_of_proven_github_conversations() {
 }
 
 #[test]
+fn refresh_reads_the_skipped_list_when_rest_contradicts_a_github_conversation_probe() {
+    use crate::source::ConversationEntry::{Comment, Event};
+
+    let reads = Arc::new(Mutex::new(Vec::new()));
+    let requests = reads.clone();
+    let api = test_api(move |request| {
+        let endpoint = api_endpoint(request);
+        if let Some(path) = endpoint.strip_prefix("repos/o/r/issues/") {
+            requests.lock().unwrap().push(path.to_owned());
+        }
+        match endpoint {
+            "user" => ok(json!({"id": 1, "login": "octo"})),
+            "repos/o/r/issues?state=open&per_page=100" => ok(json!([
+                public_issue(107, 7, "o/r"),
+                public_issue(108, 8, "o/r"),
+                public_issue(109, 9, "o/r")
+            ])),
+            "graphql" => ok(json!({"data": {
+                "i0": conversation_probe(107, 1, json!([])),
+                "i1": conversation_probe(108, 0, json!([{"__typename": "ReopenedEvent"}])),
+                "i2": conversation_probe(109, 0, json!([{"__typename": "AssignedEvent"}]))
+            }})),
+            "repos/o/r/issues/7/comments?per_page=100"
+            | "repos/o/r/issues/8/events?per_page=100" => ok(json!([])),
+            "repos/o/r/issues/7/events?per_page=100" => ok(json!([{
+                "id": 901, "event": "reopened", "created_at": "2026-01-01T01:00:00Z"
+            }])),
+            "repos/o/r/issues/8/comments?per_page=100" => ok(json!([gh_comment(
+                902,
+                Some("octo"),
+                "reply",
+                "2026-01-01T00:00:00Z"
+            )])),
+            "repos/o/r/issues/9/events?per_page=100" => {
+                ok(json!([{"id": 903, "event": "labeled"}]))
+            }
+            "repos/o/r/issues/9/comments?per_page=100" => ok(json!([gh_comment(
+                904,
+                Some("octo"),
+                "another reply",
+                "2026-01-01T00:00:00Z"
+            )])),
+            endpoint => panic!("unexpected GitHub endpoint: {endpoint}"),
+        }
+    });
+    let (_directory, mut workspace, engine) = conversation_workspace(api);
+    let refresh = workspace
+        .refresh_connection(&engine, PROVIDER, &Default::default())
+        .unwrap();
+    assert!(refresh.failures.is_empty(), "{:?}", refresh.failures);
+    let [reopened, reply, labeled] =
+        [0, 1, 2].map(|i| workspace.source_conversation(&refresh.imported[i]).unwrap());
+    let reads = reads.lock().unwrap();
+    assert_eq!(
+        [reopened.len(), reply.len(), labeled.len()],
+        [1, 1, 1],
+        "REST reads: {reads:?}"
+    );
+    assert!(
+        matches!(reopened.as_slice(), [Event { id, event, .. }] if id == "901" && event == "reopened")
+    );
+    assert!(matches!(reply.as_slice(), [Comment { id, .. }] if id == "902"));
+    assert!(matches!(labeled.as_slice(), [Comment { id, .. }] if id == "904"));
+    assert_eq!(reads.len(), 6, "{reads:?}");
+}
+
+#[test]
+fn a_failed_github_conversation_fallback_preserves_stored_entries_until_retry() {
+    use crate::source::ConversationEntry::{Comment, Event};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let round = Arc::new(AtomicUsize::new(0));
+    let step = round.clone();
+    let api = test_api(move |request| {
+        let i = step.load(Ordering::SeqCst);
+        match api_endpoint(request) {
+            "user" => ok(json!({"id": 1, "login": "octo"})),
+            "repos/o/r/issues?state=open&per_page=100" => {
+                let mut issue = public_issue(107, 7, "o/r");
+                if i > 0 {
+                    issue["updated_at"] = json!("2026-01-03T00:00:00Z");
+                }
+                ok(json!([issue]))
+            }
+            "graphql" if i < 3 => {
+                ok(json!({"data": {"i0": conversation_probe(107, 1, json!([]))}}))
+            }
+            "repos/o/r/issues/7/comments?per_page=100" if i == 0 => ok(json!([gh_comment(
+                901,
+                Some("octo"),
+                "saved",
+                "2026-01-01T00:00:00Z"
+            )])),
+            "repos/o/r/issues/7/comments?per_page=100" => ok(json!([])),
+            "repos/o/r/issues/7/events?per_page=100" if i > 0 => ok_with(
+                json!([{"id": 903, "event": "reopened", "created_at": "2026-01-02T00:00:00Z"}]),
+                &[(
+                    "link",
+                    "<https://api.github.com/repos/o/r/issues/7/events?page=2>; rel=\"next\"",
+                )],
+            ),
+            "repos/o/r/issues/7/events?page=2" if i == 1 => {
+                status(404, json!({"message": "Not Found"}), &[])
+            }
+            "repos/o/r/issues/7/events?page=2" => ok(json!([
+                {"id": 902, "event": "closed", "created_at": "2026-01-01T00:00:00Z"},
+                {"id": 903, "event": "reopened", "created_at": "2026-01-02T00:00:00Z"}
+            ])),
+            endpoint => panic!("unexpected GitHub endpoint: {endpoint}"),
+        }
+    });
+    let (_directory, mut workspace, engine) = conversation_workspace(api);
+    let refresh = |workspace: &mut crate::Workspace, i| {
+        round.store(i, Ordering::SeqCst);
+        workspace
+            .refresh_connection(&engine, PROVIDER, &Default::default())
+            .unwrap()
+    };
+    let reference = &refresh(&mut workspace, 0).imported[0];
+    let saved = workspace.source_conversation(reference).unwrap();
+    assert!(matches!(saved.as_slice(), [Comment { id, .. }] if id == "901"));
+
+    let failed = refresh(&mut workspace, 1);
+    assert_eq!(workspace.source_conversation(reference).unwrap(), saved);
+    assert_eq!(failed.failures.len(), 1);
+    assert_eq!(
+        failed.failures[0].scope,
+        crate::source::FailureScope::Conversation
+    );
+    assert_eq!(failed.failures[0].code, "not_found");
+
+    // The issue timestamp is unchanged. Only a successful read can mark it fresh.
+    assert!(refresh(&mut workspace, 2).failures.is_empty());
+    assert!(
+        matches!(workspace.source_conversation(reference).unwrap().as_slice(),
+            [Event { id: first, .. }, Event { id: second, .. }] if first == "902" && second == "903"
+        )
+    );
+    assert!(refresh(&mut workspace, 3).failures.is_empty());
+}
+
+#[test]
 fn refresh_falls_back_to_both_rest_reads_for_uncertain_github_conversations() {
     use crate::source::ConversationEntry::{Comment, Event};
     use std::sync::atomic::{AtomicUsize, Ordering};
