@@ -1236,6 +1236,23 @@ impl Workspace {
             .artifact_id
             .as_deref()
             .filter(|_| !finish.alternative);
+        // Saved onto a later version than it started from: that version's changes stay.
+        let merged = match (target, &base) {
+            (Some(artifact), Some(base)) if base.id != expected => {
+                let onto = self.artifact(artifact, Some(&expected))?.version;
+                let written = ArtifactVersion {
+                    primary: primary.to_owned(),
+                    members: held.to_vec(),
+                    ..base.clone()
+                };
+                Some(super::draft_onto(base, &written, &onto))
+            }
+            _ => None,
+        };
+        let (primary, members_to_save) = merged.as_ref().map_or_else(
+            || (primary, held),
+            |(primary, members)| (primary.as_str(), members.as_slice()),
+        );
         let outcome = self.publish(request_id, request, |tx, published| {
             require_open(&read_record(tx, &attempt.id)?.attempt)?;
             let current = target
@@ -1250,7 +1267,8 @@ impl Workspace {
                 let unresolved = current.unresolved.is_some();
                 let submitted = super::handoff_key(
                     primary,
-                    held.iter()
+                    members_to_save
+                        .iter()
                         .map(|m| (m.name.as_str(), m.role.as_str(), m.sha256.as_str())),
                 );
                 if !unresolved && version_key(&current.version) == submitted {
@@ -1274,7 +1292,7 @@ impl Workspace {
                 .chain(&base)
                 .flat_map(|version| &version.members)
                 .collect();
-            let members = held
+            let members = members_to_save
                 .iter()
                 .map(|member| {
                     let kept = known.iter().find(|kept| {

@@ -1070,7 +1070,8 @@ impl Workspace {
     /// both changed takes the draft's; one the draft removed but current changed stays.
     ///
     /// The new version names the draft in `restored_from_id`, which is how a kept-aside
-    /// save counts as applied; it is not a restore of the draft's set.
+    /// save counts as applied; it is not a restore of the draft's set. It is saved even when
+    /// current already holds every change, or the draft would never stop waiting.
     pub fn apply_artifact_draft(
         &mut self,
         request_id: &str,
@@ -1136,23 +1137,18 @@ impl Workspace {
                     current.current_version_id
                 )));
             }
-            let mut version = ArtifactVersion {
+            let time = provenance::now(tx)?;
+            let version = ArtifactVersion {
                 id: Uuid::new_v4().to_string(),
-                number: 0,
+                number: next_number(tx, artifact_id, current.version.number)?,
                 predecessor_id: Some(expected_version_id.to_owned()),
                 starting_version_id: Some(expected_version_id.to_owned()),
                 note: draft.note.clone(),
                 restored_from_id: Some(draft_id.to_owned()),
-                origin: current.version.origin.clone(),
+                origin: RecordOrigin::capture(tx, time, agent, Some("Artifact"))?,
                 primary: primary.clone(),
                 members: members.clone(),
             };
-            if version_key(&version) == version_key(&current.version) {
-                return Ok(outcome(ArtifactSaveStatus::Unchanged, current));
-            }
-            version.number = next_number(tx, artifact_id, current.version.number)?;
-            let time = provenance::now(tx)?;
-            version.origin = RecordOrigin::capture(tx, time, agent, Some("Artifact"))?;
             insert_version(tx, artifact_id, &version)?;
             chats::artifacts::saved(tx, &version.id, &[])?;
             set_current(tx, artifact_id, &version.id)?;

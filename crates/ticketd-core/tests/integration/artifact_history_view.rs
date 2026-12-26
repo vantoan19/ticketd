@@ -3,8 +3,8 @@
 use std::fs;
 
 use ticketd_core::{
-    Artifact, ArtifactRevision, ArtifactSource, ArtifactType, NewArtifact, NewArtifactMember,
-    Workspace,
+    Artifact, ArtifactRevision, ArtifactSaveStatus, ArtifactSource, ArtifactType, NewArtifact,
+    NewArtifactMember, Workspace,
 };
 
 struct Desk {
@@ -91,6 +91,26 @@ fn a_save_overtaken_by_a_newer_version_is_a_draft_until_applied() {
     let versions = desk.workspace.artifact_view_versions(&v1.id).unwrap();
     assert_eq!(versions[0].note.as_deref(), Some("note mine"));
     assert_eq!(versions[0].restored_from, None);
+    assert!(versions.iter().all(|version| version.draft_base.is_none()));
+}
+
+#[test]
+fn a_draft_whose_changes_are_already_current_stops_waiting_once_applied() {
+    let mut desk = desk();
+    let v1 = desk.save();
+    desk.revise(&v1.id, &v1.version.id, "two");
+    let draft = desk.revise(&v1.id, &v1.version.id, "mine");
+    let versions = desk.workspace.artifact_view_versions(&v1.id).unwrap();
+    let v2 = versions.iter().find(|version| version.current).unwrap();
+    let v3 = desk.revise(&v1.id, &v2.id, "mine");
+
+    let applied = desk
+        .workspace
+        .apply_artifact_draft("apply", &v1.id, &draft.version.id, &v3.version.id, None)
+        .unwrap();
+
+    assert_eq!(applied.status, ArtifactSaveStatus::Saved);
+    let versions = desk.workspace.artifact_view_versions(&v1.id).unwrap();
     assert!(versions.iter().all(|version| version.draft_base.is_none()));
 }
 

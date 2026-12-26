@@ -335,13 +335,17 @@ fn finishing_after_current_moved_keeps_the_attempt_for_a_choice() {
             "apply",
             &id,
             ArtifactAttemptFinish {
-                expected_version_id: Some(newer.current_version_id),
+                expected_version_id: Some(newer.current_version_id.clone()),
                 ..ArtifactAttemptFinish::default()
             },
         )
         .unwrap();
     assert_eq!(saved.status, ArtifactSaveStatus::Saved);
-    assert_eq!(saved.artifact.version.number, 6);
+    let version = &saved.artifact.version;
+    assert_eq!(version.number, 6);
+    // What the newer version changed is kept beside what the attempt wrote.
+    assert!(version.members.contains(&newer.version.members[0]));
+    assert_eq!(version.members.len(), SCREENS + 2);
 }
 
 #[test]
