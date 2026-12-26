@@ -191,18 +191,11 @@ test("the sidebar names a Plan's review count and completion alongside its scope
   bridge.invoke.mockImplementation(
     (command: string, args: Record<string, unknown>) => {
       if (command === "list_plans") return [review, working];
-      if (command === "show_plan") {
-        const plan = args.id === review.id ? review : working;
+      if (command === "active_plan_counts")
         return {
-          plan,
-          counts: counted({
-            done: 2,
-            in_review: plan === review ? 1 : 0,
-            in_progress: plan === working ? 1 : 0,
-          }),
-          members: [],
+          [review.id]: counted({ done: 2, in_review: 1 }),
+          [working.id]: counted({ done: 2, in_progress: 1 }),
         };
-      }
       return bridgeDefault(command, args);
     },
   );
@@ -220,6 +213,39 @@ test("the sidebar names a Plan's review count and completion alongside its scope
       description: "2/3 completed",
     }),
   ).toBeTruthy();
+});
+
+test("folded Plans keep the last good progress until a Workspace change succeeds", async () => {
+  vi.useFakeTimers();
+  const plans = Array.from({ length: 7 }, (_, index) => ({
+    id: `p${index}`,
+    name: `Plan ${index}`,
+    archived: false,
+  }));
+  let progress = counted({ done: 2, in_review: 1 });
+  bridge.invoke.mockImplementation((command: string, args) => {
+    if (command === "list_plans") return plans;
+    if (command === "active_plan_counts") return { p6: progress };
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await act(async () => vi.advanceTimersByTimeAsync(10));
+  const scopes = within(
+    screen.getByRole("navigation", { name: "Plan scopes" }),
+  );
+  fireEvent.click(
+    scopes.getByRole("button", { name: /1 with work to review/ }),
+  );
+  const last = (description: string) =>
+    scopes.getByRole("button", { name: "Plan 6", description });
+  expect(last("1 in review · 2/3 completed")).toBeTruthy();
+
+  progress = counted({ done: -1 });
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  expect(last("1 in review · 2/3 completed")).toBeTruthy();
+  progress = counted({ done: 3 });
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  expect(last("3/3 completed")).toBeTruthy();
 });
 
 test("New Plan is reachable from the palette and its registered page key", async () => {
@@ -2417,11 +2443,9 @@ test("palette orders Go to before Create and joins fuzzy Tickets, Documents and 
         { id: "plan-old", name: "Board retired", archived: true },
       ];
     if (command === "recent_documents") return [doc];
-    if (command === "show_plan")
+    if (command === "active_plan_counts")
       return {
-        plan: { id: "plan-board", name: "Board polish", archived: false },
-        members: [],
-        counts: {
+        "plan-board": {
           todo: 2,
           in_progress: 1,
           in_review: 0,
