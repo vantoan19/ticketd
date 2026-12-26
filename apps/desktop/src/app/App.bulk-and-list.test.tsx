@@ -2358,6 +2358,7 @@ test("opens Capture from anywhere with the global shortcut", async () => {
     bridgeDefault(command),
   );
   render(<App />);
+  await screen.findByRole("link", { name: "Skip to content" });
   fireEvent.keyDown(window, { key: "N", shiftKey: true, ctrlKey: true });
   expect(await screen.findByRole("dialog")).toBeTruthy();
 });

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, render, renderHook, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Ticket } from "@/lib/api/client";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { read } from "./catalog";
@@ -11,6 +11,10 @@ import { useRead } from "./use-read";
 import { useReplaced } from "./use-replaced";
 import { useWrote } from "./use-wrote";
 import { Visibility } from "./Visibility";
+import { WorkspaceReads } from "./WorkspaceReads";
+
+const token = vi.hoisted(() => vi.fn<() => Promise<number>>());
+vi.mock("@/lib/api/changes", () => ({ changesClient: { token } }));
 
 const ticket = (title: string) =>
   ({ reference: "T-1", title }) as unknown as Ticket;
@@ -351,5 +355,144 @@ describe("a replaced Workspace", () => {
     rerender(tree(false));
     await findByText("After");
     expect(seen).not.toContain("Before");
+  });
+});
+
+describe("outside change during wrote() catchUp", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    token.mockReset();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("holds a newly mounted read until catchUp settles so an outside change is not masked", async () => {
+    const catchUpToken = deferred<number>();
+    const earlyRead = deferred<string>();
+    let dbTitle = "Old";
+    token
+      .mockResolvedValueOnce(1)
+      .mockReturnValueOnce(catchUpToken.promise)
+      .mockResolvedValue(2);
+
+    const call = vi.fn(() => {
+      const snapshot = dbTitle;
+      return snapshot === "Old" ? earlyRead.promise : Promise.resolve(snapshot);
+    });
+    const spec = read({ key: "catchup-mask", call, failure: "load title" });
+    function Reader() {
+      const state = useRead(spec, null);
+      return (
+        <output>
+          {state.value ?? ""}:{String(state.current)}
+        </output>
+      );
+    }
+    let wrote!: () => Promise<void>;
+    function Writer({ open }: { open: boolean }) {
+      wrote = useWrote();
+      return open ? <Reader /> : null;
+    }
+
+    const { rerender, getByRole } = render(
+      <WorkspaceReads>
+        <Writer open={false} />
+      </WorkspaceReads>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    // Unrelated desktop write starts catchUp; Ticket opens while catchUp is in flight.
+    act(() => {
+      void wrote();
+    });
+    rerender(
+      <WorkspaceReads>
+        <Writer open />
+      </WorkspaceReads>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    // Outside change commits before catchUp finishes reading token 2.
+    dbTitle = "New";
+    await act(async () => {
+      catchUpToken.resolve(2);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      earlyRead.resolve("Old");
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+
+    expect(getByRole("status").textContent).toBe("New:true");
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it("supersedes a read that started after the catchUp sampling window timed out", async () => {
+    const catchUpToken = deferred<number>();
+    const earlyRead = deferred<string>();
+    let dbTitle = "Old";
+    let reads = 0;
+    token
+      .mockResolvedValueOnce(1)
+      .mockReturnValueOnce(catchUpToken.promise)
+      .mockResolvedValue(2);
+
+    const call = vi.fn(() => {
+      reads += 1;
+      return reads === 1 ? earlyRead.promise : Promise.resolve(dbTitle);
+    });
+    const spec = read({ key: "catchup-timeout", call, failure: "load title" });
+    function Reader() {
+      const state = useRead(spec, null);
+      return (
+        <output>
+          {state.value ?? ""}:{String(state.current)}
+        </output>
+      );
+    }
+    let wrote!: () => Promise<void>;
+    function Writer({ open }: { open: boolean }) {
+      wrote = useWrote();
+      return open ? <Reader /> : null;
+    }
+
+    const { rerender, getByRole } = render(
+      <WorkspaceReads>
+        <Writer open={false} />
+      </WorkspaceReads>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    act(() => {
+      void wrote();
+    });
+    rerender(
+      <WorkspaceReads>
+        <Writer open />
+      </WorkspaceReads>,
+    );
+    // Past the 100ms bound, the read begins before catchUp answers.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(reads).toBe(1);
+
+    dbTitle = "New";
+    await act(async () => {
+      catchUpToken.resolve(2);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      earlyRead.resolve("Old");
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(getByRole("status").textContent).toBe("New:true");
+    expect(reads).toBe(2);
   });
 });

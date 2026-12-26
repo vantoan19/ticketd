@@ -395,6 +395,8 @@ export async function openLinkedTicketFromHeader(
 
 /** Files has no sidebar row: a person opens it from the command palette. */
 export async function openFiles() {
+  // Wait for WorkspaceReads to finish the initial token check before opening the palette.
+  await screen.findByRole("link", { name: "Skip to content" });
   const mac = window.navigator.platform.startsWith("Mac");
   await act(async () => {
     fireEvent.keyDown(document.body, {
