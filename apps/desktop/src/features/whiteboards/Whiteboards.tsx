@@ -20,6 +20,7 @@ import {
   useStatusLine,
   useStatusLineInset,
 } from "@/components/ui/use-status-line";
+import { MainObjectHeaderControls } from "@/features/tabs/MainObjectWorkspace";
 import {
   defaultQuickCaptureClient,
   shortcutTokens,
@@ -37,6 +38,7 @@ import {
 } from "./api";
 import { BoardField, Sheet, type Writing } from "./NoteEditors";
 import { BoardChrome } from "./BoardChrome";
+import { useBoardTabs } from "./BoardTabs";
 import {
   estimatedHeight,
   fitView,
@@ -101,7 +103,17 @@ function Page({ board, onBoard, active, target }: Props) {
   const fail = (message: string) => statusLine.show({ message, tone: "error" });
 
   const [bodyRef, body] = useElementSize<HTMLDivElement>();
-  const size = padSize(body.w);
+  // The pane with its Tabs: how narrow the window is, whatever they take.
+  const [frameRef, frame] = useElementSize<HTMLDivElement>();
+  const main = useRef<HTMLDivElement>(null);
+  const tabs = useBoardTabs({
+    boardId,
+    name,
+    active: active && open,
+    width: frame.w,
+    mainRef: main,
+  });
+  const size = padSize(frame.w || body.w);
   const slim = size === "slim";
   const seat = useMemo(() => padSeat(list, size), [list, size]);
 
@@ -320,7 +332,9 @@ function Page({ board, onBoard, active, target }: Props) {
 
   const keys = (event: KeyboardEvent) => {
     const from = event.target as HTMLElement;
-    if (event.defaultPrevented || from.closest?.(overlays)) return;
+    // The Tabs keep their own keys.
+    if (from.closest?.(`${overlays}, [data-tabs-panel]`)) return;
+    if (event.defaultPrevented) return;
     const mod = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
     const inField = Boolean(from.closest?.(typing));
@@ -395,11 +409,12 @@ function Page({ board, onBoard, active, target }: Props) {
   };
   const onKey = useEffectEvent(keys);
   useEffect(() => {
-    if (!active) return;
+    // Tabs that cover the board take its keys with them.
+    if (!active || tabs.expanded) return;
     const listen = (event: KeyboardEvent) => onKey(event);
     window.addEventListener("keydown", listen);
     return () => window.removeEventListener("keydown", listen);
-  }, [active]);
+  }, [active, tabs.expanded]);
 
   const written: Writing = {
     draft: writing.draft,
@@ -418,179 +433,192 @@ function Page({ board, onBoard, active, target }: Props) {
     ...(from && { "--wb-from": from }),
   } as React.CSSProperties;
   return (
-    <>
-      {open ? (
-        <PaneHeader
-          title={name ?? ""}
-          count={notes.value && <Count>{list.length}</Count>}
-          leading={
-            <ReturnCrumb
-              origin="Whiteboards"
-              iconOnly={slim}
-              onReturn={() => onBoard(null)}
-            />
-          }
-          actions={
-            <BoardActions
-              compact={body.w < 620}
-              onSelectAll={selectAll}
-              onCopyLink={copyLink}
-            />
-          }
-        />
-      ) : (
-        <PaneHeader
-          title="Whiteboards"
-          count={boards.value && <Count>{boards.value.length}</Count>}
-          actions={
-            <>
-              {/* Search, filters, the menu and new boards arrive with their tickets. */}
-              <IconButton label="Search whiteboards">
-                <DesktopIcon name="Search" />
-              </IconButton>
-              <IconButton label="Filter notes">
-                <DesktopIcon name="ListFilter" />
-              </IconButton>
-              <IconButton label="More">
-                <DesktopIcon name="MoreHorizontal" />
-              </IconButton>
-              <span className="wb-new">
-                <Button variant="default" size="sm">
-                  <DesktopIcon name="Plus" size="inherit" />
-                  <span>New board</span>
-                </Button>
-              </span>
-            </>
-          }
-        />
-      )}
-      <div
-        className="wb-body"
-        ref={(node) => {
-          bodyRef.current = node;
-          pane.current = node;
-        }}
-        data-size={size}
-        data-lift={lift ?? undefined}
-        data-glide={glide || undefined}
-        onFocus={(event) => {
-          const note = (event.target as HTMLElement).dataset.note;
-          if (note) setFocused(note);
-        }}
-      >
-        <div className="wb-gallery" ref={gallery}>
-          {failed?.failure ? (
-            <FailureState
-              failure={failed.failure}
-              onRetry={() => void failed.retry()}
-            />
-          ) : (
-            <>
-              <section
-                className="wb-pad"
-                aria-label={open ? `${name} notes` : "Scratchpad"}
-              >
-                <ContextMenuTarget
-                  label="Scratchpad actions"
-                  ring="card"
-                  disabled={open}
-                  menu={() => (
-                    <PadMenuRows onOpen={() => openBoard()} onCopy={copyLink} />
-                  )}
-                >
-                  <div className="wb-desk" style={dots}>
-                    <NoteCanvas
-                      notes={list}
-                      view={shown}
-                      onView={setView}
-                      mode={open ? tool : "card"}
-                      selection={selection}
-                      onSelection={setSelection}
-                      focused={focused}
-                      fresh={fresh}
-                      heights={heights}
-                      onHeights={(measured) =>
-                        setHeights((now) => new Map([...now, ...measured]))
-                      }
-                      onOpen={(noteId) => openBoard(noteId ?? undefined)}
-                    />
-                  </div>
-                </ContextMenuTarget>
-                {!open && (
-                  <>
-                    <div className="wb-label">
-                      <h2>Scratchpad</h2>
-                      {list.length > 0 && <Count>{list.length}</Count>}
-                      <span className="wb-fill" />
-                      <DropdownMenu>
-                        <span className="wb-pad-more">
-                          <DropdownMenuTrigger asChild>
-                            <IconButton
-                              label="Scratchpad actions"
-                              size="icon-compact"
-                            >
-                              <DesktopIcon name="MoreHorizontal" />
-                            </IconButton>
-                          </DropdownMenuTrigger>
-                        </span>
-                        <DropdownMenuContent align="end" className="w-64">
-                          <PadMenuRows
-                            onOpen={() => openBoard()}
-                            onCopy={copyLink}
-                          />
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                      <IconButton
-                        label="Open Scratchpad"
-                        tooltipLabel="Open"
-                        size="icon-compact"
-                        onClick={() => openBoard()}
-                      >
-                        <DesktopIcon name="Maximize2" />
-                      </IconButton>
-                    </div>
-                    <Sheet input={sheet} {...written} />
-                    {notes.value?.length === 0 && <CaptureHint />}
-                  </>
-                )}
-              </section>
-              {!open && (
-                <div className="wb-over">
-                  {boards.value?.length === 1 && (
-                    <div className="wb-none">
-                      <EmptyState
-                        icon={<DesktopIcon name="Whiteboard" size={20} />}
-                        title="Give an idea its own board"
-                        description="Group notes, connect them and think them through in Chat."
-                      />
-                    </div>
-                  )}
-                </div>
-              )}
-            </>
-          )}
-        </div>
-        {open && !failed && (
-          <BoardChrome
-            tool={tool}
-            onTool={setTool}
-            undo={undo}
-            zoom={shown.z}
-            slim={slim}
-            onZoom={zoom}
-            onFit={fit}
-            empty={notes.value?.length === 0}
-            selected={list.filter((note) => selection.has(note.id))}
-            boxes={boxes}
-            view={shown}
-            size={body}
-            field={
-              scratchpad ? <BoardField input={field} {...written} /> : null
+    <div
+      ref={frameRef}
+      className="main-object-workspace"
+      data-tabs-expanded={tabs.expanded ? "" : undefined}
+      onFocus={tabs.rememberFocus}
+    >
+      <div ref={main} className="main-object-main" inert={tabs.expanded}>
+        {open ? (
+          <PaneHeader
+            title={name ?? ""}
+            count={notes.value && <Count>{list.length}</Count>}
+            leading={
+              <ReturnCrumb
+                origin="Whiteboards"
+                iconOnly={slim}
+                onReturn={() => onBoard(null)}
+              />
+            }
+            actions={
+              <BoardActions
+                compact={body.w < 620}
+                onSelectAll={selectAll}
+                onCopyLink={copyLink}
+                onStartChat={tabs.startChat}
+                controls={tabs.controls}
+              />
+            }
+          />
+        ) : (
+          <PaneHeader
+            title="Whiteboards"
+            count={boards.value && <Count>{boards.value.length}</Count>}
+            actions={
+              <>
+                {/* Search, filters, the menu and new boards arrive with their tickets. */}
+                <IconButton label="Search whiteboards">
+                  <DesktopIcon name="Search" />
+                </IconButton>
+                <IconButton label="Filter notes">
+                  <DesktopIcon name="ListFilter" />
+                </IconButton>
+                <IconButton label="More">
+                  <DesktopIcon name="MoreHorizontal" />
+                </IconButton>
+                <span className="wb-new">
+                  <Button variant="default" size="sm">
+                    <DesktopIcon name="Plus" size="inherit" />
+                    <span>New board</span>
+                  </Button>
+                </span>
+              </>
             }
           />
         )}
+        <div
+          className="wb-body"
+          ref={(node) => {
+            bodyRef.current = node;
+            pane.current = node;
+          }}
+          data-size={size}
+          data-lift={lift ?? undefined}
+          data-glide={glide || undefined}
+          onFocus={(event) => {
+            const note = (event.target as HTMLElement).dataset.note;
+            if (note) setFocused(note);
+          }}
+        >
+          <div className="wb-gallery" ref={gallery}>
+            {failed?.failure ? (
+              <FailureState
+                failure={failed.failure}
+                onRetry={() => void failed.retry()}
+              />
+            ) : (
+              <>
+                <section
+                  className="wb-pad"
+                  aria-label={open ? `${name} notes` : "Scratchpad"}
+                >
+                  <ContextMenuTarget
+                    label="Scratchpad actions"
+                    ring="card"
+                    disabled={open}
+                    menu={() => (
+                      <PadMenuRows
+                        onOpen={() => openBoard()}
+                        onCopy={copyLink}
+                      />
+                    )}
+                  >
+                    <div className="wb-desk" style={dots}>
+                      <NoteCanvas
+                        notes={list}
+                        view={shown}
+                        onView={setView}
+                        mode={open ? tool : "card"}
+                        selection={selection}
+                        onSelection={setSelection}
+                        focused={focused}
+                        fresh={fresh}
+                        heights={heights}
+                        onHeights={(measured) =>
+                          setHeights((now) => new Map([...now, ...measured]))
+                        }
+                        onOpen={(noteId) => openBoard(noteId ?? undefined)}
+                      />
+                    </div>
+                  </ContextMenuTarget>
+                  {!open && (
+                    <>
+                      <div className="wb-label">
+                        <h2>Scratchpad</h2>
+                        {list.length > 0 && <Count>{list.length}</Count>}
+                        <span className="wb-fill" />
+                        <DropdownMenu>
+                          <span className="wb-pad-more">
+                            <DropdownMenuTrigger asChild>
+                              <IconButton
+                                label="Scratchpad actions"
+                                size="icon-compact"
+                              >
+                                <DesktopIcon name="MoreHorizontal" />
+                              </IconButton>
+                            </DropdownMenuTrigger>
+                          </span>
+                          <DropdownMenuContent align="end" className="w-64">
+                            <PadMenuRows
+                              onOpen={() => openBoard()}
+                              onCopy={copyLink}
+                            />
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                        <IconButton
+                          label="Open Scratchpad"
+                          tooltipLabel="Open"
+                          size="icon-compact"
+                          onClick={() => openBoard()}
+                        >
+                          <DesktopIcon name="Maximize2" />
+                        </IconButton>
+                      </div>
+                      <Sheet input={sheet} {...written} />
+                      {notes.value?.length === 0 && <CaptureHint />}
+                    </>
+                  )}
+                </section>
+                {!open && (
+                  <div className="wb-over">
+                    {boards.value?.length === 1 && (
+                      <div className="wb-none">
+                        <EmptyState
+                          icon={<DesktopIcon name="Whiteboard" size={20} />}
+                          title="Give an idea its own board"
+                          description="Group notes, connect them and think them through in Chat."
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+          {open && !failed && (
+            <BoardChrome
+              tool={tool}
+              onTool={setTool}
+              undo={undo}
+              zoom={shown.z}
+              slim={slim}
+              onZoom={zoom}
+              onFit={fit}
+              empty={notes.value?.length === 0}
+              selected={list.filter((note) => selection.has(note.id))}
+              boxes={boxes}
+              view={shown}
+              size={body}
+              field={
+                scratchpad ? <BoardField input={field} {...written} /> : null
+              }
+            />
+          )}
+        </div>
       </div>
-    </>
+      {tabs.panel}
+    </div>
   );
 }
 
@@ -621,22 +649,30 @@ function BoardActions({
   compact,
   onSelectAll,
   onCopyLink,
+  onStartChat,
+  controls,
 }: {
   compact: boolean;
   onSelectAll: () => void;
   onCopyLink: () => void;
+  onStartChat: () => void;
+  controls: React.ComponentProps<typeof MainObjectHeaderControls>;
 }) {
   useStatusLineInset(60);
   return (
     <>
-      {/* Chats, Find, filters and tabs arrive with their tickets. */}
+      {/* Find and filters arrive with their tickets. */}
       {compact ? (
-        <IconButton label="Start chat with this board">
+        <IconButton
+          label="Start chat with this board"
+          tooltipLabel="Start chat"
+          onClick={onStartChat}
+        >
           <DesktopIcon name="MessageCircle" />
         </IconButton>
       ) : (
         <span className="wb-start-chat">
-          <Button variant="outline" size="compact">
+          <Button variant="outline" size="compact" onClick={onStartChat}>
             <DesktopIcon name="MessageCircle" size={14} />
             Start chat
           </Button>
@@ -666,9 +702,7 @@ function BoardActions({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <IconButton label="Tabs" tooltipLabel="Show Tabs">
-        <DesktopIcon name="PanelRight" />
-      </IconButton>
+      <MainObjectHeaderControls {...controls} />
     </>
   );
 }

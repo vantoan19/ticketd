@@ -1,0 +1,70 @@
+/* Sizes from the Whiteboards design's Chat tab. */
+.chat-tab-stage > .chat-layout {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.chat-tab-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: 18px;
+}
+
+.chat-tab-stage .reader-bar [data-chat-tab-open] {
+  gap: 8px;
+  color: var(--foreground);
+}
+
+.chat-tab-busy {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-right: 4px;
+}
+
+/* New Chat in a tab: the message box and account at the foot, as in a Chat. */
+.chat-pane[data-in-tab] > .detail-header,
+.chat-new[data-in-tab] h2,
+.chat-new[data-in-tab] [data-chat-folder] {
+  display: none;
+}
+
+.chat-new[data-in-tab] {
+  justify-content: flex-end;
+  padding: 8px var(--chat-gutter) 16px;
+}
+
+.chat-new[data-in-tab] > div {
+  gap: 8px;
+}
+
+.chat-new[data-in-tab] .chat-composer textarea {
+  min-height: 56px;
+}
+
+.chat-new[data-in-tab] .chat-chips {
+  margin: 0;
+  padding: 0;
+}
+
+/* The account line under the message box, and Send, as the design draws them. */
+.chat-tab-stage [data-chat-account] {
+  width: 100%;
+  gap: 8px;
+  padding-inline: 16px;
+  font-size: var(--text-ui);
+  line-height: 18px;
+}
+
+.chat-tab-stage .chat-send .chat-send-tip [data-send-mode]:disabled {
+  color: var(--disabled-foreground);
+}
+
+.chat-tab-stage [data-send-mode] svg {
+  width: 16px;
+  height: 16px;
+}

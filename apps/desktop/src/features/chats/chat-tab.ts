@@ -1,0 +1,36 @@
+import type { ChatClient } from "@/features/chats/client";
+import { draftOf } from "@/features/chats/drafts";
+import { quoteDraft } from "@/features/chats/quotes";
+import { isNewChat } from "@/features/tabs/closed-chats";
+import type { OwnerTabs } from "@/features/tabs/owner-tabs";
+
+/** Shows a Chat in the Tabs, keeping the tab it already has. */
+export function openChatTab(store: OwnerTabs, chatId: string, title: string) {
+  return store.open({ kind: "chat", chatId, title }, { keep: true });
+}
+
+/** Whether a New Chat tab holds anything the person wrote or attached. */
+function newChatUsed(client: ChatClient, chatId: string) {
+  const draft = draftOf(client, chatId).snapshot();
+  return (
+    draft.text.trim() !== "" ||
+    draft.items.length > 0 ||
+    Boolean(draft.pendingCreate) ||
+    quoteDraft(chatId).length > 0
+  );
+}
+
+/** A new Chat takes the place of one nobody has used. Returns its tab's key. */
+export function startChatTab(client: ChatClient, store: OwnerTabs) {
+  const unused = store
+    .snapshot()
+    .open.filter(
+      (tab) =>
+        tab.kind === "chat" &&
+        isNewChat(tab.chatId) &&
+        !newChatUsed(client, tab.chatId),
+    );
+  const key = openChatTab(store, `new:${crypto.randomUUID()}`, "New Chat");
+  for (const tab of unused) store.close(tab.key);
+  return key;
+}
