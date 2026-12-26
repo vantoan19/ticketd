@@ -1345,6 +1345,7 @@ export function NewChat({
                         ref={accountButton}
                         disabled={saving}
                         aria-label={`Account: ${accountName}`}
+                        data-chat-account=""
                         className="chat-fine inline-flex min-w-0 cursor-pointer items-center gap-1.5"
                       >
                         <UserRound size={14} aria-hidden className="shrink-0" />

@@ -9,6 +9,13 @@
   align-items: center;
   gap: 6px;
   color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: 18px;
+}
+
+.chat-tab-stage .reader-bar .chat-tab-open {
+  gap: 8px;
+  color: var(--foreground);
 }
 
 .chat-tab-busy {
@@ -33,4 +40,31 @@
 
 .chat-new[data-in-tab] > div {
   gap: 8px;
+}
+
+.chat-new[data-in-tab] .chat-composer textarea {
+  min-height: 56px;
+}
+
+.chat-new[data-in-tab] .chat-chips {
+  margin: 0;
+  padding: 0;
+}
+
+/* The account line under the message box, and Send, as the design draws them. */
+.chat-tab-stage [data-chat-account] {
+  width: 100%;
+  gap: 8px;
+  padding-inline: 16px;
+  font-size: var(--text-ui);
+  line-height: 18px;
+}
+
+.chat-tab-stage .chat-send .chat-send-tip [data-send-mode]:disabled {
+  color: var(--disabled-foreground);
+}
+
+.chat-tab-stage [data-send-mode] svg {
+  width: 16px;
+  height: 16px;
 }

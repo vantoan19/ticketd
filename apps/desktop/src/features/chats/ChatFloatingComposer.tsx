@@ -346,7 +346,10 @@ export function FloatingComposerPill({
         })}
       />
       {codex && (
-        <span className="chat-fine inline-flex min-w-0 items-center gap-2 px-1">
+        <span
+          className="chat-fine inline-flex min-w-0 items-center gap-2 px-1"
+          data-chat-account=""
+        >
           <UserRound size={14} aria-hidden className="shrink-0" />
           <span className="wrap-anywhere">
             Account: {chat.codex_account?.name ?? "System login"}

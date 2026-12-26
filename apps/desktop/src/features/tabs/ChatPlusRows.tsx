@@ -48,6 +48,8 @@ export function ChatPlusRows({
               harness={chat.harness_id}
               name={chat.harness_name}
               decorative
+              // As the menu's other icons: 14px, in its text color.
+              className="!w-3.5 [&>svg]:!text-foreground"
             />
             <span className="min-w-0 flex-1 truncate">{chat.title}</span>
             <span className="text-muted-foreground tabular-nums">

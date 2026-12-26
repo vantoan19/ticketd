@@ -15,6 +15,7 @@ import {
 } from "@/features/tabs/main-object-tabs-context";
 import { clampTabsPanelWidth } from "@/features/tabs/tabs-storage";
 import { useRecordTabsLayout } from "@/features/tabs/use-record-tabs-layout";
+import "./board-tabs.css";
 
 /**
  * The Tabs beside an open board, which hold its Chats. Each board keeps its own

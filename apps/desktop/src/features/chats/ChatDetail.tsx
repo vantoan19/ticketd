@@ -2420,6 +2420,7 @@ function Conversation({
                         whisper.push(
                           <span
                             key="account"
+                            data-chat-account=""
                             className="chat-fine inline-flex min-w-0 items-center gap-1.5"
                           >
                             <UserRound

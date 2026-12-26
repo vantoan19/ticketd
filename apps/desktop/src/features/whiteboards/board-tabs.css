@@ -1,0 +1,12 @@
+/* The way back from the Tabs that cover a board at 480, as the design draws it. */
+.wb-pane .tabs-panel .tph {
+  padding-inline: 8px;
+}
+
+.wb-pane .tabs-panel .tph-return {
+  margin-right: 0;
+}
+
+.wb-pane .tabs-panel .tph-return [data-slot="return-crumb"] > button {
+  gap: 6px;
+}

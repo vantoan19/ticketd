@@ -80,6 +80,7 @@ function ChatTabBar({
         type="button"
         variant="ghost"
         size="compact"
+        className="chat-tab-open"
         aria-label={`Open ${title} as main view`}
         onClick={onOpen}
       >
