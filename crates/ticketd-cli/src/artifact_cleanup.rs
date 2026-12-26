@@ -5,7 +5,7 @@ use std::io::Write;
 use clap::Subcommand;
 use ticketd_core::{ArtifactReleaseStatus, Workspace};
 
-use crate::artifact::Failure;
+use crate::artifact::{Failure, request_or_new};
 
 #[derive(Subcommand)]
 pub enum CleanupCommand {
@@ -53,7 +53,7 @@ pub fn run(
             agent,
             request_id,
         } => {
-            let request_id = request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+            let request_id = request_or_new(request_id);
             let outcome = workspace.release_artifact_versions(
                 &request_id,
                 &id,

@@ -4,7 +4,7 @@ use clap::Subcommand;
 use serde::Serialize;
 use ticketd_core::{ArtifactVersion, Workspace};
 
-use crate::artifact::Failure;
+use crate::artifact::{Failure, request_or_new};
 
 #[derive(Subcommand)]
 pub enum ChoiceCommand {
@@ -74,7 +74,7 @@ pub fn run(workspace: &mut Workspace, command: ChoiceCommand) -> Result<String, 
             agent,
             request_id,
         } => {
-            let request_id = request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+            let request_id = request_or_new(request_id);
             serde_json::to_string(&workspace.choose_artifact_version(
                 &request_id,
                 &id,
