@@ -173,11 +173,15 @@ impl Fixture {
 
     /// Waits for background journal saves to finish without advancing a paused Tokio clock.
     async fn wait_for_saved(&self) {
+        self.wait_for_chat_saved(&self.chat.id).await;
+    }
+
+    async fn wait_for_chat_saved(&self, chat_id: &str) {
         let mut changed = self.host.changed();
         while self
             .host
             .live()
-            .get(&self.chat.id)
+            .get(chat_id)
             .is_some_and(|live| live.saving)
         {
             changed.changed().await.unwrap();
@@ -3173,7 +3177,10 @@ async fn automation_takeover_reports_unconfirmed_cleanup(send: bool) {
         .set_close_outcome(CloseOutcome::Confirmed { exit_code: Some(0) });
     f.host.resume(&chat_id, ResumeMode::Native).await.unwrap();
     assert_eq!(f.fake.opens().len(), 2);
-    assert!(f.host.stop_all(StopReason::Quit).await.is_empty());
+    // Shutdown's deadline is on the paused clock, but the journal saves on a real thread.
+    settle().await;
+    f.wait_for_chat_saved(&chat_id).await;
+    assert_eq!(f.host.stop_all(StopReason::Quit).await, []);
 }
 
 #[tokio::test(start_paused = true)]
