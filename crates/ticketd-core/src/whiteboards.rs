@@ -274,10 +274,18 @@ fn note_select(filter: &str) -> String {
     )
 }
 
+/// The connectors, in one order whichever desktop drew them first.
 fn connects(row: &Row<'_>, index: usize) -> rusqlite::Result<Vec<String>> {
-    serde_json::from_str(&row.get::<_, String>(index)?).map_err(|error| {
-        rusqlite::Error::FromSqlConversionFailure(index, rusqlite::types::Type::Text, error.into())
-    })
+    let mut ids: Vec<String> =
+        serde_json::from_str(&row.get::<_, String>(index)?).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                index,
+                rusqlite::types::Type::Text,
+                error.into(),
+            )
+        })?;
+    ids.sort();
+    Ok(ids)
 }
 
 fn note_from_row(row: &Row<'_>) -> rusqlite::Result<Note> {

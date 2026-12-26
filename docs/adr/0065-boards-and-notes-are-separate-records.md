@@ -47,6 +47,8 @@ files, Trash rules and cleanup, for nothing a set on the note cannot say.
 
 ## Consequences
 
+- Scratchpad is uploaded once it has a group, to carry the group names.
+
 - A board keeps the name of a group nobody is in.
 - An older desktop does not look in `boards/` or `notes/` and leaves them alone.
   It does not know that a note uses a picture, so Files on that desktop can show

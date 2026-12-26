@@ -51,7 +51,8 @@ fn name_group(c: &Connection, board_id: &str, id: &str, name: &str) -> Result<()
     items.retain(|item| item.split_once(' ').is_none_or(|(other, _)| other != id));
     items.push(format!("{id} {name}"));
     items.sort();
-    let items = serde_json::to_string(&items).map_err(|error| Error::SyncFile(error.to_string()))?;
+    let items =
+        serde_json::to_string(&items).map_err(|error| Error::SyncFile(error.to_string()))?;
     c.execute(
         "UPDATE boards SET groups = ?2 WHERE id = ?1",
         params![board_id, items],
@@ -80,9 +81,7 @@ impl Workspace {
             .collect::<Result<Vec<_>, _>>()?;
         Ok(ids
             .into_iter()
-            .filter_map(|id| {
-                names.remove(&id).map(|name| Group { id, name })
-            })
+            .filter_map(|id| names.remove(&id).map(|name| Group { id, name }))
             .collect())
     }
 
@@ -125,13 +124,12 @@ impl Workspace {
                 same_board(tx, &[from.to_owned(), to.to_owned()])?;
             }
             // The stored set also holds connectors that nothing shows now.
-            let stored: String = tx.query_row(
-                "SELECT connects FROM notes WHERE id = ?1",
-                [from],
-                |row| row.get(0),
-            )?;
-            let mut targets: Vec<String> =
-                serde_json::from_str(&stored).map_err(|error| Error::SyncFile(error.to_string()))?;
+            let stored: String =
+                tx.query_row("SELECT connects FROM notes WHERE id = ?1", [from], |row| {
+                    row.get(0)
+                })?;
+            let mut targets: Vec<String> = serde_json::from_str(&stored)
+                .map_err(|error| Error::SyncFile(error.to_string()))?;
             targets.retain(|id| id != to);
             if connected {
                 targets.push(to.to_owned());

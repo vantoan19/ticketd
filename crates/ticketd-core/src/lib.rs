@@ -113,11 +113,11 @@ pub use participation::{
 mod documents;
 mod whiteboard_arrangement;
 mod whiteboards;
-pub use whiteboard_arrangement::Group;
 pub use documents::{
     Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,
     DocumentSummary, DocumentTicketContext,
 };
+pub use whiteboard_arrangement::Group;
 pub use whiteboards::{
     Board, BoardPreview, NOTE_WIDTH, NewNote, Note, NoteChange, Place, PreviewNote,
     SCRATCHPAD_BOARD_ID,

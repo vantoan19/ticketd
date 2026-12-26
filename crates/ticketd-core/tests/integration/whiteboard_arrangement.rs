@@ -5,7 +5,7 @@ use ticketd_core::{
     NewNote, Note, NoteChange, Place, SCRATCHPAD_BOARD_ID, SyncKind, SyncRecord, Workspace,
 };
 
-use crate::support::sync_desks::Devices;
+use crate::support::sync_desks::{Devices, desks};
 
 fn workspace(directory: &tempfile::TempDir) -> Workspace {
     Workspace::open(directory.path().join("workspace.sqlite")).unwrap()
@@ -60,11 +60,11 @@ fn connectors_and_groups_leave_with_a_note_and_come_back_with_it() {
     // Drawing it again adds nothing.
     workspace.connect_notes(&a, &b, true).unwrap();
     workspace.connect_notes(&b, &c, true).unwrap();
-    let group = workspace
-        .group_notes(&[b.clone(), c.clone()])
-        .unwrap();
+    let group = workspace.group_notes(&[b.clone(), c.clone()]).unwrap();
     assert_eq!(group.name, "New group");
-    workspace.rename_group(&board, &group.id, " Launch ").unwrap();
+    workspace
+        .rename_group(&board, &group.id, " Launch ")
+        .unwrap();
 
     let whole = [
         row("A", "", &["B"]),
@@ -111,7 +111,10 @@ fn settle(devices: &mut Devices) {
 }
 
 fn file(workspace: &Workspace, kind: SyncKind, id: &str) -> String {
-    workspace.export_sync_record(kind, id).unwrap().to_markdown()
+    workspace
+        .export_sync_record(kind, id)
+        .unwrap()
+        .to_markdown()
 }
 
 /// Both desktops arrange Scratchpad and one named board apart, then sync.
@@ -123,9 +126,8 @@ fn two_desktops_that_arrange_apart_keep_both_works() {
             || SCRATCHPAD_BOARD_ID.to_owned(),
             |name| devices.workspaces[0].create_board(name).unwrap().id,
         );
-        let ids = ["A", "B", "C", "D", "E"].map(|body| {
-            add(&mut devices.workspaces[0], &board, body, 0, 0).id
-        });
+        let ids = ["A", "B", "C", "D", "E"]
+            .map(|body| add(&mut devices.workspaces[0], &board, body, 0, 0).id);
         let [a, b, c, d, e] = &ids;
         settle(&mut devices);
 
@@ -135,7 +137,7 @@ fn two_desktops_that_arrange_apart_keep_both_works() {
         first.rename_group(&board, &launch.id, "Launch").unwrap();
         let second = &mut devices.workspaces[1];
         second.connect_notes(a, c, true).unwrap();
-        second.group_notes(&[e.clone()]).unwrap();
+        second.group_notes(std::slice::from_ref(e)).unwrap();
         // One moves a note that the other has just grouped.
         second
             .change_notes(vec![NoteChange {
@@ -172,10 +174,10 @@ fn two_desktops_that_arrange_apart_keep_both_works() {
             .rename_group(&board, &launch.id, "April")
             .unwrap();
         devices.workspaces[0]
-            .group_notes(&[b.clone()])
+            .group_notes(std::slice::from_ref(b))
             .unwrap();
         devices.workspaces[1]
-            .group_notes(&[b.clone()])
+            .group_notes(std::slice::from_ref(b))
             .unwrap();
         settle(&mut devices);
         for workspace in &devices.workspaces {
@@ -190,7 +192,11 @@ fn two_desktops_that_arrange_apart_keep_both_works() {
         });
         assert_eq!(one, two);
         assert!(one.0.iter().any(|group| group.name == "March"));
-        assert!(one.1.iter().all(|note| note.body != "B" || note.group.is_some()));
+        assert!(
+            one.1
+                .iter()
+                .all(|note| note.body != "B" || note.group.is_some())
+        );
 
         // Ungrouping and disconnecting travel too.
         devices.workspaces[0].connect_notes(a, b, false).unwrap();
@@ -204,8 +210,37 @@ fn two_desktops_that_arrange_apart_keep_both_works() {
         settle(&mut devices);
         let other = &devices.workspaces[1];
         assert_eq!(other.show_note(e).unwrap().group, None);
-        assert_eq!(other.show_note(a).unwrap().connects, [c.clone()]);
+        assert_eq!(
+            other.show_note(a).unwrap().connects,
+            std::slice::from_ref(c)
+        );
     }
+}
+
+/// Scratchpad is not uploaded as it is created, so groups made before the first
+/// sync must still take their names along.
+#[test]
+fn a_scratchpad_group_made_before_sync_reaches_the_other_desktop() {
+    let desks = desks();
+    let mut first = desks.desk("Desk A");
+    let a = add(&mut first, SCRATCHPAD_BOARD_ID, "A", 0, 0).id;
+    let group = first.group_notes(&[a]).unwrap();
+    let folder = first
+        .sync_upload_workspace(&desks.remote, "Test")
+        .unwrap()
+        .folder
+        .unwrap();
+    let second = desks.empty_peer("Desk B", &folder);
+    let mut devices = Devices {
+        remote: desks.remote.clone(),
+        folder: desks.folder(),
+        desks,
+        names: vec!["Desk A".into(), "Desk B".into()],
+        workspaces: vec![first, second],
+    };
+    settle(&mut devices);
+    let other = &devices.workspaces[1];
+    assert_eq!(other.board_groups(SCRATCHPAD_BOARD_ID).unwrap(), [group]);
 }
 
 /// A desktop that does not know the fields holds these files and never replaces
@@ -237,7 +272,10 @@ fn arranged_files_say_a_newer_format_and_a_backup_keeps_them() {
     Workspace::restore(&path, &backup).unwrap();
     let restored = Workspace::open(&path).unwrap();
     assert_eq!(restored.board_groups(&board).unwrap(), [group]);
-    assert_eq!(arrangement(&restored, &board), arrangement(&workspace, &board));
+    assert_eq!(
+        arrangement(&restored, &board),
+        arrangement(&workspace, &board)
+    );
 }
 
 /// Nothing new lands on a group, whose box is taller than its notes.
