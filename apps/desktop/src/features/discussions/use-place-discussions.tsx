@@ -374,6 +374,8 @@ export function usePlaceDiscussions({
       onPick={(picked) => {
         setDrafted(picked);
         setPicking(false);
+        // The comment is written in the panel, which may still be closed.
+        setOpen(true);
       }}
       onCancel={() => {
         setPicking(false);

@@ -642,6 +642,12 @@ export function useArtifactDiscussions({
     preview: {
       onFacts: setFacts,
       overlay: found.overlay,
+      pin: picture
+        ? {
+            picking: found.picking,
+            toggle: () => found.setPicking(!found.picking),
+          }
+        : undefined,
       pdf: preview.pdf,
       html: preview.html,
       media: preview.media,

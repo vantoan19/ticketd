@@ -38,11 +38,13 @@
   inset-block: 0;
   left: 0;
   border-right: 2px solid var(--ring);
-  background: color-mix(in srgb, var(--ring) 7%, transparent);
+  background: color-mix(in srgb, var(--interactive) 7%, transparent);
 }
 .artifact-player > input {
   width: 100%;
-  margin: 0 0 0 2px;
+  margin: 0 0 2px 2px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   accent-color: var(--foreground);
 }
 .artifact-player-row > button:last-child {

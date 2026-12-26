@@ -127,6 +127,7 @@ export function PreviewStage({
   pictureOverlay,
   pdfPlacing,
   htmlPlacing,
+  htmlInset,
   mediaPlacing,
 }: {
   preview: Preview;
@@ -154,6 +155,8 @@ export function PreviewStage({
   /** A discussion's places on PDF pages and in HTML reports. */
   pdfPlacing?: PdfPlacing | undefined;
   htmlPlacing?: HtmlPlacing | undefined;
+  /** The room around an HTML report's page, where a viewer wants other than the usual. */
+  htmlInset?: number | undefined;
   mediaPlacing?: MediaPlacing | undefined;
   narrowPicture?: boolean;
   renaming: boolean;
@@ -518,6 +521,7 @@ export function PreviewStage({
         }
         commands={htmlStageCommands}
         placing={htmlPlacing}
+        inset={htmlInset}
       />
     );
   } else if (file && drawnFromSvg(preview)) {

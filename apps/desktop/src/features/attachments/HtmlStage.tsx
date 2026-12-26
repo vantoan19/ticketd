@@ -69,6 +69,7 @@ function revealFindResult(
   frame: HTMLIFrameElement,
   viewport: HTMLDivElement,
   scale: number,
+  pageInset: number,
 ) {
   if (!result.rect) return;
   const page = frame.getBoundingClientRect();
@@ -79,7 +80,7 @@ function revealFindResult(
   const pageScale = frame.offsetWidth
     ? page.width / frame.offsetWidth
     : scale * viewportScale;
-  const inset = PAGE_INSET * viewportScale;
+  const inset = pageInset * viewportScale;
   const reveal = (first: number, last: number, min: number, max: number) =>
     (first < min ? first - min : Math.max(0, last - max)) / viewportScale;
   const x = reveal(
@@ -125,6 +126,8 @@ type ReportProps = {
   onArchiveFallback?: (fallback: HtmlPreviewArchiveFallback) => void;
   commands?: Ref<HtmlStageCommands> | undefined;
   placing?: HtmlPlacing | undefined;
+  /** The room left around the page; a viewer that shows it edge to edge gives none. */
+  inset?: number | undefined;
 };
 
 type RequestedPage = { revision: number; path: string };
@@ -157,6 +160,7 @@ function HtmlReport({
   onArchiveFallback,
   commands,
   placing,
+  inset = PAGE_INSET,
 }: ReportProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
@@ -331,8 +335,8 @@ function HtmlReport({
     const element = viewport.current;
     if (!element) return;
     const measure = () => {
-      const width = Math.max(0, element.clientWidth - 2 * PAGE_INSET);
-      const height = Math.max(0, element.clientHeight - 2 * PAGE_INSET);
+      const width = Math.max(0, element.clientWidth - 2 * inset);
+      const height = Math.max(0, element.clientHeight - 2 * inset);
       setAvailable((previous) =>
         previous.width === width && previous.height === height
           ? previous
@@ -344,7 +348,7 @@ function HtmlReport({
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [inset]);
   const renderWidth = Math.max(available.width, boardWidth ?? 0);
   const canRemeasure =
     ready && !failed && available.width > 0 && renderWidth > available.width;
@@ -377,7 +381,7 @@ function HtmlReport({
       if (!finding || !query) return;
       setMatches(result);
       if (frame.current && viewport.current)
-        revealFindResult(result, frame.current, viewport.current, scale);
+        revealFindResult(result, frame.current, viewport.current, scale, inset);
     },
     onMetrics: ({
       width,
@@ -793,7 +797,7 @@ function HtmlReport({
         aria-label="HTML page viewport"
         aria-busy={!failed && !fitted}
         tabIndex={0}
-        style={{ padding: PAGE_INSET }}
+        style={{ padding: inset }}
       >
         {failed ? (
           <FailureState
