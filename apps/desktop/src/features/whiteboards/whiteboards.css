@@ -105,7 +105,7 @@
   border-radius: var(--radius-tray) var(--radius-tray) 0 0;
   box-shadow:
     0 0 0 1px var(--well-ring),
-    0 -10px 24px -14px #00000026;
+    0 -10px 24px -14px color-mix(in srgb, black 15%, transparent);
 }
 .wb-note {
   position: absolute;

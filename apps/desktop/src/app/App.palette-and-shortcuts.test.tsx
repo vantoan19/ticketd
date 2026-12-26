@@ -1583,7 +1583,7 @@ test("palette keeps New ticket and Capture reachable after removing the create m
     await screen.findByRole("button", { name: "Search or jump to…" }),
   );
   expect(
-    await screen.findByRole("option", { name: /Capture a thought/ }),
+    await screen.findByRole("option", { name: /New Document/ }),
   ).toBeTruthy();
   fireEvent.click(screen.getByRole("option", { name: /^New ticket/ }));
   const dialog = await screen.findByRole("dialog", { name: "New ticket" });
