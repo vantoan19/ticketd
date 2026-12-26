@@ -17,7 +17,7 @@ export const typeIcons: Record<ArtifactType, DesktopIconName> = {
   video: "Video",
   audio: "AudioLines",
   presentation: "Presentation",
-  spreadsheet: "Table",
+  spreadsheet: "Sheet",
   file: "File",
 };
 
