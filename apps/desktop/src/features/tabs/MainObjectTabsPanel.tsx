@@ -475,7 +475,8 @@ export function MainObjectTabsPanel({
         canvasWidth={canvasWidth}
         expanded={expanded}
         returnTo={returnTo}
-        keepExpand
+        // At 480 a board shows only the way back and `+`.
+        keepExpand={owner.kind !== "board"}
         onToggleExpand={onToggleExpand}
         onResizeWidth={onWidthChange}
         newTabControl={newTabControl}

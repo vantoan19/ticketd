@@ -1,0 +1,104 @@
+import {
+  useMemo,
+  useSyncExternalStore,
+  type ComponentProps,
+  type RefObject,
+} from "react";
+import { startChatTab } from "@/features/chats/chat-tab";
+import { useChatClient } from "@/features/chats/client";
+import { useChatList } from "@/features/chats/use-chats";
+import { MainObjectTabsPanel } from "@/features/tabs/MainObjectTabsPanel";
+import { MainObjectHeaderControls } from "@/features/tabs/MainObjectWorkspace";
+import {
+  useMainObjectPanelState,
+  useMainObjectTabs,
+} from "@/features/tabs/main-object-tabs-context";
+import { clampTabsPanelWidth } from "@/features/tabs/tabs-storage";
+import { useRecordTabsLayout } from "@/features/tabs/use-record-tabs-layout";
+
+/**
+ * The Tabs beside an open board, which hold its Chats. Each board keeps its own
+ * tabs and whether they show.
+ */
+export function useBoardTabs({
+  boardId,
+  name,
+  active,
+  width,
+  mainRef,
+}: {
+  boardId: string;
+  name: string | undefined;
+  /** Whether the board is open and on screen. */
+  active: boolean;
+  /** The whole pane's width: the board's and the Tabs'. */
+  width: number;
+  mainRef: RefObject<HTMLElement | null>;
+}) {
+  const client = useChatClient();
+  const tabs = useMainObjectTabs();
+  const shared = useMainObjectPanelState(tabs);
+  const store = useMemo(
+    () => tabs.registry.forOwner({ kind: "board", id: boardId }),
+    [tabs.registry, boardId],
+  );
+  const snapshot = useSyncExternalStore(store.subscribe, store.snapshot);
+  const panelWidth = clampTabsPanelWidth(shared.width, width);
+  const layout = useRecordTabsLayout({
+    store: active ? store : null,
+    open: active && snapshot.panelOpen,
+    canvasWidth: width,
+    panelWidth,
+    mainRef,
+    setPanelOpen: store.setPanelOpen,
+    preserveOpenerOnReopen: true,
+  });
+  const hasChats = snapshot.open.some((tab) => tab.kind === "chat");
+  const chats = useChatList("active", hasChats)?.chats;
+  const owner = {
+    kind: "board" as const,
+    id: boardId,
+    ...(name && { label: name }),
+  };
+  // A Chat at work, or a running Terminal, out of sight.
+  const busy =
+    !layout.open &&
+    (Boolean(tabs.extensions.hasRunningTerminal?.(owner)) ||
+      snapshot.open.some(
+        (tab) =>
+          tab.kind === "chat" &&
+          chats?.some(
+            (chat) => chat.id === tab.chatId && chat.activity === "working",
+          ),
+      ));
+
+  const controls: ComponentProps<typeof MainObjectHeaderControls> = {
+    tabsOpen: layout.open,
+    tabsRunningTerminal: busy,
+    onToggleTabs: layout.togglePanel,
+  };
+  return {
+    expanded: layout.expanded,
+    rememberFocus: layout.rememberFocus,
+    controls,
+    startChat: () => {
+      startChatTab(client, store);
+      layout.openPanel();
+    },
+    panel: active && (
+      <MainObjectTabsPanel
+        owner={owner}
+        store={store}
+        open={layout.open}
+        width={panelWidth}
+        canvasWidth={width}
+        expanded={layout.expanded}
+        returnTo={layout.singlePane ? (name ?? "Board") : undefined}
+        onWidthChange={tabs.registry.setPanelWidth}
+        onToggleExpand={layout.toggle}
+        onRestoreExpanded={layout.restore}
+        onOpenPanel={layout.openPanel}
+      />
+    ),
+  };
+}
