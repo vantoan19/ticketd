@@ -96,7 +96,10 @@ test("what was decided about a group is dropped when its Files change", async ()
       <OlderDialog onClose={() => {}} onOpen={() => {}} />
     </TestReads>,
   );
-  const title = (await screen.findAllByRole("textbox"))[0]!;
+  await user.click(
+    await screen.findByRole("button", { name: "Change title and type" }),
+  );
+  const title = await screen.findByRole("textbox");
   await user.clear(title);
   await user.type(title, "Mine");
   await user.click(screen.getByRole("button", { name: "Preview 2 files" }));
