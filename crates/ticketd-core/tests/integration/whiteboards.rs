@@ -549,12 +549,11 @@ fn board_previews_carry_no_more_text_than_a_card_shows() {
     }
 
     let previews = workspace.board_previews().unwrap();
-    assert_eq!(
-        previews.iter().map(|p| &p.board.id).collect::<Vec<_>>(),
-        [&empty.id, &full.id]
-    );
-    assert_eq!(previews[0].count, 0);
-    let card = &previews[1];
+    // Boards made in the same millisecond come in either order.
+    let preview = |id: &str| previews.iter().find(|p| p.board.id == id).unwrap();
+    assert_eq!(previews.len(), 2);
+    assert_eq!(preview(&empty.id).count, 0);
+    let card = preview(&full.id);
     assert_eq!(
         (card.count, card.left, card.top, card.width),
         (500, 84, 50, 256)
