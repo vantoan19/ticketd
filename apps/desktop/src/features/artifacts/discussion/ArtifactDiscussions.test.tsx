@@ -150,11 +150,13 @@ function Harness({
   places = null,
   picture = places === null,
   narrow = false,
+  exact,
 }: {
   version: number;
   places?: "pdf" | "html" | "media" | null;
   picture?: boolean;
   narrow?: boolean;
+  exact?: "slide";
 }) {
   const [open, setOpen] = useState(false);
   const { button, panel, preview } = useArtifactDiscussions({
@@ -167,8 +169,8 @@ function Harness({
   });
   const { onFacts } = preview;
   useEffect(() => {
-    onFacts({ member: "cover.png", picture, places });
-  }, [onFacts, picture, places]);
+    onFacts({ member: "cover.png", picture, places, exact });
+  }, [onFacts, picture, places, exact]);
   return (
     <>
       {button}
@@ -176,6 +178,10 @@ function Harness({
       <output aria-label="Page shown">
         {JSON.stringify(preview.pdf?.show)}
       </output>
+      <output aria-label="Waiting for a slide">
+        {String(preview.marks?.relocating)}
+      </output>
+      <output aria-label="Picking">{String(preview.html?.picking)}</output>
       <output aria-label="Passage shown">
         {JSON.stringify(preview.html?.show)}
       </output>
@@ -427,13 +433,35 @@ describe("Artifact discussions", () => {
     await openPanel(user);
 
     await user.click(await screen.findByRole("button", { name: "Relocate…" }));
+    expect(screen.getByLabelText("Picking").textContent).toBe("true");
     await openPanel(user);
+    expect(screen.getByLabelText("Picking").textContent).toBe("false");
     await user.click(screen.getByRole("button", { name: "Pick in report" }));
 
     expect(discussions.relocateArtifact).not.toHaveBeenCalled();
     await openPanel(user);
     await screen.findByText("Pinned to v1");
     expect(screen.queryByText("Choose a new location")).toBeNull();
+  });
+
+  test("Escape gives up moving a comment to another slide", async () => {
+    const user = userEvent.setup();
+    listed(
+      discussion(
+        "d1",
+        "Too long",
+        {},
+        { kind: "slide", number: 1, id: 1, title: "Plan" },
+      ),
+    );
+    render(<Harness version={2} picture={false} exact="slide" narrow />);
+    await openPanel(user);
+    await user.click(await screen.findByRole("button", { name: "Relocate…" }));
+    const waiting = screen.getByLabelText("Waiting for a slide");
+    expect(waiting.textContent).toBe("true");
+
+    await user.keyboard("{Escape}");
+    expect(waiting.textContent).toBe("false");
   });
 
   test("a narrow window shows the preview to pick on, then the thread", async () => {

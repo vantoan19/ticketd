@@ -24,6 +24,7 @@ import { artifactRead, artifactVersionsRead } from "../artifact-reads";
 import { followsCurrent, typeIcons } from "../artifact-words";
 import { useArtifactDiscussions } from "../discussion/use-artifact-discussions";
 import { useFetchMissing } from "../use-artifact-write";
+import { useShownPlace } from "../use-shown-place";
 import { EarlierVersion } from "../history/EarlierVersion";
 import { tellApart } from "../history/history-words";
 import { MemberFile } from "../MemberFile";
@@ -40,6 +41,8 @@ type Props = {
   /** The version this tab shows; absent follows current. */
   version?: string | undefined;
   title?: string | undefined;
+  /** False while the tab is kept mounted out of view. */
+  active: boolean;
   /** Changes what this tab shows, and nothing else. */
   onVersion: (version: string | null) => void;
   onUpdateTitle?: ((title: string) => void) | undefined;
@@ -96,6 +99,7 @@ export function ArtifactTabStage({
   id,
   version,
   title,
+  active,
   onVersion,
   onUpdateTitle,
 }: Props) {
@@ -115,26 +119,17 @@ export function ArtifactTabStage({
   const openDocument = useContext(DocumentNavigation);
   // Details and Discussion take the same place, so one is open at most.
   const [panel, setPanel] = useState<"details" | "discussion" | null>(null);
-  const [member, setMember] = useState<string | null>(null);
+  const at = useShownPlace(shown);
+  const { member } = at;
   const place = useRef<ViewerPlace | undefined>(undefined);
-  // A place a comment led to; `turn` opens it again after the person moved on.
-  const [shownPlace, setShownPlace] = useState<
-    ViewerPlace & { turn: number }
-  >();
   const detailsButton = useRef<HTMLButtonElement>(null);
-
-  const section = useRef<HTMLElement>(null);
-  // What was under the panel is inert now, so focus goes into the panel.
-  useEffect(() => {
-    if (panel !== "discussion") return;
-    const open = section.current?.querySelector<HTMLElement>(
-      ":scope > .artifact-discussions",
-    );
-    if (open && !open.contains(document.activeElement)) open.focus();
-  }, [panel]);
+  const closeDetails = () => {
+    flushSync(() => setPanel(null));
+    detailsButton.current?.focus();
+  };
 
   const choose = (next: string | null) => {
-    setShownPlace(undefined);
+    at.reset();
     onVersion(next);
   };
   const openPage = (more: { expanded?: boolean; choose?: boolean }) =>
@@ -149,9 +144,7 @@ export function ArtifactTabStage({
     member,
     cover: cover.value?.thumbnail ?? null,
     open: panel === "discussion",
-    narrow: true,
-    compact: true,
-    returns: false,
+    tab: { active },
     onOpenChange: (open) => {
       if (open) setPanel("discussion");
       // Uncovered at once, so the button under the panel can take focus back.
@@ -166,19 +159,11 @@ export function ArtifactTabStage({
     onReviewDraft: () => openPage({ choose: true }),
     onShowPlace: (spot) => {
       if (!shown) return;
-      // Another version may have another primary File, so there the name is kept.
-      const primary =
-        spot.versionId === shown.version_id &&
-        shown.files.find((each) => each.primary)?.name;
       if (spot.versionId !== shown.version_id)
         onVersion(
           followsCurrent(shown, spot.versionId) ? null : spot.versionId,
         );
-      setMember(spot.member === primary ? null : spot.member);
-      const { place } = spot;
-      setShownPlace(
-        place && ((last) => ({ ...place, turn: (last?.turn ?? 0) + 1 })),
-      );
+      at.goTo(spot);
     },
   });
   const missingFiles = useFetchMissing();
@@ -199,7 +184,7 @@ export function ArtifactTabStage({
     (each) => each.name === member && !each.primary,
   );
   return (
-    <section ref={section} className="artifact-tab" aria-label={shown.title}>
+    <section className="artifact-tab" aria-label={shown.title}>
       <div className="artifact-tab-under" inert={panel !== null}>
         <div className="artifact-tab-bar">
           <DesktopIcon name={typeIcons[shown.artifact_type]} />
@@ -250,15 +235,15 @@ export function ArtifactTabStage({
               <MemberFile
                 view={shown}
                 file={file}
-                onBack={() => setMember(null)}
+                onBack={() => at.openMember(null)}
               />
             ) : (
               <ArtifactStage
                 view={shown}
                 expanded={false}
-                entry={shownPlace}
-                onPlace={(at) => {
-                  place.current = at;
+                entry={at.entry}
+                onPlace={(now) => {
+                  place.current = now;
                 }}
               />
             )}
@@ -279,15 +264,19 @@ export function ArtifactTabStage({
             document: (documentId) => openDocument?.(documentId),
           }}
           onKeepOpen={() => {}}
-          onMember={setMember}
+          onMember={(name) => {
+            at.openMember(name);
+            // They cover the File that was asked for.
+            closeDetails();
+          }}
           onVersion={choose}
           onHistory={() => openPage({ choose: true })}
-          onRetry={() => missingFiles.fetch(shown)}
+          onRetry={() =>
+            // The failure is said under the details, so they make way for it.
+            void missingFiles.fetch(shown).then((got) => got || closeDetails())
+          }
           narrow
-          onClose={() => {
-            flushSync(() => setPanel(null));
-            detailsButton.current?.focus();
-          }}
+          onClose={closeDetails}
         />
       )}
     </section>

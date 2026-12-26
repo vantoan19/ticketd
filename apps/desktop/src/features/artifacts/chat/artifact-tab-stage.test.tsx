@@ -27,6 +27,7 @@ test("Expand opens the page at the tab's Artifact and version, out of the librar
         <ArtifactTabStage
           id={artifactView.id}
           version={artifactView.version_id}
+          active
           onVersion={() => {}}
         />
       </ArtifactPageNavigation>
@@ -84,7 +85,7 @@ test("Two waiting handoffs are said in the tab, and their shared start opens as 
   render(
     <TestReads>
       <ArtifactPageNavigation value={page}>
-        <ArtifactTabStage id={artifactView.id} onVersion={onVersion} />
+        <ArtifactTabStage id={artifactView.id} active onVersion={onVersion} />
       </ArtifactPageNavigation>
     </TestReads>,
   );
@@ -123,7 +124,7 @@ test("A File picked in the details opens in the tab, and leads back", async () =
   });
   render(
     <TestReads>
-      <ArtifactTabStage id={artifactView.id} onVersion={() => {}} />
+      <ArtifactTabStage id={artifactView.id} active onVersion={() => {}} />
     </TestReads>,
   );
   await userEvent.click(
@@ -132,5 +133,17 @@ test("A File picked in the details opens in the tab, and leads back", async () =
   await userEvent.click(screen.getByRole("button", { name: /coast\.bin/ }));
   await screen.findByText("coast.bin · v1");
   await userEvent.click(screen.getByRole("button", { name: "Preview" }));
+  expect(screen.queryByText("coast.bin · v1")).toBeNull();
+
+  // Another version may not have that File, so choosing one shows what it opens with.
+  await userEvent.click(
+    screen.getByRole("button", { name: "Artifact details" }),
+  );
+  await userEvent.click(screen.getByRole("button", { name: /coast\.bin/ }));
+  await screen.findByText("coast.bin · v1");
+  await userEvent.click(screen.getByRole("button", { name: "Version 1" }));
+  await userEvent.click(
+    await screen.findByRole("menuitemradio", { name: /^v1/ }),
+  );
   expect(screen.queryByText("coast.bin · v1")).toBeNull();
 });

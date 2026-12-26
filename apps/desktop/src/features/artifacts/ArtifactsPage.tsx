@@ -22,9 +22,9 @@ import { useArtifactArrival } from "./organize/use-artifact-arrival";
 import { HistoryDialogs, type HistoryDialog } from "./history/HistoryDialogs";
 import { VersionHistory } from "./history/VersionHistory";
 import { RefreshFailed } from "./RefreshFailed";
-import type { ViewerPlace } from "./viewer-place";
 import { SaveArtifactDialog } from "./SaveArtifactDialog";
 import { useArtifactWrite, useFetchMissing } from "./use-artifact-write";
+import { useShownPlace } from "./use-shown-place";
 import { AttemptStage, type AttemptActions } from "./writing/AttemptStage";
 import { NewAttemptViewer } from "./writing/NewAttemptViewer";
 import {
@@ -90,22 +90,10 @@ export function ArtifactsPage({
       }),
     onRecord,
   });
-  // A place a comment led to; `turn` opens it again after the person moved on.
-  const [shownPlace, setShownPlace] = useState<
-    ViewerPlace & { turn: number }
-  >();
-  // A link that arrives says where to go instead.
-  const [linked, setLinked] = useState(target?.key);
-  if (linked !== target?.key) {
-    setLinked(target?.key);
-    setShownPlace(undefined);
-  }
-  const at = shownPlace ?? entry;
 
   const { connect, width } = useContainerWidth();
   const narrow = width > 0 && width < ONE_PANE;
   const byProject = place.byProject ?? false;
-  const [member, setMember] = useState<string | null>(null);
   const [dialog, setDialog] = useState<HistoryDialog | null>(null);
   const [saving, setSaving] = useState<ArtifactSource | null>(null);
   const shownDialog: HistoryDialog | null =
@@ -156,14 +144,22 @@ export function ArtifactsPage({
     artifactRead,
     openId ? { id: openId, version: place.open?.version ?? null } : skip,
   );
+  const shown = useShownPlace(view.value);
+  const { member } = shown;
+  // A link that arrives says where to go instead of the place a comment led to.
+  const [linked, setLinked] = useState(target?.key);
+  if (linked !== target?.key) {
+    setLinked(target?.key);
+    shown.leavePlace();
+  }
+  const at = shown.entry ?? entry;
 
   const show = (
     id: string | null,
     version: string | null = null,
     attempt?: string,
   ) => {
-    setMember(null);
-    setShownPlace(undefined);
+    shown.reset();
     change({
       open: id !== null ? { id, version, ...(attempt && { attempt }) } : null,
       ...(id === null && {
@@ -191,24 +187,12 @@ export function ArtifactsPage({
     onReviewDraft: (draftId) =>
       setDialog({ kind: "newer", draftId, reopened: true }),
     onShowPlace: (spot) => {
-      const shown = view.value;
-      if (!shown) return;
-      // Another version may have another primary File, so there the name is kept.
-      const primary =
-        spot.versionId === shown.version_id &&
-        shown.files.find((file) => file.primary)?.name;
-      change({
-        open: {
-          id: shown.id,
-          version:
-            spot.versionId === shown.current_version_id ? null : spot.versionId,
-        },
-      });
-      setMember(spot.member === primary ? null : spot.member);
-      const { place } = spot;
-      setShownPlace(
-        place && ((last) => ({ ...place, turn: (last?.turn ?? 0) + 1 })),
-      );
+      if (!view.value) return;
+      const { id, current_version_id } = view.value;
+      const version =
+        spot.versionId === current_version_id ? null : spot.versionId;
+      change({ open: { id, version } });
+      shown.goTo(spot);
     },
   });
   const showLibrary = narrow ? !place.open : !place.expanded;
@@ -332,7 +316,7 @@ export function ArtifactsPage({
                 onDialog={setDialog}
                 onBack={() => show(null)}
                 onVersion={(version) => show(view.value!.id, version)}
-                onMember={setMember}
+                onMember={shown.openMember}
                 onFavorite={() =>
                   void write(() =>
                     artifacts.setFavorite(
@@ -387,12 +371,16 @@ export function ArtifactsPage({
               },
             })
           }
-          onMember={setMember}
+          onMember={(name) => {
+            shown.openMember(name);
+            // Where only one fits, they cover the File that was asked for.
+            if (narrow) change({ details: false });
+          }}
           onVersion={(version) => show(view.value!.id, version)}
           onHistory={() =>
             change({ history: true, details: false, discussion: false })
           }
-          onRetry={() => missingFiles.fetch(view.value!)}
+          onRetry={() => void missingFiles.fetch(view.value!)}
           narrow={narrow}
           onClose={() => {
             change({ details: false });
@@ -414,7 +402,7 @@ export function ArtifactsPage({
           retrying={missingFiles.retrying}
           onVersion={(version) => show(view.value!.id, version)}
           onDialog={setDialog}
-          onRetry={() => missingFiles.fetch(view.value!)}
+          onRetry={() => void missingFiles.fetch(view.value!)}
           narrow={narrow}
           onClose={() => {
             change({ history: false });

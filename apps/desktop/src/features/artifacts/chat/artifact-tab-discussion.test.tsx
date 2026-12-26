@@ -112,8 +112,20 @@ function listed(...items: Discussion[]) {
   });
 }
 
+const cover = {
+  name: "cover.png",
+  role: "image",
+  primary: true,
+  file_id: "file-1",
+  filename: "cover.png",
+  size_bytes: 2,
+  locator: "file-cover",
+  target: null,
+  missing: null,
+};
+
 /** The tab on a version of a picture whose current version is that one. */
-function show(version: number) {
+function show(version: number, active = true) {
   mockIPC((command) => {
     if (command === "artifact_open")
       return {
@@ -123,30 +135,23 @@ function show(version: number) {
         number: version,
         current_version_id: `version-${version}`,
         current_number: version,
-        files: [
-          {
-            name: "cover.png",
-            role: "image",
-            primary: true,
-            file_id: "file-1",
-            filename: "cover.png",
-            size_bytes: 2,
-            locator: "file-cover",
-            target: null,
-            missing: null,
-          },
-        ],
+        files: [cover],
       };
     if (command === "artifact_versions") return [];
     return null;
   });
   const onVersion = vi.fn();
-  render(
+  const tab = (active: boolean) => (
     <TestReads>
-      <ArtifactTabStage id={artifactView.id} onVersion={onVersion} />
-    </TestReads>,
+      <ArtifactTabStage
+        id={artifactView.id}
+        active={active}
+        onVersion={onVersion}
+      />
+    </TestReads>
   );
-  return onVersion;
+  const { rerender } = render(tab(active));
+  return { onVersion, setActive: (next: boolean) => rerender(tab(next)) };
 }
 
 const button = (name: string) => screen.findByRole("button", { name });
@@ -172,18 +177,45 @@ test("Discussion and details take the same place, one at a time", async () => {
   expect(await pressed("Discussion")).toBe("true");
   expect(await pressed("Artifact details")).toBe("false");
 
-  await user.click(await button("Artifact details"));
-  expect(await pressed("Discussion")).toBe("false");
-  expect(screen.queryByLabelText("New comment")).toBeNull();
-
-  await user.click(await button("Discussion"));
-  expect(await pressed("Artifact details")).toBe("false");
   screen.getByLabelText("New comment");
 
   // Focus went into the panel, so Escape closes it and gives the button back.
   await user.keyboard("{Escape}");
   expect(await pressed("Discussion")).toBe("false");
   expect(document.activeElement).toBe(await button("Discussion"));
+
+  await user.click(await button("Artifact details"));
+  expect(await pressed("Artifact details")).toBe("true");
+  expect(screen.queryByLabelText("New comment")).toBeNull();
+});
+
+test("Escape still closes the panel after a comment was opened from its list", async () => {
+  const user = userEvent.setup();
+  const second = {
+    ...pinned,
+    id: "d2",
+    first_entry: { ...pinned.first_entry!, id: "d2-entry", body: "Too light" },
+  };
+  listed(pinned, second);
+  show(1);
+  await user.click(await button("Discussion"));
+  await user.click(await screen.findByText("Too dark"));
+  await button("All discussions");
+
+  await user.keyboard("{Escape}");
+  expect(await pressed("Discussion")).toBe("false");
+});
+
+test("An answer in a tab out of view stays unread until the tab is shown", async () => {
+  const user = userEvent.setup();
+  listed(pinned);
+  const { setActive } = show(1, false);
+  await user.click(await button("Discussion"));
+  await screen.findByText("Too dark");
+  expect(discussions.seen).not.toHaveBeenCalled();
+
+  setActive(true);
+  await vi.waitFor(() => expect(discussions.seen).toHaveBeenCalledWith(["d1"]));
 });
 
 test("A comment written in the tab names the version and File on screen", async () => {
@@ -236,7 +268,7 @@ test("Relocate hides the panel over the tab, to pick on the preview", async () =
 test("The original of a comment opens in this tab", async () => {
   const user = userEvent.setup();
   listed(pinned);
-  const onVersion = show(2);
+  const { onVersion } = show(2);
   await user.click(await button("Discussion"));
   await user.click(await button("Open original"));
 
@@ -246,7 +278,7 @@ test("The original of a comment opens in this tab", async () => {
 test("The way back from a Chat is left to the page", async () => {
   listed(pinned);
   returnToDiscussion({ sourceId: artifactView.id, discussionId: "d1" });
-  const onVersion = show(1);
+  const { onVersion } = show(1);
   // The comments are read, so the tab has had its chance to answer.
   await button("Pin 1");
 

@@ -86,9 +86,11 @@ export function DiscussionPanel({
   }, [read]);
 
   const frame = useRef<HTMLElement>(null);
+  // Also when a discussion opens: the row that held focus is gone.
   useEffect(() => {
-    if (takesFocus) frame.current?.focus({ preventScroll: true });
-  }, [takesFocus]);
+    if (!takesFocus || frame.current?.contains(document.activeElement)) return;
+    frame.current?.focus({ preventScroll: true });
+  }, [takesFocus, view]);
 
   const chrome: PanelChrome = {
     onClose,

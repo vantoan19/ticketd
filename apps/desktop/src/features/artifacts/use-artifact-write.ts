@@ -34,14 +34,16 @@ export function useFetchMissing() {
   const [retrying, setRetrying] = useState(false);
   async function track(run: Promise<boolean>) {
     setRetrying(true);
-    await run;
+    const got = await run;
     setRetrying(false);
+    return got;
   }
   return {
     retrying,
     failure,
+    /** Whether every File arrived. */
     fetch: (view: ArtifactView) =>
-      void track(write(() => artifacts.download(view.id, view.version_id))),
+      track(write(() => artifacts.download(view.id, view.version_id))),
     again: () => void track(retry()),
   };
 }

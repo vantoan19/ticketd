@@ -35,6 +35,7 @@ import type {
   PreviewDiscussion,
   PreviewFacts,
 } from "../preview-discussion";
+import type { ArtifactSpotTarget } from "../use-shown-place";
 import type { ViewerPlace } from "../viewer-place";
 import { ArtifactDiscussionList } from "./ArtifactDiscussionList";
 import { ArtifactThread } from "./ArtifactThread";
@@ -70,14 +71,6 @@ const isExact = (locator: FileLocator) =>
   locator.kind === "slide" ||
   locator.kind === "cells";
 
-/** A place in one version of the Artifact, to go and look at. */
-export type ArtifactSpotTarget = {
-  versionId: string;
-  member: string;
-  /** Where in the File, for the viewers that can open there. */
-  place?: ViewerPlace | undefined;
-};
-
 export function viewerPlaceOf(locator: FileLocator): ViewerPlace | undefined {
   if (locator.kind === "design")
     return {
@@ -102,9 +95,8 @@ export function useArtifactDiscussions({
   onOpenVersion = () => {},
   onReviewDraft = () => {},
   cover = null,
-  narrow = false,
-  compact = false,
-  returns = true,
+  narrow: oneAtATime = false,
+  tab,
 }: {
   /** Null while no Artifact is open. */
   view: ArtifactView | null;
@@ -120,16 +112,22 @@ export function useArtifactDiscussions({
   cover?: ThumbSource;
   /** The panel covers the preview, so a place is picked with it away. */
   narrow?: boolean;
-  /** The button is its icon alone, where the header is short. */
-  compact?: boolean;
-  /** A tab never answers the way back from a Chat: that leads to the page. */
-  returns?: boolean;
+  /** Set in a tab, which can be kept mounted out of view. The panel covers its preview,
+      the button is an icon, and the way back from a Chat is left to the page. */
+  tab?: { active: boolean };
 }) {
+  const narrow = oneAtATime || tab !== undefined;
+  const returns = tab === undefined;
+  const active = tab?.active ?? true;
   const openTicket = useContext(TicketNavigation);
   const artifactId = view?.id ?? null;
   const versionId = view?.version_id ?? "";
+  // A name kept from another version may not be in this one, which shows its primary.
   const shownMember =
-    member ?? view?.files.find((file) => file.primary)?.name ?? "";
+    (
+      view?.files.find((file) => file.name === member) ??
+      view?.files.find((file) => file.primary)
+    )?.name ?? "";
   const [facts, setFacts] = useState<PreviewFacts | null>(null);
   const known = facts?.member === shownMember ? facts : null;
   const picture = known?.picture ?? false;
@@ -228,6 +226,20 @@ export function useArtifactDiscussions({
       (open ? found.view !== relocation.id : relocation.on !== shown))
   )
     setRelocation(null);
+  // The other viewers end their own picking on Escape.
+  const cancelable =
+    relocating !== null && active && (exact === "slide" || exact === "cells");
+  useEffect(() => {
+    if (!cancelable) return;
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setRelocation(null);
+    };
+    window.addEventListener("keydown", cancel, true);
+    return () => window.removeEventListener("keydown", cancel, true);
+  }, [cancelable]);
   const asking = useAsking(artifactId, open);
   // The discussion whose Send to Chat dialog is open.
   const [sending, setSending] = useState<string | null>(null);
@@ -479,7 +491,7 @@ export function useArtifactDiscussions({
   };
   const button =
     view &&
-    (compact ? (
+    (tab ? (
       <IconButton label="Discussion" size="icon-compact" {...toggleProps}>
         <DesktopIcon name="MessagesSquare" />
       </IconButton>
@@ -528,6 +540,8 @@ export function useArtifactDiscussions({
       {dialog}
       <DiscussionPanel
         className="artifact-discussions"
+        active={active}
+        takesFocus={tab !== undefined}
         groups={[{ label: "On the Artifact", items }]}
         words={placeHeading}
         view={found.view}
