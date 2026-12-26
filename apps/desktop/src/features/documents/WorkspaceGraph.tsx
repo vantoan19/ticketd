@@ -1,10 +1,12 @@
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { PlanRing } from "@/features/plans/PlanProgress";
-import type { PlanCounts } from "@/lib/api/plans";
 import { WORKSPACE_GRAPH_COMMAND } from "./navigation";
 import {
+  hydrateWorkspaceGraph,
+  mergeWorkspaceGraphPage,
   workspacePlanIslands,
   planWorkspaceGraph,
+  type PlanIslandGraph,
 } from "@/features/plans/plan-workspace-graph";
 import { emptyCopy } from "@/lib/empty-copy";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -62,24 +64,11 @@ import {
   shortcutLabel,
 } from "@/lib/shortcuts";
 import { Switch } from "@/components/ui/switch";
-import {
-  client,
-  type WorkspaceGraph,
-  type WorkspaceGraphRequest,
-  type TicketMetadata,
-} from "@/lib/api/client";
+import { client, type WorkspaceGraphRequest } from "@/lib/api/client";
 import "@xyflow/react/dist/style.css";
 import "./context-graph.css";
 
-type Graph = WorkspaceGraph & {
-  structuralPlans?: WorkspaceGraph["nodes"];
-  planMembership?: Record<string, string[]>;
-  planCounts?: Record<string, PlanCounts>;
-  availability?: Record<string, string | null>;
-  partialTotal?: boolean;
-  windowCursor?: string | null;
-  ticketMetadata?: Record<string, TicketMetadata>;
-};
+type Graph = PlanIslandGraph;
 
 // Radix Select items cannot have an empty value.
 const ALL = "__all__";
@@ -235,16 +224,15 @@ export function WorkspaceGraph({
       if (!previous) return;
       const version = graphVersion.current;
       try {
-        const refreshRequest = {
-          ...request,
-          cursor: previous.windowCursor ?? null,
-          adjacency_limit: adjacencyLimit,
-          visible_ids: previous.nodes.map((node) => node.id),
-          hydrate_only: true,
-        };
         const value = await (planId
-          ? planWorkspaceGraph(planId, refreshRequest)
-          : workspacePlanIslands(refreshRequest));
+          ? planWorkspaceGraph(planId, {
+              ...request,
+              cursor: previous.windowCursor ?? null,
+              adjacency_limit: adjacencyLimit,
+              visible_ids: previous.nodes.map((node) => node.id),
+              hydrate_only: true,
+            })
+          : hydrateWorkspaceGraph(previous, request, adjacencyLimit));
         if (!current || currentRequest.current !== request) return;
         if (graphVersion.current !== version) {
           // Pages were loaded meanwhile; refresh those instead of replacing them.
@@ -264,7 +252,7 @@ export function WorkspaceGraph({
         ) {
           const page = await workspacePlanIslands({
             ...request,
-            cursor: previous.windowCursor ?? null,
+            cursor: null,
             adjacency_limit: adjacencyLimit,
             visible_ids: previous.nodes.map((node) => node.id),
             hydrate_only: false,
@@ -274,7 +262,7 @@ export function WorkspaceGraph({
             if (attempts > 0) await hydrate(attempts - 1);
             return;
           }
-          setGraph(page);
+          setGraph(mergeWorkspaceGraphPage(value, page));
           return;
         }
         setGraph({
@@ -471,33 +459,78 @@ export function WorkspaceGraph({
     setPagesLoaded(1);
   }
   const more = async () => {
-    if (!graph?.next_cursor || loadingPage) return;
+    const start = currentGraph.current;
+    if (!start?.next_cursor || loadingPage) return;
     setLoadingPage(true);
-    const advance = pagesLoaded >= 4 || graph.nodes.length >= 100;
-    try {
-      const page = await (planId
-        ? planWorkspaceGraph(planId, {
-            ...request,
-            cursor: graph.next_cursor,
-            adjacency_limit: adjacencyLimit,
-            visible_ids: [],
-          })
-        : workspacePlanIslands({
-            ...request,
-            cursor: graph.next_cursor,
-            adjacency_limit: adjacencyLimit,
-            visible_ids: advance ? [] : graph.nodes.map((node) => node.id),
-          }));
-      if (currentRequest.current !== request) return;
-      if (advance) {
-        cursors.current = [graph.next_cursor];
-        setPagesLoaded(1);
-      } else {
-        cursors.current.push(graph.next_cursor);
-        setPagesLoaded((count) => count + 1);
+    if (planId) {
+      const advance = pagesLoaded >= 4 || start.nodes.length >= 100;
+      try {
+        const page = await planWorkspaceGraph(planId, {
+          ...request,
+          cursor: start.next_cursor,
+          adjacency_limit: adjacencyLimit,
+          visible_ids: [],
+        });
+        if (currentRequest.current !== request) return;
+        if (advance) {
+          cursors.current = [start.next_cursor];
+          setPagesLoaded(1);
+        } else {
+          cursors.current.push(start.next_cursor);
+          setPagesLoaded((count) => count + 1);
+        }
+        setError(null);
+        setGraph(page);
+      } catch (reason: unknown) {
+        setError({
+          failure: describeFailure(reason, "show more of the graph"),
+          retry: () => void more(),
+        });
+      } finally {
+        setLoadingPage(false);
       }
-      setGraph(page);
+      return;
+    }
+    let accumulated = start;
+    try {
+      const seenNodes = new Set(start.nodes.map((node) => node.id));
+      const seenEdges = new Set(
+        start.edges.map((edge) => `${edge.source}:${edge.kind}:${edge.target}`),
+      );
+      const visitedCursors = new Set<string>();
+      let nextCursor: string | null = start.next_cursor;
+      let added = false;
+      while (nextCursor !== null && !added) {
+        if (visitedCursors.has(nextCursor)) break;
+        visitedCursors.add(nextCursor);
+        const page = await workspacePlanIslands({
+          ...request,
+          cursor: nextCursor,
+          adjacency_limit: adjacencyLimit,
+          visible_ids:
+            accumulated.nodes.length <= 50
+              ? accumulated.nodes.map((node) => node.id)
+              : [],
+        });
+        if (currentRequest.current !== request) return;
+        added =
+          page.nodes.some((node) => !seenNodes.has(node.id)) ||
+          page.edges.some(
+            (edge) =>
+              !seenEdges.has(`${edge.source}:${edge.kind}:${edge.target}`),
+          );
+        accumulated = mergeWorkspaceGraphPage(accumulated, page);
+        nextCursor = page.next_cursor;
+      }
+      cursors.current.push(start.next_cursor);
+      setPagesLoaded((count) => count + 1);
+      setError(null);
+      setGraph(accumulated);
     } catch (reason: unknown) {
+      if (currentRequest.current !== request) return;
+      if (accumulated.next_cursor !== start.next_cursor) {
+        setGraph(accumulated);
+      }
       setError({
         failure: describeFailure(reason, "show more of the graph"),
         retry: () => void more(),
@@ -507,25 +540,26 @@ export function WorkspaceGraph({
     }
   };
   const expandConnections = async () => {
-    if (loadingPage || !graph) return;
+    const start = currentGraph.current;
+    if (loadingPage || !start) return;
     const limit = Math.min(adjacencyLimit * 2, 12);
     setLoadingPage(true);
     try {
-      const expansion = {
-        ...request,
-        cursor: graph.windowCursor ?? null,
-        adjacency_limit: limit,
-        visible_ids: graph.nodes.map((node) => node.id),
-        hydrate_only: true,
-      };
       const page = await (planId
-        ? planWorkspaceGraph(planId, expansion)
-        : workspacePlanIslands(expansion));
+        ? planWorkspaceGraph(planId, {
+            ...request,
+            cursor: start.windowCursor ?? null,
+            adjacency_limit: limit,
+            visible_ids: start.nodes.map((node) => node.id),
+            hydrate_only: true,
+          })
+        : hydrateWorkspaceGraph(start, request, limit));
       if (currentRequest.current !== request) return;
+      setError(null);
       setGraph({
         ...page,
-        next_cursor: graph.next_cursor,
-        omitted: page.omitted || graph.next_cursor !== null,
+        next_cursor: start.next_cursor,
+        omitted: page.omitted || start.next_cursor !== null,
       });
       setAdjacencyLimit(limit);
     } catch (reason: unknown) {
