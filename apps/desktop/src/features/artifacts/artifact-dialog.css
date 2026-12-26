@@ -34,6 +34,10 @@
   .ui-button-primary:disabled {
   box-shadow: none;
 }
+/* Lines break where the design's do, also where the engine would even them out. */
+.artifact-modal p {
+  text-wrap: wrap;
+}
 /* An empty note must not push the buttons onto a second line. */
 .ui-dialog:has(.artifact-modal) .dialog-shell-note {
   min-width: 0;
