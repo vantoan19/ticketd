@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
@@ -27,6 +27,7 @@ import {
   type OlderDraft,
 } from "./older-draft";
 import "./grouping.css";
+import "../artifact-dialog.css";
 
 type Stage = "review" | "preview" | "done" | "earlier";
 
@@ -34,7 +35,7 @@ type Stage = "review" | "preview" | "done" | "earlier";
 function Undone({ undo }: { undo: ArtifactGroupingUndo }) {
   const kept = undo.artifacts.filter((artifact) => artifact.status === "kept");
   return (
-    <div className="artifact-older-list" role="status">
+    <div className="artifact-older-list artifact-modal" role="status">
       {kept.length === 0 && <p>Grouping undone. The Files are as they were.</p>}
       {kept.map((artifact) => (
         <p key={artifact.artifact_id}>
@@ -59,17 +60,20 @@ export function OlderDialog({
       <DialogShell
         open
         onOpenChange={(open) => !open && onClose()}
+        variant="centered"
         size="sm"
         title="Review older files"
         primaryLabel="Close"
         blockedReason={null}
         onSubmit={onClose}
       >
-        {read.failure ? (
-          <FailureState failure={read.failure} onRetry={read.retry} />
-        ) : (
-          <p role="status">Looking for older files…</p>
-        )}
+        <div className="artifact-modal">
+          {read.failure ? (
+            <FailureState failure={read.failure} onRetry={read.retry} />
+          ) : (
+            <p role="status">Looking for older files…</p>
+          )}
+        </div>
       </DialogShell>
     );
   return <Review files={read.value} onClose={onClose} onOpen={onOpen} />;
@@ -85,6 +89,7 @@ function Review({
   onOpen: (id: string) => void;
 }) {
   const wrote = useWrote();
+  const firstFile = useRef<HTMLInputElement>(null);
   const statusLine = useStatusLine();
   const [drafts, setDrafts] = useState<Record<string, OlderDraft>>({});
   const [at, setAt] = useState(0);
@@ -165,6 +170,7 @@ function Review({
   const shell = {
     open: true,
     title: "Review older files",
+    variant: "centered",
     size: "sm",
     onOpenChange: (open: boolean) => !open && onClose(),
     busy,
@@ -185,8 +191,8 @@ function Review({
           grouping && (
             <Button
               type="button"
-              variant="ghost"
-              size="compact"
+              variant="ghost-foreground"
+              size="sm"
               onClick={() => void undo(grouping)}
             >
               Undo grouping
@@ -194,7 +200,7 @@ function Review({
           )
         }
       >
-        <div className="artifact-older-list">
+        <div className="artifact-older-list artifact-modal">
           {grouping && (
             <p>
               The original Files stay where they were. Their links open the same
@@ -206,7 +212,7 @@ function Review({
               <Button
                 key={each.proposal_id}
                 type="button"
-                variant="outline"
+                variant="edge"
                 size="compact"
                 onClick={() => {
                   onOpen(each.artifact_id!);
@@ -225,8 +231,8 @@ function Review({
           {refused.length > 0 && files.groups.length > 0 && (
             <Button
               type="button"
-              variant="outline"
-              size="compact"
+              variant="edge"
+              size="sm"
               onClick={() => setStage("review")}
             >
               Review again
@@ -252,8 +258,8 @@ function Review({
           files.groups.length > 0 && (
             <Button
               type="button"
-              variant="ghost"
-              size="compact"
+              variant="ghost-foreground"
+              size="sm"
               onClick={() => setStage("review")}
             >
               Back to review
@@ -262,7 +268,7 @@ function Review({
         }
       >
         {undone && <Undone undo={undone} />}
-        <div className="artifact-older-list">
+        <div className="artifact-older-list artifact-modal">
           {earlier.length === 0 && !undone && <p>Nothing to review.</p>}
           {earlier.map((grouping) => {
             const names = grouping.artifacts
@@ -314,8 +320,8 @@ function Review({
           <>
             <Button
               type="button"
-              variant="ghost"
-              size="compact"
+              variant="ghost-foreground"
+              size="sm"
               onClick={() => setStage("review")}
             >
               Back
@@ -323,8 +329,8 @@ function Review({
             {index < files.groups.length - 1 && (
               <Button
                 type="button"
-                variant="ghost"
-                size="compact"
+                variant="ghost-foreground"
+                size="sm"
                 onClick={() => {
                   setBatch((held) => [...new Set([...held, reviewKey(group)])]);
                   move(index + 1);
@@ -346,6 +352,7 @@ function Review({
   return (
     <DialogShell
       {...shell}
+      initialFocus={firstFile}
       primaryLabel={`Preview ${chosenRows(draft).length} files`}
       blockedReason={ready(draft) ? null : ""}
       onSubmit={() => {
@@ -358,8 +365,8 @@ function Review({
             {many && (
               <Button
                 type="button"
-                variant="ghost"
-                size="compact"
+                variant="ghost-foreground"
+                size="sm"
                 onClick={() => move((index + 1) % files.groups.length)}
               >
                 Group {index + 1} of {files.groups.length}
@@ -368,8 +375,8 @@ function Review({
             {earlier && (
               <Button
                 type="button"
-                variant="ghost"
-                size="compact"
+                variant="ghost-foreground"
+                size="sm"
                 onClick={() => setStage("earlier")}
               >
                 Grouped earlier
@@ -383,6 +390,7 @@ function Review({
         key={reviewKey(group)}
         group={group}
         draft={draft}
+        firstFile={firstFile}
         onChange={(next) =>
           setDrafts((held) => ({ ...held, [reviewKey(group)]: next }))
         }

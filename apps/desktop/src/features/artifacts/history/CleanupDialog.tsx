@@ -17,6 +17,7 @@ import { useRead, useWrote } from "@/lib/workspace-reads";
 import { artifactCleanupRead } from "./history-reads";
 import { authorName, protectedBecause, savedAgo } from "./history-words";
 import "./history.css";
+import "../artifact-dialog.css";
 
 const named = (names: string[]) =>
   names.join(", ").replace(/, ([^,]*)$/, " and $1");
@@ -100,13 +101,13 @@ export function CleanupDialog({
     <DialogShell
       open
       onOpenChange={(open) => !open && onClose()}
+      variant="centered"
       size="sm"
       title={
         confirming
           ? `Remove ${plural(names.length, "version")}?`
           : "Clean up old versions"
       }
-      bodyBoundary="divider"
       primaryLabel={confirming ? "Remove" : "Continue"}
       primaryVariant={confirming ? "destructive" : "default"}
       cancelLabel={confirming ? "Keep versions" : "Cancel"}
@@ -137,7 +138,7 @@ export function CleanupDialog({
       }}
     >
       {confirming ? (
-        <div className="version-say">
+        <div className="version-say artifact-modal">
           <p>
             {named(names).replace(/^the/, "The")} of {view.title} will be
             removed for good. {names.length === 1 ? "It" : "They"} can’t be
@@ -152,46 +153,50 @@ export function CleanupDialog({
           </p>
         </div>
       ) : (
-        <ul className="version-cleanup" aria-label="Versions">
-          {rows.map((row) => {
-            const version = versions.find((each) => each.id === row.version_id);
-            const eligible = row.status === "eligible";
-            const reason = `${id}-${row.version_id}`;
-            return (
-              <li key={row.version_id}>
-                <label data-kept={!eligible || undefined}>
-                  <input
-                    type="checkbox"
-                    disabled={!eligible}
-                    aria-describedby={reason}
-                    checked={eligible && selected.includes(row.version_id)}
-                    onChange={(event) =>
-                      setSelected((current) =>
-                        event.target.checked
-                          ? [...current, row.version_id]
-                          : current.filter((each) => each !== row.version_id),
-                      )
-                    }
-                  />
-                  <span>
-                    <b>
-                      {version && version.draft_base !== null
-                        ? `Draft based on v${version.draft_base}`
-                        : `v${row.number}`}
-                      {version?.note && ` · ${version.note}`}
-                    </b>
-                    <span id={reason}>
-                      {eligible
-                        ? version &&
-                          `${authorName(version.saved_by)} · ${savedAgo(version.saved_at, now)}`
-                        : protectedBecause(row)}
+        <div className="artifact-modal">
+          <ul className="version-cleanup" aria-label="Versions">
+            {rows.map((row) => {
+              const version = versions.find(
+                (each) => each.id === row.version_id,
+              );
+              const eligible = row.status === "eligible";
+              const reason = `${id}-${row.version_id}`;
+              return (
+                <li key={row.version_id}>
+                  <label data-kept={!eligible || undefined}>
+                    <input
+                      type="checkbox"
+                      disabled={!eligible}
+                      aria-describedby={reason}
+                      checked={eligible && selected.includes(row.version_id)}
+                      onChange={(event) =>
+                        setSelected((current) =>
+                          event.target.checked
+                            ? [...current, row.version_id]
+                            : current.filter((each) => each !== row.version_id),
+                        )
+                      }
+                    />
+                    <span>
+                      <b>
+                        {version && version.draft_base !== null
+                          ? `Draft based on v${version.draft_base}`
+                          : `v${row.number}`}
+                        {version?.note && ` · ${version.note}`}
+                      </b>
+                      <span id={reason}>
+                        {eligible
+                          ? version &&
+                            `${authorName(version.saved_by)} · ${savedAgo(version.saved_at, now)}`
+                          : protectedBecause(row)}
+                      </span>
                     </span>
-                  </span>
-                </label>
-              </li>
-            );
-          })}
-        </ul>
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       )}
     </DialogShell>
   );

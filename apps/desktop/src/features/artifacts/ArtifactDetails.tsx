@@ -15,6 +15,7 @@ import { artifacts, type ArtifactView } from "@/lib/api/artifacts";
 import { compactAgo } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { fileIcon, roleLabel, typeNames } from "./artifact-words";
+import "./artifact-dialog.css";
 import { ArtifactThumb, type ThumbSource } from "./ArtifactThumb";
 import { MissingFiles } from "./MissingFiles";
 import { LinkedWork } from "./organize/LinkedWork";
@@ -60,6 +61,7 @@ function Rename({
     <DialogShell
       open
       onOpenChange={(open) => !open && onClose()}
+      variant="centered"
       size="sm"
       title="Rename Artifact"
       primaryLabel="Save"
@@ -81,7 +83,7 @@ function Rename({
         });
       }}
     >
-      <label className="artifact-field">
+      <label className="artifact-field artifact-modal">
         Artifact title
         <Input
           value={title}

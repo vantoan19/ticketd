@@ -17,6 +17,7 @@ import { ArtifactPageNavigation } from "../chat/artifact-open";
 import { useSteady } from "@/lib/steady";
 import type { ViewerPlace } from "../viewer-place";
 import "./organize.css";
+import "../artifact-dialog.css";
 
 export interface ArtifactDestination {
   id: string;
@@ -59,11 +60,13 @@ function LinkStop({
         primaryLabel="Close"
         onSubmit={onClose}
       >
-        <FailureAlert
-          size="compact"
-          failure={stopped.failure}
-          onRetry={() => onRetry(stopped.uri)}
-        />
+        <div className="artifact-modal">
+          <FailureAlert
+            size="compact"
+            failure={stopped.failure}
+            onRetry={() => onRetry(stopped.uri)}
+          />
+        </div>
       </DialogShell>
     );
   const { title, current_version_id, resolution } = stopped.target;
@@ -85,7 +88,7 @@ function LinkStop({
           onClose();
         }}
       >
-        <p className="artifact-dialog-text">
+        <p className="artifact-dialog-text artifact-modal">
           The contents of v{target.number} of {name} were removed to free space.
         </p>
       </DialogShell>
@@ -97,7 +100,7 @@ function LinkStop({
       primaryLabel="Close"
       onSubmit={onClose}
     >
-      <p className="artifact-dialog-text">
+      <p className="artifact-dialog-text artifact-modal">
         This Workspace does not have the Artifact or the version this link
         names.
       </p>
