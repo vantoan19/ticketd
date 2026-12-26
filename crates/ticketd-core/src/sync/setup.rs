@@ -558,23 +558,29 @@ pub(super) fn read_shared<T: DeserializeOwned + Default>(
     bytes: &[u8],
     supported_format: u64,
 ) -> Result<T, Error> {
-    let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+    // The Attachment manifest is megabytes, so it is not read through a `Value`.
+    #[derive(Deserialize)]
+    struct Header {
+        format: Option<serde_json::Value>,
+    }
+    let Ok(header) = serde_json::from_slice::<Header>(bytes) else {
         return Ok(T::default());
     };
-    let format = value.get("format").and_then(serde_json::Value::as_u64);
+    let format = header.format.as_ref().and_then(serde_json::Value::as_u64);
     if format.is_some_and(|format| format > supported_format) {
         return Err(Error::Sync(
             "the sync folder was written by a newer ticketd; update ticketd on this desktop to sync with it".into(),
         ));
     }
+    let value = serde_json::from_slice(bytes);
     if format.is_some_and(|format| format > SHARED_FORMAT) {
-        return serde_json::from_value(value).map_err(|error| {
+        return value.map_err(|error| {
             Error::Sync(format!(
                 "The shared file has invalid versioned data: {error}"
             ))
         });
     }
-    Ok(serde_json::from_value(value).unwrap_or_default())
+    Ok(value.unwrap_or_default())
 }
 
 fn write_shared<T: Serialize>(id: &str, value: &T) -> Result<(u64, String), Error> {
@@ -617,7 +623,13 @@ fn write_shared<T: Serialize>(id: &str, value: &T) -> Result<(u64, String), Erro
         };
         object.insert("format".into(), format.into());
     }
-    Ok((format, serde_json::to_string_pretty(&json)?))
+    // Every change to the manifest uploads all of it, and a quarter of it was indentation.
+    let text = if id == MANIFEST {
+        serde_json::to_string(&json)
+    } else {
+        serde_json::to_string_pretty(&json)
+    };
+    Ok((format, text?))
 }
 
 struct State {

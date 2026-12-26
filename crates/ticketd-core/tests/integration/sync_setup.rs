@@ -1148,7 +1148,7 @@ fn downloaded_bytes_that_are_not_the_uploaded_ones_are_refused() {
     let manifest = RemoteKey::new(RemoteKind::Devices, "attachments");
     let (version, described) = desks.file(&manifest);
     let described = String::from_utf8(described).unwrap();
-    let (_, hash) = described.split_once("\"sha256\": \"").unwrap();
+    let (_, hash) = described.split_once("\"sha256\":\"").unwrap();
     let tampered = described.replace(&hash[..64], &"0".repeat(64));
     desks
         .remote
