@@ -313,7 +313,8 @@ export function usePlaceDiscussions({
       quotedFrom={subject.quotedFrom}
       value={draft}
       onChange={setDraft}
-      takeWordsRef={toWords}
+      // The box under the list is about to go, and would take the focus with it.
+      {...(view === "new" && { takeWordsRef: toWords })}
       onComment={start}
       onAsk={ask}
       contextSlot={contextSlot}
