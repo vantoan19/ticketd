@@ -72,7 +72,6 @@ import {
   type PaneWidth,
   type Position,
 } from "./PreviewHeader";
-import { previewPlaces, showsPicture } from "./preview-places";
 import { PreviewStage } from "./PreviewStage";
 import { ViewBar, ViewBarGroup } from "./ViewBar";
 import { stepZoom } from "./pdf-layout";
