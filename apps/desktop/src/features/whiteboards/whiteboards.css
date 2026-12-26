@@ -1180,3 +1180,11 @@ span.wb-shot {
     transition: none;
   }
 }
+
+/*
+ * The design opens a menu at the pointer; the shared menu opens 2px beside it.
+ * Only the menus of boards and notes carry the mark.
+ */
+[data-slot="context-menu-content"][data-side="right"]:has([data-wb-menu]) {
+  translate: -2px 0;
+}
