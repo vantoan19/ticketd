@@ -523,22 +523,25 @@ fn running_but_not(connection: &Connection, going: &[String]) -> Result<Vec<Stri
         .collect::<Result<Vec<_>, _>>()?)
 }
 
-/// Whether some switched-on schedule is due at `now` or is seen for the first time, so
-/// that `queue_scheduled_automation_runs` has something to write. Read only; the write
-/// decides again under the lock.
-fn schedules_to_update(connection: &Connection, now: chrono::NaiveDateTime) -> Result<bool, Error> {
-    let on = {
-        let mut statement = connection
-            .prepare("SELECT automation_id, schedule_from FROM automation_device_state")?;
-        statement
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-            })?
-            .collect::<Result<Vec<_>, _>>()?
-    };
-    for (automation_id, since) in on {
-        let definition = match crate::automations::one(connection, &automation_id) {
-            Ok(automation) => automation.definition,
+struct ScheduleUpdate {
+    automation_id: String,
+    /// A schedule seen for the first time starts counting without starting a run.
+    run: Option<AutomationDefinition>,
+}
+
+fn next_schedule_update(
+    rows: &mut rusqlite::Rows<'_>,
+    now: chrono::NaiveDateTime,
+) -> Result<Option<ScheduleUpdate>, Error> {
+    while let Some(row) = rows.next()? {
+        let automation_id = row.get(0)?;
+        let since: Option<String> = row.get(1)?;
+        let Some(name) = row.get(2)? else {
+            return Err(Error::AutomationNotFound(automation_id));
+        };
+        let definition = match crate::automations::decode(name, &row.get::<_, String>(3)?) {
+            Ok(definition) => definition,
+            // A definition this build cannot read keeps its place in the schedule.
             Err(Error::InvalidAutomation(_)) => continue,
             Err(error) => return Err(error),
         };
@@ -547,11 +550,14 @@ fn schedules_to_update(connection: &Connection, now: chrono::NaiveDateTime) -> R
         };
         let since =
             since.and_then(|since| chrono::NaiveDateTime::parse_from_str(&since, LOCAL_TIME).ok());
-        if since.is_none_or(|since| due(schedule, since, now)) {
-            return Ok(true);
-        }
+        let run = match since {
+            Some(since) if !due(schedule, since, now) => continue,
+            Some(_) => Some(definition),
+            None => None,
+        };
+        return Ok(Some(ScheduleUpdate { automation_id, run }));
     }
-    Ok(false)
+    Ok(None)
 }
 
 pub(crate) fn chat_owner(connection: &Connection, chat_id: &str) -> Result<Option<String>, Error> {
@@ -715,48 +721,37 @@ impl Workspace {
                 .map_err(|error| Error::AutomationRun(format!("'{now}' is not a time: {error}")))?,
             None => chrono::Local::now().naive_local(),
         };
-        // As for events: nothing due and nothing first seen takes no write lock.
-        if !schedules_to_update(&self.connection, now)? {
+        // Keep switch-on order, including a missing or trashed Automation so its error surfaces.
+        let mut schedules = self.connection.prepare_cached(
+            "SELECT d.automation_id, d.schedule_from, a.name, a.definition
+             FROM automation_device_state d
+             LEFT JOIN automations a ON a.id = d.automation_id AND a.trashed = 0
+             ORDER BY d.rowid",
+        )?;
+        // Stop at the first change, then decide again under the write lock.
+        if next_schedule_update(&mut schedules.query([])?, now)?.is_none() {
             return Ok(0);
         }
         crate::write_scope::run(&self.connection, |transaction| {
-            let on = {
-                let mut statement = transaction
-                    .prepare("SELECT automation_id, schedule_from FROM automation_device_state")?;
-                statement
-                    .query_map([], |row| {
-                        Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-                    })?
-                    .collect::<Result<Vec<_>, _>>()?
-            };
+            let mut rows = schedules.query([])?;
+            let mut to_advance = Vec::new();
             let mut created = 0;
-            for (automation_id, since) in on {
-                let definition = match crate::automations::one(transaction, &automation_id) {
-                    Ok(automation) => automation.definition,
-                    // As in matching: one this build cannot read is left alone.
-                    Err(Error::InvalidAutomation(_)) => continue,
-                    Err(error) => return Err(error),
-                };
-                let Some(Trigger::Schedule { schedule }) = &definition.trigger else {
-                    continue;
-                };
-                let since = since.and_then(|since| {
-                    chrono::NaiveDateTime::parse_from_str(&since, LOCAL_TIME).ok()
-                });
-                // Seen on for the first time: it counts from now.
-                let fires = since.is_some_and(|since| due(schedule, since, now));
-                if since.is_some() && !fires {
-                    continue;
-                }
-                if fires
-                    && queue_without_ticket(transaction, &automation_id, &definition)?.is_some()
+            while let Some(update) = next_schedule_update(&mut rows, now)? {
+                if let Some(definition) = update.run
+                    && queue_without_ticket(transaction, &update.automation_id, &definition)?
+                        .is_some()
                 {
                     created += 1;
                 }
-                transaction.execute(
+                to_advance.push(update.automation_id);
+            }
+            // Finish reading device state before updating it on this connection.
+            let mut update = transaction.prepare_cached(
                 "UPDATE automation_device_state SET schedule_from = ?2 WHERE automation_id = ?1",
-                params![automation_id, now.format(LOCAL_TIME).to_string()],
             )?;
+            let now = now.format(LOCAL_TIME).to_string();
+            for automation_id in to_advance {
+                update.execute(params![automation_id, now])?;
             }
             Ok(created)
         })
@@ -1149,6 +1144,59 @@ impl Workspace {
             )
         })
     }
+}
+
+#[test]
+fn an_idle_schedule_check_does_not_query_each_enabled_automation() {
+    use crate::{NotifyTarget, StepAction};
+    use rusqlite::trace::TraceEventCodes;
+    use std::cell::Cell;
+
+    thread_local! {
+        static QUERIES: Cell<usize> = const { Cell::new(0) };
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("schedules.sqlite3")).unwrap();
+    let mut poll_after_enabling = |more| {
+        for _ in 0..more {
+            let automation = workspace
+                .create_automation(AutomationDefinition {
+                    name: "Triage".into(),
+                    trigger: Some(Trigger::TicketCreated),
+                    conditions: vec![],
+                    steps: vec![Step {
+                        id: "notify".into(),
+                        action: StepAction::Notify {
+                            text: "Ready".into(),
+                            opens: NotifyTarget::Ticket,
+                            on_failure: None,
+                        },
+                    }],
+                })
+                .unwrap();
+            workspace
+                .set_automation_enabled(&automation.id, true)
+                .unwrap();
+        }
+        QUERIES.set(0);
+        workspace.connection.trace_v2(
+            TraceEventCodes::SQLITE_TRACE_STMT,
+            Some(|_| QUERIES.set(QUERIES.get() + 1)),
+        );
+        assert_eq!(
+            workspace
+                .queue_scheduled_automation_runs(Some("2026-11-15T13:00:00"))
+                .unwrap(),
+            0
+        );
+        workspace
+            .connection
+            .trace_v2(TraceEventCodes::empty(), None);
+        QUERIES.get()
+    };
+    let one = poll_after_enabling(1);
+    assert!(one > 0);
+    assert_eq!(poll_after_enabling(9), one);
 }
 
 #[test]
