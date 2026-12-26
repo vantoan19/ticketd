@@ -1,0 +1,76 @@
+.slides-viewer {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.slides-stage {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 24px;
+  background: var(--recessed);
+}
+.slides-column {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 12px;
+  margin: auto;
+}
+.slide-canvas {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  /* A slide is paper: white in both themes until the file says otherwise. */
+  background-color: white;
+  text-align: left;
+  user-select: text;
+}
+.slide-shape,
+.slide-box,
+.slide-text {
+  position: absolute;
+}
+.slide-box,
+.slide-text {
+  inset: 0;
+}
+.slide-box {
+  overflow: hidden;
+}
+.slide-picture {
+  position: absolute;
+  max-width: none;
+}
+.slide-line {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.slide-text {
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: break-word;
+}
+.slide-text p {
+  margin: 0;
+}
+.slide-bullet {
+  display: inline-block;
+  text-indent: 0;
+}
+.slides-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.slides-count {
+  border-radius: var(--radius-segment);
+  font-variant-numeric: tabular-nums;
+}

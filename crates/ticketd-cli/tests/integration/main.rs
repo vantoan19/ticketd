@@ -5,6 +5,7 @@
 
 mod agent_command;
 mod argument_validation;
+mod artifact_command;
 mod attachment_command;
 mod discussion_command;
 mod github_cli;

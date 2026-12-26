@@ -2459,10 +2459,10 @@ test("every icon on the folded rail names itself in a tooltip", async () => {
     })
     .map((button) => button.getAttribute("aria-label") ?? button.textContent);
   expect(unnamed).toEqual([]);
-  const files = within(rail).getByRole("button", { name: "Files" });
+  const artifacts = within(rail).getByRole("button", { name: "Artifacts" });
   fireEvent.keyDown(document.body, { key: "Tab" });
-  act(() => files.focus());
-  expect(screen.getByRole("tooltip", { name: "Files" })).toBeTruthy();
+  act(() => artifacts.focus());
+  expect(screen.getByRole("tooltip", { name: "Artifacts" })).toBeTruthy();
 });
 
 // An empty Inbox, so a visit there shows no Retry of its own.

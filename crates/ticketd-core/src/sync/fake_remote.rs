@@ -59,6 +59,7 @@ struct FakeState {
     now: String,
     reversed: bool,
     omitted: Vec<RemoteKey>,
+    aged: BTreeMap<RemoteKey, String>,
     unseen: Vec<(RemoteKey, Vec<u8>)>,
     removed: Vec<(String, RemoteKey, FakeFile)>,
     capabilities: RemoteCapabilities,
@@ -80,6 +81,7 @@ impl Default for FakeRemote {
             now: "2026-01-01T00:00:00Z".into(),
             reversed: false,
             omitted: Vec::new(),
+            aged: BTreeMap::new(),
             unseen: Vec::new(),
             removed: Vec::new(),
             // Like Drive until a test says otherwise.
@@ -132,6 +134,12 @@ impl FakeRemote {
     /// The next listing leaves these files out, as an inconsistent paged listing can.
     pub fn omit_from_next_listing(&self, keys: &[RemoteKey]) {
         self.state().omitted = keys.to_vec();
+    }
+
+    /// The next listing names this file at an earlier version, as one read while another
+    /// device was uploading can.
+    pub fn age_in_next_listing(&self, key: RemoteKey, version: &str) {
+        self.state().aged.insert(key, version.to_owned());
     }
 
     /// Another device's write of `key` lands just before the next update of it,
@@ -294,6 +302,7 @@ impl RemoteStorage for FakeRemote {
         check(folder, None)?;
         let (mut state, _) = self.begin(RemoteOp::List)?;
         let omitted = std::mem::take(&mut state.omitted);
+        let aged = std::mem::take(&mut state.aged);
         let stored = state
             .folders
             .get(folder)
@@ -302,7 +311,11 @@ impl RemoteStorage for FakeRemote {
             .files
             .iter()
             .filter(|(key, _)| !omitted.contains(key))
-            .filter_map(|(key, file)| fake_file(key, file))
+            .filter_map(|(key, file)| {
+                let listed = fake_file(key, file)?;
+                let version = aged.get(key).cloned().unwrap_or(listed.version);
+                Some(RemoteFile { version, ..listed })
+            })
             .collect();
         if state.reversed {
             files.reverse();

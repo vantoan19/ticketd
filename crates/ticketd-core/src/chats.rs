@@ -135,6 +135,7 @@ pub(crate) mod attachments;
 pub use attachments::{
     ChatAttachment, ChatAttachmentContent, ChatAttachmentPreview, SelectedChatFile,
 };
+pub(crate) mod artifacts;
 pub(crate) mod auto_link;
 pub(crate) use credit::migrate as migrate_credit;
 pub(crate) mod credit;
@@ -151,6 +152,11 @@ pub use files::{
 pub(crate) use receipt::register_receipt_timestamp;
 
 /// The harness and actual folder of the Chat writing through this connection.
+/// The Chat this connection writes for, when the CLI prepared one.
+pub(crate) fn writer_chat(connection: &Connection) -> Result<Option<String>, Error> {
+    Ok(receipt::writer(connection)?.map(|(chat_id, _)| chat_id))
+}
+
 pub(crate) fn origin_chat(
     connection: &Connection,
 ) -> Result<Option<(String, String, bool)>, Error> {
@@ -3474,6 +3480,7 @@ fn lose_contact(
             .collect::<Result<Vec<_>, _>>()?;
         Ok(ids)
     };
+    crate::artifacts::attempts::end_for_chat(connection, chat_id)?;
     let mut receipt = receipt;
     for id in ids("SELECT id FROM chat_turns WHERE chat_id = ?1 AND state = 'active'")? {
         let ended_at = receipt::record_turn_boundary(
@@ -3535,6 +3542,7 @@ pub(crate) fn delete_where(
         "chat_link_suppressions",
         "chat_sub_agent_links",
         "chat_record_writes",
+        "chat_artifact_versions",
         "chat_changes",
         "chat_context_receipts",
         "chat_agent_requests",
@@ -4297,6 +4305,9 @@ impl Workspace {
                 "UPDATE chats SET trashed = ?2 WHERE id = ?1",
                 params![id, trashed],
             )?;
+            if trashed {
+                crate::artifacts::attempts::end_for_chat(connection, id)?;
+            }
             Ok(())
         })
     }

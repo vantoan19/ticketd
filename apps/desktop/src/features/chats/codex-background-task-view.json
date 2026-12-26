@@ -5,6 +5,7 @@
     "harness": {
       "id": "codex",
       "name": "Codex",
+      "mark_id": "codex",
       "permissions": "Uses your own Codex settings and permissions. ticketd changes none of them. Codex reported: cliVersion 0.163.0, model gpt-test, modelProvider openai, approvalPolicy on-request, approvalsReviewer user, cwd /work/chat-1."
     },
     "folder": {

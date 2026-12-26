@@ -198,7 +198,7 @@ fn fingerprint(values: &impl Serialize) -> Result<String, Error> {
     Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(values)?)))
 }
 
-fn without_version(filename: &str) -> String {
+pub(crate) fn without_version(filename: &str) -> String {
     let (stem, extension) = match filename.rsplit_once('.') {
         Some((stem, extension)) if !stem.is_empty() => (stem, Some(extension)),
         _ => (filename, None),

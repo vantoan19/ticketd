@@ -17,6 +17,7 @@ export type AttachmentActions = {
   exportFile?: { run: () => void; reason?: string | null; busy?: boolean };
   detach?: { run: () => void; disabled?: boolean };
   removeRemote?: () => void;
+  saveAsArtifact?: (() => void) | undefined;
   /** Opens the confirmation; nothing is deleted until it is confirmed. */
   purge?: { run: () => void; pending: boolean };
 };
@@ -39,9 +40,11 @@ export function AttachmentActionRows({
     actions.download,
     actions.restore,
   ].filter(Boolean).length;
-  const copyCount = [actions.copyLink, actions.exportFile].filter(
-    Boolean,
-  ).length;
+  const copyCount = [
+    actions.copyLink,
+    actions.exportFile,
+    actions.saveAsArtifact,
+  ].filter(Boolean).length;
   const dangerCount = [
     actions.detach,
     actions.removeRemote,
@@ -95,6 +98,12 @@ export function AttachmentActionRows({
         </Item>
       )}
       {sep[2] && <Separator />}
+      {actions.saveAsArtifact && (
+        <Item onSelect={actions.saveAsArtifact}>
+          <DesktopIcon name="Box" />
+          Save as Artifact…
+        </Item>
+      )}
       {actions.copyLink && (
         <Item onSelect={actions.copyLink}>
           <DesktopIcon name="Link2" />

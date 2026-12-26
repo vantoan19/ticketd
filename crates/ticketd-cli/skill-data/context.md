@@ -130,12 +130,13 @@ a retry. An adviser cannot ask anyone else.
 ticketd document tags DOCUMENT_ID
 ticketd document tag DOCUMENT_ID research
 ticketd document search "" --tag research
-ticketd attachment tags ATTACHMENT_ID
-ticketd attachment tag ATTACHMENT_ID reviewed --remove
+ticketd attachment tags FILE_ID
+ticketd attachment tag FILE_ID reviewed --remove
 ticketd attachment search "capture" --tag reviewed
 ```
 
-Use the file's stable Attachment ID from `attachment search` or `attachment add`.
+`attachment` is the command for Files. Use the File's stable ID from
+`attachment search` or `attachment add`.
 Tag names are trimmed and lowercased. Adding a tag replaces the current group
 value if the group applies to that collection. To clear it, remove the selected
 tag by name with `--remove`. Use `tag-groups` to find group names and scope.
@@ -145,6 +146,212 @@ On `document recent`, `document search`, and `attachment search`, repeat
 with `--tag-group GROUP TAG` or the empty choice with `--no-tag-in-group GROUP`.
 Each selected group and named tag must match. `--untagged` matches zero assigned
 tags.
+
+## Artifacts
+
+An Artifact is a deliverable saved on purpose: one ID and a complete, immutable
+version listing exact Files, their roles and the member that opens first. Raw
+inputs stay ordinary Files unless you include them.
+
+Look up first, every time, before saving:
+
+```sh
+ticketd artifact find --ticket T-KQ12 --query "card checkout prototype" --type design
+ticketd artifact find --target ID_OR_LINK
+```
+
+Pass what the person named: `--target` for an Artifact, version or link they
+chose, otherwise `--ticket`, `--plan` or `--document`, plus `--query` with words
+for the outcome. `--type` narrows the match. Act on `outcome`:
+
+| `outcome`           | Do this                                                                                                                                                                                                       |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `continue`          | `artifact revise ARTIFACT_ID --expect EXPECTED_VERSION_ID`, using `artifact_id` and `expected_version_id`. If its title and summary describe a different outcome, ask first.                                  |
+| `choose`, `suggest` | Ask the person, showing each candidate's title, summary, type, number and reason, with "create a new one" as a choice. One related hit still needs their answer. Then run `find --target` with the chosen ID. |
+| `unresolved`        | Ask which of `versions` to continue. There is no starting version; do not pick one.                                                                                                                           |
+| `missing`           | Say the named target is not here. Do not use another Artifact.                                                                                                                                                |
+| `incomplete`        | Follow `reason`, such as adding `--query`, or explain the gap. Do not save a new Artifact.                                                                                                                    |
+| `new`               | Save a new Artifact, then `artifact link` it to the work.                                                                                                                                                     |
+
+Write nothing until the answer is settled. A shared filename does not make two
+deliverables the same. Keep titles free of version suffixes ("v2", "final"):
+versions are numbered for you. Continuing never needs another Chat's
+transcript or private Files; the lookup reads saved Workspace outputs only.
+
+```sh
+ticketd artifact save --title "Card checkout" --type design \
+  --member before=before.png --member after=after.png --member log=run.log \
+  --primary after.png --note "First checkout flow" --agent NAME --request-id REQUEST_ID
+```
+
+`--member ROLE=SOURCE` or `ROLE:NAME=SOURCE` repeats. SOURCE is a path, copied
+into a new File, or an existing File as `file:ID`, `file:ID~REVISION` or its
+`ticketd://attachment/` link. Give NAME for an existing File. A live external
+file is refused: download it and save the path. Types are `design`, `image`,
+`video`, `audio`, `presentation`, `spreadsheet` and `file` (default). All
+members save together or none do. Retry with the same request ID and input.
+
+A Design opens named screens, states and playable flows when the version has a
+member `ticketd-design.json`. Name a state for every empty, error and success
+view, reachable from its address alone (a `hash` or `query` the page reads on
+load), not from stored or clicked state. Keep the prototype self-contained: its
+preview has no network, and members refer to each other by member name.
+
+```json
+{
+  "screens": [
+    {
+      "id": "payment",
+      "title": "Payment",
+      "file": "index.html",
+      "hash": "payment",
+      "size": { "width": 390, "height": 844 }
+    }
+  ],
+  "states": [
+    {
+      "id": "declined",
+      "title": "Card declined",
+      "screen": "payment",
+      "hash": "declined"
+    }
+  ],
+  "flows": [
+    { "id": "failed", "title": "Failed card", "steps": ["payment", "declined"] }
+  ]
+}
+```
+
+A save whose list cannot be used still succeeds and prints `design_problem`; fix
+the list and save the next version.
+
+Give `--note` on every save and revise: one line, at most 200 characters, saying
+what this version changes. The person reads it in the version history. It cannot
+be edited, and a new note alone adds no version.
+
+One save at once is the normal way. When a Design has several screens and people
+wait for it, hand it over screen by screen so they can follow:
+
+```sh
+ticketd artifact attempt start --artifact ID --design ticketd-design.json --note "Account screens" --agent NAME
+ticketd artifact attempt add ATTEMPT_ID --screen payment --member page=payment.html --member style=site.css
+ticketd artifact attempt finish ATTEMPT_ID
+```
+
+For a new Artifact give `--title` and `--type` to `start`. Each `add` brings one
+screen from `ticketd-design.json` with every File it needs; a name keeps one set
+of contents in the whole version. Another type counts instead: `start --unit
+pages --total 16`, then `add --done 9 --member ...` with the newest complete set.
+With several Files, name the one that opens first: `finish --primary NAME`.
+`finish` makes one ordinary version. If current moved meanwhile nothing is saved:
+ask the person, then `finish --expect CURRENT_ID` or `--alternative`.
+
+An attempt is unfinished after a stop, the end of its Chat, a failed save or 10
+quiet minutes. A call that says so means stop; run `attempt continue ID` only if
+you should go on, then add what is missing (`attempt status ID` lists it).
+`attempt discard ID` removes it and its Files: ask first.
+
+`artifact list` and `artifact show ID` read saved Artifacts. `list` filters with
+`--query`, `--type`, `--tag`, `--author`, `--ticket`, `--plan`, `--project`,
+`--since`, `--until` and `--view favorites|unassigned|archived`, and prints 50 at a
+time (`--limit`, `--offset`). `artifact export ID
+NEW_FOLDER` copies every member of the current (or `--version VERSION_ID`)
+version. Later File saves, history expiry and cleanup do not change a version.
+
+Continue the same Artifact instead of saving a new one. Every change is a
+complete new version on the version you started from:
+
+```sh
+ticketd artifact revise ID --expect VERSION_ID --replace after.png=new.png \
+  --note "Show a retry when the bank is slow" --agent NAME
+ticketd artifact restore ID --version OLD_VERSION_ID --expect VERSION_ID
+```
+
+`--add`, `--replace NAME=SOURCE`, `--remove NAME`, `--role NAME=ROLE` and
+`--primary NAME` change the expected version's set. Or give the complete set with
+`--member` (SOURCE `member:NAME` keeps one). An unchanged save reports
+`"status":"unchanged"`. If another save became current first, the command exits
+with an error: your set is kept as a non-current version (`"status":"conflict"`).
+Show the person both version IDs; do not repeat the save on the new current
+version unless they ask. `artifact history ID` lists every version.
+`artifact edit ID --title|--summary|--add-tag|--remove-tag` adds no version.
+For a competing option, use `artifact save ... --alternative-of ID
+--from-version VERSION_ID`.
+
+`artifact archive ID` sets an Artifact aside and `artifact reactivate ID` brings
+it back. An archived one keeps its history and links still open, but `find` and
+the ordinary `list` leave it out. `artifact favorite ID [--remove]` is the
+person's own mark. Run these only when asked.
+
+Refer to an Artifact from the work it serves instead of saving it again:
+
+```sh
+ticketd artifact link ID --ticket T-KQ12 --agent NAME
+ticketd artifact links --ticket T-KQ12
+ticketd artifact uri ID --pin
+ticketd artifact resolve 'ticketd://artifact/WORKSPACE_ID/ID~VERSION_ID'
+```
+
+The owner is `--ticket`, `--plan`, `--document`, `--activity` (also a Plan
+update) or `--evidence`. A ticket, Plan or Document follows current; add `--pin`
+or `--version VERSION_ID` to fix one. An Activity or evidence item always pins.
+In Markdown, `ticketd://artifact/WORKSPACE_ID/ID` follows current and
+`...ID~VERSION_ID` pins; an Activity or Plan update accepts only the pinned
+form. A pinned link may name one place: `#slide=NUMBER&id=SLIDE_ID` in a
+Presentation, or `#sheet=NAME&range=D2:D4` (percent-encoded name) in a
+Spreadsheet. A ticket's link is not its Plan's. `links` lists what one record itself
+refers to, and `show` lists every reference. A target with
+`"state":"unresolved"` has competing versions: show the person the candidates
+and do not pick one. `ticketd://attachment/` links still mean a File.
+
+`artifact accept ID --version VERSION_ID --agent NAME` records who accepted that
+exact version; run it only when asked. Omit `--agent` for the person. A new or
+restored version starts unaccepted, and a tag such as `approved` accepts nothing.
+Saving and using an Artifact need no acceptance or tag. `artifact show` reports
+`acceptances` for the shown version and `latest_accepted`, which may differ from
+current.
+
+`show` also reports `complete` and `missing`. An incomplete version cannot be
+accepted, restored or fully exported; `artifact export ID NEW_FOLDER --member
+NAME` copies the available members. After the contents return, `artifact check
+ID --version VERSION_ID` verifies the same exact files again.
+
+`artifact cleanup ID` lists every version as `eligible`, `protected` or
+`released` with reason codes, and for an eligible one which members are `kept`
+by another holder or `reclaimable`. `artifact release ID --version VERSION_ID`
+(repeatable) gives up eligible versions for good; run it only when the person
+asked. A released version keeps its identity but cannot be opened, linked,
+restored or accepted.
+
+Saves made apart, on computers that had not synced, can leave current
+unresolved: `artifact show` then carries `unresolved` with the contenders and
+the base they share, and links that follow current pick none. Read the set you
+need by version ID. Ask the person which to keep, then record it against
+everything you showed them:
+
+```sh
+ticketd artifact contenders ID
+ticketd artifact choose ID --version VERSION_ID --seen VERSION_ID --seen OTHER_ID
+```
+
+Choosing adds no version and keeps the others in history. Combining them is a
+new `revise` after the choice.
+
+Group older Files only when the person asks. `artifact suggest
+[--ticket REF|--plan ID|--project ID]` previews and writes nothing. Show the
+person each proposal's members, order and current version (the last one).
+`uncertain` entries stay out unless they choose them. After their review:
+
+```sh
+ticketd artifact group --file suggest.json --only PROPOSAL_ID --agent NAME
+ticketd artifact ungroup GROUPING_ID
+```
+
+Edit titles, primary, members or version order in the saved file. Without
+`--only`, every entry of `proposals` is confirmed. A refused group changed since
+the preview: suggest again. `ungroup` keeps any Artifact changed, linked, pinned or
+accepted since and says why; `artifact groupings` lists the IDs. Both sync. `kept` there
+means it was undone and the Artifact stayed, for instance for work done on another computer. Tags such as `approved` are not approval.
 
 ## Write Documents people can skim
 

@@ -1,3 +1,4 @@
+import { useSaveChatFile } from "@/features/artifacts/save-as-artifact";
 import type { ReactNode } from "react";
 import {
   ArrowDown,
@@ -18,6 +19,7 @@ import {
   Trash2,
   Unlink,
   X,
+  Box,
 } from "@/lib/icons";
 import { menuGroupSeparators, useMenuParts } from "@/components/ui/menu-parts";
 import type { ChatMenuActions } from "@/features/chats/chat-menu-actions";
@@ -187,6 +189,7 @@ export function ChangedFileRows({
   onOpenInTab?: (() => void) | undefined;
 }) {
   const { Item, Separator } = useMenuParts();
+  const save = useSaveChatFile()({ kind: "path", path: openPath });
   return (
     <>
       {onOpenInTab && (
@@ -206,6 +209,12 @@ export function ChangedFileRows({
         <FolderOpen aria-hidden />
         Show in {fileManagerName()}
       </Item>
+      {save && (
+        <Item onSelect={save}>
+          <Box aria-hidden />
+          Save as Artifact…
+        </Item>
+      )}
     </>
   );
 }

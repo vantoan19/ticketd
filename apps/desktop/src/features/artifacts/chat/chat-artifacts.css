@@ -1,0 +1,158 @@
+.chat-artifact-card {
+  display: block;
+  width: 100%;
+  max-width: 430px;
+  margin-bottom: 16px;
+  overflow: hidden;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-card);
+  text-align: start;
+}
+
+.chat-artifact-card:hover {
+  border-color: color-mix(in srgb, var(--input), var(--foreground) 12%);
+}
+
+/* A picture of the version at the list's small size, as the design draws it. */
+.chat-artifact-cover {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  padding: 15px 12px;
+  background: var(--track);
+  pointer-events: none;
+}
+
+.chat-artifact-cover > .artifact-thumb {
+  width: 54px;
+  height: 40px;
+}
+
+/* A Design fills a taller cover with its screens, or with its own picture. */
+.chat-artifact-cover:is(.is-screens, [data-design]) {
+  height: 166px;
+}
+
+.chat-artifact-cover:is(.is-screens, [data-design]) > .artifact-thumb {
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  box-shadow: none;
+}
+
+.chat-artifact-cover:is(.is-screens, [data-design]) .file-thumb {
+  background: transparent;
+  box-shadow: none;
+}
+
+.chat-artifact-cover:is(.is-screens, [data-design]) .file-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.chat-artifact-cover.is-screens > .design-frame {
+  flex: none;
+  align-self: center;
+  outline: 1px solid var(--input);
+  outline-offset: -1px;
+}
+
+.chat-artifact-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 12px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.chat-artifact-line > svg {
+  flex: none;
+}
+
+.chat-artifact-name {
+  min-width: 0;
+}
+
+.chat-artifact-facts {
+  min-width: 0;
+  color: var(--muted-foreground);
+}
+
+/* The open arrow. */
+.chat-artifact-line > svg:last-child {
+  margin-left: auto;
+}
+
+.chat-artifact-gone {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 430px;
+  margin-bottom: 16px;
+  padding: 8px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.artifact-tab {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.artifact-tab-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.artifact-tab-bar > svg {
+  flex: none;
+  color: var(--icon-foreground);
+}
+
+.artifact-tab-bar > .ui-button-ghost {
+  color: var(--icon-foreground);
+}
+
+.artifact-tab-title {
+  min-width: 0;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 500;
+}
+
+.artifact-tab-space {
+  flex: 1;
+}
+
+.artifact-tab-stage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.artifact-tab > .artifacts-details {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  width: 100%;
+  border: 0;
+  background: var(--background);
+}

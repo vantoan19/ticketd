@@ -333,6 +333,20 @@ fn hex(hash: Sha256) -> String {
 }
 
 impl Workspace {
+    /// The Files the shared manifest lists, and the payloads it says are stored.
+    pub(super) fn published_attachments(
+        &self,
+    ) -> Result<(BTreeSet<String>, BTreeSet<String>), Error> {
+        let manifest = self.cached_attachment_manifest()?;
+        let mut payloads: BTreeSet<String> = manifest.attachments.keys().cloned().collect();
+        for history in manifest.histories.values() {
+            if let Some(history) = history.readable() {
+                payloads.extend(history.stored_payloads().map(str::to_owned));
+            }
+        }
+        Ok((manifest.attachments.into_keys().collect(), payloads))
+    }
+
     /// Upload the bytes of Attachments the storage does not hold, then bring
     /// the manifest and this Workspace's Attachment records in line. Runs
     /// before records sync, so a record never names an Attachment whose bytes

@@ -1,0 +1,142 @@
+.artifact-compare-host {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.artifact-compare-under {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.artifact-compare-under[data-covered] {
+  visibility: hidden;
+}
+.artifact-compare-toggle[aria-pressed="true"],
+.artifact-compare-toggle[aria-pressed="true"]:hover {
+  background: var(--accent);
+}
+.artifact-compare {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  container-type: inline-size;
+}
+.artifact-compare-panes {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.artifact-compare-pane {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.artifact-compare-pane + .artifact-compare-pane {
+  border-inline-start: 1px solid var(--border);
+}
+.artifact-compare-head,
+.artifact-compare-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 12px 0 16px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.artifact-compare-head {
+  border-block-end: 1px solid var(--border);
+}
+.artifact-compare-foot {
+  justify-content: center;
+  border-block-start: 1px solid var(--border);
+}
+.artifact-compare-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.artifact-compare-file {
+  min-width: 0;
+}
+.artifact-compare-version {
+  margin-inline-start: auto;
+}
+.artifact-compare-version .ui-select {
+  gap: 6px;
+  background: var(--recessed);
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.artifact-compare-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--recessed);
+}
+.artifact-compare-view .attachment-preview-stage {
+  background: var(--recessed);
+}
+/* A sheet on the stage: its own corners and one edge. */
+.artifact-compare-view .attachment-preview-image,
+.artifact-compare-view .attachment-pdf-page {
+  border-radius: unset;
+  box-shadow: 0 0 0 1px var(--input);
+}
+.artifact-compare-view .artifact-unavailable {
+  padding: 24px;
+  text-align: center;
+}
+.view-bar-docked,
+.view-bar-docked .view-bar-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.view-bar-docked .ui-button {
+  height: 28px;
+  padding-inline: 8px;
+  color: var(--foreground);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.view-bar-docked .ui-button[data-size^="icon"] {
+  width: 28px;
+  height: 28px;
+  color: var(--icon-foreground);
+}
+.view-bar-docked .ui-button:disabled {
+  opacity: 0.52;
+}
+.view-bar-docked .view-bar-value {
+  min-width: 0;
+  color: var(--foreground);
+  font-variant-numeric: normal;
+}
+.view-bar-docked .view-bar-divider {
+  width: 1px;
+  height: 15px;
+  margin-inline: 2px;
+  background: var(--input);
+}
+@container (max-width: 590px) {
+  .artifact-compare-panes {
+    flex-direction: column;
+  }
+  .artifact-compare-pane + .artifact-compare-pane {
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--border);
+  }
+}

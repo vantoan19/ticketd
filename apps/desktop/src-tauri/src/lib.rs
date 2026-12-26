@@ -7,6 +7,10 @@ mod advice_commands;
 mod agent_commands;
 mod agent_memory_commands;
 mod agent_skills;
+mod artifact_attempt_commands;
+mod artifact_commands;
+mod artifact_organize_commands;
+mod artifact_view_commands;
 mod attachment_commands;
 mod attachment_media;
 mod automation_commands;
@@ -743,7 +747,8 @@ pub fn run() -> Result<(), tauri::Error> {
                 }
             });
             let version = app.package_info().version.to_string();
-            let chat = chat_commands::ChatBridge::new(version);
+            let cache_dir = tauri::Manager::path(app).app_cache_dir().ok();
+            let chat = chat_commands::ChatBridge::new(version, cache_dir);
             let runner = automation_runner::AutomationRunner::new(
                 chat.chats(),
                 std::sync::Arc::new(open_workspace),

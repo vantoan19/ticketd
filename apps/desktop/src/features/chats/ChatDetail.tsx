@@ -1,3 +1,6 @@
+import type { ArtifactTabRequest } from "@/features/artifacts/chat/artifact-open";
+import { ArtifactTabLinks } from "@/features/artifacts/chat/ArtifactTabLinks";
+import { openArtifactTab } from "@/features/artifacts/chat/open-artifact-tab";
 import {
   Fragment,
   memo,
@@ -37,7 +40,7 @@ import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { ChatUsageProblem } from "@/features/sync-status/AgentUsageSummary";
-import { useTrackedCodexAccounts } from "@/features/settings/agent-checks";
+import { useTrackedCodexAccounts } from "@/features/chats/harness-store";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Appear, Presence } from "@/components/ui/motion";
@@ -2395,6 +2398,7 @@ function Conversation({
                           chat={chat}
                           inputRef={messageBox}
                           openers={openers}
+                          shortcutActive={visible && !inspectorMaximized}
                           onChange={changeSettingFromComposer}
                         />
                       }
@@ -2889,6 +2893,14 @@ export const ChatDetail = memo(function ChatDetail({
       rememberRecordOpener,
       tabs,
     ],
+  );
+  const openArtifactFromChat = useCallback(
+    (request: ArtifactTabRequest) => {
+      rememberRecordOpener();
+      openArtifactTab(tabs, request);
+      mainTabs?.registry.setPanelOpen(true);
+    },
+    [mainTabs, rememberRecordOpener, tabs],
   );
   const openPlanFromChat = useCallback(
     (planId: string, options?: RecordClickOptions) => {
@@ -3499,6 +3511,9 @@ export const ChatDetail = memo(function ChatDetail({
               {!heading && chat && (
                 <HarnessMark
                   harness={chat.harness.id}
+                  {...(chat.harness.mark_id && {
+                    markId: chat.harness.mark_id,
+                  })}
                   name={chat.harness.name}
                   className="chat-head-mark"
                 />
@@ -4034,7 +4049,12 @@ export const ChatDetail = memo(function ChatDetail({
             <WebLinkNavigationProvider
               onOpenInApp={!beside ? openBrowserTabForChat : null}
             >
-              {body}
+              <ArtifactTabLinks
+                onOpen={chatRecordTabsEnabled ? openArtifactFromChat : null}
+                chatId={id}
+              >
+                {body}
+              </ArtifactTabLinks>
             </WebLinkNavigationProvider>
           </BackgroundTasksContext>
         </PlanNavigation.Provider>

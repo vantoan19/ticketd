@@ -337,6 +337,7 @@ export type View =
   | "settings"
   | "inbox"
   | "documents"
+  | "artifacts"
   | "attachments"
   | "chats"
   | "agents"
@@ -1010,12 +1011,12 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                   </SidebarMenuItem>
                   <SidebarMenuItem>
                     <SidebarMenuButton
-                      isActive={view === "attachments"}
-                      tooltip="Files"
-                      onClick={() => setView("attachments")}
+                      isActive={view === "artifacts"}
+                      tooltip="Artifacts"
+                      onClick={() => setView("artifacts")}
                     >
-                      <DesktopIcon name="Paperclip" />{" "}
-                      <span className="sidebar-label">Files</span>
+                      <DesktopIcon name="Box" />{" "}
+                      <span className="sidebar-label">Artifacts</span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                   {workspaceGraphEnabled && (

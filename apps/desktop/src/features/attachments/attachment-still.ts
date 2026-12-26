@@ -31,6 +31,7 @@ const IMAGE = /\.(png|jpe?g|gif|webp|bmp)$/i;
 const HTML = /\.html?$/i;
 const PDF = /\.pdf$/i;
 const SVG = /\.svg$/i;
+const VIDEO = /\.(mp4|m4v|mov|webm)$/i;
 
 /** What a card could show in place of its tile, from the file alone. */
 export function stillKind(
@@ -62,8 +63,12 @@ type PictureStill = {
   onError: () => void;
 };
 
+/** The film itself, stopped at its first picture. */
+type VideoStill = Omit<PictureStill, "kind"> & { kind: "video" };
+
 export type Still =
   | PictureStill
+  | VideoStill
   | { kind: "html"; srcdoc: string }
   | { kind: "pdf"; url: string; pages: number }
   | { kind: "text"; text: string };
@@ -202,9 +207,10 @@ async function svgStill(
 }
 
 function loadPicture(
+  kind: "image" | "video",
   id: string,
   locator: string,
-  show: (still: PictureStill | null) => void,
+  show: (still: PictureStill | VideoStill | null) => void,
 ) {
   let active = true;
   let approvedUrl: string | undefined;
@@ -222,7 +228,7 @@ function loadPicture(
           if (
             info.attachment.locator !== locator ||
             info.status !== "available" ||
-            !info.media_type?.startsWith("image/")
+            !info.media_type?.startsWith(`${kind}/`)
           )
             return;
           approvedUrl = attachments.mediaUrl(
@@ -250,9 +256,10 @@ function loadPicture(
           };
           const timer = window.setTimeout(() => finish(false), IMAGE_ANSWER_MS);
           cancelImage = () => finish(false);
-          const picture: PictureStill = {
-            kind: "image",
-            url,
+          const picture: PictureStill | VideoStill = {
+            kind,
+            // Asking for a moment makes the web view paint it without playing.
+            url: kind === "video" ? `${url}#t=0.1` : url,
             loaded: false,
             onLoad: () => finish(true),
             onError: () => finish(false),
@@ -282,6 +289,10 @@ function loadPicture(
   };
 }
 
+/** `cover` stands for an Artifact: a picture, a first page or a film's first picture. */
+type StillFormats =
+  "all" | "all-with-text" | "picture" | "picture-or-pdf" | "cover";
+
 /**
  * The still for a card or thumbnail, asked for only when it is near the
  * viewport and the file is here. During a storage recheck, retain the existing
@@ -290,7 +301,7 @@ function loadPicture(
 export function useStill(
   file: Attachment | undefined,
   wanted: boolean,
-  formats: "all" | "all-with-text" | "picture" | "picture-or-pdf" = "all",
+  formats: StillFormats = "all",
   confirmed = true,
 ): Still | null {
   const candidate = file ? stillKind(file) : null;
@@ -311,9 +322,15 @@ export function useStill(
     candidate === "svg" ||
     formats === "all" ||
     formats === "all-with-text" ||
-    (candidate === "pdf" && formats === "picture-or-pdf")
+    (candidate === "pdf" &&
+      (formats === "picture-or-pdf" || formats === "cover"))
       ? candidate
-      : null) ?? (canReadExcerpt ? "text" : null);
+      : null) ??
+    (formats === "cover" && file && VIDEO.test(file.original_filename)
+      ? "video"
+      : canReadExcerpt
+        ? "text"
+        : null);
   const id = wanted && kind ? file?.id : null;
   const locator = file?.locator ?? "";
   const scope = useWorkspaceScope();
@@ -328,14 +345,18 @@ export function useStill(
     setRequest({ scope, id, kind, locator });
     setStill(null);
   }
-  const painted = still?.kind === "image" ? still.loaded : Boolean(still);
+  const painted =
+    still?.kind === "image" || still?.kind === "video"
+      ? still.loaded
+      : Boolean(still);
   // Asked only while it waits: a still on screen is not drawn again for a check.
   const checking = id && kind && !painted ? use(StorageChecks).has(id) : false;
   const current = confirmed && !checking;
   const visible = useVisible();
   useEffect(() => {
     if (!visible || !current || !id || !kind || painted) return;
-    if (kind === "image") return loadPicture(id, locator, setStill);
+    if (kind === "image" || kind === "video")
+      return loadPicture(kind, id, locator, setStill);
 
     const controller = new AbortController();
     const { signal } = controller;
@@ -393,7 +414,7 @@ export function useStill(
 /** Share the thumbnail's viewport gate with consumers of its still metadata. */
 export function useNearStill(
   file: Attachment | undefined,
-  formats: "picture" | "picture-or-pdf",
+  formats: "picture" | "picture-or-pdf" | "cover",
   { available, current }: ThumbnailAvailability = {
     available: true,
     current: true,

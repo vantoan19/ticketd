@@ -55,6 +55,7 @@ const KINDS: Record<SyncPendingItem["kind"], string> = {
   attachment: "Attachment",
   attachment_tags: "File tags",
   record_origin: "Record origin",
+  artifact: "Artifact",
   discussion: "Discussion",
 };
 
