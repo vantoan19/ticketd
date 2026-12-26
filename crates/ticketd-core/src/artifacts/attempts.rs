@@ -1414,8 +1414,9 @@ impl Workspace {
         })
     }
 
-    /// Save again: redo only what a failed save left out.
-    pub fn retry_artifact_attempt(&mut self, id: &str) -> Result<ArtifactAttempt, Error> {
+    /// Save again: redo only what a failed save left out. `Conflict` means current moved
+    /// on: nothing was saved and the attempt is kept.
+    pub fn retry_artifact_attempt(&mut self, id: &str) -> Result<ArtifactSaveStatus, Error> {
         let _files = self.attachment_backup_lock()?;
         let pending: Option<String> = self
             .connection
@@ -1429,17 +1430,13 @@ impl Workspace {
         let pending = pending
             .ok_or_else(|| invalid(format!("attempt {id} has no failed save to do again")))?;
         match serde_json::from_str(&pending)? {
-            Pending::Add(add) => self.add_part(id, add, true),
-            Pending::Finish(finish) => {
-                let saved = self.finish(&Uuid::new_v4().to_string(), id, finish, true)?;
-                if saved.status == ArtifactSaveStatus::Conflict {
-                    return Err(invalid(format!(
-                        "conflict: current is version {}, not the expected {}; nothing was saved and the attempt is kept",
-                        saved.artifact.current_version_id, saved.expected_version_id
-                    )));
-                }
-                Ok(read_record(&self.connection, id)?.attempt)
+            Pending::Add(add) => {
+                self.add_part(id, add, true)?;
+                Ok(ArtifactSaveStatus::Saved)
             }
+            Pending::Finish(finish) => Ok(self
+                .finish(&Uuid::new_v4().to_string(), id, finish, true)?
+                .status),
         }
     }
 

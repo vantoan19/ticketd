@@ -32,6 +32,8 @@ export type BridgeCommand =
   | "artifact_release"
   | "artifact_release_size"
   | "artifact_restore"
+  | "artifact_apply_draft"
+  | "artifact_download"
   | "artifact_save_alternative"
   | "artifact_save_options"
   | "artifact_spreadsheet"

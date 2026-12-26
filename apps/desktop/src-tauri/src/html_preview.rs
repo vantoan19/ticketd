@@ -894,55 +894,47 @@ fn authorize_attachment<W: std::ops::Deref<Target = Workspace>>(
     )))
 }
 
+/// An Artifact's or an attempt's pages, each read and delivery checked against the
+/// Workspace again. A macro, because the two sessions are separate types.
+macro_rules! artifact_session {
+    ($open:ident, $started:expr) => {{
+        let (pages, session) = $started;
+        let session = Arc::new(session);
+        let open = Arc::new($open);
+        AttachmentHtmlPreview::Session((
+            pages,
+            Arc::new(move |path| {
+                let entry = session.read(&*open()?, path)?;
+                let delivery: Arc<DeliveryGuard> = {
+                    let session = Arc::clone(&session);
+                    let open = Arc::clone(&open);
+                    let path = path.to_owned();
+                    Arc::new(move |write| session.with_delivery(&*open()?, &path, write))
+                };
+                Ok(CheckedEntry {
+                    entry,
+                    delivery: Some(delivery),
+                })
+            }),
+        ))
+    }};
+}
+
 fn authorize_artifact<W: std::ops::Deref<Target = Workspace>>(
     open: impl Fn() -> Result<W, Error> + Send + Sync + 'static,
     artifact: &str,
     version: &str,
 ) -> Result<PreviewAuthorization, Error> {
-    let (pages, session) = open()?.open_artifact_html_preview(artifact, version)?;
-    let session = Arc::new(session);
-    let open = Arc::new(open);
-    Ok(AttachmentHtmlPreview::Session((
-        pages,
-        Arc::new(move |path| {
-            let entry = session.read(&*open()?, path)?;
-            let delivery: Arc<DeliveryGuard> = {
-                let session = Arc::clone(&session);
-                let open = Arc::clone(&open);
-                let path = path.to_owned();
-                Arc::new(move |write| session.with_delivery(&*open()?, &path, write))
-            };
-            Ok(CheckedEntry {
-                entry,
-                delivery: Some(delivery),
-            })
-        }),
-    )))
+    let started = open()?.open_artifact_html_preview(artifact, version)?;
+    Ok(artifact_session!(open, started))
 }
 
 fn authorize_artifact_attempt<W: std::ops::Deref<Target = Workspace>>(
     open: impl Fn() -> Result<W, Error> + Send + Sync + 'static,
     attempt: &str,
 ) -> Result<PreviewAuthorization, Error> {
-    let (pages, session) = open()?.open_artifact_attempt_html_preview(attempt)?;
-    let session = Arc::new(session);
-    let open = Arc::new(open);
-    Ok(AttachmentHtmlPreview::Session((
-        pages,
-        Arc::new(move |path| {
-            let entry = session.read(&*open()?, path)?;
-            let delivery: Arc<DeliveryGuard> = {
-                let session = Arc::clone(&session);
-                let open = Arc::clone(&open);
-                let path = path.to_owned();
-                Arc::new(move |write| session.with_delivery(&*open()?, &path, write))
-            };
-            Ok(CheckedEntry {
-                entry,
-                delivery: Some(delivery),
-            })
-        }),
-    )))
+    let started = open()?.open_artifact_attempt_html_preview(attempt)?;
+    Ok(artifact_session!(open, started))
 }
 
 fn parent_origin(webview: &tauri::WebviewWindow) -> Result<String, BridgeFailure> {

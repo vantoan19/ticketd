@@ -191,7 +191,7 @@ function Newer({
               busy={busy}
               onClick={() =>
                 void run((request) =>
-                  artifacts.restore(
+                  artifacts.applyDraft(
                     request,
                     view.id,
                     draftId,

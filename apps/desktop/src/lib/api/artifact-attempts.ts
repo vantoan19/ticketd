@@ -84,6 +84,10 @@ const savedSchema = lazySchema(() =>
 );
 export type ArtifactAttemptSaved = ValidatedWire<typeof savedSchema, WireSaved>;
 
+const retriedSchema = lazySchema(() =>
+  z.object({ status: z.enum(["saved", "unchanged", "conflict"]) }),
+);
+
 /** A version while it is written, and what a person can do about it. */
 export const artifactAttempts = {
   async list(artifactId: string): Promise<ArtifactAttempt[]> {
@@ -104,8 +108,10 @@ export const artifactAttempts = {
   async stop(id: string): Promise<void> {
     await invoke("stop_artifact_attempt", { id });
   },
-  async saveAgain(id: string): Promise<void> {
-    await invoke("retry_artifact_attempt", { id });
+  /** `conflict` when current moved on: nothing was saved and the attempt is kept. */
+  async saveAgain(id: string) {
+    return retriedSchema.parse(await invoke("retry_artifact_attempt", { id }))
+      .status;
   },
   async finish(
     requestId: string,

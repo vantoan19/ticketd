@@ -398,6 +398,27 @@ export const artifacts = {
       }),
     );
   },
+  async applyDraft(
+    requestId: string,
+    id: string,
+    draftVersionId: string,
+    expectedVersionId: string,
+  ): Promise<ArtifactView> {
+    return artifactViewSchema.parse(
+      await invoke("artifact_apply_draft", {
+        requestId,
+        id,
+        draftVersionId,
+        expectedVersionId,
+      }),
+    );
+  },
+  /** Fetches the Files of one version that are not on this computer. */
+  async download(id: string, versionId: string): Promise<ArtifactView> {
+    return artifactViewSchema.parse(
+      await invoke("artifact_download", { id, versionId }),
+    );
+  },
   async choose(
     requestId: string,
     id: string,

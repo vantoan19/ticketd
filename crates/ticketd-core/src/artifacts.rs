@@ -688,6 +688,98 @@ fn version_key(version: &ArtifactVersion) -> (&str, BTreeSet<(&str, &str, &str)>
     )
 }
 
+/// `onto` with what `draft` changed from `base`: the primary's name and the Files.
+fn draft_onto(
+    base: &ArtifactVersion,
+    draft: &ArtifactVersion,
+    onto: &ArtifactVersion,
+) -> (String, Vec<ArtifactMember>) {
+    // Files are matched by name, whatever its case. A primary saved under a new name is
+    // still the same File.
+    let key = |version: &ArtifactVersion, name: &str| {
+        let has = |version: &ArtifactVersion, name: &str| {
+            version
+                .members
+                .iter()
+                .any(|member| member.name.eq_ignore_ascii_case(name))
+        };
+        let renamed =
+            name == version.primary && !has(base, &version.primary) && !has(version, &base.primary);
+        if renamed { &base.primary } else { name }.to_lowercase()
+    };
+    let keyed = |version: &ArtifactVersion| -> Vec<(String, ArtifactMember)> {
+        version
+            .members
+            .iter()
+            .map(|member| (key(version, &member.name), member.clone()))
+            .collect()
+    };
+    let (before, theirs, ours) = (keyed(base), keyed(draft), keyed(onto));
+    let find = |members: &[(String, ArtifactMember)], wanted: &str| {
+        members
+            .iter()
+            .find(|(key, _)| key == wanted)
+            .map(|(_, member)| member.clone())
+    };
+    let same = |a: &Option<ArtifactMember>, b: &Option<ArtifactMember>| {
+        let facts = |member: &ArtifactMember| {
+            (
+                member.name.clone(),
+                member.role.clone(),
+                member.sha256.clone(),
+            )
+        };
+        a.as_ref().map(facts) == b.as_ref().map(facts)
+    };
+    let added = theirs.iter().filter(|(key, _)| find(&ours, key).is_none());
+    // Each kept File, and whether it is the draft's.
+    let mut kept: Vec<(String, ArtifactMember, bool)> = ours
+        .iter()
+        .chain(added)
+        .filter_map(|(key, _)| {
+            let (was, drafted, current) =
+                (find(&before, key), find(&theirs, key), find(&ours, key));
+            let (member, from_draft) = if same(&was, &drafted) {
+                (current, false)
+            } else if drafted.is_some() {
+                (drafted, true)
+            } else if !same(&was, &current) {
+                (current, false)
+            } else {
+                (None, false)
+            };
+            member.map(|member| (key.clone(), member, from_draft))
+        })
+        .collect();
+    let chosen = key(draft, &draft.primary);
+    let primary = if chosen == key(base, &base.primary) {
+        key(onto, &onto.primary)
+    } else {
+        chosen
+    };
+    if !kept.iter().any(|(key, ..)| *key == primary)
+        && let Some(member) = find(&theirs, &primary).or_else(|| find(&ours, &primary))
+    {
+        kept.push((primary.clone(), member, true));
+    }
+    let drafted: HashSet<String> = kept
+        .iter()
+        .filter(|(.., from_draft)| *from_draft)
+        .map(|(_, member, _)| member.name.to_lowercase())
+        .collect();
+    kept.retain(|(_, member, from_draft)| {
+        *from_draft || !drafted.contains(&member.name.to_lowercase())
+    });
+    let primary = kept.iter().find(|(key, ..)| *key == primary).map_or_else(
+        || onto.primary.clone(),
+        |(_, member, _)| member.name.clone(),
+    );
+    (
+        primary,
+        kept.into_iter().map(|(_, member, _)| member).collect(),
+    )
+}
+
 fn path_digest(path: &Path) -> Option<String> {
     let mut file = File::open(path).ok()?;
     file.metadata().ok()?.is_file().then_some(())?;
@@ -963,6 +1055,104 @@ impl Workspace {
                 primary: source.primary.clone(),
                 members: source.members.clone(),
             };
+            insert_version(tx, artifact_id, &version)?;
+            chats::artifacts::saved(tx, &version.id, &[])?;
+            set_current(tx, artifact_id, &version.id)?;
+            Ok(outcome(
+                ArtifactSaveStatus::Saved,
+                read_artifact(tx, artifact_id, None)?,
+            ))
+        })
+    }
+
+    /// Save current with only what a draft changed from the version it started from: the
+    /// Files it added, changed or removed, and its primary when it chose another. A File
+    /// both changed takes the draft's; one the draft removed but current changed stays.
+    ///
+    /// The new version names the draft in `restored_from_id`, which is how a kept-aside
+    /// save counts as applied; it is not a restore of the draft's set.
+    pub fn apply_artifact_draft(
+        &mut self,
+        request_id: &str,
+        artifact_id: &str,
+        draft_id: &str,
+        expected_version_id: &str,
+        agent: Option<&str>,
+    ) -> Result<ArtifactSave, Error> {
+        if request_id.trim().is_empty() {
+            return Err(Error::EmptyRequestId);
+        }
+        let request = serde_json::to_string(&(
+            "apply_artifact_draft",
+            artifact_id,
+            draft_id,
+            expected_version_id,
+            agent,
+        ))?;
+        let _files = self.attachment_backup_lock()?;
+        if let Some(outcome) = write_scope::replay_outcome(&self.connection, request_id, &request)?
+        {
+            return Ok(outcome);
+        }
+        // Versions never change, so all three can be read before the write.
+        let draft = self.artifact(artifact_id, Some(draft_id))?.version;
+        let kept_aside: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM artifact_kept_aside WHERE version_id=?1)",
+            [draft_id],
+            |row| row.get(0),
+        )?;
+        let base = draft
+            .starting_version_id
+            .as_deref()
+            .filter(|_| kept_aside)
+            .ok_or_else(|| invalid(format!("version {draft_id} is not a saved draft")))?;
+        let base = self.artifact(artifact_id, Some(base))?.version;
+        self.require_complete(&draft)?;
+        let onto = self
+            .artifact(artifact_id, Some(expected_version_id))?
+            .version;
+        let (primary, members) = draft_onto(&base, &draft, &onto);
+        self.publish(request_id, &request, |tx, _| {
+            let current = read_artifact(tx, artifact_id, None)?;
+            let outcome = |status, artifact| ArtifactSave {
+                status,
+                expected_version_id: expected_version_id.to_owned(),
+                artifact,
+            };
+            if current.unresolved.is_some() {
+                return Err(invalid(
+                    "conflict: current is unresolved; choose a version first. Nothing was applied",
+                ));
+            }
+            if current.current_version_id != expected_version_id {
+                // The same draft, already applied by an independent repeat.
+                if current.version.restored_from_id.as_deref() == Some(draft_id)
+                    && current.version.predecessor_id.as_deref() == Some(expected_version_id)
+                {
+                    return Ok(outcome(ArtifactSaveStatus::Unchanged, current));
+                }
+                return Err(invalid(format!(
+                    "conflict: current is version {}, not the expected {expected_version_id}; nothing was applied",
+                    current.current_version_id
+                )));
+            }
+            let mut version = ArtifactVersion {
+                id: Uuid::new_v4().to_string(),
+                number: 0,
+                predecessor_id: Some(expected_version_id.to_owned()),
+                starting_version_id: Some(expected_version_id.to_owned()),
+                note: draft.note.clone(),
+                restored_from_id: Some(draft_id.to_owned()),
+                origin: current.version.origin.clone(),
+                primary: primary.clone(),
+                members: members.clone(),
+            };
+            if version_key(&version) == version_key(&current.version) {
+                return Ok(outcome(ArtifactSaveStatus::Unchanged, current));
+            }
+            version.number = next_number(tx, artifact_id, current.version.number)?;
+            let time = provenance::now(tx)?;
+            version.origin = RecordOrigin::capture(tx, time, agent, Some("Artifact"))?;
             insert_version(tx, artifact_id, &version)?;
             chats::artifacts::saved(tx, &version.id, &[])?;
             set_current(tx, artifact_id, &version.id)?;

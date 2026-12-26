@@ -262,6 +262,42 @@ fn a_private_chat_file_enters_the_workspace_only_when_it_is_saved() {
 }
 
 #[test]
+fn a_chat_can_continue_the_artifact_it_saved() {
+    let mut setup = setup();
+    setup.start_turn("first");
+    let first = setup.source("v1");
+    let saved = setup
+        .cli()
+        .save_artifact("save", new_artifact(first))
+        .unwrap();
+    let sent =
+        ChatAttachmentContent::from_data_url("index.html", "data:text/plain;base64,djI=", 100)
+            .unwrap();
+    let input = setup
+        .host
+        .save_chat_input_with_attachments(None, &setup.chat.id, "Look", &[sent])
+        .unwrap();
+
+    let options = setup
+        .host
+        .chat_artifact_save_options(
+            &setup.chat.id,
+            &ChatArtifactFile::Sent {
+                id: input.attachments[0].id.clone(),
+            },
+        )
+        .unwrap();
+
+    assert_eq!(options.owner, None);
+    let offered: Vec<_> = options
+        .continuations
+        .iter()
+        .map(|each| each.artifact_id.as_str())
+        .collect();
+    assert_eq!(offered, [saved.id.as_str()]);
+}
+
+#[test]
 fn only_a_file_inside_the_chats_folder_can_be_copied() {
     let setup = setup();
     let outside = setup.dir.path().join("secret.txt");

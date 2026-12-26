@@ -28,6 +28,14 @@ pub(crate) struct ArtifactAttemptSaved {
     version_id: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Serialize)]
+pub(crate) struct ArtifactAttemptRetried {
+    /// `conflict` when current moved on: nothing was saved and the attempt is kept.
+    #[cfg_attr(test, ts(type = "\"saved\" | \"unchanged\" | \"conflict\""))]
+    status: ArtifactSaveStatus,
+}
+
 #[tauri::command]
 fn artifact_attempts(artifact_id: Option<String>) -> Result<Vec<ArtifactAttempt>, BridgeFailure> {
     open_workspace()
@@ -59,9 +67,10 @@ fn stop_artifact_attempt(id: String) -> Result<ArtifactAttempt, BridgeFailure> {
 }
 
 #[tauri::command]
-fn retry_artifact_attempt(id: String) -> Result<ArtifactAttempt, BridgeFailure> {
+fn retry_artifact_attempt(id: String) -> Result<ArtifactAttemptRetried, BridgeFailure> {
     open_workspace()
         .and_then(|mut w| w.retry_artifact_attempt(&id))
+        .map(|status| ArtifactAttemptRetried { status })
         .map_err(BridgeFailure::from)
 }
 
