@@ -1,5 +1,7 @@
 use crate::{BridgeFailure, open_workspace};
-use ticketd_core::{Board, BoardPreview, NewNote, Note, NoteChange, WriteRequest, WriteResult};
+use ticketd_core::{
+    Board, BoardPreview, ChatSharedNotes, NewNote, Note, NoteChange, WriteRequest, WriteResult,
+};
 
 #[tauri::command]
 fn list_boards() -> Result<Vec<Board>, BridgeFailure> {
@@ -19,6 +21,20 @@ fn board_notes(board_id: String) -> Result<Vec<Note>, BridgeFailure> {
 fn show_note(id: String) -> Result<Note, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.note(&id))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn note_chats(note_id: String) -> Result<Vec<String>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.note_chats(&note_id))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn chat_shared_notes(chat_id: String) -> Result<Vec<ChatSharedNotes>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.chat_shared_notes(&chat_id))
         .map_err(BridgeFailure::from)
 }
 
@@ -94,6 +110,8 @@ command_family![
     list_boards: blocking,
     board_notes: blocking,
     show_note: blocking,
+    chat_shared_notes: blocking,
+    note_chats: blocking,
     set_note_withdrawn: blocking,
     list_board_previews: blocking,
     create_board: blocking,

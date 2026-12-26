@@ -1,0 +1,183 @@
+/* Sizes from the Whiteboards design: the notes that go with a message. */
+.chat-notes-tray {
+  margin-bottom: 8px;
+  padding: 4px;
+  border-radius: var(--radius-panel);
+  background: var(--recessed);
+}
+
+.chat-notes-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 2px 0 8px;
+  border-radius: var(--radius);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.chat-notes-row:hover {
+  background: var(--accent);
+}
+
+.chat-notes-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-note-pin {
+  display: inline-flex;
+  color: var(--icon-foreground);
+}
+
+.chat-note-pin path:first-child {
+  fill: var(--card);
+}
+
+.chat-note-pin[data-color="red"] {
+  color: var(--tag-red-mark);
+}
+.chat-note-pin[data-color="orange"] {
+  color: var(--tag-orange-mark);
+}
+.chat-note-pin[data-color="yellow"] {
+  color: var(--tag-yellow-mark);
+}
+.chat-note-pin[data-color="green"] {
+  color: var(--tag-green-mark);
+}
+.chat-note-pin[data-color="teal"] {
+  color: var(--tag-teal-mark);
+}
+.chat-note-pin[data-color="purple"] {
+  color: var(--tag-purple-mark);
+}
+
+.chat-sent-notes {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 24px;
+  margin: 4px -8px 0 0;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.chat-sent-notes:hover,
+.chat-sent-notes[aria-expanded="true"] {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.chat-sent-notes svg {
+  width: 14px;
+  height: 14px;
+}
+
+.chat-sent-notes svg:last-child {
+  width: 12px;
+  height: 12px;
+}
+
+.chat-note-snapshots {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 78%;
+  margin-top: 4px;
+}
+
+.chat-note-snapshots > div {
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--input);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  overflow-wrap: anywhere;
+}
+
+.chat-note-snapshots > div[data-color="red"] {
+  background: var(--tag-red-tint);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--tag-red-mark) 24%, transparent);
+}
+.chat-note-snapshots > div[data-color="orange"] {
+  background: var(--tag-orange-tint);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--tag-orange-mark) 24%, transparent);
+}
+.chat-note-snapshots > div[data-color="yellow"] {
+  background: var(--tag-yellow-tint);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--tag-yellow-mark) 24%, transparent);
+}
+.chat-note-snapshots > div[data-color="green"] {
+  background: var(--tag-green-tint);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--tag-green-mark) 24%, transparent);
+}
+.chat-note-snapshots > div[data-color="teal"] {
+  background: var(--tag-teal-tint);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--tag-teal-mark) 24%, transparent);
+}
+.chat-note-snapshots > div[data-color="purple"] {
+  background: var(--tag-purple-tint);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--tag-purple-mark) 24%, transparent);
+}
+
+.chat-note-snapshots small {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+
+.chat-notes-row button.chat-notes-text {
+  text-align: left;
+}
+
+.chat-note-snapshots small button {
+  font: inherit;
+  border-radius: var(--radius-sm, 4px);
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.chat-note-pin svg,
+.chat-notes-row [data-icon-action] svg {
+  width: 14px;
+  height: 14px;
+}
+
+.chat-notes-row [data-icon-action] {
+  border-radius: var(--radius-segment);
+}
+
+/* Beside a board the bar holds two actions in a row. */
+.add-to-chat-bar[data-beside] {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+}
+
+.add-to-chat-bar[data-beside] hr {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  border: 0;
+  background: var(--hairline);
+}

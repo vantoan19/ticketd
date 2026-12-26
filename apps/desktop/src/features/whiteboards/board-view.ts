@@ -17,7 +17,9 @@ export function estimatedHeight(note: Note) {
     else if (line.trim())
       lines += Math.max(1, Math.ceil(line.length / perLine));
   }
-  return (lines ? 24 + lines * 20 : 0) + pictures * 150;
+  return (
+    (lines ? 24 + lines * 20 : 0) + pictures * 150 + (note.author ? 30 : 0)
+  );
 }
 
 export function bounds(boxes: readonly Box[]): Box {
