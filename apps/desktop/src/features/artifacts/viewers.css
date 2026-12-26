@@ -23,7 +23,10 @@
   opacity: 0;
 }
 .artifact-preview:is(:hover, :focus-within)
-  :is(.attachment-report-dock, .view-bar-dock)
+  :is(
+    .attachment-report-dock,
+    .attachment-preview-stage:has(.attachment-text) .view-bar-dock
+  )
   .view-bar {
   opacity: 1;
 }
