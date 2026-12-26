@@ -27,6 +27,15 @@ window.ResizeObserver = class {
 window.DOMMatrixReadOnly = class {
   m22 = 1;
 } as unknown as typeof DOMMatrixReadOnly;
+// The canvas draws only what is in sight, so it needs a size.
+for (const [name, size] of [
+  ["offsetWidth", 1180],
+  ["offsetHeight", 800],
+] as const)
+  Object.defineProperty(HTMLElement.prototype, name, {
+    configurable: true,
+    get: () => size,
+  });
 Element.prototype.scrollIntoView = () => {};
 Element.prototype.hasPointerCapture = () => false;
 
@@ -40,7 +49,19 @@ beforeEach(() => {
           created_at: "2026-01-01T00:00:00Z",
         },
       ];
-    if (command === "board_notes") return [];
+    if (command === "board_notes")
+      return [
+        {
+          id: "n1",
+          board_id: SCRATCHPAD_BOARD_ID,
+          body: "Gift box",
+          x: 84,
+          y: 64,
+          width: 240,
+          color: null,
+          created_at: "2026-01-01T00:00:00Z",
+        },
+      ];
     return null;
   });
 });
@@ -52,7 +73,14 @@ afterEach(() => {
 
 function Page() {
   const [board, setBoard] = useState<string | null>(SCRATCHPAD_BOARD_ID);
-  return <Whiteboards board={board} onBoard={setBoard} active />;
+  return (
+    <Whiteboards
+      board={board}
+      onBoard={setBoard}
+      active
+      target={{ noteId: "n1", key: 1 }}
+    />
+  );
 }
 
 it("Start chat opens a New Chat beside the board, and Tabs hides and shows it", async () => {
@@ -84,7 +112,14 @@ it("Start chat opens a New Chat beside the board, and Tabs hides and shows it", 
   );
   expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
 
-  await user.click(await screen.findByRole("button", { name: /Start chat/ }));
+  const selected = () =>
+    screen
+      .getByText("Gift box")
+      .closest("article")
+      ?.getAttribute("aria-current");
+  await waitFor(() => expect(selected()).toBe("true"));
+
+  await user.click(screen.getByRole("button", { name: /Start chat/ }));
   const panel = screen.getByRole("complementary", { name: "Tabs" });
   const message = await within(panel).findByRole("textbox", {
     name: /message/i,
@@ -101,4 +136,5 @@ it("Start chat opens a New Chat beside the board, and Tabs hides and shows it", 
         .value,
     ).toBe("Ask me five questions"),
   );
+  expect(selected()).toBe("true");
 });

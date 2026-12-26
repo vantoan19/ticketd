@@ -13,7 +13,7 @@
   line-height: 18px;
 }
 
-.chat-tab-stage .reader-bar .chat-tab-open {
+.chat-tab-stage .reader-bar [data-chat-tab-open] {
   gap: 8px;
   color: var(--foreground);
 }
