@@ -59,8 +59,7 @@ export const SCOPE_CAPTIONS: Record<ShortcutScope, string> = {
   Plans: "On a Plan or the Plans page, as noted.",
   Graphs:
     "In a graph canvas (dependencies, connections, Documents), while it has focus. ⌘+ and ⌘− stay the app’s zoom.",
-  Whiteboards:
-    "On Whiteboards while you are not typing. Undo also works in an empty sheet or field.",
+  Whiteboards: "On an open board. A works in the gallery too.",
   Chat: "In a Chat's message box and its requests.",
   "Dialogs and menus": "In any dialog, menu or sheet.",
 };
@@ -73,6 +72,12 @@ export const SHORTCUTS = [
     label: "Write a note",
   },
   {
+    id: "whiteboard-place",
+    keys: [["N"]],
+    scope: "Whiteboards",
+    label: "Place a note on the canvas",
+  },
+  {
     id: "whiteboard-notes",
     keys: [["Tab"], ["Shift", "Tab"]],
     scope: "Whiteboards",
@@ -83,6 +88,53 @@ export const SHORTCUTS = [
     keys: [["Space"]],
     scope: "Whiteboards",
     label: "Select the focused note",
+  },
+  {
+    id: "whiteboard-edit",
+    keys: [["Enter"]],
+    scope: "Whiteboards",
+    label: "Edit the note",
+  },
+  {
+    id: "whiteboard-move",
+    keys: [["ArrowLeft"], ["ArrowUp"], ["ArrowDown"], ["ArrowRight"]],
+    shown: [["←", "↑", "↓", "→"]],
+    scope: "Whiteboards",
+    label: "Move the selected notes",
+  },
+  {
+    id: "whiteboard-width",
+    keys: [
+      ["Mod", "ArrowLeft"],
+      ["Mod", "ArrowRight"],
+    ],
+    shown: [["Mod", "←", "→"]],
+    scope: "Whiteboards",
+    label: "Make the selected notes narrower or wider",
+  },
+  {
+    id: "whiteboard-fit",
+    keys: [["0"]],
+    scope: "Whiteboards",
+    label: "Fit the board to the window",
+  },
+  {
+    id: "whiteboard-duplicate",
+    keys: [["Mod", "D"]],
+    scope: "Whiteboards",
+    label: "Duplicate the selected notes",
+  },
+  {
+    id: "whiteboard-rename",
+    keys: [["F2"]],
+    scope: "Whiteboards",
+    label: "Rename the board",
+  },
+  {
+    id: "whiteboard-menu",
+    keys: [["Shift", "F10"]],
+    scope: "Whiteboards",
+    label: "Open the note menu",
   },
   {
     id: "whiteboard-select-all",
@@ -104,7 +156,7 @@ export const SHORTCUTS = [
   },
   {
     id: "whiteboard-pan",
-    keys: [["ArrowUp"], ["ArrowDown"], ["ArrowLeft"], ["ArrowRight"]],
+    keys: [["ArrowLeft"], ["ArrowUp"], ["ArrowDown"], ["ArrowRight"]],
     scope: "Whiteboards",
     label: "Move the canvas when nothing is selected",
   },
@@ -121,12 +173,6 @@ export const SHORTCUTS = [
     shown: [["−"]],
     scope: "Whiteboards",
     label: "Zoom the board out",
-  },
-  {
-    id: "whiteboard-fit",
-    keys: [["0"]],
-    scope: "Whiteboards",
-    label: "Fit the board to the window",
   },
   {
     id: "whiteboard-undo",

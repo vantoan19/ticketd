@@ -9870,6 +9870,7 @@ async fn delayed_open_after_restore_refuses_stale_snapshot_and_leaves_replacemen
             links: Vec::new(),
             message: "first".to_owned(),
             attachments: Vec::new(),
+            notes: Vec::new(),
             model: None,
             effort: None,
             permission: None,

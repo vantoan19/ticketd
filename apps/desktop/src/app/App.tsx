@@ -224,7 +224,12 @@ const renderChatTab: NonNullable<
 > = ({ owner, tab, active, store }) =>
   // Only the tab on screen is mounted: a hidden Chat holds no keys or layers.
   tab.kind === "chat" && active ? (
-    <ChatTabStage tab={tab} store={store} boardName={owner.label ?? "Board"} />
+    <ChatTabStage
+      tab={tab}
+      store={store}
+      boardName={owner.label ?? "Board"}
+      {...(owner.kind === "board" && { boardId: owner.id })}
+    />
   ) : null;
 const Inbox = lazyView(() =>
   import("@/features/tickets/Inbox").then((module) => module.Inbox),

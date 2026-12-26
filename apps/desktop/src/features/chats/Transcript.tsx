@@ -1,4 +1,6 @@
-import { SentNotes, useSharedNotes } from "@/features/chats/shared-notes";
+import { BoardChatContext } from "@/features/chats/board-chat";
+import { SentNotes } from "@/features/chats/shared-notes";
+import { useSharedNotes } from "@/features/chats/use-shared-notes";
 import {
   useAskedAgent,
   useCanSendQueued,
@@ -772,6 +774,7 @@ function ReplyActions({
   const quoteTarget = useContext(ChatQuoteContext);
   const subAgent = useContext(InSubAgent);
   const agent = useAgentChat();
+  const beside = useContext(BoardChatContext);
   if (subAgent || item.state !== "complete") return null;
   const quote =
     !readOnly && quoteTarget
@@ -814,6 +817,15 @@ function ReplyActions({
         caption="Copy"
         icon={<DesktopIcon name="Copy" size={12} />}
       />
+      {beside && (
+        <Button
+          variant="ghost"
+          size="compact-caption"
+          onClick={() => beside.keep(item.text)}
+        >
+          <DesktopIcon name="Note" size={12} /> Save as note
+        </Button>
+      )}
       {!readOnly && (
         <Button
           variant="ghost"

@@ -1563,13 +1563,13 @@ struct RestoreAdmission<'a>(&'a Chats);
 impl Drop for RestoreAdmission<'_> {
     fn drop(&mut self) {
         let host = {
-        let mut restore = lock(&self.0.restore_state);
+            let mut restore = lock(&self.0.restore_state);
             let host = self.0.started_host();
             if let Some(host) = &host {
                 host.monitor().invalidate_all_usage();
-            host.finish_restore();
-        }
-        restore.replacing = false;
+                host.finish_restore();
+            }
+            restore.replacing = false;
             host
         };
         if let Some(host) = host {
@@ -2539,7 +2539,7 @@ impl Chats {
         };
         host.monitor()
             .skills(target, &folder, force)
-                .await
+            .await
             .map_err(failed)
     }
 
@@ -4075,7 +4075,15 @@ impl Chats {
         excluded: &[String],
     ) -> Outcome<()> {
         self.send_sharing(
-            chat_id, text, mode, links, files, queue_edit, recipient, excluded, &[],
+            chat_id,
+            text,
+            mode,
+            links,
+            files,
+            queue_edit,
+            recipient,
+            excluded,
+            &[],
         )
         .await
     }

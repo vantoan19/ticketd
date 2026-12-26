@@ -20,6 +20,13 @@ const GAP: i64 = 16;
 const TOP: i64 = 64;
 /// A row is at least this tall, so short and long thoughts still line up.
 const ROW: i64 = 112;
+/// A named board's columns for what arrives without a place.
+const BOARD_COLUMNS: [i64; 4] = [84, 348, 612, 876];
+const WIDTHS: std::ops::RangeInclusive<i64> = 160..=560;
+const COLORS: [&str; 6] = ["red", "orange", "yellow", "green", "teal", "purple"];
+/// What a board's card can show: the top left of the board, and the start of each text.
+const CARD_SPAN: (i64, i64) = (1100, 720);
+const CARD_TEXT: usize = 200;
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
@@ -64,6 +71,33 @@ pub(crate) const STORAGE: Storage = Storage {
             },
             tables: &[],
         },
+        // When a person last wrote or arranged a note, for its board's card. It is
+        // this device's own, as a Document's is, so sync never compares it.
+        Migration {
+            id: "whiteboards.changed",
+            requires: &["whiteboards.create"],
+            apply: |transaction| {
+                Ok(transaction.execute_batch("ALTER TABLE notes ADD COLUMN changed_at TEXT;")?)
+            },
+            tables: &[],
+        },
+        // Who wrote a note that a person did not: its Harness, which syncs. The Chat
+        // it came from stays on this device, as Chats do.
+        Migration {
+            id: "whiteboards.author",
+            requires: &["whiteboards.create"],
+            apply: |transaction| {
+                Ok(transaction.execute_batch(
+                    "ALTER TABLE notes ADD COLUMN author TEXT;
+                 CREATE TABLE note_chat_origins (note_id TEXT PRIMARY KEY NOT NULL, chat_id TEXT NOT NULL);",
+                )?)
+            },
+            tables: &[Table::omitted(
+                "note_chat_origins",
+                "device-local Chat each note came from",
+                Moves,
+            )],
+        },
     ],
 };
 
@@ -90,9 +124,155 @@ pub struct Note {
     #[serde(default)]
     pub color: Option<String>,
     pub created_at: String,
+    /// The Harness that wrote it, for a note taken from a Chat.
+    #[serde(default)]
+    pub author: Option<String>,
+    /// The Chat it came from, when that Chat is on this device.
+    #[serde(default)]
+    pub chat_id: Option<String>,
 }
 
-const NOTE_COLUMNS: &str = "id, board_id, body, x, y, width, color, created_at";
+/// The Chat a note's words came from, and who wrote them there.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NoteSource {
+    pub author: String,
+    pub chat_id: String,
+}
+
+/// Where a new note goes.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Place {
+    /// Where the person put it.
+    At { x: i64, y: i64 },
+    /// The next free place: beside the note added before it (`after`), within the
+    /// columns a view `view_width` canvas pixels wide can show. Scratchpad keeps
+    /// its own rule.
+    Free {
+        after: Option<String>,
+        view_width: Option<i64>,
+    },
+}
+
+/// A note to put on a board.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewNote {
+    pub body: String,
+    pub place: Place,
+    #[serde(default)]
+    pub from: Option<NoteSource>,
+}
+
+/// What changes on one note; an absent field stays.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct NoteChange {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    /// The text the change was made from. If the note no longer says it, nothing changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<i64>,
+    /// Kept between 160 and 560.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<i64>,
+    /// A tag tint's name; empty takes the color off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+/// A named board as its card in the gallery shows it.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize)]
+pub struct BoardPreview {
+    pub board: Board,
+    /// Every note on the board.
+    pub count: i64,
+    /// The last time a note was written or arranged here, or the board was made.
+    pub changed_at: String,
+    /// The top left corner of everything on the board, and its width.
+    pub left: i64,
+    pub top: i64,
+    pub width: i64,
+    /// The notes the card has room for.
+    pub notes: Vec<PreviewNote>,
+}
+
+/// A note on a board's card: its place and the start of its text.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize)]
+pub struct PreviewNote {
+    pub id: String,
+    pub x: i64,
+    pub y: i64,
+    pub width: i64,
+    pub color: Option<String>,
+    /// At most 200 characters of its Markdown, without pictures.
+    pub text: String,
+    /// The first picture's link.
+    pub picture: Option<String>,
+}
+
+/// The first picture and the start of the text of a note's Markdown.
+fn excerpt(body: &str) -> (Option<String>, String) {
+    let mut picture = None;
+    let mut text = String::new();
+    for line in body.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("![") && trimmed.ends_with(')') {
+            picture = picture.or_else(|| {
+                let (_, uri) = trimmed.rsplit_once("](")?;
+                Some(uri.trim_end_matches(')').to_owned())
+            });
+        } else if !(trimmed.is_empty() && text.is_empty()) {
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    let text = text.chars().take(CARD_TEXT).collect::<String>();
+    (picture, text.trim_end().to_owned())
+}
+
+/// A named board's next free place in reading order, never on top of a note.
+fn spot(
+    taken: &[Bounds],
+    height: i64,
+    near: Option<(i64, i64)>,
+    view_width: Option<i64>,
+) -> (i64, i64) {
+    let free = |x: i64, y: i64| !taken.iter().any(|b| b.covers(x, y, height));
+    // The first column always counts; the others only when they are in view.
+    let columns = BOARD_COLUMNS
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, x)| {
+            let fits = view_width.is_none_or(|width| x + NOTE_WIDTH + 12 <= width);
+            (index == 0 || fits).then_some(x)
+        });
+    if let Some((after_x, y)) = near
+        && let Some(x) = columns.clone().find(|x| *x > after_x && free(*x, y))
+    {
+        return (x, y);
+    }
+    let mut y = near.map_or(TOP, |(_, y)| y);
+    // Below the lowest note a row is always free.
+    loop {
+        if let Some(x) = columns.clone().find(|x| free(*x, y)) {
+            return (x, y);
+        }
+        y += 8;
+    }
+}
+
+const NOTE_COLUMNS: &str = "id, board_id, body, x, y, width, color, created_at, author,
+    (SELECT chat_id FROM note_chat_origins o WHERE o.note_id = notes.id)";
 
 fn note_from_row(row: &Row<'_>) -> rusqlite::Result<Note> {
     Ok(Note {
@@ -104,6 +284,8 @@ fn note_from_row(row: &Row<'_>) -> rusqlite::Result<Note> {
         width: row.get(5)?,
         color: row.get(6)?,
         created_at: row.get(7)?,
+        author: row.get(8)?,
+        chat_id: row.get(9)?,
     })
 }
 
@@ -134,6 +316,25 @@ struct Bounds {
     y: i64,
     width: i64,
     height: i64,
+}
+
+impl Bounds {
+    fn of(note: &Note) -> Self {
+        Self {
+            x: note.x,
+            y: note.y,
+            width: note.width,
+            height: estimated_height(&note.body, note.width),
+        }
+    }
+
+    /// Whether a new note of `height` at (x, y) would come within the gap of this one.
+    fn covers(&self, x: i64, y: i64, height: i64) -> bool {
+        x < self.x + self.width + GAP
+            && x + NOTE_WIDTH + GAP > self.x
+            && y < self.y + self.height + GAP
+            && y + height + GAP > self.y
+    }
 }
 
 /// The height of a note as the desktop draws it, estimated without drawing it:
@@ -208,14 +409,7 @@ fn on_top(taken: &[Bounds], height: i64) -> (i64, i64) {
     let Some(top) = taken.iter().filter(in_columns).map(|b| b.y).min() else {
         return (COLUMNS[0], TOP);
     };
-    let free = |x: i64| {
-        !taken.iter().any(|b| {
-            x < b.x + b.width + GAP
-                && x + NOTE_WIDTH + GAP > b.x
-                && top < b.y + b.height + GAP
-                && top + height + GAP > b.y
-        })
-    };
+    let free = |x: i64| !taken.iter().any(|b| b.covers(x, top, height));
     match COLUMNS.into_iter().find(|x| free(*x)) {
         Some(x) => (x, top),
         // Rounded up to the 8px grid.
@@ -307,31 +501,232 @@ impl Workspace {
 
     /// Put a new note on Scratchpad. It needs only text or a picture.
     pub fn create_note(&mut self, body: &str) -> Result<Note, Error> {
-        let body = body.trim_end();
-        if body.trim().is_empty() {
-            return Err(Error::EmptyNote);
-        }
+        self.add_note(
+            SCRATCHPAD_BOARD_ID,
+            NewNote {
+                body: body.to_owned(),
+                place: Place::Free {
+                    after: None,
+                    view_width: None,
+                },
+                from: None,
+            },
+        )
+    }
+
+    /// Put a new note on a board. No note already there moves.
+    pub fn add_note(&mut self, board_id: &str, note: NewNote) -> Result<Note, Error> {
+        let body = written(&note.body)?;
         write_scope::run(&self.connection, |tx| {
-            let taken: Vec<Bounds> = read_notes(tx, SCRATCHPAD_BOARD_ID)?
-                .into_iter()
-                .map(|note| Bounds {
-                    x: note.x,
-                    y: note.y,
-                    width: note.width,
-                    height: estimated_height(&note.body, note.width),
-                })
-                .collect();
-            let (x, y) = on_top(&taken, estimated_height(body, NOTE_WIDTH));
-            let id = Uuid::new_v4().to_string();
-            tx.execute(
-                "INSERT INTO notes (id, board_id, body, x, y, width, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
-                params![id, SCRATCHPAD_BOARD_ID, body, x, y, NOTE_WIDTH],
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM boards WHERE id = ?1 AND NOT trashed)",
+                [board_id],
+                |row| row.get(0),
             )?;
-            embedded_attachments::index(tx, &id, body)?;
-            read_note(tx, &id)
+            if !exists {
+                return Err(Error::BoardNotFound(board_id.to_owned()));
+            }
+            let (x, y) = match &note.place {
+                Place::At { x, y } => (*x, *y),
+                Place::Free { after, view_width } => {
+                    let notes = read_notes(tx, board_id)?;
+                    let taken: Vec<Bounds> = notes.iter().map(Bounds::of).collect();
+                    let height = estimated_height(body, NOTE_WIDTH);
+                    if board_id == SCRATCHPAD_BOARD_ID {
+                        on_top(&taken, height)
+                    } else {
+                        let near = after
+                            .as_ref()
+                            .and_then(|id| notes.iter().find(|note| note.id == *id))
+                            .map(|note| (note.x, note.y));
+                        spot(&taken, height, near, *view_width)
+                    }
+                }
+            };
+            let added = insert(tx, board_id, body, (x, y, NOTE_WIDTH), None)?;
+            let Some(from) = &note.from else {
+                return Ok(added);
+            };
+            tx.execute(
+                "UPDATE notes SET author = ?2 WHERE id = ?1",
+                params![added.id, from.author],
+            )?;
+            tx.execute(
+                "INSERT INTO note_chat_origins (note_id, chat_id) VALUES (?1, ?2)",
+                params![added.id, from.chat_id],
+            )?;
+            read_note(tx, &added.id)
         })
     }
+
+    /// Change the text, place, width or color of notes, all or none.
+    pub fn change_notes(&mut self, changes: Vec<NoteChange>) -> Result<Vec<Note>, Error> {
+        write_scope::run(&self.connection, |tx| {
+            changes
+                .iter()
+                .map(|change| apply(tx, change))
+                .collect::<Result<_, _>>()
+        })
+    }
+
+    /// Copy notes, each a little below and right of its original.
+    pub fn duplicate_notes(&mut self, ids: &[String]) -> Result<Vec<Note>, Error> {
+        write_scope::run(&self.connection, |tx| {
+            ids.iter()
+                .map(|id| {
+                    let note = read_note(tx, id)?;
+                    insert(
+                        tx,
+                        &note.board_id,
+                        &note.body,
+                        (note.x + 20, note.y + 20, note.width),
+                        note.color.as_deref(),
+                    )
+                })
+                .collect()
+        })
+    }
+
+    /// Every named board with what its card shows, without the notes' full text.
+    pub fn board_previews(&self) -> Result<Vec<BoardPreview>, Error> {
+        let named = self
+            .boards()?
+            .into_iter()
+            .filter(|board| board.id != SCRATCHPAD_BOARD_ID);
+        let mut totals = self.connection.prepare(
+            "SELECT COUNT(*), COALESCE(MIN(x), 0), COALESCE(MIN(y), 0),
+                    COALESCE(MAX(x + width), 0), MAX(COALESCE(changed_at, created_at))
+             FROM notes WHERE board_id = ?1 AND NOT withdrawn",
+        )?;
+        let mut shown = self.connection.prepare(
+            // Text enough for the card even after a picture's line.
+            "SELECT id, x, y, width, color, substr(body, 1, 1000) FROM notes
+             WHERE board_id = ?1 AND NOT withdrawn AND x < ?2 AND y < ?3
+             ORDER BY created_at, rowid",
+        )?;
+        named
+            .map(|board| {
+                let (count, left, top, right, changed): (i64, i64, i64, i64, Option<String>) =
+                    totals.query_row([&board.id], |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                        ))
+                    })?;
+                let notes = shown
+                    .query_map(
+                        params![board.id, left + CARD_SPAN.0, top + CARD_SPAN.1],
+                        |row| {
+                            let (picture, text) = excerpt(&row.get::<_, String>(5)?);
+                            Ok(PreviewNote {
+                                id: row.get(0)?,
+                                x: row.get(1)?,
+                                y: row.get(2)?,
+                                width: row.get(3)?,
+                                color: row.get(4)?,
+                                text,
+                                picture,
+                            })
+                        },
+                    )?
+                    .collect::<Result<_, _>>()?;
+                Ok(BoardPreview {
+                    count,
+                    changed_at: changed.unwrap_or_else(|| board.created_at.clone()),
+                    left,
+                    top,
+                    width: right - left,
+                    notes,
+                    board,
+                })
+            })
+            .collect()
+    }
+
+    /// Start a named board.
+    pub fn create_board(&mut self, name: &str) -> Result<Board, Error> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::EmptyTitle);
+        }
+        write_scope::run(&self.connection, |tx| {
+            let id = Uuid::new_v4().to_string();
+            let created_at: String = tx.query_row(
+                "INSERT INTO boards (id, name, created_at)
+                 VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ','now')) RETURNING created_at",
+                params![id, name],
+                |row| row.get(0),
+            )?;
+            Ok(Board {
+                id,
+                name: name.to_owned(),
+                created_at,
+            })
+        })
+    }
+}
+
+/// A note's text as it is stored: it needs something in it.
+fn written(body: &str) -> Result<&str, Error> {
+    let body = body.trim_end();
+    if body.trim().is_empty() {
+        return Err(Error::EmptyNote);
+    }
+    Ok(body)
+}
+
+fn insert(
+    tx: &Connection,
+    board_id: &str,
+    body: &str,
+    (x, y, width): (i64, i64, i64),
+    color: Option<&str>,
+) -> Result<Note, Error> {
+    let id = Uuid::new_v4().to_string();
+    tx.execute(
+        "INSERT INTO notes (id, board_id, body, x, y, width, color, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+        params![id, board_id, body, x, y, width, color],
+    )?;
+    embedded_attachments::index(tx, &id, body)?;
+    read_note(tx, &id)
+}
+
+fn apply(tx: &Connection, change: &NoteChange) -> Result<Note, Error> {
+    let note = read_note(tx, &change.id)?;
+    if change.was.as_ref().is_some_and(|was| *was != note.body) {
+        return Err(Error::NoteChanged);
+    }
+    let body = change.body.as_deref().map(written).transpose()?;
+    let color = match change.color.as_deref() {
+        None => note.color.as_deref(),
+        Some("") => None,
+        Some(name) if COLORS.contains(&name) => Some(name),
+        Some(name) => return Err(Error::UnknownNoteColor(name.to_owned())),
+    };
+    let width = change.width.map_or(note.width, |width| {
+        width.clamp(*WIDTHS.start(), *WIDTHS.end())
+    });
+    tx.execute(
+        "UPDATE notes SET body = ?2, x = ?3, y = ?4, width = ?5, color = ?6,
+                changed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE id = ?1",
+        params![
+            note.id,
+            body.unwrap_or(&note.body),
+            change.x.unwrap_or(note.x),
+            change.y.unwrap_or(note.y),
+            width,
+            color
+        ],
+    )?;
+    if let Some(body) = body {
+        embedded_attachments::index(tx, &note.id, body)?;
+    }
+    read_note(tx, &note.id)
 }
 
 #[cfg(test)]

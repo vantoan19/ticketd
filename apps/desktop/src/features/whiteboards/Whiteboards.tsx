@@ -1,3 +1,5 @@
+import { chordKeys } from "./chord";
+import { failureText } from "@/lib/api/describe-failure";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { overlays, typing } from "@/app/use-command-keys";
 import { Button } from "@/components/ui/button";
@@ -7,10 +9,10 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useNativeFileDrop } from "@/features/attachments/use-native-file-drop";
+import { attachments, type CaptureSource } from "@/lib/api/attachments";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
@@ -28,17 +30,28 @@ import {
 import { writeClipboard } from "@/lib/clipboard";
 import { exitDuration } from "@/lib/motion-tokens";
 import { modifierKeyLabel } from "@/lib/platform";
-import { useRead, useWrote } from "@/lib/workspace-reads";
+import { skip, useRead, useWrote } from "@/lib/workspace-reads";
+import { BoardCards } from "./BoardCards";
+import {
+  BoardMenuRows,
+  CanvasMenuRows,
+  CardMenuRows,
+  NoteMenuRows,
+} from "./BoardMenus";
 import {
   boardNotesRead,
+  boardPreviewsRead,
   boardsRead,
   SCRATCHPAD_BOARD_ID,
   whiteboardApi,
   type Note,
+  type NoteChange,
+  type Place,
 } from "./api";
 import { BoardField, Sheet, type Writing } from "./NoteEditors";
-import { BoardChrome } from "./BoardChrome";
+import { BoardChrome, type Tool } from "./BoardChrome";
 import { useBoardTabs } from "./BoardTabs";
+import { SHOW_NOTE } from "@/features/chats/board-chat";
 import {
   estimatedHeight,
   fitView,
@@ -49,12 +62,13 @@ import {
   type Box,
   type View,
 } from "./board-view";
-import { boardLink } from "./links";
+import { boardLink, noteLink } from "./links";
 import { NoteCanvas, type Fresh } from "./NoteCanvas";
-import { PadMenuRows } from "./PadMenu";
 import { padOpenSeat, padSeat, padSize } from "./pad-seat";
 import { useElementSize } from "./use-element-size";
 import { draftBody, useNoteDraft } from "./use-note-draft";
+import { useBoardNotes } from "./use-board-notes";
+import { UNSAVED, useNoteEdit } from "./use-note-edit";
 import { useUndo } from "./use-undo";
 import "./whiteboards.css";
 
@@ -74,8 +88,12 @@ type Props = {
 const LIFT_MS = 240;
 const GLIDE_MS = 260;
 const NONE: ReadonlySet<string> = new Set();
+const ORIGIN: View = { x: 0, y: 0, z: 1 };
+const PICTURE_FILE = /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/i;
+const fileName = (source: CaptureSource) =>
+  typeof source === "string" ? source.split(/[\\/]/).at(-1)! : source.name;
 
-/** The gallery with Scratchpad's sheet, and a board opened from it. */
+/** The gallery with Scratchpad's sheet and the boards, and a board opened from it. */
 export function Whiteboards(props: Props) {
   return (
     <section
@@ -95,12 +113,21 @@ function Page({ board, onBoard, active, target }: Props) {
   const boardId = board ?? SCRATCHPAD_BOARD_ID;
   const scratchpad = boardId === SCRATCHPAD_BOARD_ID;
   const boards = useRead(boardsRead, null);
+  const previews = useRead(boardPreviewsRead, open ? skip : null);
   const notes = useRead(boardNotesRead, boardId);
-  const list = useMemo(() => notes.value ?? [], [notes.value]);
+  const saved = useMemo(() => notes.value ?? [], [notes.value]);
   const name = boards.value?.find((item) => item.id === boardId)?.name;
   const wrote = useWrote();
   const statusLine = useStatusLine();
   const fail = (message: string) => statusLine.show({ message, tone: "error" });
+  const undo = useUndo(
+    boardId,
+    () => void wrote(),
+    (error) => fail(failureText(error, "undo that")),
+  );
+  const changes = useBoardNotes({ notes: saved, undo, wrote, fail });
+  const edit = useNoteEdit(board, changes, notes.value);
+  const list = changes.list;
 
   const [bodyRef, body] = useElementSize<HTMLDivElement>();
   // The pane with its Tabs: how narrow the window is, whatever they take.
@@ -115,12 +142,29 @@ function Page({ board, onBoard, active, target }: Props) {
   });
   const size = padSize(frame.w || body.w);
   const slim = size === "slim";
-  const seat = useMemo(() => padSeat(list, size), [list, size]);
+  const going = useMemo(() => new Set(tabs.going), [tabs.going]);
+  const cardSeat = useMemo(() => padSeat(list, size), [list, size]);
+  // A named board opens at its origin; Scratchpad where its card shows it.
+  const seat = scratchpad ? cardSeat : ORIGIN;
 
   const [view, setView] = useState<View | null>(null);
   const shown = (open && view) || seat;
-  const [tool, setTool] = useState<"select" | "hand">("select");
-  const [selection, setSelection] = useState(NONE);
+  const [tool, setTool] = useState<Tool>("select");
+  const [selection, setSelected] = useState(NONE);
+  const [coloring, setColoring] = useState(false);
+  const setSelection = (next: ReadonlySet<string>) => {
+    setSelected(next);
+    setColoring(false);
+  };
+  const [aimed, setAimed] = useState<{
+    ids: readonly string[];
+    point: { x: number; y: number };
+  }>({ ids: [], point: { x: 0, y: 0 } });
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [renaming, setRenaming] = useState<{
+    board: string;
+    name: string;
+  } | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
   const [fresh, setFresh] = useState<Fresh | null>(null);
   const [glide, setGlide] = useState(false);
@@ -177,6 +221,15 @@ function Page({ board, onBoard, active, target }: Props) {
 
   /* A note asked for, by the card, Quick Capture or a link. */
   const [pending, setPending] = useState<string | null>(null);
+  useEffect(() => {
+    const show = (event: Event) => {
+      const asked = (event as CustomEvent<{ boardId: string; noteId: string }>)
+        .detail;
+      if (asked.boardId === board) setPending(asked.noteId);
+    };
+    window.addEventListener(SHOW_NOTE, show);
+    return () => window.removeEventListener(SHOW_NOTE, show);
+  }, [board]);
   const [asked, setAsked] = useState<number>();
   if (target && asked !== target.key) {
     setAsked(target.key);
@@ -184,12 +237,12 @@ function Page({ board, onBoard, active, target }: Props) {
   }
 
   /* Opening and closing. */
-  const openBoard = (noteId?: string) => {
+  const openScratchpad = (noteId?: string) => {
     if (open || lift === "on") return;
     setPending(noteId ?? null);
     const arrive = () => {
       onBoard(SCRATCHPAD_BOARD_ID);
-      setView(seat);
+      setView(padSeat(list, size));
       // A narrow pane has no room beside the card: the notes go full size.
       if (slim) glideTo(padOpenSeat(list));
     };
@@ -200,21 +253,22 @@ function Page({ board, onBoard, active, target }: Props) {
       setLift("done");
     }, LIFT_MS);
   };
-  // However it was left (its crumb, the sidebar, Back), closing plays the same.
-  const [wasOpen, setWasOpen] = useState(open);
-  if (wasOpen !== open) {
-    setWasOpen(open);
+  // However it was left (its crumb, the sidebar, Back), closing Scratchpad
+  // plays the same.
+  const [was, setWas] = useState(board);
+  if (was !== board) {
+    setWas(board);
     setSelection(NONE);
     setFocused(null);
+    setView(null);
+    setTool("select");
     if (!open) {
-      const left = view ?? seat;
-      setView(null);
-      setTool("select");
       setPending(null);
-      if (exitDuration()) {
+      if (was === SCRATCHPAD_BOARD_ID && exitDuration()) {
+        const left = view ?? seat;
         setFrom(`translate(${left.x}px, ${left.y}px) scale(${left.z})`);
         setLift(
-          Math.hypot(left.x - seat.x, left.y - seat.y) > 700
+          Math.hypot(left.x - cardSeat.x, left.y - cardSeat.y) > 700
             ? "back-far"
             : "back",
         );
@@ -243,14 +297,14 @@ function Page({ board, onBoard, active, target }: Props) {
   }, [target?.key]);
 
   /* What was being written goes on in the field. */
-  const writing = useNoteDraft();
+  const writing = useNoteDraft(boardId);
   const resume = useEffectEvent(() => {
     if (!pending && writing.draft.text)
       field.current?.focus({ preventScroll: true });
   });
   useEffect(() => {
-    if (open) resume();
-  }, [open]);
+    if (board) resume();
+  }, [board]);
 
   /* Notes that arrive on the open board, from here or elsewhere, come into view. */
   const [known, setKnown] = useState<{ board: string; notes: Note[] }>();
@@ -263,35 +317,46 @@ function Page({ board, onBoard, active, target }: Props) {
     }
   }
 
-  const undo = useUndo(
-    () => void wrote(),
-    (error) => fail(String(error)),
-  );
   const adding = useRef(false);
-  const request = useRef<{ body: string; id: string }>(undefined);
+  const request = useRef<{ key: string; id: string }>(undefined);
+  // Where the last note of this board's field went: the next goes beside it.
+  const last = useRef(new Map<string, string>());
   const add = async () => {
     const text = draftBody(writing.draft);
     if (!text || adding.current) return;
     adding.current = true;
     // A retry of the same note is the same request.
-    if (request.current?.body !== text)
-      request.current = { body: text, id: crypto.randomUUID() };
+    const key = JSON.stringify([boardId, text]);
+    if (request.current?.key !== key)
+      request.current = { key, id: crypto.randomUUID() };
     try {
-      const note = await whiteboardApi.create(text, request.current.id);
+      const note = await whiteboardApi.add(
+        boardId,
+        text,
+        {
+          kind: "free",
+          after: last.current.get(boardId) ?? null,
+          view_width: open && body.w ? Math.round(body.w / shown.z) : null,
+        },
+        request.current.id,
+      );
       request.current = undefined;
+      last.current.set(boardId, note.id);
       // Anything typed since then is the next note.
       if (draftBody(writing.current()) === text)
         writing.change({ text: "", picture: null });
-      undo.did({ kind: "add-note", noteId: note.id });
+      undo.did({ kind: "add", noteIds: [note.id] });
+      setSelection(NONE);
       arrive(note);
       await wrote();
     } catch (error) {
-      fail(`Could not add the note: ${String(error)}`);
+      fail(failureText(error, "add the note"));
     } finally {
       adding.current = false;
     }
   };
   const arrive = (note: Note) => {
+    if (!scratchpad) return setFresh({ id: note.id, fx: 0, fy: 8, soft: true });
     const next = padSeat([...list, note], size);
     const down = next.y - seat.y;
     // The first column's new note comes out from behind the sheet.
@@ -305,16 +370,202 @@ function Page({ board, onBoard, active, target }: Props) {
     if (!open) setGlide(true);
   };
 
-  const copyLink = () =>
-    void writeClipboard(boardLink(boardId, name ?? "Scratchpad")).then(
-      (failure) =>
-        statusLine.show(
-          failure
-            ? { message: `Could not copy the link: ${failure}`, tone: "error" }
-            : { message: "Copied the link" },
-        ),
+  /* Notes put straight on the canvas: placed, pasted or dropped. */
+  const point = (at: { clientX: number; clientY: number }) => {
+    const rect = pane.current?.getBoundingClientRect();
+    return {
+      x: (at.clientX - (rect?.left ?? 0) - shown.x) / shown.z,
+      y: (at.clientY - (rect?.top ?? 0) - shown.y) / shown.z,
+    };
+  };
+  const placeAt = (x: number, y: number) => {
+    edit.beginAt(boardId, x, y);
+    setTool("select");
+    setSelection(new Set([UNSAVED]));
+  };
+  const free = (): Place => ({
+    kind: "free",
+    after: null,
+    view_width: Math.round(body.w / shown.z),
+  });
+  const put = async (text: string, at?: { x: number; y: number }) => {
+    const note = await changes.add(
+      boardId,
+      text,
+      at ? { kind: "at", x: Math.round(at.x), y: Math.round(at.y) } : free(),
     );
+    if (note) setSelection(new Set([note.id]));
+  };
+  const putPictures = async (
+    sources: CaptureSource[],
+    at?: { x: number; y: number },
+  ) => {
+    const pictures = sources.filter((source) =>
+      typeof source === "string"
+        ? PICTURE_FILE.test(source)
+        : source.type.startsWith("image/"),
+    );
+    for (const [index, source] of pictures.entries()) {
+      try {
+        const attached = await attachments.upload(
+          source,
+          crypto.randomUUID(),
+          () => {},
+        );
+        const uri = await attachments.uri(attached.id);
+        await put(
+          `![${fileName(source).replace(/[[\]]/g, "")}](${uri})`,
+          at && { x: at.x + index * 20, y: at.y + index * 20 },
+        );
+      } catch (error) {
+        fail(failureText(error, "add the picture"));
+      }
+    }
+  };
+  const dropFailure = useNativeFileDrop(pane, open && active, (paths, at) => {
+    // A note being written takes its own drops.
+    if (document.elementFromPoint?.(at.x, at.y)?.closest(".wb-writer")) return;
+    void putPictures(paths, point({ clientX: at.x, clientY: at.y }));
+  });
+  useEffect(() => {
+    if (dropFailure) statusLine.show({ message: dropFailure, tone: "error" });
+  }, [dropFailure]); // eslint-disable-line react-hooks/exhaustive-deps -- once per failure
+  const pasted = useEffectEvent((event: ClipboardEvent) => {
+    const target = event.target as HTMLElement;
+    if (
+      event.defaultPrevented ||
+      target.closest?.(typing) ||
+      target.closest?.("[data-tabs-panel]") ||
+      target.closest?.(overlays)
+    )
+      return;
+    const files = [...(event.clipboardData?.files ?? [])].filter((file) =>
+      file.type.startsWith("image/"),
+    );
+    const text = event.clipboardData?.getData("text/plain").trim();
+    if (!files.length && !text) return;
+    event.preventDefault();
+    if (files.length) void putPictures(files);
+    else void put(text!);
+  });
+  useEffect(() => {
+    if (!active || !open || tabs.expanded) return;
+    const listen = (event: ClipboardEvent) => pasted(event);
+    window.addEventListener("paste", listen);
+    return () => window.removeEventListener("paste", listen);
+  }, [active, open, tabs.expanded]);
+  const pasteAt = async (at: { x: number; y: number }) => {
+    // No clipboard to read, or nothing in it: an empty note to paste into.
+    const text = await navigator.clipboard
+      ?.readText()
+      .catch(() => "")
+      .then((value) => value?.trim());
+    if (text) await put(text, at);
+    else placeAt(at.x, at.y);
+  };
+
+  /* Writing in place ends with a press anywhere else. */
+  const writingId = edit.editing && (edit.editing.id ?? UNSAVED);
+  const finishWriting = () => {
+    // Leaving the editor hands over what it still holds.
+    (document.activeElement as HTMLElement | null)?.blur();
+    edit.finish();
+  };
+  const pressed = useEffectEvent((event: PointerEvent) => {
+    const target = event.target as HTMLElement;
+    if (
+      target.closest?.(`[data-note="${writingId}"]`) ||
+      target.closest?.(overlays)
+    )
+      return;
+    finishWriting();
+  });
+  useEffect(() => {
+    if (!writingId) return;
+    const listen = (event: PointerEvent) => pressed(event);
+    document.addEventListener("pointerdown", listen, true);
+    return () => document.removeEventListener("pointerdown", listen, true);
+  }, [writingId]);
+  const beginEdit = (id: string) => {
+    const note = list.find((item) => item.id === id);
+    if (!note) return;
+    edit.begin(note);
+    setSelection(new Set([id]));
+  };
+
+  const copy = (text: string, done: string, what: string) =>
+    void writeClipboard(text).then((failure) =>
+      statusLine.show(
+        failure
+          ? { message: `Could not copy ${what}: ${failure}`, tone: "error" }
+          : { message: done },
+      ),
+    );
+  const copyBoardLink = (id: string, title: string) =>
+    copy(boardLink(id, title), "Copied the link", "the link");
+  const copyLink = () => copyBoardLink(boardId, name ?? "Scratchpad");
+
+  /* Boards. */
+  const openNamed = (id: string) => {
+    setPending(null);
+    onBoard(id);
+  };
+  const renameBoard = (id: string) => {
+    const title = previews.value?.find((item) => item.board.id === id)?.board
+      .name;
+    setRenaming({ board: id, name: title ?? name ?? "" });
+    if (id !== board) openNamed(id);
+  };
+  const newBoard = async () => {
+    try {
+      const made = await whiteboardApi.createBoard("Untitled board");
+      await wrote();
+      setRenaming({ board: made.id, name: made.name });
+      openNamed(made.id);
+    } catch (error) {
+      fail(failureText(error, "create the board"));
+    }
+  };
+  const saveName = () => {
+    if (!renaming) return;
+    setRenaming(null);
+    const next = renaming.name.trim();
+    if (!next || next === name) return;
+    void whiteboardApi.renameBoard(renaming.board, next).then(
+      () => wrote(),
+      (error) => fail(failureText(error, "rename the board")),
+    );
+  };
+
   const selectAll = () => setSelection(new Set(list.map((note) => note.id)));
+  const selected = list.filter((note) => selection.has(note.id));
+  const editOf = (ids: readonly string[], patch: (note: Note) => object) =>
+    changes.commit(
+      list
+        .filter((note) => ids.includes(note.id))
+        .map((note) => ({ id: note.id, ...patch(note) }) as NoteChange),
+    );
+  const duplicate = async (ids: readonly string[]) => {
+    const copies = await changes.duplicate([...ids]);
+    if (copies.length) setSelection(new Set(copies.map((note) => note.id)));
+  };
+  const noteActions = (ids: readonly string[]) => {
+    const one = list.find((note) => note.id === ids[0]);
+    return {
+      edit: () => one && beginEdit(one.id),
+      color: () => {
+        setSelected(new Set(ids));
+        setColoring(true);
+      },
+      duplicate: () => void duplicate(ids),
+      copyLink: () =>
+        one && copy(noteLink(one.id, one.body), "Copied the link", "the link"),
+      copyMarkdown: () =>
+        one && copy(one.body, "Copied Markdown", "the Markdown"),
+      share: () => tabs.share(ids),
+      openChat: tabs.openChat,
+    };
+  };
   const fit = () => glideTo(fitView(boxes(list), body));
   const zoom = (z: number) => setView(zoomView(shown, z, body));
 
@@ -334,9 +585,23 @@ function Page({ board, onBoard, active, target }: Props) {
     const from = event.target as HTMLElement;
     // The Tabs keep their own keys.
     if (from.closest?.(`${overlays}, [data-tabs-panel]`)) return;
-    if (event.defaultPrevented) return;
     const mod = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
+    // Selected words in the Chat keep ⌘L; otherwise it takes the selected notes.
+    if (
+      open &&
+      mod &&
+      key === "l" &&
+      !event.shiftKey &&
+      !event.altKey &&
+      selection.size &&
+      !window.getSelection()?.toString()
+    ) {
+      event.preventDefault();
+      tabs.share([...selection]);
+      return;
+    }
+    if (event.defaultPrevented) return;
     const inField = Boolean(from.closest?.(typing));
     if (mod && key === "z" && !event.altKey) {
       // An empty sheet or field has no typing of its own to take back.
@@ -348,6 +613,7 @@ function Page({ board, onBoard, active, target }: Props) {
     }
     if (inField) return;
     const done = () => event.preventDefault();
+    const note = from.closest?.<HTMLElement>("[data-note]")?.dataset["note"];
     if (key === "a" && !mod && !event.altKey) {
       done();
       (open ? field : sheet).current?.focus({ preventScroll: true });
@@ -357,10 +623,29 @@ function Page({ board, onBoard, active, target }: Props) {
     // Buttons, menus and the sidebar keep their own keys.
     const onCanvas =
       from === document.body || Boolean(from.closest?.(".wb-canvas"));
+    const ids = selection.size ? [...selection] : [];
+    if (event.key === "F2" && !scratchpad) {
+      done();
+      setRenaming({ board: boardId, name: name ?? "" });
+      return;
+    }
     if (mod) {
-      if (key === "a" && onCanvas) {
+      if (!onCanvas) return;
+      if (key === "a") {
         done();
         selectAll();
+      } else if (key === "d" && ids.length) {
+        done();
+        void duplicate(ids);
+      } else if (
+        ids.length &&
+        (event.key === "ArrowLeft" || event.key === "ArrowRight")
+      ) {
+        done();
+        const by = event.key === "ArrowRight" ? 16 : -16;
+        editOf(ids, (item) => ({
+          width: Math.min(560, Math.max(160, item.width + by)),
+        }));
       }
       return;
     }
@@ -381,13 +666,25 @@ function Page({ board, onBoard, active, target }: Props) {
       const next = new Set(selection);
       if (!next.delete(focused)) next.add(focused);
       setSelection(next);
-    } else if (event.key.startsWith("Arrow") && onCanvas && !selection.size) {
-      // Arrows move selected notes once a board can move them.
+    } else if (
+      event.key === "Enter" &&
+      onCanvas &&
+      (note || ids.length === 1)
+    ) {
       done();
-      const by = event.shiftKey ? 192 : 48;
-      const x = { ArrowLeft: -by, ArrowRight: by }[event.key] ?? 0;
-      const y = { ArrowUp: -by, ArrowDown: by }[event.key] ?? 0;
-      setView({ x: shown.x - x, y: shown.y - y, z: shown.z });
+      beginEdit(note ?? ids[0]!);
+    } else if (event.key.startsWith("Arrow") && onCanvas && !event.altKey) {
+      // Alt with an arrow is Back and Forward on Windows.
+      done();
+      const step = event.shiftKey ? 32 : 8;
+      const x = { ArrowLeft: -step, ArrowRight: step }[event.key] ?? 0;
+      const y = { ArrowUp: -step, ArrowDown: step }[event.key] ?? 0;
+      if (ids.length) editOf(ids, (item) => ({ x: item.x + x, y: item.y + y }));
+      // With nothing selected the canvas moves, six times as far.
+      else setView({ x: shown.x - x * 6, y: shown.y - y * 6, z: shown.z });
+    } else if (key === "n") {
+      done();
+      setTool("note");
     } else if (key === "v" || key === "h") {
       done();
       setTool(key === "v" ? "select" : "hand");
@@ -426,16 +723,84 @@ function Page({ board, onBoard, active, target }: Props) {
   const failed = [boards, notes].find(
     (state) => state.value === undefined && state.failure,
   );
-  const dots = {
-    "--wb-x": `${shown.x}px`,
-    "--wb-y": `${shown.y}px`,
-    "--wb-z": shown.z,
-    ...(from && { "--wb-from": from }),
-  } as React.CSSProperties;
+  // Where Scratchpad's dots lie. A named board has none, and writing these on
+  // every move would restyle each of its notes.
+  const dots =
+    scratchpad || !open
+      ? ({
+          "--wb-x": `${shown.x}px`,
+          "--wb-y": `${shown.y}px`,
+          "--wb-z": shown.z,
+          ...(from && { "--wb-from": from }),
+        } as React.CSSProperties)
+      : undefined;
+  const editing = open ? edit.editing : null;
+  // A note that is being written and not yet saved is on the canvas too.
+  const drawn =
+    editing && !editing.id
+      ? [
+          ...list,
+          {
+            id: UNSAVED,
+            board_id: boardId,
+            body: editing.pictures,
+            x: editing.x,
+            y: editing.y,
+            width: 240,
+            color: null,
+            created_at: "",
+          },
+        ]
+      : list;
+  const writer = editing && {
+    id: editing.id ?? UNSAVED,
+    pictures: editing.pictures,
+    text: editing.text,
+    onChange: edit.type,
+    onDone: () => {
+      const id = editing.id;
+      finishWriting();
+      if (!id) return setSelection(NONE);
+      wantFocus.current = true;
+      setFocused(id);
+    },
+  };
+  const count = list.length;
+  const canvasMenu = () =>
+    aimed.ids.length ? (
+      <NoteMenuRows ids={aimed.ids} full actions={noteActions(aimed.ids)} />
+    ) : (
+      <CanvasMenuRows
+        onNew={() => placeAt(aimed.point.x, aimed.point.y)}
+        onPaste={() => void pasteAt(aimed.point)}
+        onSelectAll={selectAll}
+        onZoomIn={() => zoom(shown.z * ZOOM.step)}
+        onZoomOut={() => zoom(shown.z / ZOOM.step)}
+        onActualSize={() => zoom(1)}
+        onFit={fit}
+      />
+    );
+  const aim = (event: React.MouseEvent) => {
+    const at = (element: Element | null) =>
+      element?.closest<HTMLElement>("[data-note]")?.dataset["note"];
+    // A menu opened from the keyboard is aimed at the focused note.
+    const id =
+      at(event.target as Element) ??
+      (event.button === 2 ? undefined : at(document.activeElement));
+    // A menu that moves to stay in the window keeps what it is aimed at.
+    if (menuOpen && !id && event.button !== 2) return;
+    setAimed({
+      ids: !id ? [] : selection.has(id) ? [...selection] : [id],
+      point: point(event),
+    });
+  };
+  const renamed = renaming?.board === boardId ? renaming : null;
   return (
     <div
       ref={frameRef}
       className="main-object-workspace"
+      // ⌘L takes the selected notes, not a hint about selecting text.
+      data-takes-add-to-chat={open && selection.size ? "" : undefined}
       data-tabs-expanded={tabs.expanded ? "" : undefined}
       onFocus={tabs.rememberFocus}
     >
@@ -443,22 +808,62 @@ function Page({ board, onBoard, active, target }: Props) {
         {open ? (
           <PaneHeader
             title={name ?? ""}
-            count={notes.value && <Count>{list.length}</Count>}
+            {...(!scratchpad && {
+              titleEditor: renamed ? (
+                <input
+                  className="wb-name"
+                  aria-label="Board name"
+                  autoFocus
+                  value={renamed.name}
+                  onFocus={(event) => event.target.select()}
+                  onChange={(event) =>
+                    setRenaming({ board: boardId, name: event.target.value })
+                  }
+                  onBlur={saveName}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") saveName();
+                    else if (event.key === "Escape") {
+                      event.stopPropagation();
+                      setRenaming(null);
+                    }
+                  }}
+                />
+              ) : (
+                <h1
+                  data-slot="pane-heading"
+                  onDoubleClick={() =>
+                    setRenaming({ board: boardId, name: name ?? "" })
+                  }
+                >
+                  {name}
+                </h1>
+              ),
+            })}
+            count={notes.value && count > 0 && <Count>{count}</Count>}
             leading={
               <ReturnCrumb
                 origin="Whiteboards"
                 iconOnly={slim}
+                arrowSize={14}
                 onReturn={() => onBoard(null)}
               />
             }
             actions={
               <BoardActions
                 compact={body.w < 620}
-                onSelectAll={selectAll}
-                onCopyLink={copyLink}
                 onStartChat={tabs.startChat}
                 controls={tabs.controls}
-              />
+              >
+                <BoardMenuRows
+                  onRename={
+                    scratchpad
+                      ? undefined
+                      : () => setRenaming({ board: boardId, name: name ?? "" })
+                  }
+                  onSelectAll={selectAll}
+                  onCopy={copyLink}
+                />
+              </BoardActions>
             }
           />
         ) : (
@@ -478,7 +883,11 @@ function Page({ board, onBoard, active, target }: Props) {
                   <DesktopIcon name="MoreHorizontal" />
                 </IconButton>
                 <span className="wb-new">
-                  <Button variant="default" size="sm">
+                  <Button
+                    variant="default"
+                    size="sm"
+                    onClick={() => void newBoard()}
+                  >
                     <DesktopIcon name="Plus" size="inherit" />
                     <span>New board</span>
                   </Button>
@@ -494,11 +903,31 @@ function Page({ board, onBoard, active, target }: Props) {
             pane.current = node;
           }}
           data-size={size}
+          data-plain={(open && !scratchpad) || undefined}
           data-lift={lift ?? undefined}
           data-glide={glide || undefined}
           onFocus={(event) => {
             const note = (event.target as HTMLElement).dataset.note;
             if (note) setFocused(note);
+          }}
+          onDoubleClick={(event) => {
+            const target = event.target as HTMLElement;
+            if (!open || tool !== "select") return;
+            const note = target.closest<HTMLElement>(".wb-canvas [data-note]");
+            if (note) return beginEdit(note.dataset.note!);
+            if (!target.classList.contains("react-flow__pane")) return;
+            const at = point(event);
+            placeAt(at.x - 20, at.y - 22);
+          }}
+          onDragOver={(event) => {
+            if (open && event.dataTransfer.types.includes("Files"))
+              event.preventDefault();
+          }}
+          onDrop={(event) => {
+            if (!open || !event.dataTransfer.files.length) return;
+            if ((event.target as HTMLElement).closest(".wb-writer")) return;
+            event.preventDefault();
+            void putPictures([...event.dataTransfer.files], point(event));
           }}
         >
           <div className="wb-gallery" ref={gallery}>
@@ -514,22 +943,55 @@ function Page({ board, onBoard, active, target }: Props) {
                   aria-label={open ? `${name} notes` : "Scratchpad"}
                 >
                   <ContextMenuTarget
-                    label="Scratchpad actions"
+                    label={
+                      !open
+                        ? "Scratchpad actions"
+                        : aimed.ids.length
+                          ? "Note actions"
+                          : "Board"
+                    }
                     ring="card"
-                    disabled={open}
-                    menu={() => (
-                      <PadMenuRows
-                        onOpen={() => openBoard()}
-                        onCopy={copyLink}
-                      />
-                    )}
+                    onOpenChange={setMenuOpen}
+                    menu={
+                      open
+                        ? canvasMenu
+                        : () => (
+                            <CardMenuRows
+                              onOpen={() => openScratchpad()}
+                              onCopy={copyLink}
+                            />
+                          )
+                    }
                   >
-                    <div className="wb-desk" style={dots}>
+                    <div
+                      className="wb-desk"
+                      style={dots}
+                      onContextMenuCapture={open ? aim : undefined}
+                    >
                       <NoteCanvas
-                        notes={list}
+                        notes={drawn}
                         view={shown}
                         onView={setView}
                         mode={open ? tool : "card"}
+                        aimed={
+                          menuOpen
+                            ? new Set(
+                                aimed.ids.filter((id) => !selection.has(id)),
+                              )
+                            : NONE
+                        }
+                        writer={writer}
+                        onPlace={(event) => {
+                          const at = point(event);
+                          placeAt(at.x - 120, at.y - 22);
+                        }}
+                        onShow={changes.show}
+                        onMoved={changes.commit}
+                        {...(open && {
+                          going,
+                          onOrigin: (chatId: string) =>
+                            tabs.openChat(chatId, "Chat"),
+                        })}
                         selection={selection}
                         onSelection={setSelection}
                         focused={focused}
@@ -538,7 +1000,7 @@ function Page({ board, onBoard, active, target }: Props) {
                         onHeights={(measured) =>
                           setHeights((now) => new Map([...now, ...measured]))
                         }
-                        onOpen={(noteId) => openBoard(noteId ?? undefined)}
+                        onOpen={(noteId) => openScratchpad(noteId ?? undefined)}
                       />
                     </div>
                   </ContextMenuTarget>
@@ -560,8 +1022,8 @@ function Page({ board, onBoard, active, target }: Props) {
                             </DropdownMenuTrigger>
                           </span>
                           <DropdownMenuContent align="end" className="w-64">
-                            <PadMenuRows
-                              onOpen={() => openBoard()}
+                            <CardMenuRows
+                              onOpen={() => openScratchpad()}
                               onCopy={copyLink}
                             />
                           </DropdownMenuContent>
@@ -570,7 +1032,7 @@ function Page({ board, onBoard, active, target }: Props) {
                           label="Open Scratchpad"
                           tooltipLabel="Open"
                           size="icon-compact"
-                          onClick={() => openBoard()}
+                          onClick={() => openScratchpad()}
                         >
                           <DesktopIcon name="Maximize2" />
                         </IconButton>
@@ -591,6 +1053,15 @@ function Page({ board, onBoard, active, target }: Props) {
                         />
                       </div>
                     )}
+                    {previews.value && previews.value.length > 0 && (
+                      <BoardCards
+                        boards={previews.value}
+                        size={size}
+                        onOpen={openNamed}
+                        onRename={renameBoard}
+                        onCopy={copyBoardLink}
+                      />
+                    )}
                   </div>
                 )}
               </>
@@ -605,14 +1076,20 @@ function Page({ board, onBoard, active, target }: Props) {
               slim={slim}
               onZoom={zoom}
               onFit={fit}
-              empty={notes.value?.length === 0}
-              selected={list.filter((note) => selection.has(note.id))}
+              empty={notes.value?.length === 0 && !editing}
+              selected={selected}
+              coloring={coloring}
+              onColoring={setColoring}
+              onColor={(color) => {
+                setColoring(false);
+                editOf([...selection], () => ({ color }));
+              }}
+              actions={noteActions([...selection])}
+              quiet={Boolean(editing)}
               boxes={boxes}
               view={shown}
               size={body}
-              field={
-                scratchpad ? <BoardField input={field} {...written} /> : null
-              }
+              field={<BoardField key={boardId} input={field} {...written} />}
             />
           )}
         </div>
@@ -647,16 +1124,15 @@ function CaptureHint() {
 
 function BoardActions({
   compact,
-  onSelectAll,
-  onCopyLink,
   onStartChat,
   controls,
+  children,
 }: {
   compact: boolean;
-  onSelectAll: () => void;
-  onCopyLink: () => void;
   onStartChat: () => void;
   controls: React.ComponentProps<typeof MainObjectHeaderControls>;
+  /** The ⋯ menu's rows. */
+  children: React.ReactNode;
 }) {
   useStatusLineInset(60);
   return (
@@ -678,7 +1154,7 @@ function BoardActions({
           </Button>
         </span>
       )}
-      <IconButton label="Find on this board" shortcut={["Mod", "F"]}>
+      <IconButton label="Find on this board" shortcut={chordKeys("F")}>
         <DesktopIcon name="Search" />
       </IconButton>
       <IconButton label="Filter by tag">
@@ -691,15 +1167,7 @@ function BoardActions({
           </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-64">
-          <DropdownMenuItem onSelect={onSelectAll}>
-            <DesktopIcon name="SquareMousePointer" size={14} />
-            Select all
-            <DropdownMenuShortcut>⌘A</DropdownMenuShortcut>
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={onCopyLink}>
-            <DesktopIcon name="Link2" size={14} />
-            Copy link
-          </DropdownMenuItem>
+          {children}
         </DropdownMenuContent>
       </DropdownMenu>
       <MainObjectHeaderControls {...controls} />

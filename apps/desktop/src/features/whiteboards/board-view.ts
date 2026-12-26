@@ -17,7 +17,9 @@ export function estimatedHeight(note: Note) {
     else if (line.trim())
       lines += Math.max(1, Math.ceil(line.length / perLine));
   }
-  return (lines ? 24 + lines * 20 : 0) + pictures * 150;
+  return (
+    (lines ? 24 + lines * 20 : 0) + pictures * 150 + (note.author ? 30 : 0)
+  );
 }
 
 export function bounds(boxes: readonly Box[]): Box {
@@ -100,4 +102,30 @@ export function readingOrder(notes: readonly Note[]) {
   return [...notes].sort(
     (a, b) => Math.round((a.y - b.y) / 40) || a.x - b.x || a.y - b.y,
   );
+}
+
+/** How close an edge settles onto a neighbour's while notes are dragged. */
+const SNAP = 5;
+
+/**
+ * Where dragged notes go: as moved, but the first one's left and top edges
+ * settle onto a neighbour's, and the others keep their distance from it.
+ */
+export function snapped(
+  moved: readonly { id: string; x: number; y: number }[],
+  notes: readonly Note[],
+) {
+  const [first] = moved;
+  if (!first) return [];
+  const ids = new Set(moved.map((item) => item.id));
+  const near = notes.filter((note) => !ids.has(note.id));
+  const x = near.find((note) => Math.abs(note.x - first.x) < SNAP)?.x;
+  const y = near.find((note) => Math.abs(note.y - first.y) < SNAP)?.y;
+  const dx = x === undefined ? 0 : x - first.x;
+  const dy = y === undefined ? 0 : y - first.y;
+  return moved.map((item) => ({
+    id: item.id,
+    x: Math.round(item.x + dx),
+    y: Math.round(item.y + dy),
+  }));
 }

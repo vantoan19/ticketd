@@ -240,7 +240,10 @@ async fn shared_notes_go_with_the_words_and_change_nothing_on_the_board() {
     assert!(!text.contains("A later thought"), "{text}");
     f.identify("native-1").await;
     f.end("turn-1").await;
-    let board = f.core().board_notes(ticketd_core::SCRATCHPAD_BOARD_ID).unwrap();
+    let board = f
+        .core()
+        .board_notes(ticketd_core::SCRATCHPAD_BOARD_ID)
+        .unwrap();
     assert_eq!(board.len(), 2);
     assert_eq!(board[0], note);
 }

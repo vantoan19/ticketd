@@ -104,7 +104,9 @@ impl Workspace {
     ) -> Result<(), Error> {
         write_scope::run(&self.connection, |tx| {
             let known: Vec<String> = tx
-                .prepare("SELECT note_id FROM chat_input_notes WHERE request_id = ?1 ORDER BY position")?
+                .prepare(
+                    "SELECT note_id FROM chat_input_notes WHERE request_id = ?1 ORDER BY position",
+                )?
                 .query_map([request_id], |row| row.get(0))?
                 .collect::<Result<_, _>>()?;
             if !known.is_empty() {
@@ -143,8 +145,14 @@ impl Workspace {
         self.read(|workspace| {
             let mut messages: Vec<ChatSharedNotes> = Vec::new();
             let mut last: Option<(String, bool)> = None;
-            for Kept { request_id, note, .. } in kept(&workspace.connection, chat_id)? {
-                if last.as_ref().is_none_or(|(request, _)| *request != request_id) {
+            for Kept {
+                request_id, note, ..
+            } in kept(&workspace.connection, chat_id)?
+            {
+                if last
+                    .as_ref()
+                    .is_none_or(|(request, _)| *request != request_id)
+                {
                     let message =
                         crate::participation::saved_input(&workspace.connection, &request_id)?;
                     last = Some((request_id, message.is_some()));
@@ -163,6 +171,19 @@ impl Workspace {
             }
             Ok(messages)
         })
+    }
+
+    /// The Chats on this device a note went to or came from, the origin first.
+    pub fn note_chats(&self, note_id: &str) -> Result<Vec<String>, Error> {
+        let mut statement = self.connection.prepare(
+            "SELECT chat_id FROM (
+                 SELECT chat_id, 0 AS shared FROM note_chat_origins WHERE note_id = ?1
+                 UNION ALL
+                 SELECT chat_id, rowid FROM chat_input_notes WHERE note_id = ?1
+             ) GROUP BY chat_id ORDER BY min(shared)",
+        )?;
+        let chats = statement.query_map([note_id], |row| row.get(0))?;
+        Ok(chats.collect::<Result<_, _>>()?)
     }
 
     /// What the harness is told about a message's notes, with their pictures;
@@ -187,7 +208,10 @@ impl Workspace {
              Their pictures are attached.",
         );
         let mut pictures = Vec::new();
-        for Kept { board_name, note, .. } in shared {
+        for Kept {
+            board_name, note, ..
+        } in shared
+        {
             text.push_str(&format!(
                 "\n\nNote {} on the board \"{board_name}\" (board {}):\n{}",
                 note.note_id, note.board_id, note.body

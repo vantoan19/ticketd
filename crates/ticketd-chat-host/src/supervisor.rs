@@ -3550,7 +3550,7 @@ impl Supervisor {
                             self.queue_start = None;
                             // Nothing of the person's to send: continue after a limit reset or wake for sub-agents.
                             if !self.continue_prompt_if_due(&chat) {
-                            self.wake_if_due(&chat);
+                                self.wake_if_due(&chat);
                             }
                             return;
                         };
@@ -3591,7 +3591,7 @@ impl Supervisor {
                     self.queue_start = None;
                 }
                 if !self.continue_prompt_if_due(&chat) {
-                self.wake_if_due(&chat);
+                    self.wake_if_due(&chat);
                 }
                 return;
             };
@@ -4830,13 +4830,13 @@ impl Supervisor {
         let origin = origin
             .or_else(|| self.continue_state.take_origin())
             .or_else(|| {
-            self.sub_agents
-                .take_wake_origin()
-                .map(|sub_agent| TurnOrigin {
-                    by: TurnStarter::Ticketd,
-                    sub_agent,
-                })
-        });
+                self.sub_agents
+                    .take_wake_origin()
+                    .map(|sub_agent| TurnOrigin {
+                        by: TurnStarter::Ticketd,
+                        sub_agent,
+                    })
+            });
         runtime.turns.insert(native.0.clone());
         if origin.is_none()
             && let Some(unattended) = &self.unattended
@@ -4945,10 +4945,10 @@ impl Supervisor {
                                 if is_continue {
                                     self.continue_failed(&reason);
                                 } else {
-                                self.wake_failed(&reason);
+                                    self.wake_failed(&reason);
+                                }
                             }
                         }
-                    }
                     }
                     return;
                 }

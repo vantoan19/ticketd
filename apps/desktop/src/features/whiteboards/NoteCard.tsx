@@ -6,6 +6,8 @@ import remarkGfm from "remark-gfm";
 import { boldOnly } from "@/features/markdown/bold-only";
 import { htmlAsText } from "@/features/markdown/html-as-text";
 import { useInlineImage } from "@/features/markdown/use-inline-image";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { HarnessMark } from "@/features/chats/HarnessMark";
 import type { Note } from "./api";
 
 type MdNode = { type: string; value?: string; children?: MdNode[] | undefined };
@@ -87,31 +89,97 @@ const components: Components = {
   ),
 };
 
-/** A note on Scratchpad's desk. Notes are moved and edited on the board. */
+/** The pictures at the top of a note that is being written. */
+export function NotePictures({ markdown }: { markdown: string }) {
+  if (!markdown) return null;
+  return (
+    <ReactMarkdown
+      remarkPlugins={remarkPlugins}
+      components={components}
+      urlTransform={urlTransform}
+    >
+      {markdown}
+    </ReactMarkdown>
+  );
+}
+
+const AUTHORS: Record<string, string> = {
+  codex: "Codex",
+  "claude-code": "Claude Code",
+};
+
+/** A note on the desk or a board; `writer` takes its place while it is written. */
 export function NoteCard({
   note,
   selected,
+  writer,
+  going = false,
+  onOrigin,
 }: {
   note: Note;
   selected: boolean;
+  writer?: React.ReactNode;
+  /** Goes with the next message of the Chat beside the board. */
+  going?: boolean;
+  /** Opens the Chat the note came from, when it is on this computer. */
+  onOrigin?: ((chatId: string) => void) | undefined;
 }) {
   return (
     <article
       className="wb-note"
       data-color={note.color ?? undefined}
       data-selected={selected || undefined}
+      data-editing={writer ? "" : undefined}
       aria-current={selected || undefined}
       style={{ left: note.x, top: note.y, width: note.width }}
     >
       <div className="wb-md">
-        <ReactMarkdown
-          remarkPlugins={remarkPlugins}
-          components={components}
-          urlTransform={urlTransform}
-        >
-          {note.body}
-        </ReactMarkdown>
+        {writer ?? (
+          <ReactMarkdown
+            remarkPlugins={remarkPlugins}
+            components={components}
+            urlTransform={urlTransform}
+          >
+            {note.body}
+          </ReactMarkdown>
+        )}
       </div>
+      {note.author && (
+        <footer className="wb-note-foot">
+          {note.chat_id && onOrigin ? (
+            <button
+              type="button"
+              className="wb-by nodrag nopan"
+              onClick={() => onOrigin(note.chat_id!)}
+            >
+              <HarnessMark
+                harness={note.author}
+                name={AUTHORS[note.author] ?? note.author}
+                decorative
+              />
+              {AUTHORS[note.author] ?? note.author}
+            </button>
+          ) : (
+            <span className="wb-by">
+              <HarnessMark
+                harness={note.author}
+                name={AUTHORS[note.author] ?? note.author}
+                decorative
+              />
+              {AUTHORS[note.author] ?? note.author}
+            </span>
+          )}
+        </footer>
+      )}
+      {going && (
+        <i
+          className="wb-going"
+          role="img"
+          aria-label="Goes with your next message"
+        >
+          <DesktopIcon name="MessageSquare" size={12} />
+        </i>
+      )}
     </article>
   );
 }

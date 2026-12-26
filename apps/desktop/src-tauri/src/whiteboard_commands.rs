@@ -1,5 +1,7 @@
 use crate::{BridgeFailure, open_workspace};
-use ticketd_core::{Board, ChatSharedNotes, Note, WriteRequest, WriteResult};
+use ticketd_core::{
+    Board, BoardPreview, ChatSharedNotes, NewNote, Note, NoteChange, WriteRequest, WriteResult,
+};
 
 #[tauri::command]
 fn list_boards() -> Result<Vec<Board>, BridgeFailure> {
@@ -23,21 +25,17 @@ fn show_note(id: String) -> Result<Note, BridgeFailure> {
 }
 
 #[tauri::command]
-fn chat_shared_notes(chat_id: String) -> Result<Vec<ChatSharedNotes>, BridgeFailure> {
+fn note_chats(note_id: String) -> Result<Vec<String>, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.chat_shared_notes(&chat_id))
+        .and_then(|w| w.note_chats(&note_id))
         .map_err(BridgeFailure::from)
 }
 
 #[tauri::command]
-fn create_note(body: String, request_id: String) -> Result<Note, BridgeFailure> {
-    match open_workspace()
-        .and_then(|mut w| w.write(Some(&request_id), WriteRequest::CreateNote { body }))
-        .map_err(BridgeFailure::from)?
-    {
-        WriteResult::Note(note) => Ok(note),
-        _ => Err("Unexpected note creation result".into()),
-    }
+fn chat_shared_notes(chat_id: String) -> Result<Vec<ChatSharedNotes>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.chat_shared_notes(&chat_id))
+        .map_err(BridgeFailure::from)
 }
 
 #[tauri::command]
@@ -57,11 +55,68 @@ fn set_note_withdrawn(
         .map_err(BridgeFailure::from)
 }
 
+#[tauri::command]
+fn list_board_previews() -> Result<Vec<BoardPreview>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.board_previews())
+        .map_err(BridgeFailure::from)
+}
+
+/// Every change to boards and notes goes through the retry-safe write seam.
+fn write(request_id: &str, request: WriteRequest) -> Result<WriteResult, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| w.write(Some(request_id), request))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn create_board(name: String, request_id: String) -> Result<Board, BridgeFailure> {
+    match write(&request_id, WriteRequest::CreateBoard { name })? {
+        WriteResult::Board(board) => Ok(board),
+        _ => Err("Unexpected board creation result".into()),
+    }
+}
+
+#[tauri::command]
+fn rename_board(id: String, name: String, request_id: String) -> Result<(), BridgeFailure> {
+    write(&request_id, WriteRequest::RenameBoard { id, name }).map(drop)
+}
+
+#[tauri::command]
+fn add_note(board_id: String, note: NewNote, request_id: String) -> Result<Note, BridgeFailure> {
+    match write(&request_id, WriteRequest::AddNote { board_id, note })? {
+        WriteResult::Note(note) => Ok(note),
+        _ => Err("Unexpected note creation result".into()),
+    }
+}
+
+#[tauri::command]
+fn change_notes(changes: Vec<NoteChange>, request_id: String) -> Result<Vec<Note>, BridgeFailure> {
+    match write(&request_id, WriteRequest::ChangeNotes { changes })? {
+        WriteResult::Notes(notes) => Ok(notes),
+        _ => Err("Unexpected note change result".into()),
+    }
+}
+
+#[tauri::command]
+fn duplicate_notes(ids: Vec<String>, request_id: String) -> Result<Vec<Note>, BridgeFailure> {
+    match write(&request_id, WriteRequest::DuplicateNotes { ids })? {
+        WriteResult::Notes(notes) => Ok(notes),
+        _ => Err("Unexpected note copy result".into()),
+    }
+}
+
 command_family![
     list_boards: blocking,
     board_notes: blocking,
     show_note: blocking,
     chat_shared_notes: blocking,
-    create_note: blocking,
+    note_chats: blocking,
     set_note_withdrawn: blocking,
+    list_board_previews: blocking,
+    create_board: blocking,
+    rename_board: blocking,
+    add_note: blocking,
+    change_notes: blocking,
+    duplicate_notes: blocking,
 ];

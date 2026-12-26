@@ -4,8 +4,9 @@ import {
   type ComponentProps,
   type RefObject,
 } from "react";
-import { startChatTab } from "@/features/chats/chat-tab";
+import { openChatTab, startChatTab } from "@/features/chats/chat-tab";
 import { useChatClient } from "@/features/chats/client";
+import { draftOf } from "@/features/chats/drafts";
 import { useChatList } from "@/features/chats/use-chats";
 import { MainObjectTabsPanel } from "@/features/tabs/MainObjectTabsPanel";
 import { MainObjectHeaderControls } from "@/features/tabs/MainObjectWorkspace";
@@ -16,6 +17,9 @@ import {
 import { clampTabsPanelWidth } from "@/features/tabs/tabs-storage";
 import { useRecordTabsLayout } from "@/features/tabs/use-record-tabs-layout";
 import "./board-tabs.css";
+
+const NONE_GOING: string[] = [];
+const unchanging = () => () => {};
 
 /**
  * The Tabs beside an open board, which hold its Chats. Each board keeps its own
@@ -78,7 +82,43 @@ export function useBoardTabs({
     tabsRunningTerminal: busy,
     onToggleTabs: layout.togglePanel,
   };
+  const chatTabs = snapshot.open.filter((tab) => tab.kind === "chat");
+  // The Chat on screen beside the board, or the one opened last.
+  const current =
+    chatTabs.find((tab) => tab.key === snapshot.active) ?? chatTabs.at(-1);
+  const draft = current ? draftOf(client, current.chatId) : null;
+  const going = useSyncExternalStore(
+    draft?.subscribe ?? unchanging,
+    () => draft?.snapshot().notes ?? NONE_GOING,
+  );
+  /** Opens a Chat beside the board and puts the caret in its message box. */
+  const openChat = (chatId: string, title: string) => {
+    openChatTab(store, chatId, title);
+    layout.openPanel();
+  };
+  const share = (ids: readonly string[]) => {
+    let chatId = current?.chatId;
+    if (current) openChat(current.chatId, current.title);
+    else {
+      startChatTab(client, store);
+      layout.openPanel();
+      const started = store.snapshot().open.find((tab) => tab.kind === "chat");
+      chatId = started?.kind === "chat" ? started.chatId : undefined;
+    }
+    if (chatId) draftOf(client, chatId).addNotes([...ids]);
+    setTimeout(() =>
+      document
+        .querySelector<HTMLTextAreaElement>(
+          "[data-tabs-panel] .chat-composer textarea",
+        )
+        ?.focus({ preventScroll: true }),
+    );
+  };
+
   return {
+    going,
+    share,
+    openChat,
     expanded: layout.expanded,
     rememberFocus: layout.rememberFocus,
     controls,

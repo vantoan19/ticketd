@@ -1,9 +1,9 @@
-import { useEffect, useState, type SVGProps } from "react";
+import { useContext, useEffect, useState, type SVGProps } from "react";
 import { IconButton } from "@/components/ui/icon-button";
-import { ChevronDown, ChevronUp, X } from "@/lib/icons";
-import type { ChatClient, ChatSharedNotes } from "@/features/chats/client";
+import { BoardChatContext } from "@/features/chats/board-chat";
+import { ChevronDown, ChevronRight, X } from "@/lib/icons";
+import type { ChatSharedNotes } from "@/features/chats/client";
 import { boardsRead, noteRead } from "@/features/whiteboards/api";
-import { useWorkspaceChange } from "@/lib/workspace-change";
 import { useRead } from "@/lib/workspace-reads";
 import "./shared-notes.css";
 
@@ -21,27 +21,6 @@ const plain = (body: string) =>
 
 const firstLine = (body: string) =>
   body.split("\n").map(plain).find(Boolean) ?? "Image";
-
-/** The notes each message of a Chat shared. */
-export function useSharedNotes(
-  client: ChatClient,
-  id: string,
-  messages: string,
-) {
-  const change = useWorkspaceChange();
-  const [read, setRead] = useState<{ id: string; shared: ChatSharedNotes[] }>();
-  useEffect(() => {
-    let current = true;
-    client.sharedNotes?.(id).then(
-      (shared) => current && setRead({ id, shared }),
-      () => {},
-    );
-    return () => {
-      current = false;
-    };
-  }, [client, id, messages, change]);
-  return read?.id === id ? read.shared : undefined;
-}
 
 function NoteIcon(props: SVGProps<SVGSVGElement>) {
   return (
@@ -71,6 +50,7 @@ function TrayNote({
   onRemove: (id: string) => void;
 }) {
   const note = useRead(noteRead, id);
+  const beside = useContext(BoardChatContext);
   const boards = useRead(boardsRead, null);
   const gone = Boolean(
     note.failure ||
@@ -91,7 +71,17 @@ function TrayNote({
       >
         <NoteIcon />
       </span>
-      <span className="chat-notes-text">{firstLine(note.value.body)}</span>
+      {beside ? (
+        <button
+          type="button"
+          className="chat-notes-text"
+          onClick={() => beside.show(id)}
+        >
+          {firstLine(note.value.body)}
+        </button>
+      ) : (
+        <span className="chat-notes-text">{firstLine(note.value.body)}</span>
+      )}
       <IconButton
         type="button"
         size="icon-row-action"
@@ -129,6 +119,7 @@ export function ComposerNotes({
 /** The notes a sent message shared, folded to their number. */
 export function SentNotes({ notes }: { notes: ChatSharedNotes["notes"] }) {
   const [open, setOpen] = useState(false);
+  const beside = useContext(BoardChatContext);
   return (
     <>
       <button
@@ -139,14 +130,26 @@ export function SentNotes({ notes }: { notes: ChatSharedNotes["notes"] }) {
       >
         <NoteIcon />
         {notes.length === 1 ? "1 note" : `${notes.length} notes`}
-        {open ? <ChevronUp aria-hidden /> : <ChevronDown aria-hidden />}
+        {open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
       </button>
       {open && (
         <div className="chat-note-snapshots">
           {notes.map((note) => (
             <div key={note.note_id} data-color={note.color ?? undefined}>
               {plain(note.body) || "Image"}
-              {note.changed && <small>Edited since</small>}
+              {note.changed && (
+                <small>
+                  Edited since
+                  {beside && (
+                    <button
+                      type="button"
+                      onClick={() => beside.show(note.note_id)}
+                    >
+                      Show note
+                    </button>
+                  )}
+                </small>
+              )}
               {note.gone && <small>In Trash</small>}
             </div>
           ))}

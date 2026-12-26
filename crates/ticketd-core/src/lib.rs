@@ -118,7 +118,10 @@ pub use documents::{
     DocumentSummary, DocumentTicketContext,
 };
 pub use whiteboard_chat::{ChatSharedNotes, SharedNote};
-pub use whiteboards::{Board, NOTE_WIDTH, Note, SCRATCHPAD_BOARD_ID};
+pub use whiteboards::{
+    Board, BoardPreview, NOTE_WIDTH, NewNote, Note, NoteChange, NoteSource, Place, PreviewNote,
+    SCRATCHPAD_BOARD_ID,
+};
 mod duplicates;
 pub use duplicates::{
     DependencyChoice, DependencyDecision, DependencyEdge, DuplicateDependencyPreview,
@@ -789,6 +792,10 @@ pub enum Error {
     EmptyTitle,
     #[error("a note needs text or a picture")]
     EmptyNote,
+    #[error("this note changed while you were writing")]
+    NoteChanged,
+    #[error("{0} is not a note color")]
+    UnknownNoteColor(String),
     #[error("note not found: {0}")]
     NoteNotFound(String),
     #[error("board not found: {0}")]

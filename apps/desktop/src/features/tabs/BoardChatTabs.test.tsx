@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
-import {
-  cleanup,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useSyncExternalStore } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -14,6 +8,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatTabStage } from "@/features/chats/ChatTabStage";
 import { ChatClientContext } from "@/features/chats/client";
+import { draftOf } from "@/features/chats/drafts";
+import { renderWithReads } from "@/test/render-with-reads";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import { MainObjectTabsPanel } from "./MainObjectTabsPanel";
 import { MainObjectTabsProvider } from "./MainObjectTabsProvider";
@@ -23,7 +19,11 @@ import {
   type OwnerTabs,
 } from "./owner-tabs";
 
-const bridge = vi.hoisted(() => ({ invoke: vi.fn(async () => null) }));
+const bridge = vi.hoisted(() => ({
+  invoke: vi.fn<(command: string, args?: unknown) => Promise<unknown>>(
+    async () => null,
+  ),
+}));
 vi.mock("@tauri-apps/api/core", () => bridge);
 Element.prototype.scrollIntoView = () => {};
 Element.prototype.hasPointerCapture = () => false;
@@ -70,7 +70,7 @@ function setup(
 ) {
   const registry = createOwnerTabsRegistry();
   const store = registry.forOwner(owner);
-  render(
+  renderWithReads(
     <TooltipProvider>
       <ChatClientContext value={client}>
         <ChatProvider>
@@ -84,6 +84,7 @@ function setup(
                       tab={tab}
                       store={store}
                       boardName="Spring collection"
+                      {...(owner.kind === "board" && { boardId: owner.id })}
                     />
                   ) : null,
               },
@@ -199,6 +200,51 @@ describe("Chat tabs beside a board", () => {
         .getByRole("menuitem", { name: "Copy link" })
         .getAttribute("aria-disabled"),
     ).toBe("true");
+  });
+
+  test("the listed notes go with the next message, and only those", async () => {
+    const user = userEvent.setup();
+    const note = (id: string, body: string) => ({
+      id,
+      board_id: "b1",
+      body,
+      x: 0,
+      y: 0,
+      width: 240,
+      color: null,
+      created_at: "",
+    });
+    bridge.invoke.mockImplementation(async (command, args) => {
+      if (command === "list_boards")
+        return [{ id: "b1", name: "Spring collection", created_at: "" }];
+      const { id } = (args ?? {}) as { id?: string };
+      if (command === "show_note") return note(id!, `**Note** ${id}`);
+      return null;
+    });
+    const client = existing();
+    const send = vi.spyOn(client, "send");
+    const { store } = setup(client);
+    draftOf(client, "c1").addNotes(["n1", "n2"]);
+    store.open({ kind: "chat", chatId: "c1", title: "Launch order" });
+
+    const tray = await screen.findByRole("group", {
+      name: "Goes with your next message",
+    });
+    expect(await within(tray).findByText("Note n2")).toBeTruthy();
+    await user.click(
+      within(tray).getAllByRole("button", { name: "Leave this note out" })[0]!,
+    );
+    await user.type(
+      screen.getByRole("textbox", { name: /message/i }),
+      "These?{Enter}",
+    );
+    await waitFor(() => expect(send).toHaveBeenCalled());
+    expect(send.mock.calls[0]![7]).toEqual(["n2"]);
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("group", { name: "Goes with your next message" }),
+      ).toBeNull(),
+    );
   });
 
   test("a ticket's + offers no Chat", async () => {

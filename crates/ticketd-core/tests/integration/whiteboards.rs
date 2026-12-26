@@ -2,7 +2,8 @@
 #![allow(clippy::unwrap_used)] // Setup that fails must fail the test.
 
 use ticketd_core::{
-    Error, NewChat, SCRATCHPAD_BOARD_ID, SyncKind, SyncValue, Workspace, WriteRequest, WriteResult,
+    Error, NewChat, NewNote, NoteChange, NoteSource, Place, SCRATCHPAD_BOARD_ID, SyncKind,
+    SyncValue, Workspace, WriteRequest, WriteResult,
 };
 
 use crate::support::sync_desks::Devices;
@@ -313,7 +314,10 @@ fn a_message_keeps_its_notes_as_they_were_and_says_when_one_is_gone() {
             |_, _| true,
         )
         .unwrap();
-    let picture = format!("![tide.png]({})", workspace.attachment_uri(&file.id).unwrap());
+    let picture = format!(
+        "![tide.png]({})",
+        workspace.attachment_uri(&file.id).unwrap()
+    );
     let first = workspace.create_note("Sample pack").unwrap();
     let second = workspace.create_note(&picture).unwrap();
     let chat_id = chat(&mut workspace);
@@ -339,7 +343,10 @@ fn a_message_keeps_its_notes_as_they_were_and_says_when_one_is_gone() {
         .collect();
     assert_eq!(
         kept,
-        [("Sample pack", false, false), (picture.as_str(), false, true)]
+        [
+            ("Sample pack", false, false),
+            (picture.as_str(), false, true)
+        ]
     );
     // The snapshot alone keeps the picture in use.
     assert!(
@@ -365,4 +372,280 @@ fn a_message_without_notes_tells_the_harness_nothing_more() {
             .is_none()
     );
     assert!(workspace.chat_shared_notes(&chat_id).unwrap().is_empty());
+}
+
+fn add(workspace: &mut Workspace, board: &str, body: &str, place: Place) -> ticketd_core::Note {
+    workspace
+        .add_note(
+            board,
+            NewNote {
+                body: body.into(),
+                place,
+                from: None,
+            },
+        )
+        .unwrap()
+}
+
+fn next(after: Option<&str>) -> Place {
+    Place::Free {
+        after: after.map(str::to_owned),
+        view_width: Some(1200),
+    }
+}
+
+#[test]
+fn a_named_board_fills_in_reading_order_and_moves_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = workspace(&directory);
+    let board = workspace.create_board("  Spring collection ").unwrap();
+    assert_eq!(board.name, "Spring collection");
+    assert!(matches!(
+        workspace.create_board(" "),
+        Err(Error::EmptyTitle)
+    ));
+
+    let placed = add(
+        &mut workspace,
+        &board.id,
+        "Kept",
+        Place::At { x: 84, y: 64 },
+    );
+    let mut last = None;
+    let mut seats = Vec::new();
+    for body in ["One", "Two", "Three", "Four"] {
+        let note = add(&mut workspace, &board.id, body, next(last.as_deref()));
+        seats.push((note.x, note.y));
+        last = Some(note.id);
+    }
+    // The first free place, then each after the one before it.
+    assert_eq!(seats, [(348, 64), (612, 64), (876, 64), (84, 128)]);
+    assert_eq!(workspace.show_note(&placed.id).unwrap(), placed);
+
+    // A narrow view keeps to the columns that fit in it.
+    let narrow = add(
+        &mut workspace,
+        &board.id,
+        "Narrow",
+        Place::Free {
+            after: None,
+            view_width: Some(400),
+        },
+    );
+    assert_eq!(narrow.x, 84);
+    assert!(narrow.y > 128);
+
+    // Quick Capture's note still goes to Scratchpad.
+    assert_eq!(
+        workspace.create_note("From outside").unwrap().board_id,
+        SCRATCHPAD_BOARD_ID
+    );
+    assert!(matches!(
+        workspace.add_note(
+            "missing",
+            NewNote {
+                body: "x".into(),
+                place: next(None),
+                from: None,
+            }
+        ),
+        Err(Error::BoardNotFound(_))
+    ));
+}
+
+#[test]
+fn notes_change_together_or_not_at_all() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = workspace(&directory);
+    let first = workspace.create_note("First").unwrap();
+    let second = workspace.create_note("Second").unwrap();
+    let change = |id: &str| NoteChange {
+        id: id.into(),
+        ..NoteChange::default()
+    };
+
+    let changed = workspace
+        .change_notes(vec![
+            NoteChange {
+                x: Some(900),
+                width: Some(2000),
+                color: Some("teal".into()),
+                ..change(&first.id)
+            },
+            NoteChange {
+                body: Some("Rewritten\n".into()),
+                was: Some("Second".into()),
+                ..change(&second.id)
+            },
+        ])
+        .unwrap();
+    assert_eq!(
+        (changed[0].x, changed[0].width, changed[0].color.as_deref()),
+        (900, 560, Some("teal"))
+    );
+    assert_eq!(changed[1].body, "Rewritten");
+
+    // Text that moved on is not overwritten, and nothing else in the batch applies.
+    for refused in [
+        NoteChange {
+            body: Some("Mine".into()),
+            was: Some("Second".into()),
+            ..change(&second.id)
+        },
+        NoteChange {
+            body: Some("  ".into()),
+            ..change(&second.id)
+        },
+        NoteChange {
+            color: Some("pink".into()),
+            ..change(&second.id)
+        },
+    ] {
+        workspace
+            .change_notes(vec![
+                NoteChange {
+                    color: Some(String::new()),
+                    ..change(&first.id)
+                },
+                refused,
+            ])
+            .unwrap_err();
+    }
+    assert_eq!(
+        workspace.show_note(&first.id).unwrap().color.as_deref(),
+        Some("teal")
+    );
+
+    let copies = workspace
+        .duplicate_notes(&[first.id.clone(), second.id.clone()])
+        .unwrap();
+    assert_eq!(
+        (copies[0].x, copies[0].y, copies[0].width),
+        (920, first.y + 20, 560)
+    );
+    assert_eq!(copies[0].color.as_deref(), Some("teal"));
+    assert_eq!(copies[1].body, "Rewritten");
+    assert_eq!(workspace.board_notes(SCRATCHPAD_BOARD_ID).unwrap().len(), 4);
+}
+
+#[test]
+fn board_previews_carry_no_more_text_than_a_card_shows() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = workspace(&directory);
+    let empty = workspace.create_board("Autumn ideas").unwrap();
+    let full = workspace.create_board("Spring collection").unwrap();
+    let body = format!(
+        "![Boats](ticketd://attachment/w/a)\n\n{}",
+        "long thought ".repeat(500)
+    );
+    add(&mut workspace, &full.id, &body, Place::At { x: 100, y: 50 });
+    for y in 1..500 {
+        add(
+            &mut workspace,
+            &full.id,
+            "More",
+            Place::At { x: 84, y: y * 200 },
+        );
+    }
+
+    let previews = workspace.board_previews().unwrap();
+    assert_eq!(
+        previews.iter().map(|p| &p.board.id).collect::<Vec<_>>(),
+        [&empty.id, &full.id]
+    );
+    assert_eq!(previews[0].count, 0);
+    let card = &previews[1];
+    assert_eq!(
+        (card.count, card.left, card.top, card.width),
+        (500, 84, 50, 256)
+    );
+    // Only what a card can show comes back, and only the start of each text.
+    assert!(card.notes.len() < 10);
+    assert_eq!(
+        card.notes[0].picture.as_deref(),
+        Some("ticketd://attachment/w/a")
+    );
+    assert!(card.notes[0].text.starts_with("long thought"));
+    assert!(
+        card.notes
+            .iter()
+            .all(|note| note.text.chars().count() <= 200)
+    );
+    assert!(!card.changed_at.is_empty());
+}
+
+#[test]
+fn a_named_board_and_its_arranged_notes_reach_the_other_desktop_and_a_backup() {
+    let mut devices = Devices::new(&["Desk A", "Desk B"]);
+    let board = devices.workspaces[0].create_board("Gift wrapping").unwrap();
+    let note = add(&mut devices.workspaces[0], &board.id, "Ribbon", next(None));
+    settle(&mut devices);
+    devices.workspaces[0]
+        .rename_board(&board.id, "Wrapping")
+        .unwrap();
+    devices.workspaces[0]
+        .change_notes(vec![NoteChange {
+            id: note.id.clone(),
+            y: Some(300),
+            width: Some(320),
+            color: Some("red".into()),
+            ..NoteChange::default()
+        }])
+        .unwrap();
+    settle(&mut devices);
+
+    let other = &mut devices.workspaces[1];
+    assert_eq!(other.boards().unwrap()[1].name, "Wrapping");
+    let arrived = other.show_note(&note.id).unwrap();
+    assert_eq!((arrived.y, arrived.width), (300, 320));
+    assert_eq!(arrived.color.as_deref(), Some("red"));
+
+    let directory = tempfile::tempdir().unwrap();
+    let backup = directory.path().join("backup.ticketd");
+    other.backup(&backup).unwrap();
+    let path = directory.path().join("restored.sqlite");
+    Workspace::restore(&path, &backup).unwrap();
+    let restored = Workspace::open(&path).unwrap();
+    assert_eq!(restored.boards().unwrap(), other.boards().unwrap());
+    assert_eq!(restored.board_notes(&board.id).unwrap(), [arrived]);
+}
+
+#[test]
+fn a_note_kept_from_an_answer_names_its_writer_everywhere_and_its_chat_only_here() {
+    let mut devices = Devices::new(&["Desk A", "Desk B"]);
+    let chat_id = chat(&mut devices.workspaces[0]);
+    let kept = devices.workspaces[0]
+        .add_note(
+            SCRATCHPAD_BOARD_ID,
+            NewNote {
+                body: "Three papers".into(),
+                place: next(None),
+                from: Some(NoteSource {
+                    author: "codex".into(),
+                    chat_id: chat_id.clone(),
+                }),
+            },
+        )
+        .unwrap();
+    assert_eq!(kept.author.as_deref(), Some("codex"));
+    assert_eq!(kept.chat_id.as_deref(), Some(chat_id.as_str()));
+    // The Chats it was shared with join the one it came from.
+    let other = chat(&mut devices.workspaces[0]);
+    say(&mut devices.workspaces[0], &other, "send-1", &[&kept.id]);
+    assert_eq!(
+        devices.workspaces[0].note_chats(&kept.id).unwrap(),
+        [chat_id, other]
+    );
+
+    settle(&mut devices);
+
+    let arrived = devices.workspaces[1].show_note(&kept.id).unwrap();
+    assert_eq!(arrived.author.as_deref(), Some("codex"));
+    assert_eq!(arrived.chat_id, None);
+    assert!(
+        devices.workspaces[1]
+            .note_chats(&kept.id)
+            .unwrap()
+            .is_empty()
+    );
 }
