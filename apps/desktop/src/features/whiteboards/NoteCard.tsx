@@ -1,35 +1,91 @@
-import { Fragment } from "react";
-import { cn } from "cn";
+import ReactMarkdown, {
+  defaultUrlTransform,
+  type Components,
+} from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { boldOnly } from "@/features/markdown/bold-only";
+import { htmlAsText } from "@/features/markdown/html-as-text";
 import { useInlineImage } from "@/features/markdown/use-inline-image";
 import type { Note } from "./api";
-import { noteBlocks, type Picture, type Run } from "./note-blocks";
 
-const RUN_TAGS = { text: null, bold: "b", link: "u", code: "code" } as const;
+type MdNode = { type: string; value?: string; children?: MdNode[] | undefined };
 
-function runs(line: readonly Run[]) {
-  return line.map((run, index) => {
-    const Tag = RUN_TAGS[run.kind];
-    return Tag ? (
-      <Tag key={index}>{run.text}</Tag>
-    ) : (
-      <Fragment key={index}>{run.text}</Fragment>
-    );
-  });
+/** A note's pictures lie on top of its card, wherever they were written. */
+function picturesOnTop() {
+  return (tree: MdNode) => {
+    const pictures: MdNode[] = [];
+    const lift = (node: MdNode): boolean => {
+      if (node.type === "image") {
+        pictures.push(node);
+        return false;
+      }
+      if (!node.children?.length) return true;
+      node.children = node.children.filter(lift);
+      // What held only a picture goes with it; a table keeps its empty cells.
+      return node.type === "tableCell" || node.children.length > 0;
+    };
+    lift(tree);
+    tree.children = [...pictures, ...(tree.children ?? [])];
+  };
 }
 
-function NotePicture({ picture, solo }: { picture: Picture; solo: boolean }) {
-  const { url } = useInlineImage(picture.uri);
+/** Each written line is its own block, as Quick Capture's field shows it. */
+function writtenLines() {
+  const split = (node: MdNode): MdNode[] => {
+    if (node.type === "blockquote")
+      node.children = node.children?.flatMap(split);
+    if (node.type !== "paragraph") return [node];
+    let line: MdNode[] = [];
+    const lines = [line];
+    for (const child of node.children ?? []) {
+      const parts =
+        child.type === "text" ? (child.value ?? "").split("\n") : null;
+      if (child.type === "break") lines.push((line = []));
+      else if (!parts) line.push(child);
+      else
+        parts.forEach((value, index) => {
+          if (index) lines.push((line = []));
+          if (value) line.push({ type: "text", value });
+        });
+    }
+    return lines.map((children) => ({ type: "paragraph", children }));
+  };
+  return (tree: MdNode) => {
+    tree.children = tree.children?.flatMap(split);
+  };
+}
+
+const remarkPlugins = [
+  remarkGfm,
+  htmlAsText,
+  picturesOnTop,
+  writtenLines,
+  boldOnly,
+];
+const urlTransform = (url: string) =>
+  url.startsWith("ticketd:") ? url : defaultUrlTransform(url);
+
+function NotePicture({ uri, alt }: { uri: string; alt: string }) {
+  const { url } = useInlineImage(uri);
   return url ? (
-    <img
-      className={cn("wb-shot", solo && "wb-shot-solo")}
-      src={url}
-      alt={picture.alt}
-    />
+    <img className="wb-shot" src={url} alt={alt} />
   ) : (
     // The picture's place while it loads or when this device does not hold it.
-    <span className={cn("wb-shot", solo && "wb-shot-solo")}>{picture.alt}</span>
+    <span className="wb-shot">{alt}</span>
   );
 }
+
+const components: Components = {
+  img: ({ src, alt }) => (
+    <NotePicture uri={String(src ?? "")} alt={alt ?? ""} />
+  ),
+  // Drawn as a link but not one: a click on the card belongs to the note.
+  a: ({ href, children }) => (
+    <u>
+      {String(children) === href ? href.replace(/^https?:\/\//, "") : children}
+    </u>
+  ),
+};
 
 /** A note on Scratchpad's desk. Notes are moved and edited on the board. */
 export function NoteCard({
@@ -39,7 +95,6 @@ export function NoteCard({
   note: Note;
   selected: boolean;
 }) {
-  const { pictures, blocks } = noteBlocks(note.body);
   return (
     <article
       className="wb-note"
@@ -48,19 +103,14 @@ export function NoteCard({
       aria-current={selected || undefined}
       style={{ left: note.x, top: note.y, width: note.width }}
     >
-      {pictures.map((picture, index) => (
-        <NotePicture
-          key={index}
-          picture={picture}
-          solo={!blocks.length && pictures.length === 1}
-        />
-      ))}
       <div className="wb-md">
-        {blocks.map((block, index) => (
-          <div key={index} className={`wb-${block.kind}`}>
-            {runs(block.runs)}
-          </div>
-        ))}
+        <ReactMarkdown
+          remarkPlugins={remarkPlugins}
+          components={components}
+          urlTransform={urlTransform}
+        >
+          {note.body}
+        </ReactMarkdown>
       </div>
     </article>
   );
