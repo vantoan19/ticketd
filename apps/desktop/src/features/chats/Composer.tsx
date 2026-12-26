@@ -540,12 +540,12 @@ export function Composer({
               event.key === "ArrowUp" &&
               onArrowUpFromEmpty &&
               text === "" &&
-            items.length === 0 &&
-            !busy &&
-            !event.shiftKey &&
-            !event.metaKey &&
-            !event.ctrlKey &&
-            !event.altKey
+              items.length === 0 &&
+              !busy &&
+              !event.shiftKey &&
+              !event.metaKey &&
+              !event.ctrlKey &&
+              !event.altKey
             ) {
               event.preventDefault();
               onArrowUpFromEmpty();
@@ -688,39 +688,39 @@ export function Composer({
               </>
             )}
             {onStop && (
-            <Tooltip
-              content={stopLabel}
-              fallbackSide="bottom"
+              <Tooltip
+                content={stopLabel}
+                fallbackSide="bottom"
                 {...(stopKey && { shortcut: "Esc" })}
-            >
-              <Button
-                type="button"
-                variant={replaceQueueWithStop ? "secondary" : "ghost"}
-                size="compact"
-                aria-label={stopLabel}
-                {...(stopKey && { "aria-keyshortcuts": "Escape" })}
-                disabled={stopping}
-                onClick={onStop}
               >
-                {/* Filled and small, the stop sign does not read as a checkbox. */}
-                <Square
-                  className="chat-stop-mark"
-                  fill="currentColor"
-                  aria-hidden
-                />
-                Stop
-              </Button>
-            </Tooltip>
+                <Button
+                  type="button"
+                  variant={replaceQueueWithStop ? "secondary" : "ghost"}
+                  size="compact"
+                  aria-label={stopLabel}
+                  {...(stopKey && { "aria-keyshortcuts": "Escape" })}
+                  disabled={stopping}
+                  onClick={onStop}
+                >
+                  {/* Filled and small, the stop sign does not read as a checkbox. */}
+                  <Square
+                    className="chat-stop-mark"
+                    fill="currentColor"
+                    aria-hidden
+                  />
+                  Stop
+                </Button>
+              </Tooltip>
             )}
-          {!replaceQueueWithStop && (
-            <SendButton
-              controls={state}
-              busy={busy}
-              iconOnly={Boolean(homeAgentId)}
-              onSteer={() => submit(onSend)}
-              onQueue={submitQueue}
-            />
-          )}
+            {!replaceQueueWithStop && (
+              <SendButton
+                controls={state}
+                busy={busy}
+                iconOnly={Boolean(homeAgentId)}
+                onSteer={() => submit(onSend)}
+                onQueue={submitQueue}
+              />
+            )}
           </div>
         </div>
       </form>

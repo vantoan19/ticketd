@@ -660,7 +660,7 @@ export function NewChat({
         });
       }
     });
-    };
+  };
   // The last pick for this harness target while it still offers it, else its
   // listed defaults: what the picker shows is what the first turn runs on.
   const targetKey = pickedHarness
@@ -1486,20 +1486,20 @@ export function NewChat({
               )}
               {usageView &&
                 (codex ? (
-                <UsageDialog
-                  system={harness}
-                  accounts={accounts}
-                  usage={usage}
-                  model={usageModel}
-                  view={usageView}
-                  onView={setUsageView}
-                  returnFocus={accountButton}
-                  resolveReturnFocus={() =>
-                    detailsOpener.current?.isConnected
-                      ? detailsOpener.current
-                      : null
-                  }
-                />
+                  <UsageDialog
+                    system={harness}
+                    accounts={accounts}
+                    usage={usage}
+                    model={usageModel}
+                    view={usageView}
+                    onView={setUsageView}
+                    returnFocus={accountButton}
+                    resolveReturnFocus={() =>
+                      detailsOpener.current?.isConnected
+                        ? detailsOpener.current
+                        : null
+                    }
+                  />
                 ) : (
                   harness && (
                     <UsageDialog

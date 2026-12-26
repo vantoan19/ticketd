@@ -383,25 +383,25 @@ export function ProblemNotice({
     canContinue
       ? ["check"]
       : notice.actions.filter(
-    (action): action is "help" | "copy-command" | "discard" =>
-      (action === "copy-command" && !hasCommandBox) ||
-      action === "discard" ||
-      (action === "help" && Boolean(problem.help_url)),
-  );
+          (action): action is "help" | "copy-command" | "discard" =>
+            (action === "copy-command" && !hasCommandBox) ||
+            action === "discard" ||
+            (action === "help" && Boolean(problem.help_url)),
+        );
   const trailingActions = canContinue
     ? (["continue"] as const)
     : notice.actions.filter(
-    (
-      action,
-    ): action is Exclude<
-      (typeof notice.actions)[number],
-      "help" | "copy-command" | "discard"
-    > =>
-      action !== "help" &&
-      action !== "copy-command" &&
-      action !== "discard" &&
-      (action !== "stop" || canStop),
-  );
+        (
+          action,
+        ): action is Exclude<
+          (typeof notice.actions)[number],
+          "help" | "copy-command" | "discard"
+        > =>
+          action !== "help" &&
+          action !== "copy-command" &&
+          action !== "discard" &&
+          (action !== "stop" || canStop),
+      );
   const hasFooter =
     leadingActions.length > 0 ||
     trailingActions.length > 0 ||
@@ -426,7 +426,7 @@ export function ProblemNotice({
   const content = (
     <>
       {inPicker ? (
-      <AlertTitle>{notice.title}</AlertTitle>
+        <AlertTitle>{notice.title}</AlertTitle>
       ) : (
         <WaitingCardHead
           as="div"
@@ -1053,15 +1053,15 @@ function Conversation({
               : `${accountName} needs sign-in`
         }
       />
-        <AlertDescription>
-          {recovery.phase !== "idle" && recovery.phase !== "signed_in"
-            ? codexSignInFeedback[recovery.phase]
-            : restoreChatId
-              ? "Sign in with the original Codex account to restore access to this Chat in this Workspace. Your history and draft stay here."
-              : accountMissing
-                ? "This Chat keeps its history and draft. Start a new Chat to use a different account."
-                : `Sign in to ${accountName} to continue. Your draft stays here.`}
-        </AlertDescription>
+      <AlertDescription>
+        {recovery.phase !== "idle" && recovery.phase !== "signed_in"
+          ? codexSignInFeedback[recovery.phase]
+          : restoreChatId
+            ? "Sign in with the original Codex account to restore access to this Chat in this Workspace. Your history and draft stay here."
+            : accountMissing
+              ? "This Chat keeps its history and draft. Start a new Chat to use a different account."
+              : `Sign in to ${accountName} to continue. Your draft stays here.`}
+      </AlertDescription>
       <AlertActions
         leading={
           onNewChat ? (
@@ -1072,24 +1072,24 @@ function Conversation({
         }
         trailing={
           !accountMissing || restoreChatId || recovery.busy ? (
-          <Button
-            type="button"
-            size="sm"
+            <Button
+              type="button"
+              size="sm"
               variant={recovery.busy ? "outline" : "default"}
-            disabled={recovery.busy && !recovery.canCancel}
-            onClick={() => {
-              if (recovery.canCancel) void recovery.cancel();
-              else void recovery.signIn(undefined, accountId, restoreChatId);
-            }}
-          >
-            {recovery.busy
-              ? "Cancel sign-in"
-              : restoreChatId
-                ? "Restore account"
-                : recovery.phase === "idle" || recovery.phase === "signed_in"
-                  ? "Sign in again"
-                  : "Retry sign-in"}
-          </Button>
+              disabled={recovery.busy && !recovery.canCancel}
+              onClick={() => {
+                if (recovery.canCancel) void recovery.cancel();
+                else void recovery.signIn(undefined, accountId, restoreChatId);
+              }}
+            >
+              {recovery.busy
+                ? "Cancel sign-in"
+                : restoreChatId
+                  ? "Restore account"
+                  : recovery.phase === "idle" || recovery.phase === "signed_in"
+                    ? "Sign in again"
+                    : "Retry sign-in"}
+            </Button>
           ) : undefined
         }
       />
@@ -2687,71 +2687,71 @@ function Conversation({
                       turnRecipient={turnRecipient}
                       queue={
                         editingBranch ? undefined : (
-                        <ChatQueueSection
-                          chat={chat}
-                          onSendNow={sendQueued}
-                          onReorder={(expected, order) =>
-                            run(
-                              client.reorderQueued(id, expected, order),
-                              "reorder the queued messages",
-                            )
-                          }
-                          queueEdits={queueEdits}
-                          draftLocked={draftLocked}
-                          onEdit={edit}
-                          onRemove={(queuedId) => {
-                            const remove = () => {
-                              if (draft.locked()) return;
-                              draft.rememberQueueRemoval(queuedId);
-                              const origin = document.activeElement;
-                              void run(
-                                client.removeQueued(id, queuedId),
-                                "remove the queued message",
-                                remove,
+                          <ChatQueueSection
+                            chat={chat}
+                            onSendNow={sendQueued}
+                            onReorder={(expected, order) =>
+                              run(
+                                client.reorderQueued(id, expected, order),
+                                "reorder the queued messages",
                               )
-                                .then(() => {
-                                  if (!draft.belongsToWorkspace()) return;
-                                  draft.settleQueueEdits({
-                                    saved: [],
-                                    removed: [queuedId],
-                                  });
-                                  // Undo queues the text again, at the end. A message with
-                                  // files cannot be rebuilt from what the queue shows.
-                                  const removed = chat?.queue.find(
-                                    (each) => each.id === queuedId,
-                                  );
-                                  if (
-                                    removed?.text &&
-                                    !removed.attachments?.length
-                                  )
-                                    statusLine.show({
-                                      message:
-                                        "Removed the message from the queue",
-                                      undo: () =>
-                                        queueAgain(
-                                          client,
-                                          id,
-                                          removed.id,
-                                          removed.text,
-                                        ),
+                            }
+                            queueEdits={queueEdits}
+                            draftLocked={draftLocked}
+                            onEdit={edit}
+                            onRemove={(queuedId) => {
+                              const remove = () => {
+                                if (draft.locked()) return;
+                                draft.rememberQueueRemoval(queuedId);
+                                const origin = document.activeElement;
+                                void run(
+                                  client.removeQueued(id, queuedId),
+                                  "remove the queued message",
+                                  remove,
+                                )
+                                  .then(() => {
+                                    if (!draft.belongsToWorkspace()) return;
+                                    draft.settleQueueEdits({
+                                      saved: [],
+                                      removed: [queuedId],
                                     });
-                                  if (
-                                    document.activeElement === origin ||
-                                    document.activeElement === document.body
-                                  )
-                                    messageBox.current?.focus();
-                                })
-                                .catch(() => {});
-                            };
-                            remove();
-                          }}
-                          onResume={() =>
+                                    // Undo queues the text again, at the end. A message with
+                                    // files cannot be rebuilt from what the queue shows.
+                                    const removed = chat?.queue.find(
+                                      (each) => each.id === queuedId,
+                                    );
+                                    if (
+                                      removed?.text &&
+                                      !removed.attachments?.length
+                                    )
+                                      statusLine.show({
+                                        message:
+                                          "Removed the message from the queue",
+                                        undo: () =>
+                                          queueAgain(
+                                            client,
+                                            id,
+                                            removed.id,
+                                            removed.text,
+                                          ),
+                                      });
+                                    if (
+                                      document.activeElement === origin ||
+                                      document.activeElement === document.body
+                                    )
+                                      messageBox.current?.focus();
+                                  })
+                                  .catch(() => {});
+                              };
+                              remove();
+                            }}
+                            onResume={() =>
                               quietly(
                                 client.resumeQueue(id),
                                 "resume the queue",
                               )
-                          }
-                        />
+                            }
+                          />
                         )
                       }
                       above={
@@ -2818,47 +2818,47 @@ function Conversation({
                             )}
                           </>
                         ) : (
-                        <>
-                          {transfer === "adopting" && (
-                            <AdoptQueueEdit
-                              adopt={() =>
-                                quietly(
-                                  draft.adoptTransfer()?.then(finishEdit) ??
-                                    Promise.resolve(),
-                                  "edit the queued message",
-                                )
-                              }
-                            />
-                          )}
-                          {transfer === "unconfirmed" && (
-                            <div
-                              className="flex items-center gap-2 px-3 py-2"
-                              role="status"
-                            >
-                                Couldn’t confirm the queued message moved into
-                                the draft.
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="compact"
-                                onClick={() => {
-                                  focusEdit();
+                          <>
+                            {transfer === "adopting" && (
+                              <AdoptQueueEdit
+                                adopt={() =>
                                   quietly(
-                                    draft.retryTransfer()?.then(finishEdit) ??
+                                    draft.adoptTransfer()?.then(finishEdit) ??
                                       Promise.resolve(),
                                     "edit the queued message",
-                                  );
-                                }}
+                                  )
+                                }
+                              />
+                            )}
+                            {transfer === "unconfirmed" && (
+                              <div
+                                className="flex items-center gap-2 px-3 py-2"
+                                role="status"
                               >
-                                Retry queue edit
-                              </Button>
-                            </div>
-                          )}
-                          <ComposerQuotes
-                            quotes={quotes}
-                            onRemove={removeQuote}
-                          />
-                        </>
+                                Couldn’t confirm the queued message moved into
+                                the draft.
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="compact"
+                                  onClick={() => {
+                                    focusEdit();
+                                    quietly(
+                                      draft.retryTransfer()?.then(finishEdit) ??
+                                        Promise.resolve(),
+                                      "edit the queued message",
+                                    );
+                                  }}
+                                >
+                                  Retry queue edit
+                                </Button>
+                              </div>
+                            )}
+                            <ComposerQuotes
+                              quotes={quotes}
+                              onRemove={removeQuote}
+                            />
+                          </>
                         )
                       }
                       controls={(text, hasAttachments) => {
@@ -4626,7 +4626,7 @@ export const ChatDetail = memo(function ChatDetail({
                 onOpen={chatRecordTabsEnabled ? openArtifactFromChat : null}
                 chatId={id}
               >
-              {body}
+                {body}
               </ArtifactTabLinks>
             </WebLinkNavigationProvider>
           </BackgroundTasksContext>

@@ -8,4 +8,12 @@ export type Note = { id: string, board_id: string,
 /**
  * Markdown. A picture is an Attachment embedded in it.
  */
-body: string, x: number, y: number, width: number, color: string | null, created_at: string, };
+body: string, x: number, y: number, width: number, color: string | null, created_at: string,
+/**
+ * The Harness that wrote it, for a note taken from a Chat.
+ */
+author: string | null,
+/**
+ * The Chat it came from, when that Chat is on this device.
+ */
+chat_id: string | null, };
