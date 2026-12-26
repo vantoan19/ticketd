@@ -417,3 +417,145 @@ it("keeps each board's own draft", async () => {
       .value,
   ).toBe("For spring");
 });
+
+const png = (name: string) => new File(["x"], name, { type: "image/png" });
+const uploads = () => {
+  vi.spyOn(attachments, "upload").mockImplementation(
+    async (file) => ({ id: (file as File).name }) as never,
+  );
+  vi.spyOn(attachments, "uri").mockImplementation(
+    async (id) => `ticketd://attachment/${id}`,
+  );
+};
+const pane = () => document.querySelector(".react-flow__pane")!;
+const nodeOf = (id: string) =>
+  document.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"]`)!;
+/** jsdom has no PointerEvent or DragEvent: a mouse event under their name. */
+const mouse = (
+  target: Element | Window,
+  type: string,
+  init: MouseEventInit = {},
+  extra: object = {},
+) => {
+  const event = new MouseEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    ...init,
+  });
+  for (const [key, value] of Object.entries({ view: window, ...extra }))
+    Object.defineProperty(event, key, { value });
+  fireEvent(target as Element, event);
+};
+
+it.each([
+  [
+    "the Note tool",
+    async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(screen.getByRole("button", { name: "Note" }));
+      fireEvent.click(pane(), { clientX: 300, clientY: 200 });
+    },
+    "translate(180px,178px)",
+  ],
+  [
+    "a double-click",
+    async () =>
+      void fireEvent.doubleClick(pane(), { clientX: 300, clientY: 200 }),
+    "translate(280px,178px)",
+  ],
+])("places a note with %s", async (_, place, at) => {
+  const user = await openSpring();
+  await place(user);
+  await waitFor(() => expect(nodeOf("unsaved").style.transform).toBe(at));
+});
+
+it("turns pasted text and a pasted picture into notes", async () => {
+  uploads();
+  await openSpring();
+  (document.activeElement as HTMLElement).blur();
+  const paste = (files: File[], text: string) =>
+    fireEvent.paste(document.body, {
+      clipboardData: { files, getData: () => text },
+    });
+  paste([], " Pasted words ");
+  await waitFor(() => expect(written("add_note")).toHaveLength(1));
+  paste([png("pasted.png")], "");
+  await waitFor(() =>
+    expect(written("add_note")).toMatchObject([
+      { note: { body: "Pasted words", place: { kind: "free" } } },
+      { note: { body: "![pasted.png](ticketd://attachment/pasted.png)" } },
+    ]),
+  );
+});
+
+it("puts a dropped picture where it was dropped", async () => {
+  uploads();
+  await openSpring();
+  mouse(
+    pane(),
+    "drop",
+    { clientX: 300, clientY: 200 },
+    { dataTransfer: { files: [png("dropped.png")], types: ["Files"] } },
+  );
+  await waitFor(() =>
+    expect(written("add_note")).toMatchObject([
+      {
+        note: {
+          body: "![dropped.png](ticketd://attachment/dropped.png)",
+          place: { kind: "at", x: 300, y: 200 },
+        },
+      },
+    ]),
+  );
+});
+
+it("moves a note by dragging it", async () => {
+  await openSpring();
+  mouse(nodeOf("n1"), "mousedown", { clientX: 100, clientY: 100 });
+  // The canvas counts a drag from the first move past its threshold.
+  mouse(window, "mousemove", { clientX: 150, clientY: 120 });
+  mouse(window, "mousemove", { clientX: 200, clientY: 150 });
+  mouse(window, "mouseup", { clientX: 200, clientY: 150 });
+  await waitFor(() =>
+    expect(written("change_notes")).toMatchObject([
+      { changes: [{ id: "n1", x: 134, y: 94 }] },
+    ]),
+  );
+});
+
+it("sets a note's width by dragging its grip, between 160 and 560", async () => {
+  await openSpring();
+  fireEvent.click(await card("Wrap the bowls"));
+  const drag = (to: number) => {
+    mouse(document.querySelector(".wb-grip")!, "pointerdown", { clientX: 300 });
+    mouse(window, "pointermove", { clientX: to });
+    mouse(window, "pointerup", { clientX: to });
+  };
+  drag(400);
+  await waitFor(() => expect(written("change_notes")).toHaveLength(1));
+  drag(2000);
+  await waitFor(() =>
+    expect(written("change_notes")).toMatchObject([
+      { changes: [{ id: "n1", width: 340 }] },
+      { changes: [{ id: "n1", width: 560 }] },
+    ]),
+  );
+});
+
+it("copies a note as Markdown from its menu", async () => {
+  notes = [note("n1", "**Wrap** the bowls", 84)];
+  const user = userEvent.setup();
+  renderWithReads(<Page />);
+  await user.click(
+    await screen.findByRole("button", {
+      name: "Spring collection, 2 notes",
+    }),
+  );
+  await screen.findByRole("toolbar", { name: "Canvas tools" });
+  fireEvent.contextMenu(await card("Wrap"));
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Copy as Markdown" }),
+  );
+  await waitFor(async () =>
+    expect(await navigator.clipboard.readText()).toBe("**Wrap** the bowls"),
+  );
+});
