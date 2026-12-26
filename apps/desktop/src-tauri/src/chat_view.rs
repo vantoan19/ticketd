@@ -449,6 +449,10 @@ pub enum Item {
         status: &'static str,
         stopped_by: Option<&'static str>,
         stop_reason: Option<String>,
+        #[cfg_attr(test, ts(optional))]
+        /// Why this run failed, when `status` is `failed` and the harness reported a reason.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
         started_at: String,
         ended_at: Option<String>,
     },
@@ -492,8 +496,8 @@ pub enum Item {
 
 #[cfg_attr(test, derive(ts_rs::TS))]
 /// Who started a turn the person did not: the Chat's harness resuming the main agent by
-/// itself (`harness`) or ticketd waking it (`ticketd`), and the sub-agent whose finish it
-/// follows when that is known.
+/// itself (`harness`), ticketd waking it after a sub-agent finished (`ticketd`), or
+/// ticketd continuing it after a usage limit reset (`ticketd_continue`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TurnOriginView {
     pub by: &'static str,
@@ -620,6 +624,18 @@ pub struct CodexAccountView {
 
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ContinuedFromView {
+    pub chat_id: String,
+    pub title: String,
+    pub message_id: String,
+    /// `"active"`, `"archived"`, or `"trashed"`, keeping the right list scope when opened.
+    pub retention: &'static str,
+    /// `false` when the source Chat is trashed or missing.
+    pub available: bool,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChatState {
     pub id: String,
     pub title: String,
@@ -639,6 +655,19 @@ pub struct ChatState {
     /// Set while ticketd holds a note on lost sub-agents for the next message.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restart_notice: Option<RestartNotice>,
+    #[cfg_attr(test, ts(optional))]
+    /// RFC 3339 UTC time when the person asked ticketd to continue this Chat after a
+    /// usage limit resets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub continue_at: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    /// The earlier Chat and message this Chat branched from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub continued_from: Option<ContinuedFromView>,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
+    /// Main-lane turn-starting user message IDs that can open a new branched Chat.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub editable_message_ids: Vec<String>,
     pub problem: Option<Problem>,
     #[cfg_attr(test, ts(optional))]
     /// A storage failure when another problem already has the main notice.
@@ -798,6 +827,14 @@ pub struct SubAgentView {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    /// Why its latest run failed, when `status` is `failed` and the harness reported a reason.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    /// The finished sub-agent's last complete answer, when reported.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
     pub started_at: String,
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -814,11 +851,22 @@ pub struct SubAgentView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub files_changed: Option<usize>,
     #[cfg_attr(test, ts(optional))]
+    /// Working folder reported by the sub-agent's steps, only when it differs from the Chat's folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
+    /// Files changed by this sub-agent, derived from its file records and completed edit steps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<FileView>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<SubAgentUsage>,
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub brief: Option<BriefView>,
+    /// Whether it runs in the background (so the main agent can keep working beside it).
+    #[serde(default)]
+    pub background: bool,
     pub capabilities: SubAgentCapabilities,
     #[serde(default)]
     pub linked_tickets: Vec<SubAgentLinkedTicket>,
@@ -967,6 +1015,10 @@ pub struct Surroundings {
     pub background_restart_notice: Vec<String>,
     /// Tickets linked to each sub-agent, keyed by sub-agent `native_id` in link order.
     pub sub_agent_links: HashMap<String, Vec<SubAgentLinkedTicket>>,
+    /// Source Chat and message when this Chat branched from an earlier message.
+    pub continued_from: Option<ContinuedFromView>,
+    /// Turn-starting user message IDs that currently offer Edit.
+    pub editable_message_ids: Vec<String>,
 }
 
 /// A submission waiting for the person's decision about whether it arrived.
@@ -1029,6 +1081,8 @@ pub struct Tracker {
     sub_agent_tools: HashMap<String, ChatTool>,
     /// Earlier Step evidence contributes to counts without reopening transcript rows.
     pub(crate) older_sub_agent_tools: Vec<ChatTool>,
+    /// Each sub-agent's latest complete assistant message `(position, text)`.
+    sub_agent_results: HashMap<String, (i64, String)>,
     /// Set while the Steps before this position are still being read: what a sub-agent that
     /// began before it did is not known yet.
     pub(crate) steps_unread_before: Option<i64>,
@@ -1039,13 +1093,15 @@ pub struct Tracker {
     tallied_in: String,
 }
 
-/// What one Step adds to its sub-agent's row.
+/// What one Step adds to its sub-agent's row and Details rail.
 #[derive(Debug, Clone, Default)]
 struct StepTally {
     /// Whether it is work the agent did, not a record the host keeps about its run.
     is_step: bool,
     steps: usize,
     files: Vec<std::path::PathBuf>,
+    file_entries: Vec<(std::path::PathBuf, FileView, bool)>,
+    working_dir: Option<String>,
 }
 
 /// The Steps sub-agents ran before a view's history, read aside from the view.
@@ -1087,11 +1143,33 @@ impl StepTally {
         if let Some(report) =
             records::read::<FilesRecord>(&tool.name, records::FILES_RECORD_NAME, &tool.input)
         {
-            let confirmed = report.files.iter().filter(|file| file.confirmed);
+            let mut files = Vec::new();
+            let mut file_entries = Vec::with_capacity(report.files.len());
+            for file in &report.files {
+                let key = normalized(&file.path);
+                let entry = FileView {
+                    path: shown_path(&file.path, folder, None),
+                    open_path: chat_reports::absolute(&file.path, folder),
+                    kind: file.kind.clone(),
+                    from: file
+                        .from
+                        .as_deref()
+                        .map(|from| shown_path(from, folder, None)),
+                    added_lines: file.added_lines,
+                    removed_lines: file.removed_lines,
+                    confirmed: file.confirmed,
+                };
+                if file.confirmed {
+                    files.push(key.clone());
+                }
+                file_entries.push((key, entry, true));
+            }
             return Self {
                 is_step: false,
                 steps: 0,
-                files: confirmed.map(|file| normalized(&file.path)).collect(),
+                files,
+                file_entries,
+                working_dir: None,
             };
         }
         if tool.name == records::REASONING_RECORD_NAME || tool.name == AGENT_CHANGES_RECORD_NAME {
@@ -1108,22 +1186,55 @@ impl StepTally {
             },
         );
         let steps = actions.len();
+        let mut working_dir = None;
+        for action in &actions {
+            let dir = action
+                .command
+                .as_ref()
+                .and_then(|command| command.working_directory.as_deref())
+                .or(match &action.action {
+                    StepAction::Run(RunAction::CommandUnavailable {
+                        working_directory: Some(dir),
+                        ..
+                    }) => Some(dir.as_str()),
+                    _ => None,
+                });
+            if let Some(dir) = dir.map(str::trim).filter(|dir| !dir.is_empty()) {
+                working_dir = Some(dir.to_owned());
+            }
+        }
         let mut files = Vec::new();
+        let mut file_entries = Vec::new();
         if tool.state == ChatToolState::Completed {
             for action in actions {
-                match action.action {
+                let (kind, paths, added_lines, removed_lines) = match action.action {
                     StepAction::Edit {
                         targets: FileTargets::Paths(paths),
-                        ..
-                    }
-                    | StepAction::Create {
+                        counts,
+                    } => ("modified", paths, counts.added, counts.removed),
+                    StepAction::Create {
                         targets: FileTargets::Paths(paths),
-                        ..
+                        counts,
+                    } => ("added", paths, counts.added, counts.removed),
+                    StepAction::Delete { paths, counts } => {
+                        ("deleted", paths, counts.added, counts.removed)
                     }
-                    | StepAction::Delete { paths, .. } => {
-                        files.extend(paths.iter().map(|path| normalized(path)));
-                    }
-                    _ => {}
+                    _ => continue,
+                };
+                let single = paths.len() == 1;
+                for raw_path in paths {
+                    let key = normalized(&raw_path);
+                    files.push(key.clone());
+                    let entry = FileView {
+                        path: shown_path(&raw_path, folder, None),
+                        open_path: chat_reports::absolute(&raw_path, folder),
+                        kind: kind.to_owned(),
+                        from: None,
+                        added_lines: single.then_some(added_lines).flatten(),
+                        removed_lines: single.then_some(removed_lines).flatten(),
+                        confirmed: true,
+                    };
+                    file_entries.push((key, entry, false));
                 }
             }
         }
@@ -1131,6 +1242,8 @@ impl StepTally {
             is_step: true,
             steps,
             files,
+            file_entries,
+            working_dir,
         }
     }
 }
@@ -1431,6 +1544,13 @@ impl Tracker {
                     .map(Vec::as_slice)
                     .unwrap_or(&[]);
                 let mut view = sub_agent_view(record, chat, live, tickets)?;
+                if let Some(latest) = record.latest()
+                    && latest.state == ChatSubAgentState::Completed
+                    && let Some((position, text)) = self.sub_agent_results.get(&record.native_id)
+                    && *position >= latest.position
+                {
+                    view.result = Some(text.clone());
+                }
                 if let Some(tools) = tools_by_owner.get(record.native_id.as_str()) {
                     self.note_sub_agent_telemetry(chat, record, tools, &starters, &mut view);
                 }
@@ -1455,19 +1575,73 @@ impl Tracker {
         starters: &HashSet<&str>,
         view: &mut SubAgentView,
     ) {
+        let folder = &chat.execution_folder;
+        let normalized = |file: &str| {
+            std::path::Path::new(&shown_path(file, folder, None))
+                .components()
+                .filter(|component| *component != std::path::Component::CurDir)
+                .collect::<std::path::PathBuf>()
+        };
+        let mut sorted = tools.to_vec();
+        sorted.sort_by_key(|tool| tool.position);
         let mut steps = 0;
-        let mut files: HashSet<std::borrow::Cow<std::path::Path>> = HashSet::new();
+        let mut files: HashSet<std::borrow::Cow<'_, std::path::Path>> = HashSet::new();
+        let mut file_entries: Vec<(FileView, bool)> = Vec::new();
+        let mut file_index: HashMap<std::path::PathBuf, usize> = HashMap::new();
+        let mut last_dir: Option<String> = None;
         let mut current: Option<&ChatTool> = None;
         let active = record
             .latest()
             .filter(|run| run.state == ChatSubAgentState::Running);
-        for &tool in tools {
+        let merge_file_entry = |file_index: &mut HashMap<std::path::PathBuf, usize>,
+                                file_entries: &mut Vec<(FileView, bool)>,
+                                key: &std::path::Path,
+                                entry: FileView,
+                                from_record: bool| {
+            if from_record {
+                if let Some(&index) = file_index.get(key) {
+                    file_entries[index] = (entry, true);
+                } else {
+                    file_index.insert(key.to_path_buf(), file_entries.len());
+                    file_entries.push((entry, true));
+                }
+                return;
+            }
+            match file_index.get(key).copied() {
+                Some(index) => {
+                    let (existing, existing_from_record) = &file_entries[index];
+                    if !existing_from_record
+                        && existing.added_lines.is_none()
+                        && entry.added_lines.is_some()
+                    {
+                        file_entries[index] = (entry, false);
+                    }
+                }
+                None => {
+                    file_index.insert(key.to_path_buf(), file_entries.len());
+                    file_entries.push((entry, false));
+                }
+            }
+        };
+        for tool in sorted {
             if starters.contains(tool.id.as_str()) {
                 continue;
             }
             if let Some(tally) = self.step_tallies.get(&tool.id) {
                 steps += tally.steps;
                 files.extend(tally.files.iter().map(|file| file.as_path().into()));
+                if let Some(dir) = &tally.working_dir {
+                    last_dir = Some(dir.clone());
+                }
+                for (key, entry, from_record) in &tally.file_entries {
+                    merge_file_entry(
+                        &mut file_index,
+                        &mut file_entries,
+                        key,
+                        entry.clone(),
+                        *from_record,
+                    );
+                }
                 continue;
             }
             if self.starts_sub_agent(tool, &chat.harness) {
@@ -1476,6 +1650,12 @@ impl Tracker {
             let tally = StepTally::read(tool, chat);
             steps += tally.steps;
             files.extend(tally.files.into_iter().map(Into::into));
+            if let Some(dir) = tally.working_dir {
+                last_dir = Some(dir);
+            }
+            for (key, entry, from_record) in tally.file_entries {
+                merge_file_entry(&mut file_index, &mut file_entries, &key, entry, from_record);
+            }
             if tally.is_step
                 && tool.state == ChatToolState::Running
                 && active.is_some_and(|run| tool.position >= run.position)
@@ -1488,6 +1668,18 @@ impl Tracker {
         view.current_step = current.and_then(|tool| running_words(tool, chat));
         view.steps_count = Some(steps);
         view.files_changed = Some(files.len());
+        view.files = file_entries.into_iter().map(|(file, _)| file).collect();
+        view.folder = last_dir.and_then(|dir| {
+            let shown = shown_path(&dir, folder, None);
+            if shown == "." || shown.is_empty() {
+                return None;
+            }
+            let resolved = normalized(&chat_reports::absolute(&dir, folder));
+            if !folder.is_empty() && resolved == normalized(folder) {
+                return None;
+            }
+            Some(shown)
+        });
     }
 
     /// The decision the Chat offers: the latest message still waiting.
@@ -1542,6 +1734,18 @@ impl Tracker {
             // change nothing the turn's records say.
             ChatItem::Message(message) if message.owner != ChatOwner::Main => {
                 self.touch(Some(message.created_at.as_str()));
+                if message.role == ChatRole::Assistant
+                    && message.complete
+                    && !message.text.trim().is_empty()
+                    && let ChatOwner::SubAgent { native_id } = &message.owner
+                    && self
+                        .sub_agent_results
+                        .get(native_id)
+                        .is_none_or(|(position, _)| *position <= message.position)
+                {
+                    self.sub_agent_results
+                        .insert(native_id.clone(), (message.position, message.text.clone()));
+                }
             }
             ChatItem::Message(message) => {
                 self.touch(Some(message.created_at.as_str()));
@@ -2850,6 +3054,7 @@ fn turn_item(turn: &ChatTurn) -> Item {
             by: match origin.by {
                 ChatTurnStarter::Harness => "harness",
                 ChatTurnStarter::Ticketd => "ticketd",
+                ChatTurnStarter::TicketdContinue => "ticketd_continue",
             },
             sub_agent: origin.sub_agent.clone(),
         }),
@@ -2921,6 +3126,15 @@ fn stopper_word(stopper: ChatSubAgentStopper) -> &'static str {
     }
 }
 
+fn failed_detail(state: ChatSubAgentState, detail: Option<&str>) -> Option<String> {
+    (state == ChatSubAgentState::Failed)
+        .then_some(detail)
+        .flatten()
+        .map(str::trim)
+        .filter(|detail| !detail.is_empty())
+        .map(str::to_owned)
+}
+
 /// What one run of a sub-agent gives the transcript: its row in the transcript of the agent
 /// that started it, the run as a turn of the sub-agent's own, and a note when it failed.
 fn sub_agent_run_items(run: &ChatSubAgentRun, chat: &Chat, tracker: &Tracker) -> Vec<Item> {
@@ -2950,6 +3164,7 @@ fn sub_agent_run_items(run: &ChatSubAgentRun, chat: &Chat, tracker: &Tracker) ->
             status: status_word(run.state),
             stopped_by: run.stopped_by.map(stopper_word),
             stop_reason: run.stop_reason.clone(),
+            detail: failed_detail(run.state, run.detail.as_deref()),
             started_at: run.started_at.clone(),
             ended_at: run.ended_at.clone(),
         });
@@ -3115,12 +3330,16 @@ fn sub_agent_view(
         status: status_word(latest.state),
         stopped_by: latest.stopped_by.map(stopper_word),
         stop_reason: latest.stop_reason.clone(),
+        detail: failed_detail(latest.state, latest.detail.as_deref()),
+        result: None,
         started_at: latest.started_at.clone(),
         ended_at: latest.ended_at.clone(),
         runs: record.runs.len(),
         current_step: None,
         steps_count: Some(0),
         files_changed: Some(0),
+        folder: None,
+        files: Vec::new(),
         usage: capabilities
             .usage
             .then(|| serde_json::from_str::<serde_json::Value>(&record.payload).ok())
@@ -3134,6 +3353,7 @@ fn sub_agent_view(
                 "main_agent"
             },
         }),
+        background: record.background,
         capabilities,
         linked_tickets: linked_tickets.to_vec(),
     })
@@ -3581,6 +3801,9 @@ pub fn chat_state(
                 .is_some_and(|descriptor| descriptor.sub_agents.resume),
         }),
         problem,
+        continue_at: chat.continue_at.clone(),
+        continued_from: around.continued_from.clone(),
+        editable_message_ids: around.editable_message_ids.clone(),
         storage_problem,
         doing: chat
             .active_turn
@@ -4073,6 +4296,7 @@ mod tests {
                 started_at: String::new(),
                 ended_at: None,
                 origin: None,
+                branch_point_id: None,
             }),
             seen_through: 0,
             read_through: None,
@@ -4080,6 +4304,9 @@ mod tests {
             muted: false,
             pinned: false,
             restart_notice: Vec::new(),
+            continue_at: None,
+            continued_from_chat_id: None,
+            continued_from_message_id: None,
             created_at: String::new(),
         }
     }
@@ -5180,6 +5407,7 @@ mod tests {
                 started_at: "2026-11-10T10:00:00Z".to_owned(),
                 ended_at: Some("2026-11-10T10:00:40Z".to_owned()),
                 origin: None,
+                branch_point_id: None,
             })
         };
         let outcome = |record: &ChatItem| match items(
@@ -5272,6 +5500,7 @@ mod tests {
                 started_at: "2026-11-10T10:00:00Z".to_owned(),
                 ended_at: Some("2026-11-10T10:00:40Z".to_owned()),
                 origin: None,
+                branch_point_id: None,
             })
         };
         for (reason, expected) in [
@@ -5909,6 +6138,7 @@ mod tests {
             started_at: "2026-11-24T22:00:00Z".to_owned(),
             ended_at: None,
             origin: None,
+            branch_point_id: None,
         };
         let message = ChatMessage {
             id: "m".to_owned(),
@@ -5975,6 +6205,7 @@ mod tests {
             started_at: String::new(),
             ended_at: None,
             origin: None,
+            branch_point_id: None,
         };
         let mut tracker = Tracker::default();
         assert_eq!(tracker.files_changed(), None);
@@ -6070,6 +6301,7 @@ mod tests {
                 by: ChatTurnStarter::Harness,
                 sub_agent: sub_agent.map(str::to_owned),
             }),
+            branch_point_id: None,
         })
     }
 
@@ -6591,7 +6823,119 @@ mod tests {
         let stop = view_of(&ChatItem::SubAgentRun(stopped), &tracker, &chat);
         assert_eq!(stop[0]["stopped_by"], "ticketd");
         assert_eq!(stop[0]["stop_reason"], "turned_off");
+        assert!(stop[0].get("detail").is_none());
         assert_eq!(stop.len(), 2);
+    }
+
+    #[test]
+    fn sub_agent_views_expose_failure_detail_and_last_complete_answer() {
+        use ticketd_core::{ChatMessage, ChatRole};
+        let chat = claude_chat(Some("turn"));
+        let msg = |id: &str, position: i64, owner: ChatOwner, complete: bool, text: &str| {
+            ChatItem::Message(ChatMessage {
+                id: id.to_owned(),
+                position,
+                role: ChatRole::Assistant,
+                text: text.to_owned(),
+                attachments: Vec::new(),
+                complete,
+                turn_id: Some("turn".to_owned()),
+                native_sub_agent_run_id: None,
+                owner,
+                queued: false,
+                editing: false,
+                requires_link_context: false,
+                note: None,
+                attempts: Vec::new(),
+                created_at: "2026-11-27T10:01:00.000Z".to_owned(),
+            })
+        };
+        let sub_owner = |native: &str| ChatOwner::SubAgent {
+            native_id: native.to_owned(),
+        };
+
+        let mut failed_old = sub_agent_run("a", 1, 10, ChatSubAgentState::Failed);
+        failed_old.detail = Some("  Hit the output limit.  ".to_owned());
+        let resumed_done = sub_agent_run("a", 2, 30, ChatSubAgentState::Completed);
+        let done_no_msg = sub_agent_run("b", 1, 40, ChatSubAgentState::Completed);
+        let mut failed_empty = sub_agent_run("c", 1, 50, ChatSubAgentState::Failed);
+        failed_empty.detail = Some("   ".to_owned());
+        let mut stopped = sub_agent_run("d", 1, 60, ChatSubAgentState::Stopped);
+        stopped.detail = Some("ignored".to_owned());
+
+        let records = [
+            sub_agent_record(
+                "a",
+                None,
+                json!({"description": "Find bypasses"}),
+                vec![failed_old.clone(), resumed_done],
+            ),
+            sub_agent_record(
+                "b",
+                None,
+                json!({"description": "Old run"}),
+                vec![done_no_msg],
+            ),
+            sub_agent_record(
+                "c",
+                None,
+                json!({"description": "Blank fail"}),
+                vec![failed_empty],
+            ),
+            sub_agent_record("d", None, json!({"description": "Stopped"}), vec![stopped]),
+        ];
+        let items = [
+            msg("m1", 15, sub_owner("a"), true, "Old run answer."),
+            msg("m2", 31, sub_owner("a"), true, "First complete answer."),
+            msg(
+                "m3",
+                32,
+                sub_owner("a"),
+                true,
+                "Found one bypass. More details follow.",
+            ),
+            msg("m4", 33, sub_owner("a"), false, "Partial streaming draft."),
+            msg("m5", 34, sub_owner("a"), true, "   "),
+            msg("m6", 35, ChatOwner::Main, true, "Main agent reply."),
+            // Completed run `b` only has an earlier message before its run started (position 40).
+            msg("m7", 20, sub_owner("b"), true, "Stale earlier answer."),
+            msg("m8", 55, sub_owner("c"), true, "Answer on a failed run."),
+        ];
+        let tracker = Tracker::from_snapshot(&items, &records);
+        let views = tracker.sub_agent_views(&chat, &ChatLive::idle());
+
+        let view_a = views.iter().find(|v| v.id == "a").expect("sub-agent a");
+        assert_eq!(view_a.detail, None, "latest run of a completed");
+        assert_eq!(
+            view_a.result.as_deref(),
+            Some("Found one bypass. More details follow.")
+        );
+
+        let old_row = view_of(&ChatItem::SubAgentRun(failed_old), &tracker, &chat);
+        assert_eq!(old_row[0]["detail"], "Hit the output limit.");
+
+        let view_b = views.iter().find(|v| v.id == "b").expect("sub-agent b");
+        assert_eq!(view_b.result, None);
+
+        let view_c = views.iter().find(|v| v.id == "c").expect("sub-agent c");
+        assert_eq!(view_c.detail, None);
+        assert_eq!(view_c.result, None);
+
+        let view_d = views.iter().find(|v| v.id == "d").expect("sub-agent d");
+        assert_eq!(view_d.detail, None);
+        assert_eq!(view_d.result, None);
+
+        // `include_earlier` keeps the latest complete answer across history prepends.
+        let mut expanded = tracker.clone();
+        expanded.include_earlier(&items, Some(10));
+        let expanded_views = expanded.sub_agent_views(&chat, &ChatLive::idle());
+        assert_eq!(
+            expanded_views
+                .iter()
+                .find(|v| v.id == "a")
+                .and_then(|v| v.result.as_deref()),
+            Some("Found one bypass. More details follow.")
+        );
     }
 
     /// Stop one is offered where the harness declares it and only for a sub-agent that
@@ -7369,6 +7713,215 @@ mod tests {
     }
 
     #[test]
+    fn a_sub_agent_exposes_its_own_files_and_differing_folder() {
+        let codex = chat(None);
+        let record = sub_agent_record(
+            "cx",
+            None,
+            json!({"usage": {"total_tokens": 120}}),
+            vec![sub_agent_run("cx", 1, 10, ChatSubAgentState::Completed)],
+        );
+        let file_change = report_by(
+            "cx",
+            "fc1",
+            11,
+            "Edit src/a.rs, src/b.rs",
+            &json!({
+                "type": "fileChange",
+                "status": "completed",
+                "changes": [
+                    {
+                        "path": "/work/limiter/src/a.rs",
+                        "kind": {"type": "update"},
+                        "diff": "@@ -1 +1,2 @@\n-old\n+new\n+more\n"
+                    },
+                    {
+                        "path": "src/b.rs",
+                        "kind": {"type": "add"},
+                        "diff": "hello\n"
+                    }
+                ]
+            })
+            .to_string(),
+        );
+        let multi_edit = report_by(
+            "cx",
+            "fc2",
+            12,
+            "Edit src/c.rs, src/d.rs",
+            &json!({
+                "type": "fileChange",
+                "status": "completed",
+                "changes": [
+                    {"path": "src/c.rs", "kind": {"type": "update"}, "diff": "@@ -1 +1 @@\n-a\n+b\n"},
+                    {"path": "src/d.rs", "kind": {"type": "update"}, "diff": "@@ -1 +1 @@\n-c\n+d\n"}
+                ]
+            })
+            .to_string(),
+        );
+        let legacy_edit = report_by("cx", "fc3", 13, "Edit src/e.rs, src/f.rs", "{}");
+        let same_cwd = report_by(
+            "cx",
+            "cmd1",
+            14,
+            "cargo test",
+            &json!({
+                "type": "commandExecution",
+                "command": "cargo test",
+                "cwd": "/work/limiter/"
+            })
+            .to_string(),
+        );
+        let pending_file = report_by(
+            "cx",
+            "fr1",
+            15,
+            ticketd_chat_host::records::FILES_RECORD_NAME,
+            r#"{"files":[{"path":"src/a.rs","kind":"modified","added_lines":10,"removed_lines":3,"confirmed":true},{"path":"pending.txt","kind":"modified","confirmed":false}]}"#,
+        );
+        let live = ChatLive::idle();
+
+        let same_tracker = Tracker::from_snapshot(
+            &[
+                ChatItem::Tool(pending_file.clone()),
+                ChatItem::Tool(legacy_edit.clone()),
+                ChatItem::Tool(multi_edit.clone()),
+                ChatItem::Tool(file_change.clone()),
+                ChatItem::Tool(same_cwd),
+            ],
+            std::slice::from_ref(&record),
+        );
+        let agent = &same_tracker.sub_agent_views(&codex, &live)[0];
+        assert_eq!(agent.folder, None);
+        assert_eq!(agent.files_changed, Some(6));
+        let paths: Vec<_> = agent
+            .files
+            .iter()
+            .map(|f| {
+                (
+                    f.path.as_str(),
+                    f.open_path.as_str(),
+                    f.kind.as_str(),
+                    f.added_lines,
+                    f.removed_lines,
+                    f.confirmed,
+                )
+            })
+            .collect();
+        assert_eq!(
+            paths,
+            vec![
+                (
+                    "src/a.rs",
+                    "/work/limiter/src/a.rs",
+                    "modified",
+                    Some(10),
+                    Some(3),
+                    true,
+                ),
+                (
+                    "src/b.rs",
+                    "/work/limiter/src/b.rs",
+                    "added",
+                    Some(1),
+                    Some(0),
+                    true,
+                ),
+                (
+                    "src/c.rs",
+                    "/work/limiter/src/c.rs",
+                    "modified",
+                    None,
+                    None,
+                    true,
+                ),
+                (
+                    "src/d.rs",
+                    "/work/limiter/src/d.rs",
+                    "modified",
+                    None,
+                    None,
+                    true,
+                ),
+                (
+                    "src/e.rs",
+                    "/work/limiter/src/e.rs",
+                    "modified",
+                    None,
+                    None,
+                    true,
+                ),
+                (
+                    "src/f.rs",
+                    "/work/limiter/src/f.rs",
+                    "modified",
+                    None,
+                    None,
+                    true,
+                ),
+                (
+                    "pending.txt",
+                    "/work/limiter/pending.txt",
+                    "modified",
+                    None,
+                    None,
+                    false,
+                ),
+            ]
+        );
+
+        let other_cwd = report_by(
+            "cx",
+            "cmd2",
+            16,
+            "cargo test",
+            &json!({
+                "type": "commandExecution",
+                "command": "cargo test",
+                "cwd": "/work/wt-sub"
+            })
+            .to_string(),
+        );
+        let edit_no_cwd = report_by("cx", "fc4", 17, "Edit src/e.rs", "{}");
+        let diff_tracker = Tracker::from_snapshot(
+            &[
+                ChatItem::Tool(file_change),
+                ChatItem::Tool(other_cwd.clone()),
+                ChatItem::Tool(edit_no_cwd.clone()),
+            ],
+            std::slice::from_ref(&record),
+        );
+        assert_eq!(
+            diff_tracker.sub_agent_views(&codex, &live)[0]
+                .folder
+                .as_deref(),
+            Some("/work/wt-sub")
+        );
+
+        let back_cwd = report_by(
+            "cx",
+            "cmd3",
+            18,
+            "cargo test",
+            &json!({
+                "type": "commandExecution",
+                "command": "cargo test",
+                "cwd": "/work/limiter"
+            })
+            .to_string(),
+        );
+        let back_tracker = Tracker::from_snapshot(
+            &[
+                ChatItem::Tool(other_cwd),
+                ChatItem::Tool(edit_no_cwd),
+                ChatItem::Tool(back_cwd),
+            ],
+            &[record],
+        );
+        assert_eq!(back_tracker.sub_agent_views(&codex, &live)[0].folder, None);
+    }
+
+    #[test]
     fn a_sub_agents_words_reasoning_and_files_are_its_runs_and_not_the_main_agents() {
         let chat = claude_chat(Some("turn"));
         let record = sub_agent_record(
@@ -7760,6 +8313,13 @@ mod tests {
             // While the turn that started them still runs, it is the turn that works.
             let no_turn = (running > 0 && name != "in_turn").then_some(false);
             assert_eq!(state.turn_running, no_turn, "{name}");
+            // SubAgentView exposes background so the UI keeps "Working for…" while background sub-agents run in-turn.
+            let backgrounds: Vec<bool> = state
+                .sub_agents
+                .iter()
+                .map(|agent| agent.background)
+                .collect();
+            assert_eq!(backgrounds, vec![true, true, true], "{name}");
         }
     }
 

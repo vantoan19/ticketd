@@ -131,7 +131,11 @@ usage_limit?: boolean, } | { "kind": "session", id: string, at: string, history:
 /**
  * The sub-agent this is a run of; its record is in `ChatState.sub_agents`.
  */
-sub_agent: string, run: number, status: string, stopped_by: string | null, stop_reason: string | null, started_at: string, ended_at: string | null, } | { "kind": "reasoning", id: string, at: string, turn_id: string, state: string, started_at: number | null, ended_at: number | null, text: string | null, heading: string | null,
+sub_agent: string, run: number, status: string, stopped_by: string | null, stop_reason: string | null,
+/**
+ * Why this run failed, when `status` is `failed` and the harness reported a reason.
+ */
+detail?: string, started_at: string, ended_at: string | null, } | { "kind": "reasoning", id: string, at: string, turn_id: string, state: string, started_at: number | null, ended_at: number | null, text: string | null, heading: string | null,
 /**
  * The sub-agent whose reasoning it is; absent for the main agent's.
  */

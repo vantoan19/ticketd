@@ -361,6 +361,11 @@ impl StartSettings {
 pub enum SessionStart {
     New,
     Resume(NativeSessionId),
+    /// Non-destructively forks `session` inclusively through `up_to`.
+    Branch {
+        session: NativeSessionId,
+        up_to: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -713,6 +718,12 @@ pub enum EventKind {
         /// known), or ticketd waking it. `None`: the person's message did.
         origin: Option<TurnOrigin>,
     },
+    /// Latest inclusive main-agent branch point observed during `turn` (e.g. a Claude Code
+    /// chain entry UUID).
+    TurnBranchPoint {
+        turn: NativeTurnId,
+        branch_point: String,
+    },
     /// Streamed text. May be coalesced or lost; `MessageCompleted` is authoritative.
     TextDelta {
         turn: NativeTurnId,
@@ -930,8 +941,10 @@ pub struct TurnOrigin {
 pub enum TurnStarter {
     /// The harness resumed the main agent by itself.
     Harness,
-    /// ticketd sent the message that woke the main agent.
+    /// ticketd sent the message that woke the main agent after a sub-agent finished.
     Ticketd,
+    /// ticketd continued the Chat after a usage limit reset, as the person asked.
+    TicketdContinue,
 }
 
 /// A sub-agent run beginning.

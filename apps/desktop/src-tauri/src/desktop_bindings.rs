@@ -238,6 +238,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         chats::QueueEditSave,
         chats::QueueEditStatus,
         chats::NewChatInput,
+        chats::BranchChatInput,
         chats::ContinueChatInput,
         chats::QueuedDraft,
         chats::AttachmentInput,

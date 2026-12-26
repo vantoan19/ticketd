@@ -42,6 +42,8 @@ export type ChatRequest =
       subAgent?: string;
       /** The pending request to bring to the front of that view's tray. */
       requestId?: string;
+      /** A user message ID to scroll into view inside the opened Chat. */
+      messageId?: string;
     }
   | { kind: "new"; start?: ChatStart };
 

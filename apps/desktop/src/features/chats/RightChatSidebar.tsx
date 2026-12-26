@@ -28,8 +28,10 @@ import {
   Layers,
   X,
 } from "@/lib/icons";
+import { Button } from "@/components/ui/button";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
+import { Reference } from "@/components/ui/reference";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -60,16 +62,19 @@ import "./chat-git.css";
 import {
   isArchivedProjectRecord,
   useChatClient,
+  type ChangedFile,
   type ChatSnapshot,
   type LinkedRecord,
+  type SubAgentLinkedTicket,
+  type TranscriptItem,
 } from "@/features/chats/client";
-import { HarnessMark } from "@/features/chats/HarnessMark";
 import {
   firstLinks,
   orderedLinks,
-  duration,
   folderLabel,
+  goneWords,
   lineCount,
+  turnClock,
 } from "@/features/chats/model";
 import { cutName } from "@/features/chats/files";
 import {
@@ -79,11 +84,14 @@ import {
   runningPlan,
   tokens,
 } from "@/features/chats/reports";
+import { syncSubAgentLinkWorkspaceGeneration } from "@/features/chats/sub-agent-link-writes";
 import {
   SubAgentTree,
   type AgentTreeState,
 } from "@/features/chats/SubAgentTree";
-import { useNow } from "@/features/chats/use-now";
+import { useChatFeature } from "@/features/chats/use-chats";
+import { useSubAgentTicketLinks } from "@/features/chats/use-sub-agent-ticket-links";
+import { formatDateTime } from "@/lib/format";
 import type { AgentBranch } from "@/features/chats/sub-agents";
 import type { Document } from "@/features/documents/api";
 import {
@@ -142,44 +150,270 @@ function selectedBranch(
   }
 }
 
-function WorkerContext({
-  branch,
-  harness,
+function subAgentFileEntries(
+  agent: AgentBranch["agent"],
+  items: readonly TranscriptItem[],
+): { file: ChangedFile; reportId: string }[] {
+  const byPath = new Map<string, { file: ChangedFile; reportId: string }>();
+  for (const file of agent.files ?? []) {
+    byPath.set(file.open_path, { file, reportId: "" });
+  }
+  for (const item of items) {
+    if (item.kind === "files" && item.owner === agent.id) {
+      for (const file of item.files) {
+        const existing = byPath.get(file.open_path);
+        byPath.set(file.open_path, {
+          file: existing?.file ?? file,
+          reportId: item.id,
+        });
+      }
+    }
+  }
+  return [...byPath.values()];
+}
+
+function SubAgentAboutSection({
+  ownerKey,
+  agent,
+  chatFolder,
 }: {
-  branch: AgentBranch;
-  harness: ChatSnapshot["chat"]["harness"];
+  ownerKey: string;
+  agent: AgentBranch["agent"];
+  chatFolder: string;
 }) {
-  const { agent, depth } = branch;
-  const now = useNow(agent.status === "running");
-  const started = Date.parse(agent.started_at);
-  const ended =
-    agent.status === "running" ? now : Date.parse(agent.ended_at ?? "");
-  const elapsed = Number.isFinite(ended - started)
-    ? duration(Math.max(0, ended - started))
-    : undefined;
+  const [open, setOpenState] = useState(
+    () => readDetailsSectionOpen(ownerKey, "About this sub-agent") ?? true,
+  );
+  const bodyId = useId();
+  const folder = agent.folder?.trim();
+  const differingFolder =
+    folder && folder !== "." && folder !== chatFolder ? folder : undefined;
+  const started = turnClock(agent.started_at);
+  const rows: { label: string; value: string; tooltip?: string }[] = [];
+  if (agent.type?.trim())
+    rows.push({ label: "Type", value: agent.type.trim() });
+  if (agent.capabilities.model && agent.model?.trim()) {
+    rows.push({ label: "Model", value: agent.model.trim() });
+  }
+  if (started) {
+    rows.push({
+      label: "Started",
+      value: started,
+      tooltip: formatDateTime(agent.started_at),
+    });
+  }
+  if (agent.steps_count !== undefined && agent.steps_count > 0) {
+    rows.push({ label: "Steps", value: String(agent.steps_count) });
+  }
+  if (agent.usage?.total_tokens !== undefined) {
+    rows.push({ label: "Tokens", value: tokens(agent.usage.total_tokens) });
+  }
+  if (differingFolder) {
+    rows.push({
+      label: "Folder",
+      value: differingFolder,
+      tooltip: differingFolder,
+    });
+  }
+  if (rows.length === 0) return null;
+  const toggle = () => {
+    setOpenState((current) => {
+      const next = !current;
+      writeDetailsSectionOpen(ownerKey, "About this sub-agent", next);
+      return next;
+    });
+  };
   return (
-    <div
-      className="rail-row"
-      data-static=""
-      role="group"
-      aria-label="Sub-agent context"
-    >
-      <span className="rail-row-icon" aria-hidden="true">
-        <HarnessMark
-          harness={harness.id}
-          {...(harness.mark_id && { markId: harness.mark_id })}
-          name={harness.name}
-          decorative
+    <section className="rail-section" aria-label="About this sub-agent">
+      <button
+        type="button"
+        className="rail-section-toggle"
+        aria-label="About this sub-agent"
+        aria-expanded={open}
+        aria-controls={bodyId}
+        onClick={toggle}
+      >
+        <span>About this sub-agent</span>
+        <ChevronDown
+          size={14}
+          className="rail-section-chevron"
+          aria-hidden="true"
         />
-      </span>
-      <span className="rail-row-label truncate">
-        {agent.capabilities.model && agent.model ? agent.model : harness.name}
-      </span>
-      <span className="rail-row-meta">
-        L{depth}
-        {elapsed && ` · ${elapsed}`}
-      </span>
-    </div>
+      </button>
+      {open && (
+        <dl id={bodyId} className="rail-kv">
+          {rows.map((row) => (
+            <div key={row.label} className="rail-kv-row">
+              <dt className="rail-kv-key">{row.label}</dt>
+              <dd className="rail-kv-value">
+                {row.tooltip ? (
+                  <Tooltip content={row.tooltip}>
+                    <span>{row.value}</span>
+                  </Tooltip>
+                ) : (
+                  row.value
+                )}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </section>
+  );
+}
+
+function SubAgentTicketsSection({
+  ownerKey,
+  chatId,
+  chatTitle,
+  agentId,
+  tickets,
+  canRemove,
+  beside,
+  beforeOpenTicket,
+  onClosePopover,
+}: {
+  ownerKey: string;
+  chatId: string;
+  chatTitle: string;
+  agentId: string;
+  tickets: readonly SubAgentLinkedTicket[];
+  canRemove: boolean;
+  beside: string | null;
+  beforeOpenTicket: (reference: string) => void;
+  onClosePopover?: (() => void) | undefined;
+}) {
+  const [open, setOpenState] = useState(
+    () => readDetailsSectionOpen(ownerKey, "Tickets") ?? true,
+  );
+  const bodyId = useId();
+  const {
+    visibleTickets,
+    undone,
+    error,
+    undoButton,
+    undoBanner,
+    chipNodes,
+    chipButtons,
+    unlink,
+    undo,
+  } = useSubAgentTicketLinks({ chatId, agentId, tickets });
+  if (visibleTickets.length === 0 && !undone && !error) return null;
+  const toggle = () => {
+    setOpenState((current) => {
+      const next = !current;
+      writeDetailsSectionOpen(ownerKey, "Tickets", next);
+      return next;
+    });
+  };
+  const named = visibleTickets.length > 1;
+  return (
+    <section className="rail-section" aria-label="Tickets">
+      <button
+        type="button"
+        className="rail-section-toggle"
+        aria-label="Tickets"
+        aria-expanded={open}
+        aria-controls={bodyId}
+        onClick={toggle}
+      >
+        <span>Tickets</span>
+        <ChevronDown
+          size={14}
+          className="rail-section-chevron"
+          aria-hidden="true"
+        />
+        {visibleTickets.length > 0 && (
+          <span className="rail-section-meta">{visibleTickets.length}</span>
+        )}
+      </button>
+      {open && (
+        <div id={bodyId} className="rail-list">
+          {visibleTickets.map((ticket) => {
+            const gone = ticket.trashed ? goneWords("trashed") : "";
+            const name = `${ticket.reference} ${ticket.title}${gone}`;
+            const record: LinkedRecord = {
+              kind: "ticket",
+              id: ticket.id,
+              reference: ticket.reference,
+              title: ticket.title,
+              status: ticket.status,
+            };
+            return (
+              <div
+                key={ticket.id}
+                ref={(node) => {
+                  if (node) chipNodes.current.set(ticket.id, node);
+                  else chipNodes.current.delete(ticket.id);
+                }}
+                className="rail-record-wrap"
+              >
+                <RailRecordRow
+                  record={record}
+                  named={named}
+                  beside={beside}
+                  backLabel={`Back to ${chatTitle}`}
+                  trashed={ticket.trashed}
+                  beforeOpenTicket={beforeOpenTicket}
+                  onClosePopover={onClosePopover}
+                  onRemove={canRemove ? () => void unlink(ticket) : undefined}
+                  buttonRef={(node) => {
+                    if (node) chipButtons.current.set(ticket.id, node);
+                    else chipButtons.current.delete(ticket.id);
+                  }}
+                />
+                {canRemove && (
+                  <button
+                    type="button"
+                    className="rail-row-remove"
+                    aria-label={`Remove the link to ${name}`}
+                    onClick={() => void unlink(ticket)}
+                  >
+                    <X size={13} aria-hidden />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+          {undone && (
+            <div
+              ref={undoBanner}
+              className="chat-subagent-undo rail-subagent-undo"
+              role="status"
+            >
+              <span>
+                {undone.confirmed ? (
+                  <>
+                    Removed the link to{" "}
+                    <Reference>{undone.ticket.reference}</Reference> ·
+                    Auto-relink suppressed
+                  </>
+                ) : (
+                  <>
+                    Removing the link to{" "}
+                    <Reference>{undone.ticket.reference}</Reference>…
+                  </>
+                )}
+              </span>
+              <Button
+                ref={undoButton}
+                variant="ghost"
+                size="xs"
+                aria-label={`Undo removing link to ${undone.ticket.reference}`}
+                onClick={() => void undo(undone.ticket)}
+              >
+                Undo
+              </Button>
+            </div>
+          )}
+          {error && (
+            <p role="alert" className="rail-tree-failure">
+              {error}
+            </p>
+          )}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -196,18 +430,22 @@ const RailRecordRow = memo(function RailRecordRow({
   named,
   beside,
   backLabel,
+  trashed = false,
   beforeOpenTicket,
   onClosePopover,
   onRemove,
+  buttonRef,
 }: {
   record: LinkedRecord;
   /** Says a ticket's title beside its ID: with more than one ticket. */
   named: boolean;
   beside: string | null;
   backLabel: string;
+  trashed?: boolean | undefined;
   beforeOpenTicket: (reference: string) => void;
   onClosePopover?: (() => void) | undefined;
   onRemove?: ((record: LinkedRecord) => void) | undefined;
+  buttonRef?: ((node: HTMLButtonElement | null) => void) | undefined;
 }) {
   const openTicket = useContext(TicketNavigation);
   const openInAll = useContext(AllTicketsNavigation);
@@ -229,9 +467,13 @@ const RailRecordRow = memo(function RailRecordRow({
       <FileText size={14} aria-hidden />
     );
   // A ticket is named by its ID, the rest by title. Only a
-  // Document's source ticket stays as a note.
-  const rightMeta =
-    record.kind === "document" ? record.origin_ticket?.trim() : undefined;
+  // Document's source ticket stays as a note (or a trashed ticket marker).
+  const gone = trashed ? goneWords("trashed") : "";
+  const rightMeta = trashed
+    ? gone.trim()
+    : record.kind === "document"
+      ? record.origin_ticket?.trim()
+      : undefined;
   const rowLabel =
     record.kind !== "ticket" ? (
       record.title
@@ -245,7 +487,7 @@ const RailRecordRow = memo(function RailRecordRow({
     );
   const name =
     record.kind === "ticket"
-      ? `${record.reference} ${record.title}`
+      ? `${record.reference} ${record.title}${gone}`
       : record.kind === "project"
         ? `the Project ${record.title}`
         : record.kind === "plan"
@@ -357,9 +599,11 @@ const RailRecordRow = memo(function RailRecordRow({
       )}
     >
       <button
+        ref={buttonRef}
         type="button"
         className="rail-row"
         aria-label={`Open ${name}`}
+        data-trashed={trashed ? "" : undefined}
         data-chat-ticket-link={
           record.kind === "ticket" ? record.reference : undefined
         }
@@ -374,7 +618,7 @@ const RailRecordRow = memo(function RailRecordRow({
         </span>
         <span className="rail-row-label truncate">{rowLabel}</span>
         {rightMeta && (
-          <span className="rail-row-meta" data-mono="">
+          <span className="rail-row-meta" data-mono={trashed ? undefined : ""}>
             {rightMeta}
           </span>
         )}
@@ -574,6 +818,14 @@ export function RightChatSidebar({
     [items, visible],
   );
   const { files, attachments, images, links } = conversation;
+  const subAgent = selected ? selectedBranch(branches, selected) : undefined;
+  const subAgentFiles = useMemo(
+    () => (subAgent ? subAgentFileEntries(subAgent.agent, items) : []),
+    [items, subAgent],
+  );
+  const shownFiles = subAgent ? subAgentFiles : files;
+  const shownAttachments = subAgent ? [] : attachments;
+  const shownImages = subAgent ? [] : images;
   const [workspace, setWorkspace] = useState<string>();
   const needsWorkspace = !!(images.length && links.length);
   useEffect(() => {
@@ -593,14 +845,18 @@ export function RightChatSidebar({
     () => filterLinkedFiles(links, images, workspace),
     [images, links, workspace],
   );
+  const shownLinkedFiles = subAgent ? [] : linkedFiles;
   const [allFiles, setAllFiles] = useState(false);
   const [allLinks, setAllLinks] = useState(false);
-  const names = files.map(({ file }) => baseName(file.path));
+  const names = shownFiles.map(({ file }) => baseName(file.path));
   const sharedNames = new Set(
     names.filter((name, index) => names.indexOf(name) !== index),
   );
   const fileCount =
-    files.length + attachments.length + images.length + linkedFiles.length;
+    shownFiles.length +
+    shownAttachments.length +
+    shownImages.length +
+    shownLinkedFiles.length;
   const previewFromDrawer = useRef(false);
   const openPreview = (file: TabTarget, opener?: HTMLElement) => {
     previewFromDrawer.current = drawerHost !== null;
@@ -611,7 +867,6 @@ export function RightChatSidebar({
   const currentStep =
     plan?.steps.find((step) => step.status === "in_progress") ??
     plan?.steps.find((step) => step.status !== "completed");
-  const worker = selected ? selectedBranch(branches, selected) : undefined;
   // The Plan section above covers a Plan the Chat is running.
   const contextRecords =
     plan && hasPlan
@@ -621,7 +876,6 @@ export function RightChatSidebar({
   const namedTickets =
     contextRecords.filter((record) => record.kind === "ticket").length > 1;
   const hasContext = !!(
-    worker ||
     chat.folder.path ||
     chat.links.length ||
     chat.context ||
@@ -663,6 +917,10 @@ export function RightChatSidebar({
   const besideRef = useContext(BesideTicket);
   const navigateSettings = useContext(SettingsNavigation);
   const client = useChatClient();
+  const { workspaceGeneration = 0 } = useChatFeature();
+  useLayoutEffect(() => {
+    syncSubAgentLinkWorkspaceGeneration(client, workspaceGeneration);
+  }, [client, workspaceGeneration]);
   const statusLine = useStatusLine();
   const menu = useChatMenuActions();
   const { copied, copy } = useCopy();
@@ -842,6 +1100,14 @@ export function RightChatSidebar({
             state={tree}
             setState={setTree}
           />
+          {subAgent && (
+            <SubAgentAboutSection
+              key={`${chatOwnerKey}:${subAgent.agent.id}:about`}
+              ownerKey={chatOwnerKey}
+              agent={subAgent.agent}
+              chatFolder={chat.folder.path}
+            />
+          )}
           {fileCount > 0 && (
             <section className="rail-section" aria-label="Files">
               <button
@@ -864,7 +1130,7 @@ export function RightChatSidebar({
                 <ul id={filesListId} className="rail-list">
                   {firstRows(
                     [
-                      ...files.map(({ file, reportId }) => {
+                      ...shownFiles.map(({ file, reportId }) => {
                         const diffTarget: TabTarget = {
                           kind: "diff",
                           path: file.open_path,
@@ -954,7 +1220,7 @@ export function RightChatSidebar({
                           </ContextMenuTarget>
                         );
                       }),
-                      ...attachments.map((file) => {
+                      ...shownAttachments.map((file) => {
                         const sentTarget: TabTarget = {
                           kind: "sent",
                           title: file.name,
@@ -985,7 +1251,7 @@ export function RightChatSidebar({
                           </li>
                         );
                       }),
-                      ...images.map((file) => {
+                      ...shownImages.map((file) => {
                         const attTarget: TabTarget = {
                           kind: "attachment",
                           title: file.display_name,
@@ -1016,7 +1282,7 @@ export function RightChatSidebar({
                           </li>
                         );
                       }),
-                      ...linkedFiles.map(([key, file]) => {
+                      ...shownLinkedFiles.map(([key, file]) => {
                         const isActiveRow = highlightedTabKey === tabKey(file);
                         return (
                           <li key={key}>
@@ -1066,8 +1332,25 @@ export function RightChatSidebar({
               )}
             </section>
           )}
-          <ChatSavedArtifacts chatId={chat.id} />
-          {plan && hasPlan && planCounts && (
+          {subAgent && (
+            <SubAgentTicketsSection
+              key={`${workspaceGeneration}:${chat.id}:${subAgent.agent.id}:tickets`}
+              ownerKey={chatOwnerKey}
+              chatId={chat.id}
+              chatTitle={chat.title}
+              agentId={subAgent.agent.native_id ?? subAgent.agent.id}
+              tickets={subAgent.agent.linked_tickets ?? []}
+              canRemove={chat.retention !== "trashed"}
+              beside={besideRef}
+              beforeOpenTicket={(reference) => {
+                ticketOpener.current = { reference, beside: false };
+                onTicketFromDetails?.();
+              }}
+              onClosePopover={detailsMode === "popover" ? close : undefined}
+            />
+          )}
+          {!subAgent && <ChatSavedArtifacts chatId={chat.id} />}
+          {!subAgent && plan && hasPlan && planCounts && (
             <section className="rail-section" aria-label="Plan">
               <button
                 type="button"
@@ -1114,7 +1397,7 @@ export function RightChatSidebar({
               )}
             </section>
           )}
-          {hasContext && (
+          {!subAgent && hasContext && (
             <section className="rail-section" aria-label="Context">
               <button
                 type="button"
@@ -1138,9 +1421,6 @@ export function RightChatSidebar({
               </button>
               {contextOpen && (
                 <div id={contextBodyId} className="rail-list">
-                  {worker && (
-                    <WorkerContext branch={worker} harness={chat.harness} />
-                  )}
                   {(chat.folder.path || chat.folder.name) && (
                     <ContextMenuTarget
                       label={`${folderLabel(chat.folder)} folder actions`}
