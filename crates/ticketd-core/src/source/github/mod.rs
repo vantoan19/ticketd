@@ -997,18 +997,30 @@ impl Connector for GithubConnector {
             self.api_url,
             encode_path(repository)
         );
-        let mut conversation = Conversation::default();
-        if !empty.comments {
-            for item in self.all_pages(&format!("{base}/comments?per_page=100"), &subject)? {
-                conversation.comments.push(translate_comment(&item)?);
-            }
-        }
-        if !empty.events {
-            for item in self.all_pages(&format!("{base}/events?per_page=100"), &subject)? {
-                if let Some(event) = translate_event(&item)? {
-                    conversation.events.push(event);
+        let read_lists = |comments: bool, events: bool| -> Result<Conversation, SourceError> {
+            let mut conversation = Conversation::default();
+            if comments {
+                for item in self.all_pages(&format!("{base}/comments?per_page=100"), &subject)? {
+                    conversation.comments.push(translate_comment(&item)?);
                 }
             }
+            if events {
+                for item in self.all_pages(&format!("{base}/events?per_page=100"), &subject)? {
+                    if let Some(event) = translate_event(&item)? {
+                        conversation.events.push(event);
+                    }
+                }
+            }
+            Ok(conversation)
+        };
+        let conversation = read_lists(!empty.comments, !empty.events)?;
+        // If REST contradicts the probe, check the skipped list before reporting
+        // an empty conversation. Unrelated events such as labels don't count.
+        if empty.comments != empty.events
+            && conversation.comments.is_empty()
+            && conversation.events.is_empty()
+        {
+            return read_lists(empty.comments, empty.events);
         }
         Ok(conversation)
     }
