@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::automation_endings::{Cause, end, end_each};
-use crate::automation_matching::{LOCAL_SOURCE, TicketFacts, matches};
+use crate::automation_matching::{LOCAL_SOURCE, TicketFacts, event_kind, matches_trigger};
 use crate::automation_schedule::due;
 use crate::automations::{AutomationDefinition, Step, Trigger};
 use crate::events::WorkspaceEvent;
@@ -639,6 +639,10 @@ impl Workspace {
                     .collect::<Result<Vec<_>, _>>()?
             };
             let mut created = 0;
+            // Inside this write lock the log is fixed. Remember the last event of each
+            // kind so later Automations can skip unrelated pages without caching bodies.
+            let mut scanned_after = i64::MAX;
+            let mut last_by_kind = std::collections::HashMap::new();
             for (automation_id, mut cursor) in cursors {
                 let definition = match crate::automations::one(transaction, &automation_id) {
                     Ok(automation) => automation.definition,
@@ -648,12 +652,27 @@ impl Workspace {
                     Err(error) => return Err(error),
                 };
                 let snapshot = serde_json::to_string(&definition)?;
-                loop {
+                let trigger = definition.trigger.as_ref();
+                let scan_all = cursor < scanned_after;
+                scanned_after = scanned_after.min(cursor);
+                let last_candidate = event_kind(trigger)
+                    .and_then(|kind| last_by_kind.get(&kind).copied())
+                    .unwrap_or(0);
+                while scan_all || cursor < last_candidate {
                     let events = crate::events::after(transaction, cursor, EVENT_BATCH)?;
                     let Some(last) = events.last() else { break };
                     cursor = last.id;
+                    if scan_all {
+                        last_by_kind.extend(events.iter().map(|event| (event.kind, event.id)));
+                    }
                     for event in &events {
-                        if !matches(&definition, event, &facts(transaction, &event.ticket_id)?) {
+                        if !matches_trigger(trigger, event) {
+                            continue;
+                        }
+                        if !definition.conditions.is_empty()
+                            && !facts(transaction, &event.ticket_id)?
+                                .satisfies(&definition.conditions)
+                        {
                             continue;
                         }
                         // The active-run index refuses a second run for the ticket.
@@ -669,6 +688,10 @@ impl Workspace {
                         ],
                     )?;
                     }
+                }
+                // Folded or expired events can leave gaps after the last retained row.
+                if let Some(last) = last_by_kind.values().max() {
+                    cursor = cursor.max(*last);
                 }
                 transaction.execute(
                 "UPDATE automation_device_state SET cursor = ?2 WHERE automation_id = ?1 AND cursor <> ?2",
@@ -1126,4 +1149,78 @@ impl Workspace {
             )
         })
     }
+}
+
+#[test]
+fn only_triggered_automations_with_conditions_need_ticket_facts() {
+    use crate::{Condition, NotifyTarget, StepAction};
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("events.sqlite3")).unwrap();
+    let enable = |workspace: &mut Workspace, trigger, conditions| {
+        let automation = workspace
+            .create_automation(AutomationDefinition {
+                name: "Triage".into(),
+                trigger: Some(trigger),
+                conditions,
+                steps: vec![Step {
+                    id: "notify".into(),
+                    action: StepAction::Notify {
+                        text: "Ready".into(),
+                        opens: NotifyTarget::Ticket,
+                        on_failure: None,
+                    },
+                }],
+            })
+            .unwrap();
+        workspace
+            .set_automation_enabled(&automation.id, true)
+            .unwrap();
+        automation.id
+    };
+    let created = enable(&mut workspace, Trigger::TicketCreated, vec![]);
+    let earlier = workspace.create_ticket("Before tag notifications").unwrap();
+    workspace.add_tag(&earlier.reference, "ready").unwrap();
+    let tagged = enable(
+        &mut workspace,
+        Trigger::TagAdded {
+            tag: "ready".into(),
+        },
+        vec![Condition::Tag {
+            tag: "bug".into(),
+            has: true,
+        }],
+    );
+    let ticket = workspace.create_ticket("Fix login").unwrap();
+    workspace.add_tag(&ticket.reference, "other").unwrap();
+    let head = workspace.workspace_event_head().unwrap();
+    let deny_tags = |context: AuthContext<'_>| match context.action {
+        AuthAction::Read {
+            table_name: "ticket_tags",
+            column_name: "tag_name",
+        } => Authorization::Deny,
+        _ => Authorization::Allow,
+    };
+    workspace.connection.authorizer(Some(deny_tags));
+    assert_eq!(workspace.queue_automation_runs().unwrap(), 2);
+    for id in [&created, &tagged] {
+        assert_eq!(workspace.automation_cursor(id).unwrap(), Some(head));
+    }
+
+    workspace
+        .connection
+        .authorizer(None::<fn(AuthContext<'_>) -> Authorization>);
+    workspace.add_tag(&ticket.reference, "ready").unwrap();
+    workspace.connection.authorizer(Some(deny_tags));
+    assert!(workspace.queue_automation_runs().is_err());
+    assert_eq!(workspace.automation_cursor(&tagged).unwrap(), Some(head));
+
+    workspace
+        .connection
+        .authorizer(None::<fn(AuthContext<'_>) -> Authorization>);
+    workspace.add_tag(&ticket.reference, "bug").unwrap();
+    assert_eq!(workspace.queue_automation_runs().unwrap(), 1);
+    assert_eq!(workspace.automation_runs(&tagged).unwrap().len(), 1);
+    assert_eq!(workspace.queue_automation_runs().unwrap(), 0);
 }

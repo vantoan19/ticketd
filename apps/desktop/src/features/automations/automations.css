@@ -41,13 +41,13 @@
 }
 
 /* --- The agent editor: one reading column of fields. --- */
-.agent-form {
+.auto-agent-form {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   container: auto-agent / inline-size;
 }
-.agent-column {
+.auto-agent-column {
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -55,29 +55,29 @@
   margin: 0 auto;
   padding: 40px 24px 64px;
 }
-.agent-field {
+.auto-agent-field {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 /* A short value sits beside its name. */
-.agent-field:has(> input.ui-input),
-.agent-field:has(> [role="radiogroup"]) {
+.auto-agent-field:has(> input.ui-input),
+.auto-agent-field:has(> [role="radiogroup"]) {
   display: grid;
   grid-template-columns: 112px minmax(0, 1fr);
   align-items: center;
   gap: 8px 12px;
 }
-.agent-field > .agent-hint {
+.auto-agent-field > .auto-agent-hint {
   grid-column: 1 / -1;
 }
 /* What is written or listed takes the whole column, further down. */
-.agent-field:has(> textarea),
-.agent-field:has(> .settings-list) {
+.auto-agent-field:has(> textarea),
+.auto-agent-field:has(> .settings-list) {
   gap: 12px;
   margin-top: 32px;
 }
-.agent-label {
+.auto-agent-label {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -86,18 +86,18 @@
   font-weight: 500;
   line-height: var(--text-ui-line);
 }
-.agent-label small,
-.agent-hint {
+.auto-agent-label small,
+.auto-agent-hint {
   margin: 0;
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   font-weight: 400;
   line-height: var(--text-ui-line);
 }
-.agent-hint-error {
+.auto-agent-hint-error {
   color: var(--error-foreground);
 }
-.agent-column .ui-input {
+.auto-agent-column .ui-input {
   height: 32px;
   min-height: 28px;
   padding: 4px 12px;
@@ -108,11 +108,11 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.agent-field > input.ui-input {
+.auto-agent-field > input.ui-input {
   font-size: var(--text-row);
   line-height: var(--text-row-line);
 }
-.agent-column textarea.ui-input {
+.auto-agent-column textarea.ui-input {
   height: auto;
   min-height: 96px;
   max-height: 40vh;
@@ -121,58 +121,58 @@
   font-size: var(--text-body);
   line-height: var(--text-body-line);
 }
-.agent-column .ui-input::placeholder {
+.auto-agent-column .ui-input::placeholder {
   color: var(--disabled-foreground);
 }
-.agent-column .ui-input:is(:hover, :focus) {
+.auto-agent-column .ui-input:is(:hover, :focus) {
   box-shadow: inset 0 0 0 1px var(--input);
 }
-.agent-column [role="radiogroup"] {
+.auto-agent-column [role="radiogroup"] {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
-.agent-column [data-slot="choice-tile"] {
+.auto-agent-column [data-slot="choice-tile"] {
   padding: 8px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--background);
   box-shadow: none;
 }
-.agent-column [data-slot="choice-tile"]:hover {
+.auto-agent-column [data-slot="choice-tile"]:hover {
   background: var(--hover);
 }
-.agent-column [data-slot="choice-tile"][data-state="checked"] {
+.auto-agent-column [data-slot="choice-tile"][data-state="checked"] {
   border-color: var(--foreground);
 }
-.agent-column [data-slot="choice-tile"] > span {
+.auto-agent-column [data-slot="choice-tile"] > span {
   align-items: center;
   width: 100%;
   gap: 8px;
 }
-.agent-column [data-slot="choice-tile"] > span > span:last-child {
+.auto-agent-column [data-slot="choice-tile"] > span > span:last-child {
   flex: 1;
   flex-flow: row wrap;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
 }
-.agent-column [data-slot="choice-tile"] > span > span:last-child > span {
+.auto-agent-column [data-slot="choice-tile"] > span > span:last-child > span {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.agent-column [data-slot="choice-tile-radio"] {
+.auto-agent-column [data-slot="choice-tile-radio"] {
   width: 14px;
   height: 14px;
   margin: 0;
 }
-.agent-column .settings-list {
+.auto-agent-column .settings-list {
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
   background: var(--background);
   box-shadow: none;
 }
 /* A tool or a limit: one line, the note wrapping before the name does. */
-.agent-tool {
+.auto-agent-tool {
   display: grid;
   grid-template-columns: 152px minmax(0, 1fr) auto;
   align-items: center;
@@ -182,47 +182,47 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.agent-tool + .agent-tool {
+.auto-agent-tool + .auto-agent-tool {
   border-top: 1px solid var(--hairline);
 }
-.agent-tool-title {
+.auto-agent-tool-title {
   font-weight: 500;
 }
-.agent-tool-desc {
+.auto-agent-tool-desc {
   color: var(--muted-foreground);
 }
-.agent-tool-control {
+.auto-agent-tool-control {
   display: inline-flex;
   align-items: center;
 }
-.agent-tool-more {
+.auto-agent-tool-more {
   grid-column: 1 / -1;
   padding: 2px 0 6px;
 }
-.agent-tool .ui-input {
+.auto-agent-tool .ui-input {
   height: 28px;
 }
-.agent-column .settings-list-footer {
+.auto-agent-column .settings-list-footer {
   padding: 8px 12px;
   border-top: 1px solid var(--hairline);
   background: var(--recessed);
 }
-.agent-column .settings-list-footer-text {
+.auto-agent-column .settings-list-footer-text {
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   white-space: normal;
 }
-.agent-column .agent-standing [data-slot="status-dot"] {
+.auto-agent-column .auto-agent-standing [data-slot="status-dot"] {
   --status-dot-size: 8px;
 }
-.agent-standing {
+.auto-agent-standing {
   display: inline-flex;
   align-items: center;
   gap: 8px;
 }
 /* Deleting is offered quietly; the dialog that follows is what warns. */
-.chat-pane:has(> .agent-form)
+.chat-pane:has(> .auto-agent-form)
   > .detail-header
   button[data-variant="destructive"] {
   gap: 8px;
@@ -233,7 +233,7 @@
   color: var(--foreground);
   font-weight: 400;
 }
-.chat-pane:has(> .agent-form)
+.chat-pane:has(> .auto-agent-form)
   > .detail-header
   button[data-variant="destructive"]
   svg {
@@ -241,35 +241,35 @@
   height: 16px;
 }
 @container auto-agent (max-width: 600px) {
-  .agent-column {
+  .auto-agent-column {
     padding: 16px;
   }
-  .agent-field:has(> input.ui-input),
-  .agent-field:has(> [role="radiogroup"]) {
+  .auto-agent-field:has(> input.ui-input),
+  .auto-agent-field:has(> [role="radiogroup"]) {
     display: flex;
     align-items: stretch;
   }
-  .agent-column [data-slot="choice-tile"] > span {
+  .auto-agent-column [data-slot="choice-tile"] > span {
     align-items: flex-start;
   }
-  .agent-column [data-slot="choice-tile-radio"] {
+  .auto-agent-column [data-slot="choice-tile-radio"] {
     margin-top: 3px;
   }
-  .agent-column [data-slot="choice-tile"] > span > span:last-child {
+  .auto-agent-column [data-slot="choice-tile"] > span > span:last-child {
     flex-direction: column;
     align-items: flex-start;
     gap: 2px;
   }
-  .agent-tool {
+  .auto-agent-tool {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 2px 8px;
     padding: 8px 12px;
   }
-  .agent-tool-desc {
+  .auto-agent-tool-desc {
     grid-row: 2;
     grid-column: 1;
   }
-  .agent-tool-control {
+  .auto-agent-tool-control {
     grid-row: 1 / 3;
     grid-column: 2;
   }
@@ -620,11 +620,11 @@
   padding: 16px 16px 0;
 }
 .flow-notice .ui-notice-compact,
-.agent-column .ui-notice-compact {
+.auto-agent-column .ui-notice-compact {
   flex-wrap: wrap;
 }
 .flow-notice .ui-notice-compact .ui-notice-description,
-.agent-column .ui-notice-compact .ui-notice-description {
+.auto-agent-column .ui-notice-compact .ui-notice-description {
   flex-basis: 160px;
 }
 .flow-canvas .react-flow__background {

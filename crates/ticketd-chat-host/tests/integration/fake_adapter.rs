@@ -25,6 +25,7 @@ async fn open(fake: &FakeAdapter, generation: RuntimeGeneration) -> OpenedRuntim
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     })
@@ -38,6 +39,7 @@ fn start(id: &str, generation: RuntimeGeneration) -> Submission {
         generation,
         kind: SubmissionKind::StartTurn,
         text: "hello".to_owned(),
+        context: Vec::new(),
         attachments: Vec::new(),
     }
 }

@@ -141,6 +141,7 @@ pub(crate) mod credit;
 pub use credit::{
     ChatPlannedWrite, ChatPlannedWriteKind, ChatWriteCredit, TicketWriteCredits, TicketWritingAgent,
 };
+pub(crate) mod addressing;
 mod files;
 mod receipt;
 pub use files::{
@@ -1660,7 +1661,11 @@ const TURN: &str = "SELECT id, position, native_turn_id, state, detail, started_
 
 /// A Chat's own columns, for `FROM chats`, in the order [`chat_from_row`] reads them.
 const CHAT_COLUMNS: &str = "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, created_at, effective_settings,
-    (SELECT native_session_id FROM chat_sessions WHERE chat_id = chats.id ORDER BY position DESC LIMIT 1),
+    (SELECT s.native_session_id FROM chat_sessions s
+        LEFT JOIN chat_session_participants p ON p.session_id = s.id
+        WHERE s.chat_id = chats.id
+          AND p.participant IS (SELECT participant FROM chat_participants WHERE chat_id = chats.id)
+        ORDER BY s.position DESC LIMIT 1),
     seen_through, muted, read_through, marked_unread, restart_notice, title_is_custom, pinned, codex_account";
 
 /// A Chat from [`CHAT_COLUMNS`], without its links and active turn.
@@ -3531,6 +3536,11 @@ pub(crate) fn delete_where(
         "chat_sub_agent_links",
         "chat_record_writes",
         "chat_changes",
+        "chat_context_receipts",
+        "chat_agent_requests",
+        "chat_participants",
+        "chat_session_resets",
+        "chat_session_participants",
         "chat_background_tasks",
         "chat_sub_agent_runs",
         "chat_sub_agents",
@@ -3569,6 +3579,12 @@ fn record_session(
         "INSERT INTO chat_sessions (id, chat_id, position, native_session_id, origin) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![session, id, position, native_session_id, name(origin)?],
     )?;
+    if let Some(participant) = addressing::participant(connection, id)? {
+        connection.execute(
+            "INSERT INTO chat_session_participants (session_id, chat_id, participant) VALUES (?1, ?2, ?3)",
+            params![session, id, participant],
+        )?;
+    }
     log(connection, id, "chat", id)?;
     Ok(())
 }
@@ -5676,13 +5692,7 @@ impl Workspace {
     pub fn ticket_writing_agents(&self, reference: &str) -> Result<Vec<TicketWritingAgent>, Error> {
         self.read(|_| {
             let ticket = self.show_ticket(reference)?;
-            credit::writing_agents(
-                &self.connection,
-                &ticket.id,
-                &ticket.reference,
-                false,
-                &mut credit::Placings::new(),
-            )
+            credit::writing_agents(&self.connection, &ticket.id, &ticket.reference)
         })
     }
 
@@ -5693,16 +5703,7 @@ impl Workspace {
         &self,
         tickets: &BTreeMap<String, String>,
     ) -> Result<HashMap<String, Vec<TicketWritingAgent>>, Error> {
-        self.read(|_| {
-            let mut placings = credit::Placings::new();
-            tickets
-                .iter()
-                .map(|(id, reference)| {
-                    credit::writing_agents(&self.connection, id, reference, true, &mut placings)
-                        .map(|agents| (id.clone(), agents))
-                })
-                .collect()
-        })
+        self.read(|_| credit::writing_agents_at_work(&self.connection, tickets))
     }
 
     /// The tickets (ID and reference) that a Chat with something running now has a

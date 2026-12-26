@@ -1,6 +1,6 @@
 export type DiffPart = { text: string; changed: boolean };
 
-/** Cells of the comparison table above which the differing middle is marked whole. */
+/** Maximum number of token pairs in a longest common subsequence table. */
 const MAX_CELLS = 1_000_000;
 
 function parts(tokens: string[], changed: boolean[]): DiffPart[] {
@@ -123,10 +123,9 @@ export function diffLines(
   const rows = endA - start;
   const columns = endB - start;
   const width = columns + 1;
-  // Longest common subsequence of the differing middle. A very large rewrite
-  // gets no table and is marked as replaced whole, as in diffWords.
+  // Above the table limit, compare lines at the same offset only.
   const table =
-    rows * columns <= MAX_CELLS
+    rows > 0 && columns > 0 && rows * columns <= MAX_CELLS
       ? new Uint32Array((rows + 1) * width)
       : undefined;
   if (table)
@@ -149,26 +148,23 @@ export function diffLines(
   let removed: string[] = [];
   let added: string[] = [];
   let same = start;
-  const changed = (parts: DiffPart[]): DiffLine => ({
-    kind: "line",
-    parts: parts.filter((part) => part.text),
-  });
-  const read = (lines: string[], others: string[]) =>
-    lines.map((line, index) => {
+  const append = (side: DiffLine[], lines: string[], others: string[]) =>
+    lines.forEach((line, index) => {
       const other = others[index];
       const plain = plainLine(line);
       const against = other === undefined ? undefined : plainLine(other);
       // A line whose only change is its Markdown is marked whole, or nothing
       // on it would be.
-      return changed(
+      const parts =
         against === undefined || (against === plain && other !== line)
           ? [{ text: plain, changed: true }]
-          : passage(plain, against),
-      );
+          : passage(plain, against);
+      side.push({ kind: "line", parts: parts.filter((part) => part.text) });
     });
   const flushChanged = () => {
-    sides.before.push(...read(removed, added));
-    sides.after.push(...read(added, removed));
+    if (!removed.length && !added.length) return;
+    append(sides.before, removed, added);
+    append(sides.after, added, removed);
     removed = [];
     added = [];
   };
@@ -181,14 +177,20 @@ export function diffLines(
   let i = start;
   let j = start;
   while (i < endA || j < endB) {
-    if (table && i < endA && j < endB && a[i] === b[j]) {
+    if (i < endA && j < endB && a[i] === b[j]) {
       flushChanged();
       same++;
       i++;
       j++;
     } else {
       flushSame();
-      if (j >= endB || (i < endA && shared(i + 1, j) >= shared(i, j + 1)))
+      if (!table) {
+        if (i < endA) removed.push(a[i++] ?? "");
+        if (j < endB) added.push(b[j++] ?? "");
+      } else if (
+        j >= endB ||
+        (i < endA && shared(i + 1, j) >= shared(i, j + 1))
+      )
         removed.push(a[i++] ?? "");
       else added.push(b[j++] ?? "");
     }
