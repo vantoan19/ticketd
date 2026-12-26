@@ -220,17 +220,16 @@ export function ConflictReview({
     }
   }
   const now = new Date();
-  const fields = useMemo(
-    () =>
-      (conflict?.fields ?? []).map((entry) => {
-        const { field, local, remote } = entry;
-        const body = field === "body" || field.endsWith(":body");
-        const foldable =
-          body && Boolean(foldLines(local, remote) || foldLines(remote, local));
-        return { ...entry, body, foldable };
-      }),
-    [conflict],
-  );
+  const fields = useMemo(() => {
+    if (!conflict || withdrawn) return [];
+    return conflict.fields.map((entry) => {
+      const { field, local, remote } = entry;
+      const body = field === "body" || field.endsWith(":body");
+      const foldable =
+        body && Boolean(foldLines(local, remote) || foldLines(remote, local));
+      return { ...entry, body, foldable };
+    });
+  }, [conflict, withdrawn]);
   const devices = [...new Set(fields.map((field) => field.remote_device))];
   // With three fields or more, one press picks a whole column.
   const columnPick = (side: "local" | "remote", device: string) =>
