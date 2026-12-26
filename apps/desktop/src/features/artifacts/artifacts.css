@@ -184,7 +184,8 @@
 }
 .artifacts-day {
   position: sticky;
-  top: 0;
+  /* Over the list's own padding, so no row shows above the heading. */
+  top: -8px;
   z-index: 1;
   display: flex;
   grid-column: 1 / -1;
