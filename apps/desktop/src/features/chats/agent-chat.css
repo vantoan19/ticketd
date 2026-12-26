@@ -882,3 +882,21 @@ form.chat-composer[data-home] .chat-composer-field textarea {
 .chat-turn-unit[data-agent] > .agent-author + .agent-exchange ~ * {
   margin-top: 2px;
 }
+
+/* Who the next message can be for: the name over what the Agent does. */
+.agent-recipient-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+  margin-block: 2px;
+}
+.agent-recipient-text > small {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
