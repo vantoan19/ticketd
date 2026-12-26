@@ -22,54 +22,94 @@
 //! short savepoint afterwards, so no network call happens while the database
 //! is locked.
 
-use crate::format::{ChangeToken::Moves, Storage, Table};
+use crate::format::{
+    ChangeToken::{Moves, Unchanged},
+    Storage, Table,
+    named::Migration,
+};
 
-pub(crate) const STORAGE: Storage = Storage::baseline(&[
-    Table::exported_with_omissions(
-        "external_duplicate_targets",
-        "ticket_id, provider, external_id, locator, display",
-        &[
-            (
-                "url",
-                "the target's viewer address, as documented in docs/contracts/export.md",
+pub(crate) const STORAGE: Storage = Storage {
+    baseline: &[
+        Table::exported_with_omissions(
+            "external_duplicate_targets",
+            "ticket_id, provider, external_id, locator, display",
+            &[
+                (
+                    "url",
+                    "the target's viewer address, as documented in docs/contracts/export.md",
+                ),
+                (
+                    "last_known",
+                    "its last-known flag, as documented in docs/contracts/export.md",
+                ),
+            ],
+            Moves,
+        )
+        .legacy_export_order(49),
+        Table::exported(
+            "external_identities",
+            "ticket_id, provider, external_id, locator, display, url, origin, linked_at, partition, provider_name, provider_icon_svg, repository",
+            Moves,
+        )
+        .legacy_export_order(46),
+        Table::exported(
+            "external_ownership",
+            "ticket_id, authority, changed_at",
+            Moves,
+        )
+        .legacy_export_order(47),
+        Table::exported_with_omissions(
+            "source_sync",
+            "ticket_id, state_category, state_name, external_updated_at, last_refreshed_at, last_attempt_at, last_error_code, last_error_message, conversation_updated_at, failing_since, external_author, external_created_at",
+            &[
+                (
+                    "discovery_matches",
+                    "membership depends on the local connection's settings",
+                ),
+                (
+                    "conversation_error_code",
+                    "the latest failed read of an issue's comments, as documented in docs/contracts/export.md",
+                ),
+                (
+                    "conversation_error_message",
+                    "the latest failed read of an issue's comments, as documented in docs/contracts/export.md",
+                ),
+            ],
+            Moves,
+        )
+        .legacy_export_order(48),
+    ],
+    migrations: &[Migration {
+        id: "source.refresh_order",
+        requires: &[],
+        apply: |transaction| {
+            transaction.execute_batch(
+                "CREATE TABLE IF NOT EXISTS source_refresh_counter (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    next_seq INTEGER NOT NULL DEFAULT 0
+                );
+                INSERT OR IGNORE INTO source_refresh_counter (id, next_seq) VALUES (1, 0);
+                CREATE TABLE IF NOT EXISTS source_refresh_observations (
+                    ticket_id TEXT PRIMARY KEY REFERENCES tickets(id) ON DELETE CASCADE,
+                    last_attempt_seq INTEGER NOT NULL
+                );",
+            )?;
+            Ok(())
+        },
+        tables: &[
+            Table::omitted(
+                "source_refresh_counter",
+                "device-local monotonic refresh sequence for ordering overlapping source refreshes",
+                Unchanged,
             ),
-            (
-                "last_known",
-                "its last-known flag, as documented in docs/contracts/export.md",
+            Table::omitted(
+                "source_refresh_observations",
+                "device-local sequence of the newest source refresh attempt recorded per ticket",
+                Unchanged,
             ),
         ],
-        Moves,
-    ).legacy_export_order(49),
-    Table::exported(
-        "external_identities",
-        "ticket_id, provider, external_id, locator, display, url, origin, linked_at, partition, provider_name, provider_icon_svg, repository",
-        Moves,
-    ).legacy_export_order(46),
-    Table::exported(
-        "external_ownership",
-        "ticket_id, authority, changed_at",
-        Moves,
-    ).legacy_export_order(47),
-    Table::exported_with_omissions(
-        "source_sync",
-        "ticket_id, state_category, state_name, external_updated_at, last_refreshed_at, last_attempt_at, last_error_code, last_error_message, conversation_updated_at, failing_since, external_author, external_created_at",
-        &[
-            (
-                "discovery_matches",
-                "membership depends on the local connection's settings",
-            ),
-            (
-                "conversation_error_code",
-                "the latest failed read of an issue's comments, as documented in docs/contracts/export.md",
-            ),
-            (
-                "conversation_error_message",
-                "the latest failed read of an issue's comments, as documented in docs/contracts/export.md",
-            ),
-        ],
-        Moves,
-    ).legacy_export_order(48),
-]);
+    }],
+};
 
 use super::configured_storage::{self, Tracked, tracked};
 use std::{
@@ -1151,7 +1191,13 @@ impl Workspace {
         activity: Option<&super::refresh_activity::RefreshActivity>,
     ) -> Result<RefreshRun, Error> {
         engine.check_refresh_canceled()?;
-        let started = super::clock(&self.connection, options.now.as_deref())?;
+        let (seq, started, explicit_clock) =
+            reserve_refresh_attempt(&self.connection, options.now.as_deref())?;
+        let attempt = RefreshAttempt {
+            seq,
+            started_at: &started,
+            explicit_clock,
+        };
         let tracked = tracked(&self.connection, options.ticket.as_deref())?;
         configured_storage::reconcile_selected(self, engine, selected)?;
         let sources = super::refresh_sources_configuration(&self.connection)?;
@@ -1310,7 +1356,7 @@ impl Workspace {
                 let batch = workspace.apply_refresh(
                     engine,
                     batch,
-                    &started,
+                    attempt,
                     &tracked,
                     source.map(|source| source.saved.id.as_str()),
                     &transfers,
@@ -1928,11 +1974,12 @@ impl Workspace {
         &mut self,
         engine: &Engine,
         mut gathered: Gathered,
-        now: &str,
+        attempt: RefreshAttempt<'_>,
         tracked: &[Tracked],
         source_id: Option<&str>,
         transfers: &RefreshTransfers,
     ) -> Result<RefreshReport, Error> {
+        let now = attempt.started_at;
         let tracked_identities: HashSet<_> = tracked
             .iter()
             .map(|ticket| (ticket.provider.as_str(), ticket.external_id.as_str()))
@@ -2142,7 +2189,7 @@ impl Workspace {
                     engine,
                     issue,
                     gathered.conversations.get(&key),
-                    now,
+                    attempt,
                     &mut applied,
                 )?;
                 if let Some(source_id) = source_id
@@ -2192,7 +2239,29 @@ impl Workspace {
                     {
                         continue;
                     }
-                    transaction.execute("UPDATE source_sync SET discovery_matches = ?2 WHERE ticket_id = ?1 AND (last_attempt_at IS NULL OR last_attempt_at <= ?3)", params![id, seen.contains(&external_id), now])?;
+                    let stored_seq = stored_attempt_seq(transaction, &id)?;
+                    if stored_seq.is_some_and(|recorded| recorded > attempt.seq) {
+                        continue;
+                    }
+                    if attempt.explicit_clock || stored_seq.is_none() {
+                        let last_attempt: Option<String> = transaction
+                            .prepare_cached(
+                                "SELECT last_attempt_at FROM source_sync WHERE ticket_id = ?1",
+                            )?
+                            .query_row([&id], |row| row.get(0))
+                            .optional()?
+                            .flatten();
+                        if last_attempt
+                            .as_deref()
+                            .is_some_and(|recorded| older_observation(now, recorded))
+                        {
+                            continue;
+                        }
+                    }
+                    transaction.execute(
+                        "UPDATE source_sync SET discovery_matches = ?2 WHERE ticket_id = ?1",
+                        params![id, seen.contains(&external_id)],
+                    )?;
                 }
             }
             let by_reference: HashMap<&str, &Tracked> =
@@ -2249,30 +2318,43 @@ impl Workspace {
                         FailureScope::Ticket | FailureScope::Source => {
                             // Truthful freshness: the attempt and its error are recorded,
                             // the last successful refresh and saved content are not touched.
-                            // An attempt that started before the ticket was last confirmed
-                            // is older news and records nothing.
-                            if FailureCode::parse(&found.failure.code)
-                                .is_some_and(FailureCode::is_unavailable)
-                            {
-                                let first: bool = transaction.query_row("SELECT failing_since IS NULL AND (last_refreshed_at IS NULL OR last_refreshed_at <= ?2) AND EXISTS (SELECT 1 FROM external_ownership WHERE ticket_id = ?1 AND authority = 'external') FROM source_sync WHERE ticket_id = ?1", params![ticket.ticket_id, now], |row| row.get(0))?;
-                                if first {
-                                    history::record(
+                            // An attempt older than the newest recorded observation records nothing.
+                            if attempt_permitted(transaction, &ticket.ticket_id, attempt)? {
+                                if FailureCode::parse(&found.failure.code)
+                                    .is_some_and(FailureCode::is_unavailable)
+                                {
+                                    let first: bool = transaction.query_row(
+                                        "SELECT failing_since IS NULL \
+                                         AND EXISTS (SELECT 1 FROM external_ownership WHERE ticket_id = ?1 AND authority = 'external') \
+                                         FROM source_sync WHERE ticket_id = ?1",
+                                        params![ticket.ticket_id],
+                                        |row| row.get(0),
+                                    )?;
+                                    if first {
+                                        history::record(
+                                            transaction,
+                                            &ticket.ticket_id,
+                                            "source_unavailable",
+                                            "",
+                                            &found.failure.code,
+                                            Some(&found.provider),
+                                        )?;
+                                    }
+                                }
+                                let updated = transaction.execute(
+                                    "UPDATE source_sync SET last_attempt_at = ?2, last_error_code = ?3, last_error_message = ?4, \
+                                     failing_since = COALESCE(failing_since, ?2) WHERE ticket_id = ?1 \
+                                     AND EXISTS (SELECT 1 FROM external_ownership WHERE ticket_id = ?1 AND authority = 'external')",
+                                    params![ticket.ticket_id, now, found.failure.code, found.failure.message],
+                                )?;
+                                if updated != 0 {
+                                    record_attempt_seq(
                                         transaction,
                                         &ticket.ticket_id,
-                                        "source_unavailable",
-                                        "",
-                                        &found.failure.code,
-                                        Some(&found.provider),
+                                        attempt.seq,
                                     )?;
                                 }
                             }
-                            transaction.execute(
-                            "UPDATE source_sync SET last_attempt_at = ?2, last_error_code = ?3, last_error_message = ?4, \
-                             failing_since = COALESCE(failing_since, ?2) WHERE ticket_id = ?1 \
-                             AND (last_refreshed_at IS NULL OR last_refreshed_at <= ?2) \
-                             AND EXISTS (SELECT 1 FROM external_ownership WHERE ticket_id = ?1 AND authority = 'external')",
-                            params![ticket.ticket_id, now, found.failure.code, found.failure.message],
-                        )?;
                         }
                         FailureScope::Partition => {}
                     }
@@ -2313,6 +2395,80 @@ impl Workspace {
     }
 }
 
+#[derive(Clone, Copy)]
+struct RefreshAttempt<'a> {
+    seq: i64,
+    started_at: &'a str,
+    explicit_clock: bool,
+}
+
+fn reserve_refresh_attempt(
+    connection: &Connection,
+    explicit_now: Option<&str>,
+) -> Result<(i64, String, bool), Error> {
+    let (seq, db_now): (i64, String) = connection.query_row(
+        "UPDATE source_refresh_counter SET next_seq = next_seq + 1 WHERE id = 1 \
+         RETURNING next_seq, strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    Ok(match explicit_now {
+        Some(explicit) => (seq, explicit.to_owned(), true),
+        None => (seq, db_now, false),
+    })
+}
+
+fn stored_attempt_seq(connection: &Connection, ticket_id: &str) -> Result<Option<i64>, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT last_attempt_seq FROM source_refresh_observations WHERE ticket_id = ?1",
+        )?
+        .query_row([ticket_id], |row| row.get(0))
+        .optional()?)
+}
+
+fn attempt_permitted(
+    connection: &Connection,
+    ticket_id: &str,
+    attempt: RefreshAttempt<'_>,
+) -> Result<bool, Error> {
+    let stored_seq = stored_attempt_seq(connection, ticket_id)?;
+    if stored_seq.is_some_and(|recorded| attempt.seq <= recorded) {
+        return Ok(false);
+    }
+    if attempt.explicit_clock || stored_seq.is_none() {
+        let times: Option<(Option<String>, Option<String>)> = connection
+            .prepare_cached(
+                "SELECT last_attempt_at, last_refreshed_at FROM source_sync WHERE ticket_id = ?1",
+            )?
+            .query_row([ticket_id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .optional()?;
+        if let Some((last_attempt, last_refreshed)) = times
+            && (last_attempt
+                .as_deref()
+                .is_some_and(|recorded| older_observation(attempt.started_at, recorded))
+                || last_refreshed
+                    .as_deref()
+                    .is_some_and(|recorded| older_observation(attempt.started_at, recorded)))
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn record_attempt_seq(connection: &Connection, ticket_id: &str, seq: i64) -> Result<(), Error> {
+    connection
+        .prepare_cached(
+            "INSERT INTO source_refresh_observations (ticket_id, last_attempt_seq) \
+             VALUES (?1, ?2) \
+             ON CONFLICT(ticket_id) DO UPDATE SET last_attempt_seq = excluded.last_attempt_seq \
+             WHERE source_refresh_observations.last_attempt_seq < excluded.last_attempt_seq",
+        )?
+        .execute(params![ticket_id, seq])?;
+    Ok(())
+}
+
 fn older_observation(incoming: &str, saved: &str) -> bool {
     match (
         chrono::DateTime::parse_from_rfc3339(incoming),
@@ -2342,7 +2498,6 @@ struct Existing {
     state_name: Option<String>,
     /// The source's own update time of the issue last applied.
     updated_at: String,
-    last_refreshed: Option<String>,
 }
 
 /// Applies one observed issue and returns the ticket ID if the read was accepted.
@@ -2351,15 +2506,16 @@ fn apply_issue(
     engine: &Engine,
     issue: &ExternalIssue,
     read: Option<&Conversation>,
-    now: &str,
+    attempt: RefreshAttempt<'_>,
     applied: &mut Applied,
 ) -> Result<Option<String>, Error> {
+    let now = attempt.started_at;
     let identity = &issue.reference.identity;
     let existing: Option<Existing> = connection
         .query_row(
             "SELECT t.id, t.reference, t.title, t.body, t.status, o.authority, i.locator, i.display, i.url, \
                     s.state_category, s.state_name, \
-                    COALESCE(s.external_updated_at, ''), i.partition, i.repository, s.last_refreshed_at \
+                    COALESCE(s.external_updated_at, ''), i.partition, i.repository \
              FROM external_identities i \
              JOIN tickets t ON t.id = i.ticket_id \
              LEFT JOIN external_ownership o ON o.ticket_id = i.ticket_id \
@@ -2389,7 +2545,6 @@ fn apply_issue(
                     updated_at: row.get(11)?,
                     partition: row.get(12)?,
                     repository: row.get(13)?,
-                    last_refreshed: row.get(14)?,
                 })
             },
         )
@@ -2424,6 +2579,7 @@ fn apply_issue(
             )?;
             crate::document_links::index_external_body(connection, &id, &issue.body)?;
             link(connection, &id, issue, Origin::Imported, now)?;
+            record_attempt_seq(connection, &id, attempt.seq)?;
             history::record(
                 connection,
                 &id,
@@ -2468,16 +2624,13 @@ fn apply_issue(
             state_category,
             state_name,
             updated_at,
-            last_refreshed,
             ..
         }) => {
             // An overlapping run can deliver an observation older than one already
             // applied (the slower of two refreshes). Confirmed source state never
             // moves backwards, and an old observation confirms nothing now.
             if older_observation(&issue.updated_at, &updated_at)
-                || last_refreshed
-                    .as_deref()
-                    .is_some_and(|confirmed| older_observation(now, confirmed))
+                || !attempt_permitted(connection, &id, attempt)?
             {
                 return Ok(None);
             }
@@ -2543,6 +2696,7 @@ fn apply_issue(
                  WHERE ticket_id = ?1",
                 params![id, category.as_str(), issue.state.name, issue.updated_at, now, author, created_at],
             )?;
+            record_attempt_seq(connection, &id, attempt.seq)?;
             super::cache_ticket_presentation(connection, &id, &identity.provider)?;
             if let Some(read) = read {
                 changed |= conversation::store(connection, &id, read, &issue.updated_at)?;
