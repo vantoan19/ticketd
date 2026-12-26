@@ -1,5 +1,44 @@
 import { changesClient } from "@/lib/api/changes";
 
+/** Internal gate ensuring reads start after the token check they depend on. */
+export const sampling = Symbol("sampling");
+
+function samplingWindows(boundMs = 100) {
+  type Window = ReturnType<typeof open>;
+  const outstanding = new Set<Window>();
+  function open() {
+    let release!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let timer: number | undefined;
+    let bypassed = false;
+    const current = {
+      bypassed: (): boolean => bypassed,
+      done(lost = false) {
+        if (!outstanding.delete(current)) return;
+        bypassed = lost;
+        window.clearTimeout(timer);
+        release();
+      },
+      wait() {
+        timer ??= window.setTimeout(() => current.done(true), boundMs);
+        return ready;
+      },
+    };
+    outstanding.add(current);
+    return current;
+  }
+  return {
+    incomplete: false,
+    open,
+    wait: () =>
+      outstanding.size
+        ? Promise.all([...outstanding].map((item) => item.wait()))
+        : undefined,
+  };
+}
+
 /**
  * How the reads module learns that the Workspace changed. `subscribe` calls
  * `onChange` each time the core's change token moved since the last time it was
@@ -8,11 +47,13 @@ import { changesClient } from "@/lib/api/changes";
  * and counts it as seen, so the next poll does not repeat a local write’s refresh.
  */
 export type ChangeSignal = {
+  [sampling]?: ReturnType<typeof samplingWindows>;
   subscribe(onChange: () => void, onUnchanged?: () => void): () => void;
   catchUp(): Promise<void>;
 };
 
 const POLL_MS = 2000;
+const BASELINE_BOUND_MS = 100;
 
 /**
  * The production signal: one poll of the core's single change token every two
@@ -21,35 +62,59 @@ const POLL_MS = 2000;
  * subscribed, and keeps polling when the window is minimized because the core
  * delivers due reminders when the token is read.
  */
-export function pollWorkspaceChanges(everyMs = POLL_MS): ChangeSignal {
+export function pollWorkspaceChanges(
+  everyMs = POLL_MS,
+  baselineBoundMs = BASELINE_BOUND_MS,
+): ChangeSignal {
   const listeners = new Map<() => void, (() => void) | undefined>();
   let last: number | null = null;
   let timer: number | undefined;
   // Answers can arrive out of order; only a newer read may replace `last`.
   let sent = 0;
   let applied = 0;
+  const windows = samplingWindows(baselineBoundMs);
+  let first = windows.open();
 
   /** Reads the token and compares it with the last one applied, if any. */
-  const read = async (): Promise<boolean | undefined> => {
+  const read = async (): Promise<boolean | undefined | "missing"> => {
     const order = ++sent;
     const token = await changesClient.token();
     if (order < applied) return undefined;
     applied = order;
-    const moved = last === null ? undefined : token !== last;
+    // A baseline established after reads were already allowed through cannot
+    // prove those reads include it, so callers reconcile without treating it
+    // as a real token move.
+    const moved =
+      last === null
+        ? first.bypassed()
+          ? "missing"
+          : undefined
+        : token !== last;
+    first.done();
     last = token;
     return moved;
   };
 
-  const poll = () =>
+  const poll = () => {
+    const baseline = first;
     void read()
       .then((moved) => {
         if (moved === undefined) return;
-        for (const [onChange, onUnchanged] of [...listeners])
-          (moved ? onChange : onUnchanged)?.();
+        windows.incomplete = moved === "missing";
+        try {
+          for (const [onChange, onUnchanged] of [...listeners])
+            (moved ? onChange : onUnchanged)?.();
+        } finally {
+          windows.incomplete = false;
+        }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (last === null) baseline.done(true);
+      });
+  };
 
   return {
+    [sampling]: windows,
     subscribe(onChange, onUnchanged) {
       listeners.set(onChange, onUnchanged);
       if (listeners.size === 1) {
@@ -61,6 +126,9 @@ export function pollWorkspaceChanges(everyMs = POLL_MS): ChangeSignal {
         if (listeners.size === 0) {
           window.clearInterval(timer);
           last = null;
+          applied = ++sent;
+          first.done();
+          first = windows.open();
         }
       };
     },

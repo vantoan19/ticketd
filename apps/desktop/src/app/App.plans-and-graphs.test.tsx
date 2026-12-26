@@ -631,6 +631,7 @@ test.each(["Ticket", "Document", "New ticket", "Capture"])(
     });
     render(<App />);
     if (kind === "New ticket") {
+      await screen.findByRole("button", { name: "New ticket" });
       await user.click(sidebarNewTicket());
       await screen.findByRole("dialog", { name: "New ticket" });
       fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
