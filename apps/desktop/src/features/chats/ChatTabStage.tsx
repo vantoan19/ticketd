@@ -75,9 +75,9 @@ function ChatTabBar({
             <DesktopIcon name="Ellipsis" size="inherit" />
           </IconButton>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-64">
+        <DropdownMenuContent align="end" className="w-64" data-chat-tab-menu="">
           <DropdownMenuItem disabled={!link} onSelect={copyLink}>
-            <DesktopIcon name="Link" size={14} />
+            <DesktopIcon name="Link2" size={14} />
             Copy link
           </DropdownMenuItem>
           <DropdownMenuSeparator />

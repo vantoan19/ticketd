@@ -24,6 +24,18 @@
   align-items: center;
   gap: 8px;
   margin-right: 4px;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: 18px;
+}
+
+.chat-tab-busy svg {
+  color: var(--muted-foreground);
+}
+
+/* The bar's menu is muted, as the design draws it. */
+[data-chat-tab-menu] [data-slot="dropdown-menu-item"] {
+  color: var(--muted-foreground);
 }
 
 /* New Chat in a tab: the message box and account at the foot, as in a Chat. */
@@ -67,4 +79,8 @@
 .chat-tab-stage [data-send-mode] svg {
   width: 16px;
   height: 16px;
+}
+
+.chat-tab-stage .reader-bar [aria-haspopup="menu"][aria-expanded="true"] {
+  color: var(--muted-foreground);
 }
