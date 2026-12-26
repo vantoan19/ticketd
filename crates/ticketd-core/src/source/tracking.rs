@@ -1118,6 +1118,7 @@ struct Applied {
     imported: Vec<String>,
     updated: Vec<String>,
     unchanged: u32,
+    recorded: HashSet<String>,
 }
 
 impl Workspace {
@@ -1351,9 +1352,10 @@ impl Workspace {
                 failures: Vec::new(),
                 refreshed_at: started.clone(),
             };
+            let mut recorded = HashSet::new();
             for (source, batch) in gathered {
                 engine.check_refresh_canceled()?;
-                let batch = workspace.apply_refresh(
+                let (batch, batch_recorded) = workspace.apply_refresh(
                     engine,
                     batch,
                     attempt,
@@ -1365,6 +1367,10 @@ impl Workspace {
                 report.updated.extend(batch.updated);
                 report.unchanged = report.unchanged.saturating_add(batch.unchanged);
                 report.failures.extend(batch.failures);
+                recorded.extend(batch_recorded);
+            }
+            for ticket_id in recorded {
+                record_attempt_seq(&workspace.connection, &ticket_id, attempt.seq)?;
             }
             engine.check_refresh_canceled()?;
             Ok(report)
@@ -1978,7 +1984,7 @@ impl Workspace {
         tracked: &[Tracked],
         source_id: Option<&str>,
         transfers: &RefreshTransfers,
-    ) -> Result<RefreshReport, Error> {
+    ) -> Result<(RefreshReport, HashSet<String>), Error> {
         let now = attempt.started_at;
         let tracked_identities: HashSet<_> = tracked
             .iter()
@@ -2023,21 +2029,24 @@ impl Workspace {
                             run.failure = Some(failure.clone());
                             freshness::record_run(transaction, run, &HashSet::new(), now)?;
                         }
-                        return Ok(RefreshReport {
-                            imported: Vec::new(),
-                            updated: Vec::new(),
-                            unchanged: 0,
-                            failures: vec![RefreshFailure {
-                                scope: FailureScope::Source,
-                                provider: provider.clone(),
-                                connection_id: source_id.map(str::to_owned),
-                                reference: None,
-                                code: failure.code,
-                                message: failure.message,
-                                retry_after_secs: None,
-                            }],
-                            refreshed_at: now.to_owned(),
-                        });
+                        return Ok((
+                            RefreshReport {
+                                imported: Vec::new(),
+                                updated: Vec::new(),
+                                unchanged: 0,
+                                failures: vec![RefreshFailure {
+                                    scope: FailureScope::Source,
+                                    provider: provider.clone(),
+                                    connection_id: source_id.map(str::to_owned),
+                                    reference: None,
+                                    code: failure.code,
+                                    message: failure.message,
+                                    retry_after_secs: None,
+                                }],
+                                refreshed_at: now.to_owned(),
+                            },
+                            HashSet::new(),
+                        ));
                     }
                     if configured_storage::is_internal_job(&current.saved.id) {
                         continue;
@@ -2348,11 +2357,7 @@ impl Workspace {
                                     params![ticket.ticket_id, now, found.failure.code, found.failure.message],
                                 )?;
                                 if updated != 0 {
-                                    record_attempt_seq(
-                                        transaction,
-                                        &ticket.ticket_id,
-                                        attempt.seq,
-                                    )?;
+                                    applied.recorded.insert(ticket.ticket_id.clone());
                                 }
                             }
                         }
@@ -2384,13 +2389,16 @@ impl Workspace {
             {
                 freshness::record_hold(transaction, id, hold, now)?;
             }
-            Ok(RefreshReport {
-                imported: applied.imported,
-                updated: applied.updated,
-                unchanged: applied.unchanged,
-                failures,
-                refreshed_at: now.to_owned(),
-            })
+            Ok((
+                RefreshReport {
+                    imported: applied.imported,
+                    updated: applied.updated,
+                    unchanged: applied.unchanged,
+                    failures,
+                    refreshed_at: now.to_owned(),
+                },
+                applied.recorded,
+            ))
         })
     }
 }
@@ -2579,7 +2587,7 @@ fn apply_issue(
             )?;
             crate::document_links::index_external_body(connection, &id, &issue.body)?;
             link(connection, &id, issue, Origin::Imported, now)?;
-            record_attempt_seq(connection, &id, attempt.seq)?;
+            applied.recorded.insert(id.clone());
             history::record(
                 connection,
                 &id,
@@ -2696,7 +2704,7 @@ fn apply_issue(
                  WHERE ticket_id = ?1",
                 params![id, category.as_str(), issue.state.name, issue.updated_at, now, author, created_at],
             )?;
-            record_attempt_seq(connection, &id, attempt.seq)?;
+            applied.recorded.insert(id.clone());
             super::cache_ticket_presentation(connection, &id, &identity.provider)?;
             if let Some(read) = read {
                 changed |= conversation::store(connection, &id, read, &issue.updated_at)?;
