@@ -7,6 +7,7 @@ import { boldOnly } from "@/features/markdown/bold-only";
 import { htmlAsText } from "@/features/markdown/html-as-text";
 import { useInlineImage } from "@/features/markdown/use-inline-image";
 import type { Note } from "./api";
+import { TagChips } from "./NoteTags";
 
 type MdNode = { type: string; value?: string; children?: MdNode[] | undefined };
 
@@ -106,10 +107,13 @@ export function NoteCard({
   note,
   selected,
   writer,
+  dimmed,
 }: {
   note: Note;
   selected: boolean;
   writer?: React.ReactNode;
+  /** Faded: a tag filter does not match it. */
+  dimmed?: boolean | undefined;
 }) {
   return (
     <article
@@ -117,6 +121,7 @@ export function NoteCard({
       data-color={note.color ?? undefined}
       data-selected={selected || undefined}
       data-editing={writer ? "" : undefined}
+      data-dimmed={dimmed || undefined}
       aria-current={selected || undefined}
       style={{ left: note.x, top: note.y, width: note.width }}
     >
@@ -131,6 +136,7 @@ export function NoteCard({
           </ReactMarkdown>
         )}
       </div>
+      <TagChips tags={note.tags} />
     </article>
   );
 }

@@ -13,6 +13,8 @@ const schema = z.object({
   /** The note's pictures, which stay above what is being written. */
   pictures: z.string(),
   text: z.string(),
+  /** Tags chosen before the note is first saved. */
+  tags: z.array(z.string()).default([]),
   /** The body the writing started from. */
   was: z.string(),
 });
@@ -90,18 +92,19 @@ export function useNoteEdit(
     const note = board.list.find((item) => item.id === edit.id);
     const place = { kind: "at" as const, x: edit.x, y: edit.y };
     if (!edit.id) {
-      if (body) void board.add(open.board, body, place);
+      if (body) void board.add(open.board, body, place, edit.tags);
     } else if (!body) {
       if (note) void board.remove(note);
     } else if (body !== edit.was.trimEnd()) {
       // What was written is never lost: if the note changed or went meanwhile,
       // it lands beside where the note was.
       const beside = () => {
-        void board.add(open.board, body, {
-          kind: "at",
-          x: edit.x + 20,
-          y: edit.y + 20,
-        });
+        void board.add(
+          open.board,
+          body,
+          { kind: "at", x: edit.x + 20, y: edit.y + 20 },
+          note?.tags ?? edit.tags,
+        );
         return true;
       };
       if (!note) beside();
@@ -127,6 +130,7 @@ export function useNoteEdit(
           x: note.x,
           y: note.y,
           ...splitPictures(note.body),
+          tags: [],
           was: note.body,
         },
       });
@@ -141,6 +145,7 @@ export function useNoteEdit(
           y: Math.round(y),
           pictures: "",
           text: "",
+          tags: [],
           was: "",
         },
       });
@@ -148,6 +153,15 @@ export function useNoteEdit(
     type(text: string) {
       const open = latest.current;
       if (open) set({ ...open, edit: { ...open.edit, text } });
+    },
+    /** A tag chosen for a note that is not saved yet. */
+    tag(name: string) {
+      const open = latest.current;
+      if (open && !open.edit.tags.includes(name))
+        set({
+          ...open,
+          edit: { ...open.edit, tags: [...open.edit.tags, name] },
+        });
     },
     finish,
   };

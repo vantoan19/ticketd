@@ -72,6 +72,7 @@ export function BoardMenuRows({
 export type NoteActions = {
   edit: () => void;
   color: () => void;
+  tags: () => void;
   duplicate: () => void;
   copyLink: () => void;
   copyMarkdown: () => void;
@@ -105,6 +106,11 @@ export function NoteMenuRows({
       )}
       {full && (
         <>
+          <Item onSelect={actions.tags}>
+            <DesktopIcon name="Tag" size={14} />
+            Tags…
+            <Shortcut>T</Shortcut>
+          </Item>
           <Item onSelect={actions.color}>
             <DesktopIcon name="Palette" size={14} />
             Color…

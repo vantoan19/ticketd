@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { whiteboardApi, type NoteChange } from "./api";
+import { tagNotes } from "./note-tags";
 
 /**
  * One of the person's own steps on a board. A later change adds its kind here
@@ -8,10 +9,14 @@ import { whiteboardApi, type NoteChange } from "./api";
 export type Step =
   | { kind: "add"; noteIds: string[] }
   | { kind: "remove"; noteIds: string[] }
-  | { kind: "change"; before: NoteChange[]; after: NoteChange[] };
+  | { kind: "change"; before: NoteChange[]; after: NoteChange[] }
+  /** A tag put on notes (`present`) or taken off them. */
+  | { kind: "tag"; noteIds: string[]; tag: string; present: boolean };
 
 /** Takes a step back (`undo`) or does it again. */
 async function apply(step: Step, undo: boolean) {
+  if (step.kind === "tag")
+    return void (await tagNotes(step.noteIds, step.tag, step.present !== undo));
   if (step.kind === "change")
     return void (await whiteboardApi.change(undo ? step.before : step.after));
   for (const id of step.noteIds)

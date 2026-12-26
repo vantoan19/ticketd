@@ -5,10 +5,11 @@ import { useDraftRecovery } from "@/lib/draft-recovery-context";
 const schema = z.object({
   text: z.string(),
   picture: z.object({ uri: z.string(), name: z.string() }).nullable(),
+  tags: z.array(z.string()).default([]),
 });
 export type NoteDraft = z.infer<typeof schema>;
 
-const EMPTY: NoteDraft = { text: "", picture: null };
+const EMPTY: NoteDraft = { text: "", picture: null, tags: [] };
 
 export const draftBody = ({ text, picture }: NoteDraft) =>
   [
@@ -36,7 +37,7 @@ export function useNoteDraft(boardId: string) {
     const next = { ...of(latest.current), ...patch };
     latest.current = new Map(latest.current).set(owner, next);
     setDrafts(latest.current);
-    const blank = !next.text && !next.picture;
+    const blank = !next.text && !next.picture && !next.tags.length;
     void recovery
       .put(
         owner,

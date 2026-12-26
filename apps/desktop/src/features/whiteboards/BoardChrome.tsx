@@ -47,6 +47,7 @@ export function BoardChrome({
   onColor,
   actions,
   quiet,
+  tagging,
 }: {
   tool: Tool;
   onTool: (tool: Tool) => void;
@@ -74,6 +75,8 @@ export function BoardChrome({
   actions: NoteActions;
   /** Nothing floats over the selection while a note is being written. */
   quiet: boolean;
+  /** Puts the tag picker on the bar's Tags button. */
+  tagging: (button: React.ReactElement) => React.ReactNode;
 }) {
   return (
     <>
@@ -111,6 +114,7 @@ export function BoardChrome({
           onColoring={onColoring}
           onColor={onColor}
           actions={actions}
+          tagging={tagging}
           {...over(bounds(boxes(selected)), view, size)}
         />
       )}
@@ -277,6 +281,7 @@ function SelectionBar({
   onColoring,
   onColor,
   actions,
+  tagging,
   middle,
   y,
   width,
@@ -287,6 +292,7 @@ function SelectionBar({
   onColoring: (coloring: boolean) => void;
   onColor: (color: string) => void;
   actions: NoteActions;
+  tagging: (button: React.ReactElement) => React.ReactNode;
   middle: number;
   y: number;
   width: number;
@@ -330,9 +336,11 @@ function SelectionBar({
           <IconButton {...size} label="Color" onClick={() => onColoring(true)}>
             <i className="wb-swatch" data-color={color ?? undefined} />
           </IconButton>
-          <IconButton {...size} label="Tags" shortcut="T">
-            <DesktopIcon name="Tag" size={14} />
-          </IconButton>
+          {tagging(
+            <IconButton {...size} label="Tags" shortcut="T">
+              <DesktopIcon name="Tag" size={14} />
+            </IconButton>,
+          )}
           {count === 2 && (
             <IconButton {...size} label="Connect">
               <DesktopIcon name="Spline" size={14} />

@@ -23,6 +23,9 @@ export type Writer = {
   text: string;
   onChange: (text: string) => void;
   onDone: () => void;
+  /** The note's tags, and one more chosen under `#`. */
+  tags: readonly string[];
+  onTag: (tag: string) => void;
 };
 
 type NoteData = {
@@ -31,6 +34,7 @@ type NoteData = {
   focused: boolean;
   aimed: boolean;
   grip: boolean;
+  dimmed: boolean;
   fresh: Fresh | null;
   writer: Writer | null;
   onResize: (note: Note, event: React.PointerEvent) => void;
@@ -59,6 +63,7 @@ const Card = memo(function Card({ data }: NodeProps<NoteNode>) {
       <NoteCard
         note={{ ...note, x: 0, y: 0 }}
         selected={selected}
+        dimmed={data.dimmed}
         writer={writer && <NoteWriter {...writer} />}
       />
       {grip && (
@@ -88,6 +93,7 @@ export function NoteCanvas({
   aimed,
   fresh,
   writer,
+  dimmed,
   heights,
   onHeights,
   onOpen,
@@ -107,6 +113,8 @@ export function NoteCanvas({
   aimed: ReadonlySet<string>;
   fresh: Fresh | null;
   writer: Writer | null;
+  /** The notes a tag filter fades. */
+  dimmed: ReadonlySet<string>;
   /** Each drawn note's height, for framing and for the bar over a selection. */
   heights: ReadonlyMap<string, number>;
   onHeights: (measured: [string, number][]) => void;
@@ -164,6 +172,7 @@ export function NoteCanvas({
             focused: focused === note.id,
             aimed: aimed.has(note.id),
             grip: selected && single && !written && mode === "select",
+            dimmed: dimmed.has(note.id),
             fresh: fresh?.id === note.id ? fresh : null,
             writer: written,
             onResize: resize,
@@ -191,6 +200,7 @@ export function NoteCanvas({
       fresh,
       mode,
       writer,
+      dimmed,
       heights,
       zoom,
     ],

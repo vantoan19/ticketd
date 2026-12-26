@@ -28,6 +28,8 @@ afterEach(() => {
   clearMocks();
 });
 
+// The tag list scrolls its highlighted row into view.
+Element.prototype.scrollIntoView = () => {};
 window.ResizeObserver = class {
   constructor(private report: ResizeObserverCallback) {}
   observe(target: Element) {
@@ -91,6 +93,23 @@ beforeEach(() => {
     if (command === "rename_board") boardName = String(input["name"]);
     if (command === "change_notes" || command === "duplicate_notes") return [];
     if (command === "board_notes") return notes;
+    if (command === "list_note_tags")
+      return ["paper", "launch"].map((name) => ({
+        name,
+        color: "teal",
+        grouped: false,
+      }));
+    if (command === "tagged_notes")
+      return notes
+        .filter((item) =>
+          (input["tags"] as string[]).every((tag) => item.tags?.includes(tag)),
+        )
+        .map((item) => ({
+          note: item,
+          board: "Scratchpad",
+          changed_at: item.created_at,
+        }));
+    if (command === "tag_notes") return [];
     if (command === "add_note") {
       const { body } = input["note"] as { body: string };
       const added = note("n3", body, 612);
@@ -416,4 +435,86 @@ it("keeps each board's own draft", async () => {
     screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Add a note" })
       .value,
   ).toBe("For spring");
+});
+
+it("offers tags under # and adds one only when it is chosen", async () => {
+  const user = userEvent.setup();
+  renderWithReads(<Page />);
+  await card("Wrap the bowls");
+  const sheet = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Write a note",
+  });
+  // Pasted hashtags stay text.
+  await user.click(sheet);
+  await user.paste("#pa");
+  expect(screen.queryByRole("listbox", { name: "Tags" })).toBeNull();
+  await user.clear(sheet);
+
+  await user.type(sheet, "Kraft #pa");
+  await screen.findByRole("option", { name: "paper" });
+  // Escape keeps what was typed.
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("listbox", { name: "Tags" })).toBeNull();
+  expect(sheet.value).toBe("Kraft #pa");
+
+  await user.type(sheet, " #lau");
+  await screen.findByRole("option", { name: "launch" });
+  await user.keyboard("{Enter}");
+  expect(sheet.value).toBe("Kraft #pa");
+  expect(written("add_note")).toEqual([]);
+  screen.getByRole("button", { name: "Remove tag launch" });
+  await user.keyboard("{Enter}");
+  await waitFor(() =>
+    expect(written("add_note")).toMatchObject([
+      { note: { body: "Kraft #pa", tags: ["launch"] } },
+    ]),
+  );
+});
+
+it("tags several notes at once, with a dash for a tag on only some", async () => {
+  notes = [{ ...notes[0]!, tags: ["paper"] }, notes[1]!];
+  const user = await openSpring();
+  (document.activeElement as HTMLElement).blur();
+  await user.keyboard("{Meta>}a{/Meta}t");
+  const paper = await screen.findByRole("option", { name: "paper" });
+  expect(paper.getAttribute("aria-checked")).toBe("mixed");
+  await user.click(paper);
+  await waitFor(() =>
+    expect(written("tag_notes")).toMatchObject([
+      { ids: ["n1", "n2"], tag: "paper", present: true },
+    ]),
+  );
+});
+
+it("fades what a board's filter leaves out, and selects the matches when asked", async () => {
+  notes = [{ ...notes[0]!, tags: ["paper"] }, notes[1]!];
+  const user = await openSpring();
+  await user.click(screen.getByRole("button", { name: "Filter by tag" }));
+  await user.click(
+    await screen.findByRole("menuitemcheckbox", { name: "paper" }),
+  );
+  await user.keyboard("{Escape}");
+  const other = await card("Gift box");
+  expect(other.dataset["dimmed"]).toBe("true");
+  expect((await card("Wrap the bowls")).dataset["dimmed"]).toBeUndefined();
+  expect(screen.queryByRole("toolbar", { name: "Selected notes" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Select 1" }));
+  expect((await card("Wrap the bowls")).ariaCurrent).toBe("true");
+  await user.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect((await card("Gift box")).dataset["dimmed"]).toBeUndefined();
+});
+
+it("lists the matching notes of every board in the filtered gallery", async () => {
+  notes = [{ ...notes[0]!, tags: ["paper"] }, notes[1]!];
+  const user = userEvent.setup();
+  renderWithReads(<Page />);
+  await card("Wrap the bowls");
+  await user.click(screen.getByRole("button", { name: "Filter by tag" }));
+  await user.click(
+    await screen.findByRole("menuitemcheckbox", { name: "paper" }),
+  );
+  await user.keyboard("{Escape}");
+  const row = await screen.findByRole("button", { name: /Wrap the bowls/ });
+  expect(row.textContent).toContain("Scratchpad");
+  expect(screen.queryByText("Gift box")).toBeNull();
 });

@@ -55,6 +55,7 @@ function makeClient(
       },
     ]),
     tags: vi.fn(async () => ["bug", "ui"]),
+    noteTags: vi.fn(async () => []),
     submit: vi.fn(
       async (
         input: QuickCaptureSubmitInput,

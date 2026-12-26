@@ -1,6 +1,7 @@
 import { failureText } from "@/lib/api/describe-failure";
 import { useMemo, useRef, useState } from "react";
 import { whiteboardApi, type Note, type NoteChange, type Place } from "./api";
+import { tagNotes } from "./note-tags";
 import type { useUndo } from "./use-undo";
 
 type Patch = Partial<Pick<Note, "body" | "x" | "y" | "width" | "color">>;
@@ -116,9 +117,20 @@ export function useBoardNotes({
   };
 
   /** A new note, as one step to undo. */
-  const add = async (boardId: string, body: string, place: Place) => {
+  const add = async (
+    boardId: string,
+    body: string,
+    place: Place,
+    tags?: readonly string[],
+  ) => {
     try {
-      const note = await whiteboardApi.add(boardId, body, place);
+      const note = await whiteboardApi.add(
+        boardId,
+        body,
+        place,
+        undefined,
+        tags,
+      );
       undo.did({ kind: "add", noteIds: [note.id] }, boardId);
       await wrote();
       return note;
@@ -143,6 +155,31 @@ export function useBoardNotes({
     }
   };
 
+  /** Put a tag on notes or take it off, as one step to undo. */
+  const tag = async (
+    boardId: string,
+    ids: readonly string[],
+    name: string,
+    present: boolean,
+  ) => {
+    try {
+      const changed = await tagNotes(ids, name, present);
+      if (changed.length)
+        undo.did(
+          {
+            kind: "tag",
+            noteIds: changed.map((note) => note.id),
+            tag: name,
+            present,
+          },
+          boardId,
+        );
+      await wrote();
+    } catch (error) {
+      fail(failureText(error, "change the tags"));
+    }
+  };
+
   /** A note left empty leaves its board. */
   const remove = async (note: Note) => {
     try {
@@ -154,5 +191,5 @@ export function useBoardNotes({
     }
   };
 
-  return { list, show, commit, add, duplicate, remove };
+  return { list, show, commit, add, duplicate, remove, tag };
 }
