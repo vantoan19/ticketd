@@ -20,7 +20,7 @@ pub(super) async fn listed(executable: &Path) -> Result<Vec<ModelChoice>, String
     command
         .stdin(Stdio::null())
         .stderr(Stdio::null())
-        .env("AGY_CLI_DISABLE_AUTO_UPDATE", "1");
+        .env(super::DISABLE_AUTO_UPDATE.0, super::DISABLE_AUTO_UPDATE.1);
     let output = tokio::time::timeout(CHECK_TIMEOUT, async {
         let mut child = command
             .spawn()
@@ -113,11 +113,28 @@ fn parse(output: &str) -> Vec<ModelChoice> {
             .efforts
             .sort_by_key(|effort| EFFORTS.iter().position(|(id, _)| *id == effort.id));
     }
+    if !models.is_empty() && !models.iter().any(|model| model.model.is_default) {
+        models[0].model.is_default = true;
+    }
     models
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn parse_marks_first_model_as_default_and_handles_empty_output() {
+        let empty = super::parse("");
+        assert!(empty.is_empty());
+
+        let models = super::parse(
+            "gemini-neon-high  Gemini Neon (High)\ngemini-neon-low  Gemini Neon (Low)\nclaude-sonnet  Claude Sonnet\n",
+        );
+        assert_eq!(models.len(), 2);
+        assert!(models[0].model.is_default);
+        assert!(!models[1].model.is_default);
+        assert_eq!(models[0].efforts.len(), 2);
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn model_probe_rejects_oversized_output_even_with_a_valid_prefix() {

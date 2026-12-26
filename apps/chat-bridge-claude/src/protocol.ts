@@ -116,6 +116,12 @@ export const commandSchema = z.discriminatedUnion("cmd", [
     cmd: z.literal("usage"),
     claude_executable: absolutePath,
   }),
+  z.strictObject({
+    id,
+    cmd: z.literal("probe"),
+    claude_executable: absolutePath,
+    include_usage: z.boolean().optional(),
+  }),
   z
     .strictObject({
       id,
@@ -261,7 +267,7 @@ export type UsageWindow = {
 };
 
 export type UsageReport = {
-  state: "reported" | "not_reported" | "unavailable";
+  state: "reported" | "not_reported" | "unavailable" | "signed_out";
   account: string | null;
   plan: string | null;
   windows: UsageWindow[];
@@ -300,6 +306,28 @@ type EventBody =
       error: string | null;
     }
   | ({ event: "usage"; id: string } & UsageReport)
+  | {
+      event: "probe";
+      id: string;
+      models: ModelOption[];
+      account: {
+        subscription_type: string | null;
+        token_source: string | null;
+        api_key_source: string | null;
+        api_provider: string | null;
+      } | null;
+      usage: UsageReport | null;
+      error: string | null;
+    }
+  | {
+      event: "rate_limit";
+      generation: number;
+      status: "allowed" | "allowed_warning" | "rejected" | null;
+      rate_limit_type: string | null;
+      utilization: number | null;
+      resets_at: number | null;
+      is_using_overage: boolean | null;
+    }
   | {
       event: "command_rejected";
       id: string | null;

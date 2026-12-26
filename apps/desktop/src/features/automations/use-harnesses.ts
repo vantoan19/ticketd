@@ -1,5 +1,5 @@
 import type { HarnessStatus } from "@/features/chats/client";
-import { useAgentChecks } from "@/features/settings/agent-checks";
+import { useAgentChecks } from "@/features/chats/harness-store";
 import type { FailureDescription } from "@/lib/api/describe-failure";
 
 type Status = HarnessStatus["status"];

@@ -17,7 +17,7 @@ import {
   NO_PICK,
   rememberedPick,
   startPick,
-} from "@/features/chats/harness-pick";
+} from "@/features/chats/harness-selection";
 import { plural } from "@/lib/format";
 import { useRead } from "@/lib/workspace-reads";
 

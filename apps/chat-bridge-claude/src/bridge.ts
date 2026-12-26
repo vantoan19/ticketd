@@ -209,15 +209,33 @@ function usageText(value: unknown, maxLength: number) {
     : null;
 }
 
-/** Normalizes plan labels across `accountInfo` ("Claude Max") and `usage` ("max"). */
+/** Normalizes plan labels across `accountInfo` ("Claude Max") and `usage` ("claude_max"). */
 function planKey(plan: string) {
   return plan
     .trim()
     .toLowerCase()
-    .replace(/^claude\s+/, "");
+    .replace(/^claude[\s_-]+/, "")
+    .replace(/[\s_-]+/g, " ");
+}
+
+function isSignedOutAccount(info: unknown): boolean {
+  if (!isObject(info)) return false;
+  const field = (name: string) => {
+    const value = text(info[name]);
+    return value !== null && value !== "" ? value : null;
+  };
+  const provider = field("apiProvider");
+  if (provider !== null && provider !== "firstParty") return false;
+  if (field("subscriptionType") !== null) return false;
+  const apiKey = field("apiKeySource");
+  if (apiKey !== null && apiKey !== "none") return false;
+  return field("tokenSource") === "none";
 }
 
 function usageReport(info: unknown, report: unknown): UsageReport {
+  if (isSignedOutAccount(info)) {
+    return { state: "signed_out", account: null, plan: null, windows: [] };
+  }
   const account = isObject(info) ? usageText(info.email, 254) : null;
   const accountPlan = isObject(info)
     ? usageText(info.subscriptionType, 100)
@@ -464,6 +482,8 @@ export function createBridge(deps: BridgeDeps) {
         return void listOptions(command);
       case "usage":
         return void readUsage(command);
+      case "probe":
+        return void runProbe(command);
       default: {
         const current = session;
         if (!current || current.generation !== command.generation) {
@@ -634,7 +654,10 @@ export function createBridge(deps: BridgeDeps) {
             return usageReport(info, native);
           } catch {
             // Account info comes from the same SDK session independently of limits.
-            return { ...usageReport(info, null), state: "unavailable" };
+            const fallback = usageReport(info, null);
+            return fallback.state === "signed_out"
+              ? fallback
+              : { ...fallback, state: "unavailable" };
           }
         },
       );
@@ -642,6 +665,77 @@ export function createBridge(deps: BridgeDeps) {
       report = { state: "unavailable", account: null, plan: null, windows: [] };
     }
     emit({ event: "usage", id: command.id, ...report });
+  }
+
+  async function runProbe(command: Extract<Command, { cmd: "probe" }>) {
+    const includeUsage = command.include_usage !== false;
+    let models: ModelOption[] = [];
+    let account: Extract<BridgeEventBody, { event: "probe" }>["account"] = null;
+    let usage: UsageReport | null = includeUsage
+      ? { state: "unavailable", account: null, plan: null, windows: [] }
+      : null;
+    let error: string | null = null;
+    try {
+      await probeWithoutPrompt(
+        command.claude_executable,
+        // Always silence stderr because probe reads account metadata (ADR 0017).
+        includeUsage
+          ? { settingSources: ["user"], tools: [], stderr: () => {} }
+          : { stderr: () => {} },
+        async (query) => {
+          const init = await query.initializationResult();
+          models = (init.models ?? []).filter(isObject).flatMap(modelOption);
+          const initAccount: unknown = (init as { account?: unknown }).account;
+          const accountInfo = includeUsage
+            ? await query.accountInfo?.().catch(() => null)
+            : null;
+          const rawAccount = isObject(accountInfo)
+            ? accountInfo
+            : isObject(initAccount)
+              ? initAccount
+              : includeUsage
+                ? null
+                : await query.accountInfo?.().catch(() => null);
+          if (isObject(rawAccount)) {
+            account = {
+              subscription_type: text(rawAccount.subscriptionType),
+              token_source: text(rawAccount.tokenSource),
+              api_key_source: text(rawAccount.apiKeySource),
+              api_provider: text(rawAccount.apiProvider),
+            };
+          }
+          if (includeUsage) {
+            if (isSignedOutAccount(rawAccount)) {
+              usage = {
+                state: "signed_out",
+                account: null,
+                plan: null,
+                windows: [],
+              };
+            } else {
+              try {
+                const native =
+                  await query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?.(
+                    { skipBehaviors: true },
+                  );
+                usage = usageReport(rawAccount, native);
+              } catch {
+                const fallback = usageReport(rawAccount, null);
+                usage =
+                  fallback.state === "signed_out"
+                    ? fallback
+                    : { ...fallback, state: "unavailable" };
+              }
+            }
+          }
+        },
+      );
+    } catch (cause) {
+      error = includeUsage
+        ? "Claude Code could not complete the probe"
+        : errorInfo(cause).message;
+    }
+    emit({ event: "probe", id: command.id, models, account, usage, error });
   }
 
   function open(command: Extract<Command, { cmd: "open" }>) {
@@ -1520,6 +1614,34 @@ export function createBridge(deps: BridgeDeps) {
           });
         }
         return;
+      }
+      case "rate_limit_event": {
+        const info = isObject(message.rate_limit_info)
+          ? message.rate_limit_info
+          : null;
+        if (!info) return unmapped(current, message);
+        const rawStatus = text(info.status);
+        const status =
+          rawStatus === "allowed" ||
+          rawStatus === "allowed_warning" ||
+          rawStatus === "rejected"
+            ? rawStatus
+            : null;
+        const util = number(info.utilization);
+        const resetsAt = number(info.resetsAt);
+        return emit({
+          event: "rate_limit",
+          generation,
+          status,
+          rate_limit_type: text(info.rateLimitType),
+          utilization: util !== null && Number.isFinite(util) ? util : null,
+          resets_at:
+            resetsAt !== null && Number.isFinite(resetsAt) ? resetsAt : null,
+          is_using_overage:
+            typeof info.isUsingOverage === "boolean"
+              ? info.isUsingOverage
+              : null,
+        });
       }
       case "command_lifecycle":
         return commandLifecycle(current, message);

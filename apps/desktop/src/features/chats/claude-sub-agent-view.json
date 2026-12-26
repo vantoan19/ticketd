@@ -5,6 +5,7 @@
     "harness": {
       "id": "claude-code",
       "name": "Claude Code",
+      "mark_id": "claude-code",
       "permissions": "Uses your own Claude Code settings and permissions. ticketd changes none of them. Claude Code reported: claude code version 2.1.322, cwd /work/chat-1, model claude-haiku-5-5, permission mode default."
     },
     "folder": {

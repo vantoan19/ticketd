@@ -777,4 +777,76 @@ describe("the desktop Chat client", () => {
       unavailableChatClient.listAttentionChats(),
     ).rejects.toThrowError("Chat is not available in this build.");
   });
+
+  it("reads, refreshes, and subscribes to monotonic Harness snapshots while ignoring malformed events", async () => {
+    const snapshot = {
+      seq: 4,
+      target_seq: 2,
+      harness_id: "codex",
+      status: null,
+      usage: null,
+      catalog: {
+        options: null,
+        error: null,
+        stale: true,
+        version: "0.177.4",
+      },
+      paused: false,
+      removed: false,
+    };
+    const stub = stubBridge({
+      chat_harness_snapshots: [snapshot],
+      chat_refresh_harness_target: { ...snapshot, seq: 5, target_seq: 3 },
+    });
+    const client = createHostChatClient(stub.bridge);
+    expect(await client.harnessSnapshots?.()).toEqual([snapshot]);
+    expect(
+      await client.refreshHarnessTarget?.("codex", {
+        force: true,
+        withUsage: true,
+      }),
+    ).toEqual({ ...snapshot, seq: 5, target_seq: 3 });
+    expect(stub.invoke).toHaveBeenLastCalledWith(
+      "chat_refresh_harness_target",
+      { harnessId: "codex", force: true, withUsage: true },
+    );
+
+    const seen = vi.fn();
+    const stop = client.onHarnessSnapshot?.(seen);
+    await Promise.resolve();
+    stub.events.get("chat-harness-snapshot")?.({ invalid: true });
+    stub.events.get("chat-harness-snapshot")?.(snapshot);
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(seen).toHaveBeenCalledWith(snapshot);
+    stop?.();
+
+    const stopUnavailable = unavailableChatClient.onHarnessSnapshot?.(seen);
+    expect(typeof stopUnavailable).toBe("function");
+    stopUnavailable?.();
+  });
+
+  it("forwards force on harnessOptions only when requested", async () => {
+    const stub = stubBridge({
+      chat_harness_options: {
+        harness_id: "codex",
+        models: [],
+        permission: null,
+        unavailable: null,
+      },
+    });
+    const client = createHostChatClient(stub.bridge);
+    await client.harnessOptions("codex");
+    expect(stub.invoke).toHaveBeenLastCalledWith("chat_harness_options", {
+      harnessId: "codex",
+    });
+    await client.harnessOptions("codex", undefined, false);
+    expect(stub.invoke).toHaveBeenLastCalledWith("chat_harness_options", {
+      harnessId: "codex",
+    });
+    await client.harnessOptions("codex", undefined, true);
+    expect(stub.invoke).toHaveBeenLastCalledWith("chat_harness_options", {
+      harnessId: "codex",
+      force: true,
+    });
+  });
 });

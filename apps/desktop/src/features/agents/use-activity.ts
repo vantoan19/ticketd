@@ -6,7 +6,7 @@ import {
   agentWorkRead,
 } from "@/features/agents/reads";
 import { useChatFeature, useChatList } from "@/features/chats/use-chats";
-import { useAgentChecks } from "@/features/settings/agent-checks";
+import { useAgentChecks } from "@/features/chats/harness-store";
 import { skip, useRead } from "@/lib/workspace-reads";
 
 const NONE: ReadonlyMap<string, AgentActivity> = new Map();
