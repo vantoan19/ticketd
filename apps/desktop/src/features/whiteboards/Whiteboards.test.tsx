@@ -215,3 +215,13 @@ it("keeps the unsent draft when the page is left and opened again", async () => 
       .value,
   ).toBe("Half a thought");
 });
+
+it("draws only the notes in sight among 500", async () => {
+  notes = Array.from({ length: 500 }, (_, index) => ({
+    ...note(`m${index}`, `Thought ${index}`, 84),
+    y: 64 + index * 112,
+  }));
+  renderWithReads(<Page />);
+  await card("Thought 0");
+  expect(document.querySelectorAll("article").length).toBeLessThan(20);
+});
