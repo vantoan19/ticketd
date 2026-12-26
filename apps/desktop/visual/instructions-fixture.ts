@@ -306,6 +306,15 @@ if (chatFile) {
 // The header scenarios (T-AX216) need a Plan with tickets; the Instructions
 // scenarios do not seed one, so their lists stay empty.
 const plan = { id: "P-lanes", name: "Header lanes", archived: false };
+const planCounts = {
+  todo: 3,
+  in_progress: 0,
+  in_review: 0,
+  done: 0,
+  canceled: 0,
+  duplicate: 0,
+  total: 3,
+};
 const planTickets = ["First", "Second", "Third"].map((title, index) => ({
   id: "ticket-" + (index + 1),
   local_number: index + 1,
@@ -578,6 +587,8 @@ mockIPC(
         };
       case "list_plans":
         return seededPlan ? [plan] : fallback(command, args);
+      case "active_plan_counts":
+        return seededPlan ? { [plan.id]: planCounts } : fallback(command, args);
       case "find_tickets":
         return seededPlan ? planTickets : [];
       case "show_ticket":
@@ -589,15 +600,7 @@ mockIPC(
         return seededPlan
           ? {
               plan,
-              counts: {
-                todo: 3,
-                in_progress: 0,
-                in_review: 0,
-                done: 0,
-                canceled: 0,
-                duplicate: 0,
-                total: 3,
-              },
+              counts: planCounts,
               members: planTickets,
               documents: [],
               // The Overview lists the tickets by what they need.

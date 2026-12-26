@@ -560,7 +560,7 @@ export type FindFilter = {
   limit: number;
   offset: number;
 };
-const statusCountsSchema = lazySchema(() =>
+export const statusCountsSchema = lazySchema(() =>
   z.object({
     counted: z.record(z.string(), statusSchema.nullable()).optional(),
     todo: z.number().int().nonnegative(),

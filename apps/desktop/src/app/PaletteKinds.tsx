@@ -59,7 +59,7 @@ export function PlanResults({
   run,
 }: {
   plans: { id: string; name: string; archived: boolean; purpose?: string }[];
-  counts: Record<string, PlanCounts>;
+  counts: (id: string) => PlanCounts | null | undefined;
   query: string;
   run: (action: () => void) => void;
 }) {
@@ -76,7 +76,7 @@ export function PlanResults({
   return (
     <CommandGroup heading="Plans">
       {found.map((plan) => {
-        const count = counts[plan.id];
+        const count = counts(plan.id);
         return (
           <CommandItem
             key={plan.id}

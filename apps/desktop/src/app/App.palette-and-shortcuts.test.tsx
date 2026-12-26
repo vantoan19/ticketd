@@ -1530,19 +1530,22 @@ test("narrow header Search opens the shared palette outside the navigation sheet
   ).toBeTruthy();
 });
 
-test("sidebar Plan progress uses full Plan counts and omits archived rows", async () => {
+test("sidebar and palette share full Plan progress and omit archived rows", async ({
+  onTestFinished,
+}) => {
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  onTestFinished(() => token.mockRestore());
   bridge.invoke.mockImplementation(
     (command: string, args: Record<string, unknown>) => {
       if (command === "list_plans")
         return [
           { id: "P-1", name: "Board polish", archived: false },
           { id: "P-2", name: "Old plan", archived: true },
+          { id: "P-3", name: "Next step", archived: false },
         ];
-      if (command === "show_plan")
+      if (command === "active_plan_counts")
         return {
-          plan: { id: args.id, name: "Board polish", archived: false },
-          members: [],
-          counts: {
+          "P-1": {
             todo: 2,
             in_progress: 1,
             in_review: 1,
@@ -1550,14 +1553,36 @@ test("sidebar Plan progress uses full Plan counts and omits archived rows", asyn
             canceled: 2,
             duplicate: 1,
           },
+          "P-3": counted({}),
         };
       return bridgeDefault(command, args);
     },
   );
   render(<App />);
   const plan = await screen.findByRole("button", { name: /Board polish/ });
+  expect(bridge.invoke.mock.calls.map(([command]) => command)).not.toContain(
+    "show_plan",
+  );
   await vi.waitFor(() => expect(plan.textContent).toContain("1/5"));
   expect(screen.queryByText("Old plan")).toBeNull();
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  const input = await screen.findByRole("combobox", {
+    name: "Search tickets and destinations",
+  });
+  expect(
+    screen.getByRole("option", { name: /Board polish/ }).textContent,
+  ).toContain("1 of 5 done");
+  expect(screen.queryByText("Old plan")).toBeNull();
+  fireEvent.change(input, { target: { value: "Board polish" } });
+  expect(
+    await screen.findByRole("option", { name: /Board polish.*1\/5/ }),
+  ).toBeTruthy();
+  expect(
+    bridge.invoke.mock.calls.filter(
+      ([command]) =>
+        command === "show_plan" || command === "active_plan_counts",
+    ),
+  ).toEqual([["active_plan_counts", { ids: ["P-1", "P-3"] }]]);
 });
 
 test("footer destinations share their registered go-to sequences", async () => {

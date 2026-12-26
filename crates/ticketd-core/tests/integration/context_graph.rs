@@ -860,3 +860,41 @@ fn workspace_graph_rejects_unknown_filters_and_a_garbage_cursor() {
             .unwrap();
     }
 }
+
+#[test]
+fn graph_batches_preserve_support_explanations_between_neighbors() {
+    use ticketd_core::WorkspaceGraphRequest;
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let plan = workspace.create_plan("Release").unwrap();
+    let ticket = workspace
+        .create_ticket_in_context("Review", None, Some(&plan.id))
+        .unwrap();
+    let document = workspace.create_document(Some("Proof"), "").unwrap();
+    workspace
+        .set_plan_document(&plan.id, &document.id, true)
+        .unwrap();
+    let brief = r#"["quoted \"note\"", "路径\\staging", null]"#;
+    workspace
+        .add_activity_with_details(&ticket.reference, brief, None, None, Some(&document.id))
+        .unwrap();
+
+    let context = workspace.context_graph(&plan.id, false).unwrap();
+    let map = workspace
+        .workspace_graph(&WorkspaceGraphRequest {
+            visible_ids: vec![ticket.id.clone(), document.id.clone()],
+            hydrate_only: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(map.connection_counts[&ticket.id], 2);
+    assert_eq!(map.connection_counts[&document.id], 2);
+    for edges in [context.edges, map.edges] {
+        let mut support = edges.iter().filter(|edge| edge.kind == "support");
+        let edge = support.next().unwrap();
+        assert_eq!(edge.source, ticket.id);
+        assert_eq!(edge.target, document.id);
+        assert_eq!(edge.explanation.as_deref(), Some(brief));
+        assert!(support.next().is_none());
+    }
+}

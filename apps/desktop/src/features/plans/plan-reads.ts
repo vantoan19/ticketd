@@ -1,6 +1,11 @@
 import type { PlanFeedEntry, PlanRecord } from "@/lib/api/plan-records";
-import { plansClient } from "@/lib/api/plans";
-import { pagedRead, read } from "@/lib/workspace-reads";
+import { plansClient, type PlanCounts } from "@/lib/api/plans";
+import {
+  pagedRead,
+  read,
+  useReadMany,
+  type BatchedRead,
+} from "@/lib/workspace-reads";
 
 export const FEED_PAGE = 20;
 
@@ -24,6 +29,22 @@ function feedEntryKey(entry: PlanFeedEntry): string {
   return entry.type === "authored"
     ? `authored:${entry.update.id}`
     : `automatic:${entry.event.id}`;
+}
+
+const planCountsRead: BatchedRead<PlanCounts> = {
+  kind: "read",
+  key: "plan-counts",
+  limit: 500,
+  call: async (ids) =>
+    new Map(Object.entries(await plansClient.activeCounts(ids))),
+  failure: "load Plan progress",
+};
+
+export function usePlanProgress(plans: { id: string; archived: boolean }[]) {
+  return useReadMany(
+    planCountsRead,
+    plans.filter((plan) => !plan.archived).map((plan) => plan.id),
+  ).value;
 }
 
 /** Shared read of a Plan overview and its ticket/document membership. */
