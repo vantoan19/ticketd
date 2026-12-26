@@ -1570,11 +1570,18 @@ test("sidebar and palette share full Plan progress and omit archived rows", asyn
   const input = await screen.findByRole("combobox", {
     name: "Search tickets and destinations",
   });
-  expect(
-    screen.getByRole("option", { name: /Board polish/ }).textContent,
-  ).toContain("1 of 5 done");
+  const destination = screen.getByRole("option", { name: /Board polish/ });
+  expect(destination.textContent).toContain("1 of 5 done");
   expect(screen.queryByText("Old plan")).toBeNull();
+  fireEvent.change(input, { target: { value: "Board" } });
+  expect(
+    within(destination).getByText("Board", { selector: "mark" }),
+  ).toBeTruthy();
   fireEvent.change(input, { target: { value: "Board polish" } });
+  expect(
+    within(destination).getByText("Board polish", { selector: "mark" }),
+  ).toBeTruthy();
+  expect(destination.textContent).toContain("1 of 5 done");
   expect(
     await screen.findByRole("option", { name: /Board polish.*1\/5/ }),
   ).toBeTruthy();
