@@ -112,17 +112,19 @@ fn files_live_in_a_visible_folder_identified_by_properties_with_readable_names()
         "projects",
         "automations",
         "automation_agents",
+        "agent_memories",
         "ticket_tag_layouts",
         "ticket_tag_appearances",
         "attachment_tags",
         "record_origins",
+        "discussions",
     ] {
         assert_eq!(named(name)["parents"], json!([root["id"]]));
     }
     assert_eq!(
         items.len(),
-        15,
-        "one folder, twelve subfolders and two files"
+        17,
+        "one folder, fourteen subfolders and two files"
     );
 }
 
@@ -175,7 +177,7 @@ fn listings_and_revisions_follow_every_page() {
     assert_eq!(listed, ["b", "c", "d", "e", "paged"]);
     assert_eq!(
         sim.count("GET", "pageToken="),
-        14,
+        16,
         "follow continuation pages for the kind folders and ticket files"
     );
     let revisions = remote.revisions(FOLDER, &ticket).unwrap();

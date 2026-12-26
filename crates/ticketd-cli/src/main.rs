@@ -7,10 +7,11 @@ use std::{
 use clap::{Args, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use std::io::{Read, Write};
 use ticketd_core::{
-    ActivityPatch, Availability, BatchOperation, ContextOptions, DocumentPatch, EvidenceInput,
-    EvidenceKind, LibraryTagFilter, ProjectRemoteChange, RestoreOutcome, Status, TagCollection,
-    TicketFilter, TicketPatch, TicketTagGroupFilter, TicketWorkAction, Workspace, WriteRequest,
-    WriteResult,
+    ActivityPatch, AdviceState, Availability, BatchOperation, ContextOptions, DiscussionSource,
+    DocumentPatch, EvidenceInput, EvidenceKind, FileLocator, LibraryTagFilter, MemoryScope,
+    NewAdvice, NewAgentMemory, NewSelection, OutcomeTicket, ProjectRemoteChange, RestoreOutcome,
+    Status, TagCollection, TicketFilter, TicketPatch, TicketTagGroupFilter, TicketWorkAction,
+    Workspace, WriteRequest, WriteResult,
 };
 
 mod instructions;
@@ -130,6 +131,65 @@ fn non_blank_target(value: &str) -> Result<String, String> {
     } else {
         Ok(trimmed.to_owned())
     }
+}
+
+#[derive(Subcommand)]
+enum MemoryCommand {
+    /// List what one Agent remembers, suggestions first
+    List {
+        /// The Agent's ID or @handle
+        owner: String,
+    },
+    /// Show one memory
+    Show { id: String },
+    /// From an Agent's Home Chat, offer a fact for the person to save or dismiss
+    #[command(group(clap::ArgGroup::new("scope").required(true).args(["project", "all_projects"])))]
+    Suggest {
+        /// The fact, up to 1000 characters
+        #[arg(long, allow_hyphen_values = true)]
+        text: String,
+        /// Apply it in this Project only
+        #[arg(long)]
+        project: Option<String>,
+        /// Apply it in every Project
+        #[arg(long)]
+        all_projects: bool,
+    },
+    /// Remember a fact for an Agent
+    #[command(group(clap::ArgGroup::new("scope").required(true).args(["project", "all_projects"])))]
+    Add {
+        /// The Agent's ID or @handle
+        owner: String,
+        /// The fact, up to 1000 characters
+        #[arg(long, allow_hyphen_values = true)]
+        text: String,
+        /// Apply it in this Project only
+        #[arg(long)]
+        project: Option<String>,
+        /// Apply it in every Project
+        #[arg(long)]
+        all_projects: bool,
+        /// A ticketd:// link to where it was taught
+        #[arg(long = "from")]
+        from: Option<String>,
+    },
+    /// Change a memory's text or where it applies; also settles a conflicted one
+    #[command(group(clap::ArgGroup::new("scope").args(["project", "all_projects"])))]
+    #[command(group(clap::ArgGroup::new("change").required(true).multiple(true).args(["text", "project", "all_projects"])))]
+    Edit {
+        id: String,
+        /// The new text
+        #[arg(long, allow_hyphen_values = true)]
+        text: Option<String>,
+        /// Apply it in this Project only
+        #[arg(long)]
+        project: Option<String>,
+        /// Apply it in every Project
+        #[arg(long)]
+        all_projects: bool,
+    },
+    /// Forget a memory on every synced desktop
+    Forget { id: String },
 }
 
 #[derive(Subcommand)]
@@ -422,6 +482,251 @@ enum AttachmentStateArg {
 }
 
 #[derive(Subcommand)]
+enum DiscussionCommand {
+    /// List the discussions of a Document, a Ticket, a File or a Plan, oldest first
+    List {
+        #[command(flatten)]
+        source: SourceArgs,
+        /// Include resolved discussions
+        #[arg(long)]
+        resolved: bool,
+        /// Return at most this many results (1-100)
+        #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..=100))]
+        limit: u32,
+        #[arg(long, default_value_t = 0)]
+        offset: u32,
+    },
+    /// Show a discussion with a page of its comments, oldest first
+    Show {
+        id: String,
+        /// Return at most this many comments (1-200)
+        #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..=200))]
+        limit: u32,
+        #[arg(long, default_value_t = 0)]
+        offset: u32,
+    },
+    /// Start a discussion on a Document, Ticket or update (--quote for a passage), on a File,
+    /// a region of an image (--region) or a time in audio or video (--time), or on a Plan
+    Comment {
+        #[command(flatten)]
+        source: SourceArgs,
+        #[command(flatten)]
+        selection: SelectionArgs,
+        #[command(flatten)]
+        region: RegionArgs,
+        #[command(flatten)]
+        comment: CommentArgs,
+    },
+    /// Create a ticket from a discussion's conclusion and link the two
+    Ticket {
+        id: String,
+        #[arg(long, allow_hyphen_values = true)]
+        title: String,
+        /// The ticket's Markdown description
+        #[arg(long, conflicts_with = "body_file", allow_hyphen_values = true)]
+        body: Option<String>,
+        /// Read the description from a file (- reads stdin)
+        #[arg(long)]
+        body_file: Option<String>,
+        #[arg(long)]
+        project: Option<String>,
+        /// The agent creating it; omit for the person
+        #[arg(long)]
+        agent: Option<String>,
+        /// Names this outcome: repeating it returns the ticket already made
+        #[arg(long)]
+        request_id: String,
+    },
+    /// Show what an action made, to check before trying it again
+    Outcome { action_id: String },
+    /// List the discussions a ticket was created from
+    Origins { reference: String },
+    /// Answer a discussion
+    Reply {
+        id: String,
+        /// The comment being answered
+        #[arg(long)]
+        parent: Option<String>,
+        #[command(flatten)]
+        comment: CommentArgs,
+    },
+    /// Mark a discussion resolved
+    Resolve { id: String },
+    /// Reopen a resolved discussion
+    Reopen { id: String },
+    /// Move a discussion to other words, another region or time, or the whole record
+    #[command(group(clap::ArgGroup::new("target").required(true).args(["quote", "whole", "region", "time"])))]
+    Relocate {
+        id: String,
+        #[command(flatten)]
+        selection: SelectionArgs,
+        #[command(flatten)]
+        region: RegionArgs,
+        /// Attach to the whole Document or File
+        #[arg(long)]
+        whole: bool,
+    },
+}
+
+/// The record that owns the discussions.
+#[derive(clap::Args)]
+#[group(required = true, multiple = true)]
+struct SourceArgs {
+    /// The Document the discussions are on
+    #[arg(long, conflicts_with_all = ["attachment", "ticket", "update", "plan"])]
+    document: Option<String>,
+    /// The File (Attachment ID) the discussions are on
+    #[arg(long, conflicts_with_all = ["ticket", "update", "plan"])]
+    attachment: Option<String>,
+    /// The Plan the discussions are on; a requirement in its spec is on the spec Document
+    #[arg(long, conflicts_with_all = ["ticket", "update"])]
+    plan: Option<String>,
+    /// The Ticket whose description or updates the discussions are on
+    #[arg(long)]
+    ticket: Option<String>,
+    /// One of that Ticket's updates, by Activity id
+    #[arg(long, requires = "ticket")]
+    update: Option<String>,
+}
+
+impl SourceArgs {
+    fn source(self, workspace: &Workspace) -> Result<DiscussionSource, ticketd_core::Error> {
+        if let Some(id) = self.document {
+            return Ok(DiscussionSource::document(id));
+        }
+        if let Some(id) = self.attachment {
+            return Ok(DiscussionSource::attachment(id));
+        }
+        if let Some(id) = self.plan {
+            return Ok(DiscussionSource::plan(id));
+        }
+        // The group and `requires` leave only the Ticket.
+        let ticket = workspace.show_ticket(&self.ticket.unwrap_or_default())?.id;
+        Ok(match self.update {
+            Some(update) => DiscussionSource::ticket_update(&ticket, &update),
+            None => DiscussionSource::ticket(ticket),
+        })
+    }
+}
+
+#[derive(clap::Args)]
+#[command(group(clap::ArgGroup::new("location").args(["region", "time"])))]
+struct RegionArgs {
+    /// An image region as x,y,width,height in parts of 10000 of the picture
+    #[arg(long, conflicts_with = "quote", value_parser = parse_region)]
+    region: Option<FileLocator>,
+    /// A moment of audio or video (1:23), or a range (1:23-1:35)
+    #[arg(long, conflicts_with = "quote", value_parser = parse_time)]
+    time: Option<FileLocator>,
+    /// The reviewed File revision; defaults to the current one
+    #[arg(long, requires = "location")]
+    revision: Option<String>,
+}
+
+fn parse_region(value: &str) -> Result<FileLocator, String> {
+    let parts: Vec<u32> = value
+        .split(',')
+        .map(|part| part.trim().parse())
+        .collect::<Result<_, _>>()
+        .map_err(|error| format!("{error}"))?;
+    let [x, y, width, height] = parts[..] else {
+        return Err("give x,y,width,height".into());
+    };
+    Ok(FileLocator::ImageRegion {
+        x,
+        y,
+        width,
+        height,
+    })
+}
+
+impl RegionArgs {
+    fn locator(&self) -> Option<FileLocator> {
+        self.region.clone().or_else(|| self.time.clone())
+    }
+}
+
+/// `[[hours:]minutes:]seconds[.fraction]`, as milliseconds from the start.
+fn parse_clock(value: &str) -> Option<u32> {
+    let parts: Vec<&str> = value.trim().split(':').collect();
+    let (seconds, larger) = parts.split_last()?;
+    if larger.len() > 2 {
+        return None;
+    }
+    let (seconds, fraction) = seconds.split_once('.').unwrap_or((seconds, ""));
+    if fraction.len() > 3 || !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let total = larger
+        .iter()
+        .chain([&seconds])
+        .try_fold(0_u32, |total, part| {
+            total.checked_mul(60)?.checked_add(part.parse().ok()?)
+        })?;
+    total
+        .checked_mul(1000)?
+        .checked_add(format!("{fraction:0<3}").parse().ok()?)
+}
+
+fn parse_time(value: &str) -> Result<FileLocator, String> {
+    let invalid = || "give a time such as 1:23, or a range such as 1:23-1:35".to_owned();
+    let (start, end) = match value.split_once('-') {
+        Some((start, end)) => (start, Some(end)),
+        None => (value, None),
+    };
+    Ok(FileLocator::Time {
+        start_ms: parse_clock(start).ok_or_else(invalid)?,
+        end_ms: end
+            .map(|end| parse_clock(end).ok_or_else(invalid))
+            .transpose()?,
+    })
+}
+
+#[derive(clap::Args)]
+struct SelectionArgs {
+    /// The passage as it reads, without Markdown marks
+    #[arg(long, allow_hyphen_values = true)]
+    quote: Option<String>,
+    /// Text just before the passage, to pick one of several matches
+    #[arg(long, requires = "quote", allow_hyphen_values = true)]
+    prefix: Option<String>,
+    /// Text just after the passage, to pick one of several matches
+    #[arg(long, requires = "quote", allow_hyphen_values = true)]
+    suffix: Option<String>,
+}
+
+impl SelectionArgs {
+    fn selection(self) -> Option<NewSelection> {
+        self.quote.map(|quote| NewSelection {
+            quote,
+            prefix: self.prefix.unwrap_or_default(),
+            suffix: self.suffix.unwrap_or_default(),
+        })
+    }
+}
+
+#[derive(clap::Args)]
+struct CommentArgs {
+    /// The comment's Markdown text
+    #[arg(
+        long,
+        required_unless_present = "body_file",
+        conflicts_with = "body_file",
+        allow_hyphen_values = true
+    )]
+    body: Option<String>,
+    /// Read the comment from a file (- reads stdin)
+    #[arg(long)]
+    body_file: Option<String>,
+    /// The agent writing it; omit for the person
+    #[arg(long)]
+    agent: Option<String>,
+    /// Makes retries safe: repeating this ID with the same input returns the first result instead of writing again
+    #[arg(long)]
+    request_id: Option<String>,
+}
+
+#[derive(Subcommand)]
 enum DocumentCommand {
     /// List what an item (Document, ticket or Plan ID) links to: its outgoing references
     References {
@@ -595,10 +900,25 @@ enum Command {
         #[command(subcommand)]
         command: DocumentCommand,
     },
+    /// Manage what your saved Agents remember (not available to Chats or Automations)
+    Memory {
+        #[command(subcommand)]
+        command: MemoryCommand,
+    },
+    /// Comment on Documents and passages (no Chat is started)
+    Discussion {
+        #[command(subcommand)]
+        command: Box<DiscussionCommand>,
+    },
     /// Manage a personal ticket reminder (times require an RFC 3339 offset)
     Reminder {
         #[command(subcommand)]
         command: ReminderCommand,
+    },
+    /// Suggest a change to a saved Agent or an Automation; the person accepts or declines it
+    Proposal {
+        #[command(subcommand)]
+        command: ProposalCommand,
     },
     /// List personal inbox entries (newest first)
     Inbox {
@@ -663,6 +983,16 @@ enum Command {
     Batch {
         /// The JSON file of operations (- reads stdin)
         file: String,
+    },
+    /// Manage saved Agent profiles
+    Agent {
+        #[command(subcommand)]
+        command: AgentCommand,
+    },
+    /// Ask an Agent on your list of advisers, from the Chat you are answering in
+    Advice {
+        #[command(subcommand)]
+        command: AdviceCommand,
     },
     /// Manage repository projects
     Project {
@@ -1424,6 +1754,122 @@ enum PlanCommand {
     },
 }
 #[derive(Subcommand)]
+enum AdviceCommand {
+    /// Ask one question. The desktop sends it to the adviser in a Chat of its own
+    Ask {
+        /// The adviser's ID or handle
+        adviser: String,
+        /// The Chat you are answering in
+        #[arg(long)]
+        chat: String,
+        #[arg(long, allow_hyphen_values = true)]
+        question: String,
+        /// Repeat with the same ID to get the same request
+        #[arg(long)]
+        request_id: Option<String>,
+    },
+    /// Wait until the advice is answered, timed out, failed or stopped
+    Wait {
+        id: String,
+        /// Stop waiting after this long and print where it stands
+        #[arg(long, default_value_t = 660)]
+        seconds: u64,
+    },
+    /// Show one request for advice
+    Show { id: String },
+    /// Ask again after a timeout or a failure
+    Retry { id: String },
+}
+
+#[derive(Subcommand)]
+enum AgentCommand {
+    /// List saved Agents, by name
+    List,
+    /// Show one Agent
+    Show {
+        /// The Agent's ID or handle
+        agent: String,
+    },
+    /// Create an Agent. It may only read when an Automation runs it
+    Create {
+        /// The Agent's name
+        name: String,
+        #[command(flatten)]
+        profile: AgentProfileArguments,
+    },
+    /// Change an Agent's profile; Automations that run it follow from their next run
+    Edit {
+        /// The Agent's ID or handle
+        agent: String,
+        /// The Agent's new name; its handle stays
+        #[arg(long)]
+        name: Option<String>,
+        #[command(flatten)]
+        profile: AgentProfileArguments,
+    },
+}
+
+#[derive(clap::Args)]
+struct AgentProfileArguments {
+    /// The name used to mention the Agent
+    #[arg(long)]
+    handle: Option<String>,
+    /// A short mark such as an emoji; empty shows initials
+    #[arg(long)]
+    avatar: Option<String>,
+    /// One line about what the Agent does
+    #[arg(long)]
+    description: Option<String>,
+    /// Markdown instructions
+    #[arg(long, conflicts_with = "instructions_file", allow_hyphen_values = true)]
+    instructions: Option<String>,
+    /// Read the instructions from a file (- reads stdin)
+    #[arg(long)]
+    instructions_file: Option<String>,
+    /// Markdown preferences for your own Chats with the Agent
+    #[arg(long, conflicts_with = "preferences_file", allow_hyphen_values = true)]
+    preferences: Option<String>,
+    /// Read the preferences from a file (- reads stdin)
+    #[arg(long)]
+    preferences_file: Option<String>,
+    /// The Chat app the Agent runs with, such as claude-code or codex
+    #[arg(long)]
+    runs_with: Option<String>,
+    /// The model the Agent runs with; empty for the Chat app's default
+    #[arg(long)]
+    model: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum ProposalCommand {
+    /// Propose a change. Nothing changes until the person accepts it in ticketd
+    Add {
+        /// JSON, or - to read stdin. An Agent:
+        /// {"kind":"agent","agent_id":"ID","changes":{"instructions":"..."}} (omit agent_id
+        /// for a new Agent, which needs a name). An Automation:
+        /// {"kind":"automation","automation_id":"ID","definition":{...}} with the whole
+        /// definition (omit automation_id for a new one, which stays off)
+        #[arg(long, allow_hyphen_values = true)]
+        change: String,
+        /// Why you suggest it, for the person to read
+        #[arg(long, default_value = "", allow_hyphen_values = true)]
+        note: String,
+        #[arg(long)]
+        agent: Option<String>,
+        #[arg(long)]
+        request_id: Option<String>,
+    },
+    /// List proposals waiting for the person, newest first
+    List {
+        /// Include accepted and declined ones
+        #[arg(long)]
+        all: bool,
+    },
+    /// Show one proposal beside what it would replace
+    Show { id: String },
+}
+
+#[derive(Subcommand)]
 enum ProjectCommand {
     /// Create a project for a repository path
     Create {
@@ -1757,6 +2203,31 @@ fn read_content(
     })
 }
 
+/// `current` supplies what "Runs with" keeps when only one half of it is given.
+fn agent_changes(
+    current: Option<&ticketd_core::Agent>,
+    name: Option<String>,
+    profile: AgentProfileArguments,
+) -> Result<ticketd_core::AgentChanges, Box<dyn std::error::Error>> {
+    let harness = profile.runs_with.map(|name| name.parse()).transpose()?;
+    let runs_with = ticketd_core::RunsWith::changed(
+        current.map(|agent| &agent.runs_with),
+        harness,
+        profile.model,
+    );
+    Ok(ticketd_core::AgentChanges {
+        name,
+        handle: profile.handle,
+        avatar: profile.avatar,
+        description: profile.description,
+        instructions: read_content(profile.instructions, profile.instructions_file)?,
+        preferences: read_content(profile.preferences, profile.preferences_file)?,
+        runs_with,
+        // Who may be asked is chosen in the app.
+        advisers: None,
+    })
+}
+
 fn read_file_or_stdin(path: &str) -> Result<String, Box<dyn std::error::Error>> {
     if path == "-" {
         let mut text = String::new();
@@ -1837,6 +2308,7 @@ fn argument_help(parents: &[String], id: &str) -> Option<&'static str> {
     let group = parents.get(1).map(String::as_str).unwrap_or("");
     Some(match id {
         "id" => match group {
+            "memory" => "The memory ID (see `memory list`)",
             "attachment" => "The Attachment ID (see `attachment list`)",
             "document" => "The Document ID (see `document recent` or `document search`)",
             "plan" => "The Plan ID (see `plan list`)",
@@ -1945,6 +2417,89 @@ impl Origin {
     }
 }
 
+/// Who may read or write memories is decided in the core.
+fn memory_command(
+    workspace: &mut Workspace,
+    origin: &Origin,
+    command: MemoryCommand,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let scope = |project: Option<String>, all_projects: bool| match project {
+        Some(project_id) => Some(MemoryScope::Project { project_id }),
+        None => all_projects.then_some(MemoryScope::AllProjects),
+    };
+    // The one thing a harness may do: offer a fact from its Agent's Home Chat.
+    if let MemoryCommand::Suggest {
+        text,
+        project,
+        all_projects,
+    } = command
+    {
+        let chat_id = ticketd_core::memory_offering_chat(
+            origin.chat_id.as_deref(),
+            origin.automation_run_id.as_deref(),
+        )?;
+        let scope = scope(project, all_projects).ok_or("choose a Project or --all-projects")?;
+        let offered = workspace.suggest_home_chat_memory(
+            chat_id,
+            NewAgentMemory {
+                text,
+                scope,
+                source: None,
+            },
+        )?;
+        return Ok(serde_json::json!({ "suggested": offered.id }).to_string());
+    }
+    ticketd_core::owner_memory_access(
+        origin.chat_id.as_deref(),
+        origin.automation_run_id.as_deref(),
+    )?;
+    let memory = match command {
+        MemoryCommand::Suggest { .. } => return Err("the suggestion was not made".into()),
+        MemoryCommand::List { owner } => {
+            let agent = workspace.find_agent(&owner)?;
+            return Ok(serde_json::to_string(
+                &workspace.agent_memories(&agent.id)?,
+            )?);
+        }
+        MemoryCommand::Show { id } => workspace.agent_memory(&id)?,
+        MemoryCommand::Add {
+            owner,
+            text,
+            project,
+            all_projects,
+            from,
+        } => {
+            let agent = workspace.find_agent(&owner)?;
+            let scope = scope(project, all_projects).ok_or("choose a Project or --all-projects")?;
+            workspace.save_agent_memory(
+                &agent.id,
+                NewAgentMemory {
+                    text,
+                    scope,
+                    source: from,
+                },
+            )?
+        }
+        MemoryCommand::Edit {
+            id,
+            text,
+            project,
+            all_projects,
+        } => {
+            let current = workspace.agent_memory(&id)?;
+            let scope = scope(project, all_projects)
+                .or(current.scope)
+                .ok_or("choose a Project or --all-projects")?;
+            workspace.edit_agent_memory(&id, &text.unwrap_or(current.text), scope)?
+        }
+        MemoryCommand::Forget { id } => {
+            workspace.forget_agent_memory(&id)?;
+            return Ok(serde_json::json!({ "forgotten": id }).to_string());
+        }
+    };
+    Ok(serde_json::to_string(&memory)?)
+}
+
 fn conformance_skip(raw: &str) -> Result<(String, String), String> {
     raw.split_once('=')
         .filter(|(check, reason)| !check.is_empty() && !reason.trim().is_empty())
@@ -1955,6 +2510,18 @@ fn conformance_skip(raw: &str) -> Result<(String, String), String> {
 impl Command {
     fn replayable_request_id(&self) -> Option<&str> {
         match self {
+            Self::Discussion { command } => match command.as_ref() {
+                DiscussionCommand::Ticket { request_id, .. } => Some(request_id),
+                DiscussionCommand::Comment {
+                    comment: CommentArgs { request_id, .. },
+                    ..
+                }
+                | DiscussionCommand::Reply {
+                    comment: CommentArgs { request_id, .. },
+                    ..
+                } => request_id.as_deref(),
+                _ => None,
+            },
             Self::Write { request_id, .. }
             | Self::Activity {
                 command:
@@ -1963,6 +2530,9 @@ impl Command {
             | Self::Evidence {
                 command:
                     EvidenceCommand::Add { request_id, .. } | EvidenceCommand::Edit { request_id, .. },
+            }
+            | Self::Proposal {
+                command: ProposalCommand::Add { request_id, .. },
             }
             | Self::Document {
                 command:
@@ -2340,6 +2910,127 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 )?)?
             }
         },
+        Command::Memory { command } => memory_command(&mut workspace, origin, command)?,
+        Command::Discussion { command } => match *command {
+            DiscussionCommand::List {
+                source,
+                resolved,
+                limit,
+                offset,
+            } => serde_json::to_string(&workspace.discussions(
+                &source.source(&workspace)?,
+                resolved,
+                limit,
+                offset,
+            )?)?,
+            DiscussionCommand::Show { id, limit, offset } => {
+                serde_json::to_string(&workspace.discussion(&id, limit, offset)?)?
+            }
+            DiscussionCommand::Comment {
+                source,
+                selection,
+                region,
+                comment,
+            } => {
+                let body = read_content(comment.body, comment.body_file)?.unwrap_or_default();
+                let source = source.source(&workspace)?;
+                let request = match region.locator() {
+                    Some(locator) => WriteRequest::StartFileDiscussion {
+                        attachment_id: source.id,
+                        revision_id: region.revision,
+                        locator,
+                        expected_locator: None,
+                        body,
+                        agent: comment.agent,
+                    },
+                    None => WriteRequest::StartDiscussion {
+                        source,
+                        selection: selection.selection(),
+                        body,
+                        agent: comment.agent,
+                    },
+                };
+                bare(retry::write(
+                    &mut workspace,
+                    comment.request_id.as_deref(),
+                    request,
+                )?)?
+            }
+            DiscussionCommand::Ticket {
+                id,
+                title,
+                body,
+                body_file,
+                project,
+                agent,
+                request_id,
+            } => bare(retry::write(
+                &mut workspace,
+                Some(&request_id),
+                WriteRequest::CreateTicketFromDiscussion {
+                    action_id: request_id.clone(),
+                    discussion_id: id,
+                    ticket: OutcomeTicket {
+                        title,
+                        body: read_content(body, body_file)?.unwrap_or_default(),
+                        project_id: project,
+                        agent,
+                        follow: false,
+                    },
+                },
+            )?)?,
+            DiscussionCommand::Outcome { action_id } => {
+                serde_json::to_string(&workspace.discussion_outcome(&action_id)?)?
+            }
+            DiscussionCommand::Origins { reference } => {
+                serde_json::to_string(&workspace.ticket_discussion_origins(&reference)?)?
+            }
+            DiscussionCommand::Reply {
+                id,
+                parent,
+                comment,
+            } => bare(retry::write(
+                &mut workspace,
+                comment.request_id.as_deref(),
+                WriteRequest::ReplyToDiscussion {
+                    id,
+                    parent_id: parent,
+                    body: read_content(comment.body, comment.body_file)?.unwrap_or_default(),
+                    agent: comment.agent,
+                },
+            )?)?,
+            DiscussionCommand::Resolve { id } => bare(workspace.write(
+                None,
+                WriteRequest::SetDiscussionResolved { id, resolved: true },
+            )?)?,
+            DiscussionCommand::Reopen { id } => bare(workspace.write(
+                None,
+                WriteRequest::SetDiscussionResolved {
+                    id,
+                    resolved: false,
+                },
+            )?)?,
+            DiscussionCommand::Relocate {
+                id,
+                selection,
+                region,
+                ..
+            } => bare(workspace.write(
+                None,
+                match region.locator() {
+                    Some(locator) => WriteRequest::RelocateFileDiscussion {
+                        id,
+                        revision_id: region.revision,
+                        locator,
+                        expected_locator: None,
+                    },
+                    None => WriteRequest::RelocateDiscussion {
+                        id,
+                        selection: selection.selection(),
+                    },
+                },
+            )?)?,
+        },
         Command::Reminder { command } => match command {
             ReminderCommand::Show { reference } => reminder_of(&workspace, &reference)?,
             ReminderCommand::Set { reference, due_at } => {
@@ -2445,6 +3136,99 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             }
             let operations = parse_batch(&bytes)?;
             serde_json::to_string(&workspace.apply_batch(operations)?)?
+        }
+        Command::Proposal { command } => match command {
+            ProposalCommand::Add {
+                change,
+                note,
+                agent,
+                request_id,
+            } => {
+                let change = if change == "-" {
+                    std::io::read_to_string(std::io::stdin())?
+                } else {
+                    change
+                };
+                let change = serde_json::from_str(&change)
+                    .map_err(|error| format!("--change is not a proposed change: {error}"))?;
+                output::bare(workspace.write(
+                    request_id.as_deref(),
+                    WriteRequest::ProposeChange {
+                        change,
+                        note,
+                        agent,
+                    },
+                )?)?
+            }
+            ProposalCommand::List { all } => serde_json::to_string(&workspace.proposals(all)?)?,
+            ProposalCommand::Show { id } => {
+                serde_json::to_string(&workspace.review_proposal(&id)?)?
+            }
+        },
+        Command::Agent { command } => {
+            if matches!(
+                command,
+                AgentCommand::Create { .. } | AgentCommand::Edit { .. }
+            ) {
+                ticketd_core::owner_profile_access(
+                    origin.chat_id.as_deref(),
+                    origin.automation_run_id.as_deref(),
+                )?;
+            }
+            match command {
+                AgentCommand::List => serde_json::to_string(&workspace.agents()?)?,
+                AgentCommand::Show { agent } => {
+                    serde_json::to_string(&workspace.find_agent(&agent)?)?
+                }
+                AgentCommand::Create { name, profile } => {
+                    let changes = agent_changes(None, Some(name), profile)?;
+                    serde_json::to_string(&workspace.create_agent(changes)?)?
+                }
+                AgentCommand::Edit {
+                    agent,
+                    name,
+                    profile,
+                } => {
+                    let current = workspace.find_agent(&agent)?;
+                    let changes = agent_changes(Some(&current), name, profile)?;
+                    serde_json::to_string(&workspace.update_agent(&current.id, changes)?)?
+                }
+            }
+        }
+        Command::Advice { command } => {
+            if origin.automation_run_id.is_some() {
+                return Err("an Automation run cannot ask for advice".into());
+            }
+            let advice = match command {
+                AdviceCommand::Ask {
+                    adviser,
+                    chat,
+                    question,
+                    request_id,
+                } => workspace.request_advice(NewAdvice {
+                    request_id: request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+                    lead_chat_id: chat,
+                    adviser,
+                    question,
+                })?,
+                AdviceCommand::Wait { id, seconds } => {
+                    // A wait too long for the clock has no end.
+                    let until = std::time::Instant::now()
+                        .checked_add(std::time::Duration::from_secs(seconds));
+                    loop {
+                        let advice = workspace.advice(&id)?;
+                        if !matches!(advice.state, AdviceState::Waiting | AdviceState::Asking)
+                            || until.is_some_and(|until| std::time::Instant::now() >= until)
+                        {
+                            break advice;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                    }
+                }
+                AdviceCommand::Show { id } => workspace.advice(&id)?,
+                AdviceCommand::Retry { id } => workspace.retry_advice(&id)?,
+            };
+            serde_json::to_string(&advice)?
         }
         Command::Project { command } => match command {
             ProjectCommand::Create {

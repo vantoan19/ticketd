@@ -24,6 +24,11 @@ if (
   };
 }
 
+// jsdom lays nothing out, and CodeMirror measures text ranges after it draws.
+if (typeof Range !== "undefined") {
+  Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+}
+
 // jsdom has no matchMedia; pages that follow the system theme read it. Light unless a test stubs it.
 if (typeof window !== "undefined" && !window.matchMedia) {
   window.matchMedia = ((query: string) => ({
