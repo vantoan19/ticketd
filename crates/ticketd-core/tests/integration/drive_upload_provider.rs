@@ -331,7 +331,9 @@ fn unsafe_sessions_conflicts_and_expiry_never_change_id_or_delete_remote_content
 
 #[test]
 fn cancellation_after_an_acknowledged_chunk_stops_sending_without_remote_compensation() {
-    let http=Http{requests:Mutex::new(vec![]),responses:Mutex::new(vec![response(200,r#"{"access_token":"access"}"#,vec![]),response(200,"",vec![("location".into(),"https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=session".into())]),response(308,"",vec![("Range".into(),"bytes=0-262143".into())])])};
+    const UPLOAD_CHUNK: usize = 2 * 1024 * 1024;
+    let total = UPLOAD_CHUNK + 5;
+    let http=Http{requests:Mutex::new(vec![]),responses:Mutex::new(vec![response(200,r#"{"access_token":"access"}"#,vec![]),response(200,"",vec![("location".into(),"https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=session".into())]),response(308,"",vec![("Range".into(),"bytes=0-2097151".into())])])};
     let operation = DriveUploadOperation {
         request_id: "cancel".into(),
         attachment_id: "attachment".into(),
@@ -343,7 +345,7 @@ fn cancellation_after_an_acknowledged_chunk_stops_sending_without_remote_compens
                 resource_key: None,
             },
             filename: "trace.log".into(),
-            size_bytes: 262149,
+            size_bytes: total as u64,
             sha256: "digest".into(),
         },
         state: DriveUploadState::Uncertain,
@@ -353,14 +355,14 @@ fn cancellation_after_an_acknowledged_chunk_stops_sending_without_remote_compens
     let error = GoogleDrive::new("connection", &Vault, &http)
         .upload_blob(
             &operation,
-            &mut Cursor::new(vec![1u8; 262149]),
+            &mut Cursor::new(vec![1u8; total]),
             &mut |copied, _| copied == 0,
         )
         .unwrap_err();
     assert_eq!(error.kind, DriveErrorKind::Cancelled);
     let requests = http.requests.lock().unwrap();
     assert_eq!(requests.len(), 3);
-    assert_eq!(requests[2].body.len(), 262144);
+    assert_eq!(requests[2].body.len(), UPLOAD_CHUNK);
     assert!(
         requests
             .iter()
