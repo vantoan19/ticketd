@@ -416,6 +416,10 @@ export function createHostChatClient(
         .parse(await call("chat_folder_use", { path })),
     createChat: async (input) =>
       createdChatSchema.parse(await call("chat_create", { input })),
+    branchFromMessage: async (input) =>
+      createdChatSchema.parse(
+        await call("chat_branch_from_message", { input }),
+      ),
     async openChat(id, signal, history) {
       const key = signal ?? id;
       const feed: Feed = { key, waiting: [], last: 0, closed: false };
@@ -663,6 +667,9 @@ export function createHostChatClient(
     resolveUncertain: (id, messageId, decision) =>
       run("chat_resolve_uncertain", { chatId: id, messageId, decision }),
     checkAgain: (id) => run("chat_check_again", { chatId: id }),
+    scheduleContinue: (id, continueAt) =>
+      run("chat_schedule_continue", { chatId: id, continueAt }),
+    cancelContinue: (id) => run("chat_cancel_continue", { chatId: id }),
     setFolder: (id, path) => run("chat_set_folder", { chatId: id, path }),
     rename: (id, title) => run("chat_rename", { chatId: id, title }),
     archive: (id) =>

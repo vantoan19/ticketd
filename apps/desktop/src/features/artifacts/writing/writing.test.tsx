@@ -237,7 +237,12 @@ describe("version history", () => {
         attempts={[{ ...attempt, reason: "stopped" }]}
         shownAttempt={shownAttempt}
         onAttempt={() => {}}
-        missingFiles={{ trying: false, failure: null, retry: () => {} }}
+        missingFiles={{
+          trying: false,
+          failure: null,
+          removed: false,
+          retry: () => {},
+        }}
         onVersion={() => {}}
         onSend={() => {}}
         onDialog={() => {}}

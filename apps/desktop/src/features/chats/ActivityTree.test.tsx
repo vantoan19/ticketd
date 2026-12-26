@@ -77,11 +77,13 @@ function Tree({
   openFile,
   tasks,
   agents = true,
+  initialFilter = "all",
 }: {
   fixture: TaskFixture;
   openFile: OpenChatFile;
   tasks?: BackgroundTask[];
   agents?: boolean;
+  initialFilter?: AgentTreeState["filter"];
 }) {
   const chat = {
     ...fixture.chat.chat,
@@ -89,7 +91,7 @@ function Tree({
     sub_agents: agents ? fixture.chat.chat.sub_agents : [],
   };
   const [state, setState] = useState<AgentTreeState>({
-    filter: "all",
+    filter: initialFilter,
     showEarlier: false,
     earlierTasks: new Set(),
   });
@@ -256,11 +258,18 @@ test("Live keeps running work, Tasks lists owners with their tasks", () => {
 
 test("Live with nothing running says so", () => {
   const base = claudeTasks();
+  const settled = base.chat.chat.background_tasks.filter(
+    (task) => task.state !== "running",
+  );
+  // Keep more than 8 total rows so the All / Live / Tasks filter bar renders.
+  const extras: BackgroundTask[] = [0, 1].map((index) => ({
+    ...settled[0]!,
+    id: `bt-settled-${index}`,
+    title: `Finished check ${index + 1}`,
+  }));
   show(base, {
     agents: false,
-    tasks: base.chat.chat.background_tasks.filter(
-      (task) => task.state !== "running",
-    ),
+    tasks: [...settled, ...extras],
   });
   fireEvent.click(filter("Live"));
   expect(screen.getByText("Nothing running.")).toBeTruthy();
@@ -403,4 +412,30 @@ test("flattens nested branch lists from depth 2 onward and marks Tasks owner row
   const activity = within(screen.getByRole("region", { name: "Activity" }));
   const ownerRow = activity.getByText("Main Chat").closest("[data-static]");
   expect(ownerRow).toBeTruthy();
+});
+
+test("shows All / Live / Tasks only with more than 8 rows or an active filter", () => {
+  const base = claudeTasks();
+  const sixTasks = base.chat.chat.background_tasks.slice(0, 6);
+  const sevenTasks = base.chat.chat.background_tasks.slice(0, 7);
+
+  // 1 Main Chat + 1 sub-agent + 6 tasks = 8 rows: filter bar stays hidden.
+  const eight = show(base, { tasks: sixTasks });
+  expect(
+    eight.region.queryByRole("radiogroup", { name: "Filter activity" }),
+  ).toBeNull();
+  cleanup();
+
+  // 1 Main Chat + 1 sub-agent + 7 tasks = 9 rows: filter bar appears.
+  const nine = show(base, { tasks: sevenTasks });
+  expect(
+    nine.region.getByRole("radiogroup", { name: "Filter activity" }),
+  ).toBeTruthy();
+  cleanup();
+
+  // Even with <= 8 rows, an active non-"all" filter keeps the bar visible.
+  const active = show(codexTasks(), { initialFilter: "tasks" });
+  expect(
+    active.region.getByRole("radiogroup", { name: "Filter activity" }),
+  ).toBeTruthy();
 });

@@ -138,6 +138,24 @@ export function lastAsk(items: TranscriptItem[]): string | undefined {
   return [...items].reverse().find((item) => item.kind === "user")?.at;
 }
 
+/** The person's last sent message with text, recalled by ↑ in an empty box. */
+export function lastUserMessageText(
+  items: TranscriptItem[],
+): string | undefined {
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index];
+    if (
+      item?.kind === "user" &&
+      item.delivery !== "not_sent" &&
+      item.delivery !== "set_aside" &&
+      item.text.trim() !== ""
+    ) {
+      return item.text;
+    }
+  }
+  return undefined;
+}
+
 export function contextWords(context: ContextUsage) {
   const percent = Math.min(
     100,

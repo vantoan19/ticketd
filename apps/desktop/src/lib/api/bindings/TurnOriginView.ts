@@ -2,7 +2,7 @@
 
 /**
  * Who started a turn the person did not: the Chat's harness resuming the main agent by
- * itself (`harness`) or ticketd waking it (`ticketd`), and the sub-agent whose finish it
- * follows when that is known.
+ * itself (`harness`), ticketd waking it after a sub-agent finished (`ticketd`), or
+ * ticketd continuing it after a usage limit reset (`ticketd_continue`).
  */
 export type TurnOriginView = { by: string, sub_agent?: string, };

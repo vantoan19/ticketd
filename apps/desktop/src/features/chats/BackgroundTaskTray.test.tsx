@@ -304,7 +304,7 @@ test("Stop words list the tasks, and say what Antigravity ends", () => {
 });
 
 test("the lost-contact notice names the tasks and what the next message does", () => {
-  render(
+  const { container } = render(
     <RestartNotice
       notice={{
         sub_agents: [],
@@ -314,6 +314,11 @@ test("the lost-contact notice names the tasks and what the next message does", (
       harness="Claude Code"
     />,
   );
+  expect(
+    container.querySelector(
+      '[data-wait-card="notice"] [data-slot="status-dot"][data-tone="attention"]',
+    ),
+  ).not.toBeNull();
   expect(
     screen.getByText("2 background tasks lost contact when ticketd quit"),
   ).toBeTruthy();

@@ -574,6 +574,22 @@ export const subAgentLinkedTicketSchema = z.object({
 });
 export type SubAgentLinkedTicket = z.infer<typeof subAgentLinkedTicketSchema>;
 
+const changedFileSchema = z.object({
+  /** Relative to the Chat's folder, or with `~` for the home folder. */
+  path: z.string(),
+  /** The absolute path the host opens. */
+  open_path: z.string(),
+  kind: z.enum(["added", "modified", "deleted", "renamed"]),
+  /** A renamed file's earlier path. */
+  from: z.string().nullish(),
+  /** Absent when the harness reported no line counts. */
+  added_lines: z.number().int().nullish(),
+  removed_lines: z.number().int().nullish(),
+  /** The harness reported the change as made. */
+  confirmed: z.boolean(),
+});
+export type ChangedFile = z.infer<typeof changedFileSchema>;
+
 /**
  * One sub-agent of a Chat: started by the Chat's harness, not by the person. It
  * keeps one record across its runs (a resume adds a run); `status`, `started_at`
@@ -601,6 +617,10 @@ export const subAgentSchema = z.object({
    * `explicit_resume` or `storage_failed`. Absent: no reason is said.
    */
   stop_reason: z.string().nullish(),
+  /** Why the latest run failed, when `status` is `failed` and the harness reported a reason. */
+  detail: z.string().nullish(),
+  /** The finished sub-agent's last complete answer, when reported. */
+  result: z.string().nullish(),
   started_at: z.string(),
   ended_at: z.string().nullish(),
   /** How many runs it has had: 2 or more once it was resumed. */
@@ -609,6 +629,10 @@ export const subAgentSchema = z.object({
   /** Both absent while steps it ran before the history shown are still being counted. */
   steps_count: z.number().int().nonnegative().optional(),
   files_changed: z.number().int().nonnegative().optional(),
+  /** Working folder reported by the sub-agent's steps, only when it differs from the Chat's folder. */
+  folder: z.string().nullish(),
+  /** Files changed by this sub-agent, derived from its file records and completed edit steps. */
+  files: z.array(changedFileSchema).optional(),
   usage: z.object({ total_tokens: z.number().int().nonnegative() }).optional(),
   /** What it was asked. `text` is absent when the harness does not report it. */
   brief: z
@@ -618,6 +642,8 @@ export const subAgentSchema = z.object({
       source: z.enum(["main_agent", "sub_agent"]),
     })
     .nullish(),
+  /** Whether this sub-agent runs in the background beside the main agent's turn. */
+  background: z.boolean().optional(),
   capabilities: subAgentCapabilitiesSchema.default({
     brief: true,
     text: true,
@@ -724,21 +750,6 @@ const planStepSchema = z.object({
 });
 export type PlanStep = z.infer<typeof planStepSchema>;
 
-const changedFileSchema = z.object({
-  /** Relative to the Chat's folder, or with `~` for the home folder. */
-  path: z.string(),
-  /** The absolute path the host opens. */
-  open_path: z.string(),
-  kind: z.enum(["added", "modified", "deleted", "renamed"]),
-  /** A renamed file's earlier path. */
-  from: z.string().nullish(),
-  /** Absent when the harness reported no line counts. */
-  added_lines: z.number().int().nullish(),
-  removed_lines: z.number().int().nullish(),
-  /** The harness reported the change as made. */
-  confirmed: z.boolean(),
-});
-export type ChangedFile = z.infer<typeof changedFileSchema>;
 const chatAttachmentSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -817,7 +828,7 @@ export type ChatAttachmentPreview =
  * ticketd woke it ("Started by ticketd: sub-agent finished").
  */
 export const turnOriginSchema = z.object({
-  by: z.enum(["harness", "ticketd"]),
+  by: z.enum(["harness", "ticketd", "ticketd_continue"]),
   /** The `SubAgent.id` whose finishing started the turn; the line's title opens it. */
   sub_agent: z.string().nullish(),
 });
@@ -828,8 +839,12 @@ export type TurnOrigin = z.infer<typeof turnOriginSchema>;
  * that lost contact when ticketd quit, and the exact `text` it told the harness.
  */
 export const messageNoteSchema = z.object({
-  /** `lost_background_tasks` when only background tasks lost contact. */
-  kind: z.enum(["lost_sub_agents", "lost_background_tasks"]),
+  /** `lost_background_tasks` when only background tasks lost contact; `branched_files_changed` when branched from an earlier message. */
+  kind: z.enum([
+    "lost_sub_agents",
+    "lost_background_tasks",
+    "branched_files_changed",
+  ]),
   /** `SubAgent.id`s the note names, in the order it names them. */
   sub_agents: z.array(z.string()).default([]),
   /** `BackgroundTask.id`s the note names, in the order it names them. */
@@ -1008,6 +1023,8 @@ export const transcriptItemSchema = z.discriminatedUnion("kind", [
     status: subAgentStatusSchema,
     stopped_by: subAgentStopperSchema.nullish(),
     stop_reason: z.string().nullish(),
+    /** Why this run failed, when `status` is `failed` and the harness reported a reason. */
+    detail: z.string().nullish(),
     started_at: z.string(),
     ended_at: z.string().nullish(),
   }),
@@ -1356,6 +1373,20 @@ export const chatStateSchema = z.object({
       resume: z.boolean(),
     })
     .nullish(),
+  /** RFC 3339 UTC time when ticketd will continue this Chat after a usage limit resets. */
+  continue_at: z.string().nullish(),
+  /** Source Chat and message when this Chat branched from an earlier message. */
+  continued_from: z
+    .object({
+      chat_id: z.string(),
+      title: z.string(),
+      message_id: z.string(),
+      retention: z.enum(["active", "archived", "trashed"]),
+      available: z.boolean(),
+    })
+    .nullish(),
+  /** Main-lane turn-starting user message IDs that currently offer Edit. */
+  editable_message_ids: z.array(z.string()).optional(),
 });
 export type ChatState = z.infer<typeof chatStateSchema>;
 
@@ -1680,6 +1711,19 @@ export interface ChatClient {
     effort?: string;
     permission?: string;
   }): Promise<CreatedChat>;
+  /** Branches an earlier turn-starting message into a new Chat without modifying the source Chat. */
+  branchFromMessage?(input: {
+    command_id: string;
+    source_chat_id: string;
+    message_id: string;
+    message: string;
+    links?: LinkRef[];
+    source_attachment_ids?: string[];
+    attachments?: ChatAttachmentInput[];
+    model?: string;
+    effort?: string;
+    permission?: string;
+  }): Promise<CreatedChat>;
   /**
    * Asks an Agent on another Chat app, in a new Chat that continues `chat_id`.
    * `command_id` works as it does for {@link ChatClient.createChat}.
@@ -1797,6 +1841,10 @@ export interface ChatClient {
   ): Promise<void>;
   /** Re-probes whatever blocked the Chat. */
   checkAgain(id: string): Promise<void>;
+  /** Schedules one continuation after a usage limit resets (RFC 3339 UTC in the future). */
+  scheduleContinue(id: string, continueAt: string): Promise<void>;
+  /** Cancels a scheduled continuation after a usage limit reset. */
+  cancelContinue(id: string): Promise<void>;
   setFolder(id: string, path: string): Promise<void>;
   rename(id: string, title: string): Promise<void>;
   archive(id: string): Promise<void>;
