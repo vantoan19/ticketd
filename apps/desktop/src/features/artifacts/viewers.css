@@ -1,0 +1,33 @@
+/* One File on an Artifact's stage. Scoped to it: the same previews in Files,
+   tickets and Documents keep their bars, insets and grounds. */
+.artifact-preview
+  .attachment-preview-stage:is([data-report], :has(.attachment-text)) {
+  background: var(--background);
+}
+.artifact-preview .attachment-report {
+  position: relative;
+}
+.artifact-preview .attachment-report-dock {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+}
+/* The floating bar of a report or a text is out of sight until the stage is
+   used. */
+.artifact-preview
+  :is(
+    .attachment-report-dock,
+    .attachment-preview-stage:has(.attachment-text) .view-bar-dock
+  )
+  .view-bar {
+  opacity: 0;
+}
+.artifact-preview:is(:hover, :focus-within)
+  :is(.attachment-report-dock, .view-bar-dock)
+  .view-bar {
+  opacity: 1;
+}
+/* Source of one File: the design's line number column. */
+.artifact-member .attachment-text-line::before {
+  padding-inline: 8px 16px;
+}

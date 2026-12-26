@@ -43,6 +43,8 @@ export type PreviewDiscussion = {
   onFacts: (facts: PreviewFacts) => void;
   marks?: PlaceMarks | undefined;
   overlay?: ReactNode;
+  /** Picking a place on the picture, from the bar under it. */
+  pin?: { picking: boolean; toggle: () => void } | undefined;
   pdf?: PdfPlacing | undefined;
   html?: HtmlPlacing | undefined;
   media?: MediaPlacing | undefined;
