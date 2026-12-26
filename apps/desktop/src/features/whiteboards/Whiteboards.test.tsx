@@ -52,10 +52,12 @@ for (const [name, size] of [
   });
 
 let notes: Note[];
+let boardName: string;
 let calls: [string, Record<string, unknown>][];
 beforeEach(() => {
   notes = [note("n1", "Wrap the bowls", 84), note("n2", "Gift box", 348)];
   calls = [];
+  boardName = "Spring collection";
   mockIPC((command, args) => {
     const input = (args ?? {}) as Record<string, unknown>;
     calls.push([command, input]);
@@ -66,10 +68,32 @@ beforeEach(() => {
           name: "Scratchpad",
           created_at: "2026-01-01T00:00:00Z",
         },
+        { id: "spring", name: boardName, created_at: "2026-01-02T00:00:00Z" },
       ];
+    if (command === "list_board_previews")
+      return [
+        {
+          board: {
+            id: "spring",
+            name: boardName,
+            created_at: "2026-01-02T00:00:00Z",
+          },
+          count: 2,
+          changed_at: "2026-01-02T00:00:00Z",
+          left: 84,
+          top: 64,
+          width: 504,
+          notes: [],
+        },
+      ];
+    if (command === "create_board")
+      return { id: "new", name: input["name"], created_at: "" };
+    if (command === "rename_board") boardName = String(input["name"]);
+    if (command === "change_notes" || command === "duplicate_notes") return [];
     if (command === "board_notes") return notes;
-    if (command === "create_note") {
-      const added = note("n3", String(input["body"]), 612);
+    if (command === "add_note") {
+      const { body } = input["note"] as { body: string };
+      const added = note("n3", body, 612);
       notes = [...notes, added];
       return added;
     }
@@ -99,8 +123,8 @@ it("puts what is written on the sheet on the desk with Enter", async () => {
   expect(document.activeElement).toBe(sheet);
   await user.keyboard("Shelf tags{Shift>}{Enter}{/Shift}by Friday{Enter}");
   await card("by Friday");
-  expect(written("create_note")).toMatchObject([
-    { body: "Shelf tags\nby Friday" },
+  expect(written("add_note")).toMatchObject([
+    { note: { body: "Shelf tags\nby Friday" } },
   ]);
   expect((sheet as HTMLTextAreaElement).value).toBe("");
 
@@ -131,7 +155,7 @@ it("puts a pasted or chosen picture on the note", async () => {
   });
   await waitFor(() => expect(add.disabled).toBe(false));
   await user.click(add);
-  await waitFor(() => expect(written("create_note")).toHaveLength(1));
+  await waitFor(() => expect(written("add_note")).toHaveLength(1));
 
   await waitFor(() => expect(add.disabled).toBe(true));
   await user.upload(
@@ -141,9 +165,9 @@ it("puts a pasted or chosen picture on the note", async () => {
   await waitFor(() => expect(add.disabled).toBe(false));
   await user.click(add);
   await waitFor(() =>
-    expect(written("create_note")).toMatchObject([
-      { body: "![pasted.png](ticketd://attachment/pasted.png)" },
-      { body: "![chosen.png](ticketd://attachment/chosen.png)" },
+    expect(written("add_note")).toMatchObject([
+      { note: { body: "![pasted.png](ticketd://attachment/pasted.png)" } },
+      { note: { body: "![chosen.png](ticketd://attachment/chosen.png)" } },
     ]),
   );
 });
@@ -262,3 +286,114 @@ it("draws only the notes in sight among 500", async () => {
   await card("Thought 0");
   expect(document.querySelectorAll("article").length).toBeLessThan(20);
 });
+
+const openSpring = async () => {
+  const user = userEvent.setup();
+  renderWithReads(<Page />);
+  await user.click(
+    await screen.findByRole("button", {
+      name: "Spring collection, 2 notes",
+    }),
+  );
+  await screen.findByRole("toolbar", { name: "Canvas tools" });
+  await card("Wrap the bowls");
+  return user;
+};
+
+it("adds what is written in a named board's field to that board", async () => {
+  const user = await openSpring();
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Add a note",
+  });
+  await user.type(field, "Price the set{Enter}");
+  await card("Price the set");
+  expect(written("add_note")).toMatchObject([
+    {
+      boardId: "spring",
+      note: { body: "Price the set", place: { kind: "free", after: null } },
+    },
+  ]);
+  expect(field.value).toBe("");
+});
+
+it("moves, widens and duplicates the selected notes by key", async () => {
+  const user = await openSpring();
+  (document.activeElement as HTMLElement).blur();
+  await user.keyboard("{Meta>}a{/Meta}{Shift>}{ArrowRight}{/Shift}");
+  await waitFor(() =>
+    expect(written("change_notes")).toMatchObject([
+      {
+        changes: [
+          { id: "n1", x: 116, y: 64 },
+          { id: "n2", x: 380, y: 64 },
+        ],
+      },
+    ]),
+  );
+  // Alt and an arrow stay Back and Forward.
+  await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
+  await user.keyboard("{Meta>}{ArrowRight}{/Meta}{Meta>}d{/Meta}");
+  await waitFor(() =>
+    expect(written("duplicate_notes")).toMatchObject([{ ids: ["n1", "n2"] }]),
+  );
+  expect(written("change_notes")[1]).toMatchObject({
+    changes: [
+      { id: "n1", width: 256 },
+      { id: "n2", width: 256 },
+    ],
+  });
+});
+
+it("renames a board from its heading", async () => {
+  const user = await openSpring();
+  (document.activeElement as HTMLElement).blur();
+  await user.keyboard("{F2}");
+  const name = screen.getByRole("textbox", { name: "Board name" });
+  await user.clear(name);
+  await user.type(name, "Summer collection{Enter}");
+  await screen.findByRole("heading", { name: "Summer collection" });
+  expect(written("rename_board")).toMatchObject([
+    { id: "spring", name: "Summer collection" },
+  ]);
+});
+
+it("opens a new board ready to be named", async () => {
+  const user = userEvent.setup();
+  renderWithReads(<Page />);
+  await card("Wrap the bowls");
+  await user.click(screen.getByRole("button", { name: "New board" }));
+  expect(
+    (
+      await screen.findByRole<HTMLInputElement>("textbox", {
+        name: "Board name",
+      })
+    ).value,
+  ).toBe("Untitled board");
+});
+
+it("places a note with N and saves it when writing ends", async () => {
+  // The editor is a large lazy chunk; load it before the clock starts.
+  await import("@/features/markdown/MarkdownEditor");
+  const user = await openSpring();
+  (document.activeElement as HTMLElement).blur();
+  await user.keyboard("n");
+  fireEvent.click(document.querySelector(".react-flow__pane")!, {
+    clientX: 300,
+    clientY: 200,
+  });
+  // The editor loads on first use.
+  const writer = await screen.findByRole(
+    "textbox",
+    { name: /Note text in Markdown/ },
+    { timeout: 20_000 },
+  );
+  await user.click(writer);
+  await user.keyboard("{Escape}");
+  // Left empty, it disappears.
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("textbox", { name: /Note text in Markdown/ }),
+    ).toBeNull(),
+  );
+  expect(written("add_note")).toEqual([]);
+}, 120_000);

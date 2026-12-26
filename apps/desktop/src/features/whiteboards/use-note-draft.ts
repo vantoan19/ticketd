@@ -1,7 +1,6 @@
 import { useRef, useState } from "react";
 import { z } from "zod";
 import { useDraftRecovery } from "@/lib/draft-recovery-context";
-import { SCRATCHPAD_BOARD_ID } from "./api";
 
 const schema = z.object({
   text: z.string(),
@@ -10,8 +9,6 @@ const schema = z.object({
 export type NoteDraft = z.infer<typeof schema>;
 
 const EMPTY: NoteDraft = { text: "", picture: null };
-/** The sheet and the field on the open Scratchpad are one draft. */
-const OWNER = `note:${SCRATCHPAD_BOARD_ID}`;
 
 export const draftBody = ({ text, picture }: NoteDraft) =>
   [
@@ -21,22 +18,28 @@ export const draftBody = ({ text, picture }: NoteDraft) =>
     .filter(Boolean)
     .join("\n\n");
 
-/** What is being written, kept until it is added, pictures included (ADR 0009). */
-export function useNoteDraft() {
+/**
+ * What is being written for a board, kept until it is added, pictures included
+ * (ADR 0009). Each board keeps its own; Scratchpad's sheet and field share one.
+ */
+export function useNoteDraft(boardId: string) {
   const recovery = useDraftRecovery();
-  const [draft, setDraft] = useState(
-    () => recovery.read(OWNER, schema) ?? EMPTY,
-  );
+  const owner = `note:${boardId}`;
+  // Drafts of the boards this window has written on: newer than what is stored.
+  const [drafts, setDrafts] = useState(() => new Map<string, NoteDraft>());
   // The picture arrives after a while: it must join the text typed meanwhile.
-  const latest = useRef(draft);
+  const latest = useRef(drafts);
+  const of = (map: Map<string, NoteDraft>) =>
+    map.get(owner) ?? recovery.read(owner, schema) ?? EMPTY;
+  const draft = of(drafts);
   const change = (patch: Partial<NoteDraft>) => {
-    const next = { ...latest.current, ...patch };
-    latest.current = next;
-    setDraft(next);
+    const next = { ...of(latest.current), ...patch };
+    latest.current = new Map(latest.current).set(owner, next);
+    setDrafts(latest.current);
     const blank = !next.text && !next.picture;
     void recovery
       .put(
-        OWNER,
+        owner,
         blank ? null : next,
         blank || !next.picture ? [] : [draftBody(next)],
       )
@@ -47,7 +50,7 @@ export function useNoteDraft() {
     draft,
     change,
     /** The draft as of now, for work that finishes later. */
-    current: () => latest.current,
+    current: () => of(latest.current),
     empty: !draft.text.trim() && !draft.picture,
   };
 }

@@ -87,30 +87,49 @@ const components: Components = {
   ),
 };
 
-/** A note on Scratchpad's desk. Notes are moved and edited on the board. */
+/** The pictures at the top of a note that is being written. */
+export function NotePictures({ markdown }: { markdown: string }) {
+  if (!markdown) return null;
+  return (
+    <ReactMarkdown
+      remarkPlugins={remarkPlugins}
+      components={components}
+      urlTransform={urlTransform}
+    >
+      {markdown}
+    </ReactMarkdown>
+  );
+}
+
+/** A note on the desk or a board; `writer` takes its place while it is written. */
 export function NoteCard({
   note,
   selected,
+  writer,
 }: {
   note: Note;
   selected: boolean;
+  writer?: React.ReactNode;
 }) {
   return (
     <article
       className="wb-note"
       data-color={note.color ?? undefined}
       data-selected={selected || undefined}
+      data-editing={writer ? "" : undefined}
       aria-current={selected || undefined}
       style={{ left: note.x, top: note.y, width: note.width }}
     >
       <div className="wb-md">
-        <ReactMarkdown
-          remarkPlugins={remarkPlugins}
-          components={components}
-          urlTransform={urlTransform}
-        >
-          {note.body}
-        </ReactMarkdown>
+        {writer ?? (
+          <ReactMarkdown
+            remarkPlugins={remarkPlugins}
+            components={components}
+            urlTransform={urlTransform}
+          >
+            {note.body}
+          </ReactMarkdown>
+        )}
       </div>
     </article>
   );
