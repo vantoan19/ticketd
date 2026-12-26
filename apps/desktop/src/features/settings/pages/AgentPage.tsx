@@ -7,7 +7,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { StatusLabel } from "@/components/ui/status-label";
 import { WaitingGate } from "@/components/ui/waiting";
 import {
-  useChatClient,
   type CodexAccount,
   type HarnessOptions,
   type HarnessStatus,
@@ -18,10 +17,13 @@ import {
   rememberedPick,
   rememberHarness,
   startPick,
-} from "@/features/chats/harness-pick";
+} from "@/features/chats/harness-selection";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useChatRequests } from "@/features/chats/use-chats";
-import { useAgentChecks } from "@/features/settings/agent-checks";
+import {
+  useAgentChecks,
+  useHarnessOptions,
+} from "@/features/chats/harness-store";
 import { UsageButton } from "@/features/sync-status/UsageDialog";
 import { useAgentUsage } from "@/features/sync-status/agent-usage";
 import {
@@ -113,7 +115,7 @@ function CodexPage({
 }: {
   agent: HarnessStatus | undefined;
   onBack: () => void;
-  checkAgain: () => void;
+  checkAgain: () => void | Promise<void>;
 }) {
   const [defaultAccount, setDefaultAccount] = useState<CodexAccount | null>();
   const ready = Boolean(agent?.usable);
@@ -367,25 +369,13 @@ function NotFound({ agent }: { agent: HarnessStatus }) {
  * What New Chat last used for this agent, as a fact with the way to change it:
  * a remembered pick, named as New Chat names it. It is not a second picker.
  */
-function useNewChatStart(
-  { id, path, version }: HarnessStatus,
-  accountId?: string,
-) {
-  const client = useChatClient();
-  const [options, setOptions] = useState<HarnessOptions | null | undefined>(
-    undefined,
-  );
-  useEffect(() => {
-    let current = true;
-    client.harnessOptions(id, accountId).then(
-      (offered) => current && setOptions(offered),
-      () => current && setOptions(null),
-    );
-    return () => {
-      current = false;
-    };
-  }, [client, id, accountId, path, version]);
-  return options;
+function useNewChatStart({ id }: HarnessStatus, accountId?: string) {
+  const catalog = useHarnessOptions(id, accountId, { enabled: true });
+  if (!catalog) return undefined;
+  if (catalog.phase === "done") {
+    return catalog.error ? null : catalog.options;
+  }
+  return catalog.options ?? undefined;
 }
 
 function CodexChatStart({
@@ -396,7 +386,7 @@ function CodexChatStart({
   account: CodexAccount | null;
 }) {
   const options = useNewChatStart(agent, account?.id);
-  const start = options && startLine(options);
+  const start = options && startLine(options, account?.id);
   return (
     <span className="codex-chat-start wrap-anywhere">
       New Chats use {account?.name ?? "System login"}
@@ -448,8 +438,11 @@ function NewChatStart({ agent }: { agent: HarnessStatus }) {
 }
 
 /** "Opus 5.5 · High · Ask before edits": the remembered pick, in the picker's own words. */
-function startLine(options: HarnessOptions) {
-  const pick = startPick(options, rememberedPick(options.harness_id));
+function startLine(options: HarnessOptions, accountId?: string | null) {
+  const pick = startPick(
+    options,
+    rememberedPick(options.harness_id, accountId),
+  );
   const model = modelOf(options, pick);
   const effort = model?.efforts.find(
     (effort) => effort.id === pick.effort,

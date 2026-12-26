@@ -9,9 +9,10 @@ import { useWaitingDelay } from "@/lib/waiting";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import type { HarnessStatus } from "@/features/chats/client";
 import {
+  namedAccountAgent,
   useAgentChecks,
   type AgentChecks,
-} from "@/features/settings/agent-checks";
+} from "@/features/chats/harness-store";
 import { CopyCommand } from "@/features/settings/CopyCommand";
 import { agentLine } from "@/features/settings/agents";
 import { SettingsLink } from "@/features/settings/layout/SettingsLink";
@@ -27,7 +28,6 @@ import { sectionMeta } from "@/features/settings/settings-sections";
 import { useSettingsState } from "@/features/settings/use-settings-state";
 import { UsageButton, UsageDialog } from "@/features/sync-status/UsageDialog";
 import { CodexAccountUsage } from "@/features/sync-status/AgentUsageSummary";
-import { namedAccountAgent } from "@/features/settings/agent-checks";
 import { useCodexOverview } from "@/features/settings/codex-overview";
 import {
   tightestUsage,

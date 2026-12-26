@@ -10,7 +10,7 @@ import {
   namedAccountAgent,
   useAgentChecks,
   useTrackedCodexAccounts,
-} from "@/features/settings/agent-checks";
+} from "@/features/chats/harness-store";
 import { CodexAccountUsage } from "./AgentUsageSummary";
 import { agentLine, signInCommand } from "@/features/settings/agents";
 import { agentPageId } from "@/features/settings/settings-sections";

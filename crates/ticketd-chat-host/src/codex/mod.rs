@@ -14,7 +14,7 @@
 //! chooses how the user is billed.
 
 mod accounts;
-mod discovery;
+pub(crate) mod discovery;
 mod login;
 mod managed;
 #[cfg(test)]
@@ -27,15 +27,17 @@ pub(crate) mod steps;
 pub(crate) mod tests;
 mod ticket_tool;
 mod usage;
+mod warm;
 
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
-use crate::stdio::{Serving, opening_worktree_use, spawn_configured, version_output};
+use crate::cli::{HarnessBinary, Locator};
+use crate::stdio::{Serving, opening_worktree_use, spawn_configured};
 use crate::{
     Harness, HarnessAdapter, HarnessOptions, HarnessSkill, HarnessUsage, Inspection, OpenRequest,
     OpenedRuntime, Problem, ProblemKind, ProviderDetail, Refusal, Setting, Unattended, UsageState,
@@ -43,7 +45,7 @@ use crate::{
 use ticketd_core::{AutomationAgentTools, ChatAttachmentContent};
 
 pub use accounts::CodexAccounts;
-use discovery::{LaunchEnvironment, Os};
+use discovery::Os;
 pub use login::CodexSignIn;
 use runtime::Options;
 
@@ -62,6 +64,8 @@ pub struct CodexAdapter {
     managed: Option<ManagedCodex>,
     accounts: Option<CodexAccounts>,
     home: Option<PathBuf>,
+    locator: Arc<Locator>,
+    warm: Arc<warm::WarmPool>,
 }
 
 impl Default for CodexAdapter {
@@ -71,6 +75,8 @@ impl Default for CodexAdapter {
             managed: ManagedCodex::local(),
             accounts: CodexAccounts::local(),
             home: None,
+            locator: Locator::shared(),
+            warm: warm::WarmPool::default_arc(),
         }
     }
 }
@@ -87,7 +93,16 @@ impl CodexAdapter {
             managed: None,
             accounts: CodexAccounts::local(),
             home: None,
+            locator: Arc::new(Locator::in_memory()),
+            warm: warm::WarmPool::default_arc(),
         }
+    }
+
+    /// Uses the supplied shared [`Locator`] for executable discovery, fingerprinting,
+    /// and cached version probes.
+    pub fn with_locator(mut self, locator: Arc<Locator>) -> Self {
+        self.locator = locator;
+        self
     }
 
     pub async fn update_managed(
@@ -105,11 +120,17 @@ impl CodexAdapter {
     ) -> Result<(), InstallError> {
         let managed = self.managed.as_ref().ok_or(InstallError::NoLocalFolder)?;
         let active = managed.active().ok_or(InstallError::UnmanagedUpdate)?;
-        let installed = version_output(&active, &[])
+        let installed = self
+            .locator
+            .version(&active, &[])
             .await
             .map_err(|_| InstallError::UpdateUnavailable)?;
         match release.update_from(Some(&installed)) {
-            CodexUpdate::Available { .. } => managed.install(release, progress).await,
+            CodexUpdate::Available { .. } => {
+                // Tear down idle warm helpers so Windows releases executable locks.
+                self.prepare_update().await;
+                managed.install(release, progress).await
+            }
             CodexUpdate::Current => Err(InstallError::NoUpdate),
             CodexUpdate::Unavailable => Err(InstallError::UpdateUnavailable),
         }
@@ -163,7 +184,7 @@ impl CodexAdapter {
         cancel: &mut tokio::sync::oneshot::Receiver<()>,
         open_browser: impl FnOnce(&str) -> bool,
     ) -> (CodexSignIn, Option<String>) {
-        let Ok(reported) = version_output(executable, &[]).await else {
+        let Ok(reported) = self.locator.version(executable, &[]).await else {
             return (CodexSignIn::Unavailable, None);
         };
         let minimum = if self.home.is_some() {
@@ -277,7 +298,7 @@ impl CodexAdapter {
                     .and_then(ManagedCodex::active)
                     .filter(|path| path != executable);
                 let (path, report) = if let Some(path) = fallback {
-                    let report = version_output(&path, &[]).await;
+                    let report = self.locator.version(&path, &[]).await;
                     (path, report)
                 } else {
                     (executable.clone(), Ok(version.clone().unwrap_or_default()))
@@ -317,9 +338,9 @@ impl CodexAdapter {
     }
 
     async fn installation(&self) -> Inspection {
-        let (system, managed) = self.candidates();
+        let (system, managed) = self.candidates_async().await;
         let system = match system {
-            Some(path) => Some((version_output(&path, &[]).await, path)),
+            Some(path) => Some((self.locator.version(&path, &[]).await, path)),
             None => None,
         };
         let (reported, executable) = match (system, managed) {
@@ -329,7 +350,7 @@ impl CodexAdapter {
             {
                 (Ok(version), path)
             }
-            (_, Some(path)) => (version_output(&path, &[]).await, path),
+            (_, Some(path)) => (self.locator.version(&path, &[]).await, path),
             (Some(system), None) => system,
             (None, None) => return Inspection::NotInstalled,
         };
@@ -424,9 +445,16 @@ impl CodexAdapter {
     fn candidates(&self) -> (Option<PathBuf>, Option<PathBuf>) {
         let system = match &self.selected {
             Some(selected) => selected.is_file().then(|| selected.clone()),
-            None => find(),
+            None => self.locator.find_harness(HarnessBinary::Codex),
         };
         (system, self.managed.as_ref().and_then(ManagedCodex::active))
+    }
+
+    async fn candidates_async(&self) -> (Option<PathBuf>, Option<PathBuf>) {
+        let adapter = self.clone();
+        tokio::task::spawn_blocking(move || adapter.candidates())
+            .await
+            .unwrap_or((None, None))
     }
 
     async fn named_executable(&self) -> Result<PathBuf, CodexSignIn> {
@@ -441,12 +469,14 @@ impl CodexAdapter {
         if self.home.is_some() {
             return self.named_executable().await.ok();
         }
-        let (system, managed) = self.candidates();
+        let (system, managed) = self.candidates_async().await;
         let Some(managed) = managed else {
             return system;
         };
         if let Some(path) = system
-            && version_output(&path, &[])
+            && self
+                .locator
+                .version(&path, &[])
                 .await
                 .ok()
                 .as_deref()
@@ -456,6 +486,337 @@ impl CodexAdapter {
             return Some(path);
         }
         Some(managed)
+    }
+    #[cfg(test)]
+    pub(super) fn with_warm_idle_ttl(mut self, ttl: std::time::Duration) -> Self {
+        self.warm = warm::WarmPool::new(ttl);
+        self
+    }
+
+    async fn probe_system_target(&self) -> crate::TargetProbe {
+        let (system, managed) = self.candidates_async().await;
+        if system.is_none() && managed.is_none() {
+            return crate::TargetProbe {
+                inspection: Inspection::NotInstalled,
+                usage: None,
+                options: None,
+            };
+        }
+        // When only a single candidate exists, read version from `initialize.userAgent`
+        // to avoid spawning a separate `--version` process on the happy path.
+        let (executable, known_version) = match (system, managed) {
+            (Some(exe), None) | (None, Some(exe)) => (exe, None),
+            _ => match self.installation().await {
+                Inspection::Installed {
+                    executable,
+                    version,
+                    ..
+                } => (executable, version),
+                other => {
+                    return crate::TargetProbe {
+                        inspection: other,
+                        usage: None,
+                        options: None,
+                    };
+                }
+            },
+        };
+        let key = warm::WarmKey {
+            executable: executable.clone(),
+            home: None,
+            experimental: false,
+        };
+        let harness = self.harness();
+        let outcome = self
+            .warm
+            .run(
+                key.clone(),
+                Options::default(),
+                || {
+                    spawn_configured(
+                        &executable,
+                        ARGUMENTS,
+                        Serving::Nothing,
+                        harness,
+                        None,
+                        |command| {
+                            // Account operations may emit sensitive provider information on stderr.
+                            command.stderr(Stdio::null());
+                        },
+                    )
+                    .map_err(|error| error.to_string())
+                },
+                |server, _init| async move {
+                    match tokio::time::timeout(
+                        crate::CHECK_TIMEOUT,
+                        runtime::read_login_and_usage(&server, None),
+                    )
+                    .await
+                    {
+                        Ok(Some(res)) => warm::OpOutcome::Ok(res),
+                        Ok(None) => warm::OpOutcome::TransportLost(
+                            "Codex did not answer account/read".into(),
+                        ),
+                        Err(_) => {
+                            warm::OpOutcome::TransportLost("Codex usage probe timed out".into())
+                        }
+                    }
+                },
+            )
+            .await;
+        let Ok(((login, usage), init)) = outcome else {
+            // An old Codex without a working app-server must still report Incompatible.
+            if known_version.is_none()
+                && let Ok(reported) = self.locator.version(&executable, &[]).await
+                && discovery::parse_version(&reported)
+                    .is_some_and(|found| found < discovery::MINIMUM_VERSION)
+            {
+                return crate::TargetProbe {
+                    inspection: Inspection::Incompatible {
+                        executable,
+                        version: Some(reported.trim().to_owned()),
+                        requirement: discovery::version_requirement(),
+                    },
+                    usage: None,
+                    options: None,
+                };
+            }
+            return crate::TargetProbe {
+                inspection: match known_version {
+                    Some(version) => Inspection::Installed {
+                        capabilities: discovery::capabilities(Some(&version)),
+                        executable,
+                        version: Some(version),
+                        login: crate::LoginState::Unknown,
+                    },
+                    None => Inspection::ProbeFailed {
+                        reason: outcome
+                            .err()
+                            .unwrap_or_else(|| "Could not inspect Codex".to_owned()),
+                    },
+                },
+                usage: Some(HarnessUsage::empty(UsageState::Unavailable)),
+                options: None,
+            };
+        };
+        let reported = known_version.or_else(|| {
+            init.user_agent
+                .as_deref()
+                .and_then(runtime::version_from_user_agent)
+        });
+        let reported = match reported {
+            Some(version) => version,
+            None => match self.locator.version(&executable, &[]).await {
+                Ok(version) => version.trim().to_owned(),
+                Err(reason) => {
+                    self.warm.evict(&key).await;
+                    return crate::TargetProbe {
+                        inspection: Inspection::ProbeFailed { reason },
+                        usage: None,
+                        options: None,
+                    };
+                }
+            },
+        };
+        if discovery::parse_version(&reported)
+            .is_some_and(|found| found < discovery::MINIMUM_VERSION)
+        {
+            self.warm.evict(&key).await;
+            return crate::TargetProbe {
+                inspection: Inspection::Incompatible {
+                    executable,
+                    version: Some(reported),
+                    requirement: discovery::version_requirement(),
+                },
+                usage: None,
+                options: None,
+            };
+        }
+        crate::TargetProbe {
+            inspection: Inspection::Installed {
+                capabilities: discovery::capabilities(Some(&reported)),
+                executable,
+                version: Some(reported),
+                login,
+            },
+            usage: Some(usage),
+            options: None,
+        }
+    }
+
+    async fn probe_named_target(&self, id: uuid::Uuid) -> crate::TargetProbe {
+        let Some(accounts) = &self.accounts else {
+            return crate::TargetProbe {
+                inspection: Inspection::ProbeFailed {
+                    reason: "Named Codex accounts are unavailable".to_owned(),
+                },
+                usage: Some(HarnessUsage::empty(UsageState::SignedOut)),
+                options: None,
+            };
+        };
+        match accounts.get(id) {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                return crate::TargetProbe {
+                    inspection: Inspection::ProbeFailed {
+                        reason: "The Codex account was removed".to_owned(),
+                    },
+                    usage: Some(HarnessUsage::empty(UsageState::SignedOut)),
+                    options: None,
+                };
+            }
+            Err(_) => {
+                return crate::TargetProbe {
+                    inspection: Inspection::ProbeFailed {
+                        reason: "Could not read the Codex account".to_owned(),
+                    },
+                    usage: Some(HarnessUsage::empty(UsageState::IdentityUnknown)),
+                    options: None,
+                };
+            }
+        }
+        let (Ok(expected), Ok(revision), Ok(home)) = (
+            accounts.identity(id),
+            accounts.revision(id),
+            accounts.home(id),
+        ) else {
+            return crate::TargetProbe {
+                inspection: Inspection::ProbeFailed {
+                    reason: "Could not verify the Codex account".to_owned(),
+                },
+                usage: Some(HarnessUsage::empty(UsageState::IdentityUnknown)),
+                options: None,
+            };
+        };
+        let Ok(_lease) = revision.try_read() else {
+            return crate::TargetProbe {
+                inspection: Inspection::ProbeFailed {
+                    reason: "The Codex account is busy signing in".to_owned(),
+                },
+                usage: Some(HarnessUsage::empty(UsageState::IdentityUnknown)),
+                options: None,
+            };
+        };
+        let installation = self.installations().await.named;
+        let (executable, version) = match installation {
+            Inspection::Installed {
+                executable,
+                version,
+                ..
+            } => (executable, version),
+            other => {
+                return crate::TargetProbe {
+                    inspection: other,
+                    usage: Some(HarnessUsage::empty(UsageState::Unavailable)),
+                    options: None,
+                };
+            }
+        };
+        let key = warm::WarmKey {
+            executable: executable.clone(),
+            home: Some(home.clone()),
+            experimental: true,
+        };
+        let harness = self.harness();
+        let expected_owned = expected.clone();
+        let outcome = self
+            .warm
+            .run(
+                key,
+                Options::default(),
+                || {
+                    spawn_configured(
+                        &executable,
+                        ARGUMENTS,
+                        Serving::Nothing,
+                        harness,
+                        None,
+                        |command| {
+                            configure_home(command, Some(&home));
+                            command.stderr(Stdio::null());
+                        },
+                    )
+                    .map_err(|error| error.to_string())
+                },
+                |server, _init| {
+                    let expected = expected_owned.clone();
+                    async move {
+                        match tokio::time::timeout(
+                            crate::CHECK_TIMEOUT,
+                            runtime::read_login_and_usage(&server, Some(&expected)),
+                        )
+                        .await
+                        {
+                            Ok(Some(res)) => warm::OpOutcome::Ok(res),
+                            Ok(None) => warm::OpOutcome::TransportLost(
+                                "Codex did not answer account/read".into(),
+                            ),
+                            Err(_) => {
+                                warm::OpOutcome::TransportLost("Codex usage probe timed out".into())
+                            }
+                        }
+                    }
+                },
+            )
+            .await;
+        let (login, usage) = match outcome {
+            Ok(((login, usage), _)) => {
+                if accounts
+                    .identity(id)
+                    .as_deref()
+                    .is_ok_and(|actual| actual == expected)
+                    && accounts.get(id).is_ok_and(|account| account.is_some())
+                {
+                    (login, usage)
+                } else {
+                    (
+                        crate::LoginState::Unknown,
+                        HarnessUsage::empty(UsageState::IdentityUnknown),
+                    )
+                }
+            }
+            Err(_) => (
+                crate::LoginState::Unknown,
+                HarnessUsage::empty(UsageState::Unavailable),
+            ),
+        };
+        let capabilities = discovery::capabilities(version.as_deref());
+        crate::TargetProbe {
+            inspection: Inspection::Installed {
+                capabilities,
+                executable,
+                version,
+                login,
+            },
+            usage: Some(usage),
+            options: None,
+        }
+    }
+
+    async fn resolve_target_context(
+        &self,
+        target: crate::HarnessTarget,
+    ) -> Result<(PathBuf, Option<PathBuf>, bool), String> {
+        self.validate_target(target)?;
+        match target.profile_id {
+            None => {
+                let executable = self
+                    .executable()
+                    .await
+                    .ok_or_else(|| "Codex was not found".to_owned())?;
+                Ok((executable, self.home.clone(), self.home.is_some()))
+            }
+            Some(id) => {
+                let adapter = self
+                    .clone()
+                    .for_account(id)
+                    .ok_or_else(|| "The Codex account was removed".to_owned())?;
+                let executable = adapter.named_executable().await.map_err(|_| {
+                    "Codex 0.169.0 or newer is required for named accounts".to_owned()
+                })?;
+                Ok((executable, adapter.home, true))
+            }
+        }
     }
 }
 
@@ -488,13 +849,6 @@ fn account_unavailable(name: &str) -> Problem {
 
 /// The oldest Codex Chats can run on.
 pub(crate) const MINIMUM_VERSION: (u64, u64, u64) = discovery::MINIMUM_VERSION;
-
-/// Where Codex is installed, found the way Chats find it.
-pub(crate) fn find() -> Option<PathBuf> {
-    discovery::locate(Os::current(), &LaunchEnvironment::current(), |path| {
-        path.is_file()
-    })
-}
 
 /// What `thread/start` and every `turn/start` are told for an unattended session:
 /// no approvals given (Codex may ask, and the session declines at once: with the
@@ -639,6 +993,230 @@ impl HarnessAdapter for CodexAdapter {
         None
     }
 
+    fn supports_profiles(&self) -> bool {
+        self.harness().supports_profiles
+    }
+
+    fn combines_readiness_and_usage(&self) -> bool {
+        true
+    }
+
+    fn validate_target(&self, target: crate::HarnessTarget) -> Result<(), String> {
+        if target.harness_id != self.harness().key.as_str() {
+            return Err(format!(
+                "target harness '{}' does not match adapter '{}'",
+                target.harness_id,
+                self.harness().key.as_str()
+            ));
+        }
+        Ok(())
+    }
+
+    async fn probe_target(&self, target: crate::HarnessTarget) -> crate::TargetProbe {
+        if let Err(reason) = self.validate_target(target) {
+            return crate::TargetProbe {
+                inspection: Inspection::ProbeFailed { reason },
+                usage: None,
+                options: None,
+            };
+        }
+        match target.profile_id {
+            Some(id) => self.probe_named_target(id).await,
+            None if self.home.is_some() => {
+                let inspection = self.inspect().await;
+                let usage = if matches!(inspection, Inspection::Installed { .. }) {
+                    Some(self.read_usage().await)
+                } else {
+                    None
+                };
+                crate::TargetProbe {
+                    inspection,
+                    usage,
+                    options: None,
+                }
+            }
+            None => self.probe_system_target().await,
+        }
+    }
+
+    async fn inspect_target(&self, target: crate::HarnessTarget) -> Inspection {
+        if let Err(reason) = self.validate_target(target) {
+            return Inspection::ProbeFailed { reason };
+        }
+        match target.profile_id {
+            Some(id) => self.probe_named_target(id).await.inspection,
+            None => self.inspect().await,
+        }
+    }
+
+    async fn options_target(&self, target: crate::HarnessTarget) -> Result<HarnessOptions, String> {
+        let (executable, home, experimental) = self.resolve_target_context(target).await?;
+        let key = warm::WarmKey {
+            executable: executable.clone(),
+            home: home.clone(),
+            experimental,
+        };
+        let harness = self.harness();
+        let (options, _) = self
+            .warm
+            .run(
+                key,
+                Options::default(),
+                || {
+                    spawn_configured(
+                        &executable,
+                        ARGUMENTS,
+                        Serving::Nothing,
+                        harness,
+                        None,
+                        |command| {
+                            configure_home(command, home.as_deref());
+                            command.stderr(Stdio::null());
+                        },
+                    )
+                    .map_err(|error| error.to_string())
+                },
+                |server, _init| async move {
+                    match tokio::time::timeout(
+                        crate::CHECK_TIMEOUT,
+                        runtime::list_options_initialized(&server),
+                    )
+                    .await
+                    {
+                        Ok(Ok(options)) => warm::OpOutcome::Ok(options),
+                        Ok(Err(runtime::ListError::App(err))) => warm::OpOutcome::AppErr(err),
+                        Ok(Err(runtime::ListError::TransportLost(err))) => {
+                            warm::OpOutcome::TransportLost(err)
+                        }
+                        Err(_) => warm::OpOutcome::TransportLost(
+                            "Codex took too long to list its models".to_owned(),
+                        ),
+                    }
+                },
+            )
+            .await?;
+        Ok(options)
+    }
+
+    async fn skills_target(
+        &self,
+        target: crate::HarnessTarget,
+        folder: &Path,
+    ) -> Result<Vec<HarnessSkill>, String> {
+        let (executable, home, experimental) = self.resolve_target_context(target).await?;
+        let key = warm::WarmKey {
+            executable: executable.clone(),
+            home: home.clone(),
+            experimental,
+        };
+        let folder = folder.to_owned();
+        let harness = self.harness();
+        let (skills, _) = self
+            .warm
+            .run(
+                key,
+                Options::default(),
+                || {
+                    spawn_configured(
+                        &executable,
+                        ARGUMENTS,
+                        Serving::Nothing,
+                        harness,
+                        None,
+                        |command| {
+                            configure_home(command, home.as_deref());
+                            command.stderr(Stdio::null());
+                        },
+                    )
+                    .map_err(|error| error.to_string())
+                },
+                |server, _init| {
+                    let folder = folder.clone();
+                    async move {
+                        match tokio::time::timeout(
+                            crate::CHECK_TIMEOUT,
+                            runtime::list_skills_initialized(&server, &folder),
+                        )
+                        .await
+                        {
+                            Ok(Ok(skills)) => warm::OpOutcome::Ok(skills),
+                            Ok(Err(runtime::ListError::App(err))) => warm::OpOutcome::AppErr(err),
+                            Ok(Err(runtime::ListError::TransportLost(err))) => {
+                                warm::OpOutcome::TransportLost(err)
+                            }
+                            Err(_) => warm::OpOutcome::TransportLost(
+                                "Codex took too long to list its skills".to_owned(),
+                            ),
+                        }
+                    }
+                },
+            )
+            .await?;
+        Ok(skills)
+    }
+
+    async fn open_target(
+        &self,
+        target: crate::HarnessTarget,
+        mut request: OpenRequest,
+    ) -> Result<OpenedRuntime, Problem> {
+        if let Err(message) = self.validate_target(target) {
+            return Err(Problem {
+                kind: ProblemKind::Other,
+                message,
+                detail: None,
+                resets_at: None,
+            });
+        }
+        match (target.profile_id, request.codex_account.as_ref()) {
+            (None, Some(_)) => {
+                return Err(Problem {
+                    kind: ProblemKind::Other,
+                    message: "target is system Codex, but the Chat names a Codex account"
+                        .to_owned(),
+                    detail: None,
+                    resets_at: None,
+                });
+            }
+            (Some(id), Some(account)) if account.id != id => {
+                return Err(Problem {
+                    kind: ProblemKind::Other,
+                    message: "target profile does not match the Chat's Codex account".to_owned(),
+                    detail: None,
+                    resets_at: None,
+                });
+            }
+            (Some(id), None) => {
+                let account = self
+                    .accounts
+                    .as_ref()
+                    .and_then(|accounts| accounts.binding(id).ok().flatten())
+                    .ok_or_else(|| account_unavailable("Codex"))?;
+                request.codex_account = Some(account);
+            }
+            _ => {}
+        }
+        self.open(request).await
+    }
+
+    async fn prepare_update(&self) {
+        self.warm.close_all().await;
+    }
+
+    async fn evict_target(&self, target: crate::HarnessTarget) {
+        if self.validate_target(target).is_err() {
+            return;
+        }
+        match target.profile_id {
+            Some(id) => {
+                if let Some(home) = self.accounts.as_ref().and_then(|a| a.home(id).ok()) {
+                    self.warm.evict_home(&home).await;
+                }
+            }
+            None => self.warm.evict_system().await,
+        }
+    }
+
     async fn inspect(&self) -> Inspection {
         let mut installation = if self.home.is_some() {
             self.installations().await.named
@@ -674,15 +1252,7 @@ impl HarnessAdapter for CodexAdapter {
 
     fn installation_fingerprint(&self) -> Option<u64> {
         let (system, managed) = self.candidates();
-        let mut hash = DefaultHasher::new();
-        for candidate in [system, managed] {
-            candidate.hash(&mut hash);
-            if let Some(metadata) = candidate.and_then(|path| path.metadata().ok()) {
-                metadata.len().hash(&mut hash);
-                metadata.modified().ok().hash(&mut hash);
-            }
-        }
-        Some(hash.finish())
+        Some(self.locator.installation_fingerprint(&[system, managed]))
     }
 
     async fn inspect_login(
@@ -715,37 +1285,13 @@ impl HarnessAdapter for CodexAdapter {
     }
 
     async fn options(&self) -> Result<HarnessOptions, String> {
-        let executable = self
-            .executable()
+        self.options_target(crate::HarnessTarget::system("codex"))
             .await
-            .ok_or_else(|| "Codex was not found".to_owned())?;
-        let io = spawn_configured(
-            &executable,
-            ARGUMENTS,
-            Serving::Nothing,
-            self.harness(),
-            None,
-            |command| configure_home(command, self.home.as_deref()),
-        )
-        .map_err(|error| error.to_string())?;
-        runtime::probe_options(io, Options::default()).await
     }
 
     async fn skills(&self, folder: &Path) -> Result<Vec<HarnessSkill>, String> {
-        let executable = self
-            .executable()
+        self.skills_target(crate::HarnessTarget::system("codex"), folder)
             .await
-            .ok_or_else(|| "Codex was not found".to_owned())?;
-        let io = spawn_configured(
-            &executable,
-            ARGUMENTS,
-            Serving::Nothing,
-            self.harness(),
-            Some(folder),
-            |command| configure_home(command, self.home.as_deref()),
-        )
-        .map_err(|error| error.to_string())?;
-        runtime::probe_skills(io, Options::default(), folder).await
     }
 
     async fn open(&self, request: OpenRequest) -> Result<OpenedRuntime, Problem> {
@@ -811,7 +1357,9 @@ impl HarnessAdapter for CodexAdapter {
             (executable, None)
         };
         // The version floor holds for every open, attended or not (8A4).
-        let reported = version_output(&executable, &[])
+        let reported = self
+            .locator
+            .version(&executable, &[])
             .await
             .map_err(|reason| Problem {
                 kind: ProblemKind::Other,

@@ -164,7 +164,12 @@ function WorkerContext({
       aria-label="Sub-agent context"
     >
       <span className="rail-row-icon" aria-hidden="true">
-        <HarnessMark harness={harness.id} name={harness.name} decorative />
+        <HarnessMark
+          harness={harness.id}
+          {...(harness.mark_id && { markId: harness.mark_id })}
+          name={harness.name}
+          decorative
+        />
       </span>
       <span className="rail-row-label truncate">
         {agent.capabilities.model && agent.model ? agent.model : harness.name}

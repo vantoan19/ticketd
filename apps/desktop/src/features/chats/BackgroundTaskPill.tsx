@@ -158,6 +158,7 @@ export function BackgroundTaskPill({
             <>
               <HarnessMark
                 harness={chat.harness.id}
+                {...(chat.harness.mark_id && { markId: chat.harness.mark_id })}
                 name={chat.harness.name}
                 className="chat-task-mark"
                 decorative
