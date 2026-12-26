@@ -20,49 +20,6 @@
   margin-left: 6px;
   padding: 0 12px;
 }
-/* The design draws the shell's leading buttons 28px wide, in icon ink. */
-@media (max-width: 600px) {
-  .wb-pane .ui-pane-header .shell-nav {
-    gap: 4px;
-  }
-  .wb-pane .ui-pane-header .shell-nav .ui-button {
-    width: 28px;
-    min-width: 28px;
-    color: var(--icon-foreground);
-  }
-  .wb-pane .ui-pane-header-title {
-    margin-left: 4px;
-  }
-}
-/* A narrow header keeps "New board" as a plus beside the other icons. */
-@media (max-width: 600px) {
-  .wb-pane .ui-pane-header-actions {
-    gap: 4px;
-  }
-  .wb-pane .ui-pane-header .wb-new > button {
-    width: 28px;
-    height: 28px;
-    margin-left: 0;
-    padding: 0;
-    gap: 0;
-    background: transparent;
-    color: var(--icon-foreground);
-  }
-  .wb-pane .ui-pane-header .wb-new span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-  .wb-pane .ui-pane-header .wb-new > button:hover {
-    background: var(--hover);
-  }
-  .wb-pane .ui-pane-header .wb-new > button svg {
-    min-width: 16px;
-    min-height: 16px;
-  }
-}
 .wb-body {
   position: relative;
   display: flex;
@@ -653,7 +610,10 @@
     padding: 0 8px;
   }
 }
-/* The design's narrow header: 8px at the ends and 4px between controls. */
+/*
+ * The design's narrow header: 8px at the ends, 4px between controls, the
+ * shell's buttons 28px in icon ink, and "New board" as a plus among the icons.
+ */
 @media (max-width: 600px) {
   .wb-pane .ui-pane-header {
     gap: 4px;
@@ -662,11 +622,45 @@
   .wb-pane .ui-pane-header-actions {
     gap: 4px;
   }
-  .wb-pane[data-view="gallery"] .ui-pane-header-title {
-    margin-left: 4px;
-  }
+  .wb-pane[data-view="gallery"] .ui-pane-header-title,
   .wb-pane[data-view="gallery"] .ui-pane-header .ui-count {
     margin-left: 4px;
+  }
+  .wb-pane .ui-pane-header .shell-nav {
+    gap: 4px;
+  }
+  .wb-pane .ui-pane-header .shell-nav .ui-button {
+    width: 28px;
+    min-width: 28px;
+    color: var(--icon-foreground);
+  }
+  .wb-pane .shell-nav-button > [data-slot="status-dot"] {
+    top: 4px;
+    right: 2px;
+    box-shadow: none;
+  }
+  .wb-pane .ui-pane-header .wb-new > button {
+    width: 28px;
+    height: 28px;
+    margin-left: 0;
+    padding: 0;
+    gap: 0;
+    background: transparent;
+    color: var(--icon-foreground);
+  }
+  .wb-pane .ui-pane-header .wb-new span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .wb-pane .ui-pane-header .wb-new > button:hover {
+    background: var(--hover);
+  }
+  .wb-pane .ui-pane-header .wb-new > button svg {
+    min-width: 16px;
+    min-height: 16px;
   }
 }
 .wb-pane .ui-return-crumb > .ui-button {

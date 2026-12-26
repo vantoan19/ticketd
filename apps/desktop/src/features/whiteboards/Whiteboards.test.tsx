@@ -3,7 +3,8 @@ import { useState } from "react";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { attachments } from "@/lib/api/attachments";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { renderWithReads } from "@/test/render-with-reads";
 import { SCRATCHPAD_BOARD_ID, type Note } from "./api";
@@ -23,6 +24,7 @@ const note = (id: string, body: string, x: number): Note => ({
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   clearMocks();
 });
 
@@ -107,6 +109,41 @@ it("puts what is written on the sheet on the desk with Enter", async () => {
   await waitFor(() =>
     expect(written("set_note_withdrawn")).toMatchObject([
       { id: "n3", withdrawn: true },
+    ]),
+  );
+});
+
+it("puts a pasted or chosen picture on the note", async () => {
+  vi.spyOn(attachments, "upload").mockImplementation(
+    async (file) => ({ id: file.name }) as never,
+  );
+  vi.spyOn(attachments, "uri").mockImplementation(
+    async (id) => `ticketd://attachment/${id}`,
+  );
+  const user = userEvent.setup();
+  const { container } = renderWithReads(<Page />);
+  await card("Wrap the bowls");
+  const add = screen.getByRole<HTMLButtonElement>("button", { name: /^Add/ });
+  const png = (name: string) => new File(["x"], name, { type: "image/png" });
+
+  fireEvent.paste(screen.getByRole("textbox", { name: "Write a note" }), {
+    clipboardData: { files: [png("pasted.png")] },
+  });
+  await waitFor(() => expect(add.disabled).toBe(false));
+  await user.click(add);
+  await waitFor(() => expect(written("create_note")).toHaveLength(1));
+
+  await waitFor(() => expect(add.disabled).toBe(true));
+  await user.upload(
+    container.querySelector<HTMLInputElement>('input[type="file"]')!,
+    png("chosen.png"),
+  );
+  await waitFor(() => expect(add.disabled).toBe(false));
+  await user.click(add);
+  await waitFor(() =>
+    expect(written("create_note")).toMatchObject([
+      { body: "![pasted.png](ticketd://attachment/pasted.png)" },
+      { body: "![chosen.png](ticketd://attachment/chosen.png)" },
     ]),
   );
 });
