@@ -942,11 +942,19 @@ test.each(["Plan", "Workspace"])(
           name: "T-KQ260 · Window member 260",
         }),
       ).toBeTruthy();
-      expect(
-        within(graph).queryByRole("button", {
-          name: "T-KQ1 · Window member 1",
-        }),
-      ).toBeNull();
+      if (scope === "Workspace") {
+        expect(
+          within(graph).getByRole("button", {
+            name: "T-KQ1 · Window member 1",
+          }),
+        ).toBeTruthy();
+      } else {
+        expect(
+          within(graph).queryByRole("button", {
+            name: "T-KQ1 · Window member 1",
+          }),
+        ).toBeNull();
+      }
     } finally {
       bridge.token.next = tokenBefore;
     }
@@ -1377,6 +1385,7 @@ test.each([false, true])(
     const firstPage = [...islandNodes.slice(0, 10), ...outside.slice(0, 40)];
     const all = [...islandNodes, ...outside];
     let reads = 0;
+    let hydrates = 0;
     let version = 0;
     const tokenBefore = bridge.token.next;
     bridge.token.next = () => version;
@@ -1410,7 +1419,8 @@ test.each([false, true])(
             visible_ids: string[];
             cursor: string | null;
           };
-          if (!r.hydrate_only) candidateCursors.push(r.cursor);
+          if (r.hydrate_only) hydrates++;
+          else candidateCursors.push(r.cursor);
           return {
             nodes: r.hydrate_only
               ? all.filter((n) => r.visible_ids.includes(n.id))
@@ -1470,11 +1480,14 @@ test.each([false, true])(
           fireEvent.click(row);
           row.focus();
           const before = rows.map((r) => r.textContent);
-          const previousReads = reads;
+          const previousHydrates = hydrates;
           version++;
-          await vi.waitFor(() => expect(reads).toBeGreaterThan(previousReads), {
-            timeout: 4000,
-          });
+          await vi.waitFor(
+            () => expect(hydrates).toBeGreaterThan(previousHydrates),
+            {
+              timeout: 4000,
+            },
+          );
           await act(async () => {});
           expect(
             [...graph.querySelectorAll(".cgraph-scroll .cgraph-rows > li")].map(
