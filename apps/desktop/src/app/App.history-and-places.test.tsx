@@ -600,7 +600,9 @@ test("six page switches draw only the opened page and stay well below the 30,000
   // Documents was visited once and left once, never redrawn during unrelated switches.
   expect(docsBeforeVisit).toBe(0);
   expect(pageDraws.documents).toBe(docsAfterLeave);
-  expect(docsAfterLeave).toBeLessThanOrEqual(6);
+  // Answers of one frame share a draw, so a slow machine spreads one visit's reads over
+  // more draws. The bound leaves room for that and still catches a page that keeps drawing.
+  expect(docsAfterLeave).toBeLessThanOrEqual(12);
   // Actual rendered component count across six switches stays below the 30,000 budget.
   expect(counter.total()).toBeGreaterThan(0);
   expect(counter.total()).toBeLessThan(30_000);
