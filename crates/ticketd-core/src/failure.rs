@@ -347,6 +347,7 @@ impl Error {
             | Self::TicketTagNotInGroup
             | Self::DocumentChanged(_)
             | Self::NoteChanged
+            | Self::NotesNotOnOneBoard
             | Self::InstructionTargetChanged
             | Self::TopicInstructionsAlreadyExist { .. }
             | Self::RequestConflict(_)
@@ -461,7 +462,6 @@ impl Error {
             | Self::EmptyNote
             | Self::UnknownNoteColor(_)
             | Self::ScratchpadPermanent
-            | Self::NotesNotOnOneBoard
             | Self::TitleNotOneLine
             | Self::TitleTooLong(_)
             | Self::InvalidEvidence(_)
