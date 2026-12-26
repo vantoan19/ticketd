@@ -17,6 +17,7 @@ import {
 import { plural } from "@/lib/format";
 import { useWrote } from "@/lib/workspace-reads";
 import "../history/history.css";
+import "../artifact-dialog.css";
 
 /** Discard removes what only the attempt holds, so it asks first. */
 export function DiscardDialog({
@@ -53,6 +54,7 @@ export function DiscardDialog({
     <DialogShell
       open
       onOpenChange={(open) => !open && onClose()}
+      variant="centered"
       size="sm"
       title={`Discard v${attempt.number}?`}
       primaryLabel={`Discard v${attempt.number}`}
@@ -62,7 +64,7 @@ export function DiscardDialog({
       error={failure && <FailureAlert size="compact" failure={failure} />}
       onSubmit={() => void discard()}
     >
-      <p className="version-say">
+      <p className="version-say artifact-modal">
         This removes {removed}.
         {current !== null && ` v${current} stays as it is.`}
       </p>
@@ -113,9 +115,9 @@ export function NewerDialog({
     <DialogShell
       open
       onOpenChange={(open) => !open && onClose()}
+      variant="centered"
       size="sm"
       title="A newer version is available"
-      bodyBoundary="divider"
       cancelLabel="Later"
       primaryLabel={null}
       blockedReason={null}
@@ -123,14 +125,14 @@ export function NewerDialog({
       error={failure && <FailureAlert size="compact" failure={failure} />}
       onSubmit={onClose}
     >
-      <div className="version-newer">
+      <div className="version-newer artifact-modal">
         <p>
           v{view.current_number} was saved while v{attempt.number} waited. What
           was written is still here.
         </p>
         <Button
           type="button"
-          variant="outline"
+          variant="edge"
           size="sm"
           busy={busy}
           onClick={() =>
@@ -145,7 +147,7 @@ export function NewerDialog({
         </Button>
         <Button
           type="button"
-          variant="outline"
+          variant="edge"
           size="sm"
           busy={busy}
           onClick={() =>

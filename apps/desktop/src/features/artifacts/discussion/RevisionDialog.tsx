@@ -7,6 +7,7 @@ import { DialogShell } from "@/components/ui/dialog-shell";
 import type { Write } from "@/features/discussions/Thread";
 import { agentRequests } from "@/lib/api/agent-requests";
 import type { ArtifactView } from "@/lib/api/artifacts";
+import "../artifact-dialog.css";
 
 const QUESTION =
   "Make the change you suggested and keep my comment on this version.";
@@ -64,7 +65,7 @@ export function RevisionDialog({
       busy={busy}
       onSubmit={() => void ask()}
     >
-      <div className="artifact-revise">
+      <div className="artifact-revise artifact-modal">
         <p>
           Ask {agent.name} to make this change in{" "}
           <b>

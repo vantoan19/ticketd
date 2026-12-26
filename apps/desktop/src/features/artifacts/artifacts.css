@@ -658,13 +658,6 @@
 }
 
 /* Save dialog */
-.artifact-save {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
 .artifact-save-source {
   display: flex;
   align-items: center;
@@ -676,8 +669,19 @@
   overflow-wrap: anywhere;
   font-weight: 500;
 }
+/* The suggested type is right far more often than not: its correction shows on use. */
 .artifact-save-source .artifact-pick {
   width: auto;
+  opacity: 0;
+}
+.artifact-save-source:is(:hover, :focus-within) .artifact-pick,
+.artifact-save-source .artifact-pick[data-state="open"] {
+  opacity: 1;
+}
+@media (hover: none) {
+  .artifact-save-source .artifact-pick {
+    opacity: 1;
+  }
 }
 .artifact-save-note {
   margin: 0;
@@ -688,6 +692,7 @@
   flex-direction: column;
   gap: 8px;
   font-weight: 500;
+  line-height: var(--text-ui-line);
 }
 
 /* Source of one File: the design's diff type and gutter in the shared text viewer. */

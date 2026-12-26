@@ -18,6 +18,7 @@ import { ArtifactThumb, type ThumbSource } from "../ArtifactThumb";
 import { CleanupDialog } from "./CleanupDialog";
 import { authorName, possessive } from "./history-words";
 import "./history.css";
+import "../artifact-dialog.css";
 
 export type HistoryDialog =
   | { kind: "approve" | "restore" | "choose"; version: ArtifactVersionSummary }
@@ -71,16 +72,16 @@ function Confirm({
     <DialogShell
       open
       onOpenChange={(open) => !open && onClose()}
+      variant="centered"
       size="sm"
       title={title}
-      bodyBoundary="divider"
       primaryLabel={label}
       blockedReason={null}
       busy={busy}
       error={alert}
       onSubmit={() => void run(change).then((view) => view && onDone(view))}
     >
-      <p className="version-say">{children}</p>
+      <p className="version-say artifact-modal">{children}</p>
     </DialogShell>
   );
 }
@@ -124,9 +125,9 @@ function Newer({
     <DialogShell
       open
       onOpenChange={(open) => !open && onClose()}
+      variant="centered"
       size="sm"
       title="A newer version is available"
-      bodyBoundary="divider"
       cancelLabel="Keep draft"
       primaryLabel={`Review v${newest.number}`}
       blockedReason={null}
@@ -137,7 +138,7 @@ function Newer({
         onClose();
       }}
     >
-      <div className="version-newer">
+      <div className="version-newer artifact-modal">
         <p>
           {authorName(newest.saved_by)} saved v{newest.number} while you were
           working on v{kept.draft_base ?? view.number}. Your draft is still
@@ -163,7 +164,7 @@ function Newer({
           <>
             <Button
               type="button"
-              variant="outline"
+              variant="edge"
               size="sm"
               busy={busy}
               onClick={() =>
@@ -186,7 +187,7 @@ function Newer({
             </Button>
             <Button
               type="button"
-              variant="outline"
+              variant="edge"
               size="sm"
               busy={busy}
               onClick={() =>
