@@ -1,0 +1,369 @@
+/* The Discussion panel beside an open Artifact, and its list of every discussion. */
+.artifacts-page [data-artifact-discussion] {
+  color: var(--foreground);
+}
+.artifacts-page > .artifact-discussions {
+  flex: none;
+  width: clamp(356px, 34%, 444px);
+  border-left: 1px solid var(--border);
+}
+.artifacts-page[data-discussion-covers] > .artifact-discussions {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  border: 0;
+  z-index: 20;
+  background: var(--background);
+}
+.artifact-discussions .discussion-body:has(> .artifact-notes) {
+  padding: 12px 12px 16px;
+}
+.artifact-notes .ui-segmented {
+  grid-auto-columns: auto;
+  gap: 0;
+  width: max-content;
+  margin-bottom: 8px;
+  padding: 1px;
+}
+.artifact-notes .ui-segmented > * {
+  gap: 8px;
+  height: 26px;
+  padding-inline: 8px;
+}
+.artifact-notes .ui-segmented > [aria-checked="false"]:not(:hover) {
+  color: var(--muted-foreground);
+}
+.artifact-notes .ui-segmented .ui-count {
+  font-variant-numeric: normal;
+}
+.artifact-place {
+  padding-block: 8px;
+}
+.artifact-place + .artifact-place {
+  border-top: 1px solid var(--hairline);
+}
+.artifact-place h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  margin: 0;
+  padding-inline: 8px;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+}
+.artifact-place h3 .discussion-muted {
+  font-weight: 400;
+}
+.artifact-place ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.artifact-pin-number {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  border-radius: calc(var(--radius-card) + 1px);
+  border-bottom-left-radius: calc(var(--radius-segment) - 2px);
+  background: var(--accent);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: var(--text-caption-line);
+}
+.artifact-place[data-current] .artifact-pin-number {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.artifact-note {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 8px;
+  width: 100%;
+  padding: 8px;
+  border-radius: var(--radius);
+  text-align: left;
+}
+.artifact-note:hover,
+.artifact-resolved-here:hover {
+  background: var(--accent);
+}
+.artifact-discussions .artifact-note .agent-face {
+  --agent-face-radius: calc(var(--radius) - 1px);
+}
+.artifact-initial {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: calc(var(--radius) - 1px);
+  background: var(--accent);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: var(--text-caption-line);
+}
+.artifact-initial[data-person] {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--recessed);
+}
+.artifact-note-words {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+.artifact-note-by {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  gap: 8px;
+}
+.artifact-note-by strong {
+  font-weight: 500;
+}
+.artifact-note-by time {
+  margin-left: auto;
+  color: var(--muted-foreground);
+}
+.artifact-asks {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.artifact-note-body {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  margin-block: 2px;
+}
+.artifact-resolved-here {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  min-height: 28px;
+  margin-left: 28px;
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+}
+/* What can be done at the pinned place stands under its words. */
+.artifact-discussions .discussion-quote-row + .document-discussions-target {
+  margin-block: -16px 16px;
+}
+/* Why a pin is not on screen. */
+.artifact-discussions .discussion-issue {
+  padding: 12px;
+  border: 0;
+  border-radius: calc(var(--radius-card) - 1px);
+  background: var(--recessed);
+  box-shadow: none;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.artifact-discussions .discussion-issue h3 {
+  font-weight: 400;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.artifact-discussions .discussion-issue p {
+  margin-block: 4px 12px;
+  color: var(--foreground);
+}
+.artifact-discussions .discussion-issue-actions {
+  margin-top: 0;
+  padding-top: 0;
+  border: 0;
+}
+
+/* The thread beside an Artifact, at the sizes Desktop 73 draws it. */
+.artifact-discussions
+  .discussion-bar-actions
+  > .ui-button[aria-label="Open Chat"] {
+  gap: 8px;
+  margin-inline: 6px;
+}
+/* Over the whole page too, the words start at the panel's edge. */
+.artifact-discussions :is(.discussion-body, .discussion-foot) {
+  max-width: none;
+}
+.artifact-discussions .discussion-body {
+  padding-top: 16px;
+}
+.artifact-discussions .discussion-quote-row {
+  top: -16px;
+  margin-bottom: 24px;
+}
+.artifact-discussions .discussion-quote-box::before {
+  top: 0;
+  bottom: 0;
+}
+.artifact-discussions .discussion-quote-box:not([data-lost])::before {
+  background: var(--control-boundary);
+}
+.artifact-discussions .discussion-quote {
+  padding: 0 0 0 12px;
+}
+.artifact-discussions .discussion-quote-words > span {
+  overflow: hidden;
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+  text-overflow: ellipsis;
+}
+.artifact-discussions .discussion-quote-row .discussion-jump {
+  display: none;
+}
+.discussion-reference {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  margin-top: 8px;
+  padding: 0 4px 0 8px;
+  border-radius: var(--radius);
+  background: var(--accent);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.discussion-body > .discussion-reference {
+  flex: none;
+  margin: -16px 0 24px;
+}
+.discussion-body > .discussion-reference + .discussion-reference {
+  margin-top: -20px;
+}
+.discussion-reference > svg {
+  flex: none;
+}
+.discussion-reference > .ui-button {
+  margin-left: auto;
+}
+.discussion-reference-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.discussion-reference-list > .ui-button {
+  justify-content: flex-start;
+  min-height: 32px;
+}
+/* A choice is made by picking it, so there is nothing to confirm. */
+.dialog-shell-form:has(.discussion-reference-list) .dialog-shell-footer {
+  display: none;
+}
+.artifact-discussions .discussion-author {
+  margin-bottom: 0;
+  padding-bottom: 0;
+}
+.artifact-discussions .discussion-author .agent-face {
+  width: 28px;
+  height: 28px;
+  --agent-face-radius: calc(var(--radius) - 1px);
+}
+.artifact-discussions .discussion-author time {
+  font-variant-numeric: normal;
+}
+.artifact-discussions .discussion-you {
+  width: 26px;
+  height: 26px;
+  margin-inline: 1px;
+  border: 1px solid var(--border);
+  background: var(--recessed);
+  box-shadow: none;
+  color: var(--foreground);
+}
+.artifact-discussions .discussion-words {
+  margin-left: 36px;
+}
+.artifact-discussions .discussion-words p {
+  text-wrap: wrap;
+}
+/* This panel has room for the drawings beside the words at its narrowest. */
+.artifact-discussions .discussion-open-word {
+  display: inline;
+}
+.artifact-discussions .discussion-recipient .agent-face {
+  display: inline-flex;
+}
+.artifact-discussions .discussion-submit .ui-button > svg {
+  display: block;
+}
+.artifact-discussions .discussion-messages + .discussion-results,
+.artifact-discussions .discussion-results {
+  padding-left: 36px;
+}
+.artifact-discussions .discussion-foot {
+  max-width: none;
+  padding: 0 12px 12px;
+}
+.artifact-discussions .discussion-sheet {
+  padding: 12px 8px 8px;
+}
+.artifact-discussions .discussion-sheet textarea.ui-input {
+  min-height: 46px;
+  margin-bottom: 8px;
+  padding: 0 8px;
+  border-radius: 0;
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
+.artifact-discussions .discussion-controls {
+  gap: 8px;
+  min-height: 28px;
+}
+.artifact-discussions .discussion-recipient .ui-button {
+  padding-right: 4px;
+}
+.artifact-discussions .discussion-recipient .agent-face {
+  --agent-face-radius: calc(var(--radius) - 1px);
+}
+.artifact-discussions
+  .discussion-controls
+  > .ui-button:has([data-glyph="ShieldCheck"]) {
+  width: 28px;
+  color: var(--icon-foreground);
+}
+
+/* Who was consulted for an answer, and what they said. */
+.artifact-discussions .document-discussion-advice {
+  align-items: stretch;
+  margin-bottom: 8px;
+}
+.artifact-discussions .document-discussion-advice > li {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+}
+.discussion-consulted {
+  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted-foreground);
+}
+.artifact-discussions .discussion-consulted .agent-face {
+  width: 17px;
+  height: 17px;
+  margin: 0 0 0 3px;
+  --agent-face-radius: calc(var(--radius) - 1px);
+}
+.discussion-exchange {
+  margin: 4px 0;
+  padding-left: 12px;
+  border-left: 2px solid var(--input);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.discussion-words .discussion-exchange p {
+  margin-block: 4px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.discussion-exchange :is(strong, button) {
+  font-weight: 500;
+}

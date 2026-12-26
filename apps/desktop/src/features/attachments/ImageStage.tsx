@@ -23,6 +23,8 @@ import { useDragPan } from "./use-drag-pan";
 const FLOATING_INSET = { top: 28, side: 32, bottom: 76 };
 /** With its bar in a footer of its own, the picture has the whole stage. */
 const DOCKED_INSET = { top: 21, side: 24, bottom: 21 };
+/** A docked viewer enlarges a small picture up to 155%, as it does a PDF page. */
+const DOCKED_FIT_MAX = 1.55;
 
 /**
  * A picture in the viewer: it fits inside the stage above the view bar on its own
@@ -99,7 +101,9 @@ export function ImageStage({
     return () => observer.disconnect();
   }, [scrollerRef, sideInset, inset]);
 
-  const fit = natural ? fitScale(natural, room) : 1;
+  const fit = natural
+    ? fitScale(natural, room, docked ? DOCKED_FIT_MAX : 1)
+    : 1;
   const scale = zoom === "fit" ? fit : zoom;
 
   function changeZoom(next: number | "fit") {

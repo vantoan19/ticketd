@@ -665,6 +665,7 @@ export function RecordTabStage({
           id={id}
           version={version}
           title={title}
+          active={active}
           onVersion={onVersion}
           onUpdateTitle={onUpdateTitle}
         />

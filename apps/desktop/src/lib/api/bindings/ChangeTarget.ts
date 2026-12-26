@@ -3,4 +3,4 @@
 /**
  * What a requested change is meant to alter.
  */
-export type ChangeTarget = { "kind": "document", id: string, } | { "kind": "folder", path: string, };
+export type ChangeTarget = { "kind": "document", id: string, } | { "kind": "folder", path: string, } | { "kind": "artifact", id: string, version_id: string, };

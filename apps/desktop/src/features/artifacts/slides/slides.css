@@ -70,6 +70,17 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
+.slides-comment {
+  margin-left: auto;
+}
+.slides-comment button {
+  gap: 8px;
+  padding-inline: 8px;
+  color: var(--foreground);
+}
+.slides-controls > button:not(.slides-count) {
+  color: var(--icon-foreground);
+}
 .slides-count {
   border-radius: var(--radius-segment);
   font-variant-numeric: tabular-nums;

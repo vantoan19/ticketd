@@ -274,6 +274,12 @@ ticketd artifact restore ID --version OLD_VERSION_ID --expect VERSION_ID
 with an error: your set is kept as a non-current version (`"status":"conflict"`).
 Show the person both version IDs; do not repeat the save on the new current
 version unless they ask. `artifact history ID` lists every version.
+
+A revision request from a discussion names one Artifact and starting version. Your
+`revise`, `restore` or `attempt finish` of it during that turn is its one result,
+linked to the discussion; keep `--expect` on that version even if current moved
+(your set is then kept for the person to decide). Identical Files record that no
+version was created. A later, different save in the same request is refused.
 `artifact edit ID --title|--summary|--add-tag|--remove-tag` adds no version.
 For a competing option, use `artifact save ... --alternative-of ID
 --from-version VERSION_ID`.

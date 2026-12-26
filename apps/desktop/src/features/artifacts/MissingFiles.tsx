@@ -21,7 +21,7 @@ export function MissingFiles({
       <DesktopIcon name="TriangleAlert" />
       {trying ? `Getting ${missing[0]!.filename}…` : "Incomplete version"}
       {!trying && (
-        <Button variant="outline" size="compact" onClick={retry}>
+        <Button variant="edge" size="control" onClick={retry}>
           Retry
         </Button>
       )}

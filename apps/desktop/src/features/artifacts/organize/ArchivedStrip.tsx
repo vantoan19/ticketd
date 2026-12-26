@@ -22,8 +22,8 @@ export function ArchivedStrip({
         Archived
         <span className="artifact-archived-end" />
         <Button
-          variant="outline"
-          size="compact"
+          variant="edge"
+          size="control"
           onClick={() =>
             void write(() => artifacts.setArchived(view.id, false)).then(done)
           }
