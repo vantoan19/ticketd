@@ -688,96 +688,73 @@ fn version_key(version: &ArtifactVersion) -> (&str, BTreeSet<(&str, &str, &str)>
     )
 }
 
-/// `onto` with what `draft` changed from `base`: the primary's name and the Files.
+/// `onto` with what `draft` changed from `base`: its primary's name and its Files, matched
+/// by name whatever its case. Where both changed a File the draft's is taken; one that
+/// only `onto` changed stays, even when the draft removed it.
 fn draft_onto(
     base: &ArtifactVersion,
     draft: &ArtifactVersion,
     onto: &ArtifactVersion,
 ) -> (String, Vec<ArtifactMember>) {
-    // Files are matched by name, whatever its case. A primary saved under a new name is
-    // still the same File.
-    let key = |version: &ArtifactVersion, name: &str| {
-        let has = |version: &ArtifactVersion, name: &str| {
-            version
-                .members
-                .iter()
-                .any(|member| member.name.eq_ignore_ascii_case(name))
-        };
-        let renamed =
-            name == version.primary && !has(base, &version.primary) && !has(version, &base.primary);
-        if renamed { &base.primary } else { name }.to_lowercase()
-    };
-    let keyed = |version: &ArtifactVersion| -> Vec<(String, ArtifactMember)> {
+    let find = |version: &ArtifactVersion, name: &str| {
         version
             .members
             .iter()
-            .map(|member| (key(version, &member.name), member.clone()))
-            .collect()
+            .find(|member| member.name.eq_ignore_ascii_case(name))
+            .cloned()
     };
-    let (before, theirs, ours) = (keyed(base), keyed(draft), keyed(onto));
-    let find = |members: &[(String, ArtifactMember)], wanted: &str| {
-        members
-            .iter()
-            .find(|(key, _)| key == wanted)
-            .map(|(_, member)| member.clone())
+    let same = |a: &ArtifactMember, b: &ArtifactMember| a.role == b.role && a.sha256 == b.sha256;
+    let changed = |name: &str| match (find(base, name), find(draft, name)) {
+        (Some(was), Some(drafted)) => was.sha256 != drafted.sha256,
+        (was, drafted) => was.is_some() != drafted.is_some(),
     };
-    let same = |a: &Option<ArtifactMember>, b: &Option<ArtifactMember>| {
-        let facts = |member: &ArtifactMember| {
-            (
-                member.name.clone(),
-                member.role.clone(),
-                member.sha256.clone(),
-            )
-        };
-        a.as_ref().map(facts) == b.as_ref().map(facts)
-    };
-    let added = theirs.iter().filter(|(key, _)| find(&ours, key).is_none());
-    // Each kept File, and whether it is the draft's.
-    let mut kept: Vec<(String, ArtifactMember, bool)> = ours
+    // The draft's list of screens needs the pages the draft held.
+    let relisted = find(draft, ARTIFACT_DESIGN_MEMBER).is_some() && changed(ARTIFACT_DESIGN_MEMBER);
+    let added = draft
+        .members
+        .iter()
+        .filter(|member| find(onto, &member.name).is_none());
+    let mut members: Vec<ArtifactMember> = onto
+        .members
         .iter()
         .chain(added)
-        .filter_map(|(key, _)| {
-            let (was, drafted, current) =
-                (find(&before, key), find(&theirs, key), find(&ours, key));
-            let (member, from_draft) = if same(&was, &drafted) {
-                (current, false)
-            } else if drafted.is_some() {
-                (drafted, true)
-            } else if !same(&was, &current) {
-                (current, false)
-            } else {
-                (None, false)
-            };
-            member.map(|member| (key.clone(), member, from_draft))
+        .filter_map(|member| {
+            let name = &member.name;
+            match (find(base, name), find(draft, name), find(onto, name)) {
+                (Some(was), Some(drafted), Some(current)) => {
+                    let role = if was.role == drafted.role {
+                        current.role.clone()
+                    } else {
+                        drafted.role.clone()
+                    };
+                    let file = if was.sha256 == drafted.sha256 {
+                        current
+                    } else {
+                        drafted
+                    };
+                    Some(ArtifactMember { role, ..file })
+                }
+                (Some(was), Some(drafted), None) => {
+                    (relisted || !same(&was, &drafted)).then_some(drafted)
+                }
+                (Some(was), None, Some(current)) => (!same(&was, &current)).then_some(current),
+                (None, drafted, current) => drafted.or(current),
+                (Some(_), None, None) => None,
+            }
         })
         .collect();
-    let chosen = key(draft, &draft.primary);
-    let primary = if chosen == key(base, &base.primary) {
-        key(onto, &onto.primary)
-    } else {
-        chosen
-    };
-    if !kept.iter().any(|(key, ..)| *key == primary)
-        && let Some(member) = find(&theirs, &primary).or_else(|| find(&ours, &primary))
-    {
-        kept.push((primary.clone(), member, true));
-    }
-    let drafted: HashSet<String> = kept
+    // What the draft shows first comes first when it chose or changed that File.
+    let chosen = !base.primary.eq_ignore_ascii_case(&draft.primary) || changed(&draft.primary);
+    let first = if chosen { draft } else { onto };
+    let held = members
         .iter()
-        .filter(|(.., from_draft)| *from_draft)
-        .map(|(_, member, _)| member.name.to_lowercase())
-        .collect();
-    kept.retain(|(_, member, from_draft)| {
-        *from_draft || !drafted.contains(&member.name.to_lowercase())
+        .find(|member| member.name.eq_ignore_ascii_case(&first.primary))
+        .map(|member| member.name.clone());
+    let primary = held.unwrap_or_else(|| {
+        members.extend(find(first, &first.primary));
+        first.primary.clone()
     });
-    let primary = kept.iter().find(|(key, ..)| *key == primary).map_or_else(
-        || onto.primary.clone(),
-        |(_, member, _)| member.name.clone(),
-    );
-    (
-        primary,
-        kept.into_iter().map(|(_, member, _)| member).collect(),
-    )
+    (primary, members)
 }
 
 fn path_digest(path: &Path) -> Option<String> {
