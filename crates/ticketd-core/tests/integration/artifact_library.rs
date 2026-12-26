@@ -361,6 +361,53 @@ fn a_version_note_stays_with_its_version_and_alone_adds_none() {
 }
 
 #[test]
+fn a_page_rechecks_its_primary_and_uses_the_first_available_picture_in_member_order() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = open(directory.path());
+    for title in ["one", "two"] {
+        let picture = |name| member(directory.path(), name, title);
+        let mut cover = new(
+            title,
+            vec![picture("z.png"), picture("a.png"), picture("main.png")],
+        );
+        cover.primary = Some("main.png".into());
+        workspace.save_artifact(title, cover).unwrap();
+    }
+    let all = list(&workspace, query());
+    let page = |offset| {
+        workspace
+            .artifact_library(&ArtifactLibraryQuery {
+                limit: 1,
+                offset,
+                ..query()
+            })
+            .unwrap()
+    };
+    let last = page(1);
+    assert_eq!(last.total, 2);
+    assert_eq!(last.entries, all[1..]);
+    assert_eq!(last.entries[0].member_count, 3);
+    let thumbnail = last.entries[0].thumbnail.as_ref().unwrap();
+    assert!(thumbnail.locator.ends_with("main.png"));
+    let bytes = directory
+        .path()
+        .join("workspace.sqlite3.attachments")
+        .join(&thumbnail.locator);
+    let offline = directory.path().join("offline");
+    fs::rename(&bytes, &offline).unwrap();
+    let fallback = page(1).entries.remove(0);
+    assert!(fallback.incomplete);
+    assert_eq!(fallback.primary, "main.png");
+    assert!(fallback.thumbnail.unwrap().locator.ends_with("z.png"));
+
+    fs::rename(offline, bytes).unwrap();
+    assert_eq!(page(1), last);
+    let beyond = page(2);
+    assert_eq!(beyond.total, 2);
+    assert!(beyond.entries.is_empty());
+}
+
+#[test]
 fn a_missing_member_marks_the_entry_incomplete() {
     let directory = tempfile::tempdir().unwrap();
     let mut workspace = open(directory.path());
