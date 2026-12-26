@@ -636,7 +636,8 @@ fn a_location_is_carried_without_being_read() {
         .start_file_discussion(&file, None, &FileLocator::Whole, None, "Here", None)
         .unwrap()
         .id;
-    let later = r#"{"filename":"clip.mp4","locator":{"kind":"video_moment","at":12}}"#;
+    let later =
+        r#"{"filename":"clip.mp4","locator":{"kind":"video_moment","at":12,"words":"The bell"}}"#;
     let database = devices.desks.directory.path().join(&devices.names[0]);
     rusqlite::Connection::open(database)
         .unwrap()
@@ -658,14 +659,16 @@ fn a_location_is_carried_without_being_read() {
         )
         .unwrap();
     assert_eq!(stored, (later.to_owned(), later.to_owned()));
-
-    // It reads as a place that cannot be shown, and the File's other discussions open.
-    let shown = thread(&devices.workspaces[1], &id).discussion;
-    assert_eq!(shown.anchor_state, ticketd_core::AnchorState::Unavailable);
-    assert_eq!(shown.file.unwrap().pinned.filename, "clip.mp4");
+    let shown = thread(&devices.workspaces[1], &id).discussion.file.unwrap();
+    assert_eq!(
+        shown.pinned.locator,
+        FileLocator::Unread {
+            words: "The bell".into()
+        }
+    );
 }
 
-/// An app that reads up to a lower format sees these files as this one sees format 18.
+/// An app that reads up to a lower format sees these files as this one sees format 19.
 #[test]
 fn a_discussion_file_declares_format_16_and_a_higher_one_is_left_alone() {
     let (mut devices, _, id) = discussed();
@@ -673,7 +676,7 @@ fn a_discussion_file_declares_format_16_and_a_higher_one_is_left_alone() {
     assert!(synced.contains("format: 16\n"), "{synced}");
     let key = RemoteKey::new(RemoteKind::Discussion, &id);
     let (version, _) = devices.desks.file(&key);
-    let newer = synced.replacen("format: 16\n", "format: 18\nmood: \"happy\"\n", 1);
+    let newer = synced.replacen("format: 16\n", "format: 19\nmood: \"happy\"\n", 1);
     devices
         .remote
         .write(

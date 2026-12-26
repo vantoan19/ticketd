@@ -56,6 +56,11 @@ function summary({ request, target, check }: ChangeRequest, readOnly: boolean) {
         .join(
           ", ",
         )} in ${folderName(target.kind === "folder" ? target.path : "")}`;
+    // An Artifact's requests show in the thread, by the Artifact's own parts.
+    case "artifact_saved":
+    case "artifact_unchanged":
+    case "artifact_stale":
+      return null;
     case "unverifiable":
       return `ticketd cannot confirm this: ${check.reason}. Review it yourself; nothing is recorded.`;
   }
@@ -118,7 +123,8 @@ export function Changes({
 
   // A recorded result is shown with the discussion's other outcomes.
   const open = items.filter(
-    ({ request, check }) =>
+    ({ request, target, check }) =>
+      target.kind !== "artifact" &&
       !outcomes.some(
         (outcome) =>
           "revision" in check &&

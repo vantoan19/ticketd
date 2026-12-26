@@ -227,7 +227,18 @@ fn reached(connection: &Connection, id: &str, created: &[(String, State)]) -> Re
         .prepare("SELECT id FROM artifacts WHERE alternative_of_id = ?1")?
         .query_map([id], |row| row.get(0))?
         .collect::<Result<Vec<String>, _>>()?;
+    let discussed = connection
+        .prepare("SELECT id FROM discussions WHERE source_kind = 'artifact' AND source_id = ?1")?
+        .query_map([id], |row| row.get(0))?
+        .collect::<Result<Vec<String>, _>>()?
+        .iter()
+        .any(|discussion| {
+            !created
+                .iter()
+                .any(|(_, state)| state.has_discussion(discussion))
+        });
     Ok(linked
+        || discussed
         || alternatives
             .iter()
             .any(|other| !created.iter().any(|(_, s)| s.alternatives.contains(other))))

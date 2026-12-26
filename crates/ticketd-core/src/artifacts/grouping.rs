@@ -243,6 +243,15 @@ struct State {
     archived: bool,
     #[serde(default)]
     favorite: bool,
+    /// Discussions on any version of it.
+    #[serde(default)]
+    discussions: BTreeSet<String>,
+}
+
+impl State {
+    fn has_discussion(&self, id: &str) -> bool {
+        self.discussions.contains(id)
+    }
 }
 
 fn read_state(tx: &Connection, id: &str) -> Result<Option<State>, Error> {
@@ -287,6 +296,9 @@ fn read_state(tx: &Connection, id: &str) -> Result<Option<State>, Error> {
         releases: ids("SELECT id FROM artifact_releases WHERE artifact_id=?1")?,
         archived: artifact.archived,
         favorite: artifact.favorite,
+        discussions: ids(
+            "SELECT id FROM discussions WHERE source_kind='artifact' AND source_id=?1",
+        )?,
     }))
 }
 
@@ -315,6 +327,9 @@ fn changes(created: &State, now: &State) -> Option<String> {
     }
     if !now.contenders.is_subset(&created.contenders) {
         found.push("its current version is unresolved");
+    }
+    if !now.discussions.is_subset(&created.discussions) {
+        found.push("it was discussed");
     }
     if !now.releases.is_subset(&created.releases) {
         found.push("a version was released");

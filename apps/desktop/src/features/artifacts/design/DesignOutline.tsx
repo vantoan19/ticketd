@@ -3,6 +3,7 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { SearchInput } from "@/components/ui/search-input";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
+import { CommentCount } from "./CommentCount";
 import { isLargeDesign, lanesOf, type Destination } from "./design-model";
 
 /** Arrow keys, j and k, Home and End move among the outline's rows. */
@@ -56,11 +57,19 @@ function Row({
   );
 }
 
+const Commented = () => (
+  <span className="design-row-comment">
+    <DesktopIcon name="MessageSquare" size={14} />
+    <span className="sr-only">, has comments</span>
+  </span>
+);
+
 export function DesignOutline({
   design,
   destinations,
   selected,
   flow,
+  commented,
   onChoose,
   onFlow,
   onHide,
@@ -69,6 +78,8 @@ export function DesignOutline({
   destinations: Map<string, Destination>;
   selected: string;
   flow: string | null;
+  /** How many open comments each destination has on this version. */
+  commented: ReadonlyMap<string, number>;
   onChoose: (id: string) => void;
   onFlow: (id: string) => void;
   onHide: () => void;
@@ -85,6 +96,7 @@ export function DesignOutline({
         destinations={destinations}
         selected={selected}
         flow={flow}
+        commented={commented}
         onChoose={onChoose}
         hide={hide}
       />
@@ -104,6 +116,7 @@ export function DesignOutline({
         }
         title={item.title}
         selected={item.id === selected}
+        end={commented.has(item.id) && <Commented />}
         onClick={() => onChoose(item.id)}
       />
     ));
@@ -161,6 +174,7 @@ function LargeOutline({
   destinations,
   selected,
   flow,
+  commented,
   onChoose,
   hide,
 }: {
@@ -168,6 +182,7 @@ function LargeOutline({
   destinations: Map<string, Destination>;
   selected: string;
   flow: string | null;
+  commented: ReadonlyMap<string, number>;
   onChoose: (id: string) => void;
   hide: ReactNode;
 }) {
@@ -193,6 +208,7 @@ function LargeOutline({
           placeholder="Find a screen"
           value={query}
           onValueChange={setQuery}
+          variant="filled"
           fill
         />
         {hide}
@@ -218,6 +234,11 @@ function LargeOutline({
                   key={id}
                   title={destinations.get(id)!.title}
                   selected={id === selected && lane.id === flow}
+                  end={
+                    commented.has(id) && (
+                      <CommentCount count={commented.get(id)!} />
+                    )
+                  }
                   onClick={() => onChoose(id)}
                 />
               ))}

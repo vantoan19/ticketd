@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type Ref } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
@@ -19,10 +19,13 @@ export function GroupReview({
   group,
   draft,
   onChange,
+  firstFile,
 }: {
   group: ArtifactOlderGroup;
   draft: OlderDraft;
   onChange: (draft: OlderDraft) => void;
+  /** Where the review starts. */
+  firstFile: Ref<HTMLInputElement>;
 }) {
   const [editing, setEditing] = useState(false);
   const owner = group.proposal.owner;
@@ -30,7 +33,7 @@ export function GroupReview({
   const intro = `These files came from the same ${record}. Check the order before grouping them.`;
   const kept = `Links still open the original files. Unselected files stay attached to the ${record}.`;
   return (
-    <div className="artifact-older-list">
+    <div className="artifact-older-list artifact-modal">
       <p className="artifact-older-note">{intro}</p>
       <div className="artifact-older-head">
         <ArtifactThumb
@@ -85,6 +88,7 @@ export function GroupReview({
         <div key={rowKey(row)} className="artifact-older-row">
           <label>
             <input
+              ref={index === 0 ? firstFile : undefined}
               type="checkbox"
               checked={row.chosen}
               onChange={(event) =>

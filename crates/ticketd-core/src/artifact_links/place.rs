@@ -26,7 +26,7 @@ fn cell(text: &str) -> bool {
         && !digits.starts_with('0')
 }
 
-fn range(text: &str) -> bool {
+pub(crate) fn range(text: &str) -> bool {
     match text.split_once(':') {
         Some((from, to)) => cell(from) && cell(to),
         None => cell(text),

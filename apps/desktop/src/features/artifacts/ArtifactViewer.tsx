@@ -6,6 +6,7 @@ import type { ArtifactView } from "@/lib/api/artifacts";
 import { skip, useRead } from "@/lib/workspace-reads";
 import { ArchivedStrip } from "./organize/ArchivedStrip";
 import { typeIcons } from "./artifact-words";
+import { PreviewDiscussionContext } from "./preview-discussion";
 import { ArtifactStage } from "./ArtifactStage";
 import { artifactVersionsRead } from "./artifact-reads";
 import { ArtifactComparison } from "./compare/ArtifactComparison";
@@ -20,6 +21,8 @@ export function ArtifactViewer({
   view,
   member,
   entry,
+  discussionButton,
+  onCompare,
   details,
   expanded,
   narrow,
@@ -40,6 +43,9 @@ export function ArtifactViewer({
   member: string | null;
   /** The slide or range to open at, from a link. */
   entry?: ViewerPlace | undefined;
+  discussionButton: ReactNode;
+  /** Comparing closes the Discussion: a pin is on one version, not two. */
+  onCompare: () => void;
   details: boolean;
   expanded: boolean;
   narrow: boolean;
@@ -75,7 +81,7 @@ export function ArtifactViewer({
           ? {
               leading: (
                 <IconButton label="Back to library" onClick={onBack}>
-                  <DesktopIcon name="ArrowLeft" />
+                  <DesktopIcon name="ChevronLeft" />
                 </IconButton>
               ),
             }
@@ -95,12 +101,18 @@ export function ArtifactViewer({
                 className="artifact-bar-button artifact-compare-toggle"
                 aria-pressed={compared !== null}
                 aria-label={compared ? "Close comparison" : "Compare"}
-                onClick={() => setComparing(compared ? undefined : place)}
+                onClick={() => {
+                  if (!compared) onCompare();
+                  setComparing(compared ? undefined : place);
+                }}
               >
                 <DesktopIcon name="Columns2" />
-                {!narrow && (compared ? "Close comparison" : "Compare")}
+                <span className="artifact-bar-word">
+                  {compared ? "Close comparison" : "Compare"}
+                </span>
               </button>
             )}
+            {compared === null && discussionButton}
             <IconButton
               label="Artifact details"
               aria-pressed={details}
@@ -156,12 +168,15 @@ export function ArtifactViewer({
           )}
         </div>
         {compared && (
-          <ArtifactComparison
-            key={view.version_id}
-            view={view}
-            start={compared}
-            versions={versions.value ?? []}
-          />
+          // The two sides neither take pins nor say what they can hold.
+          <PreviewDiscussionContext.Provider value={null}>
+            <ArtifactComparison
+              key={view.version_id}
+              view={view}
+              start={compared}
+              versions={versions.value ?? []}
+            />
+          </PreviewDiscussionContext.Provider>
         )}
       </div>
     </section>

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { AttachmentThumbnail } from "@/features/attachments/AttachmentThumbnail";
+import type { Attachment } from "@/lib/api/attachments";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
@@ -26,6 +28,7 @@ import {
 import { useWrote } from "@/lib/workspace-reads";
 import { fileIcon, kindLabel, typeNames } from "./artifact-words";
 import "./artifacts.css";
+import "./artifact-dialog.css";
 
 /** "Spreadsheet" when every related Artifact is one, else "Artifact". */
 const relatedKind = (related: ArtifactSaveOptions["continuations"]) =>
@@ -36,11 +39,14 @@ const relatedKind = (related: ArtifactSaveOptions["continuations"]) =>
 /** Save one File as a new Artifact, or as the next version of a related one. */
 export function SaveArtifactDialog({
   source,
+  picture,
   onClose,
   onSaved,
   onConflict,
 }: {
   source: ArtifactSource;
+  /** The kept File being saved, for its picture. */
+  picture?: Attachment | undefined;
   onClose: () => void;
   onSaved: (view: ArtifactView) => void;
   /** A newer version took current: the save is kept as `draftId`. */
@@ -89,19 +95,34 @@ export function SaveArtifactDialog({
   }
   const chosen = type ?? options?.suggested_type ?? "file";
   const link = options?.links.find((each) => each.record === linked);
+  // What a separate Artifact could be called: the File's name without its version.
+  const stem = options?.filename
+    .replace(/\.[^.]+$/, "")
+    .replace(/([-_ ](v?\d+|final|first|draft|copy))+$/i, "");
+  const suggested =
+    options?.continuations.length && stem
+      ? `${stem[0]!.toUpperCase()}${stem.slice(1)} alternative`
+      : undefined;
+  const titleField = useRef<HTMLInputElement>(null);
   return (
     <DialogShell
       open
       onOpenChange={(open) => !open && onClose()}
+      variant="centered"
       size="sm"
       title="Save as Artifact"
-      bodyBoundary="divider"
+      initialFocus={titleField}
       primaryLabel="Save new"
       blockedReason={options && title.trim() ? null : ""}
       busy={busy}
       footerLeading={
-        source.kind === "file" ? (
-          <Button type="button" variant="ghost" size="sm" onClick={onClose}>
+        source.kind !== "chat_file" ? (
+          <Button
+            type="button"
+            variant="ghost-foreground"
+            size="sm"
+            onClick={onClose}
+          >
             <DesktopIcon name="Paperclip" />
             Keep as File
           </Button>
@@ -132,11 +153,15 @@ export function SaveArtifactDialog({
         )
       }
     >
-      <div className="artifact-save">
+      <div className="artifact-modal">
         {options && (
           <div className="artifact-save-source">
             <span className="artifact-thumb" aria-hidden="true">
-              <DesktopIcon name={fileIcon(options.filename)} size={20} />
+              {picture ? (
+                <AttachmentThumbnail file={picture} size="navigator" />
+              ) : (
+                <DesktopIcon name={fileIcon(options.filename)} size={20} />
+              )}
             </span>
             <b>
               {options.filename} · {kindLabel("file", options.filename)}
@@ -166,19 +191,21 @@ export function SaveArtifactDialog({
         )}
         {options?.owner && (
           <p className="artifact-save-note">
-            {source.kind === "chat_file"
-              ? `This Chat is linked to ${options.owner}.`
-              : `This File is on ${options.owner}.`}{" "}
-            {options.continuations.length > 0
-              ? `Continue a related ${relatedKind(options.continuations)} or save it as a separate Artifact.`
-              : "Save it as an Artifact."}
+            {[
+              source.kind === "chat_file"
+                ? `This Chat is linked to ${options.owner}.`
+                : `This File is on ${options.owner}.`,
+              options.continuations.length > 0
+                ? `Continue a related ${relatedKind(options.continuations)} or save it as a separate Artifact.`
+                : "Save it as an Artifact.",
+            ].join(" ")}
           </p>
         )}
         {options?.continuations.map((related) => (
           <Button
             key={related.artifact_id}
             type="button"
-            variant="outline"
+            variant="edge"
             size="sm"
             busy={busy}
             onClick={() =>
@@ -209,10 +236,8 @@ export function SaveArtifactDialog({
         <label className="artifact-field">
           Artifact title
           <Input
-            placeholder={
-              options?.continuations[0] &&
-              `${options.continuations[0].title} alternative`
-            }
+            ref={titleField}
+            placeholder={suggested}
             value={title}
             onChange={(event) => setTitle(event.target.value)}
           />

@@ -54,12 +54,27 @@
   flex-direction: column;
   min-width: 0;
 }
+.artifact-older-head b {
+  font-weight: 500;
+}
 .artifact-older-head > div > span {
   margin-block-start: 2px;
   color: var(--muted-foreground);
 }
 .artifact-older-fields {
   gap: 8px;
+}
+/* The design's row has no pencil: it shows while the row is used. */
+.artifact-older-head > button {
+  opacity: 0;
+}
+.artifact-older-head:is(:hover, :focus-within) > button {
+  opacity: 1;
+}
+@media (hover: none) {
+  .artifact-older-head > button {
+    opacity: 1;
+  }
 }
 .artifact-older-row label {
   display: flex;
@@ -87,7 +102,7 @@
   opacity: 0;
 }
 .artifact-older-row:hover .artifact-older-move,
-.artifact-older-row:focus-within .artifact-older-move {
+.artifact-older-move:focus-within {
   opacity: 1;
 }
 .artifact-older-version {

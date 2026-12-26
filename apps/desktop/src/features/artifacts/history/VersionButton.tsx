@@ -34,6 +34,7 @@ export function VersionButton({
     <button
       type="button"
       className="artifact-bar-button is-version"
+      data-author={apart ? "" : undefined}
       aria-label={
         writing !== undefined
           ? `Version ${writing}`
@@ -44,7 +45,7 @@ export function VersionButton({
       aria-expanded={open}
       onClick={onToggle}
     >
-      {label}
+      <span className="truncate">{label}</span>
       <DesktopIcon name="ChevronDown" size={12} />
     </button>
   );

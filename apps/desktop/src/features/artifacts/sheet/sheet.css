@@ -22,6 +22,15 @@
 .sheet-bar > b {
   font-weight: 400;
 }
+.sheet-comment {
+  flex: none;
+  margin-left: auto;
+}
+.sheet-comment button {
+  gap: 8px;
+  padding-inline: 8px;
+  color: var(--foreground);
+}
 .sheet-bar-line {
   flex: none;
   width: 1px;
