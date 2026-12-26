@@ -1,5 +1,8 @@
 use crate::{BridgeFailure, open_workspace};
-use ticketd_core::{Board, BoardPreview, NewNote, Note, NoteChange, WriteRequest, WriteResult};
+use ticketd_core::{
+    Board, BoardPreview, NewNote, Note, NoteChange, NoteTagChoice, TaggedNote, WriteRequest,
+    WriteResult,
+};
 
 #[tauri::command]
 fn list_boards() -> Result<Vec<Board>, BridgeFailure> {
@@ -43,6 +46,20 @@ fn set_note_withdrawn(
 fn list_board_previews() -> Result<Vec<BoardPreview>, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.board_previews())
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn list_note_tags() -> Result<Vec<NoteTagChoice>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.note_tag_choices())
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn tagged_notes(tags: Vec<String>) -> Result<Vec<TaggedNote>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.tagged_notes(&tags))
         .map_err(BridgeFailure::from)
 }
 
@@ -90,6 +107,19 @@ fn duplicate_notes(ids: Vec<String>, request_id: String) -> Result<Vec<Note>, Br
     }
 }
 
+#[tauri::command]
+fn tag_notes(
+    ids: Vec<String>,
+    tag: String,
+    present: bool,
+    request_id: String,
+) -> Result<Vec<Note>, BridgeFailure> {
+    match write(&request_id, WriteRequest::TagNotes { ids, tag, present })? {
+        WriteResult::Notes(notes) => Ok(notes),
+        _ => Err("Unexpected note tag result".into()),
+    }
+}
+
 command_family![
     list_boards: blocking,
     board_notes: blocking,
@@ -101,4 +131,7 @@ command_family![
     add_note: blocking,
     change_notes: blocking,
     duplicate_notes: blocking,
+    list_note_tags: blocking,
+    tagged_notes: blocking,
+    tag_notes: blocking,
 ];

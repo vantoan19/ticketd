@@ -585,6 +585,7 @@ const NOTE: &[Field] = &[
     ),
     ("created_at", Type::Time, true),
     ("withdrawn", Type::Flag, false),
+    ("tags", Type::Tags, false),
 ];
 const PROJECT_ARCHIVE: &[Field] = &[("archived", Type::Flag, false)];
 const PROJECT_INSTRUCTIONS: &[Field] = &[(PROJECT_GUIDE_FIELD, Type::ProjectGuide, false)];
@@ -930,6 +931,7 @@ fn relation(kind: SyncKind, field: &str) -> Option<Relation> {
             "attachments",
         ),
         (SyncKind::Document, "tags") => ("document_tags", "document_id", "tag_name", None, "tags"),
+        (SyncKind::Note, "tags") => ("note_tags", "note_id", "tag_name", None, "tags"),
         (SyncKind::AttachmentTags, "tags") => {
             ("attachment_tags", "attachment_id", "tag_name", None, "tags")
         }

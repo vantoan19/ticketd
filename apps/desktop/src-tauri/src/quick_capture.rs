@@ -235,7 +235,10 @@ pub fn persist_capture(
         CaptureKind::Note => {
             let note = match workspace.write(
                 Some(&input.request_id),
-                WriteRequest::CreateNote { body: final_body },
+                WriteRequest::CreateNote {
+                    body: final_body,
+                    tags: input.tags.clone(),
+                },
             )? {
                 WriteResult::Note(note) => note,
                 _ => {

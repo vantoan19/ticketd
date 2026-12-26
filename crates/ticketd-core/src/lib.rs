@@ -111,11 +111,13 @@ pub use participation::{
     MessageReferences, NewAgentRequest,
 };
 mod documents;
+mod note_tags;
 mod whiteboards;
 pub use documents::{
     Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,
     DocumentSummary, DocumentTicketContext,
 };
+pub use note_tags::{NoteTagChoice, TaggedNote};
 pub use whiteboards::{
     Board, BoardPreview, NOTE_WIDTH, NewNote, Note, NoteChange, Place, PreviewNote,
     SCRATCHPAD_BOARD_ID,

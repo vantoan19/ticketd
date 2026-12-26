@@ -56,6 +56,7 @@ fn a_repeated_request_saves_one_note() {
     let mut save = || {
         let request = WriteRequest::CreateNote {
             body: "Gift note at checkout?".into(),
+            tags: Vec::new(),
         };
         match workspace.write(Some("capture-1"), request).unwrap() {
             WriteResult::Note(note) => note.id,
@@ -281,6 +282,7 @@ fn add(workspace: &mut Workspace, board: &str, body: &str, place: Place) -> tick
             NewNote {
                 body: body.into(),
                 place,
+                tags: Vec::new(),
             },
         )
         .unwrap()
@@ -344,7 +346,8 @@ fn a_named_board_fills_in_reading_order_and_moves_nothing() {
             "missing",
             NewNote {
                 body: "x".into(),
-                place: next(None)
+                place: next(None),
+                tags: Vec::new(),
             }
         ),
         Err(Error::BoardNotFound(_))

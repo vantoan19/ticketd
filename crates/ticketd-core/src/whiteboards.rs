@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
-use crate::{Error, Workspace, embedded_attachments, write_scope};
+use crate::{Error, Workspace, embedded_attachments, note_tags, write_scope};
 
 /// The permanent board every Workspace has. The ID is the same everywhere, so two
 /// desktops converge on one Scratchpad.
@@ -107,6 +107,9 @@ pub struct Note {
     #[serde(default)]
     pub color: Option<String>,
     pub created_at: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<Vec<String>>", optional))]
+    pub tags: Vec<String>,
 }
 
 /// Where a new note goes.
@@ -131,6 +134,10 @@ pub enum Place {
 pub struct NewNote {
     pub body: String,
     pub place: Place,
+    /// The tags the person chose while writing it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<Vec<String>>", optional))]
+    pub tags: Vec<String>,
 }
 
 /// What changes on one note; an absent field stays.
@@ -185,6 +192,10 @@ pub struct PreviewNote {
     pub text: String,
     /// The first picture's link.
     pub picture: Option<String>,
+    /// Its chips make the note taller on the card too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<Vec<String>>", optional))]
+    pub tags: Vec<String>,
 }
 
 /// The first picture and the start of the text of a note's Markdown.
@@ -238,9 +249,14 @@ fn spot(
     }
 }
 
-const NOTE_COLUMNS: &str = "id, board_id, body, x, y, width, color, created_at";
+pub(crate) fn note_columns() -> String {
+    format!(
+        "id, board_id, body, x, y, width, color, created_at, {}",
+        note_tags::COLUMN
+    )
+}
 
-fn note_from_row(row: &Row<'_>) -> rusqlite::Result<Note> {
+pub(crate) fn note_from_row(row: &Row<'_>) -> rusqlite::Result<Note> {
     Ok(Note {
         id: row.get(0)?,
         board_id: row.get(1)?,
@@ -250,12 +266,25 @@ fn note_from_row(row: &Row<'_>) -> rusqlite::Result<Note> {
         width: row.get(5)?,
         color: row.get(6)?,
         created_at: row.get(7)?,
+        tags: note_tags::from_column(row.get(8)?),
     })
 }
 
-fn read_note(c: &Connection, id: &str) -> Result<Note, Error> {
+/// Note when a person last wrote or arranged a note.
+pub(crate) fn touch(c: &Connection, id: &str) -> Result<(), Error> {
+    c.execute(
+        "UPDATE notes SET changed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1",
+        [id],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn read_note(c: &Connection, id: &str) -> Result<Note, Error> {
     c.query_row(
-        &format!("SELECT {NOTE_COLUMNS} FROM notes WHERE id = ?1 AND NOT withdrawn"),
+        &format!(
+            "SELECT {} FROM notes WHERE id = ?1 AND NOT withdrawn",
+            note_columns()
+        ),
         [id],
         note_from_row,
     )
@@ -265,8 +294,9 @@ fn read_note(c: &Connection, id: &str) -> Result<Note, Error> {
 
 fn read_notes(c: &Connection, board_id: &str) -> Result<Vec<Note>, Error> {
     let mut statement = c.prepare(&format!(
-        "SELECT {NOTE_COLUMNS} FROM notes WHERE board_id = ?1 AND NOT withdrawn
-         ORDER BY created_at, rowid"
+        "SELECT {} FROM notes WHERE board_id = ?1 AND NOT withdrawn
+         ORDER BY created_at, rowid",
+        note_columns()
     ))?;
     Ok(statement
         .query_map([board_id], note_from_row)?
@@ -288,7 +318,7 @@ impl Bounds {
             x: note.x,
             y: note.y,
             width: note.width,
-            height: estimated_height(&note.body, note.width),
+            height: estimated_height(&note.body, note.width) + tags_height(&note.tags),
         }
     }
 
@@ -299,6 +329,11 @@ impl Bounds {
             && y < self.y + self.height + GAP
             && y + height + GAP > self.y
     }
+}
+
+/// A line of tag chips and the space above it.
+fn tags_height(tags: &[String]) -> i64 {
+    if tags.is_empty() { 0 } else { 28 }
 }
 
 /// The height of a note as the desktop draws it, estimated without drawing it:
@@ -465,6 +500,11 @@ impl Workspace {
 
     /// Put a new note on Scratchpad. It needs only text or a picture.
     pub fn create_note(&mut self, body: &str) -> Result<Note, Error> {
+        self.create_note_tagged(body, Vec::new())
+    }
+
+    /// [`Self::create_note`], with the tags chosen while writing it.
+    pub fn create_note_tagged(&mut self, body: &str, tags: Vec<String>) -> Result<Note, Error> {
         self.add_note(
             SCRATCHPAD_BOARD_ID,
             NewNote {
@@ -473,6 +513,7 @@ impl Workspace {
                     after: None,
                     view_width: None,
                 },
+                tags,
             },
         )
     }
@@ -494,7 +535,7 @@ impl Workspace {
                 Place::Free { after, view_width } => {
                     let notes = read_notes(tx, board_id)?;
                     let taken: Vec<Bounds> = notes.iter().map(Bounds::of).collect();
-                    let height = estimated_height(body, NOTE_WIDTH);
+                    let height = estimated_height(body, NOTE_WIDTH) + tags_height(&note.tags);
                     if board_id == SCRATCHPAD_BOARD_ID {
                         on_top(&taken, height)
                     } else {
@@ -506,7 +547,7 @@ impl Workspace {
                     }
                 }
             };
-            insert(tx, board_id, body, (x, y, NOTE_WIDTH), None)
+            insert(tx, board_id, body, (x, y, NOTE_WIDTH), None, &note.tags)
         })
     }
 
@@ -532,6 +573,7 @@ impl Workspace {
                         &note.body,
                         (note.x + 20, note.y + 20, note.width),
                         note.color.as_deref(),
+                        &note.tags,
                     )
                 })
                 .collect()
@@ -549,12 +591,13 @@ impl Workspace {
                     COALESCE(MAX(x + width), 0), MAX(COALESCE(changed_at, created_at))
              FROM notes WHERE board_id = ?1 AND NOT withdrawn",
         )?;
-        let mut shown = self.connection.prepare(
+        let mut shown = self.connection.prepare(&format!(
             // Text enough for the card even after a picture's line.
-            "SELECT id, x, y, width, color, substr(body, 1, 1000) FROM notes
+            "SELECT id, x, y, width, color, substr(body, 1, 1000), {} FROM notes
              WHERE board_id = ?1 AND NOT withdrawn AND x < ?2 AND y < ?3
              ORDER BY created_at, rowid",
-        )?;
+            crate::note_tags::COLUMN
+        ))?;
         named
             .map(|board| {
                 let (count, left, top, right, changed): (i64, i64, i64, i64, Option<String>) =
@@ -580,6 +623,7 @@ impl Workspace {
                                 color: row.get(4)?,
                                 text,
                                 picture,
+                                tags: note_tags::from_column(row.get(6)?),
                             })
                         },
                     )?
@@ -635,6 +679,7 @@ fn insert(
     body: &str,
     (x, y, width): (i64, i64, i64),
     color: Option<&str>,
+    tags: &[String],
 ) -> Result<Note, Error> {
     let id = Uuid::new_v4().to_string();
     tx.execute(
@@ -643,6 +688,9 @@ fn insert(
         params![id, board_id, body, x, y, width, color],
     )?;
     embedded_attachments::index(tx, &id, body)?;
+    for tag in tags {
+        note_tags::add(tx, &id, tag)?;
+    }
     read_note(tx, &id)
 }
 
