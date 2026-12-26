@@ -182,8 +182,8 @@ pub(crate) fn handle(request: Request<Vec<u8>>, responder: tauri::UriSchemeRespo
 }
 
 async fn in_turn(read: impl FnOnce() + Send + 'static) {
-    let Ok(permit) = READS.try_acquire() else {
-        return;
+    let Ok(permit) = READS.acquire().await else {
+        return; // Never closed.
     };
     let read = tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;

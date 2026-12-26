@@ -25,7 +25,7 @@ import { ArtifactStage } from "../ArtifactStage";
 import { artifactRead, artifactVersionsRead } from "../artifact-reads";
 import { followsCurrent, typeIcons } from "../artifact-words";
 import { useArtifactDiscussions } from "../discussion/use-artifact-discussions";
-import { useMissingFiles } from "../use-missing-files";
+import { MissingFilesContext, useMissingFiles } from "../use-missing-files";
 import { useShownPlace } from "../use-shown-place";
 import { EarlierVersion } from "../history/EarlierVersion";
 import { tellApart } from "../history/history-words";
@@ -234,26 +234,28 @@ export function ArtifactTabStage({
           onDialog={() => openPage({ choose: true })}
           onChoose={page ? () => openPage({ choose: true }) : undefined}
         />
-        <PreviewDiscussionContext.Provider value={discussion.preview}>
-          <div className="artifact-tab-stage">
-            {file ? (
-              <MemberFile
-                view={shown}
-                file={file}
-                onBack={() => at.openMember(null)}
-              />
-            ) : (
-              <ArtifactStage
-                view={shown}
-                expanded={false}
-                entry={at.entry}
-                onPlace={(now) => {
-                  place.current = now;
-                }}
-              />
-            )}
-          </div>
-        </PreviewDiscussionContext.Provider>
+        <MissingFilesContext value={missingFiles}>
+          <PreviewDiscussionContext.Provider value={discussion.preview}>
+            <div className="artifact-tab-stage">
+              {file ? (
+                <MemberFile
+                  view={shown}
+                  file={file}
+                  onBack={() => at.openMember(null)}
+                />
+              ) : (
+                <ArtifactStage
+                  view={shown}
+                  expanded={false}
+                  entry={at.entry}
+                  onPlace={(now) => {
+                    place.current = now;
+                  }}
+                />
+              )}
+            </div>
+          </PreviewDiscussionContext.Provider>
+        </MissingFilesContext>
       </div>
       {discussion.panel}
       {discussion.dialog}

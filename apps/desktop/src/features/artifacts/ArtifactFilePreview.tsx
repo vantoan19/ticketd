@@ -1,6 +1,5 @@
 import { use, useContext, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DockedViewBar } from "@/features/attachments/docked-view-bar";
 import {
   previewPlaces,
@@ -12,8 +11,9 @@ import { useHistoricalPreview } from "@/features/attachments/use-historical-prev
 import type { ArtifactFile } from "@/lib/api/artifacts";
 import { MessageSquarePlus } from "@/lib/icons";
 import { ArtifactPlayer } from "./ArtifactPlayer";
-import { fileIcon } from "./artifact-words";
+import { UnavailableFile } from "./MissingFiles";
 import { PreviewDiscussionContext } from "./preview-discussion";
+import { MissingFilesContext } from "./use-missing-files";
 import "./compare/compare.css";
 import "./viewers.css";
 
@@ -28,6 +28,7 @@ export function ArtifactFilePreview({
 }) {
   const [fileId, revision] = file.target?.split("~") ?? [];
   const unavailable = !fileId || !revision || file.missing !== null;
+  const files = useContext(MissingFilesContext);
   const onFacts = useContext(PreviewDiscussionContext)?.onFacts;
   // Nothing of a missing File can hold a new place.
   useEffect(() => {
@@ -35,12 +36,7 @@ export function ArtifactFilePreview({
       onFacts?.({ member: file.name, picture: false, places: null });
   }, [onFacts, unavailable, file.name]);
   if (!fileId || !revision || unavailable)
-    return (
-      <div className="artifact-unavailable">
-        <DesktopIcon name={fileIcon(file.filename)} size={24} />
-        <b>{file.filename} is unavailable</b>
-      </div>
-    );
+    return <UnavailableFile file={file} files={files} />;
   return (
     <ExactPreview
       key={file.target}
