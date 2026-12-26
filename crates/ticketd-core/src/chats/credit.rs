@@ -27,7 +27,7 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Row, params, types::Null};
 use serde::{Deserialize, Serialize};
 
 use super::receipt::FEED_HEADS;
@@ -577,9 +577,45 @@ pub(super) fn ticket_credits_scoped(
     reference: &str,
     scope: Option<(&[String], &[i64])>,
 ) -> Result<TicketWriteCredits, Error> {
-    let writes = ticket_writes(connection, ticket_id, scope, true, false)?;
+    let writes = ticket_writes(connection, ticket_id, scope, true)?;
     let placings = Placing::load(connection, &writes)?;
     Ok(place_writes(writes, reference, &placings))
+}
+
+// Drive both feeds from the requested IDs. Credits are keyed by feed entry and writers
+// sorted after attribution, so SQLite needn't sort all requested writes together.
+const TICKET_WRITES: &str = "WITH at_work AS MATERIALIZED (
+         SELECT id FROM chats
+         WHERE EXISTS (SELECT 1 FROM chat_turns WHERE chat_id = chats.id AND state = 'active')
+            OR EXISTS (SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = chats.id AND state = 'running'))
+     SELECT 0, h.number, NULL, w.chat_id, w.call_id, requested.key
+     FROM json_each(?1) requested
+     CROSS JOIN ticket_history h ON h.ticket_id = requested.value
+     JOIN chat_record_writes w ON w.history_number = h.number
+     WHERE h.kind = 'status'
+       AND (NOT ?5 OR w.chat_id IN (SELECT id FROM at_work))
+       AND (?3 IS NULL OR h.number IN (SELECT value FROM json_each(?3)))
+     UNION ALL
+     SELECT 1, a.number, a.id, w.chat_id, w.call_id, requested.key
+     FROM json_each(?1) requested
+     CROSS JOIN activities a ON a.ticket_id = requested.value
+     JOIN chat_record_writes w ON w.activity_id = a.id
+     WHERE (?4 OR w.explicit_work = 0)
+       AND (NOT ?5 OR w.chat_id IN (SELECT id FROM at_work))
+       AND (?2 IS NULL OR a.id IN (SELECT value FROM json_each(?2)))";
+
+fn write_from_row(row: &Row<'_>) -> rusqlite::Result<Write> {
+    Ok(Write {
+        feed: if row.get::<_, i64>(0)? == 0 {
+            Feed::Status
+        } else {
+            Feed::Activity
+        },
+        number: row.get(1)?,
+        activity_id: row.get(2)?,
+        chat_id: row.get(3)?,
+        call_id: row.get(4)?,
+    })
 }
 
 fn ticket_writes(
@@ -587,7 +623,6 @@ fn ticket_writes(
     ticket_id: &str,
     scope: Option<(&[String], &[i64])>,
     include_work: bool,
-    at_work: bool,
 ) -> Result<Vec<Write>, Error> {
     let (activities, statuses) = match scope {
         Some((activities, statuses)) => (
@@ -596,41 +631,12 @@ fn ticket_writes(
         ),
         None => (None, None),
     };
-    // Leave out Chats at rest before looking for their Steps.
-    let mut statement = connection.prepare(
-        "WITH at_work AS (
-             SELECT id FROM chats
-             WHERE EXISTS (SELECT 1 FROM chat_turns WHERE chat_id = chats.id AND state = 'active')
-                OR EXISTS (SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = chats.id AND state = 'running'))
-         SELECT 0, h.number, NULL, w.chat_id, w.call_id
-         FROM ticket_history h JOIN chat_record_writes w ON w.history_number = h.number
-         WHERE h.ticket_id = ?1 AND h.kind = 'status'
-           AND (NOT ?5 OR w.chat_id IN (SELECT id FROM at_work))
-           AND (?3 IS NULL OR h.number IN (SELECT value FROM json_each(?3)))
-         UNION ALL
-         SELECT 1, a.number, a.id, w.chat_id, w.call_id
-         FROM activities a JOIN chat_record_writes w ON w.activity_id = a.id
-         WHERE a.ticket_id = ?1 AND (?4 OR w.explicit_work = 0)
-           AND (NOT ?5 OR w.chat_id IN (SELECT id FROM at_work))
-           AND (?2 IS NULL OR a.id IN (SELECT value FROM json_each(?2)))
-         ORDER BY 1, 2",
-    )?;
+    let ids = serde_json::to_string(&[ticket_id])?;
+    let mut statement = connection.prepare(TICKET_WRITES)?;
     let writes = statement
         .query_map(
-            params![ticket_id, activities, statuses, include_work, at_work],
-            |row| {
-                Ok(Write {
-                    feed: if row.get::<_, i64>(0)? == 0 {
-                        Feed::Status
-                    } else {
-                        Feed::Activity
-                    },
-                    number: row.get(1)?,
-                    activity_id: row.get(2)?,
-                    chat_id: row.get(3)?,
-                    call_id: row.get(4)?,
-                })
-            },
+            params![ids, activities, statuses, include_work, false],
+            write_from_row,
         )?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(writes)
@@ -663,28 +669,39 @@ pub(super) fn writing_agents(
     ticket_id: &str,
     reference: &str,
 ) -> Result<Vec<TicketWritingAgent>, Error> {
-    let writes = ticket_writes(connection, ticket_id, None, false, false)?;
+    let writes = ticket_writes(connection, ticket_id, None, false)?;
     let placings = Placing::load(connection, &writes)?;
     agents_for_credits(connection, place_writes(writes, reference, &placings))
 }
+
+// Bound the temporary JSON arrays SQLite holds for large refreshes.
+const TICKETS_PER_WRITE_QUERY: usize = 256;
 
 /// Collect all requested keys first, so a Chat's Steps are scanned at most once.
 pub(super) fn writing_agents_at_work(
     connection: &Connection,
     tickets: &BTreeMap<String, String>,
 ) -> Result<HashMap<String, Vec<TicketWritingAgent>>, Error> {
-    let mut requested = Vec::with_capacity(tickets.len());
-    for (id, reference) in tickets {
-        let writes = ticket_writes(connection, id, None, false, true)?;
-        requested.push((id, reference, writes));
+    // Keep a group even for tickets with no writes. Within a batch, json_each keys
+    // index these groups in the same order as the map's ticket IDs.
+    let mut requested: Vec<_> = (0..tickets.len()).map(|_| Vec::new()).collect();
+    if !tickets.is_empty() {
+        let mut statement = connection.prepare(TICKET_WRITES)?;
+        let mut keys = tickets.keys();
+        for batch in requested.chunks_mut(TICKETS_PER_WRITE_QUERY) {
+            let ids = serde_json::to_string(&keys.by_ref().take(batch.len()).collect::<Vec<_>>())?;
+            let mut rows = statement.query(params![ids, Null, Null, false, true])?;
+            while let Some(row) = rows.next()? {
+                let index = row.get::<_, usize>(5)?;
+                batch[index].push(write_from_row(row)?);
+            }
+        }
     }
-    let placings = Placing::load(
-        connection,
-        requested.iter().flat_map(|(_, _, writes)| writes),
-    )?;
-    requested
-        .into_iter()
-        .map(|(id, reference, writes)| {
+    let placings = Placing::load(connection, requested.iter().flatten())?;
+    tickets
+        .iter()
+        .zip(requested)
+        .map(|((id, reference), writes)| {
             let credits = place_writes(writes, reference, &placings);
             Ok((id.clone(), agents_for_credits(connection, credits)?))
         })
@@ -708,21 +725,22 @@ fn agents_for_credits(
         .map(|credit| {
             let running = match &credit.sub_agent {
                 Some(native_id) => connection
-                    .query_row(
+                    .prepare_cached(
                         "SELECT r.state = 'running' FROM chat_sub_agent_runs r
                          JOIN chat_sub_agents s ON s.id = r.sub_agent_id
                          WHERE s.chat_id = ?1 AND s.native_id = ?2 AND r.terminal_only = 0
                          ORDER BY r.run DESC LIMIT 1",
-                        params![credit.chat_id, native_id],
-                        |row| row.get(0),
-                    )
+                    )?
+                    .query_row(params![credit.chat_id, native_id], |row| row.get(0))
                     .optional()?
                     .unwrap_or(false),
-                None => connection.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM chat_turns WHERE chat_id = ?1 AND state = 'active')",
-                    [&credit.chat_id],
-                    |row| row.get(0),
-                )?,
+                None => connection
+                    .prepare_cached(
+                        "SELECT EXISTS(
+                             SELECT 1 FROM chat_turns WHERE chat_id = ?1 AND state = 'active'
+                         )",
+                    )?
+                    .query_row([&credit.chat_id], |row| row.get(0))?,
             };
             Ok(TicketWritingAgent {
                 chat_id: credit.chat_id.clone(),
@@ -982,7 +1000,7 @@ mod tests {
     fn writing_agents_at_work_matches_per_ticket_reads_and_loads_each_active_chat_once() {
         let mut fixture = TestWorkspace::new();
 
-        let tickets: Vec<(String, String)> = (1..=4)
+        let tickets: Vec<(String, String)> = (1..=5)
             .map(|i| {
                 let ticket = fixture.host.create_ticket(&format!("Ticket {i}")).unwrap();
                 (ticket.id, ticket.reference)
@@ -1049,7 +1067,7 @@ mod tests {
             );
         }
 
-        // 2. Active sub-agent Chat (no active main turn, running sub-agent writes on all 4 tickets).
+        // 2. A running sub-agent with no active main turn wrote on the first four tickets.
         let active_sub = fixture.create_chat("Active sub");
         fixture
             .host
@@ -1066,7 +1084,7 @@ mod tests {
                 }],
             )
             .unwrap();
-        for (idx, (_, reference)) in tickets.iter().enumerate() {
+        for (idx, (_, reference)) in tickets.iter().take(4).enumerate() {
             let tool = format!("as-sub-{idx}");
             fixture.record_tool_and_write(
                 &active_sub,
@@ -1080,7 +1098,7 @@ mod tests {
             );
         }
 
-        // 3. Idle Chat (ended turn + ended sub-agent) that wrote on all 4 tickets.
+        // 3. Only this idle Chat wrote on the fifth ticket.
         let idle_chat = fixture.create_chat("Idle chat");
         fixture
             .host
@@ -1146,7 +1164,7 @@ mod tests {
             )
             .unwrap();
 
-        let ticket_map: BTreeMap<String, String> = tickets.iter().cloned().collect();
+        let mut ticket_map: BTreeMap<String, String> = tickets.iter().cloned().collect();
 
         // Capture per-ticket baseline before tracing the batched call.
         let baseline: BTreeMap<String, Vec<TicketWritingAgent>> = ticket_map
@@ -1159,12 +1177,25 @@ mod tests {
             })
             .collect();
 
+        // Missing IDs sort before the real ones. Split the five tickets across two batches
+        // so the same active Chat writes on both sides of the boundary.
+        for i in 0..super::TICKETS_PER_WRITE_QUERY - 2 {
+            ticket_map.insert(format!("!missing-{i}"), String::new());
+        }
+
         thread_local! {
+            static WRITE_LOADS: Cell<usize> = const { Cell::new(0) };
             static STEP_LOADS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
         }
-        fn record_step_load(event: TraceEvent<'_>) {
-            if let TraceEvent::Stmt(stmt, _) = event
-                && stmt.sql().contains("FROM chat_tools WHERE chat_id")
+        fn record_load(event: TraceEvent<'_>) {
+            let TraceEvent::Stmt(stmt, _) = event else {
+                return;
+            };
+            let sql = stmt.sql();
+            if sql.contains("chat_record_writes") {
+                WRITE_LOADS.set(WRITE_LOADS.get() + 1);
+            }
+            if sql.contains("FROM chat_tools WHERE chat_id")
                 && let Some(expanded) = stmt.expanded_sql()
             {
                 STEP_LOADS.with(|loads| loads.borrow_mut().push(expanded));
@@ -1175,7 +1206,7 @@ mod tests {
         fixture
             .host
             .connection
-            .trace_v2(TraceEventCodes::SQLITE_TRACE_STMT, Some(record_step_load));
+            .trace_v2(TraceEventCodes::SQLITE_TRACE_STMT, Some(record_load));
         let batched = fixture.host.writing_agents_at_work(&ticket_map);
         fixture
             .host
@@ -1183,6 +1214,7 @@ mod tests {
             .trace_v2(TraceEventCodes::empty(), None);
         let batched = batched.unwrap();
 
+        assert_eq!(WRITE_LOADS.take(), 2, "read credited writes once per batch");
         let loads = STEP_LOADS.with(|loads| loads.borrow().clone());
         let loads_for = |chat_id: &str| loads.iter().filter(|sql| sql.contains(chat_id)).count();
         assert_eq!(
@@ -1203,9 +1235,13 @@ mod tests {
 
         // Equivalence: every active-chat writer (and every running writer) matches
         // `ticket_writing_agents`, and idle chats are excluded.
-        assert_eq!(batched.len(), tickets.len());
-        for (id, _) in &tickets {
-            let expected_active_chats: Vec<TicketWritingAgent> = baseline[id]
+        assert_eq!(batched.len(), ticket_map.len());
+        for id in ticket_map.keys() {
+            let Some(writers) = baseline.get(id) else {
+                assert!(batched[id].is_empty());
+                continue;
+            };
+            let expected_active_chats: Vec<TicketWritingAgent> = writers
                 .iter()
                 .filter(|agent| agent.chat_id != idle_chat)
                 .cloned()
@@ -1215,7 +1251,7 @@ mod tests {
                 "batched writers for {id} must match active-chat baseline"
             );
             let expected_running: Vec<&TicketWritingAgent> =
-                baseline[id].iter().filter(|agent| agent.running).collect();
+                writers.iter().filter(|agent| agent.running).collect();
             let actual_running: Vec<&TicketWritingAgent> =
                 batched[id].iter().filter(|agent| agent.running).collect();
             assert_eq!(
