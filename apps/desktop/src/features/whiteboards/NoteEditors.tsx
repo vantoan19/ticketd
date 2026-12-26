@@ -1,0 +1,217 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { IconButton } from "@/components/ui/icon-button";
+import { useInlineImage } from "@/features/markdown/use-inline-image";
+import { attachments } from "@/lib/api/attachments";
+import type { NoteDraft } from "./use-note-draft";
+
+/** What the sheet and the field at the bottom of Scratchpad share. */
+export type Writing = {
+  draft: NoteDraft;
+  change: (patch: Partial<NoteDraft>) => void;
+  empty: boolean;
+  onAdd: () => void;
+  onError: (message: string) => void;
+};
+
+/**
+ * A textarea that grows with its text, plus the paperclip and pasted pictures.
+ * The sheet and the field lay these parts out differently.
+ */
+function useWriting(
+  { draft, change, empty, onAdd, onError }: Writing,
+  input: React.RefObject<HTMLTextAreaElement | null>,
+) {
+  const picker = useRef<HTMLInputElement>(null);
+  const [attaching, setAttaching] = useState(false);
+  // field-sizing is not in every webview yet.
+  useLayoutEffect(() => {
+    const element = input.current;
+    if (!element) return;
+    element.style.setProperty("height", "0");
+    element.style.setProperty("height", `${element.scrollHeight}px`);
+  });
+  const attach = async (file: File) => {
+    setAttaching(true);
+    try {
+      const attached = await attachments.upload(
+        file,
+        crypto.randomUUID(),
+        () => {},
+      );
+      change({
+        picture: { uri: await attachments.uri(attached.id), name: file.name },
+      });
+    } catch (error) {
+      onError(`Could not add the picture: ${String(error)}`);
+    } finally {
+      setAttaching(false);
+    }
+  };
+  // An add while the picture is on its way would leave the picture behind.
+  const blocked = empty || attaching;
+  return {
+    blocked,
+    textarea: {
+      ref: input,
+      rows: 1,
+      value: draft.text,
+      onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) =>
+        change({ text: event.target.value }),
+      onKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+        if (event.key === "Escape") event.currentTarget.blur();
+        if (
+          event.key !== "Enter" ||
+          event.shiftKey ||
+          event.nativeEvent.isComposing
+        )
+          return;
+        event.preventDefault();
+        if (!blocked) onAdd();
+      },
+      onPaste: (event: React.ClipboardEvent) => {
+        const file = [...event.clipboardData.files].find((item) =>
+          item.type.startsWith("image/"),
+        );
+        if (!file) return;
+        event.preventDefault();
+        void attach(file);
+      },
+    },
+    paperclip: (
+      <>
+        <input
+          ref={picker}
+          type="file"
+          accept="image/*"
+          hidden
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) void attach(file);
+          }}
+        />
+        <IconButton
+          label="Attach an image"
+          tooltipSide="top"
+          type="button"
+          size="icon-compact"
+          onClick={() => picker.current?.click()}
+        >
+          <DesktopIcon name="Paperclip" />
+        </IconButton>
+      </>
+    ),
+  };
+}
+
+function Picture({
+  uri,
+  name,
+  className,
+  remove,
+  onRemove,
+}: {
+  uri: string;
+  name: string;
+  className: string;
+  remove: string;
+  onRemove: () => void;
+}) {
+  const { url } = useInlineImage(uri);
+  return (
+    <span className={className}>
+      {url ? (
+        <img src={url} alt={name || "Image to add"} />
+      ) : (
+        <span>{name}</span>
+      )}
+      <button type="button" aria-label={remove} onClick={onRemove}>
+        <DesktopIcon name="X" size={12} />
+      </button>
+    </span>
+  );
+}
+
+function AddButton({
+  blocked,
+  onAdd,
+}: {
+  blocked: boolean;
+  onAdd: () => void;
+}) {
+  return (
+    <span className="wb-add">
+      <Button size="compact" disabled={blocked} onClick={onAdd}>
+        Add<kbd>↵</kbd>
+      </Button>
+    </span>
+  );
+}
+
+/** The blank sheet on Scratchpad's card. */
+export function Sheet({
+  input,
+  ...writing
+}: Writing & { input: React.RefObject<HTMLTextAreaElement | null> }) {
+  const { blocked, textarea, paperclip } = useWriting(writing, input);
+  const { picture } = writing.draft;
+  return (
+    // The whole sheet is paper to click on.
+    <div
+      className="wb-sheet"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) input.current?.focus();
+      }}
+    >
+      {picture && (
+        <Picture
+          className="wb-pic"
+          {...picture}
+          remove="Remove picture"
+          onRemove={() => writing.change({ picture: null })}
+        />
+      )}
+      <textarea
+        {...textarea}
+        data-note-writer=""
+        aria-label="Write a note"
+        placeholder="What’s on your mind?"
+      />
+      <div className="wb-foot">
+        {paperclip}
+        <AddButton blocked={blocked} onAdd={writing.onAdd} />
+      </div>
+    </div>
+  );
+}
+
+/** The field at the bottom of the open Scratchpad. */
+export function BoardField({
+  input,
+  ...writing
+}: Writing & { input: React.RefObject<HTMLTextAreaElement | null> }) {
+  const { blocked, textarea, paperclip } = useWriting(writing, input);
+  const { picture } = writing.draft;
+  return (
+    <div className="wb-field">
+      {picture && (
+        <Picture
+          className="wb-thumb"
+          {...picture}
+          remove="Remove image"
+          onRemove={() => writing.change({ picture: null })}
+        />
+      )}
+      <textarea
+        {...textarea}
+        data-note-writer=""
+        aria-label="Add a note"
+        placeholder="Add a note…"
+      />
+      {paperclip}
+      <AddButton blocked={blocked} onAdd={writing.onAdd} />
+    </div>
+  );
+}

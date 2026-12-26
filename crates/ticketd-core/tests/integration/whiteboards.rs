@@ -217,3 +217,53 @@ fn two_desktops_share_one_scratchpad_and_review_only_text() {
         "Edited on B"
     );
 }
+
+#[test]
+fn a_note_taken_back_is_gone_on_both_desktops_and_can_come_back() {
+    let mut devices = Devices::new(&["Desk A", "Desk B"]);
+    let note = devices.workspaces[0].create_note("Gift note?").unwrap();
+    settle(&mut devices);
+
+    let request = |withdrawn| WriteRequest::SetNoteWithdrawn {
+        id: note.id.clone(),
+        withdrawn,
+    };
+    devices.workspaces[0]
+        .write(Some("undo-1"), request(true))
+        .unwrap();
+    settle(&mut devices);
+    for workspace in &devices.workspaces {
+        assert!(workspace.board_notes(SCRATCHPAD_BOARD_ID).unwrap().is_empty());
+        assert!(matches!(
+            workspace.show_note(&note.id),
+            Err(Error::NoteNotFound(_))
+        ));
+    }
+
+    devices.workspaces[0]
+        .write(Some("redo-1"), request(false))
+        .unwrap();
+    settle(&mut devices);
+    for workspace in &devices.workspaces {
+        assert_eq!(workspace.show_note(&note.id).unwrap(), note);
+    }
+}
+
+#[test]
+fn scratchpad_cannot_be_renamed_or_trashed() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = workspace(&directory);
+    assert!(matches!(
+        workspace.rename_board(SCRATCHPAD_BOARD_ID, "Notes"),
+        Err(Error::ScratchpadPermanent)
+    ));
+    assert!(matches!(
+        workspace.set_board_trashed(SCRATCHPAD_BOARD_ID, true),
+        Err(Error::ScratchpadPermanent)
+    ));
+    assert_eq!(workspace.boards().unwrap()[0].name, "Scratchpad");
+    assert!(matches!(
+        workspace.set_board_trashed("missing", true),
+        Err(Error::BoardNotFound(_))
+    ));
+}

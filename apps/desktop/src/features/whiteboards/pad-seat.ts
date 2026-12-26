@@ -38,3 +38,16 @@ export function padSeat(
     z,
   };
 }
+
+/**
+ * The same notes at full size, as a narrow pane opens the board: the newest
+ * note's column beside the tools.
+ */
+export function padOpenSeat(notes: readonly Note[]) {
+  const top = notes.length ? Math.min(...notes.map((note) => note.y)) : TOP;
+  return {
+    x: 84 - (notes.at(-1)?.x ?? COLUMNS[0]),
+    y: TOP - top,
+    z: 1,
+  };
+}

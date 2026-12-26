@@ -37,3 +37,18 @@ export const boardNotesRead = read({
     z.array(noteSchema).parse(await invoke("board_notes", { boardId })),
   failure: "load notes",
 });
+
+export const whiteboardApi = {
+  note: async (id: string) =>
+    noteSchema.parse(await invoke("show_note", { id })),
+  /** A note on Scratchpad; repeating a request saves one note. */
+  create: async (body: string, requestId: string) =>
+    noteSchema.parse(await invoke("create_note", { body, requestId })),
+  /** Takes a note back off its board, or returns it: Undo and Redo. */
+  setWithdrawn: async (id: string, withdrawn: boolean) =>
+    void (await invoke("set_note_withdrawn", {
+      id,
+      withdrawn,
+      requestId: crypto.randomUUID(),
+    })),
+};
