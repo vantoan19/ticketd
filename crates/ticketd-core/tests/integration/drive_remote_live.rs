@@ -123,6 +123,9 @@ fn two_devices_exchange_files_through_a_disposable_drive_folder() {
     assert_eq!(second.list(&folder).unwrap().len(), 2);
     println!("attachment: 600001 bytes uploaded in chunks and downloaded intact");
 
+    assert_eq!(second.list_records(&folder).unwrap(), [updated]);
+    println!("records: listed without the attachment");
+
     // Undocumented under drive.file, so this is an observation, not an assertion.
     match first.changed_file_ids(Some(&changes_start)) {
         Ok((ids, _)) => println!(
