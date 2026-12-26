@@ -75,7 +75,7 @@ export function useBoardNotes({
     });
 
   /**
-   * Save `changes` as one step. `saved` is how the notes were before anything
+   * Save `changes` as one step, and say whether they were. `saved` is how the notes were before anything
    * was shown, when a drag has shown them elsewhere since.
    */
   const commit = (
@@ -89,7 +89,10 @@ export function useBoardNotes({
       return note && differs(change, note);
     });
     const ids = changes.map((change) => change.id);
-    if (!real.length) return forget(ids);
+    if (!real.length) {
+      forget(ids);
+      return Promise.resolve(true);
+    }
     show(real);
     const step = {
       kind: "change" as const,
@@ -98,9 +101,11 @@ export function useBoardNotes({
     };
     for (const id of ids)
       pending.current.set(id, (pending.current.get(id) ?? 0) + 1);
-    queue.current = queue.current.then(async () => {
+    const result = queue.current.then(async () => {
+      let saved = false;
       try {
         await whiteboardApi.change([...real]);
+        saved = true;
         undo.did(step, found.get(real[0]!.id)!.board_id);
         await wrote();
       } catch (error) {
@@ -112,13 +117,21 @@ export function useBoardNotes({
         return !left;
       });
       if (done.length) forget(done);
+      return saved;
     });
+    queue.current = result.then(() => {});
+    return result;
   };
 
   /** A new note, as one step to undo. */
-  const add = async (boardId: string, body: string, place: Place) => {
+  const add = async (
+    boardId: string,
+    body: string,
+    place: Place,
+    requestId?: string,
+  ) => {
     try {
-      const note = await whiteboardApi.add(boardId, body, place);
+      const note = await whiteboardApi.add(boardId, body, place, requestId);
       undo.did({ kind: "add", noteIds: [note.id] }, boardId);
       await wrote();
       return note;
