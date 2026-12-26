@@ -166,6 +166,8 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Note** (Whiteboards): A short piece of Markdown, with text or a picture, that lies on exactly one board. Not a Document or an Activity.
 
+**Note link**: The connection from a note to a ticket or Document made from it. The note keeps its text; the link stays through moves, Trash, sync and backup.
+
 ### Ticket sources
 
 **Ticket source**: The system owning a ticket's authoritative record — `ticketd` (**Locally owned ticket**) or an external tracker (**Externally owned ticket**).
