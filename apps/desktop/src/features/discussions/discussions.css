@@ -1007,6 +1007,10 @@ button.discussion-quote:hover {
   cursor: crosshair;
   touch-action: none;
 }
+/* A drag along the edge of a picture can start in the space around it. */
+.attachment-picture-frame .file-regions-picker {
+  inset: -18px;
+}
 .file-regions-box {
   position: absolute;
   box-sizing: border-box;
@@ -1018,6 +1022,21 @@ button.discussion-quote:hover {
 }
 .file-regions-box[data-draft] {
   border-style: dashed;
+}
+/* One spot, marked by a click. */
+.file-regions-box[data-point] {
+  min-width: 12px;
+  min-height: 12px;
+  translate: -50% -50%;
+  border-style: solid;
+  border-radius: 50%;
+}
+.file-regions-box[data-point] .file-regions-pin {
+  top: 50%;
+  left: 50%;
+}
+.file-regions-pin[data-still] {
+  pointer-events: none;
 }
 .file-regions-pin {
   position: absolute;

@@ -101,6 +101,14 @@ function discussion(patch: Partial<Discussion> = {}): Discussion {
   };
 }
 
+/** Gives the picture under the picker a size, which jsdom does not. */
+function onPicture(picker: HTMLElement) {
+  vi.spyOn(picker.parentElement!, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 200, 100),
+  );
+  return picker;
+}
+
 const onViewRevision = vi.fn();
 const onLeave = vi.fn();
 
@@ -214,19 +222,75 @@ describe("File discussions", () => {
     );
   });
 
+  test("a click marks a point, and a drag from outside the picture starts at its edge", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await openPanel(user);
+    await user.click(screen.getByRole("button", { name: "Pick a region" }));
+    const picker = onPicture(screen.getByRole("application"));
+    fireEvent.pointerDown(picker, { clientX: 50, clientY: 50 });
+    fireEvent.pointerUp(picker, { clientX: 52, clientY: 51 });
+    expect(screen.getByTestId("draft-region").dataset["point"]).toBe("");
+
+    await user.click(
+      screen.getByRole("button", { name: "Pick another region" }),
+    );
+    const again = onPicture(screen.getByRole("application"));
+    fireEvent.pointerDown(again, { clientX: -10, clientY: -10 });
+    fireEvent.pointerUp(again, { clientX: 100, clientY: 50 });
+    await user.keyboard("Here");
+    await user.click(screen.getByRole("button", { name: "Comment" }));
+    expect(vi.mocked(discussions.startFile).mock.calls[0]?.[1].locator).toEqual(
+      { kind: "image_region", x: 0, y: 0, width: 5000, height: 5000 },
+    );
+  });
+
+  test("a drag that picks is not also taken to move the page under it", async () => {
+    const user = userEvent.setup();
+    const pan = vi.fn();
+    render(
+      <div onPointerDown={pan}>
+        <Harness />
+      </div>,
+    );
+    await openPanel(user);
+    await user.click(screen.getByRole("button", { name: "Pick a region" }));
+    pan.mockClear();
+    fireEvent.pointerDown(onPicture(screen.getByRole("application")));
+    expect(pan).not.toHaveBeenCalled();
+  });
+
+  test("a pick that was given up leaves no region for the next one", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await openPanel(user);
+    const button = screen.getByRole("button", { name: "Pick a region" });
+    await user.click(button);
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByTestId("draft-region")).toBeTruthy();
+    await user.click(button);
+    expect(screen.queryByTestId("draft-region")).toBeNull();
+    await user.click(button);
+    expect(screen.queryByTestId("draft-region")).toBeNull();
+  });
+
   test("a region is picked by dragging on the picture", async () => {
     const user = userEvent.setup();
     render(<Harness />);
     await openPanel(user);
     await user.click(screen.getByRole("button", { name: "Pick a region" }));
     const picker = screen.getByRole("application");
-    vi.spyOn(picker, "getBoundingClientRect").mockReturnValue(
-      new DOMRect(0, 0, 200, 100),
-    );
+    onPicture(picker);
+    // Nothing is on the picture that the person did not draw.
+    expect(screen.queryByTestId("draft-region")).toBeNull();
     fireEvent.pointerDown(picker, { clientX: 20, clientY: 10 });
     fireEvent.pointerMove(picker, { clientX: 120, clientY: 60 });
     fireEvent.pointerUp(picker, { clientX: 120, clientY: 60 });
-    await user.type(screen.getByLabelText("New comment"), "Here");
+    // The words come next, so they go straight to the comment.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByLabelText("New comment")),
+    );
+    await user.keyboard("Here");
     await user.click(screen.getByRole("button", { name: "Comment" }));
 
     expect(vi.mocked(discussions.startFile).mock.calls[0]?.[1].locator).toEqual(

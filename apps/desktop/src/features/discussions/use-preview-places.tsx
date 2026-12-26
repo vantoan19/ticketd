@@ -15,6 +15,7 @@ import { currentMs, seekTo, type MediaPlacing } from "./media-player";
 import { formatTime, type TimeSpan } from "./media-time";
 import { useSteady } from "@/lib/steady";
 import { placeName } from "./place-words";
+import { PickHint } from "./PickHint";
 import { RegionLayer } from "./RegionLayer";
 import type { Region } from "./region";
 import { TimePicker } from "./TimePicker";
@@ -162,7 +163,8 @@ export function usePreviewPlaces({
                 pins={pins}
                 active={active}
                 onPin={onPin}
-                picking={picking && current}
+                picking={picking}
+                focused={current}
                 draft={
                   draft?.kind === "pdf_region" && draft.page === page
                     ? rect(draft)
@@ -265,6 +267,7 @@ export function usePreviewPlaces({
           Enter. Escape cancels.
         </p>
       )}
+      {picking && kind === "pdf" && <PickHint />}
       {status}
     </>
   );

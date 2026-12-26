@@ -130,6 +130,10 @@ test("a PDF region picked by keyboard is sent with its page and words", async ()
   const excerpt = vi.fn().mockResolvedValue("Words there");
   act(() => pdf!.onReader({ excerpt }));
   await user.click(screen.getByRole("button", { name: "Pick a region" }));
+  // The first Enter shows the region it would pick.
+  expect(screen.queryByTestId("draft-region")).toBeNull();
+  await user.keyboard("{Enter}");
+  expect(screen.getByTestId("draft-region")).toBeTruthy();
   await user.keyboard("{Enter}");
   expect(await screen.findByText("“Words there”")).toBeTruthy();
   await user.type(screen.getByLabelText("New comment"), "Why?");

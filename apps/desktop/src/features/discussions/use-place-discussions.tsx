@@ -19,6 +19,7 @@ import { type PanelView } from "./DiscussionPanel";
 import { unlessSent, useKept } from "./kept";
 import { NewDiscussion } from "./NewDiscussion";
 import type { PanelChrome, Quote } from "./PanelShell";
+import { PickHint } from "./PickHint";
 import { placeName, placeWords } from "./place-words";
 import { useReferences, withReferences, type Reference } from "./references";
 import { RegionLayer, type Pin } from "./RegionLayer";
@@ -29,6 +30,11 @@ import "./discussions.css";
 import "./hosts.css";
 
 export const WHOLE: FileLocator = { kind: "whole" };
+const PICKED = new Set<FileLocator["kind"]>([
+  "image_region",
+  "pdf_region",
+  "html_passage",
+]);
 
 export type PlaceSubject = {
   /** The record the discussions are on; null while there is none to discuss. */
@@ -139,9 +145,15 @@ export function usePlaceDiscussions({
   } | null>(`place:${subject.keptKey}`, null);
   const stale = place !== null && place.on !== shown;
   const drafted = place && !stale ? place.locator : null;
+  /** Set until the box for the words has taken the focus from the picker. */
+  const toWords = useRef(false);
   const setDrafted = (locator: FileLocator | null) => {
     if (locator && subject.takePlace?.(locator)) return;
     setPlace(locator && { on: shown, locator });
+    // A time is typed in the panel, so only a place picked on the preview moves on.
+    // Removing one takes its button away, and the focus with it.
+    const kind = (locator ?? drafted)?.kind;
+    toWords.current = kind !== undefined && PICKED.has(kind);
     // A new place is for a new comment, unless a discussion is waiting to move there.
     if (locator && !(current && moved(current))) setView("new");
   };
@@ -301,6 +313,7 @@ export function usePlaceDiscussions({
       quotedFrom={subject.quotedFrom}
       value={draft}
       onChange={setDraft}
+      takeWordsRef={toWords}
       onComment={start}
       onAsk={ask}
       contextSlot={contextSlot}
@@ -337,13 +350,14 @@ export function usePlaceDiscussions({
             <IconButton
               label="Comment on the whole File instead"
               size="icon-control"
-              onClick={() => setPlace(null)}
+              onClick={() => setDrafted(null)}
             >
               <DesktopIcon name="X" />
             </IconButton>
           )}
         </div>
       )}
+      {picture && picking && <PickHint />}
     </AskComposer>
   );
 

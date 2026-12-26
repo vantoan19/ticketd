@@ -4,11 +4,13 @@
  */
 import {
   useCallback,
+  useEffect,
   useRef,
   useState,
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -89,8 +91,11 @@ export function AskComposer({
   blocked = false,
   about = { title: "The quoted words" },
   compact = false,
+  takeWordsRef,
   children,
 }: {
+  /** Set by whoever wants the words written next; cleared once the box has the focus. */
+  takeWordsRef?: RefObject<boolean>;
   /** The box beside an Artifact: what goes with the words is behind one icon. */
   compact?: boolean;
   /** What "Context" names as the source. */
@@ -166,6 +171,11 @@ export function AskComposer({
 
   const [picking, setPicking] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (!takeWordsRef?.current || !box.current) return;
+    takeWordsRef.current = false;
+    box.current.focus();
+  });
   /** The list goes back to the words when opened from them, or once it has chosen. */
   const toWords = useRef(false);
   const [busy, setBusy] = useState(false);
