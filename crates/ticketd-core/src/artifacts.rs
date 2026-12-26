@@ -445,12 +445,25 @@ impl Staged {
     }
 }
 
+/// [`protected_payloads`] where all its tables exist. A sync run asks for them several times
+/// for every File, and `table_exists` searches the whole schema each time.
+pub(crate) const PROTECTED_PAYLOADS: &str = concat!(
+    "SELECT payload_id FROM artifact_members WHERE attachment_id=?1 AND version_id NOT IN (",
+    release::released_versions!(),
+    ") UNION ALL SELECT payload_id FROM artifact_attempt_files WHERE attachment_id=?1"
+);
+
 /// Payloads of this File that some Artifact version opens. Saving, expiry and reclaim
 /// must keep them.
 pub(crate) fn protected_payloads(
     connection: &Connection,
     attachment_id: &str,
 ) -> Result<BTreeSet<String>, Error> {
+    if let Ok(mut statement) = connection.prepare_cached(PROTECTED_PAYLOADS) {
+        return Ok(statement
+            .query_map([attachment_id], |row| row.get(0))?
+            .collect::<Result<_, _>>()?);
+    }
     // Numbered migrations read File history before this module's table exists.
     if !backup::table_exists(connection, "artifact_members")? {
         return Ok(BTreeSet::new());
