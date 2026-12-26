@@ -8,12 +8,18 @@ import { whiteboardApi, type NoteChange } from "./api";
 export type Step =
   | { kind: "add"; noteIds: string[] }
   | { kind: "remove"; noteIds: string[] }
-  | { kind: "change"; before: NoteChange[]; after: NoteChange[] };
+  | { kind: "change"; before: NoteChange[]; after: NoteChange[] }
+  | { kind: "trash"; noteIds: string[]; trashed: boolean }
+  | { kind: "trash-board"; boardId: string; trashed: boolean };
 
 /** Takes a step back (`undo`) or does it again. */
 async function apply(step: Step, undo: boolean) {
   if (step.kind === "change")
     return void (await whiteboardApi.change(undo ? step.before : step.after));
+  if (step.kind === "trash")
+    return whiteboardApi.setNotesTrashed(step.noteIds, step.trashed !== undo);
+  if (step.kind === "trash-board")
+    return whiteboardApi.setBoardTrashed(step.boardId, step.trashed !== undo);
   for (const id of step.noteIds)
     await whiteboardApi.setWithdrawn(id, (step.kind === "add") === undo);
 }

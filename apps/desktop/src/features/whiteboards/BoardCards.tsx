@@ -21,6 +21,7 @@ type CardActions = {
   onOpen: (boardId: string) => void;
   onRename: (boardId: string) => void;
   onCopy: (boardId: string, name: string) => void;
+  onTrash: (boardId: string, name: string) => void;
 };
 
 /** Named boards under Scratchpad, each a small drawing of its own layout. */
@@ -79,6 +80,7 @@ function BoardCard({
   onOpen,
   onRename,
   onCopy,
+  onTrash,
 }: CardActions & { preview: BoardPreview; width: number }) {
   const { board, count } = preview;
   const { heights, measure } = useHeights(preview.notes);
@@ -88,6 +90,7 @@ function BoardCard({
       onOpen={open}
       onRename={() => onRename(board.id)}
       onCopy={() => onCopy(board.id, board.name)}
+      onTrash={() => onTrash(board.id, board.name)}
     />
   );
   const notes = `${count} ${count === 1 ? "note" : "notes"}`;
