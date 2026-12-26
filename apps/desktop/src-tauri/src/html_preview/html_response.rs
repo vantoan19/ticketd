@@ -8,7 +8,7 @@ const HTML_CSP: &str = concat!(
     "sandbox allow-scripts allow-same-origin allow-forms allow-modals; ",
 );
 
-/// A Design runs from its own version and reaches no other host (ADR 0061).
+/// A Design runs from its own version and reaches no other host (ADR 0066).
 const DESIGN_CSP: &str = concat!(
     "default-src 'self' data: blob:; ",
     "script-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; ",

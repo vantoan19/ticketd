@@ -6,7 +6,7 @@ import type {
   QueueEditSave,
   QueueEditStatus,
 } from "@/features/chats/client";
-import type { Pick as HarnessPick } from "@/features/chats/harness-pick";
+import type { Pick as HarnessPick } from "@/features/chats/harness-selection";
 import { clearQuoteDrafts, type Quote } from "@/features/chats/quotes";
 import type { FailureDescription } from "@/lib/api/describe-failure";
 import {

@@ -7,8 +7,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(test)]
+use crate::install::LaunchEnvironment;
 use crate::install::Version;
-pub(super) use crate::install::{LaunchEnvironment, Os, parse_version};
+pub(super) use crate::install::{Os, parse_version};
 use crate::{Capabilities, Capability, SteeringBehavior};
 
 /// The oldest Codex this adapter supports. 0.162.x cannot start its Windows sandbox
@@ -18,43 +20,12 @@ use crate::{Capabilities, Capability, SteeringBehavior};
 pub(super) const MINIMUM_VERSION: Version = (0, 163, 0);
 
 /// Where Codex may be, most specific first: `PATH` in order, then known locations.
+#[cfg(test)]
 pub(super) fn candidates(os: Os, environment: &LaunchEnvironment) -> Vec<PathBuf> {
-    let names: &[&str] = match os {
-        // The npm package installs a `.cmd` shim.
-        Os::Windows => &["codex.exe", "codex.cmd"],
-        Os::Mac | Os::Linux => &["codex"],
-    };
-    let home = |relative: &str| environment.home.as_ref().map(|home| home.join(relative));
-    // ponytail: version-manager folders (nvm, fnm, volta) are not searched; a user
-    // with such a setup selects the executable explicitly. Add them on demand.
-    let known: Vec<Option<PathBuf>> = match os {
-        Os::Windows => vec![
-            environment
-                .local_app_data
-                .as_ref()
-                .map(|data| data.join("Programs/OpenAI/Codex/bin")),
-            environment
-                .roaming_app_data
-                .as_ref()
-                .map(|data| data.join("npm")),
-        ],
-        Os::Mac => vec![
-            Some(PathBuf::from("/opt/homebrew/bin")),
-            Some(PathBuf::from("/usr/local/bin")),
-            home(".local/bin"),
-            home(".npm-global/bin"),
-        ],
-        Os::Linux => vec![
-            home(".local/bin"),
-            home(".npm-global/bin"),
-            Some(PathBuf::from("/usr/local/bin")),
-            Some(PathBuf::from("/usr/bin")),
-            Some(PathBuf::from("/home/linuxbrew/.linuxbrew/bin")),
-        ],
-    };
-    environment.candidates(names, known)
+    crate::cli::candidates_for(crate::cli::HarnessBinary::Codex, os, None, environment)
 }
 
+#[cfg(test)]
 pub(super) fn locate(
     os: Os,
     environment: &LaunchEnvironment,
@@ -99,15 +70,8 @@ pub(super) fn worktree_executable(
             "Choose Codex’s native executable to start in a worktree. ticketd cannot track the app-server through this launcher.",
         );
     };
-    let (platform, triple) = match (os, arch) {
-        (Os::Windows, "x86_64") => ("win32-x64", "x86_64-pc-windows-msvc"),
-        (Os::Windows, "aarch64") => ("win32-arm64", "aarch64-pc-windows-msvc"),
-        (Os::Mac, "x86_64") => ("darwin-x64", "x86_64-apple-darwin"),
-        (Os::Mac, "aarch64") => ("darwin-arm64", "aarch64-apple-darwin"),
-        (Os::Linux, "x86_64") => ("linux-x64", "x86_64-unknown-linux-musl"),
-        (Os::Linux, "aarch64") => ("linux-arm64", "aarch64-unknown-linux-musl"),
-        _ => return Err("Choose a native Codex executable for this platform."),
-    };
+    let (platform, triple) =
+        platform_triple(os, arch).ok_or("Choose a native Codex executable for this platform.")?;
     let platform_package = format!("codex-{platform}");
     let bundled = package.join(triple_path(os, triple));
     let native = [
@@ -148,7 +112,19 @@ fn native_unix_binary(path: &Path, os: Os) -> bool {
     }
 }
 
-fn triple_path(os: Os, triple: &str) -> PathBuf {
+pub(crate) fn platform_triple(os: Os, arch: &str) -> Option<(&'static str, &'static str)> {
+    match (os, arch) {
+        (Os::Windows, "x86_64") => Some(("win32-x64", "x86_64-pc-windows-msvc")),
+        (Os::Windows, "aarch64") => Some(("win32-arm64", "aarch64-pc-windows-msvc")),
+        (Os::Mac, "x86_64") => Some(("darwin-x64", "x86_64-apple-darwin")),
+        (Os::Mac, "aarch64") => Some(("darwin-arm64", "aarch64-apple-darwin")),
+        (Os::Linux, "x86_64") => Some(("linux-x64", "x86_64-unknown-linux-musl")),
+        (Os::Linux, "aarch64") => Some(("linux-arm64", "aarch64-unknown-linux-musl")),
+        _ => None,
+    }
+}
+
+pub(crate) fn triple_path(os: Os, triple: &str) -> PathBuf {
     let binary = if os == Os::Windows {
         "codex.exe"
     } else {
@@ -157,9 +133,14 @@ fn triple_path(os: Os, triple: &str) -> PathBuf {
     Path::new("vendor").join(triple).join("bin").join(binary)
 }
 
-fn windows_npm_package(launcher: &Path) -> Option<PathBuf> {
+pub(crate) fn windows_npm_package(launcher: &Path) -> Option<PathBuf> {
     let directory = launcher.parent()?;
+    let meta = fs::metadata(launcher).ok()?;
+    if meta.len() > crate::cli::MAX_SHIM_BYTES {
+        return None;
+    }
     let shim = fs::read_to_string(launcher).ok()?;
+    let normalized = shim.replace('/', "\\").to_ascii_lowercase();
     for (script, package) in [
         (
             r"\node_modules\@openai\codex\bin\codex.js",
@@ -170,7 +151,7 @@ fn windows_npm_package(launcher: &Path) -> Option<PathBuf> {
             directory.join("../@openai/codex"),
         ),
     ] {
-        if shim.contains(script) && package.join("bin/codex.js").is_file() {
+        if normalized.contains(script) && package.join("bin/codex.js").is_file() {
             return package.canonicalize().ok();
         }
     }
@@ -263,8 +244,10 @@ mod tests {
             vec![
                 PathBuf::from("L/Programs/OpenAI/Codex/bin/codex.exe"),
                 PathBuf::from("L/Programs/OpenAI/Codex/bin/codex.cmd"),
+                PathBuf::from("L/Programs/OpenAI/Codex/bin/codex.bat"),
                 PathBuf::from("R/npm/codex.exe"),
                 PathBuf::from("R/npm/codex.cmd"),
+                PathBuf::from("R/npm/codex.bat"),
             ]
         );
     }

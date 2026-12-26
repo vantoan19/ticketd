@@ -169,6 +169,8 @@ pub struct HarnessDescriptor {
     pub sync_status_mark_id: Option<&'static str>,
     /// The adapter can read account usage outside a Chat.
     pub supports_usage: bool,
+    /// The adapter supports device-local named account profiles.
+    pub supports_profiles: bool,
     pub resume: ResumePolicy,
     pub unattended: UnattendedSupport,
     pub permissions: &'static [PermissionChoice],
@@ -232,6 +234,8 @@ pub struct SubAgentSupport {
     /// Where the key is inside the variable's value when that is JSON, as the object keys
     /// to follow (Antigravity: `tool`, `toolCall`, `id`). Empty: the value is the key.
     pub call_key_path: &'static [&'static str],
+    /// Tool names that launch a sub-agent, shown as a sub-agent row while still running.
+    pub launch_tool_names: &'static [&'static str],
 }
 
 pub static CLAUDE_CODE: HarnessDescriptor = HarnessDescriptor {
@@ -247,6 +251,7 @@ pub static CLAUDE_CODE: HarnessDescriptor = HarnessDescriptor {
     mark_id: "claude-code",
     sync_status_mark_id: None,
     supports_usage: true,
+    supports_profiles: false,
     resume: ResumePolicy::NativeOrReplay,
     unattended: UnattendedSupport::Supported(UnattendedCapabilities {
         commands: CommandControl::AllowlistOrAny,
@@ -310,6 +315,7 @@ pub static CLAUDE_CODE: HarnessDescriptor = HarnessDescriptor {
         // credited by commit order.
         call_variable: None,
         call_key_path: &[],
+        launch_tool_names: &["Agent", "Task"],
     },
     // Claude Code names each task's output file and stops one through the SDK's `stopTask`.
     background_tasks: BackgroundTaskSupport {
@@ -336,6 +342,7 @@ pub static CODEX: HarnessDescriptor = HarnessDescriptor {
     mark_id: "codex",
     sync_status_mark_id: Some("openai"),
     supports_usage: true,
+    supports_profiles: true,
     resume: ResumePolicy::NativeOrReplay,
     unattended: UnattendedSupport::Supported(UnattendedCapabilities {
         commands: CommandControl::OffOrAny,
@@ -385,6 +392,7 @@ pub static CODEX: HarnessDescriptor = HarnessDescriptor {
         wake: true,
         call_variable: Some("CODEX_TOOL_CALL_ID"),
         call_key_path: &[],
+        launch_tool_names: &[],
     },
     // Codex streams command output over RPC and stops one terminal; it has no output file.
     background_tasks: BackgroundTaskSupport {
@@ -409,7 +417,8 @@ pub static ANTIGRAVITY: HarnessDescriptor = HarnessDescriptor {
     editing_agent_aliases: &["antigravity", "agy"],
     mark_id: "antigravity",
     sync_status_mark_id: Some("terminal"),
-    supports_usage: false,
+    supports_usage: true,
+    supports_profiles: false,
     resume: ResumePolicy::NativeOnly,
     unattended: UnattendedSupport::Unsupported {
         reason: "Antigravity is available only for Chats you drive.",
@@ -480,6 +489,7 @@ pub static ANTIGRAVITY: HarnessDescriptor = HarnessDescriptor {
         // runs the command (the ID a sub-agent's Step has after its `<childId>:` prefix).
         call_variable: Some("ANTIGRAVITY_SOURCE_METADATA"),
         call_key_path: &["tool", "toolCall", "id"],
+        launch_tool_names: &[],
     },
     // Antigravity streams `rawOutput`; `session/cancel` ends everything, so no stop for one.
     background_tasks: BackgroundTaskSupport {
@@ -598,12 +608,12 @@ mod tests {
                 support.wake,
             )
         };
-        let declared = |key: &str| &descriptor(key).expect("a harness").sub_agents;
-
         // Claude Code reports everything, stops a background sub-agent through the SDK, and
         // resumes the main agent by itself, so ticketd never wakes it; its commands carry
         // no per-call key.
-        let claude = declared("claude-code");
+        let claude_desc = descriptor("claude-code").expect("a harness");
+        assert!(!claude_desc.supports_profiles);
+        let claude = &claude_desc.sub_agents;
         assert!(claude.usage);
         assert!(!claude.direct_message);
         assert_eq!(
@@ -614,10 +624,13 @@ mod tests {
             (claude.call_variable, claude.call_key_path),
             (None, &[][..])
         );
+        assert_eq!(claude.launch_tool_names, &["Agent", "Task"]);
 
         // Codex does not say what a child was asked or its reasoning, cannot resume a lost
         // one, never resumes an idle main agent (ticketd wakes it), and names the command.
-        let codex = declared("codex");
+        let codex_desc = descriptor("codex").expect("a harness");
+        assert!(codex_desc.supports_profiles);
+        let codex = &codex_desc.sub_agents;
         assert!(codex.usage);
         assert!(codex.direct_message);
         assert_eq!(
@@ -628,11 +641,14 @@ mod tests {
             (codex.call_variable, codex.call_key_path),
             (Some("CODEX_TOOL_CALL_ID"), &[][..])
         );
+        assert!(codex.launch_tool_names.is_empty());
 
         // Antigravity reports a sub-agent's brief, messages, reasoning, model, and end state
         // via bounded local `brain/` observation, cannot stop or resume one alone, and uses a
         // JSON call key.
-        let antigravity = declared("antigravity");
+        let antigravity_desc = descriptor("antigravity").expect("a harness");
+        assert!(!antigravity_desc.supports_profiles);
+        let antigravity = &antigravity_desc.sub_agents;
         assert!(!antigravity.usage);
         assert!(!antigravity.direct_message);
         assert_eq!(
@@ -646,6 +662,7 @@ mod tests {
                 &["tool", "toolCall", "id"][..]
             )
         );
+        assert!(antigravity.launch_tool_names.is_empty());
     }
 
     /// What each harness declares of its background tasks (ADR 0022): a view offers only

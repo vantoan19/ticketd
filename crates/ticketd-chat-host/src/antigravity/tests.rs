@@ -45,7 +45,7 @@ async fn inspection_disables_auto_updates_for_its_version_probe() {
     const CHILD: &str = "TICKETD_TEST_ANTIGRAVITY_VERSION_PROBE";
     const TEST: &str = "antigravity::tests::inspection_disables_auto_updates_for_its_version_probe";
     if std::env::var_os(CHILD).is_some() {
-        let inspection = super::Antigravity.inspect().await;
+        let inspection = super::Antigravity::default().inspect().await;
         assert!(
             matches!(
                 &inspection,
@@ -62,7 +62,7 @@ async fn inspection_disables_auto_updates_for_its_version_probe() {
     fs::write(
         &executable,
         "#!/bin/sh\n[ \"$1\" = --version ] || exit 2\n\
-         [ \"$AGY_CLI_DISABLE_AUTO_UPDATE\" = 1 ] || exit 3\n\
+         [ \"$AGY_CLI_DISABLE_AUTO_UPDATE\" = true ] || exit 3\n\
          [ \"$TICKETD_TEST_ANTIGRAVITY_VERSION_PROBE\" = inherited ] || exit 4\n\
          printf 'agy 1.5.15\\n'\n",
     )
@@ -102,21 +102,16 @@ async fn inspection_rejects_oversized_version_output_on_either_stream() {
         let directory = PathBuf::from(directory);
         let stdout = directory.join("stdout");
         let stderr = directory.join("stderr");
+        // Probe oversized outputs before the valid case: failed probes are never cached
+        // by the shared Locator, whereas a valid probe would cache the unchanged script.
         let mut version = b"agy 1.5.15\n".to_vec();
-        version.resize(BUDGET, b' ');
+        version.resize(BUDGET + 1, b' ');
         fs::write(&stdout, &version).unwrap();
         fs::write(&stderr, vec![b' '; BUDGET]).unwrap();
-        assert!(matches!(
-            super::Antigravity.inspect().await,
-            Inspection::Installed { version: Some(version), .. } if version == "agy 1.5.15"
-        ));
-
-        version.push(b' ');
-        fs::write(&stdout, &version).unwrap();
-        let oversized_stdout = super::Antigravity.inspect().await;
+        let oversized_stdout = super::Antigravity::default().inspect().await;
         fs::write(&stdout, b"agy 1.5.15\n").unwrap();
         fs::write(&stderr, vec![b' '; BUDGET + 1]).unwrap();
-        let oversized_stderr = super::Antigravity.inspect().await;
+        let oversized_stderr = super::Antigravity::default().inspect().await;
         assert_eq!(
             [oversized_stdout, oversized_stderr].map(|inspection| matches!(
                 inspection,
@@ -125,6 +120,14 @@ async fn inspection_rejects_oversized_version_output_on_either_stream() {
             [true, true],
             "both streams must reject a byte beyond the budget"
         );
+
+        version.truncate(BUDGET);
+        fs::write(&stdout, &version).unwrap();
+        fs::write(&stderr, vec![b' '; BUDGET]).unwrap();
+        assert!(matches!(
+            super::Antigravity::default().inspect().await,
+            Inspection::Installed { version: Some(version), .. } if version == "agy 1.5.15"
+        ));
         return;
     }
 
@@ -174,20 +177,20 @@ async fn inspection_skips_non_executable_candidates_and_probes_first_executable(
         let first = directory.join("first/agy");
         let second = directory.join("second/agy");
         let fallback = directory.join(".local/bin/agy");
-        let inspection = super::Antigravity.inspect().await;
+        let inspection = super::Antigravity::default().inspect().await;
         assert!(
             matches!(&inspection, Inspection::Installed { executable, .. } if executable == &second),
             "{inspection:?}"
         );
         write_version(&first, "1.5.1", 0o700);
-        let inspection = super::Antigravity.inspect().await;
+        let inspection = super::Antigravity::default().inspect().await;
         assert!(
             matches!(&inspection, Inspection::Incompatible { executable, .. } if executable == &first),
             "{inspection:?}"
         );
         fs::set_permissions(&first, Permissions::from_mode(0o600)).unwrap();
         fs::remove_file(second).unwrap();
-        let inspection = super::Antigravity.inspect().await;
+        let inspection = super::Antigravity::default().inspect().await;
         assert!(
             matches!(&inspection, Inspection::Installed { executable, .. } if executable == &fallback),
             "{inspection:?}"
@@ -2605,122 +2608,9 @@ async fn stop_notifies_antigravity_and_cancels_its_unanswered_permission() {
     close(opened, peer).await;
 }
 
-#[tokio::test]
-async fn login_probe_distinguishes_signed_in_signed_out_and_unknown() {
-    use crate::LoginState;
-
-    let init_with_list = json!({
-        "protocolVersion": 1,
-        "agentCapabilities": {
-            "sessionCapabilities": { "list": {} }
-        }
-    });
-
-    // Signed in: initialize advertises session/list and session/list succeeds.
-    {
-        let (mut peer, io) = pipes();
-        let probe = runtime::probe_login(io);
-        let (login, ()) = tokio::join!(probe, async {
-            let init = peer.written().await;
-            assert_eq!(init["method"], "initialize");
-            send(
-                &mut peer,
-                &json!({"jsonrpc": "2.0", "id": init["id"], "result": init_with_list}),
-            )
-            .await;
-            let list = peer.written().await;
-            assert_eq!(list["method"], "session/list");
-            send(
-                &mut peer,
-                &json!({"jsonrpc": "2.0", "id": list["id"], "result": {"sessions": []}}),
-            )
-            .await;
-            assert!(peer.stdin_closed().await);
-            peer.exit(0);
-        });
-        assert_eq!(login, LoginState::SignedIn);
-    }
-
-    // Signed out: session/list returns ACP -32000 "Authentication required".
-    {
-        let (mut peer, io) = pipes();
-        let probe = runtime::probe_login(io);
-        let (login, ()) = tokio::join!(probe, async {
-            let init = peer.written().await;
-            send(
-                &mut peer,
-                &json!({"jsonrpc": "2.0", "id": init["id"], "result": init_with_list}),
-            )
-            .await;
-            let list = peer.written().await;
-            assert_eq!(list["method"], "session/list");
-            send(
-                &mut peer,
-                &json!({
-                    "jsonrpc": "2.0",
-                    "id": list["id"],
-                    "error": {"code": -32000, "message": "Authentication required"}
-                }),
-            )
-            .await;
-            assert!(peer.stdin_closed().await);
-            peer.exit(0);
-        });
-        assert_eq!(login, LoginState::SignedOut);
-    }
-
-    // Older ACP without session/list capability stays Unknown without sending session/list.
-    {
-        let (mut peer, io) = pipes();
-        let probe = runtime::probe_login(io);
-        let (login, ()) = tokio::join!(probe, async {
-            let init = peer.written().await;
-            send(
-                &mut peer,
-                &json!({
-                    "jsonrpc": "2.0",
-                    "id": init["id"],
-                    "result": { "protocolVersion": 1, "agentCapabilities": {} }
-                }),
-            )
-            .await;
-            assert!(peer.stdin_closed().await);
-            peer.exit(0);
-        });
-        assert_eq!(login, LoginState::Unknown);
-    }
-
-    // Non-auth RPC error stays Unknown.
-    {
-        let (mut peer, io) = pipes();
-        let probe = runtime::probe_login(io);
-        let (login, ()) = tokio::join!(probe, async {
-            let init = peer.written().await;
-            send(
-                &mut peer,
-                &json!({"jsonrpc": "2.0", "id": init["id"], "result": init_with_list}),
-            )
-            .await;
-            let list = peer.written().await;
-            send(
-                &mut peer,
-                &json!({
-                    "jsonrpc": "2.0",
-                    "id": list["id"],
-                    "error": {"code": -32603, "message": "Internal error"}
-                }),
-            )
-            .await;
-            assert!(peer.stdin_closed().await);
-            peer.exit(0);
-        });
-        assert_eq!(login, LoginState::Unknown);
-    }
-}
-
 #[cfg(unix)]
 #[tokio::test]
-async fn inspection_probes_login_over_acp_with_auto_update_disabled_and_options_skips_it() {
+async fn inspection_probes_login_via_cli_status_with_auto_update_disabled_and_options_skips_it() {
     use std::fs::{self, Permissions};
     use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
@@ -2728,10 +2618,10 @@ async fn inspection_probes_login_over_acp_with_auto_update_disabled_and_options_
     use crate::{HarnessAdapter, Inspection, LoginState};
 
     const CHILD: &str = "TICKETD_TEST_ANTIGRAVITY_LOGIN_PROBE";
-    const TEST: &str = "antigravity::tests::inspection_probes_login_over_acp_with_auto_update_disabled_and_options_skips_it";
+    const TEST: &str = "antigravity::tests::inspection_probes_login_via_cli_status_with_auto_update_disabled_and_options_skips_it";
     if let Some(marker) = std::env::var_os(CHILD) {
         let marker = PathBuf::from(marker);
-        let inspection = super::Antigravity.inspect().await;
+        let inspection = super::Antigravity::default().inspect().await;
         assert!(
             matches!(
                 &inspection,
@@ -2739,45 +2629,48 @@ async fn inspection_probes_login_over_acp_with_auto_update_disabled_and_options_
                     version: Some(version),
                     login: LoginState::SignedIn,
                     ..
-                } if version == "1.5.20"
+                } if version == "1.5.22"
             ),
             "{inspection:?}"
         );
-        let acp_calls_before_options = fs::read_to_string(&marker).unwrap_or_default();
-        assert_eq!(acp_calls_before_options, "acp\n");
+        assert_eq!(fs::read_to_string(&marker).unwrap_or_default(), "status\n");
 
-        let options = super::Antigravity.options().await.unwrap();
+        let adapter = super::Antigravity::default();
+        let options = adapter.options().await.unwrap();
         assert_eq!(options.models.len(), 1);
-        assert_eq!(fs::read_to_string(&marker).unwrap_or_default(), "acp\n");
+        let again = adapter.options().await.unwrap();
+        assert_eq!(again.models, options.models);
+        assert_eq!(
+            fs::read_to_string(&marker).unwrap_or_default(),
+            "status\nmodels\n",
+            "options() must skip login --status, avoid acp, and cache agy models per version"
+        );
         return;
     }
 
     let directory = tempfile::tempdir().unwrap();
     let executable = directory.path().join("agy");
-    let marker = directory.path().join("acp-calls");
+    let marker = directory.path().join("calls");
     fs::write(
         &executable,
         r#"#!/bin/sh
-[ "$AGY_CLI_DISABLE_AUTO_UPDATE" = 1 ] || exit 3
+[ "$AGY_CLI_DISABLE_AUTO_UPDATE" = true ] || exit 3
 case "$1" in
   --version)
-    printf '1.5.20\n'
+    printf '1.5.22\n'
+    ;;
+  login)
+    [ "$2" = --status ] || exit 2
+    printf 'status\n' >> "$TICKETD_TEST_ANTIGRAVITY_LOGIN_PROBE"
+    printf 'Signed in as user@example.test (Google OAuth).\n'
     ;;
   models)
+    printf 'models\n' >> "$TICKETD_TEST_ANTIGRAVITY_LOGIN_PROBE"
     printf 'gemini-4-neon-high  Gemini 4 Neon (High)\n'
     ;;
   acp)
     printf 'acp\n' >> "$TICKETD_TEST_ANTIGRAVITY_LOGIN_PROBE"
-    while IFS= read -r line; do
-      case "$line" in
-        *'"method":"initialize"'*)
-          printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"list":{}}}}}\n'
-          ;;
-        *'"method":"session/list"'*)
-          printf '{"jsonrpc":"2.0","id":2,"result":{"sessions":[]}}\n'
-          ;;
-      esac
-    done
+    exit 9
     ;;
   *)
     exit 2
@@ -2802,59 +2695,6 @@ esac
         "{stdout}\n{}",
         String::from_utf8_lossy(&output.stderr),
     );
-}
-
-#[tokio::test(start_paused = true)]
-async fn cancelling_login_probe_closes_stdin_and_kills_a_hanging_child() {
-    use std::sync::Arc;
-    use tokio::io::{AsyncBufReadExt, BufReader, duplex};
-    use tokio::sync::Notify;
-
-    use crate::ADAPTER_CLOSE_TIMEOUT;
-    use crate::stdio::{ChildProcess, Io};
-
-    struct HangingChild(Arc<Notify>);
-
-    #[async_trait::async_trait]
-    impl ChildProcess for HangingChild {
-        async fn wait(&mut self) -> std::io::Result<Option<i32>> {
-            std::future::pending().await
-        }
-
-        async fn kill(&mut self) {
-            self.0.notify_one();
-        }
-    }
-
-    let killed = Arc::new(Notify::new());
-    let (stdin, from_adapter) = duplex(64 * 1024);
-    let (_keep_stdout_open, stdout) = duplex(64 * 1024);
-    let io = Io {
-        stdin: Box::new(stdin),
-        stdout: Box::new(stdout),
-        stderr: None,
-        child: Box::new(HangingChild(Arc::clone(&killed))),
-    };
-
-    let mut from_adapter = BufReader::new(from_adapter);
-    let probe = Box::pin(runtime::probe_login(io));
-    let mut line = String::new();
-    tokio::select! {
-        _ = probe => panic!("probe should wait for initialize reply"),
-        read = from_adapter.read_line(&mut line) => {
-            assert!(read.unwrap() > 0, "initialize frame was sent");
-        }
-    }
-
-    // Dropping the probe future cancels it; stdin closes and the hanging child is killed.
-    line.clear();
-    assert_eq!(from_adapter.read_line(&mut line).await.unwrap(), 0);
-    tokio::time::timeout(
-        ADAPTER_CLOSE_TIMEOUT + Duration::from_secs(1),
-        killed.notified(),
-    )
-    .await
-    .expect("hanging child should be killed after probe cancellation");
 }
 
 #[tokio::test]

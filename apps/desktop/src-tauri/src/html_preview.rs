@@ -59,7 +59,7 @@ struct CheckedEntry {
 enum Network {
     /// Attachment reports may use hosted fonts and libraries (ADR 0040).
     Https,
-    /// A Design is its version's files and nothing else (ADR 0061).
+    /// A Design is its version's files and nothing else (ADR 0066).
     None,
 }
 

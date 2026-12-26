@@ -29,5 +29,5 @@ activity when an attempt is read, so no timer has to run.
 - Readers of versions need no new condition. An attempt ID given where a version is
   wanted is refused by name.
 - A preview of an attempt authorizes exactly the members delivered when it opens
-  (ADR 0061); a later screen needs a new session.
+  (ADR 0066); a later screen needs a new session.
 - An attempt cannot be continued on another desktop.

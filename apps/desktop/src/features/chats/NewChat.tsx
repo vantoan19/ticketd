@@ -1,20 +1,27 @@
 import { linksOf } from "@/features/chats/composer-mentions";
-import type { LinkRef } from "@/features/chats/client";
+import type { HarnessStatus, LinkRef } from "@/features/chats/client";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { describeFailure, sentence } from "@/lib/api/describe-failure";
 import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
 import {
+  harnessTargetKey,
   namedAccountAgent,
   useAgentChecks,
+  useHarnessOptions,
+  useHarnessStore,
+  useHarnessTargets,
   useTrackedCodexAccounts,
-} from "@/features/settings/agent-checks";
+} from "@/features/chats/harness-store";
+import { pickerUsageSummary } from "@/features/chats/picker-usage";
 import {
   AgentUsageSummary,
   CodexAccountUsage,
 } from "@/features/sync-status/AgentUsageSummary";
 import { UsageDialog, UsageButton } from "@/features/sync-status/UsageDialog";
-import { useAgentUsage } from "@/features/sync-status/agent-usage";
-import { PickerUsageLeft } from "./PickerUsageLeft";
+import {
+  useAgentUsage,
+  useUsageOnline,
+} from "@/features/sync-status/agent-usage";
 import { agentPageId } from "@/features/settings/settings-sections";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import {
@@ -58,7 +65,6 @@ import {
   ChatError,
   useChatClient,
   type CodexAccount,
-  type HarnessOptions,
   type LinkedRecord,
   type NewWorktree,
   type WorktreeBranchChoices,
@@ -114,6 +120,7 @@ import {
 import { NewChatControls } from "@/features/chats/ComposerControls";
 import {
   NO_PICK,
+  pickTargetKey,
   recentFolders,
   rememberFolder,
   rememberFolderChoice,
@@ -123,9 +130,10 @@ import {
   rememberedHarness,
   rememberedPick,
   rememberStart,
-  startPick,
+  resolveNewChatSelection,
+  withModel,
   type Pick,
-} from "@/features/chats/harness-pick";
+} from "@/features/chats/harness-selection";
 import type { Project } from "@/lib/api/client";
 import { askForNotifications } from "@/lib/notification-permission";
 import { withoutVerbatim } from "@/lib/paths";
@@ -305,7 +313,6 @@ export function NewChat({
     start ? [chatStartRecord(start)] : (pendingCreate?.links ?? []),
   );
   const [failure, setFailure] = useState<ChatFailureNotice | null>(null);
-  const [probe, setProbe] = useState(0);
   // Suggestions show only while the box is empty. Choosing one refills the box
   // (remounting the composer with the prompt) and links its records; both are
   // one undo step, kept in `before`.
@@ -374,12 +381,12 @@ export function NewChat({
     setLinkedNote("");
     return true;
   };
+  const store = useHarnessStore();
+  const targets = useHarnessTargets();
+  const online = useUsageOnline();
   useEffect(() => {
     void refresh();
   }, [refresh, seenFocus]);
-  const recheckHarnesses = () => {
-    void checkAgain().then(() => setProbe((count) => count + 1));
-  };
   const workspaceChange = useWorkspaceChange();
   const [worktreeFolders, setWorktreeFolders] = useState<WorktreeFolder[]>([]);
   const [folderMenuOpenings, setFolderMenuOpenings] = useState(0);
@@ -479,7 +486,34 @@ export function NewChat({
       current = false;
     };
   }, [client, folder, initialFolder]);
-  const found = harnesses ?? [];
+  const coldPendingHarnesses: HarnessStatus[] = !harnesses
+    ? Array.from(targets.values())
+        .filter(
+          (target) =>
+            !target.accountId &&
+            target.catalog.phase === "done" &&
+            target.catalog.stale &&
+            Boolean(target.catalog.options),
+        )
+        .map((target) => ({
+          id: target.harnessId,
+          name:
+            target.harnessId === "claude-code"
+              ? "Claude Code"
+              : target.harnessId === "codex"
+                ? "Codex"
+                : target.harnessId === "antigravity"
+                  ? "Antigravity"
+                  : target.harnessId,
+          status: "unknown" as const,
+          usable: false,
+          problem: null,
+          supports_usage: false,
+          word: { word: "Checking", dot: false },
+        }))
+    : [];
+  const isColdPending = !harnesses && coldPendingHarnesses.length > 0;
+  const found = harnesses ?? coldPendingHarnesses;
   const [accountCatalog, setAccountCatalog] = useState<{
     accounts: CodexAccount[];
     defaultAccount: string | null;
@@ -489,7 +523,7 @@ export function NewChat({
     useState<ChatFailureNotice | null>(null);
   const accounts = accountCatalog?.accounts ?? [];
   const defaultAccount = accountCatalog?.defaultAccount;
-  const hasCodex = found.some((item) => item.id === "codex");
+  const hasCodex = (harnesses ?? []).some((item) => item.id === "codex");
   // An automatic probe keeps the pending request's harness until a choice is made.
   const selectedHarness = harnessId || pendingCreate?.request.harness_id;
   const remembered = rememberedHarness();
@@ -498,7 +532,8 @@ export function NewChat({
     : (found.find(
         (item) =>
           item.id === remembered &&
-          (item.usable ||
+          (isColdPending ||
+            item.usable ||
             (item.id === "codex" &&
               item.status === "not_signed_in" &&
               defaultAccount)),
@@ -509,16 +544,16 @@ export function NewChat({
   const codex = pickedHarness === "codex";
   const goToSettings = useContext(SettingsNavigation);
   const [accountPick, setAccountPick] = useState<string | null>();
-  const accountId = codex
-    ? accountPick === undefined
+  const codexAccountId =
+    accountPick === undefined
       ? pendingCreate
-        ? pendingCreate.request.codex_account_id
+        ? (pendingCreate.request.codex_account_id ?? null)
         : defaultAccount
-      : accountPick
-    : null;
+      : accountPick;
+  const accountId = codex ? codexAccountId : null;
   const selectedAccount = accounts.find((account) => account.id === accountId);
   const profileReadiness = useTrackedCodexAccounts(
-    accountsOpen || usageView
+    codex && (accountsOpen || usageView)
       ? accounts.map(({ id }) => id)
       : accountId
         ? [accountId]
@@ -597,74 +632,112 @@ export function NewChat({
       current = false;
     };
   }, [client, hasCodex, seenFocus, accountCatalogRequest]);
-  // What each usable harness offers, asked once per harness version by the host.
-  const [options, setOptions] = useState<Record<string, HarnessOptions>>({});
   const usableHarness = ready ? harness?.id : undefined;
-  const harnessKey = accountId ?? pickedHarness;
-  useEffect(() => {
-    if (!harnessKey || !usableHarness) return;
-    let current = true;
-    client.harnessOptions(usableHarness, accountId ?? undefined).then(
-      (found) =>
-        current && setOptions((known) => ({ ...known, [harnessKey]: found })),
-      (reason: unknown) =>
-        current &&
-        setOptions((known) => ({
-          ...known,
-          [harnessKey]: {
-            harness_id: usableHarness,
-            models: [],
-            unavailable: describeFailure(reason, "list models").sentence,
-          },
-        })),
-    );
-    return () => {
-      current = false;
-    };
-  }, [
-    client,
-    harnessKey,
-    usableHarness,
-    accountId,
-    harness?.path,
-    harness?.version,
-    seenFocus,
-    probe,
-  ]);
-  const offered = harnessKey ? options[harnessKey] : undefined;
-  // The last pick for this harness while the harness still offers it, else
-  // its listed defaults: what the picker shows is what the first turn runs on.
+  const catalog = useHarnessOptions(pickedHarness, accountId ?? undefined, {
+    enabled: Boolean(usableHarness),
+    focusKey: seenFocus,
+  });
+  const recheckHarnesses = () => {
+    const targetHarness = pickedHarness;
+    const targetAccount = accountId ?? undefined;
+    void checkAgain().then(() => {
+      if (!targetHarness) return;
+      const latest = store.getTarget(targetHarness, targetAccount);
+      if (latest?.status?.usable) {
+        void store.ensureOptions(targetHarness, targetAccount, {
+          force: true,
+        });
+      }
+    });
+  };
+  // The last pick for this harness target while it still offers it, else its
+  // listed defaults: what the picker shows is what the first turn runs on.
+  const targetKey = pickedHarness
+    ? pickTargetKey(pickedHarness, accountId)
+    : null;
   const [picks, setPicks] = useState<Record<string, Pick>>({});
   // A pending create keeps its pick through automatic harness probes and reopening.
   const [restoredPick, setRestoredPick] = useState(() =>
     pendingCreate
       ? {
-          harnessId: pendingCreate.request.harness_id,
+          targetKey: pickTargetKey(
+            pendingCreate.request.harness_id,
+            pendingCreate.request.codex_account_id,
+          ),
           pick: pendingCreate.pick,
         }
       : home?.model
         ? {
-            harnessId: home.harness,
+            targetKey: pickTargetKey(home.harness, null),
             pick: { ...NO_PICK, model: home.model },
           }
         : null,
   );
   const restored =
-    restoredPick?.harnessId === pickedHarness ? restoredPick?.pick : undefined;
-  const pick = pickedHarness
-    ? startPick(
-        offered,
-        restored ?? picks[pickedHarness] ?? rememberedPick(pickedHarness),
-      )
-    : NO_PICK;
+    restoredPick?.targetKey === targetKey ? restoredPick?.pick : undefined;
+  const { offered, optionsReady, stale, pick } = resolveNewChatSelection({
+    catalog,
+    pick:
+      targetKey && pickedHarness
+        ? (restored ??
+          picks[targetKey] ??
+          rememberedPick(pickedHarness, accountId))
+        : NO_PICK,
+    usable: Boolean(usableHarness),
+    coldPending: isColdPending,
+  });
   const usageModel = resolvedModel(offered?.models, pick.model);
+  const activeTarget = pickedHarness
+    ? targets.get(harnessTargetKey(pickedHarness, accountId))
+    : undefined;
+  const catalogsByHarness = new Map<
+    string,
+    NonNullable<typeof offered> | null
+  >();
+  for (const item of pickerHarnesses) {
+    if (item.id === pickedHarness) {
+      catalogsByHarness.set(item.id, offered ?? null);
+      continue;
+    }
+    const key =
+      item.id === "codex" ? harnessTargetKey("codex", codexAccountId) : item.id;
+    catalogsByHarness.set(item.id, targets.get(key)?.catalog.options ?? null);
+  }
+  const pickerUsage = accountAgent
+    ? pickerUsageSummary({
+        reading: usage.reading(accountAgent),
+        now: usage.now,
+        online,
+        model: usageModel,
+        supportsUsage: accountAgent.supports_usage,
+      })
+    : null;
   const choosePick = (next: Pick) => {
-    if (!pickedHarness) return;
+    if (!pickedHarness || !targetKey) return;
     setHarnessId(pickedHarness);
     if (codex && accountId !== undefined) setAccountPick(accountId);
     setRestoredPick(null);
-    setPicks((known) => ({ ...known, [pickedHarness]: next }));
-    rememberPick(pickedHarness, next);
+    setPicks((known) => ({ ...known, [targetKey]: next }));
+    rememberPick(pickedHarness, next, accountId);
+  };
+  const chooseHarnessModel = (nextHarnessId: string, nextModelId: string) => {
+    const nextAccountId = nextHarnessId === "codex" ? codexAccountId : null;
+    const nextOptions =
+      nextHarnessId === pickedHarness
+        ? offered
+        : (targets.get(harnessTargetKey(nextHarnessId, nextAccountId))?.catalog
+            .options ?? undefined);
+    const nextTargetKey = pickTargetKey(nextHarnessId, nextAccountId);
+    const basePick =
+      picks[nextTargetKey] ?? rememberedPick(nextHarnessId, nextAccountId);
+    const nextPick = nextOptions
+      ? withModel(nextOptions, basePick, nextModelId)
+      : { ...basePick, model: nextModelId };
+    setHarnessId(nextHarnessId);
+    rememberHarness(nextHarnessId);
+    setRestoredPick(null);
+    setPicks((known) => ({ ...known, [nextTargetKey]: nextPick }));
+    rememberPick(nextHarnessId, nextPick, nextAccountId);
   };
   const folderName = selectedWorktree?.branch
     ? worktreeName(selectedWorktree.branch)
@@ -1045,6 +1118,7 @@ export function NewChat({
                     send: home ? "send" : "start",
                     enabled:
                       ready &&
+                      optionsReady &&
                       (!worktreeEnabled ||
                         Boolean(worktreeOptions?.branch.trim())) &&
                       (text.trim() !== "" || hasAttachments),
@@ -1053,6 +1127,7 @@ export function NewChat({
                     <NewChatControls
                       harnesses={pickerHarnesses}
                       harnessId={pickedHarness ?? null}
+                      shortcutActive
                       onHarness={(id) => {
                         if (id !== harness?.id) setRestoredPick(null);
                         setHarnessId(id);
@@ -1061,21 +1136,23 @@ export function NewChat({
                       options={offered}
                       pick={pick}
                       onPick={choosePick}
-                      footer={
-                        codex &&
-                        accountAgent?.status === "ready" &&
-                        accountAgent.supports_usage && (
-                          <PickerUsageLeft
-                            reading={usage.reading(accountAgent)}
-                            now={usage.now}
-                            model={usageModel}
-                            onView={(button) => {
-                              detailsOpener.current = button;
-                              setUsageView(accountId ?? "system");
-                            }}
-                          />
-                        )
+                      catalogsByHarness={catalogsByHarness}
+                      onSelectHarnessModel={chooseHarnessModel}
+                      stale={stale}
+                      catalogVersion={catalog?.version ?? null}
+                      onRefresh={recheckHarnesses}
+                      refreshing={
+                        checks.forcing || Boolean(activeTarget?.refreshing)
                       }
+                      usageSummary={pickerUsage}
+                      {...(accountAgent?.supports_usage !== false && {
+                        onViewUsage: () => {
+                          detailsOpener.current = null;
+                          setUsageView(
+                            codex ? (accountId ?? "system") : "system",
+                          );
+                        },
+                      })}
                       notice={(id, selectHarness) => {
                         const other = pickerHarnesses.find(
                           (item) => item.id === id,
@@ -1138,7 +1215,7 @@ export function NewChat({
                     _,
                     excluded,
                   ) => {
-                    if (!ready || !harness) return;
+                    if (!ready || !harness || !optionsReady) return;
                     const quoted = quotedMessage(quotes, typed);
                     const message = compose?.message(quoted) ?? quoted;
                     const target = {
@@ -1223,7 +1300,10 @@ export function NewChat({
                       setWorktreeDraft(null);
                     }
                     draft.setPendingCreate(pending);
-                    setRestoredPick({ harnessId: harness.id, pick });
+                    setRestoredPick({
+                      targetKey: pickTargetKey(harness.id, accountId),
+                      pick,
+                    });
                     setFailure(null);
                     await create(pending);
                   }}
@@ -1359,22 +1439,34 @@ export function NewChat({
                   </DropdownMenuContent>
                 </DropdownMenu>
               )}
-              {codex && usageView && (
-                <UsageDialog
-                  system={harness}
-                  accounts={accounts}
-                  usage={usage}
-                  model={usageModel}
-                  view={usageView}
-                  onView={setUsageView}
-                  returnFocus={accountButton}
-                  resolveReturnFocus={() =>
-                    detailsOpener.current?.isConnected
-                      ? detailsOpener.current
-                      : null
-                  }
-                />
-              )}
+              {usageView &&
+                (codex ? (
+                  <UsageDialog
+                    system={harness}
+                    accounts={accounts}
+                    usage={usage}
+                    model={usageModel}
+                    view={usageView}
+                    onView={setUsageView}
+                    returnFocus={accountButton}
+                    resolveReturnFocus={() =>
+                      detailsOpener.current?.isConnected
+                        ? detailsOpener.current
+                        : null
+                    }
+                  />
+                ) : (
+                  harness && (
+                    <UsageDialog
+                      system={harness}
+                      usage={usage}
+                      model={usageModel}
+                      view={usageView}
+                      onView={setUsageView}
+                      returnFocus={input}
+                    />
+                  )
+                ))}
               {currentLinks.map((record) => (
                 <RecordChip
                   key={`${record.kind}:${record.id}`}
@@ -1493,7 +1585,7 @@ export function NewChat({
                     label={checks.forcing ? "Refreshing…" : "Force refresh"}
                     size="icon-compact"
                     disabled={checks.forcing}
-                    onClick={checkAgain}
+                    onClick={recheckHarnesses}
                   >
                     {checks.forcing ? (
                       <Spinner aria-hidden />
@@ -1569,7 +1661,9 @@ export function NewChat({
                     ? { onRetry: failure.retry }
                     : !failure &&
                       !catalogFailure &&
-                      checks.phase === "failed" && { onRetry: checkAgain })}
+                      checks.phase === "failed" && {
+                        onRetry: recheckHarnesses,
+                      })}
               />
             )}
           </div>

@@ -1,4 +1,4 @@
-//! The named screens, states and flows of a Design version (ADR 0061).
+//! The named screens, states and flows of a Design version (ADR 0066).
 //!
 //! A version declares them in one member, `ticketd-design.json`. Nothing is guessed from
 //! the HTML, and a list that does not check out is not used at all.

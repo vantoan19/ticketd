@@ -46,20 +46,6 @@ impl LaunchEnvironment {
             roaming_app_data: folder("APPDATA"),
         }
     }
-
-    /// Every `name` in each `PATH` folder in order, then in the `known` folders.
-    pub fn candidates(&self, names: &[&str], known: Vec<Option<PathBuf>>) -> Vec<PathBuf> {
-        let mut folders: Vec<PathBuf> = self
-            .path
-            .as_ref()
-            .map(|path| env::split_paths(path).collect())
-            .unwrap_or_default();
-        folders.extend(known.into_iter().flatten());
-        folders
-            .iter()
-            .flat_map(|folder| names.iter().map(|name| folder.join(name)))
-            .collect()
-    }
 }
 
 pub(crate) fn is_executable(path: &Path) -> bool {
