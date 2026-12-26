@@ -190,10 +190,42 @@ test("progress beyond the 500-Plan batch limit survives a failed first batch", a
   const { result } = renderHook(() => usePlanProgress(plans), {
     wrapper: TestReads,
   });
-  await waitFor(() => expect(result.current("p500")).toEqual(counts));
-  expect(result.current("p499")).toBeUndefined();
+  await waitFor(() => expect(result.current.value("p500")).toEqual(counts));
+  expect(result.current.value("p499")).toBeUndefined();
+  expect(result.current.failure?.action).toBe("retry");
+  bridge.invoke.mockResolvedValueOnce({ p499: counts });
+  await act(async () => result.current.retry());
+  expect(result.current.failure).toBeUndefined();
+  expect(result.current.value("p499")).toEqual(counts);
+  expect(result.current.value("p500")).toEqual(counts);
+  const firstBatch = plans.slice(0, 500).map((plan) => plan.id);
   expect(bridge.invoke.mock.calls).toEqual([
-    ["active_plan_counts", { ids: plans.slice(0, 500).map((plan) => plan.id) }],
+    ["active_plan_counts", { ids: firstBatch }],
     ["active_plan_counts", { ids: ["p500"] }],
+    ["active_plan_counts", { ids: firstBatch }],
+  ]);
+});
+
+test("a permanent Plan failure stays visible after retrying only the recoverable one", async () => {
+  const first = { id: "p1", archived: false };
+  const second = { id: "p2", archived: false };
+  bridge.invoke
+    .mockRejectedValueOnce({ code: "forbidden", message: "Cannot read" })
+    .mockRejectedValueOnce(new Error("temporary failure"))
+    .mockResolvedValueOnce({ p2: counts });
+  const { result, rerender } = renderHook(usePlanProgress, {
+    initialProps: [first],
+    wrapper: TestReads,
+  });
+  await waitFor(() => expect(result.current.failure?.code).toBe("forbidden"));
+  rerender([first, second]);
+  await waitFor(() => expect(result.current.failure?.action).toBe("retry"));
+  await act(async () => result.current.retry());
+  expect(result.current.value("p2")).toEqual(counts);
+  expect(result.current.failure?.code).toBe("forbidden");
+  expect(bridge.invoke.mock.calls).toEqual([
+    ["active_plan_counts", { ids: ["p1"] }],
+    ["active_plan_counts", { ids: ["p2"] }],
+    ["active_plan_counts", { ids: ["p2"] }],
   ]);
 });

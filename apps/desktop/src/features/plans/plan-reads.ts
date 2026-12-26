@@ -1,3 +1,4 @@
+import type { FailureDescription } from "@/lib/api/describe-failure";
 import type { PlanFeedEntry, PlanRecord } from "@/lib/api/plan-records";
 import { plansClient, type PlanCounts } from "@/lib/api/plans";
 import {
@@ -41,10 +42,27 @@ const planCountsRead: BatchedRead<PlanCounts> = {
 };
 
 export function usePlanProgress(plans: { id: string; archived: boolean }[]) {
-  return useReadMany(
-    planCountsRead,
-    plans.filter((plan) => !plan.archived).map((plan) => plan.id),
-  ).value;
+  const ids = plans.filter((plan) => !plan.archived).map((plan) => plan.id);
+  const progress = useReadMany(planCountsRead, ids);
+  return {
+    value: progress.value,
+    // Only the palette observes failures. Prefer one that offers Retry.
+    get failure() {
+      let first: FailureDescription | undefined;
+      for (const id of ids) {
+        const failure = progress.failure(id);
+        if (failure?.action === "retry") return failure;
+        first ??= failure;
+      }
+      return first;
+    },
+    async retry() {
+      const failed = ids.filter(
+        (id) => progress.failure(id)?.action === "retry",
+      );
+      await Promise.all(failed.map((id) => progress.retry(id)));
+    },
+  };
 }
 
 /** Shared read of a Plan overview and its ticket/document membership. */

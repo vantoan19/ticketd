@@ -248,7 +248,11 @@ export function CommandPalette({
   } | null>(null);
   const [recentAttempt, setRecentAttempt] = useState(0);
   const [documentAttempt, setDocumentAttempt] = useState(0);
-  const planCounts = usePlanProgress(open ? plans : []);
+  // Radix keeps the last visible rows mounted until the exit animation ends.
+  const [phase, setPhase] = useState<"open" | "closing" | "closed">(
+    open ? "open" : "closed",
+  );
+  const planProgress = usePlanProgress(open || phase !== "closed" ? plans : []);
   const [query, setQuery] = useState("");
   const [custom, setCustom] = useState(false);
   const [draft, setDraft] = useState("");
@@ -352,9 +356,8 @@ export function CommandPalette({
     void actions.apply(value);
   }
   const [highlight, setHighlight] = useState<string | undefined>();
-  const [wasOpen, setWasOpen] = useState(open);
-  if (open !== wasOpen) {
-    setWasOpen(open);
+  if (open !== (phase === "open")) {
+    setPhase(open ? "open" : "closing");
     if (open) {
       setHighlight(undefined);
       setQuery("");
@@ -383,11 +386,22 @@ export function CommandPalette({
     failure: FailureDescription;
   } | null>(null);
   const [fileAttempt, setFileAttempt] = useState(0);
+  const planFailure =
+    !scope && !commandsOnly && !referencesOnly && planProgress.failure;
   const lookupFailures =
     !scope && !commandsOnly
       ? [
           ...(search.failure
             ? [{ key: "tickets", failure: search.failure, retry: search.retry }]
+            : []),
+          ...(planFailure
+            ? [
+                {
+                  key: "plans",
+                  failure: planFailure,
+                  retry: planProgress.retry,
+                },
+              ]
             : []),
           ...(!referencesOnly && recentFailure
             ? [
@@ -488,6 +502,7 @@ export function CommandPalette({
             input.current?.focus();
           }}
           onCloseAutoFocus={(event) => {
+            setPhase((state) => (state === "closing" ? "closed" : state));
             if (navigated.current) {
               event.preventDefault();
               // A create command can open a dialog that owns its own focus.
@@ -952,7 +967,7 @@ export function CommandPalette({
               {!scope && !commandsOnly && !referencesOnly && query.trim() && (
                 <PlanResults
                   plans={plans}
-                  counts={planCounts}
+                  counts={planProgress.value}
                   query={query}
                   run={run}
                 />
@@ -1336,7 +1351,7 @@ export function CommandPalette({
                           key={plan.id}
                           id={plan.id}
                           name={plan.name}
-                          counts={planCounts(plan.id)}
+                          counts={planProgress.value(plan.id)}
                           run={run}
                         />
                       ))}

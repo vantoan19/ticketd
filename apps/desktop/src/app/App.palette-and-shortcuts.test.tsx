@@ -1534,6 +1534,8 @@ test("narrow header Search opens the shared palette outside the navigation sheet
 test("sidebar and palette share full Plan progress and omit archived rows", async ({
   onTestFinished,
 }) => {
+  const { restore } = dialogAnimationSignals();
+  onTestFinished(restore);
   const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
   onTestFinished(() => token.mockRestore());
   bridge.invoke.mockImplementation(
@@ -1585,12 +1587,100 @@ test("sidebar and palette share full Plan progress and omit archived rows", asyn
   expect(
     await screen.findByRole("option", { name: /Board polish.*1\/5/ }),
   ).toBeTruthy();
+  fireEvent.keyDown(input, { key: "Escape" }); // Clear the search.
+  fireEvent.keyDown(input, { key: "Escape" });
+  const dialog = input.closest('[role="dialog"]')!;
+  expect(dialog.getAttribute("data-state")).toBe("closed");
+  expect(dialog.contains(destination)).toBe(true);
+  expect(destination.textContent).toContain("1 of 5 done");
+
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  expect(dialog.getAttribute("data-state")).toBe("open");
+  expect(destination.textContent).toContain("1 of 5 done");
   expect(
     bridge.invoke.mock.calls.filter(
       ([command]) =>
         command === "show_plan" || command === "active_plan_counts",
     ),
   ).toEqual([["active_plan_counts", { ids: ["P-1", "P-3"] }]]);
+});
+
+test("palette keeps stale Plan progress and offers one keyboard Retry until recovery", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const user = userEvent.setup();
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  onTestFinished(() => token.mockRestore());
+  const plans = [
+    { id: "p1", name: "Launch", archived: false },
+    { id: "p2", name: "Follow up", archived: false },
+  ];
+  let fail = false;
+  let progress = counted({ todo: 1, done: 1 });
+  let batches = 0;
+  bridge.invoke.mockImplementation((command: string, args) => {
+    if (command === "list_plans") return plans;
+    if (command === "active_plan_counts") {
+      batches++;
+      if (fail) throw new Error("temporary failure");
+      return { p1: progress, p2: counted({}) };
+    }
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  const tick = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
+  await tick(10);
+  const sidebar = screen.getByRole("button", { name: "Launch" });
+  expect(sidebar.textContent).toContain("1/2");
+  fail = true;
+  token.mockReturnValue(1);
+  await tick(2000);
+  const open = async () => {
+    fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+    await tick(10);
+    return screen.getByRole("combobox", {
+      name: "Search tickets and destinations",
+    });
+  };
+  const input = await open();
+  const retry = () => screen.getByRole("button", { name: "Retry" });
+  expect(screen.getByText(/Couldn't load Plan progress/)).toBeTruthy();
+  expect(retry()).toBeTruthy();
+  fireEvent.keyDown(input, { key: "Escape" });
+  await tick(10);
+  const reopened = await open();
+  const row = screen.getByRole("option", { name: /Launch/ });
+  expect(row.textContent).toContain("1 of 2 done");
+  expect(batches).toBe(2);
+
+  await user.tab();
+  expect(document.activeElement).toBe(retry());
+  await user.keyboard("{Enter}");
+  await tick(4000);
+  expect(document.activeElement).toBe(reopened);
+  expect(batches).toBe(3);
+  expect(row.textContent).toContain("1 of 2 done");
+  fail = false;
+  progress = counted({ done: 2 });
+  fireEvent.click(retry());
+  await tick(10);
+  expect(row.textContent).toContain("2 of 2 done");
+  expect(sidebar.textContent).toContain("2/2");
+  expect(screen.queryByText(/Couldn't load Plan progress/)).toBeNull();
+  expect(batches).toBe(4);
+
+  fireEvent.keyDown(reopened, { key: "Escape" });
+  await tick(10);
+  progress = counted({ done: 3 });
+  token.mockReturnValue(2);
+  await tick(2000);
+  expect(sidebar.textContent).toContain("3/3");
+  await open();
+  expect(screen.getByRole("option", { name: /Launch/ }).textContent).toContain(
+    "3 of 3 done",
+  );
+  expect(batches).toBe(5);
 });
 
 test("footer destinations share their registered go-to sequences", async () => {

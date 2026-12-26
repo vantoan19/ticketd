@@ -447,7 +447,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   // The sheet below 768px is never collapsed to icons.
   const collapsed = !isMobile && sidebarFolded;
   const openGraph = useContext(ContextGraphNavigation);
-  const planProgress = usePlanProgress(plans);
+  const planProgress = usePlanProgress(plans).value;
   const attention = useInboxBadge();
   const { perform: performInbox } = useInboxAction(
     () => attention?.reload(),
