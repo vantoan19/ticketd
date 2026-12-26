@@ -2401,7 +2401,12 @@ impl Workspace {
                     let (_, conflicts) = merge_records(Some(applied), &local, wanted)?;
                     record_conflicts(connection, kind, &id, None, &conflicts)?;
                 }
-                let Some(mut wanted) = local_view(connection, kind, &id, &stored)? else {
+                // An Artifact whose Files had not arrived is not here at all yet.
+                let new_artifact = (kind == SyncKind::Artifact && stored.applied.is_none())
+                    .then(|| stored.wanted.clone())
+                    .flatten();
+                let Some(mut wanted) = local_view(connection, kind, &id, &stored)?.or(new_artifact)
+                else {
                     return Ok(());
                 };
                 if kind == SyncKind::AttachmentTags

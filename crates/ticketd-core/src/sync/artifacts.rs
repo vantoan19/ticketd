@@ -488,20 +488,51 @@ pub(crate) fn read_rows(connection: &Connection, id: &str) -> Result<Option<Sync
 
 /// Add what the record holds that the Workspace does not. Versions are immutable, so
 /// one already here is left as it is, and none is ever removed: only the undo of a
-/// grouping removes an Artifact.
+/// grouping removes an Artifact. A version cannot be kept without its Files, so while one
+/// has yet to arrive nothing is applied and the whole record waits for it.
 pub(crate) fn apply(
     connection: &Connection,
     record: &SyncRecord,
 ) -> Result<Vec<MissingTarget>, Error> {
-    let missing = apply_rows(connection, record)?;
-    grouping::sync::apply(connection, record)?;
+    let missing = missing_files(connection, record)?;
+    if missing.is_empty() {
+        apply_rows(connection, record)?;
+        grouping::sync::apply(connection, record)?;
+    }
     Ok(missing)
 }
 
-pub(crate) fn apply_rows(
+/// The Files its versions name that are not known here. A released version records its own.
+fn missing_files(
     connection: &Connection,
     record: &SyncRecord,
 ) -> Result<Vec<MissingTarget>, Error> {
+    let released = release_parts(record)
+        .map(|part| required(part, "version"))
+        .collect::<Result<HashSet<_>, _>>()?;
+    let mut known =
+        connection.prepare_cached("SELECT EXISTS(SELECT 1 FROM attachments WHERE id = ?1)")?;
+    let mut missing = BTreeSet::new();
+    for version in versions(record)? {
+        if released.contains(version.id.as_str()) {
+            continue;
+        }
+        for member in version.members {
+            if !known.query_row([&member.file_id], |row| row.get(0))? {
+                missing.insert(member.file_id);
+            }
+        }
+    }
+    Ok(missing
+        .into_iter()
+        .map(|id| MissingTarget {
+            field: "attachment".into(),
+            id,
+        })
+        .collect())
+}
+
+pub(crate) fn apply_rows(connection: &Connection, record: &SyncRecord) -> Result<(), Error> {
     let versions = ordered(versions(record)?)?;
     let get = |name| text(&record.fields, name);
     let root = versions
@@ -544,19 +575,10 @@ pub(crate) fn apply_rows(
     let released = release_parts(record)
         .map(|part| required(part, "version"))
         .collect::<Result<HashSet<_>, _>>()?;
-    let mut missing = BTreeSet::new();
     for version in &versions {
-        for member in &version.members {
-            if released.contains(version.id.as_str()) {
+        if released.contains(version.id.as_str()) {
+            for member in &version.members {
                 record_purged_file(connection, member)?;
-            }
-            let known: bool = connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM attachments WHERE id = ?1)",
-                [&member.file_id],
-                |row| row.get(0),
-            )?;
-            if !known {
-                missing.insert(member.file_id.clone());
             }
         }
         let owner: Option<String> = connection
@@ -623,14 +645,7 @@ pub(crate) fn apply_rows(
             ],
         )?;
     }
-    artifact_heads::settle(connection, &record.id)?;
-    Ok(missing
-        .into_iter()
-        .map(|id| MissingTarget {
-            field: "attachment".into(),
-            id,
-        })
-        .collect())
+    artifact_heads::settle(connection, &record.id)
 }
 
 /// Remember that these contents have yet to reach this desktop, until

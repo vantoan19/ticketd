@@ -9,8 +9,8 @@ use ticketd_core::s3::S3Remote;
 use ticketd_core::sync::remote::*;
 use ticketd_core::sync::{AttachmentDownload, S3Binding};
 use ticketd_core::{
-    Artifact, ArtifactGroupingPlan, ArtifactSource, ArtifactSuggestionScope, ArtifactType,
-    NewArtifact, NewArtifactMember, SyncRecord, UndoStatus, Workspace,
+    Artifact, ArtifactGroupingPlan, ArtifactRevision, ArtifactSource, ArtifactSuggestionScope,
+    ArtifactType, NewArtifact, NewArtifactMember, SyncRecord, UndoStatus, Workspace,
 };
 
 use crate::support::drive_sim::{DriveSim, Vault};
@@ -290,6 +290,59 @@ fn a_member_that_fails_to_download_is_named_and_can_be_retried() {
         .download_artifact(&desks.remote, &saved.id, None)
         .unwrap();
     assert!(reader.export_artifact(&saved.id, None, &out).is_err());
+}
+
+#[test]
+fn an_artifact_listed_before_its_files_waits_for_them() {
+    let desks = desks();
+    let mut origin = desks.desk("A");
+    origin.sync_upload_workspace(&desks.remote, "Test").unwrap();
+    origin.sync_now(&desks.remote).unwrap();
+    let mut reader = desks.joined("B", AttachmentDownload::Automatic);
+    reader.sync_now(&desks.remote).unwrap();
+    let files_not_listed = || {
+        desks
+            .remote
+            .omit_from_next_listing(&[RemoteKey::new(RemoteKind::Devices, "attachments")]);
+    };
+
+    // A listing read while the other desktop was uploading can hold the Artifact alone.
+    let saved = handoff(&mut origin, desks.directory.path());
+    origin.sync_now(&desks.remote).unwrap();
+    files_not_listed();
+    reader.sync_now(&desks.remote).unwrap();
+    assert!(reader.artifact(&saved.id, None).is_err());
+    assert_eq!(reader.sync_notices().unwrap(), []);
+    reader.sync_now(&desks.remote).unwrap();
+    assert_eq!(reader.artifact(&saved.id, None).unwrap(), saved);
+    assert_eq!(contents(&reader, &saved.id, None), expected());
+
+    // The same for a new version: the one already here stays until all of it arrived,
+    // and what the person did meanwhile is kept.
+    let revision = ArtifactRevision {
+        expected_version_id: saved.version.id.clone(),
+        members: vec![member("screen", desks.directory.path(), "paid.png", "paid")],
+        primary: Some("paid.png".into()),
+        agent: Some("lead".into()),
+        note: None,
+    };
+    let revised = origin
+        .revise_artifact("save-2", &saved.id, revision)
+        .unwrap()
+        .artifact
+        .version;
+    origin.sync_now(&desks.remote).unwrap();
+    files_not_listed();
+    reader.sync_now(&desks.remote).unwrap();
+    assert_eq!(reader.artifact(&saved.id, None).unwrap(), saved);
+    reader.set_artifact_favorite(&saved.id, true).unwrap();
+    reader.sync_now(&desks.remote).unwrap();
+    let received = reader.artifact(&saved.id, None).unwrap();
+    assert_eq!(received.version, revised);
+    assert_eq!(reader.sync_notices().unwrap(), []);
+    origin.sync_now(&desks.remote).unwrap();
+    assert_eq!(origin.artifact(&saved.id, None).unwrap(), received);
+    assert_eq!(origin.dirty_records().unwrap(), []);
 }
 
 #[test]

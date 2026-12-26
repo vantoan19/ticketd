@@ -1236,6 +1236,23 @@ impl Workspace {
             .artifact_id
             .as_deref()
             .filter(|_| !finish.alternative);
+        // Saved onto a later version than it started from: that version's changes stay.
+        let merged = match (target, &base) {
+            (Some(artifact), Some(base)) if base.id != expected => {
+                let onto = self.artifact(artifact, Some(&expected))?.version;
+                let written = ArtifactVersion {
+                    primary: primary.to_owned(),
+                    members: held.to_vec(),
+                    ..base.clone()
+                };
+                Some(super::draft_onto(base, &written, &onto))
+            }
+            _ => None,
+        };
+        let (primary, members_to_save) = merged.as_ref().map_or_else(
+            || (primary, held),
+            |(primary, members)| (primary.as_str(), members.as_slice()),
+        );
         let outcome = self.publish(request_id, request, |tx, published| {
             require_open(&read_record(tx, &attempt.id)?.attempt)?;
             let current = target
@@ -1254,7 +1271,8 @@ impl Workspace {
                 let unresolved = current.unresolved.is_some();
                 let submitted = super::handoff_key(
                     primary,
-                    held.iter()
+                    members_to_save
+                        .iter()
                         .map(|m| (m.name.as_str(), m.role.as_str(), m.sha256.as_str())),
                 );
                 if let Some(asked) = &asked {
@@ -1291,7 +1309,7 @@ impl Workspace {
                 .chain(&base)
                 .flat_map(|version| &version.members)
                 .collect();
-            let members = held
+            let members = members_to_save
                 .iter()
                 .map(|member| {
                     let kept = known.iter().find(|kept| {
@@ -1434,8 +1452,9 @@ impl Workspace {
         })
     }
 
-    /// Save again: redo only what a failed save left out.
-    pub fn retry_artifact_attempt(&mut self, id: &str) -> Result<ArtifactAttempt, Error> {
+    /// Save again: redo only what a failed save left out. `Conflict` means current moved
+    /// on: nothing was saved and the attempt is kept.
+    pub fn retry_artifact_attempt(&mut self, id: &str) -> Result<ArtifactSaveStatus, Error> {
         let _files = self.attachment_backup_lock()?;
         let pending: Option<String> = self
             .connection
@@ -1449,17 +1468,13 @@ impl Workspace {
         let pending = pending
             .ok_or_else(|| invalid(format!("attempt {id} has no failed save to do again")))?;
         match serde_json::from_str(&pending)? {
-            Pending::Add(add) => self.add_part(id, add, true),
-            Pending::Finish(finish) => {
-                let saved = self.finish(&Uuid::new_v4().to_string(), id, finish, true)?;
-                if saved.status == ArtifactSaveStatus::Conflict {
-                    return Err(invalid(format!(
-                        "conflict: current is version {}, not the expected {}; nothing was saved and the attempt is kept",
-                        saved.artifact.current_version_id, saved.expected_version_id
-                    )));
-                }
-                Ok(read_record(&self.connection, id)?.attempt)
+            Pending::Add(add) => {
+                self.add_part(id, add, true)?;
+                Ok(ArtifactSaveStatus::Saved)
             }
+            Pending::Finish(finish) => Ok(self
+                .finish(&Uuid::new_v4().to_string(), id, finish, true)?
+                .status),
         }
     }
 
@@ -1472,7 +1487,10 @@ impl Workspace {
     ) -> Result<ArtifactSave, Error> {
         let _files = self.attachment_backup_lock()?;
         let record = read_record(&self.connection, id)?;
-        if record.attempt.reason != Some(ArtifactAttemptReason::SaveFailed) {
+        // Once finished, the same request is answered again with its result.
+        if record.attempt.reason != Some(ArtifactAttemptReason::SaveFailed)
+            && record.attempt.state != ArtifactAttemptState::Finished
+        {
             return Err(invalid(format!(
                 "attempt {id} has no failed save to finish"
             )));

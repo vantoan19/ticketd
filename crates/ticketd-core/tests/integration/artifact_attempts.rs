@@ -260,7 +260,11 @@ fn a_failed_save_is_recorded_and_save_again_stores_only_what_is_missing() {
     assert_eq!(desk.folders(), folders);
 
     database.execute_batch("DROP TRIGGER disk_full").unwrap();
-    let saved = workspace.retry_artifact_attempt(&id).unwrap();
+    assert_eq!(
+        workspace.retry_artifact_attempt(&id).unwrap(),
+        ArtifactSaveStatus::Saved
+    );
+    let saved = read(&workspace, &id);
     assert_eq!(
         (saved.state, saved.done),
         (ArtifactAttemptState::Writing, 9)
@@ -331,13 +335,17 @@ fn finishing_after_current_moved_keeps_the_attempt_for_a_choice() {
             "apply",
             &id,
             ArtifactAttemptFinish {
-                expected_version_id: Some(newer.current_version_id),
+                expected_version_id: Some(newer.current_version_id.clone()),
                 ..ArtifactAttemptFinish::default()
             },
         )
         .unwrap();
     assert_eq!(saved.status, ArtifactSaveStatus::Saved);
-    assert_eq!(saved.artifact.version.number, 6);
+    let version = &saved.artifact.version;
+    assert_eq!(version.number, 6);
+    // What the newer version changed is kept beside what the attempt wrote.
+    assert!(version.members.contains(&newer.version.members[0]));
+    assert_eq!(version.members.len(), SCREENS + 2);
 }
 
 #[test]
@@ -372,6 +380,44 @@ fn an_overtaken_attempt_can_become_a_separate_alternative() {
 }
 
 #[test]
+fn a_failed_finish_saved_apart_answers_the_same_request_again() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.start(&mut workspace, &artifact).id;
+    for screen in 1..=SCREENS {
+        desk.add(&mut workspace, &id, screen).unwrap();
+    }
+    let database = Connection::open(desk.database()).unwrap();
+    database
+        .execute_batch(
+            "CREATE TRIGGER disk_full BEFORE INSERT ON artifact_versions
+             BEGIN SELECT RAISE(ABORT, 'disk is full'); END;",
+        )
+        .unwrap();
+    assert!(finish(&mut workspace, &id).is_err());
+    database.execute_batch("DROP TRIGGER disk_full").unwrap();
+
+    let apart = ArtifactAttemptFinish {
+        alternative: true,
+        title: Some("Second try".into()),
+        ..ArtifactAttemptFinish::default()
+    };
+    let saved = workspace
+        .save_failed_artifact_attempt_as("apart", &id, apart.clone())
+        .unwrap();
+    assert_eq!(
+        workspace
+            .save_failed_artifact_attempt_as("apart", &id, apart.clone())
+            .unwrap(),
+        saved
+    );
+    assert!(
+        workspace
+            .save_failed_artifact_attempt_as("another", &id, apart)
+            .is_err()
+    );
+}
+
+#[test]
 fn saving_a_failed_finish_again_says_when_current_moved_meanwhile() {
     let (desk, mut workspace, artifact) = Desk::new();
     let id = desk.start(&mut workspace, &artifact).id;
@@ -389,9 +435,9 @@ fn saving_a_failed_finish_again_says_when_current_moved_meanwhile() {
     database.execute_batch("DROP TRIGGER disk_full").unwrap();
     let newer = desk.revise(&mut workspace, &artifact, "by the person");
 
-    let error = workspace.retry_artifact_attempt(&id).unwrap_err();
+    let status = workspace.retry_artifact_attempt(&id).unwrap();
 
-    assert!(error.to_string().contains("conflict"), "{error}");
+    assert_eq!(status, ArtifactSaveStatus::Conflict);
     assert_eq!(read(&workspace, &id).done, SCREENS as u32);
     assert_eq!(workspace.artifact(&artifact.id, None).unwrap(), newer);
 }

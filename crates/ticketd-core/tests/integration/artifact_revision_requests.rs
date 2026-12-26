@@ -269,7 +269,7 @@ fn a_save_that_met_a_newer_version_waits_for_the_person() {
 
     let applied = f
         .person
-        .restore_artifact("apply", &f.artifact, &draft, &current, None)
+        .apply_artifact_draft("apply", &f.artifact, &draft, &current, None)
         .unwrap();
 
     assert_eq!(

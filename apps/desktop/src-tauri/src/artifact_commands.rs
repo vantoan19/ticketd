@@ -264,7 +264,7 @@ fn artifact_approve(
         .map_err(BridgeFailure::from)
 }
 
-/// Save the next version with the Files of an earlier one, or of a saved draft.
+/// Save the next version with the Files of an earlier one.
 #[tauri::command]
 fn artifact_restore(
     request_id: String,
@@ -275,6 +275,28 @@ fn artifact_restore(
     open_workspace()
         .and_then(|mut w| {
             w.restore_artifact(&request_id, &id, &version_id, &expected_version_id, None)?;
+            w.artifact_view(&id, None)
+        })
+        .map_err(BridgeFailure::from)
+}
+
+/// Save the next version with current's Files and what a saved draft changed.
+#[tauri::command]
+fn artifact_apply_draft(
+    request_id: String,
+    id: String,
+    draft_version_id: String,
+    expected_version_id: String,
+) -> Result<ArtifactView, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| {
+            w.apply_artifact_draft(
+                &request_id,
+                &id,
+                &draft_version_id,
+                &expected_version_id,
+                None,
+            )?;
             w.artifact_view(&id, None)
         })
         .map_err(BridgeFailure::from)
@@ -351,6 +373,7 @@ command_family![
     set_artifact_archived: blocking,
     artifact_approve: blocking,
     artifact_restore: blocking,
+    artifact_apply_draft: blocking,
     artifact_choose: blocking,
     artifact_save_alternative: blocking,
     artifact_cleanup: blocking,

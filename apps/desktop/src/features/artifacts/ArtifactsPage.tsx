@@ -24,7 +24,7 @@ import { VersionHistory } from "./history/VersionHistory";
 import { RefreshFailed } from "./RefreshFailed";
 import type { ViewerPlace } from "./viewer-place";
 import { SaveArtifactDialog } from "./SaveArtifactDialog";
-import { useArtifactWrite } from "./use-artifact-write";
+import { useArtifactWrite, useFetchMissing } from "./use-artifact-write";
 import { AttemptStage, type AttemptActions } from "./writing/AttemptStage";
 import { NewAttemptViewer } from "./writing/NewAttemptViewer";
 import {
@@ -113,7 +113,7 @@ export function ArtifactsPage({
     (place.draft
       ? { kind: "newer", draftId: place.draft, reopened: false }
       : null);
-  const [retrying, setRetrying] = useState(false);
+  const missingFiles = useFetchMissing();
 
   const { write, failure } = useArtifactWrite();
   const main = useRef<HTMLDivElement>(null);
@@ -249,6 +249,13 @@ export function ArtifactsPage({
       data-narrow={narrow || undefined}
     >
       {stale && <RefreshFailed onRetry={stale} />}
+      {missingFiles.failure && (
+        <FailureAlert
+          size="compact"
+          failure={missingFiles.failure}
+          onRetry={missingFiles.again}
+        />
+      )}
       {showLibrary && (
         <ArtifactLibrary
           list={list}
@@ -370,7 +377,7 @@ export function ArtifactsPage({
           knownTags={[
             ...new Set(list.value?.entries.flatMap((entry) => entry.tags)),
           ]}
-          retrying={retrying}
+          retrying={missingFiles.retrying}
           links={links}
           onKeepOpen={() =>
             change({
@@ -385,10 +392,7 @@ export function ArtifactsPage({
           onHistory={() =>
             change({ history: true, details: false, discussion: false })
           }
-          onRetry={() => {
-            setRetrying(true);
-            void view.retry().finally(() => setRetrying(false));
-          }}
+          onRetry={() => missingFiles.fetch(view.value!)}
           narrow={narrow}
           onClose={() => {
             change({ details: false });
@@ -407,13 +411,10 @@ export function ArtifactsPage({
           attempts={attempts.value ?? []}
           shownAttempt={writing?.id ?? null}
           onAttempt={(id) => show(view.value!.id, null, id)}
-          retrying={retrying}
+          retrying={missingFiles.retrying}
           onVersion={(version) => show(view.value!.id, version)}
           onDialog={setDialog}
-          onRetry={() => {
-            setRetrying(true);
-            void view.retry().finally(() => setRetrying(false));
-          }}
+          onRetry={() => missingFiles.fetch(view.value!)}
           narrow={narrow}
           onClose={() => {
             change({ history: false });

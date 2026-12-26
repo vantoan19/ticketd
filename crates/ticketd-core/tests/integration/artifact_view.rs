@@ -116,3 +116,26 @@ fn a_view_lists_current_and_pinned_links_apart() {
     assert!(pins.contains(&(ticket.as_str(), None, true)));
     assert!(pins.contains(&(ticket.as_str(), Some(1), true)));
 }
+
+#[test]
+fn a_primary_of_another_format_takes_its_own_filename() {
+    let (dir, mut workspace, artifact) = saved();
+    workspace
+        .replace_artifact_primary(
+            "next",
+            &artifact.id,
+            &artifact.version.id,
+            ArtifactSource::Path(file(&dir, "Coast.PNG", "other pixels")),
+            None,
+        )
+        .unwrap();
+
+    let view = workspace.artifact_view(&artifact.id, None).unwrap();
+    let names: Vec<_> = view
+        .files
+        .iter()
+        .map(|file| (file.name.as_str(), file.primary))
+        .collect();
+    // `coast.png` is already a member, whatever its case.
+    assert_eq!(names, [("Coast (2).PNG", true), ("coast.png", false)]);
+}
