@@ -198,20 +198,22 @@ impl State {
             .match_indices("' in parents")
             .filter_map(|(end, _)| Some(q[q[..end].rfind('\'')? + 1..end].to_owned()))
             .collect();
-        let keys = quoted(q, "has { key='");
-        let values = quoted(q, "' and value='");
+        let properties = |q: &str| -> Vec<(String, String)> {
+            let values = quoted(q, "' and value='");
+            quoted(q, "has { key='").into_iter().zip(values).collect()
+        };
+        let (with, without) = q.split_once(" and not ").unwrap_or((q, ""));
+        let (with, without) = (properties(with), properties(without));
         let mime = quoted(q, "mimeType='");
         assert!(q.contains("trashed=false"), "queries must skip Drive trash");
-        assert!(!q.contains("()"), "Drive refuses an empty group");
         self.items
             .iter()
             .filter(|item| !self.trashed(item))
             .filter(|item| parents.is_empty() || item.parents.iter().any(|p| parents.contains(p)))
             .filter(|item| mime.iter().all(|m| &item.mime == m))
             .filter(|item| {
-                keys.iter()
-                    .zip(&values)
-                    .all(|(key, value)| item.properties[key] == json!(value))
+                let has = |(key, value): &(String, String)| item.properties[key] == json!(value);
+                with.iter().all(has) && !without.iter().any(has)
             })
             .map(Item::json)
             .collect()

@@ -212,6 +212,57 @@ fn a_run_lists_raw_files_only_once_it_has_many_of_them_to_find() {
 }
 
 #[test]
+fn a_run_lists_a_record_somebody_moved_among_the_raw_files() {
+    let sim = DriveSim::default();
+    let remote = connected(&sim);
+    let raw = RemoteKey::new(RemoteKind::Attachment, "raw");
+    let raw = put(&remote, &raw, None, b"bytes").unwrap();
+    let folder = sim
+        .items()
+        .into_iter()
+        .find(|item| item["name"] == "attachments")
+        .unwrap();
+    sim.insert(
+        json!({"id": "moved", "name": "Moved.md", "mimeType": "text/markdown", "parents": [folder["id"]],
+            "appProperties": {"ticketdKind": "ticket", "ticketdId": "moved"}}),
+        b"record",
+    );
+    let listed = remote.list_records(FOLDER).unwrap();
+    assert_eq!(
+        listed.iter().map(|file| &file.key).collect::<Vec<_>>(),
+        [&key("moved")]
+    );
+
+    // Drive refusing the narrower query costs a run requests, never the listing.
+    sim.fault(Fault::new("GET", "+and+not+appProperties", 400));
+    let mut all = listed;
+    all.push(raw);
+    all.sort_by(|a, b| a.key.cmp(&b.key));
+    assert_eq!(remote.list_records(FOLDER).unwrap(), all);
+}
+
+#[test]
+fn a_raw_file_stored_again_under_another_drive_id_is_found_by_the_next_run() {
+    let sim = DriveSim::default();
+    let writer = connected(&sim);
+    let raw = RemoteKey::new(RemoteKind::Attachment, "raw");
+    let first = put(&writer, &raw, None, b"bytes").unwrap();
+    let reader = remote(&sim);
+    let fetch = |version: &str| {
+        let mut bytes = Vec::new();
+        let result = reader.download(FOLDER, &raw, version, &mut bytes);
+        result.map(|()| bytes)
+    };
+    reader.list_records(FOLDER).unwrap();
+    assert_eq!(fetch(&first.version), Ok(b"bytes".to_vec()));
+
+    sim.trash(&first.file_id);
+    let again = put(&writer, &raw, None, b"bytes").unwrap();
+    reader.list_records(FOLDER).unwrap();
+    assert_eq!(fetch(&again.version), Ok(b"bytes".to_vec()));
+}
+
+#[test]
 fn raw_files_of_a_folder_removed_in_drive_are_each_missing() {
     let sim = DriveSim::default();
     let writer = connected(&sim);
@@ -430,6 +481,41 @@ fn a_lost_upload_response_never_stores_the_file_twice() {
     assert_ne!(repeated.version, created.version);
     assert_eq!(remote.list(FOLDER).unwrap(), [stored, repeated]);
     assert_eq!(remote.revisions(FOLDER, &ticket).unwrap().len(), 2);
+}
+
+/// Another device can write between a lost answer and the retry. Taking what the retry is
+/// told for the own upload would hide that write until the next one here replaces it.
+#[test]
+fn what_another_device_wrote_before_a_retry_is_not_taken_for_the_own_upload() {
+    let sim = DriveSim::default();
+    let other_device = connected(&sim);
+    let ticket = key("raced");
+    let theirs = Mutex::new(None);
+    let remote = DriveRemote::new(CONNECTION, &Vault, &sim).with_pause(|_| {
+        let listed = other_device.list(FOLDER).unwrap().remove(0);
+        let written = put(&other_device, &ticket, Some(&listed.version), b"theirs").unwrap();
+        *theirs.lock().unwrap() = Some(written);
+    });
+    let refused = || {
+        let current = theirs.lock().unwrap().take().map(Box::new);
+        assert!(current.is_some(), "the other device has written");
+        Err(RemoteError::PreconditionFailed { current })
+    };
+    sim.fault(Fault {
+        after_applying: true,
+        ..Fault::new("POST", "uploadType=multipart", 503)
+    });
+    let created = put(&remote, &ticket, None, b"created");
+    assert_eq!(created, refused());
+
+    let version = remote.list(FOLDER).unwrap().remove(0).version;
+    let mine = put(&remote, &ticket, Some(&version), b"mine").unwrap();
+    sim.fault(Fault {
+        after_applying: true,
+        ..Fault::new("PUT", "upload_id=", 503)
+    });
+    let updated = put(&remote, &ticket, Some(&mine.version), b"updated");
+    assert_eq!(updated, refused());
 }
 
 /// Requests are most of a run's time, so each new small file may cost a lookup and its

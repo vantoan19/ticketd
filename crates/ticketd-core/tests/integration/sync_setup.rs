@@ -4692,11 +4692,10 @@ fn an_idle_run_keeps_a_downloaded_file_downloaded_when_its_bytes_go_missing() {
     a.sync_now(&desks.remote).unwrap();
     let path = desks.directory.path().join("Desk A");
     let before = version_state(&path);
-    assert!(before.iter().any(|row| row.contains("downloaded")));
+    assert!(before.iter().any(|row| row.contains("\"downloaded\"")));
 
     // The check that would call this file not downloaded must not run, or change the row.
-    let root = desks.directory.path().join("Desk A.attachments");
-    std::fs::remove_dir_all(root.join(&id)).unwrap();
+    std::fs::remove_file(a.attachment_open_path(&id).unwrap()).unwrap();
     a.sync_now(&desks.remote).unwrap();
 
     assert_eq!(version_state(&path), before);

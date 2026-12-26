@@ -87,23 +87,17 @@ struct Folders {
     /// Every Drive folder of the Workspace folder, duplicates included, so a
     /// file is found wherever a device put it.
     all: Vec<String>,
-    /// Those of `all` that hold the raw bytes of Attachments.
-    raw: Vec<String>,
 }
 
 impl Folders {
     fn parents(&self) -> String {
-        within(self.all.iter())
+        let terms: Vec<String> = self
+            .all
+            .iter()
+            .map(|id| format!("'{id}' in parents"))
+            .collect();
+        format!("({})", terms.join(" or "))
     }
-
-    fn records(&self) -> String {
-        within(self.all.iter().filter(|id| !self.raw.contains(id)))
-    }
-}
-
-fn within<'a>(folders: impl Iterator<Item = &'a String>) -> String {
-    let terms: Vec<String> = folders.map(|id| format!("'{id}' in parents")).collect();
-    format!("({})", terms.join(" or "))
 }
 
 /// `docs/contracts/sync-file-format.md` names these folders; the device registry sits beside them.
@@ -442,13 +436,8 @@ impl<'a> DriveRemote<'a> {
         found.sort_by(|a, b| a.age().cmp(&b.age()));
         let mut root = None;
         let mut subfolders = HashMap::new();
-        let mut raw = Vec::new();
         for entry in &found {
-            let role = entry.app_properties.get(ROLE).map(String::as_str);
-            if role == subfolder(RemoteKind::Attachment) {
-                raw.push(entry.id.clone());
-            }
-            match role {
+            match entry.app_properties.get(ROLE).map(String::as_str) {
                 Some(WORKSPACE) => {
                     root.get_or_insert_with(|| entry.id.clone());
                 }
@@ -467,7 +456,6 @@ impl<'a> DriveRemote<'a> {
             root,
             subfolders,
             all: found.iter().map(|entry| entry.id.clone()).collect(),
-            raw,
         };
         lock(&self.folders).insert(folder.into(), folders.clone());
         Ok(folders)
@@ -530,9 +518,6 @@ impl<'a> DriveRemote<'a> {
         if let Some(cached) = lock(&self.folders).get_mut(folder) {
             cached.subfolders.insert(name.into(), id.clone());
             cached.all.push(id.clone());
-            if kind == RemoteKind::Attachment {
-                cached.raw.push(id.clone());
-            }
         }
         Ok(id)
     }
@@ -577,10 +562,10 @@ impl<'a> DriveRemote<'a> {
         }
         let folders = self.resolve(folder, true)?;
         if key.kind == RemoteKind::Attachment
-            && !folders.raw.is_empty()
             && self.raw_lookups.fetch_add(1, Ordering::Relaxed) == RAW_LOOKUPS
         {
-            self.listing(folder, &within(folders.raw.iter()), PAGE)?;
+            let raw = property(KIND, key.kind.as_str());
+            self.listing(folder, &format!("{} and {raw}", folders.parents()), PAGE)?;
             if let Some(known) = lock(&self.files).get(&cache_key) {
                 return Ok(known.clone());
             }
@@ -591,17 +576,17 @@ impl<'a> DriveRemote<'a> {
             .ok_or(RemoteError::NotFound)
     }
 
-    /// The files in `parents`, which are remembered for later calls.
+    /// The files `filter` matches, which are remembered for later calls.
     // ponytail: a full listing per poll (one request per page). Switch to
     // `changes.list` or a `modifiedTime` filter if the live check shows it works
     // under `drive.file` and Workspaces grow large.
     fn listing(
         &self,
         folder: &str,
-        parents: &str,
+        filter: &str,
         page_size: &str,
     ) -> Result<Vec<RemoteFile>, RemoteError> {
-        let entries = self.query_by(&format!("{parents} and trashed=false"), page_size)?;
+        let entries = self.query_by(&format!("{filter} and trashed=false"), page_size)?;
         let mut oldest: BTreeMap<RemoteKey, (&Entry, RemoteFile)> = BTreeMap::new();
         for entry in &entries {
             let Some(file) = entry.file() else { continue };
@@ -821,7 +806,6 @@ impl RemoteStorage for DriveRemote<'_> {
                     root: root.clone(),
                     subfolders: HashMap::new(),
                     all: vec![root],
-                    raw: Vec::new(),
                 };
                 lock(&self.folders).insert(folder.into(), folders.clone());
                 folders
@@ -844,10 +828,19 @@ impl RemoteStorage for DriveRemote<'_> {
 
     fn list_records(&self, folder: &str) -> Result<Vec<RemoteFile>, RemoteError> {
         check(folder, None)?;
-        let folders = self.resolve(folder, false)?;
+        let parents = self.resolve(folder, false)?.parents();
+        // This listing does not refresh what is known about raw files, so each run finds them anew.
+        lock(&self.files).retain(|(of, key), _| of != folder || key.kind != RemoteKind::Attachment);
         self.raw_lookups.store(0, Ordering::Relaxed);
         lock(&self.reserved).clear();
-        self.listing(folder, &folders.records(), RECORDS_PAGE)
+        // By their property and not their folder, where somebody may have moved a record.
+        let raw = property(KIND, RemoteKind::Attachment.as_str());
+        match self.listing(folder, &format!("{parents} and not {raw}"), RECORDS_PAGE) {
+            // Google documents `not` and `has`, but not together. If Drive refuses them, or
+            // fills a page beyond what the transport takes, the full listing still serves.
+            Err(RemoteError::Other(_)) => self.listing(folder, &parents, PAGE),
+            listed => listed,
+        }
     }
 
     fn download(
@@ -959,6 +952,17 @@ impl RemoteStorage for DriveRemote<'_> {
                 });
             }
         };
+        // When an answer was lost, the one to the retry describes the file as it is by then, and
+        // another device may have written it since. The next run merges that first.
+        if uploaded
+            .sha256_checksum
+            .as_ref()
+            .is_some_and(|stored| *stored != hash)
+        {
+            return Err(RemoteError::PreconditionFailed {
+                current: uploaded.file().map(Box::new),
+            });
+        }
         let file = RemoteFile {
             key: key.clone(),
             name: name.into(),
