@@ -4042,40 +4042,14 @@ fn recorded_response(status: u16, body: &Value) -> HttpResponse {
     }
 }
 
-#[test]
-fn refresh_batches_empty_conversations_and_reads_existing_events_with_their_rest_ids() {
-    let api = test_api(|request: &HttpRequest| {
-        let body = match api_endpoint(request) {
-            "user" => json!({"id": 1, "login": "octo"}),
-            "repos/o/r/issues?state=open&per_page=100" => {
-                json!([public_issue(107, 7, "o/r"), public_issue(108, 8, "o/r"),])
-            }
-            "graphql" => {
-                let body: Value = serde_json::from_slice(request.body.as_deref().unwrap()).unwrap();
-                let query = body["query"].as_str().unwrap();
-                assert!(query.contains("i0:"));
-                assert!(query.contains("i1:"));
-                json!({"data": {
-                    "i0": {"issue": {
-                        "databaseId": 107,
-                        "comments": {"totalCount": 0},
-                        "timelineItems": {"nodes": [], "pageInfo": {"hasNextPage": false}}
-                    }},
-                    "i1": {"issue": {
-                        "databaseId": 108,
-                        "comments": {"totalCount": 0},
-                        "timelineItems": {"nodes": [{"__typename": "AssignedEvent"}], "pageInfo": {"hasNextPage": false}}
-                    }}
-                }})
-            }
-            "repos/o/r/issues/8/comments?per_page=100" => json!([]),
-            "repos/o/r/issues/8/events?per_page=100" => json!([{
-                "id": 901, "event": "assigned", "assignee": {"login": "octo"}, "created_at": "2026-01-01T00:00:00Z"
-            }]),
-            endpoint => panic!("unexpected GitHub endpoint: {endpoint}"),
-        };
-        Ok(recorded_response(200, &body))
-    });
+fn conversation_probe(id: u64, comments: u64, nodes: Value) -> Value {
+    json!({"issue": {
+        "databaseId": id, "comments": {"totalCount": comments},
+        "timelineItems": {"nodes": nodes, "pageInfo": {"hasNextPage": false}}
+    }})
+}
+
+fn conversation_workspace(api: Api) -> (tempfile::TempDir, crate::Workspace, Engine) {
     let mut engine = Engine::new();
     engine
         .register(Box::new(GithubConnector::using_api(
@@ -4094,25 +4068,158 @@ fn refresh_batches_empty_conversations_and_reads_existing_events_with_their_rest
             &config(json!({"repositories": ["o/r"]})),
         )
         .unwrap();
+    (directory, workspace, engine)
+}
 
+#[test]
+fn refresh_only_reads_nonempty_parts_of_proven_github_conversations() {
+    use crate::source::ConversationEntry::{Comment, Event};
+
+    let api = test_api(|request: &HttpRequest| {
+        let body = match api_endpoint(request) {
+            "user" => json!({"id": 1, "login": "octo"}),
+            "repos/o/r/issues?state=open&per_page=100" => {
+                json!([
+                    public_issue(107, 7, "o/r"),
+                    public_issue(108, 8, "o/r"),
+                    public_issue(109, 9, "o/r")
+                ])
+            }
+            "graphql" => {
+                let body: Value = serde_json::from_slice(request.body.as_deref().unwrap()).unwrap();
+                let query = body["query"].as_str().unwrap();
+                assert!(query.contains("i0:") && query.contains("i1:") && query.contains("i2:"));
+                json!({"data": {
+                    "i2": conversation_probe(109, 2, json!([])),
+                    "i1": conversation_probe(108, 0, json!([{"__typename": "AssignedEvent"}])),
+                    "i0": conversation_probe(107, 0, json!([]))
+                }})
+            }
+            "repos/o/r/issues/8/events?per_page=100" => json!([{
+                "id": 901, "event": "assigned", "assignee": {"login": "octo"}, "created_at": "2026-01-01T00:00:00Z"
+            }]),
+            "repos/o/r/issues/9/comments?per_page=100" => {
+                return ok_with(
+                    json!([gh_comment(903, None, "later", "2026-01-02T00:00:00Z")]),
+                    &[(
+                        "link",
+                        "<https://api.github.com/repos/o/r/issues/9/comments?page=2>; rel=\"next\"",
+                    )],
+                );
+            }
+            "repos/o/r/issues/9/comments?page=2" => json!([
+                gh_comment(902, Some("octo"), "earlier", "2026-01-01T00:00:00Z"),
+                gh_comment(903, None, "later", "2026-01-02T00:00:00Z")
+            ]),
+            endpoint => panic!("unexpected GitHub endpoint: {endpoint}"),
+        };
+        Ok(recorded_response(200, &body))
+    });
+    let (_directory, mut workspace, engine) = conversation_workspace(api);
     let refresh = workspace
         .refresh_connection(&engine, PROVIDER, &Default::default())
         .unwrap();
-    assert!(refresh.failures.is_empty());
-    assert_eq!(refresh.imported.len(), 2);
-    let event = |reference| {
+    assert!(refresh.failures.is_empty(), "{:?}", refresh.failures);
+    assert_eq!(refresh.imported.len(), 3);
+    let entries = |index: usize| {
         workspace
-            .source_conversation(reference)
+            .source_conversation(&refresh.imported[index])
             .unwrap()
-            .iter()
-            .any(|entry| {
-                matches!(
-                    entry, crate::source::ConversationEntry::Event { id, .. } if id == "901"
-                )
-            })
     };
-    assert!(!event(&refresh.imported[0]));
-    assert!(event(&refresh.imported[1]));
+    assert!(entries(0).is_empty());
+    assert!(matches!(entries(1).as_slice(), [Event { id, .. }] if id == "901"));
+    assert!(matches!(entries(2).as_slice(),
+        [Comment { id: first, .. }, Comment { id: second, .. }] if first == "902" && second == "903"
+    ));
+}
+
+#[test]
+fn refresh_falls_back_to_both_rest_reads_for_uncertain_github_conversations() {
+    use crate::source::ConversationEntry::{Comment, Event};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let empty = conversation_probe(107, 0, json!([]));
+    let mut paged = conversation_probe(107, 0, json!([{"__typename": "AssignedEvent"}]));
+    paged["issue"]["timelineItems"]["pageInfo"]["hasNextPage"] = json!(true);
+    let mut partial = empty.clone();
+    partial["issue"]["comments"] = Value::Null;
+    let mut malformed = empty.clone();
+    malformed["issue"]["timelineItems"]["pageInfo"] = json!({"hasNextPage": "false"});
+    let mut invalid_count = empty.clone();
+    invalid_count["issue"]["comments"]["totalCount"] = json!(-1);
+    let responses = [
+        (
+            200,
+            json!({"data": {"i0": empty}, "errors": [{"message": "forbidden"}]}),
+        ),
+        (
+            200,
+            json!({"data": {"i0": conversation_probe(999, 0, json!([]))}}),
+        ),
+        (200, json!({"data": {"i0": paged}})),
+        (200, json!({"data": {"i0": partial}})),
+        (200, json!({"data": {"i0": malformed}})),
+        (200, json!({"data": {"i0": invalid_count}})),
+        (
+            200,
+            json!({"data": {"i0": conversation_probe(107, 0, json!([null]))}}),
+        ),
+        (
+            200,
+            json!({"data": {"i0": conversation_probe(107, 0, json!([{"__typename": "IssueComment"}]))}}),
+        ),
+        (200, json!({"data": {}})),
+        (403, json!({"message": "denied"})),
+        (206, json!({"data": {"i0": empty}})),
+        (
+            200,
+            json!({"data": {"i0": conversation_probe(107, 1, json!([{"__typename": "ReopenedEvent"}]))}}),
+        ),
+    ];
+    let steps = responses.len();
+    let current = Arc::new(AtomicUsize::new(0));
+    let step = current.clone();
+    let api = test_api(move |request| {
+        let i = step.load(Ordering::SeqCst);
+        match api_endpoint(request) {
+            "user" => ok(json!({"id": 1, "login": "octo"})),
+            "repos/o/r/issues?state=open&per_page=100" => {
+                let mut issue = public_issue(107, 7, "o/r");
+                issue["updated_at"] = json!(format!("2026-01-02T{i:02}:00:00Z"));
+                ok(json!([issue]))
+            }
+            "graphql" => Ok(recorded_response(responses[i].0, &responses[i].1)),
+            "repos/o/r/issues/7/comments?per_page=100" => ok(json!([gh_comment(
+                902,
+                Some("octo"),
+                "reply",
+                "2026-01-01T00:00:00Z"
+            )])),
+            "repos/o/r/issues/7/events?per_page=100" => ok(json!([{
+                "id": 903 + i, "event": "reopened", "created_at": "2026-01-01T01:00:00Z"
+            }])),
+            endpoint => panic!("unexpected GitHub endpoint: {endpoint}"),
+        }
+    });
+    let (_directory, mut workspace, engine) = conversation_workspace(api);
+    let mut reference = String::new();
+    for i in 0..steps {
+        current.store(i, Ordering::SeqCst);
+        let refresh = workspace
+            .refresh_connection(&engine, PROVIDER, &Default::default())
+            .unwrap();
+        assert!(refresh.failures.is_empty(), "{i}: {:?}", refresh.failures);
+        if i == 0 {
+            reference = refresh.imported[0].clone();
+        }
+        let entries = workspace.source_conversation(&reference).unwrap();
+        assert!(
+            matches!(entries.as_slice(),
+                [Comment { id: comment, .. }, Event { id: event, .. }] if comment == "902" && *event == (903 + i).to_string()
+            ),
+            "case {i}"
+        );
+    }
 }
 
 #[test]
