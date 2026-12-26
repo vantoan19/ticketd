@@ -220,6 +220,9 @@ export function AskComposer({
           if (open) toWords.current = false;
           setPicking(open);
         }}
+        onLeft={() => {
+          toWords.current = false;
+        }}
         onClosed={(event) => {
           if (!toWords.current) return;
           event.preventDefault();
@@ -354,6 +357,7 @@ function RecipientPicker({
   open,
   onOpenChange,
   onClosed,
+  onLeft,
   agents,
   agent,
   unavailable,
@@ -364,6 +368,8 @@ function RecipientPicker({
   onOpenChange: (open: boolean) => void;
   /** Decides where the focus goes. */
   onClosed: (event: Event) => void;
+  /** The person went somewhere else, so the focus is already there. */
+  onLeft: () => void;
   agents: Agent[];
   agent: Agent | undefined;
   unavailable: boolean;
@@ -381,6 +387,7 @@ function RecipientPicker({
         sideOffset={6}
         aria-label="Choose a recipient"
         onCloseAutoFocus={onClosed}
+        onInteractOutside={onLeft}
       >
         <div className="discussion-recipients">
           <Command defaultValue={agent?.id ?? agents[0]?.id ?? NOBODY_VALUE}>

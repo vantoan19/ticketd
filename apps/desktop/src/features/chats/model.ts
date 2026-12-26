@@ -1582,7 +1582,6 @@ export function isDenyOption(
   );
 }
 
-/** A named request takes the tray's first spot while it is still pending. */
 /**
  * An approval a few buttons can answer. A question, a ticketd change, a sub-agent's
  * request and choices that carry a note or a warning need the Chat's own view of them.
@@ -1598,6 +1597,7 @@ export function isPlainApproval(request: PendingRequest) {
   );
 }
 
+/** A named request takes the tray's first spot while it is still pending. */
 export function prioritizeRequest(requests: PendingRequest[], id?: string) {
   if (!id || requests[0]?.id === id) return requests;
   const selected = requests.find((request) => request.id === id);

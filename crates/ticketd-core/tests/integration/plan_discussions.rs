@@ -249,5 +249,17 @@ fn an_agent_can_be_asked_with_the_first_words_of_a_plan_discussion() {
     let sent = workspace
         .preview_agent_context(&request.discussion_id, &ids.agent, "Why?", &[])
         .unwrap();
-    assert_eq!(sent.len(), preview.len());
+    let id = |section: &ticketd_core::ContextSection| {
+        section.id.replacen(
+            "discussion:new:",
+            &format!("discussion:{}:", request.discussion_id),
+            1,
+        )
+    };
+    for section in &preview {
+        assert!(
+            sent.iter().any(|other| other.id == id(section)),
+            "{section:?}"
+        );
+    }
 }

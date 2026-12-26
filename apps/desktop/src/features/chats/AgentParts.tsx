@@ -55,6 +55,10 @@ export function MessageReferenceList({ messageId }: { messageId: string }) {
   if (!sent?.items.length) return null;
   const name = agents?.get(sent.agent_id)?.name ?? "The Agent";
   const source = sent.items.filter((item) => item.kind === "task_context");
+  // The person can send a message without the passage.
+  const passageSent = source.some((item) =>
+    item.section_id.endsWith(":passage"),
+  );
   const line = (item: MessageReference) =>
     item.kind === "memory"
       ? {
@@ -73,7 +77,7 @@ export function MessageReferenceList({ messageId }: { messageId: string }) {
         <DesktopIcon name="ChevronDown" size={14} />
       </summary>
       {source.length > 0 &&
-        (place?.passage ? (
+        (place?.passage && passageSent ? (
           <div>
             <strong>
               {place.title ??

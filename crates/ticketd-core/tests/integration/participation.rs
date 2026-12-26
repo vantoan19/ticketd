@@ -304,12 +304,12 @@ fn an_excluded_section_is_left_out_of_that_message_only() {
             .iter()
             .all(|section| section.id != surrounding)
     );
-    assert_eq!(
+    assert!(
         f.workspace
             .preview_agent_context(&f.discussion, &f.agent, "Can it charge twice?", &[])
             .unwrap()
-            .len(),
-        3
+            .iter()
+            .any(|section| section.id == surrounding)
     );
 }
 
@@ -1959,6 +1959,26 @@ fn comments_from_a_question_stopped_before_it_left_are_given_with_the_next_one()
     let told = supplied(&f, &second, &message.id);
     assert!(told.contains("Refunds matter too."), "{told}");
     assert!(told.contains("Can it charge twice?"), "{told}");
+}
+
+#[test]
+fn comments_left_out_of_one_question_are_offered_with_the_next() {
+    let mut f = fixture();
+    f.workspace
+        .reply_to_discussion(&f.discussion, None, "Refunds matter too.", None)
+        .unwrap();
+    let mut draft = f.draft("request-1", "Can it charge twice?");
+    draft.excluded = vec![format!("discussion:{}:thread", f.discussion)];
+    let first = f.workspace.request_agent(draft).unwrap();
+    f.send(&first, "Can it charge twice?");
+
+    let second = f.ask("request-2", "And now?");
+    let message = f
+        .workspace
+        .save_chat_input(Some("request-2"), &second.chat_id, "And now?")
+        .unwrap();
+    let told = supplied(&f, &second, &message.id);
+    assert!(told.contains("Refunds matter too."), "{told}");
 }
 
 #[test]

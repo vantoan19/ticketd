@@ -69,6 +69,8 @@ export function agentIssue({
       ),
     };
   }
+  // The other cards put the dock away, and what waits there with it.
+  if (pending.length > 0) return {};
   const problem = chat.problem;
   if (problem?.kind === "uncertain_delivery" && problem.message_id) {
     const settle = (decision: "resend" | "discard", what: string) =>

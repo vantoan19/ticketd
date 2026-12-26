@@ -78,6 +78,12 @@ pub(crate) const STORAGE: Storage = Storage {
             apply: |tx| add_column_if_missing(tx, "agent_requests", "given_entry_id", "TEXT"),
             tables: &[],
         },
+        Migration {
+            id: "participation.resumed_turn",
+            requires: &["participation.resume"],
+            apply: |tx| add_column_if_missing(tx, "agent_requests", "resumed_turn_id", "TEXT"),
+            tables: &[],
+        },
     ],
 };
 
@@ -394,7 +400,8 @@ impl Workspace {
 
     /// The latest question that reached the Agent in `chat_id`, the Chat it answers in:
     /// its session holds the thread up to there. One that still waits, or was stopped or
-    /// removed before it left, told the Agent nothing.
+    /// removed before it left, told the Agent nothing. One the person sent without the
+    /// thread says nothing of what was written before it.
     fn given_through(
         &self,
         discussion_id: &str,
@@ -404,12 +411,17 @@ impl Workspace {
         let Some(chat_id) = chat_id else {
             return Ok(None);
         };
+        let thread = format!("discussion:{discussion_id}:thread");
         for request in stored(&self.connection, "chat_id = ?1", chat_id)?
             .into_iter()
             .rev()
             .filter(|request| request.discussion_id == discussion_id)
             .filter(|request| request.agent_id == agent_id)
         {
+            let excluded: Vec<String> = serde_json::from_str(&request.excluded)?;
+            if excluded.contains(&thread) {
+                continue;
+            }
             // The first send counts too: the latest resume may not have left yet.
             for input in [
                 saved_input(&self.connection, &request.id)?,
@@ -1217,6 +1229,8 @@ impl Workspace {
             AgentRequestState::Stopped
         } else {
             match &message_id {
+                // A resume that never left is not on its way: the person decides again.
+                None if self.was_resumed(&request.id)? => AgentRequestState::Unanswered,
                 None => AgentRequestState::Waiting,
                 Some(message) => match self.chat_settled_result(&request.chat_id, message) {
                     Ok(ChatSettledResult::Waiting) => {
@@ -1259,6 +1273,14 @@ impl Workspace {
             message_id,
             state,
         })
+    }
+
+    fn was_resumed(&self, request_id: &str) -> Result<bool, Error> {
+        Ok(self.connection.query_row(
+            "SELECT resume_command IS NOT NULL FROM agent_requests WHERE id = ?1",
+            [request_id],
+            |row| row.get(0),
+        )?)
     }
 
     fn input_was_handed_over(&self, message_id: &str) -> Result<bool, Error> {
@@ -1539,8 +1561,8 @@ impl Workspace {
     }
 
     /// A resume whose question was never saved to the Chat: sending it failed, or ticketd
-    /// quit first. Only while the cut-off Turn is still the Chat's last: once the person
-    /// carried on, the old question stays unsent. Returns the command and question.
+    /// quit first. Only while the Turn it goes on from is still the Chat's last: once the
+    /// person carried on, the old question stays unsent. Returns the command and question.
     fn unsent_resume(&self, request: &Stored) -> Result<Option<(String, String)>, Error> {
         if request.stopped
             || request.answer_entry_id.is_some()
@@ -1552,8 +1574,8 @@ impl Workspace {
             .connection
             .query_row(
                 "SELECT resume_command FROM agent_requests r WHERE id = ?1
-                 AND (SELECT state FROM chat_turns WHERE chat_id = r.chat_id
-                      ORDER BY position DESC LIMIT 1) IN ('interrupted', 'unknown')",
+                 AND resumed_turn_id = (SELECT id FROM chat_turns
+                      WHERE chat_id = r.chat_id ORDER BY position DESC LIMIT 1)",
                 [&request.id],
                 |row| row.get(0),
             )
@@ -1592,7 +1614,10 @@ impl Workspace {
         };
         let command = uuid::Uuid::new_v4().to_string();
         self.connection.execute(
-            "UPDATE agent_requests SET resume_command = ?2 WHERE id = ?1",
+            "UPDATE agent_requests SET resume_command = ?2, resumed_turn_id =
+               (SELECT id FROM chat_turns WHERE chat_id = agent_requests.chat_id
+                ORDER BY position DESC LIMIT 1)
+             WHERE id = ?1",
             params![request.id, command],
         )?;
         Ok(Some((command, request.question)))

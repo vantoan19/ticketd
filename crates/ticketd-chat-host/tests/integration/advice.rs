@@ -1017,10 +1017,18 @@ async fn a_resume_that_never_left_is_dropped_once_the_person_carried_on() {
         .unwrap();
     settle().await;
     begin(&f.lead, "turn-2").await;
-    f.lead_answers("turn-2", "All right.").await;
+    // This one is cut off too, which does not bring the old question back.
+    end(&f.lead, "turn-2", TurnOutcome::Interrupted).await;
     let before = submits(&f.lead).len();
 
     assert_eq!(f.resumable(), [false]);
+    let core = f.core();
+    let requests = core.agent_requests(f.discussion.as_ref().unwrap()).unwrap();
+    assert_eq!(
+        requests[0].state,
+        ticketd_core::AgentRequestState::Unanswered,
+        "nothing is on its way"
+    );
     f.advice.resume(&f.chat).await.unwrap();
     settle().await;
     assert_eq!(submits(&f.lead).len(), before);

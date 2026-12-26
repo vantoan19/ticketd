@@ -53,7 +53,9 @@ impl Workspace {
                 super::COLUMNS
             ))?;
             let requests = statement
-                .query_map([limit], |row| Ok((stored_row(row)?, row.get(12)?)))?
+                .query_map([limit], |row| {
+                    Ok((stored_row(row)?, row.get("created_at")?))
+                })?
                 .collect::<Result<Vec<_>, _>>()?;
             let mut work = Vec::with_capacity(requests.len());
             for (request, asked_at) in requests {

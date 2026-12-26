@@ -497,7 +497,7 @@ export function useDiscussions({
             variant="ghost"
             size="control"
             aria-pressed={resolved}
-            onClick={() => setResolved((value) => !value)}
+            onClick={() => setResolved(!resolved)}
           >
             Show resolved
           </Button>

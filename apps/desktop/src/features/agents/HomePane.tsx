@@ -31,8 +31,10 @@ import type { OpenAgents } from "@/features/agents/route";
 import { MemoryForm } from "@/features/agents/MemoryForm";
 import { HomeSuggestions } from "@/features/agents/MemoryList";
 import { ChatDetail } from "@/features/chats/ChatDetail";
+import { useChatClient } from "@/features/chats/client";
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import { NewChat } from "@/features/chats/NewChat";
+import { useChatAgents } from "@/features/chats/use-chat-agents";
 import {
   describeFailure,
   type FailureDescription,
@@ -47,6 +49,26 @@ type Over =
   | { kind: "earlier"; chatId: string };
 
 const ignore = () => {};
+
+/** What other Agents asked in this Home Chat offered to remember. */
+function GuestSuggestions({
+  chatId,
+  homeId,
+  projects,
+}: {
+  chatId: string;
+  homeId: string;
+  projects?: readonly Project[] | undefined;
+}) {
+  const inputs = useChatAgents(useChatClient(), chatId, "")?.inputs ?? [];
+  const guests = new Map(
+    inputs.map((input) => [input.agent_id, input.agent_name]),
+  );
+  guests.delete(homeId);
+  return [...guests].map(([id, name]) => (
+    <HomeSuggestions key={id} agentId={id} name={name} projects={projects} />
+  ));
+}
 
 /**
  * One Agent's Home: its ongoing Chat, New Chat until the first message starts
@@ -259,6 +281,11 @@ export function HomePane({
           <HomeSuggestions
             agentId={agent.id}
             name={agent.name}
+            projects={projects}
+          />
+          <GuestSuggestions
+            chatId={home.chat_id}
+            homeId={agent.id}
             projects={projects}
           />
         </>

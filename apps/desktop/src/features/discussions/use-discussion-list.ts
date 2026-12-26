@@ -149,6 +149,12 @@ export function useDiscussionList({
     else returned();
   }, [missing, next, loadFailure, loadMore]);
 
+  /** The person's own choice of what is listed ends the search too. */
+  const chooseResolved = (next: boolean) => {
+    if (returning !== null && !next) returned();
+    setResolved(next);
+  };
+
   const unresolved = items.filter((item) => !item.resolved_at).length;
   return {
     loaded,
@@ -156,7 +162,7 @@ export function useDiscussionList({
     next,
     failure: writeFailure ?? loadFailure,
     resolved,
-    setResolved,
+    setResolved: chooseResolved,
     reload,
     reloadKey: `${changes}:${version}`,
     write,
