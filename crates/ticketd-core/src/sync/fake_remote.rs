@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::remote::{
     RemoteCapabilities, RemoteContent, RemoteError, RemoteFile, RemoteFolder, RemoteKey,
-    RemoteRevision, RemoteStorage, invalid_identifier, valid_identifier,
+    RemoteKind, RemoteRevision, RemoteStorage, invalid_identifier, valid_identifier,
 };
 
 /// The operations of [`RemoteStorage`], for failure injection.
@@ -307,6 +307,12 @@ impl RemoteStorage for FakeRemote {
         if state.reversed {
             files.reverse();
         }
+        Ok(files)
+    }
+
+    fn list_records(&self, folder: &str) -> Result<Vec<RemoteFile>, RemoteError> {
+        let mut files = self.list(folder)?;
+        files.retain(|file| file.key.kind != RemoteKind::Attachment);
         Ok(files)
     }
 

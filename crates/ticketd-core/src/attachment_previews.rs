@@ -1413,10 +1413,18 @@ pub(crate) fn open_snapshot(
     open_retained_snapshot(connection, attachment)
 }
 
+// How many stored files this thread opened, for tests that count them.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static OPENED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn open_retained_snapshot(
     connection: &rusqlite::Connection,
     attachment: &Attachment,
 ) -> Result<(PathBuf, File), SnapshotFailure> {
+    #[cfg(test)]
+    OPENED.with(|opened| opened.set(opened.get() + 1));
     retained_snapshot(connection, attachment, |path| {
         let file = File::open(path).map_err(snapshot_io)?;
         verify_snapshot_size(&file.metadata().map_err(snapshot_io)?, attachment)?;

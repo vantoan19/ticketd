@@ -81,8 +81,14 @@ pub fn request_allowed(method: &str, url: &str) -> bool {
     match method {
         "POST" if url == "https://oauth2.googleapis.com/token" => true,
         "POST" | "PUT" | "PATCH" if super::client::safe_session_url(url) => true,
-        // Metadata-only creation of the Workspace sync folders.
-        "POST" => url.starts_with(&format!("{FILES}?")),
+        // Metadata-only creation of the Workspace sync folders, and creation of a
+        // small Workspace file in one request.
+        "POST" => {
+            url.starts_with(&format!("{FILES}?"))
+                || url.starts_with(
+                    "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&",
+                )
+        }
         "GET" => {
             url.strip_prefix(FILES)
                 .is_some_and(|rest| rest.starts_with(['/', '?']))

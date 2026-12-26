@@ -141,8 +141,9 @@ pub enum RemoteError {
     Offline,
     #[error("the storage is rate limited")]
     RateLimited { retry_after: Option<Duration> },
-    /// The write was not applied: the file is not at the expected version.
-    /// `current` is the file as stored now, or `None` when it is missing.
+    /// The file does not hold this write: it was not at the expected version, or another
+    /// device wrote it again before the storage could confirm the write. `current` is the
+    /// file as stored now, or `None` when it is missing.
     #[error("the remote file changed since it was last synced")]
     PreconditionFailed { current: Option<Box<RemoteFile>> },
     /// The requested file or version is not in the storage.
@@ -207,6 +208,13 @@ pub trait RemoteStorage: Send + Sync {
     /// `version` with the last synced one to discover changes. A file may be
     /// absent from one listing and present in the next.
     fn list(&self, folder: &str) -> Result<Vec<RemoteFile>, RemoteError>;
+
+    /// The files a sync run compares: like [`RemoteStorage::list`], but a storage that
+    /// can leave out the raw bytes of Attachments does. The Attachment manifest names
+    /// those, and there can be more of them than of everything else.
+    fn list_records(&self, folder: &str) -> Result<Vec<RemoteFile>, RemoteError> {
+        self.list(folder)
+    }
 
     /// Write the bytes of one version, current or past, to `output`.
     fn download(

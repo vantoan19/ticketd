@@ -6,6 +6,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use serde_json::json;
+use ticketd_core::Workspace;
 use ticketd_core::drive::DriveRemote;
 use ticketd_core::sync::remote::*;
 
@@ -185,6 +186,152 @@ fn listings_and_revisions_follow_every_page() {
 }
 
 #[test]
+fn a_run_lists_raw_files_only_once_it_has_many_of_them_to_find() {
+    let sim = DriveSim::default();
+    let writer = connected(&sim);
+    let ticket = put(&writer, &key("ticket"), None, b"record").unwrap();
+    let raw: Vec<RemoteFile> = (0..40)
+        .map(|n| {
+            let key = RemoteKey::new(RemoteKind::Attachment, format!("raw-{n}"));
+            put(&writer, &key, None, format!("bytes {n}").as_bytes()).unwrap()
+        })
+        .collect();
+    let reader = remote(&sim);
+    assert_eq!(reader.list_records(FOLDER).unwrap(), [ticket]);
+
+    let before = sim.count("GET", "/files?");
+    for (n, file) in raw.iter().enumerate() {
+        let mut bytes = Vec::new();
+        reader
+            .download(FOLDER, &file.key, &file.version, &mut bytes)
+            .unwrap();
+        assert_eq!(bytes, format!("bytes {n}").as_bytes());
+    }
+    assert_eq!(
+        sim.count("GET", "/files?") - before,
+        17,
+        "16 are looked up one by one, then one listing finds the rest"
+    );
+}
+
+#[test]
+fn a_run_lists_a_record_somebody_moved_among_the_raw_files() {
+    let sim = DriveSim::default();
+    let remote = connected(&sim);
+    let raw = RemoteKey::new(RemoteKind::Attachment, "raw");
+    put(&remote, &raw, None, b"bytes").unwrap();
+    let folder = sim
+        .items()
+        .into_iter()
+        .find(|item| item["name"] == "attachments")
+        .unwrap();
+    sim.insert(
+        json!({"id": "moved", "name": "Moved.md", "mimeType": "text/markdown", "parents": [folder["id"]],
+            "appProperties": {"ticketdKind": "ticket", "ticketdId": "moved"}}),
+        b"record",
+    );
+    let listed = remote.list_records(FOLDER).unwrap();
+    assert_eq!(
+        listed.iter().map(|file| &file.key).collect::<Vec<_>>(),
+        [&key("moved")]
+    );
+}
+
+/// Only Google can say what it makes of the narrower query. An answer without a record must
+/// not end a run, which would take the Workspace folder for empty.
+#[test]
+fn a_run_lists_every_file_when_drive_does_not_answer_the_narrower_query() {
+    let sim = DriveSim::default();
+    let remote = connected(&sim);
+    let record = put(&remote, &key("ticket"), None, b"record").unwrap();
+    let raw = RemoteKey::new(RemoteKind::Attachment, "raw");
+    let mut all = vec![record.clone(), put(&remote, &raw, None, b"bytes").unwrap()];
+    all.sort_by(|a, b| a.key.cmp(&b.key));
+
+    let refused = (400, "{}");
+    let nothing = (200, r#"{"files":[]}"#);
+    let trashed_copy = (
+        200,
+        r#"{"files":[{"id":"old","name":"ticket.md","mimeType":"text/markdown","size":"3","headRevisionId":"rev-old",
+            "createdTime":"2026-11-10T00:00:00Z","trashed":true,"appProperties":{"ticketdKind":"ticket","ticketdId":"ticket"}}]}"#,
+    );
+    let only_raw_files = (
+        200,
+        r#"{"files":[{"id":"raw","name":"raw","mimeType":"application/octet-stream","size":"5","headRevisionId":"rev-raw",
+            "createdTime":"2026-11-10T00:00:00Z","appProperties":{"ticketdKind":"attachment","ticketdId":"raw"}}]}"#,
+    );
+    let only_the_registry = (
+        200,
+        r#"{"files":[{"id":"registry","name":"devices.json","mimeType":"application/json","size":"2","headRevisionId":"rev-registry",
+            "createdTime":"2026-11-10T00:00:00Z","appProperties":{"ticketdKind":"devices","ticketdId":"devices"}}]}"#,
+    );
+    for (status, body) in [
+        refused,
+        nothing,
+        trashed_copy,
+        only_raw_files,
+        only_the_registry,
+    ] {
+        sim.fault(Fault {
+            body,
+            ..Fault::new("GET", "+and+not+appProperties", status)
+        });
+        assert_eq!(remote.list_records(FOLDER).unwrap(), all);
+    }
+    // A server error that outlasts its retries.
+    sim.fault(Fault {
+        times: 5,
+        ..Fault::new("GET", "+and+not+appProperties", 503)
+    });
+    let pauses = Mutex::new(Vec::new());
+    assert_eq!(timed(&sim, &pauses).list_records(FOLDER).unwrap(), all);
+    assert_eq!(remote.list_records(FOLDER).unwrap(), [record]);
+}
+
+#[test]
+fn a_raw_file_stored_again_under_another_drive_id_is_found_by_the_next_run() {
+    let sim = DriveSim::default();
+    let writer = connected(&sim);
+    let raw = RemoteKey::new(RemoteKind::Attachment, "raw");
+    let first = put(&writer, &raw, None, b"bytes").unwrap();
+    let reader = remote(&sim);
+    let fetch = |version: &str| {
+        let mut bytes = Vec::new();
+        let result = reader.download(FOLDER, &raw, version, &mut bytes);
+        result.map(|()| bytes)
+    };
+    reader.list_records(FOLDER).unwrap();
+    assert_eq!(fetch(&first.version), Ok(b"bytes".to_vec()));
+
+    sim.trash(&first.file_id);
+    let again = put(&writer, &raw, None, b"bytes").unwrap();
+    reader.list_records(FOLDER).unwrap();
+    assert_eq!(fetch(&again.version), Ok(b"bytes".to_vec()));
+}
+
+#[test]
+fn raw_files_of_a_folder_removed_in_drive_are_each_missing() {
+    let sim = DriveSim::default();
+    let writer = connected(&sim);
+    let raw = RemoteKey::new(RemoteKind::Attachment, "raw");
+    let stored = put(&writer, &raw, None, b"bytes").unwrap();
+    let folder = sim
+        .items()
+        .into_iter()
+        .find(|item| item["name"] == "attachments")
+        .unwrap();
+    sim.trash(folder["id"].as_str().unwrap());
+    let reader = remote(&sim);
+    assert_eq!(reader.list_records(FOLDER), Ok(vec![]));
+    for _ in 0..20 {
+        assert_eq!(
+            reader.download(FOLDER, &raw, &stored.version, &mut Vec::new()),
+            Err(RemoteError::NotFound)
+        );
+    }
+}
+
+#[test]
 fn rate_limits_are_retried_with_growing_jittered_waits_then_reported() {
     let sim = DriveSim::default();
     connected(&sim);
@@ -349,14 +496,22 @@ fn a_lost_upload_response_never_stores_the_file_twice() {
     let remote = timed(&sim, &pauses);
     let ticket = key("once");
 
-    // The final chunk is stored but its response is lost once: the retry
-    // inside the call gets the stored file back.
+    // The content is stored but its response is lost once: the retry inside the
+    // call gets the stored file back, whether it went in one request or in chunks.
     sim.fault(Fault {
         after_applying: true,
-        ..Fault::new("PUT", "upload_id=", 503)
+        ..Fault::new("POST", "uploadType=multipart", 503)
     });
     let created = put(&remote, &ticket, None, b"first").unwrap();
     assert_eq!(remote.revisions(FOLDER, &ticket).unwrap().len(), 1);
+    let large = key("large");
+    sim.fault(Fault {
+        after_applying: true,
+        skip: 1,
+        ..Fault::new("PUT", "upload_id=", 503)
+    });
+    let stored = put(&remote, &large, None, &vec![7; 300 * 1024]).unwrap();
+    assert_eq!(remote.revisions(FOLDER, &large).unwrap().len(), 1);
 
     // Every response is lost: the call fails, and repeating it finds the write applied.
     sim.fault(Fault {
@@ -371,8 +526,115 @@ fn a_lost_upload_response_never_stores_the_file_twice() {
     let another_device = timed(&sim, &pauses);
     let repeated = put(&another_device, &ticket, Some(&created.version), b"second").unwrap();
     assert_ne!(repeated.version, created.version);
-    assert_eq!(remote.list(FOLDER).unwrap(), [repeated]);
+    assert_eq!(remote.list(FOLDER).unwrap(), [stored, repeated]);
     assert_eq!(remote.revisions(FOLDER, &ticket).unwrap().len(), 2);
+}
+
+/// Another device can write between a lost answer and the retry. Taking what the retry is
+/// told for the own upload would hide that write until the next one here replaces it.
+#[test]
+fn what_another_device_wrote_before_a_retry_is_not_taken_for_the_own_upload() {
+    let sim = DriveSim::default();
+    let other_device = connected(&sim);
+    let ticket = key("raced");
+    let theirs = Mutex::new(None);
+    let remote = DriveRemote::new(CONNECTION, &Vault, &sim).with_pause(|_| {
+        let listed = other_device.list(FOLDER).unwrap().remove(0);
+        let written = put(&other_device, &ticket, Some(&listed.version), b"theirs").unwrap();
+        *theirs.lock().unwrap() = Some(written);
+    });
+    let refused = || {
+        let current = theirs.lock().unwrap().take().map(Box::new);
+        assert!(current.is_some(), "the other device has written");
+        Err(RemoteError::PreconditionFailed { current })
+    };
+    sim.fault(Fault {
+        after_applying: true,
+        ..Fault::new("POST", "uploadType=multipart", 503)
+    });
+    let created = put(&remote, &ticket, None, b"created");
+    assert_eq!(created, refused());
+
+    let version = remote.list(FOLDER).unwrap().remove(0).version;
+    let mine = put(&remote, &ticket, Some(&version), b"mine").unwrap();
+    sim.fault(Fault {
+        after_applying: true,
+        ..Fault::new("PUT", "upload_id=", 503)
+    });
+    let updated = put(&remote, &ticket, Some(&mine.version), b"updated");
+    assert_eq!(updated, refused());
+}
+
+/// Requests are most of a run's time, so each new small file may cost a lookup and its
+/// upload, and each listed version only its bytes.
+#[test]
+fn a_new_file_takes_two_requests_and_a_listed_version_one() {
+    let sim = DriveSim::default();
+    let remote = connected(&sim);
+    remote.list_records(FOLDER).unwrap();
+    let before = sim.requests().len();
+    let files: Vec<RemoteFile> = ["a", "b", "c"]
+        .iter()
+        .map(|id| put(&remote, &key(id), None, id.as_bytes()).unwrap())
+        .collect();
+    assert_eq!(
+        sim.requests().len() - before,
+        7,
+        "one more reserves the IDs"
+    );
+
+    let edited = put(&remote, &files[0].key, Some(&files[0].version), b"edited").unwrap();
+    let other_device = self::remote(&sim);
+    assert_eq!(other_device.list_records(FOLDER).unwrap().len(), 3);
+    let download = |version: &str| {
+        let before = sim.requests().len();
+        let mut bytes = Vec::new();
+        other_device
+            .download(FOLDER, &edited.key, version, &mut bytes)
+            .unwrap();
+        (bytes, sim.requests().len() - before)
+    };
+    assert_eq!(download(&edited.version), (b"edited".to_vec(), 1));
+    // The listing says nothing about the size of an earlier version.
+    assert_eq!(download(&files[0].version), (b"a".to_vec(), 2));
+
+    // A listed version that is gone since is missing, and its file is looked up afresh.
+    sim.fault(Fault::new("GET", "alt=media", 404));
+    assert_eq!(
+        other_device.download(FOLDER, &edited.key, &edited.version, &mut Vec::new()),
+        Err(RemoteError::NotFound)
+    );
+    assert_eq!(download(&edited.version), (b"edited".to_vec(), 2));
+}
+
+/// The same count for a whole run. The listing is all that a run with nothing to sync
+/// costs, so it leaves out the raw files and fills its pages.
+#[test]
+fn a_run_with_nothing_to_sync_looks_up_its_folders_and_lists_its_records() {
+    let sim = DriveSim::default();
+    let remote = remote(&sim);
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+    workspace
+        .sync_connect(CONNECTION, "person@example.com")
+        .unwrap();
+    workspace
+        .sync_upload_workspace(&remote, "ticketd Home")
+        .unwrap();
+    workspace
+        .import_attachment_bytes("upload", "notes.txt", b"notes", |_, _| true)
+        .unwrap();
+    assert_eq!(workspace.sync_now(&remote).unwrap().recovery, None);
+
+    let before = sim.requests().len();
+    assert_eq!(workspace.sync_now(&remote).unwrap().recovery, None);
+    let requests = sim.requests().split_off(before);
+    let [(_, folders), (_, records)] = requests.as_slice() else {
+        panic!("two requests, not {requests:?}");
+    };
+    assert!(folders.contains("ticketdSync"), "{folders}");
+    assert!(records.contains("+and+not+appProperties"), "{records}");
+    assert!(records.contains("pageSize=1000"), "{records}");
 }
 
 #[test]
@@ -458,6 +720,7 @@ fn the_production_transport_allows_every_request_sync_sends() {
     let big = vec![7_u8; 300 * 1024];
     let first = put(&remote, &ticket, None, &big).unwrap();
     let second = put(&remote, &ticket, Some(&first.version), b"edit").unwrap();
+    put(&remote, &key("small"), None, b"small").unwrap();
     remote.list(FOLDER).unwrap();
     remote.folders().unwrap();
     remote.revisions(FOLDER, &ticket).unwrap();
@@ -483,6 +746,7 @@ fn the_production_transport_allows_every_request_sync_sends() {
         ("GET", "/drive/v3/files?q="),
         ("GET", "/drive/v3/files/generateIds?"),
         ("POST", "/drive/v3/files?supportsAllDrives=true&fields=id"),
+        ("POST", "/upload/drive/v3/files?uploadType=multipart"),
         ("POST", "/upload/drive/v3/files?uploadType=resumable"),
         ("PATCH", "/upload/drive/v3/files/"),
         ("PUT", "upload_id="),

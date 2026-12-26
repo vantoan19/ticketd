@@ -120,6 +120,29 @@ struct State {
 #[derive(Default)]
 pub struct DriveSim(Mutex<State>);
 
+/// The metadata and content of an upload sent in one request.
+fn parts(request: &DriveRequest) -> (Value, Vec<u8>) {
+    let boundary = header(request, "content-type")
+        .and_then(|kind| kind.strip_prefix("multipart/related; boundary="))
+        .unwrap();
+    let find = |from: usize, wanted: &[u8]| {
+        from + request.body[from..]
+            .windows(wanted.len())
+            .position(|bytes| bytes == wanted)
+            .unwrap()
+    };
+    let edge = format!("\r\n--{boundary}");
+    let metadata = find(0, b"\r\n\r\n") + 4;
+    let between = find(metadata, edge.as_bytes());
+    let content = find(between, b"\r\n\r\n") + 4;
+    let end = find(content, edge.as_bytes());
+    assert_eq!(&request.body[end + edge.len()..], b"--\r\n");
+    (
+        serde_json::from_slice(&request.body[metadata..between]).unwrap(),
+        request.body[content..end].to_vec(),
+    )
+}
+
 fn respond(status: u16, body: Value) -> DriveResponse {
     DriveResponse {
         status,
@@ -175,8 +198,12 @@ impl State {
             .match_indices("' in parents")
             .filter_map(|(end, _)| Some(q[q[..end].rfind('\'')? + 1..end].to_owned()))
             .collect();
-        let keys = quoted(q, "has { key='");
-        let values = quoted(q, "' and value='");
+        let properties = |q: &str| -> Vec<(String, String)> {
+            let values = quoted(q, "' and value='");
+            quoted(q, "has { key='").into_iter().zip(values).collect()
+        };
+        let (with, without) = q.split_once(" and not ").unwrap_or((q, ""));
+        let (with, without) = (properties(with), properties(without));
         let mime = quoted(q, "mimeType='");
         assert!(q.contains("trashed=false"), "queries must skip Drive trash");
         self.items
@@ -185,9 +212,8 @@ impl State {
             .filter(|item| parents.is_empty() || item.parents.iter().any(|p| parents.contains(p)))
             .filter(|item| mime.iter().all(|m| &item.mime == m))
             .filter(|item| {
-                keys.iter()
-                    .zip(&values)
-                    .all(|(key, value)| item.properties[key] == json!(value))
+                let has = |(key, value): &(String, String)| item.properties[key] == json!(value);
+                with.iter().all(has) && !without.iter().any(has)
             })
             .map(Item::json)
             .collect()
@@ -236,8 +262,9 @@ impl State {
         let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
         match (request.method, segments.as_slice()) {
             ("GET", ["drive", "v3", "files", "generateIds"]) => {
-                let id = self.next("file-");
-                respond(200, json!({ "ids": [id] }))
+                let count: usize = query["count"].parse().unwrap();
+                let ids: Vec<String> = (0..count).map(|_| self.next("file-")).collect();
+                respond(200, json!({ "ids": ids }))
             }
             ("GET", ["drive", "v3", "files"]) => {
                 let found = self.search(&query["q"]);
@@ -246,6 +273,10 @@ impl State {
             ("POST", ["drive", "v3", "files"]) => {
                 let metadata: Value = serde_json::from_slice(&request.body).unwrap();
                 self.create(metadata, None)
+            }
+            ("POST", ["upload", "drive", "v3", "files"]) if query["uploadType"] == "multipart" => {
+                let (metadata, content) = parts(request);
+                self.create(metadata, Some(content))
             }
             ("POST", ["upload", "drive", "v3", "files"]) => {
                 let metadata: Value = serde_json::from_slice(&request.body).unwrap();

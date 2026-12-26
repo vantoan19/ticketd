@@ -506,11 +506,8 @@ impl Workspace {
                     continue;
                 }
                 let local: Option<String> = connection
-                    .query_row(
-                        "SELECT display_name FROM attachments WHERE id = ?1",
-                        [id],
-                        |row| row.get(0),
-                    )
+                    .prepare_cached("SELECT display_name FROM attachments WHERE id = ?1")?
+                    .query_row([id], |row| row.get(0))
                     .optional()?;
                 let history = manifest.histories.get(id).and_then(revisions::ManifestHistory::readable);
                 match local {
@@ -539,12 +536,13 @@ impl Workspace {
                             )?;
                         }
                         if history.is_none() {
-                            connection.execute(
-                                "UPDATE sync_attachments SET version = ?2, sha256 = ?3, state = 'not_downloaded',
-                                    progress = 0, attempts = 0, failed = NULL
-                                 WHERE id = ?1 AND state != 'downloaded' AND version IS NOT ?2",
-                                params![id, entry.version, entry.sha256],
-                            )?;
+                            connection
+                                .prepare_cached(
+                                    "UPDATE sync_attachments SET version = ?2, sha256 = ?3, state = 'not_downloaded',
+                                        progress = 0, attempts = 0, failed = NULL
+                                     WHERE id = ?1 AND state != 'downloaded' AND version IS NOT ?2",
+                                )?
+                                .execute(params![id, entry.version, entry.sha256])?;
                         }
                     }
                 }
@@ -1039,6 +1037,35 @@ mod tests {
     #![allow(clippy::unwrap_used)] // Setup that fails must fail the test.
 
     use super::*;
+    use crate::{attachment_previews::OPENED, sync::remote::FakeRemote};
+
+    /// Versions are applied inside the write transaction, and opening a file there for
+    /// each one made every other save wait for as long as all of them took.
+    #[test]
+    fn an_idle_run_opens_only_the_earlier_versions_it_would_fetch() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+        let remote = FakeRemote::new();
+        workspace
+            .sync_connect("fixture-drive", "fixture@example.invalid")
+            .unwrap();
+        workspace.sync_upload_workspace(&remote, "Fixture").unwrap();
+        let replacement = directory.path().join("updated.txt");
+        fs::write(&replacement, b"updated").unwrap();
+        for index in 0..5 {
+            let file = workspace
+                .import_attachment_bytes(&index.to_string(), "notes.txt", b"original", |_, _| true)
+                .unwrap();
+            workspace
+                .update_attachment_content(&file.id, &replacement, None)
+                .unwrap();
+        }
+        assert_eq!(workspace.sync_now(&remote).unwrap().recovery, None);
+
+        OPENED.with(|opened| opened.set(0));
+        assert_eq!(workspace.sync_now(&remote).unwrap().recovery, None);
+        assert_eq!(OPENED.with(std::cell::Cell::get), 5);
+    }
 
     #[test]
     fn initial_upload_keeps_the_original_snapshot_if_the_file_is_replaced() {

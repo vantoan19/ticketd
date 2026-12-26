@@ -5,13 +5,14 @@
 //! updates only files it created there; it never deletes or shares anything.
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use super::client::{ClientError, DriveClient, Failure, ReadError, Retry};
+use super::client::{CHUNK, ClientError, DriveClient, Failure, ReadError, Retry};
 use super::{
     CredentialStore, DriveError, DriveErrorKind, DriveFolder, DriveResponse, DriveTransport,
     SyncUploadsFolder, valid_file_id,
@@ -39,6 +40,15 @@ const KIND: &str = "ticketdKind";
 const ID: &str = "ticketdId";
 /// ROLE of the Workspace folder itself; a subfolder's ROLE is its name.
 const WORKSPACE: &str = "workspace";
+/// Entries of one listing page. The transport refuses a response above 1 MiB, and only
+/// the names of records are short enough for the most Drive gives, which is 1,000.
+const PAGE: &str = "500";
+const RECORDS_PAGE: &str = "1000";
+/// How many raw files a run finds one by one before it lists them all, which costs a
+/// request for each 500.
+const RAW_LOOKUPS: usize = 16;
+/// File IDs reserved in one request, for the files a run creates.
+const RESERVED: usize = 100;
 
 impl From<DriveError> for RemoteError {
     fn from(error: DriveError) -> Self {
@@ -159,7 +169,32 @@ impl Entry {
 pub struct DriveRemote<'a> {
     client: DriveClient<'a>,
     folders: Mutex<HashMap<String, Folders>>,
-    files: Mutex<HashMap<(String, RemoteKey), String>>,
+    files: Mutex<HashMap<(String, RemoteKey), Known>>,
+    /// Raw files looked up since the last listing, which left them out.
+    raw_lookups: AtomicUsize,
+    /// Whether the full listing has stood in since the shorter one last found a record.
+    lists_all: AtomicBool,
+    /// Reserved file IDs the run has not used yet.
+    reserved: Mutex<Vec<String>>,
+}
+
+/// What Drive last said about a file. A version never changes, so its size holds
+/// for as long as that version is asked for.
+#[derive(Clone)]
+struct Known {
+    id: String,
+    version: String,
+    size: u64,
+}
+
+impl From<&RemoteFile> for Known {
+    fn from(file: &RemoteFile) -> Self {
+        Self {
+            id: file.file_id.clone(),
+            version: file.version.clone(),
+            size: file.size,
+        }
+    }
 }
 
 impl SyncUploadsFolder for DriveRemote<'_> {
@@ -239,6 +274,9 @@ impl<'a> DriveRemote<'a> {
             client: DriveClient::new(connection_id, vault, transport),
             folders: Mutex::new(HashMap::new()),
             files: Mutex::new(HashMap::new()),
+            raw_lookups: AtomicUsize::new(0),
+            lists_all: AtomicBool::new(false),
+            reserved: Mutex::new(Vec::new()),
         }
     }
 
@@ -331,6 +369,10 @@ impl<'a> DriveRemote<'a> {
 
     /// Every match of a `files.list` query, across pages.
     fn query(&self, q: &str) -> Result<Vec<Entry>, RemoteError> {
+        self.query_by(q, PAGE)
+    }
+
+    fn query_by(&self, q: &str, page_size: &str) -> Result<Vec<Entry>, RemoteError> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Page {
@@ -346,7 +388,7 @@ impl<'a> DriveRemote<'a> {
                 let mut parameters = vec![
                     ("q", q),
                     ("fields", fields.as_str()),
-                    ("pageSize", "500"),
+                    ("pageSize", page_size),
                     ("spaces", "drive"),
                 ];
                 if let Some(token) = token {
@@ -379,11 +421,15 @@ impl<'a> DriveRemote<'a> {
     }
 
     fn reserve(&self) -> Result<String, RemoteError> {
-        Ok(self.client.reserve_id(Retry::Backoff)?)
+        let mut reserved = lock(&self.reserved);
+        if reserved.is_empty() {
+            *reserved = self.client.reserve_ids(RESERVED, Retry::Backoff)?;
+        }
+        reserved.pop().ok_or_else(unreadable)
     }
 
-    /// The Drive folders of a Workspace folder. `list` looks them up afresh so
-    /// a folder removed in Drive is noticed; other calls reuse the last answer.
+    /// The Drive folders of a Workspace folder. The two listings and `ensure_folder` look
+    /// them up afresh, so a folder removed in Drive is noticed; other calls reuse the last answer.
     fn resolve(&self, folder: &str, cached: bool) -> Result<Folders, RemoteError> {
         if cached && let Some(folders) = lock(&self.folders).get(folder) {
             return Ok(folders.clone());
@@ -492,8 +538,8 @@ impl<'a> DriveRemote<'a> {
     ) -> Result<Option<Entry>, RemoteError> {
         let cache_key = (folder.to_owned(), key.clone());
         let known = lock(&self.files).get(&cache_key).cloned();
-        if let Some(id) = known {
-            match self.entry(&id)? {
+        if let Some(known) = known {
+            match self.entry(&known.id)? {
                 Some(entry) if entry.trashed != Some(true) && entry.file().is_some() => {
                     return Ok(Some(entry));
                 }
@@ -510,31 +556,77 @@ impl<'a> DriveRemote<'a> {
             .into_iter()
             .filter(|entry| entry.file().is_some())
             .min_by(|a, b| a.age().cmp(&b.age()));
-        if let Some(entry) = &found {
-            lock(&self.files).insert(cache_key, entry.id.clone());
+        if let Some(file) = found.as_ref().and_then(Entry::file) {
+            lock(&self.files).insert(cache_key, Known::from(&file));
         }
         Ok(found)
     }
 
-    fn file_id(&self, folder: &str, key: &RemoteKey) -> Result<String, RemoteError> {
+    fn known(&self, folder: &str, key: &RemoteKey) -> Result<Known, RemoteError> {
         let cache_key = (folder.to_owned(), key.clone());
-        if let Some(id) = lock(&self.files).get(&cache_key) {
-            return Ok(id.clone());
+        if let Some(known) = lock(&self.files).get(&cache_key) {
+            return Ok(known.clone());
         }
         let folders = self.resolve(folder, true)?;
-        Ok(self
-            .current(folder, &folders, key)?
-            .ok_or(RemoteError::NotFound)?
-            .id)
+        if key.kind == RemoteKind::Attachment
+            && self.raw_lookups.fetch_add(1, Ordering::Relaxed) == RAW_LOOKUPS
+        {
+            let raw = property(KIND, key.kind.as_str());
+            self.listing(folder, &format!("{} and {raw}", folders.parents()), PAGE)?;
+            if let Some(known) = lock(&self.files).get(&cache_key) {
+                return Ok(known.clone());
+            }
+        }
+        self.current(folder, &folders, key)?
+            .and_then(|entry| entry.file())
+            .map(|file| Known::from(&file))
+            .ok_or(RemoteError::NotFound)
+    }
+
+    /// The files `filter` matches, which are remembered for later calls.
+    // ponytail: a full listing per poll (one request per page). Switch to
+    // `changes.list` or a `modifiedTime` filter if the live check shows it works
+    // under `drive.file` and Workspaces grow large.
+    fn listing(
+        &self,
+        folder: &str,
+        filter: &str,
+        page_size: &str,
+    ) -> Result<Vec<RemoteFile>, RemoteError> {
+        let entries = self.query_by(&format!("trashed=false and {filter}"), page_size)?;
+        let mut oldest: BTreeMap<RemoteKey, (&Entry, RemoteFile)> = BTreeMap::new();
+        for entry in &entries {
+            // Drive does not document how far a `not` in the filter reaches.
+            if entry.trashed == Some(true) {
+                continue;
+            }
+            let Some(file) = entry.file() else { continue };
+            match oldest.get(&file.key) {
+                Some((kept, _)) if kept.age() <= entry.age() => {}
+                _ => {
+                    oldest.insert(file.key.clone(), (entry, file));
+                }
+            }
+        }
+        let mut known = lock(&self.files);
+        Ok(oldest
+            .into_values()
+            .map(|(_, file)| {
+                known.insert((folder.to_owned(), file.key.clone()), Known::from(&file));
+                file
+            })
+            .collect())
     }
 
     fn forget(&self, folder: &str, key: &RemoteKey) {
         lock(&self.files).remove(&(folder.to_owned(), key.clone()));
     }
 
-    /// Opens a resumable session with `method` on `target`, sends the content
-    /// and returns the stored file, or the 404 or 409 status with which Drive
-    /// refused to open the session.
+    /// Sends the content with `method` to `target` and returns the stored file, or the
+    /// 404 or 409 status with which Drive refused it. A small new file goes in one
+    /// request, anything else through a resumable session. An update always takes a
+    /// session: repeated in one request it could store a second revision, and
+    /// `replaced_revision` would then miss what another device wrote before the first.
     fn upload(
         &self,
         method: &'static str,
@@ -544,9 +636,28 @@ impl<'a> DriveRemote<'a> {
         size: u64,
         content: &mut dyn RemoteContent,
     ) -> Result<Result<Entry, u16>, RemoteError> {
+        let parameters = format!("supportsAllDrives=true&fields={FILE_FIELDS}");
+        if method == "POST" && (1..=CHUNK).contains(&size) {
+            let mut bytes = vec![0; size as usize];
+            content
+                .read_exact(&mut bytes)
+                .map_err(|_| RemoteError::Other("cannot read the content to upload".into()))?;
+            let response = self.client.create_small(
+                &format!("{target}?uploadType=multipart&{parameters}"),
+                metadata.to_string().as_bytes(),
+                content_type(kind),
+                &bytes,
+                Retry::Backoff,
+            )?;
+            return match response.status {
+                200 | 201 => self.stored(&response).map(Ok),
+                404 | 409 => Ok(Err(response.status)),
+                _ => Err(refusal(&response)),
+            };
+        }
         let session = match self.client.open_session(
             method,
-            &format!("{target}?uploadType=resumable&supportsAllDrives=true&fields={FILE_FIELDS}"),
+            &format!("{target}?uploadType=resumable&{parameters}"),
             &[
                 (
                     "Content-Type".into(),
@@ -582,11 +693,16 @@ impl<'a> DriveRemote<'a> {
                 }
                 error => error.into(),
             })?;
-        let stored: Entry = json(&response)?;
+        self.stored(&response).map(Ok)
+    }
+
+    /// The file an upload's completing answer describes.
+    fn stored(&self, response: &DriveResponse) -> Result<Entry, RemoteError> {
+        let stored: Entry = json(response)?;
         if stored.head_revision_id.is_some() {
-            return Ok(Ok(stored));
+            return Ok(stored);
         }
-        Ok(Ok(self.entry(&stored.id)?.ok_or_else(unreadable)?))
+        self.entry(&stored.id)?.ok_or_else(unreadable)
     }
 
     /// Live-check probe, not part of sync: whether `changes.list` reports this
@@ -715,31 +831,48 @@ impl RemoteStorage for DriveRemote<'_> {
         Ok(())
     }
 
-    // ponytail: a full listing per poll (one request per 500 files). Switch to
-    // `changes.list` or a `modifiedTime` filter if the live check shows it works
-    // under `drive.file` and Workspaces grow large.
     fn list(&self, folder: &str) -> Result<Vec<RemoteFile>, RemoteError> {
         check(folder, None)?;
         let folders = self.resolve(folder, false)?;
-        let entries = self.query(&format!("{} and trashed=false", folders.parents()))?;
-        let mut oldest: BTreeMap<RemoteKey, (&Entry, RemoteFile)> = BTreeMap::new();
-        for entry in &entries {
-            let Some(file) = entry.file() else { continue };
-            match oldest.get(&file.key) {
-                Some((kept, _)) if kept.age() <= entry.age() => {}
-                _ => {
-                    oldest.insert(file.key.clone(), (entry, file));
-                }
+        self.listing(folder, &folders.parents(), PAGE)
+    }
+
+    fn list_records(&self, folder: &str) -> Result<Vec<RemoteFile>, RemoteError> {
+        check(folder, None)?;
+        let parents = self.resolve(folder, false)?.parents();
+        // This listing does not refresh what is known about raw files, so each run finds them anew.
+        lock(&self.files).retain(|(of, key), _| of != folder || key.kind != RemoteKind::Attachment);
+        self.raw_lookups.store(0, Ordering::Relaxed);
+        // Drive does not document how long a reserved ID lasts, so a run starts without old ones.
+        lock(&self.reserved).clear();
+        // By their property and not their folder, where somebody may have moved a record.
+        let raw = property(KIND, RemoteKind::Attachment.as_str());
+        // What a run counts as a record. It stops when a folder it has synced holds none.
+        let record = |file: &RemoteFile| {
+            !matches!(file.key.kind, RemoteKind::Attachment | RemoteKind::Devices)
+        };
+        // Google documents `not` and `has`, but not together. If Drive fails on them, finds no
+        // record, or fills a page beyond what the transport takes, the full listing serves.
+        let refused = match self.listing(folder, &format!("{parents} and not {raw}"), RECORDS_PAGE)
+        {
+            Ok(files) if files.iter().any(record) => {
+                self.lists_all.store(false, Ordering::Relaxed);
+                return Ok(files);
             }
+            Ok(_) => RemoteError::Other("Google Drive listed no records".into()),
+            Err(error @ (RemoteError::Other(_) | RemoteError::Offline)) => error,
+            Err(error) => return Err(error),
+        };
+        let files = self.listing(folder, &parents, PAGE)?;
+        if files.iter().any(record) && !self.lists_all.swap(true, Ordering::Relaxed) {
+            let error = crate::Error::from(refused);
+            tracing::warn!(
+                error_kind = error.diagnostic_name(),
+                %error,
+                "listing without raw files failed, every file is listed instead"
+            );
         }
-        let mut ids = lock(&self.files);
-        Ok(oldest
-            .into_values()
-            .map(|(entry, file)| {
-                ids.insert((folder.to_owned(), file.key.clone()), entry.id.clone());
-                file
-            })
-            .collect())
+        Ok(files)
     }
 
     fn download(
@@ -757,17 +890,21 @@ impl RemoteStorage for DriveRemote<'_> {
         struct Revision {
             size: Option<String>,
         }
-        let id = self.file_id(folder, key)?;
-        let revision = format!("{API}/files/{id}/revisions/{version}");
-        let response = self.get(&format!("{revision}?fields=id,size"))?;
-        if response.status != 200 {
-            self.forget(folder, key);
-            return Err(RemoteError::NotFound);
-        }
-        let size: u64 = json::<Revision>(&response)?
-            .size
-            .and_then(|size| size.parse().ok())
-            .ok_or_else(unreadable)?;
+        let known = self.known(folder, key)?;
+        let revision = format!("{API}/files/{}/revisions/{version}", known.id);
+        let size = if known.version == version {
+            known.size
+        } else {
+            let response = self.get(&format!("{revision}?fields=id,size"))?;
+            if response.status != 200 {
+                self.forget(folder, key);
+                return Err(RemoteError::NotFound);
+            }
+            json::<Revision>(&response)?
+                .size
+                .and_then(|size| size.parse().ok())
+                .ok_or_else(unreadable)?
+        };
         self.client
             .read_ranges(
                 &format!("{revision}?alt=media"),
@@ -778,6 +915,7 @@ impl RemoteStorage for DriveRemote<'_> {
             )
             .map_err(|error| match error {
                 ReadError::Client(ClientError::Refused(response)) if response.status == 404 => {
+                    self.forget(folder, key);
                     RemoteError::NotFound
                 }
                 ReadError::Client(error) => error.into(),
@@ -846,15 +984,27 @@ impl RemoteStorage for DriveRemote<'_> {
                 });
             }
         };
-        lock(&self.files).insert((folder.to_owned(), key.clone()), uploaded.id.clone());
-        Ok(RemoteFile {
+        // When an answer was lost, the one to the retry describes the file as it is by then, and
+        // another device may have written it since. The next run merges that first.
+        if uploaded
+            .sha256_checksum
+            .as_ref()
+            .is_some_and(|stored| *stored != hash)
+        {
+            return Err(RemoteError::PreconditionFailed {
+                current: uploaded.file().map(Box::new),
+            });
+        }
+        let file = RemoteFile {
             key: key.clone(),
             name: name.into(),
             version: uploaded.head_revision_id.ok_or_else(unreadable)?,
             size,
             file_id: uploaded.id,
             created: uploaded.created_time,
-        })
+        };
+        lock(&self.files).insert((folder.to_owned(), key.clone()), Known::from(&file));
+        Ok(file)
     }
 
     fn revisions(&self, folder: &str, key: &RemoteKey) -> Result<Vec<RemoteRevision>, RemoteError> {
@@ -874,7 +1024,7 @@ impl RemoteStorage for DriveRemote<'_> {
             revisions: Vec<Revision>,
             next_page_token: Option<String>,
         }
-        let id = self.file_id(folder, key)?;
+        let id = self.known(folder, key)?.id;
         let mut revisions = Vec::new();
         self.client.pages(
             Retry::Backoff,

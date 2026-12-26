@@ -23,7 +23,7 @@ use super::{
 const API: &str = "https://www.googleapis.com/drive/v3";
 /// Range size of reads and chunk size of uploads; the transport refuses
 /// response bodies above 1 MiB.
-const CHUNK: u64 = 256 * 1024;
+pub(crate) const CHUNK: u64 = 256 * 1024;
 const MAX_RETRIES: u32 = 4;
 /// The longest `Retry-After` a call waits out itself.
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
@@ -419,13 +419,24 @@ impl<'a> DriveClient<'a> {
     /// A file ID Drive keeps for this account, so repeating a creation under it
     /// answers 409 instead of adding a second file.
     pub(crate) fn reserve_id(&self, retry: Retry) -> Result<String, ClientError> {
+        self.reserve_ids(1, retry)?
+            .pop()
+            .ok_or(ClientError::Unreadable)
+    }
+
+    /// `count` IDs like [`Self::reserve_id`]'s in one request, at most 1,000.
+    pub(crate) fn reserve_ids(
+        &self,
+        count: usize,
+        retry: Retry,
+    ) -> Result<Vec<String>, ClientError> {
         #[derive(Deserialize)]
         struct Ids {
             ids: Vec<String>,
         }
         let response = self.send(
             "GET",
-            &format!("{API}/files/generateIds?count=1&space=drive&type=files"),
+            &format!("{API}/files/generateIds?count={count}&space=drive&type=files"),
             &[],
             &[],
             retry,
@@ -435,10 +446,38 @@ impl<'a> DriveClient<'a> {
         }
         let ids: Ids =
             serde_json::from_slice(&response.body).map_err(|_| ClientError::Unreadable)?;
-        match ids.ids.as_slice() {
-            [id] if valid_file_id(id) => Ok(id.clone()),
-            _ => Err(ClientError::Unreadable),
+        if ids.ids.is_empty() || !ids.ids.iter().all(|id| valid_file_id(id)) {
+            return Err(ClientError::Unreadable);
         }
+        Ok(ids.ids)
+    }
+
+    /// Creates a file from its JSON `metadata` and all its `content` in one
+    /// request, where a session takes two. Drive takes at most 5 MB this way.
+    /// `metadata` must hold a reserved ID, so that a repeat answers 409.
+    pub(crate) fn create_small(
+        &self,
+        url: &str,
+        metadata: &[u8],
+        content_type: &str,
+        content: &[u8],
+        retry: Retry,
+    ) -> Result<DriveResponse, DriveError> {
+        let boundary = uuid::Uuid::new_v4().simple();
+        let body = [
+            format!("--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n")
+                .as_bytes(),
+            metadata,
+            format!("\r\n--{boundary}\r\nContent-Type: {content_type}\r\n\r\n").as_bytes(),
+            content,
+            format!("\r\n--{boundary}--\r\n").as_bytes(),
+        ]
+        .concat();
+        let headers = [(
+            "Content-Type".into(),
+            format!("multipart/related; boundary={boundary}"),
+        )];
+        self.send("POST", url, &headers, &body, retry)
     }
 
     /// Opens a resumable upload session: `method` on `url` with the file's

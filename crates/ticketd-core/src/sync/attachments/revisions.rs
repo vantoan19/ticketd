@@ -206,6 +206,17 @@ impl History {
         }
         attachment_revisions::retention::clear_current(connection, id, &current.revision.entry.id)?;
         attachment_revisions::retention::backfill_replacements(connection, &snapshot)?;
+        // The upsert below only changes the row for a new version or checksum, or a moved
+        // locator. Checking the file costs several file system calls, all inside the write
+        // transaction, so a settled file is not opened.
+        let settled: bool = connection
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM sync_attachments WHERE id = ?1 AND version IS ?2 AND sha256 IS ?3)",
+            )?
+            .query_row(params![id, object.version, object.sha256], |row| row.get(0))?;
+        if settled && !locator_changed {
+            return Ok(());
+        }
         let state = if attachments::validate_attachment_bytes(connection, &snapshot).is_ok() {
             "downloaded"
         } else {
@@ -555,6 +566,19 @@ mod tests {
             matches!(read_shared::<Manifest>(bytes, super::super::HISTORY_FORMAT), Err(Error::Sync(message)) if message.contains("newer ticketd"))
         );
         assert!(read_shared::<Manifest>(bytes, MANIFEST_FORMAT).is_ok());
+    }
+
+    /// Every desktop puts its entries back into a damaged manifest, so damage must not stop runs.
+    #[test]
+    fn a_damaged_manifest_reads_as_empty_and_a_malformed_one_stops_the_run() {
+        let damaged = b"{\"format\":4,\"attachments\":{\"a\":{\"name\":\"\xff\"}}}";
+        let read = read_shared::<Manifest>(damaged, MANIFEST_FORMAT).unwrap();
+        assert!(read.attachments.is_empty());
+
+        let malformed = br#"{"format":4,"attachments":5}"#;
+        assert!(
+            matches!(read_shared::<Manifest>(malformed, MANIFEST_FORMAT), Err(Error::Sync(message)) if message.contains("invalid versioned data"))
+        );
     }
 
     #[test]

@@ -163,7 +163,7 @@ impl Revision {
 
     pub(crate) fn store(&self, tx: &Connection, attachment_id: &str) -> Result<(), Error> {
         let entry = &self.entry;
-        let updated = tx.execute(
+        let updated = tx.prepare_cached(
             "INSERT INTO attachment_revisions
                 (attachment_id, id, payload_id, filename, size_bytes, first_saved_at, saved_at, author, label, replaced_at, expired_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
@@ -177,6 +177,7 @@ impl Revision {
              WHERE payload_id != excluded.payload_id OR (label IS NULL AND excluded.label IS NOT NULL)
                 OR (replaced_at IS NULL AND excluded.replaced_at IS NOT NULL)
                 OR (expired_at IS NULL AND excluded.expired_at IS NOT NULL)",
+        )?.execute(
             params![attachment_id, entry.id, self.payload_id, entry.filename, entry.size_bytes,
                 entry.first_saved_at, entry.saved_at, entry.author, entry.label, entry.replaced_at, entry.expired_at],
         )?;
@@ -245,7 +246,7 @@ pub(crate) fn history(tx: &Connection, file: &Attachment) -> Result<Vec<Revision
     if file.kind != AttachmentKind::LocalSnapshot {
         return Ok(Vec::new());
     }
-    let mut statement = tx.prepare(&format!(
+    let mut statement = tx.prepare_cached(&format!(
         "{REVISION_QUERY} ORDER BY r.saved_at DESC, r.id DESC"
     ))?;
     let mut revisions = statement

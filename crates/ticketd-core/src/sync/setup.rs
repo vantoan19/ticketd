@@ -558,6 +558,20 @@ pub(super) fn read_shared<T: DeserializeOwned + Default>(
     bytes: &[u8],
     supported_format: u64,
 ) -> Result<T, Error> {
+    #[derive(Deserialize)]
+    struct Header {
+        format: Option<u64>,
+    }
+    // The Attachment manifest is megabytes, so sound content is read straight into its type.
+    // Anything else goes through a `Value`, which refuses damage that `Header` passes over.
+    if let Ok(header) = serde_json::from_slice::<Header>(bytes)
+        && header
+            .format
+            .is_none_or(|format| format <= supported_format)
+        && let Ok(value) = serde_json::from_slice(bytes)
+    {
+        return Ok(value);
+    }
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
         return Ok(T::default());
     };
@@ -617,7 +631,13 @@ fn write_shared<T: Serialize>(id: &str, value: &T) -> Result<(u64, String), Erro
         };
         object.insert("format".into(), format.into());
     }
-    Ok((format, serde_json::to_string_pretty(&json)?))
+    // Every change to the manifest uploads all of it, and a quarter of it was indentation.
+    let text = if id == MANIFEST {
+        serde_json::to_string(&json)
+    } else {
+        serde_json::to_string_pretty(&json)
+    };
+    Ok((format, text?))
 }
 
 struct State {
@@ -1914,7 +1934,7 @@ impl Workspace {
         observe: &mut dyn FnMut(Option<SyncUploadProgress>),
     ) -> Result<SyncRunStats, Error> {
         let list_started = Instant::now();
-        let listing = remote.list(folder)?;
+        let listing = remote.list_records(folder)?;
         let list_ms = crate::elapsed_ms(list_started);
         let records = listing
             .iter()
@@ -2174,8 +2194,11 @@ impl Workspace {
             )
             .optional()?;
         let mut version = current.map(str::to_owned);
+        // Whether `sync_files` already keeps `value` as this version of the file.
+        let mut kept = false;
         let mut value: T = match (&version, cached) {
             (Some(current), Some((Some(seen), Some(content)))) if *current == seen => {
+                kept = true;
                 read_shared(content.as_bytes(), format)?
             }
             (Some(current), _) => match fetch(current)? {
@@ -2213,11 +2236,15 @@ impl Workspace {
                         };
                         version = current.map(|file| file.version).filter(|_| read.is_some());
                         value = read.unwrap_or_default();
+                        kept = false;
                         continue;
                     }
                     Err(error) => return Err(error.into()),
                 }
                 text
+            } else if kept {
+                // The Attachment manifest is megabytes, and most runs change nothing in it.
+                return Ok(value);
             } else {
                 write_shared(id, &value)?.1
             };
