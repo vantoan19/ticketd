@@ -506,11 +506,8 @@ impl Workspace {
                     continue;
                 }
                 let local: Option<String> = connection
-                    .query_row(
-                        "SELECT display_name FROM attachments WHERE id = ?1",
-                        [id],
-                        |row| row.get(0),
-                    )
+                    .prepare_cached("SELECT display_name FROM attachments WHERE id = ?1")?
+                    .query_row([id], |row| row.get(0))
                     .optional()?;
                 let history = manifest.histories.get(id).and_then(revisions::ManifestHistory::readable);
                 match local {

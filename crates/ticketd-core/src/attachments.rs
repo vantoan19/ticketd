@@ -923,8 +923,9 @@ fn add_ticket_file(connection: &Connection, ticket_id: &str, id: &str) -> Result
 
 pub(crate) fn read_attachment(connection: &Connection, id: &str) -> Result<Attachment, Error> {
     // Earlier migrations rebuild embedded indexes before the new columns exist.
-    let version =
-        connection.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?;
+    let version: i64 = connection
+        .prepare_cached("PRAGMA user_version")?
+        .query_row([], |row| row.get(0))?;
     let columns = match version {
         54.. => "quarantined, added_at, purge_state",
         53 => "quarantined, added_at, 'retained'",
@@ -935,7 +936,7 @@ pub(crate) fn read_attachment(connection: &Connection, id: &str) -> Result<Attac
     } else {
         "0"
     };
-    if let Some(file) = connection.query_row(&format!("SELECT id, display_name, original_filename, size_bytes, locator, kind, {columns}, {uploaded_copy} FROM attachments WHERE id=?1"), [id], attachment_row).optional()? {
+    if let Some(file) = connection.prepare_cached(&format!("SELECT id, display_name, original_filename, size_bytes, locator, kind, {columns}, {uploaded_copy} FROM attachments WHERE id=?1"))?.query_row([id], attachment_row).optional()? {
         return Ok(file);
     }
     if version >= 52 {

@@ -74,11 +74,12 @@ pub(crate) fn clear_current(
     attachment_id: &str,
     revision_id: &str,
 ) -> Result<(), Error> {
-    connection.execute(
-        "UPDATE attachment_revisions SET replaced_at = NULL, expired_at = NULL
-         WHERE attachment_id = ?1 AND id = ?2 AND (replaced_at IS NOT NULL OR expired_at IS NOT NULL)",
-        params![attachment_id, revision_id],
-    )?;
+    connection
+        .prepare_cached(
+            "UPDATE attachment_revisions SET replaced_at = NULL, expired_at = NULL
+             WHERE attachment_id = ?1 AND id = ?2 AND (replaced_at IS NOT NULL OR expired_at IS NOT NULL)",
+        )?
+        .execute(params![attachment_id, revision_id])?;
     Ok(())
 }
 
