@@ -7,7 +7,7 @@
   width: clamp(356px, 34%, 444px);
   border-left: 1px solid var(--border);
 }
-.artifacts-page[data-narrow] > .artifact-discussions {
+.artifacts-page[data-discussion-covers] > .artifact-discussions {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -26,8 +26,15 @@
   padding: 1px;
 }
 .artifact-notes .ui-segmented > * {
-  gap: 4px;
+  gap: 8px;
   height: 26px;
+  padding-inline: 8px;
+}
+.artifact-notes .ui-segmented > [aria-checked="false"]:not(:hover) {
+  color: var(--muted-foreground);
+}
+.artifact-notes .ui-segmented .ui-count {
+  font-variant-numeric: normal;
 }
 .artifact-place {
   padding-block: 8px;
@@ -193,7 +200,7 @@
   bottom: 0;
 }
 .artifact-discussions .discussion-quote-box:not([data-lost])::before {
-  background: var(--foreground);
+  background: var(--control-boundary);
 }
 .artifact-discussions .discussion-quote {
   padding: 0 0 0 12px;
@@ -269,6 +276,19 @@
 .artifact-discussions .discussion-words {
   margin-left: 36px;
 }
+.artifact-discussions .discussion-words p {
+  text-wrap: wrap;
+}
+/* This panel has room for the drawings beside the words at its narrowest. */
+.artifact-discussions .discussion-open-word {
+  display: inline;
+}
+.artifact-discussions .discussion-recipient .agent-face {
+  display: inline-flex;
+}
+.artifact-discussions .discussion-submit .ui-button > svg {
+  display: block;
+}
 .artifact-discussions .discussion-messages + .discussion-results,
 .artifact-discussions .discussion-results {
   padding-left: 36px;
@@ -310,7 +330,13 @@
   align-items: stretch;
   margin-bottom: 8px;
 }
+.artifact-discussions .document-discussion-advice > li {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+}
 .discussion-consulted {
+  align-self: flex-start;
   display: flex;
   align-items: center;
   gap: 5px;

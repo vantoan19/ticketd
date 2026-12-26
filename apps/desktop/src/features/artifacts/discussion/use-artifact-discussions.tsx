@@ -513,9 +513,14 @@ export function useArtifactDiscussions({
         <DesktopIcon name="MessagesSquare" />
       </IconButton>
     ) : (
-      <Button variant="ghost" size="control" {...toggleProps}>
+      <Button
+        variant="ghost"
+        size="control"
+        aria-label="Discussion"
+        {...toggleProps}
+      >
         <DesktopIcon name="MessagesSquare" />
-        Discussion
+        <span className="artifact-bar-word">Discussion</span>
       </Button>
     ));
 

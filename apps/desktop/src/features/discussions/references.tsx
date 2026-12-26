@@ -61,7 +61,6 @@ export function useReferences(key: string, records: Reference[] | undefined) {
         type="button"
         variant="ghost-foreground"
         size="control"
-        className="discussion-add-reference"
         aria-label="Add reference"
         onClick={() => setChoosing(true)}
       >

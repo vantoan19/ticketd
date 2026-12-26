@@ -39,6 +39,9 @@ import "./artifacts.css";
 
 /** Below this width the library and the open Artifact take turns. */
 const ONE_PANE = 810;
+/** Narrower than these, an open panel covers the Artifact instead of standing beside it. */
+const DISCUSSION_BESIDE = 744;
+const PANEL_BESIDE = 670;
 
 export interface ArtifactsStore {
   recall: (
@@ -95,6 +98,8 @@ export function ArtifactsPage({
 
   const { connect, width } = useContainerWidth();
   const narrow = width > 0 && width < ONE_PANE;
+  const discussionCovers = width > 0 && width < DISCUSSION_BESIDE;
+  const panelCovers = width > 0 && width < PANEL_BESIDE;
   const byProject = place.byProject ?? false;
   const [dialog, setDialog] = useState<HistoryDialog | null>(null);
   const [saving, setSaving] = useState<ArtifactSource | null>(null);
@@ -179,7 +184,7 @@ export function ArtifactsPage({
       list.value?.entries.find((entry) => entry.id === view.value?.id)
         ?.thumbnail ?? null,
     open: Boolean(place.discussion),
-    narrow,
+    narrow: discussionCovers,
     onOpenChange: (open) => {
       if (open) change({ discussion: true, details: false, history: false });
       // Uncovered at once, so the button under the panel can take focus back.
@@ -233,6 +238,8 @@ export function ArtifactsPage({
       ref={connect}
       className="artifacts-page"
       data-narrow={narrow || undefined}
+      data-panel-covers={panelCovers || undefined}
+      data-discussion-covers={discussionCovers || undefined}
     >
       {stale && <RefreshFailed onRetry={stale} />}
       {showLibrary && (
@@ -259,10 +266,8 @@ export function ArtifactsPage({
           ref={main}
           className="artifacts-main"
           inert={
-            narrow &&
-            (place.details ||
-              place.history ||
-              (place.discussion && !discussion.aside))
+            (panelCovers && (place.details || place.history)) ||
+            (discussionCovers && place.discussion && !discussion.aside)
           }
         >
           {failure && <FailureAlert size="compact" failure={failure} />}
@@ -375,13 +380,13 @@ export function ArtifactsPage({
           onMember={(name) => {
             shown.openMember(name);
             // Where only one fits, they cover the File that was asked for.
-            if (narrow) change({ details: false });
+            if (panelCovers) change({ details: false });
           }}
           onVersion={(version) => show(view.value!.id, version)}
           onHistory={() =>
             change({ history: true, details: false, discussion: false })
           }
-          narrow={narrow}
+          narrow={panelCovers}
           onClose={() => {
             change({ details: false });
             // The panel covered its own button when the page is one pane wide.
@@ -403,7 +408,7 @@ export function ArtifactsPage({
           onVersion={(version) => show(view.value!.id, version)}
           onDialog={setDialog}
           onSend={discussion.sendVersion}
-          narrow={narrow}
+          narrow={panelCovers}
           onClose={() => {
             change({ history: false });
             requestAnimationFrame(() =>

@@ -233,7 +233,7 @@ function Consulted({
         {onOpen ? (
           <button
             type="button"
-            title={`Open the Chat with ${advice.adviser_name}`}
+            aria-label={`Open the Chat with ${advice.adviser_name}`}
             onClick={onOpen}
           >
             {advice.adviser_name}

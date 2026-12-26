@@ -285,14 +285,15 @@ export function ArtifactDetails({
         <Section
           name="Linked work"
           action={
-            <IconButton
-              className="artifact-section-action"
-              label="Link to work"
-              size="icon-control"
-              onClick={() => setLinking(true)}
-            >
-              <DesktopIcon name="Plus" />
-            </IconButton>
+            <span className="artifact-section-action">
+              <IconButton
+                label="Link to work"
+                size="icon-control"
+                onClick={() => setLinking(true)}
+              >
+                <DesktopIcon name="Plus" />
+              </IconButton>
+            </span>
           }
         >
           <LinkedWork view={view} links={links} />

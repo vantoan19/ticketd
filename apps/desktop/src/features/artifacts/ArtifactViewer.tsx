@@ -81,7 +81,7 @@ export function ArtifactViewer({
           ? {
               leading: (
                 <IconButton label="Back to library" onClick={onBack}>
-                  <DesktopIcon name="ArrowLeft" />
+                  <DesktopIcon name="ChevronLeft" />
                 </IconButton>
               ),
             }
@@ -107,7 +107,9 @@ export function ArtifactViewer({
                 }}
               >
                 <DesktopIcon name="Columns2" />
-                {!narrow && (compared ? "Close comparison" : "Compare")}
+                <span className="artifact-bar-word">
+                  {compared ? "Close comparison" : "Compare"}
+                </span>
               </button>
             )}
             {compared === null && discussionButton}

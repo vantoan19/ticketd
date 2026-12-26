@@ -270,13 +270,14 @@ export function VersionHistory({
             {cleanup.value?.versions.some(
               (version) => version.status === "eligible",
             ) && (
-              <IconButton
-                className="version-cleanup"
-                label="Clean up old versions"
-                onClick={() => onDialog({ kind: "cleanup" })}
-              >
-                <DesktopIcon name="Broom" />
-              </IconButton>
+              <span className="version-cleanup-open">
+                <IconButton
+                  label="Clean up old versions"
+                  onClick={() => onDialog({ kind: "cleanup" })}
+                >
+                  <DesktopIcon name="Broom" />
+                </IconButton>
+              </span>
             )}
             <IconButton
               label="Close Version history"

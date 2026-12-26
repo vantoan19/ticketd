@@ -20,6 +20,7 @@
   border: 0;
 }
 .artifacts-main {
+  container: artifact-main / inline-size;
   position: relative;
   display: flex;
   flex: 1;
@@ -45,7 +46,7 @@
   min-height: 0;
   border-left: 1px solid var(--border);
 }
-.artifacts-page[data-narrow] .artifacts-details {
+.artifacts-page[data-panel-covers] .artifacts-details {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -274,7 +275,7 @@
 }
 .artifact-entry-head > svg {
   flex: none;
-  color: var(--muted-foreground);
+  color: var(--placeholder);
 }
 .artifact-entry-age {
   flex: none;
@@ -398,7 +399,8 @@
   );
   width: 90%;
   height: 86%;
-  border-top: 5px solid var(--icon-positive);
+  border-top: 5px solid
+    color-mix(in srgb, var(--tag-green-solid) 80%, var(--tag-solid-foreground));
   background:
     repeating-linear-gradient(var(--sheet-rule) 0 1px, transparent 1px 5px),
     repeating-linear-gradient(
@@ -475,12 +477,63 @@
   flex: 0 100 auto;
   min-width: 56px;
 }
+/* The list's bar has the one button to the navigation; an open Artifact has the way back. */
+.artifacts-library [data-responsive-navigation="search"],
+.artifacts-page
+  :is(.artifacts-viewer, .artifacts-details, .artifact-discussions)
+  .shell-nav {
+  display: none;
+}
+.artifacts-library .shell-nav .ui-button {
+  width: 28px;
+  min-width: 28px;
+}
+.artifacts-page[data-narrow] .ui-pane-header[data-leading] {
+  gap: 2px;
+}
+.artifacts-details > .ui-pane-header[data-leading] {
+  padding-inline-start: 16px;
+}
+@container artifact-main (width <= 590px) {
+  .artifacts-page .artifacts-viewer > .ui-pane-header[data-slot] {
+    gap: 0;
+    padding-inline: 8px;
+  }
+  .artifacts-viewer .ui-pane-header-title {
+    gap: 6px;
+  }
+  .artifacts-viewer .ui-pane-header-actions {
+    gap: 0;
+  }
+}
+/* A narrow viewer keeps the icons. */
+@container (width < 600px) {
+  .artifact-bar-word,
+  .artifacts-viewer > .ui-pane-header [data-favorite] {
+    display: none;
+  }
+  .artifacts-viewer
+    > .ui-pane-header
+    :is([data-artifact-discussion], .artifact-compare-toggle) {
+    justify-content: center;
+    width: 28px;
+    padding: 0;
+  }
+  .artifacts-viewer
+    > .ui-pane-header
+    :is(
+      [data-artifact-discussion],
+      .artifact-compare-toggle
+    )[aria-pressed="false"] {
+    color: var(--icon-foreground);
+  }
+}
 .artifact-member-bar > :last-child {
   margin-inline-start: auto;
 }
 .artifact-refresh {
   position: absolute;
-  inset-block-start: 57px;
+  inset-block-start: 58px;
   inset-inline-start: 50%;
   z-index: 10;
   display: flex;
@@ -653,6 +706,7 @@
 .artifact-repair {
   display: flex;
   align-items: center;
+  min-height: 47px;
   gap: 8px;
   padding: 8px;
   border-radius: var(--radius);
@@ -660,6 +714,7 @@
   color: var(--icon-caution);
 }
 .artifact-repair > button {
+  align-self: flex-start;
   height: 30px;
   margin-inline-start: auto;
   color: var(--foreground);

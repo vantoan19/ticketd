@@ -4,8 +4,10 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { FailureState } from "@/components/ui/failure-alert";
@@ -51,9 +53,12 @@ type Props = {
 function VersionMenu({
   view,
   onVersion,
+  onExpand,
 }: {
   view: ArtifactView;
   onVersion: Props["onVersion"];
+  /** Opens this version on the Artifacts page; absent where there is none. */
+  onExpand?: (() => void) | undefined;
 }) {
   const versions = useRead(artifactVersionsRead, view.id);
   const all = versions.value ?? [];
@@ -89,6 +94,15 @@ function VersionMenu({
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
+        {onExpand && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={onExpand}>
+              <DesktopIcon name="Maximize2" />
+              Open in Artifacts
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -192,18 +206,13 @@ export function ArtifactTabStage({
         <div className="artifact-tab-bar">
           <DesktopIcon name={typeIcons[shown.artifact_type]} />
           <span className="artifact-tab-title truncate">{shown.title}</span>
-          <VersionMenu view={shown} onVersion={choose} />
+          <VersionMenu
+            view={shown}
+            onVersion={choose}
+            onExpand={page ? () => openPage({ expanded: true }) : undefined}
+          />
           <span className="artifact-tab-space" />
           <span className="artifact-tab-actions">
-            {page && (
-              <IconButton
-                label="Expand Artifact"
-                size="icon-compact"
-                onClick={() => openPage({ expanded: true })}
-              >
-                <DesktopIcon name="Maximize2" />
-              </IconButton>
-            )}
             {discussion.button}
             <IconButton
               ref={detailsButton}

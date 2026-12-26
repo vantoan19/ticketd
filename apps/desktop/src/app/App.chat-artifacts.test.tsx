@@ -166,8 +166,11 @@ test("Expand from an Artifact tab and back keeps the Chat's draft and scroll pos
       name: new RegExp(`^${view.title}\\s*v2$`),
     }),
   );
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Version 2" }), {
+    key: "Enter",
+  });
   fireEvent.click(
-    await screen.findByRole("button", { name: "Expand Artifact" }),
+    await screen.findByRole("menuitem", { name: "Open in Artifacts" }),
   );
   await waitFor(() =>
     expect(document.querySelector(".artifacts-page")).not.toBeNull(),

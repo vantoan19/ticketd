@@ -34,7 +34,10 @@ test("Expand opens the page at the tab's Artifact and version, out of the librar
     </TestReads>,
   );
   await userEvent.click(
-    await screen.findByRole("button", { name: "Expand Artifact" }),
+    await screen.findByRole("button", { name: /^Version / }),
+  );
+  await userEvent.click(
+    await screen.findByRole("menuitem", { name: "Open in Artifacts" }),
   );
   expect(page).toHaveBeenCalledWith({
     id: artifactView.id,

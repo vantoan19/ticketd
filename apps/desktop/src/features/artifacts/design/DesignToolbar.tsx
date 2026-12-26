@@ -90,8 +90,16 @@ export function DesignToolbar({
               value={focus ? "focus" : "overview"}
               onValueChange={onMode}
               options={[
-                { value: "overview", label: "Overview" },
-                { value: "focus", label: "Focus" },
+                {
+                  value: "overview",
+                  label: "Overview",
+                  icon: <DesktopIcon name="LayoutGrid" />,
+                },
+                {
+                  value: "focus",
+                  label: "Focus",
+                  icon: <DesktopIcon name="Focus" />,
+                },
               ]}
             />
           </span>

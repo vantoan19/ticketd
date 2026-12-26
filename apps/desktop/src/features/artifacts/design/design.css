@@ -186,6 +186,9 @@
 .design-search > .ui-button {
   color: var(--icon-foreground);
 }
+.design-search .ui-search-input > svg {
+  color: var(--muted-foreground);
+}
 .design-summary {
   margin-bottom: 0;
 }
@@ -268,7 +271,7 @@
   display: flex;
   justify-content: center;
   width: 36px;
-  color: var(--disabled-foreground);
+  color: var(--placeholder);
 }
 .design-card {
   position: relative;
@@ -334,6 +337,9 @@
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+.design-frame-pending > :is(svg, .ui-spin) {
+  color: var(--icon-foreground);
 }
 .design-pick {
   position: absolute;
@@ -467,6 +473,23 @@
     display: none;
   }
 }
+.design-modes [role="radio"] > svg {
+  display: none;
+}
+@container (width < 480px) {
+  .design-modes [role="radio"] {
+    padding-inline: 6px;
+  }
+  .design-modes [role="radio"] > svg {
+    display: block;
+  }
+  .design-modes [role="radio"] > .truncate {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}
 @container (width <= 590px) {
   .design-toolbar {
     gap: 4px;
@@ -563,7 +586,7 @@
   place-items: center;
   width: 28px;
   height: 28px;
-  border-radius: var(--radius-pill);
+  border-radius: 50%;
   border-bottom-left-radius: var(--radius-sm);
   background: var(--tag-purple-solid);
   box-shadow:
@@ -588,9 +611,10 @@
     5px -3px 0 2.5px var(--tag-solid-foreground),
     var(--shadow-large);
 }
+/* The page under it is paper in both themes. */
 .design-anchor[aria-current] {
-  background: var(--foreground);
-  color: var(--background);
+  background: var(--tooltip);
+  color: var(--tooltip-foreground);
 }
 .design-anchor:focus-visible,
 .design-comment:focus-visible {
@@ -619,7 +643,7 @@
   display: flex;
   color: var(--icon-foreground);
 }
-.design-row[aria-current] :is(.design-row-comment, .design-count) {
+.design-row[aria-current] :is(.design-row-comment, .design-count > svg) {
   color: var(--foreground);
 }
 /* How many open comments a small screen has, on its corner. */
