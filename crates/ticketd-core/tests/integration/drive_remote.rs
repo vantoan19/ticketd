@@ -235,8 +235,8 @@ fn a_run_lists_a_record_somebody_moved_among_the_raw_files() {
     );
 }
 
-/// Only Google can say what it makes of the narrower query, so no answer to it may cost a
-/// run more than requests.
+/// Only Google can say what it makes of the narrower query. An answer without a record must
+/// not end a run, which would take the Workspace folder for empty.
 #[test]
 fn a_run_lists_every_file_when_drive_does_not_answer_the_narrower_query() {
     let sim = DriveSim::default();
@@ -253,13 +253,25 @@ fn a_run_lists_every_file_when_drive_does_not_answer_the_narrower_query() {
         r#"{"files":[{"id":"old","name":"ticket.md","mimeType":"text/markdown","size":"3","headRevisionId":"rev-old",
             "createdTime":"2026-11-10T00:00:00Z","trashed":true,"appProperties":{"ticketdKind":"ticket","ticketdId":"ticket"}}]}"#,
     );
-    for (status, body) in [refused, nothing, trashed_copy] {
+    let only_raw_files = (
+        200,
+        r#"{"files":[{"id":"raw","name":"raw","mimeType":"application/octet-stream","size":"5","headRevisionId":"rev-raw",
+            "createdTime":"2026-11-10T00:00:00Z","appProperties":{"ticketdKind":"attachment","ticketdId":"raw"}}]}"#,
+    );
+    for (status, body) in [refused, nothing, trashed_copy, only_raw_files] {
         sim.fault(Fault {
             body,
             ..Fault::new("GET", "+and+not+appProperties", status)
         });
         assert_eq!(remote.list_records(FOLDER).unwrap(), all);
     }
+    // A server error that outlasts its retries.
+    sim.fault(Fault {
+        times: 5,
+        ..Fault::new("GET", "+and+not+appProperties", 503)
+    });
+    let pauses = Mutex::new(Vec::new());
+    assert_eq!(timed(&sim, &pauses).list_records(FOLDER).unwrap(), all);
     assert_eq!(remote.list_records(FOLDER).unwrap(), [record]);
 }
 

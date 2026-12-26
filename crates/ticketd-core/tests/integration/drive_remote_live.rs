@@ -5,8 +5,25 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test helpers fail the test.
 use std::io::Cursor;
 
-use ticketd_core::drive::{DriveRemote, GoogleTransport, PlatformCredentialStore};
+use ticketd_core::drive::*;
 use ticketd_core::sync::remote::*;
+
+/// Google, held to answer each finished upload with the checksum that shows another device's
+/// write. The adapter skips that check without a word when the checksum is missing.
+struct WithChecksums(GoogleTransport);
+
+impl DriveTransport for WithChecksums {
+    fn send(&self, request: DriveRequest) -> Result<DriveResponse, DriveError> {
+        let upload = request.url.contains("/upload/");
+        let response = self.0.send(request)?;
+        let answer = String::from_utf8_lossy(&response.body);
+        assert!(
+            !upload || !answer.contains("headRevisionId") || answer.contains("sha256Checksum"),
+            "an upload was answered without its checksum: {answer}"
+        );
+        Ok(response)
+    }
+}
 
 fn put(
     remote: &dyn RemoteStorage,
@@ -32,7 +49,7 @@ fn get(remote: &dyn RemoteStorage, folder: &str, file: &RemoteFile, version: &st
 fn two_devices_exchange_files_through_a_disposable_drive_folder() {
     let connection = std::env::var("TICKETD_LIVE_DRIVE_CONNECTION")
         .expect("TICKETD_LIVE_DRIVE_CONNECTION names the saved Drive connection to use");
-    let transport = GoogleTransport::default();
+    let transport = WithChecksums(GoogleTransport::default());
     // Two handles stand for two devices: they share nothing but the Drive account.
     let first = DriveRemote::new(&connection, &PlatformCredentialStore, &transport);
     let second = DriveRemote::new(&connection, &PlatformCredentialStore, &transport);

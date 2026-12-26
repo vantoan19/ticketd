@@ -424,8 +424,8 @@ impl<'a> DriveRemote<'a> {
         reserved.pop().ok_or_else(unreadable)
     }
 
-    /// The Drive folders of a Workspace folder. The two listings look them up afresh
-    /// so a folder removed in Drive is noticed; other calls reuse the last answer.
+    /// The Drive folders of a Workspace folder. The two listings and `ensure_folder` look
+    /// them up afresh, so a folder removed in Drive is noticed; other calls reuse the last answer.
     fn resolve(&self, folder: &str, cached: bool) -> Result<Folders, RemoteError> {
         if cached && let Some(folders) = lock(&self.folders).get(folder) {
             return Ok(folders.clone());
@@ -839,23 +839,31 @@ impl RemoteStorage for DriveRemote<'_> {
         // This listing does not refresh what is known about raw files, so each run finds them anew.
         lock(&self.files).retain(|(of, key), _| of != folder || key.kind != RemoteKind::Attachment);
         self.raw_lookups.store(0, Ordering::Relaxed);
-        // Drive does not document how long a reserved ID lasts, so none outlives its run.
+        // Drive does not document how long a reserved ID lasts, so a run starts without old ones.
         lock(&self.reserved).clear();
         // By their property and not their folder, where somebody may have moved a record.
         let raw = property(KIND, RemoteKind::Attachment.as_str());
-        match self.listing(folder, &format!("{parents} and not {raw}"), RECORDS_PAGE) {
-            // Google documents `not` and `has`, but not together. If Drive refuses them, finds
-            // nothing, or fills a page beyond what the transport takes, the full listing serves.
-            Ok(files) if files.is_empty() => {}
-            Err(RemoteError::Other(_)) => {}
-            listed => {
+        let record = |file: &RemoteFile| file.key.kind != RemoteKind::Attachment;
+        // Google documents `not` and `has`, but not together. If Drive fails on them, finds no
+        // record, or fills a page beyond what the transport takes, the full listing serves.
+        let refused = match self.listing(folder, &format!("{parents} and not {raw}"), RECORDS_PAGE)
+        {
+            Ok(files) if files.iter().any(record) => {
                 self.lists_all.store(false, Ordering::Relaxed);
-                return listed;
+                return Ok(files);
             }
-        }
+            Ok(_) => RemoteError::Other("Google Drive listed no records".into()),
+            Err(error @ (RemoteError::Other(_) | RemoteError::Offline)) => error,
+            Err(error) => return Err(error),
+        };
         let files = self.listing(folder, &parents, PAGE)?;
-        if !files.is_empty() && !self.lists_all.swap(true, Ordering::Relaxed) {
-            tracing::warn!("listing without raw files failed, every file is listed instead");
+        if files.iter().any(record) && !self.lists_all.swap(true, Ordering::Relaxed) {
+            let error = crate::Error::from(refused);
+            tracing::warn!(
+                error_kind = error.diagnostic_name(),
+                %error,
+                "listing without raw files failed, every file is listed instead"
+            );
         }
         Ok(files)
     }
