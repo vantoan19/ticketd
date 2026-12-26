@@ -372,6 +372,44 @@ fn an_overtaken_attempt_can_become_a_separate_alternative() {
 }
 
 #[test]
+fn a_failed_finish_saved_apart_answers_the_same_request_again() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.start(&mut workspace, &artifact).id;
+    for screen in 1..=SCREENS {
+        desk.add(&mut workspace, &id, screen).unwrap();
+    }
+    let database = Connection::open(desk.database()).unwrap();
+    database
+        .execute_batch(
+            "CREATE TRIGGER disk_full BEFORE INSERT ON artifact_versions
+             BEGIN SELECT RAISE(ABORT, 'disk is full'); END;",
+        )
+        .unwrap();
+    assert!(finish(&mut workspace, &id).is_err());
+    database.execute_batch("DROP TRIGGER disk_full").unwrap();
+
+    let apart = ArtifactAttemptFinish {
+        alternative: true,
+        title: Some("Second try".into()),
+        ..ArtifactAttemptFinish::default()
+    };
+    let saved = workspace
+        .save_failed_artifact_attempt_as("apart", &id, apart.clone())
+        .unwrap();
+    assert_eq!(
+        workspace
+            .save_failed_artifact_attempt_as("apart", &id, apart.clone())
+            .unwrap(),
+        saved
+    );
+    assert!(
+        workspace
+            .save_failed_artifact_attempt_as("another", &id, apart)
+            .is_err()
+    );
+}
+
+#[test]
 fn saving_a_failed_finish_again_says_when_current_moved_meanwhile() {
     let (desk, mut workspace, artifact) = Desk::new();
     let id = desk.start(&mut workspace, &artifact).id;

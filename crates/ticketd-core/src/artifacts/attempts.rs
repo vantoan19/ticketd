@@ -1452,7 +1452,10 @@ impl Workspace {
     ) -> Result<ArtifactSave, Error> {
         let _files = self.attachment_backup_lock()?;
         let record = read_record(&self.connection, id)?;
-        if record.attempt.reason != Some(ArtifactAttemptReason::SaveFailed) {
+        // Once finished, the same request is answered again with its result.
+        if record.attempt.reason != Some(ArtifactAttemptReason::SaveFailed)
+            && record.attempt.state != ArtifactAttemptState::Finished
+        {
             return Err(invalid(format!(
                 "attempt {id} has no failed save to finish"
             )));
