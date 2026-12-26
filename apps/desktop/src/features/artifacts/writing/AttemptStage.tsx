@@ -8,7 +8,6 @@ import {
   type ArtifactAttemptDetail,
 } from "@/lib/api/artifact-attempts";
 import { artifacts, type ArtifactView } from "@/lib/api/artifacts";
-import { toFailure } from "@/lib/api/bridge-failure";
 import {
   describeFailure,
   type FailureDescription,
@@ -33,10 +32,6 @@ export interface AttemptActions {
   onDiscarded: () => void;
   onOpenChat: (chatId: string) => void;
 }
-
-/** Current moved on since the save failed; the core says so in these words. */
-const isOvertaken = (reason: unknown) =>
-  /(^|: )conflict\b/.test(toFailure(reason).message);
 
 /** One attempt in the viewer's place: its strip, and a Design's places. */
 export function AttemptStage({
@@ -77,10 +72,10 @@ export function AttemptStage({
 
   async function saveAgain() {
     try {
-      await artifactAttempts.saveAgain(attempt.id);
+      const status = await artifactAttempts.saveAgain(attempt.id);
+      if (status === "conflict" && view)
+        setNewer(await artifacts.open(view.id));
     } catch (reason) {
-      if (view && isOvertaken(reason))
-        return setNewer(await artifacts.open(view.id));
       // A save that failed again is recorded, and the strip says why.
       const { reason: kept } = await artifactAttempts.open(attempt.id);
       if (kept !== "save_failed") throw reason;

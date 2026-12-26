@@ -98,6 +98,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::ArtifactAttemptDetail,
         core::ArtifactLibraryAttempt,
         artifact_attempt_commands::ArtifactAttemptChoice,
+        artifact_attempt_commands::ArtifactAttemptRetried,
         artifact_attempt_commands::ArtifactAttemptSaved,
         core::ArtifactViewVersion,
         core::ArtifactViewAcceptance,
