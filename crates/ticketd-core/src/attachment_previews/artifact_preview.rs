@@ -1,4 +1,4 @@
-//! A live preview of one exact Artifact version (ADR 0061), inside the isolation of
+//! A live preview of one exact Artifact version (ADR 0066), inside the isolation of
 //! ADRs 0040 and 0052: it serves that version's members, or the entries of its primary
 //! ZIP, and nothing else.
 

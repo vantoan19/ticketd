@@ -64,7 +64,7 @@ import { useChatGitStatus } from "@/features/chats/chat-git";
 import {
   useAgentChecks,
   useTrackedCodexAccounts,
-} from "@/features/settings/agent-checks";
+} from "@/features/chats/harness-store";
 import "./chat-git.css";
 import { chatFailure, type ChatFailureNotice } from "./failure";
 import {
@@ -196,11 +196,17 @@ function HarnessGroup({ chat }: { chat: ChatState }) {
   const ready = status != null && !word;
   const version = status?.version;
   const executable = status?.path;
+  const markId = chat.harness.mark_id ?? status?.mark_id;
   return (
     <section aria-label="Harness">
       <div className="chat-pop-harness">
         <span className="chat-pop-line">
-          <HarnessMark harness={id} name={chat.harness.name} decorative />
+          <HarnessMark
+            harness={id}
+            {...(markId && { markId })}
+            name={chat.harness.name}
+            decorative
+          />
           <span className="chat-pop-truncate">{chat.harness.name}</span>
         </span>
         <span className="chat-pop-status" role="status">

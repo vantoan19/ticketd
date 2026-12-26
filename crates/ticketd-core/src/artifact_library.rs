@@ -1,5 +1,5 @@
 //! The Artifact library: every deliverable once, with what a list needs to show and
-//! filter it, plus the person's own marks on it (ADR 0058, ADR 0060).
+//! filter it, plus the person's own marks on it (ADR 0058, ADR 0063).
 //!
 //! The query reads the whole library in a fixed handful of statements and filters in
 //! memory, so its cost does not grow with a statement per Artifact.
