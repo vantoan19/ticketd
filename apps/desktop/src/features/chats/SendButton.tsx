@@ -44,7 +44,8 @@ export function SendButton({
   onSteer: () => void;
   onQueue: () => void;
 }) {
-  const { send, enabled, queues, steers, effect } = controls;
+  const { send, label, enabled, queues, steers, effect } = controls;
+  const word = label ?? WORD[send];
   const steerItem = useRef<HTMLDivElement>(null);
   const Icon = ICON[send];
   const chord = shortcutLabel("chat-steer");
@@ -63,13 +64,13 @@ export function SendButton({
       {...(description && { "aria-description": description })}
     >
       <Icon aria-hidden />{" "}
-      {iconOnly ? <span className="sr-only">{WORD[send]}</span> : WORD[send]}
+      {iconOnly ? <span className="sr-only">{word}</span> : word}
     </Button>
   );
   return (
     <div className="chat-send">
       <Tooltip
-        content={(!steers && effect) || WORD[send]}
+        content={(!steers && effect) || word}
         shortcut={shortcutLabel("chat-send")}
       >
         <span className="chat-send-tip">{button}</span>

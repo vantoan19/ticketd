@@ -56,6 +56,7 @@
         "brief": {
           "source": "main_agent"
         },
+        "background": true,
         "capabilities": {
           "brief": false,
           "text": true,

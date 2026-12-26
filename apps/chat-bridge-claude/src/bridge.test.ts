@@ -3396,4 +3396,204 @@ describe("steering a running turn", () => {
       { submission_ids: ["s2"] },
     ]);
   });
+
+  it("reports main-agent chain entry uuids on input_handed_to_sdk and tool_result", async () => {
+    const h = harness();
+    const fake = await h.open();
+    await h.send(submit("s1"));
+    const input = await fake.readInput();
+    expect(h.named("input_handed_to_sdk")).toMatchObject([
+      { submission_id: "s1", uuid: input.uuid },
+    ]);
+    fake.push({
+      type: "user",
+      uuid: "uuid-main-tool-result",
+      parent_tool_use_id: null,
+      message: {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: "toolu_1", content: "ok" },
+        ],
+      },
+    });
+    fake.push({
+      type: "user",
+      uuid: "uuid-sidechain-tool-result",
+      parent_tool_use_id: "toolu_agent",
+      message: {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: "toolu_2", content: "sub ok" },
+        ],
+      },
+    });
+    await settle();
+    expect(h.named("tool_result")).toMatchObject([
+      {
+        tool_use_id: "toolu_1",
+        parent_tool_use_id: null,
+        uuid: "uuid-main-tool-result",
+      },
+      {
+        tool_use_id: "toolu_2",
+        parent_tool_use_id: "toolu_agent",
+        uuid: null,
+      },
+    ]);
+  });
+
+  it("forks a session before opening query when branch fields are supplied", async () => {
+    const events: BridgeEvent[] = [];
+    const queries: FakeQuery[] = [];
+    const forkCalls: Array<{
+      sessionId: string;
+      options: { dir?: string; upToMessageId?: string } | undefined;
+    }> = [];
+    const bridge = createBridge({
+      query: ({ prompt, options }) => {
+        const fake = new FakeQuery(prompt, options);
+        queries.push(fake);
+        return fake;
+      },
+      forkSession: async (sessionId, options) => {
+        forkCalls.push({ sessionId, options });
+        return { sessionId: "forked-session-uuid" };
+      },
+      emit: (event) => events.push(event),
+      diagnostic: () => {},
+      readClaudeVersion: async () => "2.1.322 (Claude Code)",
+      writable: async () => {},
+    });
+    bridge.handleLine(
+      JSON.stringify({
+        id: "open-1",
+        cmd: "open",
+        generation: 1,
+        cwd: CWD,
+        claude_executable: CLAUDE,
+        branch_from_session_id: "source-session-uuid",
+        up_to_message_id: "prev-turn-last-uuid",
+      }),
+    );
+    await settle();
+    expect(forkCalls).toEqual([
+      {
+        sessionId: "source-session-uuid",
+        options: { dir: CWD, upToMessageId: "prev-turn-last-uuid" },
+      },
+    ]);
+    expect(queries).toHaveLength(1);
+    expect(queries[0]?.options.resume).toBe("forked-session-uuid");
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: "session_opened",
+        id: "open-1",
+        generation: 1,
+        session_id: "forked-session-uuid",
+      }),
+    );
+  });
+
+  it("rejects open without starting query when forkSession fails or args are invalid", async () => {
+    const events: BridgeEvent[] = [];
+    const queries: FakeQuery[] = [];
+    const bridge = createBridge({
+      query: ({ prompt, options }) => {
+        const fake = new FakeQuery(prompt, options);
+        queries.push(fake);
+        return fake;
+      },
+      forkSession: async () => {
+        throw new Error("Message missing in session");
+      },
+      emit: (event) => events.push(event),
+      diagnostic: () => {},
+      readClaudeVersion: async () => "2.1.322 (Claude Code)",
+      writable: async () => {},
+    });
+    bridge.handleLine(
+      JSON.stringify({
+        id: "bad-1",
+        cmd: "open",
+        generation: 1,
+        cwd: CWD,
+        claude_executable: CLAUDE,
+        branch_from_session_id: "source-session-uuid",
+      }),
+    );
+    bridge.handleLine(
+      JSON.stringify({
+        id: "bad-2",
+        cmd: "open",
+        generation: 1,
+        cwd: CWD,
+        claude_executable: CLAUDE,
+        resume_session_id: "source-session-uuid",
+        branch_from_session_id: "source-session-uuid",
+        up_to_message_id: "prev-uuid",
+      }),
+    );
+    bridge.handleLine(
+      JSON.stringify({
+        id: "fork-fail",
+        cmd: "open",
+        generation: 1,
+        cwd: CWD,
+        claude_executable: CLAUDE,
+        branch_from_session_id: "source-session-uuid",
+        up_to_message_id: "prev-uuid",
+      }),
+    );
+    await settle();
+    expect(queries).toHaveLength(0);
+    expect(events).toMatchObject([
+      { event: "command_rejected", id: "bad-1", code: "invalid_command" },
+      { event: "command_rejected", id: "bad-2", code: "invalid_command" },
+      {
+        event: "command_rejected",
+        id: "fork-fail",
+        code: "sdk_error",
+        message: "Message missing in session",
+      },
+    ]);
+  });
+
+  it("cancels a pending fork if close arrives before forkSession settles", async () => {
+    const events: BridgeEvent[] = [];
+    const queries: FakeQuery[] = [];
+    let resolveFork!: (result: { sessionId: string }) => void;
+    const bridge = createBridge({
+      query: ({ prompt, options }) => {
+        const fake = new FakeQuery(prompt, options);
+        queries.push(fake);
+        return fake;
+      },
+      forkSession: () =>
+        new Promise((resolve) => {
+          resolveFork = resolve;
+        }),
+      emit: (event) => events.push(event),
+      diagnostic: () => {},
+      readClaudeVersion: async () => "2.1.322 (Claude Code)",
+      writable: async () => {},
+    });
+    bridge.handleLine(
+      JSON.stringify({
+        id: "open-1",
+        cmd: "open",
+        generation: 1,
+        cwd: CWD,
+        claude_executable: CLAUDE,
+        branch_from_session_id: "source-session-uuid",
+        up_to_message_id: "prev-uuid",
+      }),
+    );
+    await settle();
+    bridge.handleLine(
+      JSON.stringify({ id: "close-1", cmd: "close", generation: 1 }),
+    );
+    resolveFork({ sessionId: "forked-late" });
+    await settle();
+    expect(queries).toHaveLength(0);
+  });
 });

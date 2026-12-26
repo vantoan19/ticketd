@@ -230,7 +230,9 @@ type SearchHit = {
 
 /**
  * The composer's Variant D (Minimal Notched Track) picker for harness, model,
- * effort, and inline usage: compact trigger pill, top full-width search bar,
+ * effort, and inline usage: compact trigger pill (whose effort word yields
+ * first to its bars at 719px or narrower, including 1280px laptop width,
+ * before Permissions drops its label at 510px), top full-width search bar,
  * 44px left harness icon rail (unlocked only), fixed 216px single-line model
  * pane, hairline notched effort slider, and transparent 30px `% left` footer.
  * Cmd/Ctrl+Shift+M opens it.
@@ -1110,7 +1112,8 @@ function OptionLine({ option }: { option: Option }) {
  * that applies ("Ask before edits"), never a bare "Default" (STATIC-13). Full
  * access, where the harness never asks, trades the shield for a struck one, so
  * it reads at a glance, and picking it asks first. It gives way before the
- * picker does: below a 510px composer only the shield shows.
+ * picker does: below a 510px composer only the shield shows (after the effort
+ * word yields to its bars at 719px).
  */
 function PermissionPicker({
   setting,

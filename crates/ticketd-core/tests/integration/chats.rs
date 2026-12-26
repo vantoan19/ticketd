@@ -7467,3 +7467,479 @@ fn noop_and_attribution_only_evidence_plan_and_ticket_writes_do_not_auto_link() 
         }]
     );
 }
+
+#[test]
+fn a_scheduled_continue_survives_reopen_fires_once_and_respects_all_cancel_rules() {
+    use chrono::{DateTime, Duration as ChronoDuration, Utc};
+    use std::time::Duration;
+    use ticketd_core::{ChatTurnOrigin, ChatTurnStarter};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let chat = workspace.create_chat(None, new_chat()).unwrap();
+    let base: DateTime<Utc> = "2026-12-25T12:00:00Z".parse().unwrap();
+    let due_str = "2026-12-25T12:31:00Z";
+
+    assert_eq!(workspace.chat(&chat.id).unwrap().continue_at, None);
+    assert!(!workspace.any_chat_continue_scheduled().unwrap());
+    assert_eq!(workspace.next_chat_continue_due_in_at(base).unwrap(), None);
+
+    // Persists across reopen and reports remaining wait accurately.
+    let saved = workspace
+        .set_chat_continue_at(&chat.id, Some(due_str))
+        .unwrap();
+    assert_eq!(saved.continue_at.as_deref(), Some(due_str));
+    assert!(workspace.any_chat_continue_scheduled().unwrap());
+    drop(workspace);
+
+    let mut workspace = Workspace::open(&path).unwrap();
+    assert_eq!(
+        workspace.chat(&chat.id).unwrap().continue_at.as_deref(),
+        Some(due_str)
+    );
+    let wait = workspace
+        .next_chat_continue_due_in_at(base)
+        .unwrap()
+        .unwrap();
+    assert!(
+        wait >= Duration::from_secs(1859) && wait <= Duration::from_secs(1861),
+        "{wait:?}"
+    );
+    assert!(
+        workspace
+            .take_due_chat_continues_at(base)
+            .unwrap()
+            .is_empty()
+    );
+
+    // Fires atomically once when due (and immediately if overdue).
+    let overdue = base + ChronoDuration::minutes(35);
+    assert_eq!(
+        workspace.next_chat_continue_due_in_at(overdue).unwrap(),
+        Some(Duration::ZERO)
+    );
+    assert_eq!(
+        workspace.take_due_chat_continues_at(overdue).unwrap(),
+        vec![chat.id.clone()]
+    );
+    assert_eq!(workspace.chat(&chat.id).unwrap().continue_at, None);
+    assert!(!workspace.any_chat_continue_scheduled().unwrap());
+    assert!(
+        workspace
+            .take_due_chat_continues_at(overdue)
+            .unwrap()
+            .is_empty()
+    );
+
+    // Cancel rule 1: explicit cancel.
+    workspace
+        .set_chat_continue_at(&chat.id, Some(due_str))
+        .unwrap();
+    assert_eq!(
+        workspace
+            .set_chat_continue_at(&chat.id, None)
+            .unwrap()
+            .continue_at,
+        None
+    );
+
+    // Cancel rule 2: a message the person sends.
+    workspace
+        .set_chat_continue_at(&chat.id, Some(due_str))
+        .unwrap();
+    workspace
+        .save_chat_input(Some("cmd-cancel-continue"), &chat.id, "hello")
+        .unwrap();
+    assert_eq!(workspace.chat(&chat.id).unwrap().continue_at, None);
+
+    // Cancel rule 3: Stop (queue paused).
+    workspace
+        .set_chat_continue_at(&chat.id, Some(due_str))
+        .unwrap();
+    workspace.set_chat_queue_paused(&chat.id, true).unwrap();
+    assert_eq!(workspace.chat(&chat.id).unwrap().continue_at, None);
+
+    // Cancel rule 4: Trash clears continue_at, refuses scheduling while trashed, and Restore leaves it cleared.
+    workspace
+        .set_chat_continue_at(&chat.id, Some(due_str))
+        .unwrap();
+    assert_eq!(
+        workspace
+            .set_chat_trashed(&chat.id, true)
+            .unwrap()
+            .continue_at,
+        None
+    );
+    assert!(!workspace.any_chat_continue_scheduled().unwrap());
+    assert!(matches!(
+        workspace.set_chat_continue_at(&chat.id, Some(due_str)),
+        Err(Error::ChatTrashed(_))
+    ));
+    assert_eq!(
+        workspace
+            .set_chat_trashed(&chat.id, false)
+            .unwrap()
+            .continue_at,
+        None
+    );
+
+    // Cancel rule 5: backup restore does not bring back a scheduled continue_at.
+    workspace
+        .set_chat_continue_at(&chat.id, Some(due_str))
+        .unwrap();
+    let backup_path = dir.path().join("backup.zip");
+    workspace.backup(&backup_path).unwrap();
+    drop(workspace);
+
+    Workspace::restore(&path, &backup_path).unwrap();
+    let mut restored = Workspace::open(&path).unwrap();
+    assert_eq!(restored.chat(&chat.id).unwrap().continue_at, None);
+    assert!(!restored.any_chat_continue_scheduled().unwrap());
+
+    // Turn origin TicketdContinue round-trips through chat_turns.origin_by.
+    restored
+        .record_chat_observations(
+            &chat.id,
+            vec![ChatObservation::TurnStarted {
+                turn_id: "cont-turn-1".into(),
+                native_turn_id: Some("native-cont-1".into()),
+                origin: Some(ChatTurnOrigin {
+                    by: ChatTurnStarter::TicketdContinue,
+                    sub_agent: None,
+                }),
+            }],
+        )
+        .unwrap();
+    let snapshot = restored.chat_snapshot(&chat.id, 50).unwrap();
+    let turn = snapshot
+        .items
+        .iter()
+        .find_map(|item| match item {
+            ChatItem::Turn(turn) if turn.id == "cont-turn-1" => Some(turn),
+            _ => None,
+        })
+        .expect("continued turn");
+    assert_eq!(
+        turn.origin,
+        Some(ChatTurnOrigin {
+            by: ChatTurnStarter::TicketdContinue,
+            sub_agent: None,
+        })
+    );
+}
+
+#[test]
+fn branch_points_respect_harness_support_inclusive_turns_fresh_sessions_and_steers() {
+    use ticketd_core::{ChatBranchTarget, ChatMessageNote, ChatMessageNoteKind, harnesses};
+
+    assert!(harnesses::CLAUDE_CODE.can_branch);
+    assert_eq!(
+        harnesses::CLAUDE_CODE.branch_point_source,
+        harnesses::BranchPointSource::BranchPointId
+    );
+    assert!(harnesses::CODEX.can_branch);
+    assert_eq!(
+        harnesses::CODEX.branch_point_source,
+        harnesses::BranchPointSource::NativeTurnId
+    );
+    assert!(!harnesses::ANTIGRAVITY.can_branch);
+    assert_eq!(
+        harnesses::ANTIGRAVITY.branch_point_source,
+        harnesses::BranchPointSource::None
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+
+    // Codex: historical turns with native_turn_id (no branch_point_id) support branching.
+    let codex_chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: Some("Payment retries".into()),
+                harness: "codex".into(),
+                execution_folder: "/work/app".into(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    workspace
+        .record_chat_session(&codex_chat.id, "codex-sess-1", ChatSessionOrigin::New)
+        .unwrap();
+    let u1 = workspace
+        .save_chat_input(Some("c1"), &codex_chat.id, "First prompt")
+        .unwrap();
+    start_turn_with_native(&mut workspace, &codex_chat, &u1.id, "turn-1", "codex-t1").unwrap();
+    end_turn_completed(&mut workspace, &codex_chat, "turn-1").unwrap();
+
+    // Steer inside turn-1 must not be editable.
+    let steer = workspace
+        .save_chat_input(Some("c-steer"), &codex_chat.id, "Steer note")
+        .unwrap();
+    workspace
+        .record_chat_submission(
+            &codex_chat.id,
+            &steer.id,
+            "att-steer",
+            ChatSubmissionIntent::Steer,
+        )
+        .unwrap();
+    workspace
+        .record_chat_observations(
+            &codex_chat.id,
+            vec![
+                ChatObservation::SubmissionAcknowledged {
+                    attempt_id: "att-steer".into(),
+                },
+                ChatObservation::SubmissionProcessing {
+                    attempt_id: "att-steer".into(),
+                    turn_id: "turn-1".into(),
+                },
+            ],
+        )
+        .unwrap();
+
+    let u2 = workspace
+        .save_chat_input(Some("c2"), &codex_chat.id, "Second prompt")
+        .unwrap();
+    start_turn_with_native(&mut workspace, &codex_chat, &u2.id, "turn-2", "codex-t2").unwrap();
+    // While turn-2 is active, u2 is still editable because turn-1 is already finished.
+    let targets = workspace.chat_branch_targets(&codex_chat.id).unwrap();
+    assert_eq!(targets.get(&u1.id), Some(&ChatBranchTarget::NewSession));
+    assert_eq!(
+        targets.get(&u2.id),
+        Some(&ChatBranchTarget::Fork {
+            session: "codex-sess-1".into(),
+            up_to: "codex-t1".into(),
+        })
+    );
+    assert!(!targets.contains_key(&steer.id));
+
+    // A queued message keeps its own edit and is not a branch target.
+    let queued = workspace
+        .save_chat_input(Some("c-queued"), &codex_chat.id, "Queued prompt")
+        .unwrap();
+    assert!(
+        !workspace
+            .chat_branch_targets(&codex_chat.id)
+            .unwrap()
+            .contains_key(&queued.id)
+    );
+
+    // A Fresh session hides edit on messages before it, and starts fresh for its own first turn.
+    workspace
+        .record_chat_session(
+            &codex_chat.id,
+            "codex-sess-2",
+            ChatSessionOrigin::FreshSession,
+        )
+        .unwrap();
+    let targets_after_fresh = workspace.chat_branch_targets(&codex_chat.id).unwrap();
+    assert!(!targets_after_fresh.contains_key(&u1.id));
+    assert!(!targets_after_fresh.contains_key(&u2.id));
+
+    let u3 = workspace
+        .save_chat_input(Some("c3"), &codex_chat.id, "After fresh")
+        .unwrap();
+    end_turn_completed(&mut workspace, &codex_chat, "turn-2").unwrap();
+    start_turn_with_native(&mut workspace, &codex_chat, &u3.id, "turn-3", "codex-t3").unwrap();
+    assert_eq!(
+        workspace
+            .chat_branch_targets(&codex_chat.id)
+            .unwrap()
+            .get(&u3.id),
+        Some(&ChatBranchTarget::NewSession)
+    );
+
+    // Claude Code: historical turns without branch_point_id omit Edit; recorded UUIDs enable Fork.
+    let claude_chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: Some("Claude chat".into()),
+                harness: "claude-code".into(),
+                execution_folder: "/work/app".into(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    workspace
+        .record_chat_session(&claude_chat.id, "claude-sess-1", ChatSessionOrigin::New)
+        .unwrap();
+    let cu1 = workspace
+        .save_chat_input(Some("cc1"), &claude_chat.id, "One")
+        .unwrap();
+    start_turn_with_native(&mut workspace, &claude_chat, &cu1.id, "ct-1", "native-ct-1").unwrap();
+    end_turn_completed(&mut workspace, &claude_chat, "ct-1").unwrap();
+    let cu2 = workspace
+        .save_chat_input(Some("cc2"), &claude_chat.id, "Two")
+        .unwrap();
+    start_turn_with_native(&mut workspace, &claude_chat, &cu2.id, "ct-2", "native-ct-2").unwrap();
+    let claude_targets = workspace.chat_branch_targets(&claude_chat.id).unwrap();
+    assert_eq!(
+        claude_targets.get(&cu1.id),
+        Some(&ChatBranchTarget::NewSession)
+    );
+    assert!(!claude_targets.contains_key(&cu2.id));
+
+    workspace
+        .record_chat_observations(
+            &claude_chat.id,
+            vec![ChatObservation::TurnBranchPoint {
+                turn_id: "ct-2".into(),
+                branch_point_id: "uuid-ct-2-end".into(),
+            }],
+        )
+        .unwrap();
+    end_turn_completed(&mut workspace, &claude_chat, "ct-2").unwrap();
+    let cu3 = workspace
+        .save_chat_input(Some("cc3"), &claude_chat.id, "Three")
+        .unwrap();
+    start_turn_with_native(&mut workspace, &claude_chat, &cu3.id, "ct-3", "native-ct-3").unwrap();
+    let claude_targets = workspace.chat_branch_targets(&claude_chat.id).unwrap();
+    assert_eq!(
+        claude_targets.get(&cu3.id),
+        Some(&ChatBranchTarget::Fork {
+            session: "claude-sess-1".into(),
+            up_to: "uuid-ct-2-end".into(),
+        })
+    );
+
+    // Antigravity stays disabled.
+    let agy_chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: Some("Agy".into()),
+                harness: "antigravity".into(),
+                execution_folder: "/work/app".into(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    let au1 = workspace
+        .save_chat_input(Some("a1"), &agy_chat.id, "Hello")
+        .unwrap();
+    start_turn_with_native(&mut workspace, &agy_chat, &au1.id, "at-1", "native-at-1").unwrap();
+    assert!(
+        workspace
+            .chat_branch_targets(&agy_chat.id)
+            .unwrap()
+            .is_empty()
+    );
+
+    // Branched Chat persists continued_from_* and omits Edit on its first local message.
+    let branched = workspace
+        .create_chat_for_branch(
+            "branch-cmd-1",
+            ticketd_core::NewBranchChat {
+                chat: NewChat {
+                    title: Some("Two edited".into()),
+                    harness: "claude-code".into(),
+                    execution_folder: "/work/app".into(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+                source_chat_id: &claude_chat.id,
+                source_message_id: &cu3.id,
+                forked_native_session_id: Some("claude-sess-fork"),
+                codex_account: None,
+                effective_settings: claude_chat.effective_settings.as_deref(),
+                worktree_id: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        branched.continued_from_chat_id.as_deref(),
+        Some(claude_chat.id.as_str())
+    );
+    assert_eq!(
+        branched.continued_from_message_id.as_deref(),
+        Some(cu3.id.as_str())
+    );
+    let bu1 = workspace
+        .save_chat_input(Some("b1"), &branched.id, "Two edited")
+        .unwrap();
+    start_turn_with_native(&mut workspace, &branched, &bu1.id, "bt-1", "native-bt-1").unwrap();
+    assert!(
+        !workspace
+            .chat_branch_targets(&branched.id)
+            .unwrap()
+            .contains_key(&bu1.id)
+    );
+
+    let note = ChatMessageNote {
+        kind: ChatMessageNoteKind::BranchedFilesChanged,
+        sub_agents: Vec::new(),
+        background_tasks: Vec::new(),
+        text: "Files in the working folder may have changed since then.".into(),
+    };
+    workspace
+        .record_chat_message_note(&branched.id, &bu1.id, &note)
+        .unwrap();
+    let snapshot = workspace.chat_snapshot(&branched.id, 10).unwrap();
+    assert!(snapshot.items.iter().any(|item| matches!(
+        item,
+        ChatItem::Message(message)
+            if message.id == bu1.id
+                && message.note.as_ref().map(|n| n.kind)
+                    == Some(ChatMessageNoteKind::BranchedFilesChanged)
+    )));
+}
+
+fn start_turn_with_native(
+    workspace: &mut Workspace,
+    chat: &Chat,
+    message_id: &str,
+    turn_id: &str,
+    native_turn_id: &str,
+) -> Result<(), ticketd_core::Error> {
+    let attempt_id = format!("att-{turn_id}");
+    workspace.record_chat_submission(
+        &chat.id,
+        message_id,
+        &attempt_id,
+        ChatSubmissionIntent::NewTurn,
+    )?;
+    workspace.record_chat_observations(
+        &chat.id,
+        vec![
+            ChatObservation::SubmissionAcknowledged {
+                attempt_id: attempt_id.clone(),
+            },
+            ChatObservation::TurnStarted {
+                turn_id: turn_id.to_owned(),
+                native_turn_id: Some(native_turn_id.to_owned()),
+                origin: None,
+            },
+            ChatObservation::SubmissionProcessing {
+                attempt_id,
+                turn_id: turn_id.to_owned(),
+            },
+        ],
+    )?;
+    Ok(())
+}
+
+fn end_turn_completed(
+    workspace: &mut Workspace,
+    chat: &Chat,
+    turn_id: &str,
+) -> Result<(), ticketd_core::Error> {
+    workspace.record_chat_observations(
+        &chat.id,
+        vec![ChatObservation::TurnEnded {
+            turn_id: turn_id.to_owned(),
+            state: ChatTurnState::Completed,
+            detail: None,
+            problem: None,
+            problem_resets_at: None,
+            ending: Some("completed".into()),
+        }],
+    )?;
+    Ok(())
+}

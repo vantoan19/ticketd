@@ -75,36 +75,49 @@ export const commandSchema = z.discriminatedUnion("cmd", [
     cmd: z.literal("inspect"),
     claude_executable: absolutePath,
   }),
-  z.strictObject({
-    id,
-    cmd: z.literal("open"),
-    generation,
-    cwd: absolutePath,
-    claude_executable: absolutePath,
-    managed_process_markers: z.array(managedProcessMarker).min(1).optional(),
-    resume_session_id: z.string().min(1).optional(),
-    // New Chat's picks; without one Claude Code's own setting applies.
-    model: z.string().min(1).optional(),
-    effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
-    permission_mode: permissionMode.optional(),
-    /** A saved Agent's session: Claude Code's auto memory is neither read nor written. */
-    isolate_memory: z.boolean().optional(),
-    /**
-     * Set for the Chat of an Automation run, where nobody can approve. The session
-     * runs in the "don't ask" permission mode: a tool on `allowed_tools` runs and
-     * anything else is denied without a prompt. The person's own Claude Code
-     * settings files are not loaded, so nothing in them adds to `allowed_tools`.
-     */
-    unattended: z
-      .strictObject({
-        /** Omitted for Claude Code's default model. */
-        model: z.string().min(1).optional(),
-        allowed_tools: z.array(z.string().min(1)),
-        disallowed_tools: z.array(z.string().min(1)),
-        max_turns: z.number().int().positive(),
-      })
-      .optional(),
-  }),
+  z
+    .strictObject({
+      id,
+      cmd: z.literal("open"),
+      generation,
+      cwd: absolutePath,
+      claude_executable: absolutePath,
+      managed_process_markers: z.array(managedProcessMarker).min(1).optional(),
+      resume_session_id: z.string().min(1).optional(),
+      branch_from_session_id: z.string().min(1).optional(),
+      up_to_message_id: z.string().min(1).optional(),
+      // New Chat's picks; without one Claude Code's own setting applies.
+      model: z.string().min(1).optional(),
+      effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
+      permission_mode: permissionMode.optional(),
+      /** A saved Agent's session: Claude Code's auto memory is neither read nor written. */
+      isolate_memory: z.boolean().optional(),
+      /**
+       * Set for the Chat of an Automation run, where nobody can approve. The session
+       * runs in the "don't ask" permission mode: a tool on `allowed_tools` runs and
+       * anything else is denied without a prompt. The person's own Claude Code
+       * settings files are not loaded, so nothing in them adds to `allowed_tools`.
+       */
+      unattended: z
+        .strictObject({
+          /** Omitted for Claude Code's default model. */
+          model: z.string().min(1).optional(),
+          allowed_tools: z.array(z.string().min(1)),
+          disallowed_tools: z.array(z.string().min(1)),
+          max_turns: z.number().int().positive(),
+        })
+        .optional(),
+    })
+    .refine(
+      ({ branch_from_session_id, up_to_message_id }) =>
+        Boolean(branch_from_session_id) === Boolean(up_to_message_id),
+      "branch_from_session_id and up_to_message_id must be supplied together",
+    )
+    .refine(
+      ({ resume_session_id, branch_from_session_id }) =>
+        !(resume_session_id && branch_from_session_id),
+      "resume_session_id cannot be combined with branch_from_session_id",
+    ),
   // Lists the models Claude Code offers without a session: no prompt is sent.
   z.strictObject({
     id,
@@ -334,7 +347,12 @@ type EventBody =
       code: RejectionCode;
       message: string;
     }
-  | { event: "session_opened"; id: string; generation: number }
+  | {
+      event: "session_opened";
+      id: string;
+      generation: number;
+      session_id?: string;
+    }
   | {
       event: "session_initialized";
       generation: number;
@@ -383,7 +401,12 @@ type EventBody =
       outcome: "applied" | "refused";
       message: string | null;
     }
-  | { event: "input_handed_to_sdk"; generation: number; submission_id: string }
+  | {
+      event: "input_handed_to_sdk";
+      generation: number;
+      submission_id: string;
+      uuid?: string | null;
+    }
   | { event: "input_processing"; generation: number; submission_ids: string[] }
   /**
    * Claude Code (or Stop) dropped inputs before starting them: they were never read by a
@@ -421,6 +444,7 @@ type EventBody =
       generation: number;
       tool_use_id: string | null;
       parent_tool_use_id: string | null;
+      uuid?: string | null;
       is_error: boolean;
       text: string;
       truncated: boolean;

@@ -141,6 +141,15 @@ async function openChat(title: string, width = 1500) {
   await screen.findByRole("heading", { name: title });
   const layout = document.querySelector(".chat-layout");
   if (layout) resize(layout, width - 260);
+  if (width >= 1040) {
+    const header = document.querySelector("[data-chat-header]") as HTMLElement;
+    const toggle = await within(header).findByRole("button", {
+      name: /^Details/,
+    });
+    if (toggle.getAttribute("aria-pressed") === "false") {
+      fireEvent.click(toggle);
+    }
+  }
   return { workspace, layout };
 }
 
@@ -1288,14 +1297,24 @@ test("floating composer pill sits in non-overlapping dock, reflects answering st
   const railInSubAgent = await screen.findByRole("complementary", {
     name: "Chat details",
   });
-  await user.click(
-    within(railInSubAgent).getByRole("button", {
+  expect(
+    within(railInSubAgent).queryByRole("button", {
       name: /Open src\/storage\.rs/i,
     }),
-  );
+  ).toBeNull();
+  const subTabsToggle = within(
+    document.querySelector("[data-chat-header]") as HTMLElement,
+  ).getByRole("button", { name: /^Tabs/ });
+  if (subTabsToggle.getAttribute("aria-pressed") === "false") {
+    await user.click(subTabsToggle);
+  }
   const subInspector = await screen.findByRole("complementary", {
     name: "Tabs",
   });
+  const storageTabInSub = within(subInspector).queryByRole("tab", {
+    name: "storage.rs",
+  });
+  if (storageTabInSub) await user.click(storageTabInSub);
   await user.click(
     within(subInspector).getByRole("button", { name: "Expand Tabs" }),
   );
@@ -2008,12 +2027,15 @@ test("Escape anywhere inside inspector dismisses diff draft first, then commit d
   const subRail = await screen.findByRole("complementary", {
     name: "Chat details",
   });
-  await user.click(
-    within(subRail).getByRole("button", { name: /Open src\/storage\.rs/i }),
-  );
+  expect(
+    within(subRail).queryByRole("button", { name: /Open src\/storage\.rs/i }),
+  ).toBeNull();
   const subInspector = await screen.findByRole("complementary", {
     name: "Tabs",
   });
+  await user.click(
+    within(subInspector).getByRole("tab", { name: "storage.rs" }),
+  );
   await within(subInspector).findByRole("region", {
     name: "Unified diff for src/storage.rs",
   });

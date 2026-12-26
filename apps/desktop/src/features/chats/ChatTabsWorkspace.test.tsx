@@ -162,7 +162,7 @@ function renderChats(
 }
 
 describe("Chat header v4, Details > Context branch telemetry, and ⋯ menu", () => {
-  test("header keeps Working status, drops branch chip into Details > Context, and ends with ⋯, Details, Tabs", async () => {
+  test("header omits Working status, drops branch chip into Details > Context, and ends with ⋯, Details, Tabs", async () => {
     const user = userEvent.setup();
     renderChats([
       {
@@ -198,7 +198,7 @@ describe("Chat header v4, Details > Context branch telemetry, and ⋯ menu", () 
     const header = document.querySelector("[data-chat-header]") as HTMLElement;
     expect(header).toBeTruthy();
 
-    expect(within(header).getByText("Working")).toBeTruthy();
+    expect(within(header).queryByText("Working")).toBeNull();
     expect(header.querySelector("[data-header-context]")).toBeNull();
     expect(within(header).queryByText("feat/rate-limit")).toBeNull();
 
@@ -263,6 +263,115 @@ describe("Chat header v4, Details > Context branch telemetry, and ⋯ menu", () 
     );
     expect(dot, detailsBtn.outerHTML).toBeTruthy();
     expect(dot?.parentElement).toBe(detailsBtn);
+  });
+
+  test("Details starts closed in column mode even with sub-agents, remembers per Chat, and keeps amber dot off for failed sub-agents", async () => {
+    const user = userEvent.setup();
+    renderChats([
+      {
+        chat: chatState({
+          id: "c-sa-closed",
+          title: "Sub-agent Chat A",
+          sub_agents: [
+            {
+              id: "sa-failed",
+              title: "Check retries",
+              status: "failed",
+              detail: "Timed out",
+              started_at: "2026-12-01T10:00:00Z",
+              ended_at: "2026-12-01T10:01:00Z",
+              runs: 1,
+              steps_count: 2,
+              files_changed: 0,
+              capabilities: {
+                brief: true,
+                text: true,
+                reasoning: true,
+                model: true,
+                end: true,
+                stop: false,
+                resume: false,
+                direct_message: false,
+              },
+            },
+          ],
+        }),
+        items: [],
+      },
+      {
+        chat: chatState({
+          id: "c-sa-other",
+          title: "Sub-agent Chat B",
+          sub_agents: [
+            {
+              id: "sa-b",
+              title: "Scan routes",
+              status: "completed",
+              started_at: "2026-12-01T10:02:00Z",
+              ended_at: "2026-12-01T10:03:00Z",
+              runs: 1,
+              steps_count: 1,
+              files_changed: 0,
+              capabilities: {
+                brief: true,
+                text: true,
+                reasoning: true,
+                model: true,
+                end: true,
+                stop: false,
+                resume: false,
+                direct_message: false,
+              },
+            },
+          ],
+        }),
+        items: [],
+      },
+    ]);
+
+    const workspace = document.querySelector(".plan-workspace") as HTMLElement;
+    resize(workspace, 1600);
+    await user.click(
+      await screen.findByRole("button", { name: /^Sub-agent Chat A/ }),
+    );
+    await screen.findByRole("heading", { name: "Sub-agent Chat A" });
+    const layout = document.querySelector(".chat-layout") as HTMLElement;
+    resize(layout, 1400);
+
+    // Closed by default even in wide column mode with a sub-agent.
+    const toggleA = screen.getByRole("button", { name: /^Details/ });
+    expect(toggleA.getAttribute("aria-pressed")).toBe("false");
+    expect(
+      screen.queryByRole("complementary", { name: "Chat details" }),
+    ).toBeNull();
+    // Failed sub-agent never triggers the amber dot.
+    expect(
+      toggleA.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
+    ).toBeNull();
+
+    // Opening Chat A's Details persists for Chat A while Chat B stays closed.
+    await user.click(toggleA);
+    expect(
+      await screen.findByRole("complementary", { name: "Chat details" }),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /^Sub-agent Chat B/ }));
+    await screen.findByRole("heading", { name: "Sub-agent Chat B" });
+    resize(document.querySelector(".chat-layout") as HTMLElement, 1400);
+    expect(
+      screen
+        .getByRole("button", { name: /^Details/ })
+        .getAttribute("aria-pressed"),
+    ).toBe("false");
+    expect(
+      screen.queryByRole("complementary", { name: "Chat details" }),
+    ).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: /^Sub-agent Chat A/ }));
+    await screen.findByRole("heading", { name: "Sub-agent Chat A" });
+    resize(document.querySelector(".chat-layout") as HTMLElement, 1400);
+    expect(
+      await screen.findByRole("complementary", { name: "Chat details" }),
+    ).toBeTruthy();
   });
 
   test("Find, Expand, and Close move into ⋯ while preserving Mod+F Find shortcut", async () => {
@@ -849,7 +958,7 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
 
       // Command output step inside Worked fold -> opens output tab
       const workedBtn = within(mainPane).getByRole("button", {
-        name: /^Worked/i,
+        name: /Worked/i,
       });
       if (workedBtn.getAttribute("aria-expanded") !== "true") {
         await user.click(workedBtn);

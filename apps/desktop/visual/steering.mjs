@@ -202,6 +202,9 @@ const cardSteers = (key) =>
       "Card Steer steers the card",
     );
     await text(queued(page), "Then bump the version").waitFor();
+    await text(queued(page), "Also update the changelog").waitFor({
+      state: "detached",
+    });
     assert.equal(
       await text(queued(page), "Also update the changelog").count(),
       0,
@@ -219,6 +222,7 @@ const cardSteers = (key) =>
       ],
       "Empty Meta+Enter steers the top queued card",
     );
+    await queued(page).waitFor({ state: "detached" });
     assert.equal(await queued(page).count(), 0, "The queue is empty");
     await capture(`S4-empty-meta-enter-${key}`);
   };
@@ -303,7 +307,13 @@ async function queueOnly(page, capture) {
 
   // An image the harness cannot steer waits like a Queue-only Chat's.
   await page.getByRole("button", { name: /^Queued image/ }).click();
-  await queued(page).getByText("Why does this fail? · failure.png").waitFor();
+  await text(queued(page), "Why does this fail?").waitFor();
+  await queued(page).getByRole("img", { name: "1 file" }).waitFor();
+  assert.equal(
+    await queued(page).getByText("1 file: failure.png").count(),
+    1,
+    "Attachment filename stays in QueueCard metadata",
+  );
   const picture = await reveal(page);
   assert.equal(
     await button(picture, "Steer").count(),

@@ -61,7 +61,7 @@ pub enum Report {
     },
 }
 
-fn absolute(path: &str, folder: &str) -> String {
+pub(crate) fn absolute(path: &str, folder: &str) -> String {
     if path.starts_with(['/', '\\']) || path.get(1..2) == Some(":") || folder.is_empty() {
         path.to_owned()
     } else if folder.starts_with(r"\\?\") {

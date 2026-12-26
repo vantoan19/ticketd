@@ -31,8 +31,13 @@ import {
   composerControls,
   composerPlaceholder,
   steerableQueued,
+  subAgentSecondLine,
   duration,
   problemNotice,
+  canScheduleContinue,
+  continueButtonLabel,
+  limitWhenLabel,
+  scheduledContinueText,
   mergeSteps,
   stepWords,
 } from "@/features/chats/model";
@@ -776,6 +781,51 @@ test("CH-34: a reset time reads in the computer's own clock, as message times do
     clock.mockRestore();
     vi.resetModules();
   }
+});
+
+test("continue after a usage limit formats same-day and other-day times and rejects missing or past resets", () => {
+  const now = new Date(2026, 11, 25, 18, 0).getTime();
+  const sameDay = new Date(2026, 11, 25, 19, 31).getTime() / 1000;
+  const nextDay = new Date(2026, 11, 26, 9, 5).getTime() / 1000;
+  const past = new Date(2026, 11, 25, 17, 59).getTime() / 1000;
+
+  expect(
+    canScheduleContinue(hostProblem({ kind: "usage_limit" }, "Codex"), now),
+  ).toBe(false);
+  expect(
+    canScheduleContinue(
+      hostProblem({ kind: "usage_limit", resets_at: past }, "Codex"),
+      now,
+    ),
+  ).toBe(false);
+  expect(
+    canScheduleContinue(
+      hostProblem({ kind: "usage_limit", resets_at: sameDay }, "Codex"),
+      now,
+    ),
+  ).toBe(true);
+
+  const sameClock = new Date(sameDay * 1000).toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  const nextDayClock = `${shortDay(nextDay)} at ${new Date(
+    nextDay * 1000,
+  ).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+  expect(limitWhenLabel(sameDay, now)).toBe(`at ${sameClock}`);
+  expect(continueButtonLabel(sameDay, now)).toBe(`Continue at ${sameClock}`);
+  expect(
+    scheduledContinueText(new Date(sameDay * 1000).toISOString(), now),
+  ).toBe(
+    `Continues at ${sameClock}. If ticketd is closed then, it continues when ticketd next starts.`,
+  );
+  expect(limitWhenLabel(nextDay, now)).toBe(`on ${nextDayClock}`);
+  expect(continueButtonLabel(nextDay, now)).toBe(`Continue on ${nextDayClock}`);
+  expect(
+    scheduledContinueText(new Date(nextDay * 1000).toISOString(), now),
+  ).toBe(
+    `Continues on ${nextDayClock}. If ticketd is closed then, it continues when ticketd next starts.`,
+  );
 });
 
 /** The day as the computer's own locale writes it. */
@@ -1934,4 +1984,145 @@ test("the empty-box steer skips a queued command, which starts a turn of its own
   expect(
     steerableQueued({ ...working, queue: [working.queue[0]!] }),
   ).toBeUndefined();
+});
+
+test("subAgentSecondLine covers working, waiting, finished, failed, stopped, and lost states", () => {
+  const baseRecord = {
+    runs: 1,
+    steps_count: 3,
+    files_changed: 1,
+    current_step: undefined,
+    result: undefined,
+    detail: undefined,
+  };
+  const run = (
+    status: "running" | "completed" | "failed" | "stopped" | "lost",
+    extra: { run?: number; detail?: string } = {},
+  ) => ({
+    status,
+    run: extra.run ?? 1,
+    detail: extra.detail,
+  });
+
+  // Working: current step, else "Starting…"
+  expect(
+    subAgentSecondLine(
+      run("running"),
+      { ...baseRecord, current_step: "Reading src/api/limit.ts" },
+      {},
+    ),
+  ).toEqual({ text: "Reading src/api/limit.ts" });
+  expect(subAgentSecondLine(run("running"), baseRecord, {})).toEqual({
+    text: "Starting…",
+  });
+
+  // Needs you: approval or answer, including nested waiting
+  expect(
+    subAgentSecondLine(
+      run("running"),
+      { ...baseRecord, current_step: "Running npm test" },
+      { needsApproval: true },
+    ),
+  ).toEqual({ text: "Needs your approval", tone: "attention" });
+  expect(
+    subAgentSecondLine(
+      run("completed"),
+      { ...baseRecord, result: "Done." },
+      { needsReply: true },
+    ),
+  ).toEqual({ text: "Needs your answer", tone: "attention" });
+
+  // Finished: first sentence of Markdown result, else steps and files
+  expect(
+    subAgentSecondLine(
+      run("completed"),
+      {
+        ...baseRecord,
+        result:
+          "Found **one bypass** in `src/api/rate-limit.ts`. More details follow.",
+      },
+      {},
+    ),
+  ).toEqual({ text: "Found one bypass in src/api/rate-limit.ts." });
+  expect(
+    subAgentSecondLine(run("completed"), { ...baseRecord, result: "   " }, {}),
+  ).toEqual({ text: "3 steps · 1 file changed" });
+
+  // Failed: item detail > latest record detail > "Failed", in error tone
+  expect(
+    subAgentSecondLine(
+      run("failed", { run: 1, detail: "Older run crashed." }),
+      { ...baseRecord, runs: 2, detail: "Latest reason." },
+      {},
+    ),
+  ).toEqual({ text: "Older run crashed.", tone: "error" });
+  expect(
+    subAgentSecondLine(
+      run("failed"),
+      { ...baseRecord, detail: "  The usage limit was reached.  " },
+      {},
+    ),
+  ).toEqual({ text: "The usage limit was reached.", tone: "error" });
+  expect(
+    subAgentSecondLine(run("failed"), { ...baseRecord, detail: null }, {}),
+  ).toEqual({ text: "Failed", tone: "error" });
+
+  // Stopped & contact lost: existing steps and files wording
+  expect(subAgentSecondLine(run("stopped"), baseRecord, {})).toEqual({
+    text: "3 steps · 1 file changed",
+  });
+  expect(
+    subAgentSecondLine(run("lost"), { ...baseRecord, runs: 2 }, {}),
+  ).toEqual({ text: undefined });
+  expect(
+    subAgentSecondLine(run("lost", { run: 2 }), { ...baseRecord, runs: 2 }, {}),
+  ).toEqual({ text: "3 steps · 1 file changed · across 2 runs" });
+});
+
+test("finished turn exposes summaryLabel and summarySpan without failed-step counts, and sub_agent rows stay unkept while splitting stretches", () => {
+  const parts = turns(
+    [
+      you("u1", at),
+      timing("completed", "2026-11-10T10:04:12Z"),
+      did("s1", read("a.ts")),
+      did("s2", ran("npm test", "failed")),
+      {
+        id: "sa-1",
+        at,
+        kind: "sub_agent",
+        turn_id: "t1",
+        sub_agent: "agent-1",
+        run: 1,
+        status: "completed",
+        started_at: at,
+      },
+      {
+        id: "sa-2",
+        at,
+        kind: "sub_agent",
+        turn_id: "t1",
+        sub_agent: "agent-2",
+        run: 1,
+        status: "failed",
+        started_at: at,
+      },
+      did("s3", read("b.ts")),
+      said("r1", "Done."),
+    ],
+    idle,
+  );
+  const [turn] = turnsOf(parts);
+  expect(turn?.label).toBe("Worked for 4m 12s · 1 failed");
+  expect(turn?.summaryLabel).toBe("Worked for 4m 12s");
+  expect(turn?.summarySpan).toBe("Worked for 4m 12s");
+  const subAgentRows = turn?.rows.filter((row) => row.kind === "sub_agent");
+  expect(subAgentRows).toHaveLength(2);
+  expect(subAgentRows?.every((row) => !row.kept)).toBe(true);
+  // Consecutive sub-agents remain their own blocks instead of merging into a step stretch.
+  expect(turn?.blocks.map((block) => block.kind)).toEqual([
+    "stretch",
+    "sub_agent",
+    "sub_agent",
+    "stretch",
+  ]);
 });

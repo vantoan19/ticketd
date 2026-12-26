@@ -520,6 +520,7 @@ export function ChatsView({
           agent: request.subAgent ?? null,
           n: chatRequest.n,
           ...(request.requestId && { requestId: request.requestId }),
+          ...(request.messageId && { messageId: request.messageId }),
         },
       });
     } else {

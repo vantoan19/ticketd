@@ -49,6 +49,7 @@
         "type": "general-purpose",
         "model": "claude-haiku-5-5",
         "status": "completed",
+        "result": "The limiter allows 5.",
         "started_at": "2026-11-27T10:00:00.000Z",
         "ended_at": "2026-11-27T10:00:00.000Z",
         "runs": 1,
@@ -58,6 +59,7 @@
           "text": "Review src/limiter.ts and have the tests checked.",
           "source": "main_agent"
         },
+        "background": false,
         "capabilities": {
           "brief": true,
           "text": true,
@@ -79,6 +81,7 @@
         "type": "Explore",
         "model": "claude-haiku-5-5",
         "status": "completed",
+        "result": "The tests cover the limit.",
         "started_at": "2026-11-27T10:00:00.000Z",
         "ended_at": "2026-11-27T10:00:00.000Z",
         "runs": 1,
@@ -88,6 +91,7 @@
           "text": "Read the limiter tests.",
           "source": "sub_agent"
         },
+        "background": false,
         "capabilities": {
           "brief": true,
           "text": true,

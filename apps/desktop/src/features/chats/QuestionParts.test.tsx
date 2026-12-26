@@ -85,9 +85,27 @@ test("three parts are answered, one is changed, and all go once", async () => {
   };
   const button = (name: string | RegExp) =>
     screen.getByRole("button", { name });
-  const focused = () => document.activeElement?.textContent;
 
   await openChat("Asking Chat");
+  const requestCard = screen.getByRole("group", {
+    name: "Codex is asking you",
+  });
+  expect(
+    requestCard.querySelector(
+      '[data-slot="status-dot"][data-tone="attention"]',
+    ),
+  ).not.toBeNull();
+  expect(
+    [...requestCard.querySelectorAll(".chat-request-age")].some((el) =>
+      /^Asked /.test(el.textContent?.trim() ?? ""),
+    ),
+  ).toBe(true);
+  expect(
+    button("Here").querySelector('[data-slot="button-key-hint"]')?.textContent,
+  ).toBe("1");
+  expect(
+    button("There").querySelector('[data-slot="button-key-hint"]')?.textContent,
+  ).toBe("2");
   // Number keys choose and Enter goes on; the next part takes the focus.
   button("Here").focus();
   await user.keyboard("2");
@@ -95,7 +113,7 @@ test("three parts are answered, one is changed, and all go once", async () => {
   expect(button("Here").getAttribute("aria-pressed")).toBe("false");
   await user.keyboard("{Enter}");
   expect(screen.getByRole("group", { name: "Question 2 of 3: What?" }));
-  expect(focused()).toBe("Number");
+  expect(document.activeElement).toBe(button("Number"));
   expect(screen.getByText("1 of 3 answered")).toBeTruthy();
 
   // Several answers, one of them written.
@@ -123,7 +141,7 @@ test("three parts are answered, one is changed, and all go once", async () => {
     target: { value: "Swedish" },
   });
   fireEvent.click(button("Change the answer to question 1"));
-  expect(focused()).toBe("Here");
+  expect(document.activeElement).toBe(button("Here"));
   fireEvent.click(button("Here"));
   fireEvent.click(button("Send answers"));
 

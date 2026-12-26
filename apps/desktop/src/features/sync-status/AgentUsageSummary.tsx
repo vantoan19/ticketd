@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { StatusLabel } from "@/components/ui/status-label";
+import { WaitingCard } from "@/features/chats/WaitingCard";
 import type { HarnessStatus } from "@/features/chats/client";
 import {
   namedAccountAgent,
@@ -35,14 +36,116 @@ export function ChatUsageProblem({
     ? namedAccountAgent(accountId, profiles)
     : checks.harnesses.find(({ id }) => id === harnessId);
   return agent ? (
-    <AgentUsageSummary
+    <UsageProblemCard
       agent={agent}
       reading={usage.reading(agent)}
       now={usage.now}
       model={model}
-      problemsOnly
     />
   ) : null;
+}
+
+/** Unified waiting card wrapper for Chat usage problems above the composer. */
+export function UsageProblemCard({
+  agent,
+  reading,
+  now,
+  model,
+}: {
+  agent: HarnessStatus;
+  reading: UsageReading | undefined;
+  now: number;
+  model: string | null;
+}) {
+  const online = useUsageOnline();
+  const problem = describeUsageProblem({ agent, reading, now, model, online });
+  if (!problem) return null;
+  return (
+    <WaitingCard
+      kind="usage"
+      role="status"
+      title={problem.title}
+      time={problem.time}
+    >
+      {problem.body}
+    </WaitingCard>
+  );
+}
+
+function describeUsageProblem({
+  agent,
+  reading,
+  now,
+  model,
+  online,
+}: {
+  agent: HarnessStatus;
+  reading: UsageReading | undefined;
+  now: number;
+  model: string | null;
+  online: boolean;
+}): {
+  title: string;
+  time?: string | undefined;
+  body?: string | undefined;
+} | null {
+  if (!agent.usable) {
+    return agent.problem ? { title: agentLine(agent).label } : null;
+  }
+  const windows = visibleUsageWindows(reading, now);
+  const applicable = windows.filter(
+    ({ scope }) =>
+      scope === "account" || (scope?.model === model && model != null),
+  );
+  const selected = tightestUsage(applicable);
+  const signedOut = reading?.answer?.state === "signed_out";
+  const failure =
+    reading?.phase === "done" &&
+    (reading.answer === null ||
+      reading.answer.state === "unavailable" ||
+      reading.answer.state === "identity_unknown");
+  if (signedOut) return { title: "Signed out" };
+  if (online && !failure && selected?.used_percent !== 100) return null;
+  if (
+    !agent.supports_usage ||
+    agent.status === "not_subscription" ||
+    reading?.answer?.state === "not_reported"
+  )
+    return online ? null : { title: "Offline" };
+  const readAt = reading?.observation?.read_at;
+  if (!selected || readAt == null)
+    return !online
+      ? { title: "Offline" }
+      : failure
+        ? { title: "Couldn’t check usage" }
+        : null;
+  const age = ago(new Date(readAt * 1000).toISOString(), now);
+  const reset =
+    selected.resets_at === null
+      ? null
+      : formatUsageResetTime(selected.resets_at * 1000, now);
+  const percent = new Intl.NumberFormat(undefined, {
+    maximumFractionDigits: 2,
+  });
+  const used = percent.format(selected.used_percent);
+  const remaining = percent.format(100 - selected.used_percent);
+  const scope = selected.scope;
+  const subject =
+    scope === "account"
+      ? selected.label
+      : `${selected.label}${scope ? ` (${scope.model ?? "model limit"})` : " (scope unknown)"}`;
+  const stale = now - readAt * 1000 >= USAGE_FRESH_MS;
+  const resetText = reset
+    ? `Resets ${reset.today ? "at " : ""}${reset.localTime}`
+    : "Reset time unavailable";
+  const issue = !online ? " · Offline" : failure && " · Couldn’t refresh usage";
+  return {
+    title: `${selected.used_percent === 100 ? "Reported limit reached · " : ""}${subject} · ${used}% used · ${remaining}% remaining`,
+    time: reset ? resetText : `${stale ? "Last read" : "Read"} ${age}`,
+    body: reset
+      ? `${stale ? "Last read" : "Read"} ${age}${issue || ""}`
+      : `${resetText}${issue || ""}`,
+  };
 }
 
 type Meter =

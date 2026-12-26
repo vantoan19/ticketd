@@ -102,6 +102,52 @@ async fn a_foreground_sub_agent_is_one_row_in_the_turn_and_its_steps_are_its_own
     assert!(run.ended_at.is_some());
 }
 
+#[tokio::test(start_paused = true)]
+async fn claude_sub_agents_keep_failure_reasons_for_background_and_foreground_endings() {
+    let mut h = HostScript::claude()
+        .process([
+            fixture!("claude", "handshake"),
+            fixture!("claude", "sub_agent_outcomes"),
+        ])
+        .start();
+    h.send("Run four checks in sub-agents.").await;
+    h.play_all().await;
+    h.finish().await;
+
+    let mut by_id: Vec<_> = h
+        .sub_agents()
+        .into_iter()
+        .map(|record| {
+            let run = record.runs[0].clone();
+            (record.native_id, run.state, run.detail)
+        })
+        .collect();
+    by_id.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        by_id,
+        [
+            ("task_done".to_owned(), ChatSubAgentState::Completed, None,),
+            (
+                "task_fail".to_owned(),
+                ChatSubAgentState::Failed,
+                Some("Hit the output limit.".to_owned()),
+            ),
+            (
+                "task_fg_fail".to_owned(),
+                ChatSubAgentState::Failed,
+                Some("Foreground tool host crashed.".to_owned()),
+            ),
+            ("task_stop".to_owned(), ChatSubAgentState::Stopped, None,),
+        ]
+    );
+    assert_eq!(
+        h.sub_agent_transcript("task_done"),
+        ["agent: Docs match the implementation."]
+    );
+    assert!(h.sub_agent_transcript("task_fail").is_empty());
+    assert!(h.sub_agent_transcript("task_stop").is_empty());
+}
+
 /// The model a sub-agent reports is its id ("claude-haiku-5-5"); the session lists the
 /// models by alias with the name Claude Code gives each. The name is kept with the
 /// sub-agent, so it still reads as the name once ticketd restarted and nothing lists

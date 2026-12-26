@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import { query } from "@anthropic-ai/claude-agent-sdk";
+import { forkSession, query } from "@anthropic-ai/claude-agent-sdk";
 import { createBridge } from "./bridge";
 
 /** Characters written to stderr for one diagnostic. */
@@ -20,6 +20,7 @@ let full = false;
 
 const bridge = createBridge({
   query,
+  forkSession,
   emit: (event) => {
     if (!process.stdout.write(`${JSON.stringify(event)}\n`)) full = true;
   },

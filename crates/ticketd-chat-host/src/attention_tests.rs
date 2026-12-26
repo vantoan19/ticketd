@@ -28,6 +28,9 @@ fn chat(seen_through: i64) -> Chat {
         muted: false,
         pinned: false,
         restart_notice: Vec::new(),
+        continue_at: None,
+        continued_from_chat_id: None,
+        continued_from_message_id: None,
         created_at: String::new(),
     }
 }

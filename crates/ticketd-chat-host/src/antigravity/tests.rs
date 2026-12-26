@@ -6487,3 +6487,35 @@ async fn a_wire_id_reused_by_a_steer_segment_still_asks_for_approval() {
     );
     close(opened, peer).await;
 }
+
+#[tokio::test]
+async fn branching_is_refused_as_unsupported() {
+    let (mut peer, io) = pipes();
+    let opening = tokio::spawn(runtime::open(
+        io,
+        request(SessionStart::Branch {
+            session: NativeSessionId::new("session-1"),
+            up_to: "msg-1".into(),
+        }),
+        settings::OWN.to_owned(),
+    ));
+    let init = peer.written().await;
+    assert_eq!(init["method"], "initialize");
+    send(
+        &mut peer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": init["id"],
+            "result": {
+                "protocolVersion": 1,
+                "agentCapabilities": {"promptCapabilities": {}, "sessionCapabilities": {}}
+            }
+        }),
+    )
+    .await;
+    let err = opening
+        .await
+        .unwrap()
+        .expect_err("antigravity refuses branch");
+    assert!(err.message.to_lowercase().contains("branch"), "{err:?}");
+}

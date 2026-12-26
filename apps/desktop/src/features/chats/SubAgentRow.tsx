@@ -1,5 +1,5 @@
 import { Fragment, memo, useContext, useId, useState } from "react";
-import { Bot, ChevronRight } from "@/lib/icons";
+import { Bot, Check, ChevronRight, X } from "@/lib/icons";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Popover,
@@ -15,7 +15,9 @@ import type {
 } from "@/features/chats/client";
 import {
   goneWords,
+  subAgentClock,
   subAgentLabel,
+  subAgentSecondLine,
   subAgentSuffix,
 } from "@/features/chats/model";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -23,7 +25,6 @@ import { SubAgentsContext } from "@/features/chats/sub-agent-context";
 import { useNow } from "@/features/chats/use-now";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
-import { plural } from "@/lib/format";
 
 const STOPPERS = {
   person: "Stopped by you",
@@ -164,33 +165,33 @@ export const SubAgentRow = memo(function SubAgentRow({
   const running = item.status === "running";
   const now = useNow(running);
   const title = record?.title ?? "Sub-agent";
-  const suffix = subAgentSuffix(item, record, now);
+  const clock = subAgentClock(item, now);
+  const suffix = subAgentSuffix(item, record, now).filter(
+    (part) =>
+      part.text !== clock && !(item.status === "failed" && part.outcome),
+  );
   const linkedTickets = record?.linked_tickets ?? [];
   const model = record?.capabilities.model ? record.model : undefined;
   const nested = branch?.descendantCount ?? 0;
   const latest = record?.runs === item.run;
-  const steps = record?.steps_count;
-  const files = record?.files_changed ?? 0;
-  const detail =
-    !record || !latest
-      ? undefined
-      : running
-        ? record.current_step
-        : steps === undefined
-          ? "\u00a0" // Not counted yet: the line keeps its place.
-          : [
-              steps > 0 && plural(steps, "step"),
-              files > 0 && `${plural(files, "file")} changed`,
-              record.runs > 1 &&
-                (steps > 0 || files > 0) &&
-                `across ${plural(record.runs, "run")}`,
-            ]
-              .filter(Boolean)
-              .join(" · ");
+  const selfWaiting = latest && Boolean(branch?.approval || branch?.question);
+  const descendantWaiting =
+    latest &&
+    !selfWaiting &&
+    Boolean(branch?.needsApproval || branch?.needsReply);
+  const waiting = selfWaiting || descendantWaiting;
+  const secondLine = subAgentSecondLine(item, record, {
+    needsApproval: Boolean(branch?.approval),
+    needsReply: Boolean(branch?.question),
+  });
+  const detail = secondLine.text;
+  const hasRightText = Boolean(clock || suffix.length > 0);
   const description = [
     model && `${detailId}-model`,
     nested > 0 && `${detailId}-nested`,
+    descendantWaiting && `${detailId}-nested-wait`,
     detail && detailId,
+    hasRightText && `${detailId}-right`,
   ]
     .filter(Boolean)
     .join(" ");
@@ -208,58 +209,86 @@ export const SubAgentRow = memo(function SubAgentRow({
           data-sub-agent={item.id}
           data-state={item.status}
           data-running={running ? "" : undefined}
+          data-waiting={waiting ? "" : undefined}
           aria-label={subAgentLabel(title, item, record, now)}
           aria-describedby={description || undefined}
           onClick={(event) => onOpen?.(item, event.currentTarget)}
         >
-          <span className="chat-row-icon" aria-hidden="true">
-            <Bot size={16} />
+          <span className="chat-subagent-badge" aria-hidden="true">
+            <Bot size={15} />
           </span>
           <span className="chat-subagent-lines">
             <span className="chat-step-words" data-line="">
               <span className="chat-subagent-title">{title}</span>
               {model && (
                 <span id={`${detailId}-model`} className="chat-subagent-model">
-                  <span aria-hidden>· </span>
+                  <span aria-hidden> · </span>
                   {model}
                 </span>
               )}
-              <span className="chat-step-suffix">
-                {nested > 0 && (
-                  <>
-                    <span aria-hidden> · </span>
-                    <span id={`${detailId}-nested`}>{nested} nested</span>
-                  </>
-                )}
-                {suffix.map((part) => (
-                  <Fragment key={part.text}>
-                    <span aria-hidden> · </span>
-                    <span data-outcome={part.outcome ? "" : undefined}>
-                      {part.text}
-                    </span>
-                  </Fragment>
-                ))}
-              </span>
+              {nested > 0 && (
+                <span className="chat-subagent-nested">
+                  <span aria-hidden> · </span>
+                  <span id={`${detailId}-nested`}>{nested} nested</span>
+                  {descendantWaiting && (
+                    <>
+                      <span aria-hidden> · </span>
+                      <span id={`${detailId}-nested-wait`}>
+                        {branch?.needsApproval
+                          ? "Needs your approval"
+                          : "Needs your answer"}
+                      </span>
+                    </>
+                  )}
+                </span>
+              )}
             </span>
             {detail && (
-              <span id={detailId} className="chat-subagent-detail">
+              <span
+                id={detailId}
+                className="chat-subagent-detail"
+                data-tone={secondLine.tone}
+              >
                 {detail}
               </span>
             )}
           </span>
-          {running && (
-            <span className="chat-row-icon" aria-hidden="true">
-              {branch?.approval || branch?.question ? (
-                <StatusDot tone="attention" size={6} />
-              ) : (
-                <Spinner size={12} />
-              )}
-            </span>
-          )}
-          <ChevronRight size={14} className="chat-chevron" aria-hidden />
         </button>
       </Tooltip>
       <SubAgentTicketAnchors tickets={linkedTickets} agentTitle={title} />
+      <span
+        id={`${detailId}-right`}
+        className="chat-subagent-right"
+        aria-hidden="true"
+      >
+        {(clock || suffix.length > 0) && (
+          <span className="chat-step-suffix">
+            {clock && <span className="chat-subagent-time">{clock}</span>}
+            {suffix.map((part) => (
+              <Fragment key={part.text}>
+                <span aria-hidden> · </span>
+                <span data-outcome={part.outcome ? "" : undefined}>
+                  {part.text}
+                </span>
+              </Fragment>
+            ))}
+          </span>
+        )}
+        {waiting ? (
+          <StatusDot tone="attention" size={6} />
+        ) : running ? (
+          <Spinner size={12} />
+        ) : item.status === "completed" &&
+          record?.capabilities.end !== false ? (
+          <Check size={14} className="chat-subagent-state-icon" />
+        ) : item.status === "failed" ? (
+          <X
+            size={14}
+            className="chat-subagent-state-icon chat-subagent-state-error"
+          />
+        ) : null}
+        <ChevronRight size={14} className="chat-chevron" aria-hidden />
+      </span>
     </div>
   );
 });

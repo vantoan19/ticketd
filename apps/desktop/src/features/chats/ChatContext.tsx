@@ -812,10 +812,10 @@ export function ChatContext({
 }
 
 /**
- * How full the context window is, as a quiet count before Stop ("144k"); from
- * 80% it says the share in darker text, with no amber mark: the agent makes room
- * by itself. It opens the same popover as
- * the header, at its Context group, and closing it returns to the message box.
+ * How full the context window is, hidden in the message box below 80% (Details
+ * still shows it). From 80% it shows the share with an amber StatusDot before
+ * Stop. It opens the same popover as the header, at its Context group, and
+ * closing it returns to the message box.
  */
 export function ContextCount({
   chat,
@@ -829,6 +829,7 @@ export function ContextCount({
   returnTo: RefObject<HTMLElement | null>;
 }) {
   const words = contextWords(context);
+  if (!words.full) return null;
   return (
     <ContextPopover chat={chat} asOf={asOf} returnTo={returnTo} focusContext>
       <PopoverTrigger asChild>
@@ -837,17 +838,18 @@ export function ContextCount({
           variant="ghost"
           size="xs"
           data-context-count=""
-          data-full={words.full ? "" : undefined}
+          data-full=""
           aria-label={words.label}
           // The message box keeps focus while the popover opens.
           onMouseDown={(event) => event.preventDefault()}
         >
-          {words.full ? `${words.percent}% context` : tokens(context.used)}
+          <StatusDot tone="attention" size={6} />
+          {`${words.percent}% context`}
         </Button>
       </PopoverTrigger>
       {/* Said once when the window passes 80%. */}
       <span className="sr-only" role="status">
-        {words.full ? `Context window ${words.percent}% full` : ""}
+        {`Context window ${words.percent}% full`}
       </span>
     </ContextPopover>
   );

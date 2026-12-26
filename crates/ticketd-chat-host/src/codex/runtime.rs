@@ -355,6 +355,18 @@ impl AppServer {
                 "thread/resume",
                 json!({"threadId": thread.0, "cwd": cwd, "excludeTurns": true}),
             ),
+            SessionStart::Branch { session, up_to } => {
+                let mut params = json!({
+                    "threadId": session.0,
+                    "lastTurnId": up_to,
+                    "cwd": cwd,
+                    "excludeTurns": true,
+                });
+                if let Some(model) = &request.settings.model {
+                    params["model"] = json!(model);
+                }
+                ("thread/fork", params)
+            }
         };
         if let Some(unattended) = &request.unattended {
             let (thread, turn) = super::unattended_params(unattended, &request.working_directory);
@@ -410,12 +422,16 @@ impl AppServer {
             CallOutcome::Error(error) if method == "thread/resume" => {
                 return Err(resume_problem(&error));
             }
+            CallOutcome::Error(error) if method == "thread/fork" => {
+                return Err(fork_problem(&error));
+            }
             failure => return Err(self.startup_problem(method, failure)),
         };
         let opened = result.pointer("/thread/id").and_then(Value::as_str);
         match (&request.session, opened) {
             (SessionStart::New, Some(_)) => {}
             (SessionStart::Resume(wanted), Some(opened)) if wanted.0 == opened => {}
+            (SessionStart::Branch { session, .. }, Some(opened)) if session.0 != opened => {}
             _ => {
                 return Err(Problem {
                     kind: ProblemKind::Other,
@@ -502,6 +518,26 @@ fn resume_problem(error: &RpcError) -> Problem {
     }
 }
 
+fn fork_problem(error: &RpcError) -> Problem {
+    let message = error.message.to_lowercase();
+    let missing = ["not found", "no rollout", "does not exist", "no such"]
+        .iter()
+        .any(|wording| message.contains(wording));
+    Problem {
+        kind: if missing {
+            ProblemKind::NativeHistoryUnavailable
+        } else {
+            ProblemKind::Other
+        },
+        message: format!(
+            "Codex could not branch the session: {}",
+            rejection_reason(error)
+        ),
+        detail: Some(ProviderDetail::new("thread/fork", &error.data.to_string())),
+        resets_at: None,
+    }
+}
+
 /// The permission choice a person's Chat runs with when opened again, from its record:
 /// the one recorded (`reopen_with`), else how its thread last opened (Full access when
 /// that never asked and had no sandbox). `None` without a record.
@@ -581,7 +617,10 @@ pub(super) async fn open_over(
         // and its record is the agent's.
         reports.persons = request.unattended.is_none();
         if reports.persons && !request.taken_over {
-            if matches!(request.session, SessionStart::Resume(_)) {
+            if matches!(
+                request.session,
+                SessionStart::Resume(_) | SessionStart::Branch { .. }
+            ) {
                 reports.own = recorded_own(request.recorded_settings.as_deref());
             }
             // The choice the Chat ran with applies again, as it was shown.

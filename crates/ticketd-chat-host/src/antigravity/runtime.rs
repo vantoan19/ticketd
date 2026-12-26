@@ -834,6 +834,7 @@ impl Session {
                     .ok()
                     .map(|reply| (acp::SessionId::new(session.0), reply.config_options))
             }
+            SessionStart::Branch { .. } => None,
         };
         let Some((session, configs)) = response.filter(|(session, _)| !session.0.is_empty()) else {
             return Vec::new();
@@ -1992,7 +1993,10 @@ fn apply_brain_deltas_into(
                 }
             }
             BrainDelta::Ended {
-                child_id, outcome, ..
+                child_id,
+                outcome,
+                detail,
+                ..
             } => {
                 let Some(entry) = children.get_mut(&child_id) else {
                     continue;
@@ -2020,11 +2024,22 @@ fn apply_brain_deltas_into(
                         SubAgentOutcome::Stopped(SubAgentStopper::MainAgent)
                     }
                 };
+                let detail = (outcome == SubAgentOutcome::Failed)
+                    .then_some(detail)
+                    .flatten()
+                    .map(|words| {
+                        words
+                            .trim()
+                            .chars()
+                            .take(ticketd_core::CHAT_NOTICE_LIMIT)
+                            .collect::<String>()
+                    })
+                    .filter(|words| !words.is_empty());
                 events.push(EventKind::SubAgentEnded {
                     sub_agent: NativeSubAgentId::new(child_id),
                     run: run_id,
                     outcome,
-                    detail: None,
+                    detail,
                 });
             }
         }
@@ -2343,6 +2358,12 @@ impl AcpRuntime {
                     Call::Open(request.session),
                 )
                 .await?;
+            }
+            SessionStart::Branch { .. } => {
+                return Err(problem(
+                    ProblemKind::Other,
+                    "Antigravity does not support branching from an earlier message yet.",
+                ));
             }
         }
         let (session_id, brain_root) = {
@@ -3132,5 +3153,89 @@ mod brain_sync_tests {
                 if sub_agent.0 == "child-loss" && text == "Observed right before EOF."
         )));
         assert!(sync.take_staged_bounded(100).is_empty());
+    }
+
+    #[test]
+    fn brain_ended_delta_forwards_failure_detail_only_for_failed_runs() {
+        let mut prompt = None;
+        let mut children = BTreeMap::new();
+        let mut events = Vec::new();
+        let session_id = Some(acp::SessionId::new("sess-detail"));
+        let policy = PermissionPolicy::default();
+
+        for child_id in ["c-failed", "c-blank", "c-done", "c-stopped"] {
+            children.insert(
+                child_id.to_owned(),
+                TrackedChild {
+                    active_run: Some(format!("brain:{child_id}:1")),
+                    ..Default::default()
+                },
+            );
+        }
+
+        apply_brain_deltas_into(
+            &mut events,
+            &session_id,
+            &policy,
+            1,
+            &mut prompt,
+            &mut children,
+            vec![
+                BrainDelta::Ended {
+                    child_id: "c-failed".to_owned(),
+                    run: 1,
+                    outcome: BrainChildOutcome::Failed,
+                    detail: Some("  sandbox exited with status 1  ".to_owned()),
+                },
+                BrainDelta::Ended {
+                    child_id: "c-blank".to_owned(),
+                    run: 1,
+                    outcome: BrainChildOutcome::Failed,
+                    detail: Some("   ".to_owned()),
+                },
+                BrainDelta::Ended {
+                    child_id: "c-done".to_owned(),
+                    run: 1,
+                    outcome: BrainChildOutcome::Completed,
+                    detail: Some("ignored".to_owned()),
+                },
+                BrainDelta::Ended {
+                    child_id: "c-stopped".to_owned(),
+                    run: 1,
+                    outcome: BrainChildOutcome::StoppedByMainAgent,
+                    detail: Some("ignored".to_owned()),
+                },
+            ],
+        );
+
+        let ended: Vec<_> = events
+            .into_iter()
+            .filter_map(|event| match event {
+                EventKind::SubAgentEnded {
+                    sub_agent,
+                    outcome,
+                    detail,
+                    ..
+                } => Some((sub_agent.0, outcome, detail)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            ended,
+            [
+                (
+                    "c-failed".to_owned(),
+                    SubAgentOutcome::Failed,
+                    Some("sandbox exited with status 1".to_owned()),
+                ),
+                ("c-blank".to_owned(), SubAgentOutcome::Failed, None),
+                ("c-done".to_owned(), SubAgentOutcome::Completed, None),
+                (
+                    "c-stopped".to_owned(),
+                    SubAgentOutcome::Stopped(SubAgentStopper::MainAgent),
+                    None,
+                ),
+            ]
+        );
     }
 }

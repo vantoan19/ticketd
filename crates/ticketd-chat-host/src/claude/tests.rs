@@ -291,6 +291,7 @@ async fn handing_input_to_the_sdk_is_a_write_and_later_evidence_arrives_as_event
             "delta text-1 \"Here\"",
             &processing("sub-1", "local-turn-1"),
             "delta text-1 \" you go\"",
+            "turn-branch-point local-turn-1 uuid-1",
             "message text-1 \"Here you go\"",
             // Thinking whose start the bridge did not report has no times.
             "reasoning thinking-1 done None None Some(\"pondering\") None",
@@ -362,6 +363,7 @@ async fn output_keeps_flowing_while_a_permission_or_question_waits_for_its_answe
         [
             "turn-started local-turn-1",
             &processing("sub-1", "local-turn-1"),
+            "turn-branch-point local-turn-1 uuid-1",
             "tool toolu_1 \"Write\" Running None",
             // Listed as soon as the edit starts; confirmed only by its result.
             "files [\"Modified /work/chat-1/a.txt unconfirmed\"]",
@@ -588,6 +590,7 @@ async fn unknown_traffic_is_reported_declined_and_never_ends_a_turn() {
             "unknown from_the_future",
             "unknown delta",
             "unknown command_rejected",
+            "turn-branch-point local-turn-1 uuid-1",
             "unknown server_tool_use",
             "unknown tool_result",
             // A question that cannot be shown is declined, as the transcript checks.
@@ -2188,6 +2191,63 @@ mod sub_agents {
     }
 
     #[test]
+    fn a_failed_foreground_sub_agent_carries_its_error_output_unless_stopped() {
+        let ended = |after_interrupt: bool, text: &str, truncated: bool| {
+            let mut session = Session::default();
+            session.event(
+                "assistant_content",
+                &json!({"parent_tool_use_id": null, "blocks": [
+                    {"type": "tool_use", "id": "toolu_a", "name": "Agent", "input": {}}]}),
+            );
+            session.event("sub_agent_started", &started("fore", "toolu_a", false));
+            if after_interrupt {
+                session.interrupt_written();
+            }
+            let (events, _) = session
+                .event(
+                    "tool_result",
+                    &json!({
+                        "tool_use_id": "toolu_a",
+                        "parent_tool_use_id": null,
+                        "is_error": true,
+                        "text": text,
+                        "truncated": truncated
+                    }),
+                )
+                .expect("modeled");
+            events
+                .into_iter()
+                .find_map(|event| match event {
+                    EventKind::SubAgentEnded {
+                        outcome, detail, ..
+                    } => Some((outcome, detail)),
+                    _ => None,
+                })
+                .expect("SubAgentEnded emitted")
+        };
+
+        assert_eq!(
+            ended(false, "  Sub-agent crashed before finishing.  ", false),
+            (
+                SubAgentOutcome::Failed,
+                Some("Sub-agent crashed before finishing.".to_owned())
+            )
+        );
+        assert_eq!(
+            ended(false, "tail of error", true),
+            (
+                SubAgentOutcome::Failed,
+                Some("[earlier output truncated]\ntail of error".to_owned())
+            )
+        );
+        assert_eq!(ended(false, "   ", false), (SubAgentOutcome::Failed, None));
+        assert_eq!(
+            ended(true, "Request interrupted by user", false),
+            (SubAgentOutcome::Stopped(SubAgentStopper::Person), None)
+        );
+    }
+
+    #[test]
     fn a_stopped_sub_agent_was_stopped_by_the_person_after_stop_and_by_the_main_agent_otherwise() {
         let stopped = |session: &mut Session| {
             session.event("sub_agent_started", &started("t1", "toolu_a", true));
@@ -2232,6 +2292,88 @@ mod sub_agents {
         assert!(matches!(events.as_slice(),
             [EventKind::SubAgentEnded { outcome: SubAgentOutcome::Failed, detail: Some(detail), .. }]
             if detail == "output limit"));
+
+        let mut session = Session::default();
+        session.event("sub_agent_started", &started("t2", "toolu_b", false));
+        let (events, _) = session
+            .event(
+                "sub_agent_updated",
+                &json!({"task_id": "t2", "run_id": "r1", "status": "failed", "description": null, "background": null, "error": "   "}),
+            )
+            .expect("modeled");
+        assert!(matches!(
+            events.as_slice(),
+            [EventKind::SubAgentEnded {
+                outcome: SubAgentOutcome::Failed,
+                detail: None,
+                ..
+            }]
+        ));
+    }
+
+    #[test]
+    fn a_failed_sub_agent_ending_carries_its_summary_or_reason_and_other_outcomes_do_not() {
+        let ended_detail = |status: &str, reason: Option<&str>, summary: &str| {
+            let mut session = Session::default();
+            session.event("sub_agent_started", &started("t1", "toolu_a", true));
+            let (events, _) = session
+                .event(
+                    "sub_agent_ended",
+                    &json!({
+                        "task_id": "t1",
+                        "run_id": "r1",
+                        "tool_use_id": "toolu_a",
+                        "status": status,
+                        "reason": reason,
+                        "summary": summary
+                    }),
+                )
+                .expect("modeled");
+            events
+                .into_iter()
+                .find_map(|event| match event {
+                    EventKind::SubAgentEnded {
+                        outcome, detail, ..
+                    } => Some((outcome, detail)),
+                    _ => None,
+                })
+                .expect("SubAgentEnded emitted")
+        };
+
+        assert_eq!(
+            ended_detail(
+                "failed",
+                Some("worker_restart"),
+                "  Hit the output limit.  "
+            ),
+            (
+                SubAgentOutcome::Failed,
+                Some("Hit the output limit.".to_owned())
+            )
+        );
+        assert_eq!(
+            ended_detail("failed", Some("rate_limited"), "   "),
+            (SubAgentOutcome::Failed, Some("rate_limited".to_owned()))
+        );
+        assert_eq!(
+            ended_detail("failed", None, ""),
+            (SubAgentOutcome::Failed, None)
+        );
+        assert_eq!(
+            ended_detail("completed", None, "Done."),
+            (SubAgentOutcome::Completed, None)
+        );
+        assert_eq!(
+            ended_detail("stopped", Some("worker_restart"), "Stopped."),
+            (SubAgentOutcome::Stopped(SubAgentStopper::MainAgent), None)
+        );
+        let long = "x".repeat(ticketd_core::CHAT_NOTICE_LIMIT + 25);
+        assert_eq!(
+            ended_detail("failed", None, &long)
+                .1
+                .map(|d| d.chars().count()),
+            Some(ticketd_core::CHAT_NOTICE_LIMIT)
+        );
     }
 
     #[test]
@@ -2736,6 +2878,7 @@ async fn thinking_the_plan_files_and_context_carry_only_what_claude_code_reporte
             &processing("sub-1", "local-turn-1"),
             "reasoning thinking-1 running Some(1730910000000) None None None",
             "reasoning thinking-1 done Some(1730910000000) Some(1730910012000) None None",
+            "turn-branch-point local-turn-1 uuid-1",
             "reasoning thinking-1 done Some(1730910000000) Some(1730910012000) Some(\"The handler has no limit.\") None",
             // Redacted thinking is timed and has no text.
             "reasoning thinking-2 running Some(1730910013000) None None None",
@@ -4243,6 +4386,108 @@ mod background_tasks {
         sleep(Duration::from_secs(10)).await;
         assert!(peer.try_written().await.unwrap().is_none());
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn branching_opens_claude_bridge_with_branch_fields_and_tracks_main_chain_uuids() {
+    let (mut peer, io) = pipes();
+    let request = OpenRequest {
+        generation: GENERATION,
+        chat_id: "chat-branch".into(),
+        working_directory: PathBuf::from("/work/chat-1"),
+        session: SessionStart::Branch {
+            session: NativeSessionId::new("sess-source"),
+            up_to: "uuid-prev-end".into(),
+        },
+        unattended: None,
+        isolate_memory: false,
+        ticketd_cli: None,
+        codex_account: None,
+        taken_over: false,
+        recorded_settings: None,
+        settings: StartSettings::default(),
+    };
+    let (opened, ()) = tokio::join!(
+        open_over(io, &request, Path::new(CLAUDE), Options::default()),
+        async {
+            let hello = peer.written().await;
+            peer.send(&format!(
+                "{}\n",
+                json!({"v":1,"event":"hello","id":hello["id"],"protocol":1,"managed_process_markers":2,"sdk_version":"0.3.322","sdk_claude_code_version":"2.1.322"})
+            ))
+            .await;
+            let inspect = peer.written().await;
+            peer.send(&format!(
+                "{}\n",
+                json!({"v":1,"event":"inspection","id":inspect["id"],"claude_executable":CLAUDE,"claude_version":"2.1.322","sdk_version":"0.3.322","sdk_claude_code_version":"2.1.322","pairing":"matched","error":null})
+            ))
+            .await;
+            let open = peer.written().await;
+            assert_eq!(open["cmd"], "open");
+            assert_eq!(open["branch_from_session_id"], "sess-source");
+            assert_eq!(open["up_to_message_id"], "uuid-prev-end");
+            assert!(open.get("resume_session_id").is_none());
+            peer.send(&format!(
+                "{}\n",
+                json!({"v":1,"event":"session_opened","id":open["id"],"generation":7,"session_id":"sess-forked"})
+            ))
+            .await;
+            peer.send(&format!(
+                "{}\n",
+                json!({"v":1,"event":"session_initialized","generation":7,"claude_code_version":"2.1.322","models":[],"commands":[]})
+            ))
+            .await;
+        }
+    );
+    let mut opened = opened.expect("claude branch open succeeds");
+    let seen = drain(&mut opened.events).await;
+    assert!(seen.iter().any(|event| matches!(
+        event,
+        EventKind::SessionIdentified { native_session } if native_session.0 == "sess-forked"
+    )));
+
+    // Verify Session tracks latest main-agent non-sidechain UUID across input, assistant, and tool_result.
+    let mut session = super::session::Session::default();
+    session.input_handed_to_sdk("sub-1", Some("uuid-user-1"));
+    let (ev, _) = session
+        .event("input_processing", &json!({"submission_ids": ["sub-1"]}))
+        .unwrap();
+    assert!(ev.iter().any(|event| matches!(
+        event,
+        EventKind::TurnBranchPoint { branch_point, .. } if branch_point == "uuid-user-1"
+    )));
+    let (ev, _) = session
+        .event(
+            "assistant_content",
+            &json!({"uuid": "uuid-asst-1", "parent_tool_use_id": null, "blocks": [{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "ls"}}]}),
+        )
+        .unwrap();
+    assert!(ev.iter().any(|event| matches!(
+        event,
+        EventKind::TurnBranchPoint { branch_point, .. } if branch_point == "uuid-asst-1"
+    )));
+    // Sidechain assistant frame must NOT advance branch point.
+    let (ev, _) = session
+        .event(
+            "assistant_content",
+            &json!({"uuid": "uuid-sidechain", "parent_tool_use_id": "toolu_agent", "blocks": []}),
+        )
+        .unwrap();
+    assert!(
+        !ev.iter()
+            .any(|event| matches!(event, EventKind::TurnBranchPoint { .. }))
+    );
+    // Main-agent tool_result advances branch point.
+    let (ev, _) = session
+        .event(
+            "tool_result",
+            &json!({"uuid": "uuid-tool-res-1", "tool_use_id": "toolu_1", "parent_tool_use_id": null, "is_error": false, "text": "ok", "truncated": false, "outcome": null}),
+        )
+        .unwrap();
+    assert!(ev.iter().any(|event| matches!(
+        event,
+        EventKind::TurnBranchPoint { branch_point, .. } if branch_point == "uuid-tool-res-1"
+    )));
 }
 
 #[tokio::test(start_paused = true)]

@@ -549,12 +549,27 @@ impl HarnessAdapter for FakeAdapter {
             return Err(problem);
         }
         let (sender, events) = mpsc::channel(EVENT_BUFFER);
+        let generation = request.generation;
+        if matches!(
+            &request.session,
+            ticketd_chat_host::SessionStart::Branch { .. }
+        ) {
+            let forked = ticketd_chat_host::NativeSessionId::new(format!(
+                "forked-{}",
+                state.opens.len() + 1
+            ));
+            let _ = sender.try_send(RuntimeEvent {
+                generation,
+                kind: EventKind::SessionIdentified {
+                    native_session: forked,
+                },
+            });
+        }
         state.live = Some(Live {
-            generation: request.generation,
+            generation,
             events: sender,
             runtime: ScriptedRuntimeState::default(),
         });
-        let generation = request.generation;
         state.opens.push(request);
         Ok(OpenedRuntime {
             runtime: Arc::new(FakeRuntime {
