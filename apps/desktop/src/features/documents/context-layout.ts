@@ -92,12 +92,15 @@ function separate(
   let any = false;
   const w = CARD_WIDTH + GAP;
   const h = CARD_HEIGHT + GAP;
+  const cards = ids.map((id) => points[id]!);
+  const previousX = cards.map((card) => card.x);
+  const previousY = cards.map((card) => card.y);
   for (let pass = 0; pass < 600; pass++) {
     let moved = false;
     for (let i = 0; i < ids.length; i++) {
+      const a = cards[i]!;
       for (let j = i + 1; j < ids.length; j++) {
-        const a = points[ids[i]!]!;
-        const b = points[ids[j]!]!;
+        const b = cards[j]!;
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         const overlapX = w - Math.abs(dx);
@@ -129,6 +132,17 @@ function separate(
     }
     if (!moved) return any;
     any = true;
+    // Fixed cards can push a neighbour back to exactly where it started.
+    // Only a full pass with every coordinate unchanged is certain to repeat.
+    let changed = false;
+    for (let i = 0; i < cards.length; i++) {
+      const { x, y } = cards[i]!;
+      if (Object.is(x, previousX[i]) && Object.is(y, previousY[i])) continue;
+      changed = true;
+      previousX[i] = x;
+      previousY[i] = y;
+    }
+    if (!changed) break;
   }
   return any;
 }

@@ -49,6 +49,29 @@ test("lays out cycles deterministically and preserves existing positions", () =>
   expect(first.b).not.toEqual(first.c);
 });
 
+test("a card squeezed between placed cards settles above them with room for its label", () => {
+  const positions = { a: { x: 400, y: 240 }, b: { x: 400, y: 384 } };
+  const points = layoutContextGraph({
+    nodes: ["c", "b", "a"],
+    positions,
+    edges: [{ source: "a", target: "c", label: "blocks" }],
+  });
+  expect(points).toMatchObject(positions);
+  expect(points.c!.x).toBeCloseTo(400);
+  expect(points.c!.y).toBeCloseTo(123);
+});
+
+test("cards moving only vertically finish separating in their original column", () => {
+  const points = layoutContextGraph({
+    nodes: ["a", "b", "c", "d"],
+    positions: { a: { x: 500, y: 330 } },
+    edges: [],
+  });
+  expect(points.d!.x).toBe(points.b!.x);
+  expect(points.d!.y).toBeGreaterThan(points.b!.y + CARD_HEIGHT);
+  expect(points.d!.y).toBeLessThan(points.a!.y - CARD_HEIGHT);
+});
+
 function overlaps(points: Record<string, { x: number; y: number }>) {
   const ids = Object.keys(points);
   const pairs: string[] = [];
