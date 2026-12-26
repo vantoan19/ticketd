@@ -170,7 +170,7 @@ pub struct DriveRemote<'a> {
     files: Mutex<HashMap<(String, RemoteKey), Known>>,
     /// Raw files looked up since the last listing, which left them out.
     raw_lookups: AtomicUsize,
-    /// Whether the last run had to list the raw files too.
+    /// Whether the full listing has stood in since the shorter one last found a record.
     lists_all: AtomicBool,
     /// Reserved file IDs the run has not used yet.
     reserved: Mutex<Vec<String>>,
@@ -843,7 +843,10 @@ impl RemoteStorage for DriveRemote<'_> {
         lock(&self.reserved).clear();
         // By their property and not their folder, where somebody may have moved a record.
         let raw = property(KIND, RemoteKind::Attachment.as_str());
-        let record = |file: &RemoteFile| file.key.kind != RemoteKind::Attachment;
+        // What a run counts as a record. It stops when a folder it has synced holds none.
+        let record = |file: &RemoteFile| {
+            !matches!(file.key.kind, RemoteKind::Attachment | RemoteKind::Devices)
+        };
         // Google documents `not` and `has`, but not together. If Drive fails on them, finds no
         // record, or fills a page beyond what the transport takes, the full listing serves.
         let refused = match self.listing(folder, &format!("{parents} and not {raw}"), RECORDS_PAGE)

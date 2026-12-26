@@ -8,19 +8,22 @@ use std::io::Cursor;
 use ticketd_core::drive::*;
 use ticketd_core::sync::remote::*;
 
-/// Google, held to answer each finished upload with the checksum that shows another device's
-/// write. The adapter skips that check without a word when the checksum is missing.
-struct WithChecksums(GoogleTransport);
+/// Google, held to name the revision and the checksum of each file it has stored. The adapter
+/// would work around a missing one without a word: it asks for the revision again, and skips
+/// the check for another device's write.
+struct WithReceipts(GoogleTransport);
 
-impl DriveTransport for WithChecksums {
+impl DriveTransport for WithReceipts {
     fn send(&self, request: DriveRequest) -> Result<DriveResponse, DriveError> {
         let upload = request.url.contains("/upload/");
         let response = self.0.send(request)?;
         let answer = String::from_utf8_lossy(&response.body);
-        assert!(
-            !upload || !answer.contains("headRevisionId") || answer.contains("sha256Checksum"),
-            "an upload was answered without its checksum: {answer}"
-        );
+        // An upload session is opened with an empty answer.
+        if upload && matches!(response.status, 200 | 201) && !answer.is_empty() {
+            for field in ["headRevisionId", "sha256Checksum"] {
+                assert!(answer.contains(field), "no {field} for an upload: {answer}");
+            }
+        }
         Ok(response)
     }
 }
@@ -49,7 +52,7 @@ fn get(remote: &dyn RemoteStorage, folder: &str, file: &RemoteFile, version: &st
 fn two_devices_exchange_files_through_a_disposable_drive_folder() {
     let connection = std::env::var("TICKETD_LIVE_DRIVE_CONNECTION")
         .expect("TICKETD_LIVE_DRIVE_CONNECTION names the saved Drive connection to use");
-    let transport = WithChecksums(GoogleTransport::default());
+    let transport = WithReceipts(GoogleTransport::default());
     // Two handles stand for two devices: they share nothing but the Drive account.
     let first = DriveRemote::new(&connection, &PlatformCredentialStore, &transport);
     let second = DriveRemote::new(&connection, &PlatformCredentialStore, &transport);

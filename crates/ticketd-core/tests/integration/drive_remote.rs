@@ -258,7 +258,18 @@ fn a_run_lists_every_file_when_drive_does_not_answer_the_narrower_query() {
         r#"{"files":[{"id":"raw","name":"raw","mimeType":"application/octet-stream","size":"5","headRevisionId":"rev-raw",
             "createdTime":"2026-11-10T00:00:00Z","appProperties":{"ticketdKind":"attachment","ticketdId":"raw"}}]}"#,
     );
-    for (status, body) in [refused, nothing, trashed_copy, only_raw_files] {
+    let only_the_registry = (
+        200,
+        r#"{"files":[{"id":"registry","name":"devices.json","mimeType":"application/json","size":"2","headRevisionId":"rev-registry",
+            "createdTime":"2026-11-10T00:00:00Z","appProperties":{"ticketdKind":"devices","ticketdId":"devices"}}]}"#,
+    );
+    for (status, body) in [
+        refused,
+        nothing,
+        trashed_copy,
+        only_raw_files,
+        only_the_registry,
+    ] {
         sim.fault(Fault {
             body,
             ..Fault::new("GET", "+and+not+appProperties", status)
