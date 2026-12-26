@@ -17,7 +17,11 @@ import { ChatClientContext } from "@/features/chats/client";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import { MainObjectTabsPanel } from "./MainObjectTabsPanel";
 import { MainObjectTabsProvider } from "./MainObjectTabsProvider";
-import { createOwnerTabsRegistry, type OwnerTabs } from "./owner-tabs";
+import {
+  createOwnerTabsRegistry,
+  type MainObjectOwner,
+  type OwnerTabs,
+} from "./owner-tabs";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn(async () => null) }));
 vi.mock("@tauri-apps/api/core", () => bridge);
@@ -31,7 +35,13 @@ afterEach(() => {
 
 const board = { kind: "board" as const, id: "b1", label: "Spring collection" };
 
-function Panel({ store }: { store: OwnerTabs }) {
+function Panel({
+  owner = board,
+  store,
+}: {
+  owner?: MainObjectOwner;
+  store: OwnerTabs;
+}) {
   const { open } = useSyncExternalStore(store.subscribe, store.snapshot);
   return (
     <>
@@ -40,7 +50,7 @@ function Panel({ store }: { store: OwnerTabs }) {
       </button>
       <span data-testid="count">{open.length}</span>
       <MainObjectTabsPanel
-        owner={board}
+        owner={owner}
         store={store}
         open={store.snapshot().panelOpen}
         width={520}
@@ -54,9 +64,12 @@ function Panel({ store }: { store: OwnerTabs }) {
   );
 }
 
-function setup(client = createMockChatClient({})) {
+function setup(
+  client = createMockChatClient({}),
+  owner: MainObjectOwner = board,
+) {
   const registry = createOwnerTabsRegistry();
-  const store = registry.forOwner(board);
+  const store = registry.forOwner(owner);
   render(
     <TooltipProvider>
       <ChatClientContext value={client}>
@@ -77,7 +90,7 @@ function setup(client = createMockChatClient({})) {
             }}
           >
             <StatusLineRegion>
-              <Panel store={store} />
+              <Panel owner={owner} store={store} />
             </StatusLineRegion>
           </MainObjectTabsProvider>
         </ChatProvider>
@@ -163,5 +176,15 @@ describe("Chat tabs beside a board", () => {
     expect(store.snapshot().open).toMatchObject([
       { kind: "chat", chatId: "c1" },
     ]);
+  });
+
+  test("a ticket's + offers no Chat", async () => {
+    const user = userEvent.setup();
+    setup(existing(), { kind: "ticket", id: "T-14" });
+    await user.click(screen.getByRole("button", { name: "Show Tabs" }));
+    await user.click(screen.getByRole("button", { name: "New tab" }));
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).queryByText("New Chat")).toBeNull();
+    expect(within(menu).getByText("Terminal")).toBeTruthy();
   });
 });
