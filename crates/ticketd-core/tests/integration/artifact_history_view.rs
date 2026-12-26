@@ -86,11 +86,103 @@ fn a_save_overtaken_by_a_newer_version_is_a_draft_until_applied() {
     assert!(versions[1].current);
 
     desk.workspace
-        .restore_artifact("apply", &v1.id, &draft.version.id, &v2.version.id, None)
+        .apply_artifact_draft("apply", &v1.id, &draft.version.id, &v2.version.id, None)
         .unwrap();
     let versions = desk.workspace.artifact_view_versions(&v1.id).unwrap();
     assert_eq!(versions[0].note.as_deref(), Some("note mine"));
     assert_eq!(versions[0].restored_from, None);
+    assert!(versions.iter().all(|version| version.draft_base.is_none()));
+}
+
+#[test]
+fn applying_a_draft_keeps_what_only_the_newer_version_changed() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&database).unwrap();
+    workspace.act_as_local_person().unwrap();
+    let file = |name: &str, contents: &str| {
+        let path = directory.path().join(contents).join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, contents).unwrap();
+        NewArtifactMember {
+            name: None,
+            role: "file".into(),
+            source: ArtifactSource::Path(path),
+        }
+    };
+    let v1 = workspace
+        .save_artifact(
+            "save",
+            NewArtifact {
+                title: "Checkout".into(),
+                summary: None,
+                artifact_type: ArtifactType::Design,
+                members: vec![file("index.html", "one"), file("notes.md", "old")],
+                primary: Some("index.html".into()),
+                agent: None,
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap();
+    let revision = |members| ArtifactRevision {
+        expected_version_id: v1.version.id.clone(),
+        members,
+        primary: None,
+        agent: None,
+        note: None,
+    };
+    let kept = |name: &str| NewArtifactMember {
+        name: Some(name.into()),
+        role: "file".into(),
+        source: ArtifactSource::Member(name.into()),
+    };
+    let v2 = workspace
+        .revise_artifact(
+            "newer",
+            &v1.id,
+            revision(vec![kept("index.html"), file("notes.md", "newer")]),
+        )
+        .unwrap();
+    let draft = workspace
+        .revise_artifact(
+            "draft",
+            &v1.id,
+            revision(vec![file("index.html", "mine"), kept("notes.md")]),
+        )
+        .unwrap();
+
+    let applied = workspace
+        .apply_artifact_draft(
+            "apply",
+            &v1.id,
+            &draft.artifact.version.id,
+            &v2.artifact.version.id,
+            None,
+        )
+        .unwrap();
+
+    let digest = |version: &ticketd_core::ArtifactVersion, name: &str| {
+        version
+            .members
+            .iter()
+            .find(|member| member.name == name)
+            .unwrap()
+            .sha256
+            .clone()
+    };
+    let version = &applied.artifact.version;
+    assert_eq!(
+        digest(version, "index.html"),
+        digest(&draft.artifact.version, "index.html")
+    );
+    assert_eq!(
+        digest(version, "notes.md"),
+        digest(&v2.artifact.version, "notes.md")
+    );
+    drop(workspace);
+    let workspace = Workspace::open(&database).unwrap();
+    let versions = workspace.artifact_view_versions(&v1.id).unwrap();
     assert!(versions.iter().all(|version| version.draft_base.is_none()));
 }
 

@@ -1,11 +1,19 @@
 // @vitest-environment jsdom
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, test } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, expect, test } from "vitest";
 import type { ArtifactLibraryEntry } from "@/lib/api/artifacts";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { ArtifactsPage } from "./ArtifactsPage";
+import { freshArtifactsPlace } from "./artifacts-place";
 import { artifactView } from "./organize/test-fixtures";
 
 afterEach(() => {
@@ -70,4 +78,53 @@ test("a newly saved Artifact leaves the one being read on screen", async () => {
   act(() => signal.change());
   await screen.findByRole("button", { name: /Title b/ });
   screen.getByRole("region", { name: "Title a" });
+});
+
+test("Retry on an incomplete version fetches that version's Files", async () => {
+  const asked: unknown[] = [];
+  const view = {
+    ...artifactView,
+    links: [],
+    files: [
+      {
+        name: "cover.png",
+        role: "primary",
+        primary: true,
+        file_id: "file-1",
+        filename: "cover.png",
+        size_bytes: 1,
+        locator: "file-1/cover.png",
+        target: null,
+        missing: "not on this computer",
+      },
+    ],
+  };
+  mockIPC((command, args) => {
+    if (command === "artifact_download") asked.push(args);
+    if (command === "artifact_open" || command === "artifact_download")
+      return view;
+    if (command === "artifact_library") return { entries: [], total: 0 };
+    return undefined;
+  });
+  render(
+    <TestReads signal={fakeChangeSignal()}>
+      <ArtifactsPage
+        places={{
+          recall: <T,>() =>
+            ({
+              ...freshArtifactsPlace,
+              open: { id: view.id, version: null },
+              details: true,
+            }) as T,
+          remember: () => {},
+        }}
+        onOpenChat={() => {}}
+        links={{ ticket: () => {}, plan: () => {}, document: () => {} }}
+      />
+    </TestReads>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  await waitFor(() =>
+    expect(asked).toEqual([{ id: view.id, versionId: view.version_id }]),
+  );
 });

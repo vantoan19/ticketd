@@ -1,13 +1,15 @@
 //! What a viewer needs to show and continue one Artifact: one version with its Files,
 //! where each File's exact bytes can be previewed, and the records that link to it.
 
+use std::path::Path;
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use crate::{
     Artifact, ArtifactLookup, ArtifactMatchKind, ArtifactRevision, ArtifactSave, ArtifactSource,
-    ArtifactType, AttachmentHome, ChatArtifactFile, ChatLinkKind, Error, NewArtifactMember,
-    Workspace,
+    ArtifactType, ArtifactVersion, AttachmentHome, ChatArtifactFile, ChatLinkKind, Error,
+    NewArtifactMember, Workspace,
     artifact_links::{ArtifactReference, ArtifactTarget},
 };
 
@@ -349,7 +351,8 @@ impl Workspace {
             let (kind, key) = match (record.kind, record.reference) {
                 (ChatLinkKind::Ticket, Some(reference)) => ("ticket", reference),
                 (ChatLinkKind::Plan, _) => ("plan", record.id),
-                _ => continue,
+                (ChatLinkKind::Ticket, None)
+                | (ChatLinkKind::Project | ChatLinkKind::Document, _) => continue,
             };
             links.push(ArtifactSaveLink {
                 kind: kind.to_owned(),
@@ -382,6 +385,14 @@ impl Workspace {
                 break;
             }
         }
+        for saved in self.saved_from_chat(chat_id)? {
+            if !continuations
+                .iter()
+                .any(|each| each.artifact_id == saved.artifact_id)
+            {
+                continuations.push(saved);
+            }
+        }
         Ok(ArtifactSaveOptions {
             suggested_type: ArtifactType::suggest(&copy.filename),
             filename: copy.filename,
@@ -389,6 +400,35 @@ impl Workspace {
             continuations,
             links,
         })
+    }
+
+    /// The Artifacts this Chat saved a version of, its latest save first.
+    fn saved_from_chat(&self, chat_id: &str) -> Result<Vec<ArtifactContinuation>, Error> {
+        let ids = self
+            .connection
+            .prepare(
+                "SELECT v.artifact_id FROM chat_artifact_versions c
+                 JOIN artifact_versions v ON v.id = c.version_id
+                 JOIN artifacts a ON a.id = v.artifact_id
+                 WHERE c.chat_id = ?1 AND NOT a.archived
+                 GROUP BY v.artifact_id ORDER BY MAX(c.rowid) DESC",
+            )?
+            .query_map([chat_id], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut found = Vec::new();
+        for id in ids {
+            let artifact = self.artifact(&id, None)?;
+            // Competing saves leave nothing to continue until the person chooses.
+            if artifact.unresolved.is_none() {
+                found.push(ArtifactContinuation {
+                    artifact_id: artifact.id,
+                    title: artifact.title,
+                    artifact_type: artifact.artifact_type,
+                    current_version_id: artifact.current_version_id,
+                });
+            }
+        }
+        Ok(found)
     }
 
     fn direct_continuations(
@@ -412,6 +452,8 @@ impl Workspace {
     }
 
     /// Save the next version with `source` as the primary File and every other File kept.
+    /// The primary keeps its name, unless the source is another format: then it takes the
+    /// source's filename.
     pub fn replace_artifact_primary(
         &mut self,
         request_id: &str,
@@ -421,16 +463,22 @@ impl Workspace {
         agent: Option<&str>,
     ) -> Result<ArtifactSave, Error> {
         let version = self.artifact(id, Some(expected_version_id))?.version;
+        let primary = self.primary_name(&version, &source)?;
         let mut source = Some(source);
         let members = version
             .members
             .iter()
-            .map(|member| NewArtifactMember {
-                name: Some(member.name.clone()),
-                role: member.role.clone(),
-                source: source
-                    .take_if(|_| member.name == version.primary)
-                    .unwrap_or_else(|| ArtifactSource::Member(member.name.clone())),
+            .map(|member| {
+                let replaced = source.take_if(|_| member.name == version.primary);
+                NewArtifactMember {
+                    name: Some(if replaced.is_some() {
+                        primary.clone()
+                    } else {
+                        member.name.clone()
+                    }),
+                    role: member.role.clone(),
+                    source: replaced.unwrap_or_else(|| ArtifactSource::Member(member.name.clone())),
+                }
             })
             .collect();
         self.revise_artifact(
@@ -439,10 +487,53 @@ impl Workspace {
             ArtifactRevision {
                 expected_version_id: expected_version_id.to_owned(),
                 members,
-                primary: Some(version.primary),
+                primary: Some(primary),
                 agent: agent.map(str::to_owned),
                 note: None,
             },
         )
+    }
+
+    /// What the primary File is called once `source` replaces it.
+    fn primary_name(
+        &self,
+        version: &ArtifactVersion,
+        source: &ArtifactSource,
+    ) -> Result<String, Error> {
+        let mut named = [NewArtifactMember {
+            name: None,
+            role: "primary".into(),
+            source: source.clone(),
+        }];
+        super::name_members(&self.connection, &mut named)?;
+        let [named] = named;
+        let filename = named.name.unwrap_or_default();
+        let extension = |name: &str| {
+            Path::new(name)
+                .extension()
+                .map(|extension| extension.to_string_lossy().to_lowercase())
+        };
+        if extension(&filename) == extension(&version.primary) {
+            return Ok(version.primary.clone());
+        }
+        let taken = |wanted: &str| {
+            version.members.iter().any(|member| {
+                member.name != version.primary
+                    && member.name.to_lowercase() == wanted.to_lowercase()
+            })
+        };
+        let path = Path::new(&filename);
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        let suffix = path
+            .extension()
+            .map(|extension| format!(".{}", extension.to_string_lossy()))
+            .unwrap_or_default();
+        let mut name = filename.clone();
+        let mut copy = 1;
+        while taken(&name) {
+            copy += 1;
+            name = format!("{stem} ({copy}){suffix}");
+        }
+        Ok(name)
     }
 }
