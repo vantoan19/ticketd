@@ -44,6 +44,12 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
+.artifact-modal input.ui-input:focus-visible {
+  outline-offset: -2px;
+}
+.artifact-modal p {
+  text-wrap: wrap;
+}
 /* The picture of the File or version the dialog is about. */
 .artifact-modal .artifact-thumb {
   width: 54px;

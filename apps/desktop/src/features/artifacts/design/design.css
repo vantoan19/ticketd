@@ -476,7 +476,8 @@
 .design-modes [role="radio"] > svg {
   display: none;
 }
-@container (width < 480px) {
+/* A pane beside a Chat is 479px at its usual width, and keeps the words. */
+@container (width < 470px) {
   .design-modes [role="radio"] {
     padding-inline: 6px;
   }
