@@ -18,6 +18,7 @@ import { ArtifactThumb, type ThumbSource } from "../ArtifactThumb";
 import { CleanupDialog } from "./CleanupDialog";
 import { authorName, possessive } from "./history-words";
 import "./history.css";
+import "../artifact-dialog.css";
 
 export type HistoryDialog =
   | { kind: "approve" | "restore" | "choose"; version: ArtifactVersionSummary }
@@ -71,16 +72,16 @@ function Confirm({
     <DialogShell
       open
       onOpenChange={(open) => !open && onClose()}
+      variant="centered"
       size="sm"
       title={title}
-      bodyBoundary="divider"
       primaryLabel={label}
       blockedReason={null}
       busy={busy}
       error={alert}
       onSubmit={() => void run(change).then((view) => view && onDone(view))}
     >
-      <p className="version-say">{children}</p>
+      <p className="version-say artifact-modal">{children}</p>
     </DialogShell>
   );
 }
@@ -105,6 +106,7 @@ function Newer({
 }) {
   const versions = useRead(artifactVersionsRead, view.id);
   const { run, busy, alert } = useConfirmed("save your draft");
+  const [opener] = useState(() => document.activeElement);
   const newest = versions.value?.find((each) => each.current);
   const kept = versions.value?.find((each) => each.id === draftId);
   if (!newest || !kept) return null;
@@ -124,9 +126,17 @@ function Newer({
     <DialogShell
       open
       onOpenChange={(open) => !open && onClose()}
+      variant="centered"
       size="sm"
       title="A newer version is available"
-      bodyBoundary="divider"
+      // Opening this can take the opener off the screen: then the version menu.
+      resolveReturnFocus={() =>
+        opener?.isConnected && opener !== document.body
+          ? null
+          : document.querySelector<HTMLElement>(
+              ".artifact-bar-button.is-version",
+            )
+      }
       cancelLabel="Keep draft"
       primaryLabel={`Review v${newest.number}`}
       blockedReason={null}
@@ -137,7 +147,7 @@ function Newer({
         onClose();
       }}
     >
-      <div className="version-newer">
+      <div className="version-newer artifact-modal">
         <p>
           {authorName(newest.saved_by)} saved v{newest.number} while you were
           working on v{kept.draft_base ?? view.number}. Your draft is still
@@ -163,7 +173,7 @@ function Newer({
           <>
             <Button
               type="button"
-              variant="outline"
+              variant="edge"
               size="sm"
               busy={busy}
               onClick={() =>
@@ -186,7 +196,7 @@ function Newer({
             </Button>
             <Button
               type="button"
-              variant="outline"
+              variant="edge"
               size="sm"
               busy={busy}
               onClick={() =>
@@ -204,7 +214,7 @@ function Newer({
                 })
               }
             >
-              <DesktopIcon name="Check" />
+              <DesktopIcon name="History" />
               Apply to current v{newest.number}
             </Button>
           </>
@@ -294,8 +304,8 @@ export function HistoryDialogs({
         onDone={done(null)}
         onClose={onClose}
       >
-        v{version.number} will become v{next}. All intervening versions stay
-        intact. Approval stays with the original version.
+        v{version.number} will become v{next}. All intervening versions and
+        their discussions stay intact. Approval stays with the original version.
       </Confirm>
     );
   }

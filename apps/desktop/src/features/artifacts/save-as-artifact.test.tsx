@@ -29,6 +29,6 @@ test("only a File ticketd keeps can be saved as an Artifact", () => {
   ).toBeUndefined();
   result.current(kept)?.();
   vi.runAllTimers();
-  expect(save).toHaveBeenCalledWith("file-1");
+  expect(save).toHaveBeenCalledWith(kept);
   vi.useRealTimers();
 });

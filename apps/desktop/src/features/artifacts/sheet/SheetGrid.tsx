@@ -44,6 +44,7 @@ export function SheetGrid({
   const [view, setView] = useState({ top: 0, height: 0 });
   const [rowHeader, setRowHeader] = useState(0);
   const moved = useRef(false);
+  const revealed = useRef(false);
   const { focus } = selection;
   const range = bounds(selection);
 
@@ -72,6 +73,20 @@ export function SheetGrid({
     if (top < box.scrollTop || top + ROW * 2 > box.scrollTop + box.clientHeight)
       box.scrollTop = Math.max(0, top - box.clientHeight / 2);
   }, [focus.row, long, sheet]);
+
+  // A place a comment leads to is in view when the sheet opens; focus stays where it was.
+  useEffect(() => {
+    if (revealed.current) return;
+    const cells = [selection.focus, selection.anchor].map((each) =>
+      scroller.current?.querySelector<HTMLElement>(
+        `[data-cell="${cellName(each)}"]`,
+      ),
+    );
+    if (cells.some((cell) => !cell)) return;
+    revealed.current = true;
+    for (const cell of cells)
+      cell?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  });
 
   useEffect(() => {
     if (!moved.current) return;

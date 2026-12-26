@@ -13,6 +13,7 @@
 //! or `#sheet=Orders&range=D2:D4`. See [`ArtifactPlace`].
 
 mod place;
+pub(crate) use place::range as cell_range;
 
 pub use place::ArtifactPlace;
 

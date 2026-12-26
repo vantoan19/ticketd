@@ -239,6 +239,7 @@ describe("version history", () => {
         onAttempt={() => {}}
         missingFiles={{ trying: false, failure: null, retry: () => {} }}
         onVersion={() => {}}
+        onSend={() => {}}
         onDialog={() => {}}
         narrow={false}
         onClose={() => {}}

@@ -44,6 +44,12 @@ import {
   type PanelChrome,
   type Quote,
 } from "./PanelShell";
+import {
+  readReferences,
+  useReferences,
+  withReferences,
+  type Reference,
+} from "./references";
 import { RequestStatus } from "./RequestStatus";
 import { askOn } from "./surface";
 import { useAgents } from "./use-agents";
@@ -55,7 +61,13 @@ export type Write = (
 ) => Promise<boolean>;
 
 /** A File's words for the discussion it pins, which no other source has. */
-export type PinnedIssue = { title: string; text: string; actions: ReactNode };
+export type PinnedIssue = {
+  /** A warning unless the pin is only somewhere else. */
+  icon?: "Info" | undefined;
+  title: string;
+  text: string;
+  actions: ReactNode;
+};
 
 export function Thread({
   discussion,
@@ -70,6 +82,9 @@ export function Thread({
   write,
   location,
   issue,
+  aboveComposer,
+  replies,
+  references,
   onResolved,
   onSaved,
   onOpenTicket,
@@ -93,6 +108,15 @@ export function Thread({
   location?: ReactNode;
   /** The source's own account of a place that moved. */
   issue?: PinnedIssue | null | undefined;
+  /** What the source adds over the box the person writes in. */
+  aboveComposer?: ReactNode;
+  /** What the source adds under one message, or with no entry under them all. */
+  replies?: (
+    entry: DiscussionEntry | null,
+    requests: AgentRequest[],
+  ) => ReactNode;
+  /** Records that can go with a message, offered beside the quote. */
+  references?: Reference[] | undefined;
   /** Keeps a discussion on screen once it is resolved. */
   onResolved: () => void;
   onSaved: () => void;
@@ -110,6 +134,7 @@ export function Thread({
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const { id, anchor, anchor_state: state, first_entry: first } = discussion;
   const [reply, setReply] = useKept(`reply:${id}`, "");
+  const extra = useReferences(id, references);
   // The person chose to answer a discussion whose Chat is not on this computer.
   const [continued, setContinued] = useKept(`continue:${id}`, "");
   const [changeShown, setChangeShown] = useState(false);
@@ -180,16 +205,21 @@ export function Thread({
     const words = reply.trim();
     if (!words) return false;
     const parent = first?.id ?? null;
+    const body = withReferences(words, extra.chosen);
     const saved = await write(
-      JSON.stringify(["reply", id, words]),
+      JSON.stringify(["reply", id, body]),
       "add the reply",
-      (requestId) => discussions.reply(id, parent, words, requestId),
+      (requestId) => discussions.reply(id, parent, body, requestId),
     );
-    if (saved) setReply(unlessSent(words));
+    if (saved) {
+      setReply(unlessSent(words));
+      extra.clear();
+    }
     return saved;
   };
 
   const { kind } = discussion.source;
+  const onArtifact = kind === "artifact";
   const target = {
     discussionId: id,
     ...(kind === "attachment"
@@ -204,19 +234,23 @@ export function Thread({
   ) => {
     const words = reply.trim();
     if (!words) return false;
+    const question = withReferences(words, extra.chosen);
     const sent = await write(
-      JSON.stringify(["ask", id, agentId, excluded, change, words]),
+      JSON.stringify(["ask", id, agentId, excluded, change, question]),
       "send to the Agent",
       (requestId) =>
         agentRequests.send(target, {
           requestId,
           agentId,
-          question: words,
+          question,
           excluded,
           change,
         }),
     );
-    if (sent) setReply(unlessSent(words));
+    if (sent) {
+      setReply(unlessSent(words));
+      extra.clear();
+    }
     return sent;
   };
   const stop = (requestId: string) =>
@@ -260,16 +294,23 @@ export function Thread({
       reloadKey={`${reloadKey}:${request.state}`}
       resumable={request.resumable}
       onLeave={onLeave}
+      expands={onArtifact}
+      leadName={request.agent_name}
       unanswered={
         request.state === "unanswered" || request.state === "unconfirmed"
       }
     />
   );
+  const adviceFor = (entry: DiscussionEntry) =>
+    requests
+      .filter((request) => request.answer_entry_id === entry.id)
+      .map(advice);
   const answered = new Set(shown.map((entry) => entry.id));
 
   // A resolved discussion shows what came of it, not what could still be done.
   const offersChange = changeShown && !resolved;
-  const hasResults = offersChange || discussion.outcomes.length > 0;
+  const hasResults =
+    !onArtifact && (offersChange || discussion.outcomes.length > 0);
   // A continuing message draws no author line to hold the menu.
   let menuAt = shown.length - 1;
   while (
@@ -277,7 +318,8 @@ export function Thread({
     continuesOwn(shown[menuAt]!, shown[menuAt - 1], requests)
   )
     menuAt -= 1;
-  const menu = !readOnly && (!resolved || chrome.all) && (
+  const canCreate = !resolved && !onArtifact;
+  const menu = !readOnly && (canCreate || chrome.all) && (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <IconButton label="More actions" size="icon-control">
@@ -285,7 +327,7 @@ export function Thread({
         </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        {!resolved && (
+        {canCreate && (
           <DropdownMenuItem onSelect={() => setCreating(true)}>
             Create ticket
           </DropdownMenuItem>
@@ -312,9 +354,11 @@ export function Thread({
       onComment={send}
       onAsk={ask}
       contextSlot={slot}
+      compact={onArtifact}
       about={{ title: title ?? quote.label, text: quote.text }}
       {...(kind === "attachment" && { quotedFrom: "About this File" })}
       {...(kind === "plan" && { quotedFrom: "About this Plan" })}
+      {...(onArtifact && { quotedFrom: "About this Artifact" })}
     />
   );
 
@@ -340,7 +384,7 @@ export function Thread({
               aria-label="Open Chat"
               onClick={() => openChat(last.chat_id)}
             >
-              <DesktopIcon name="Maximize2" />
+              <DesktopIcon name="Maximize2" size={onArtifact ? 14 : 16} />
               <span>
                 <span className="discussion-open-word">Open </span>Chat
               </span>
@@ -376,17 +420,30 @@ export function Thread({
             </Button>
           </div>
         ) : (
-          composer
+          <>
+            {aboveComposer}
+            {composer}
+          </>
         )
       }
     >
       <QuoteHeader
         quote={quote}
-        aside={<span ref={setSlot} className="discussion-context-slot" />}
+        aside={
+          extra.button ?? (
+            <span ref={setSlot} className="discussion-context-slot" />
+          )
+        }
       />
+      {extra.rows}
+      {extra.dialog}
       {location}
       {issue && (
-        <Issue title={issue.title} text={issue.text}>
+        <Issue
+          {...(issue.icon && { icon: issue.icon })}
+          title={issue.title}
+          text={issue.text}
+        >
           {issue.actions}
         </Issue>
       )}
@@ -430,13 +487,14 @@ export function Thread({
             agents={agents}
             // With no result row to stand beside, the menu is the message's.
             actions={!hasResults && index === menuAt ? menu : null}
+            {...(onArtifact && { namesAsked: false, lead: adviceFor(entry) })}
           >
-            {requests
-              .filter((request) => request.answer_entry_id === entry.id)
-              .map(advice)}
+            {!onArtifact && adviceFor(entry)}
+            {replies?.(entry, requests)}
           </Message>
         ))}
       </ol>
+      {replies?.(null, requests)}
       {next !== null && (
         <Button type="button" variant="ghost" size="control" onClick={more}>
           More replies
@@ -560,6 +618,8 @@ function Message({
   requests,
   agents,
   actions,
+  namesAsked = true,
+  lead,
   children,
 }: {
   entry: DiscussionEntry;
@@ -567,8 +627,13 @@ function Message({
   requests: AgentRequest[];
   agents: Agent[];
   actions?: ReactNode;
+  /** Off where the reply under it already says who was asked. */
+  namesAsked?: boolean;
+  /** Over the words, such as who was consulted for them. */
+  lead?: ReactNode;
   children?: ReactNode;
 }) {
+  const { words, names } = readReferences(entry.body);
   const question = requests.find(
     (request) => request.question_entry_id === entry.id,
   );
@@ -597,7 +662,7 @@ function Message({
   // The chip says who was asked, so a typed handle is not said twice.
   const typed =
     handle !== null &&
-    new RegExp(`(^|\\s)@${handle}(?![\\p{L}\\p{N}_-])`, "iu").test(entry.body);
+    new RegExp(`(^|\\s)@${handle}(?![\\p{L}\\p{N}_-])`, "iu").test(words);
   const continues = continuesOwn(entry, previous, requests);
 
   return (
@@ -622,16 +687,23 @@ function Message({
         </Tooltip>
       </div>
       <div className="discussion-words">
+        {lead}
         <p>
-          {question && !typed && (
+          {namesAsked && question && !typed && (
             <>
               <span className="discussion-mention">
                 @{handle ?? question.agent_name}
               </span>{" "}
             </>
           )}
-          {mentioned(entry.body, agents)}
+          {mentioned(words, agents)}
         </p>
+        {names.map((name) => (
+          <div key={name} className="discussion-reference">
+            <DesktopIcon name="Paperclip" size={14} />
+            <span className="truncate">{name}</span>
+          </div>
+        ))}
         {children}
       </div>
     </li>

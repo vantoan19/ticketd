@@ -158,9 +158,12 @@ const FILE_FORMAT_WITH_AGENT_ADVISERS: i64 = 15;
 const FILE_FORMAT_WITH_DISCUSSIONS: i64 = 16;
 /// Artifact files. Older desktops must leave an Artifact's history alone.
 const FILE_FORMAT_WITH_ARTIFACTS: i64 = 17;
+/// A discussion on an Artifact, or with an Artifact as an outcome. A ticketd that reads
+/// other discussions must leave these alone.
+const FILE_FORMAT_WITH_ARTIFACT_DISCUSSIONS: i64 = 18;
 /// The highest format this version reads. A file that says a higher number
 /// is left alone until this desktop runs a ticketd that reads it.
-const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_ARTIFACTS;
+const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_ARTIFACT_DISCUSSIONS;
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The records kept as sections of their ticket's file.
@@ -654,7 +657,14 @@ const PLAN_EVENT: &[Field] = &[
 const DISCUSSION: &[Field] = &[
     (
         "source_kind",
-        Type::Choice(&["document", "ticket", "ticket_update", "attachment", "plan"]),
+        Type::Choice(&[
+            "document",
+            "ticket",
+            "ticket_update",
+            "attachment",
+            "plan",
+            "artifact",
+        ]),
         true,
     ),
     // A GUID, or `<ticket GUID>/<Activity GUID>` for one update.
@@ -681,7 +691,7 @@ const OUTCOME: &[Field] = &[
     ("action", Type::Name, true),
     (
         "kind",
-        Type::Choice(&["ticket", "document", "implementation"]),
+        Type::Choice(&["ticket", "document", "implementation", "artifact"]),
         true,
     ),
     ("target", Type::Name, true),
@@ -1653,6 +1663,15 @@ impl SyncRecord {
         format!("{}/{}.md", self.kind.table(), self.id)
     }
 
+    fn discusses_an_artifact(&self) -> bool {
+        self.kind == SyncKind::Discussion
+            && (text(&self.fields, "source_kind") == Some("artifact")
+                || self.parts.iter().any(|part| {
+                    part.kind == SyncPartKind::Outcome
+                        && text(&part.fields, "kind") == Some("artifact")
+                }))
+    }
+
     /// The record's file text. The same record always gives the same bytes.
     pub fn to_markdown(&self) -> String {
         self.to_text(&Labels::new())
@@ -1669,6 +1688,8 @@ impl SyncRecord {
             FILE_FORMAT_WITH_EVIDENCE_VERSIONS
         } else if self.kind == SyncKind::Plan && !self.parts.is_empty() {
             FILE_FORMAT_WITH_PLAN_RECORDS
+        } else if self.discusses_an_artifact() {
+            FILE_FORMAT_WITH_ARTIFACT_DISCUSSIONS
         } else {
             1
         };
@@ -3910,7 +3931,8 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             | crate::DiscussionSourceKind::Ticket
             | crate::DiscussionSourceKind::TicketUpdate
             | crate::DiscussionSourceKind::Attachment
-            | crate::DiscussionSourceKind::Plan => {}
+            | crate::DiscussionSourceKind::Plan
+            | crate::DiscussionSourceKind::Artifact => {}
         }
         let format_3 = FORMAT_1.replace(
             "source_state source_closure_reason source_updated_at",
@@ -3988,7 +4010,9 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
              <!-- ticketd:artifact_acceptance -->: version created_at origin\n\
              <!-- ticketd:artifact_grouping -->: fact grouping proposal title created undo created_at origin\n\
              <!-- ticketd:artifact_release -->: version created_at origin\n";
-        assert_eq!(LATEST_FILE_FORMAT, 17);
+        // Format 18 adds an Artifact as a discussion's source and outcome, not a field.
+        let format_18 = format_17.clone();
+        assert_eq!(LATEST_FILE_FORMAT, 18);
         for (format, expected) in [
             (1, FORMAT_1),
             (2, FORMAT_1),
@@ -4007,6 +4031,7 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             (15, format_15.as_str()),
             (16, format_16.as_str()),
             (17, format_17.as_str()),
+            (18, format_18.as_str()),
         ] {
             let parts = [
                 SyncPartKind::Activity,
