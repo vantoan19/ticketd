@@ -1,0 +1,219 @@
+//! Scratchpad and its notes, through the shared-core interface.
+#![allow(clippy::unwrap_used)] // Setup that fails must fail the test.
+
+use ticketd_core::{
+    Error, SCRATCHPAD_BOARD_ID, SyncKind, SyncValue, Workspace, WriteRequest, WriteResult,
+};
+
+use crate::support::sync_desks::Devices;
+
+fn workspace(directory: &tempfile::TempDir) -> Workspace {
+    Workspace::open(directory.path().join("workspace.sqlite")).unwrap()
+}
+
+fn seats(workspace: &Workspace) -> Vec<(String, i64, i64)> {
+    workspace
+        .board_notes(SCRATCHPAD_BOARD_ID)
+        .unwrap()
+        .into_iter()
+        .map(|note| (note.body, note.x, note.y))
+        .collect()
+}
+
+#[test]
+fn a_workspace_has_one_scratchpad_and_captured_notes_fill_it_by_rows() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut first = workspace(&directory);
+    for body in ["One", "Two", "Three", "Four"] {
+        first.create_note(body).unwrap();
+    }
+    assert!(matches!(first.create_note("  \n"), Err(Error::EmptyNote)));
+    drop(first);
+    let reopened = workspace(&directory);
+
+    let boards = reopened.boards().unwrap();
+    assert_eq!(boards.len(), 1);
+    assert_eq!(
+        (boards[0].id.as_str(), boards[0].name.as_str()),
+        (SCRATCHPAD_BOARD_ID, "Scratchpad")
+    );
+    assert_eq!(
+        seats(&reopened),
+        [
+            ("One".into(), 84, 64),
+            ("Two".into(), 348, 64),
+            ("Three".into(), 612, 64),
+            ("Four".into(), 84, -48),
+        ]
+    );
+}
+
+#[test]
+fn a_repeated_request_saves_one_note() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = workspace(&directory);
+    let mut save = || {
+        let request = WriteRequest::CreateNote {
+            body: "Gift note at checkout?".into(),
+        };
+        match workspace.write(Some("capture-1"), request).unwrap() {
+            WriteResult::Note(note) => note.id,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(save(), save());
+    assert_eq!(workspace.board_notes(SCRATCHPAD_BOARD_ID).unwrap().len(), 1);
+}
+
+#[test]
+fn a_picture_in_a_note_is_in_use_and_survives_a_backup_restore() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = workspace(&directory);
+    let file = workspace
+        .import_attachment_bytes(
+            "image",
+            "tide.png",
+            b"\x89PNG\r\n\x1a\nnot really",
+            |_, _| true,
+        )
+        .unwrap();
+    let body = format!(
+        "Only the two boats?\n\n![tide.png]({})",
+        workspace.attachment_uri(&file.id).unwrap()
+    );
+    workspace.create_note("Without a picture").unwrap();
+    let note = workspace.create_note(&body).unwrap();
+
+    let usage = workspace.attachment_usage(&file.id).unwrap();
+    assert!(!usage.eligible);
+    assert_eq!(usage.protections[0].kind, "note_body");
+    assert_eq!(usage.protections[0].owner, note.id);
+
+    let backup = directory.path().join("backup.ticketd");
+    workspace.backup(&backup).unwrap();
+    let restored_path = directory.path().join("restored.sqlite");
+    Workspace::restore(&restored_path, &backup).unwrap();
+    let restored = Workspace::open(&restored_path).unwrap();
+    assert_eq!(
+        restored.board_notes(SCRATCHPAD_BOARD_ID).unwrap(),
+        workspace.board_notes(SCRATCHPAD_BOARD_ID).unwrap()
+    );
+    assert!(!restored.attachment_usage(&file.id).unwrap().eligible);
+}
+
+/// An edit no ticket has made an operation for yet, as a later desktop writes it.
+fn edit(devices: &Devices, device: usize, sql: &str) {
+    let path = devices.desks.directory.path().join(&devices.names[device]);
+    let connection = rusqlite::Connection::open(path).unwrap();
+    assert_eq!(connection.execute(sql, []).unwrap(), 1);
+}
+
+fn settle(devices: &mut Devices) {
+    for device in [0, 1, 0, 1] {
+        devices.sync(device);
+    }
+}
+
+fn files(workspace: &Workspace) -> Vec<String> {
+    [SyncKind::Board, SyncKind::Note]
+        .into_iter()
+        .flat_map(|kind| {
+            workspace
+                .sync_record_ids(kind)
+                .unwrap()
+                .into_iter()
+                .map(move |id| (kind, id))
+        })
+        .map(|(kind, id)| {
+            workspace
+                .export_sync_record(kind, &id)
+                .unwrap()
+                .to_markdown()
+        })
+        .collect()
+}
+
+#[test]
+fn two_desktops_share_one_scratchpad_and_review_only_text() {
+    let mut devices = Devices::new(&["Desk A", "Desk B"]);
+    let file = devices.workspaces[0]
+        .import_attachment_bytes(
+            "image",
+            "tide.png",
+            b"\x89PNG\r\n\x1a\nnot really",
+            |_, _| true,
+        )
+        .unwrap();
+    let body = format!(
+        "![tide.png]({})",
+        devices.workspaces[0].attachment_uri(&file.id).unwrap()
+    );
+    let picture = devices.workspaces[0].create_note(&body).unwrap();
+    let text = devices.workspaces[1].create_note("From B").unwrap();
+    settle(&mut devices);
+
+    for workspace in &devices.workspaces {
+        assert_eq!(workspace.boards().unwrap().len(), 1);
+        assert_eq!(workspace.board_notes(SCRATCHPAD_BOARD_ID).unwrap().len(), 2);
+    }
+    assert_eq!(files(&devices.workspaces[0]), files(&devices.workspaces[1]));
+    assert!(
+        !devices.workspaces[1]
+            .attachment_usage(&file.id)
+            .unwrap()
+            .eligible
+    );
+
+    // Both move the same note differently, and recolor it: no review.
+    let id = &picture.id;
+    edit(
+        &devices,
+        0,
+        &format!("UPDATE notes SET x = 900, y = 40, color = 'teal' WHERE id = '{id}'"),
+    );
+    edit(
+        &devices,
+        1,
+        &format!("UPDATE notes SET x = 100, y = 400, width = 288, color = 'red' WHERE id = '{id}'"),
+    );
+    settle(&mut devices);
+    for workspace in &devices.workspaces {
+        assert!(workspace.sync_conflicts().unwrap().is_empty());
+        let note = workspace.show_note(id).unwrap();
+        // One place wins whole, never half of each.
+        assert_eq!((note.x, note.y, note.width), (100, 400, 288));
+        assert_eq!(note.color.as_deref(), Some("teal"));
+    }
+
+    // Both change the same text: the first stays on its desktop and waits for a decision.
+    let id = &text.id;
+    edit(
+        &devices,
+        0,
+        &format!("UPDATE notes SET body = 'Edited on A' WHERE id = '{id}'"),
+    );
+    edit(
+        &devices,
+        1,
+        &format!("UPDATE notes SET body = 'Edited on B' WHERE id = '{id}'"),
+    );
+    devices.sync(0);
+    assert_eq!(devices.sync(1).conflicts, 1);
+    let conflict = devices.workspaces[1].sync_conflicts().unwrap().remove(0);
+    assert_eq!(
+        (conflict.kind, conflict.title.as_str()),
+        (SyncKind::Note, "Edited on B")
+    );
+    assert_eq!(
+        conflict.fields[0].local,
+        Some(SyncValue::Text("Edited on B".into()))
+    );
+    assert_eq!(
+        conflict.fields[0].remote,
+        Some(SyncValue::Text("Edited on A".into()))
+    );
+    assert_eq!(
+        devices.workspaces[1].show_note(id).unwrap().body,
+        "Edited on B"
+    );
+}

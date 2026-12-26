@@ -1,0 +1,290 @@
+.wb-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+/* The design's spacing for the header's count and primary button. */
+@media (min-width: 601px) {
+  .wb-pane .ui-pane-header {
+    gap: 2px;
+  }
+}
+.wb-pane .ui-pane-header .ui-count {
+  margin-left: 2px;
+}
+.wb-pane .ui-pane-header .wb-new > button {
+  gap: 8px;
+  margin-left: 6px;
+  padding: 0 12px;
+}
+/* A narrow header keeps "New board" as a plus beside the other icons. */
+@media (max-width: 600px) {
+  .wb-pane .ui-pane-header-actions {
+    gap: 4px;
+  }
+  .wb-pane .ui-pane-header .wb-new > button {
+    width: 28px;
+    height: 28px;
+    margin-left: 0;
+    padding: 0;
+    gap: 0;
+    background: transparent;
+    color: var(--icon-foreground);
+  }
+  .wb-pane .ui-pane-header .wb-new span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .wb-pane .ui-pane-header .wb-new > button:hover {
+    background: var(--hover);
+  }
+  .wb-pane .ui-pane-header .wb-new > button svg {
+    width: 16px;
+    height: 16px;
+  }
+}
+.wb-gallery {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+/* Scratchpad's card stays put; what follows slides over it. */
+.wb-pad {
+  position: sticky;
+  top: 0;
+  z-index: 0;
+  height: 496px;
+}
+.wb-gallery[data-size="mid"] .wb-pad {
+  height: 432px;
+}
+.wb-desk {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 884px;
+  overflow: hidden;
+  background:
+    linear-gradient(var(--column) 44px, transparent 72px),
+    radial-gradient(
+        circle at 1px 1px,
+        color-mix(in srgb, var(--foreground) 12%, transparent) 1px,
+        transparent 1.4px
+      )
+      calc(var(--wb-x) - 1px) calc(var(--wb-y) + 11px) /
+      calc(24px * var(--wb-z)) calc(24px * var(--wb-z)),
+    var(--column);
+}
+.wb-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+.wb-label {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 52px;
+  padding: 0 12px 0 16px;
+}
+.wb-label h2 {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  font-weight: 500;
+}
+@media (max-width: 600px) {
+  .wb-label {
+    padding-left: 12px;
+  }
+}
+.wb-label .ui-count {
+  margin-left: 8px;
+}
+.wb-label .ui-button {
+  color: var(--icon-foreground);
+}
+.wb-fill {
+  flex: 1;
+}
+.wb-over {
+  position: relative;
+  z-index: 1;
+  min-height: max(460px, calc(100% - 480px));
+  margin-top: -16px;
+  background: var(--background);
+  border-radius: var(--radius-tray) var(--radius-tray) 0 0;
+  box-shadow:
+    0 0 0 1px var(--well-ring),
+    0 -10px 24px -14px color-mix(in srgb, black 15%, transparent);
+}
+.wb-note {
+  position: absolute;
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  background: var(--card);
+  box-shadow: var(--shadow-sheet);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  overflow-wrap: anywhere;
+  transition: box-shadow var(--dur-2) var(--ease-out);
+}
+.wb-note:hover {
+  box-shadow: var(--shadow-sheet-hover);
+}
+.wb-note::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.wb-note[data-selected]::after {
+  box-shadow: inset 0 0 0 1.5px var(--foreground);
+}
+.wb-note[data-color="red"] {
+  background: var(--tag-red-tint);
+}
+.wb-note[data-color="orange"] {
+  background: var(--tag-orange-tint);
+}
+.wb-note[data-color="yellow"] {
+  background: var(--tag-yellow-tint);
+}
+.wb-note[data-color="green"] {
+  background: var(--tag-green-tint);
+}
+.wb-note[data-color="teal"] {
+  background: var(--tag-teal-tint);
+}
+.wb-note[data-color="purple"] {
+  background: var(--tag-purple-tint);
+}
+.wb-shot {
+  display: block;
+  width: calc(100% + 28px);
+  max-width: none;
+  height: 150px;
+  margin: -12px -14px 11px;
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  object-fit: cover;
+}
+span.wb-shot {
+  padding: 12px 14px;
+  color: var(--muted-foreground);
+}
+.wb-shot + .wb-shot {
+  margin-top: 0;
+  border-radius: 0;
+}
+/* The design wraps a note's lines as they come. */
+.wb-md p {
+  text-wrap: wrap;
+}
+/* One 8px step between blocks; a heading and list items sit 4px apart. */
+.wb-md > * + * {
+  margin-top: 8px;
+}
+.wb-md > .wb-shot + .wb-shot {
+  margin-top: 0;
+}
+.wb-md > .wb-shot:only-child {
+  margin-bottom: -12px;
+  border-radius: var(--radius-card);
+}
+.wb-md > .wb-shot:first-child:not(:only-child) + :not(.wb-shot),
+.wb-md > .wb-shot + .wb-shot + :not(.wb-shot) {
+  margin-top: 0;
+}
+.wb-md
+  :is(h1, h2, h3, h4, h5, h6, p[data-bold-only], p[data-bold-only] strong) {
+  font-weight: 500;
+}
+.wb-md > :is(h1, h2, h3, h4, h5, h6, p[data-bold-only]) + * {
+  margin-top: 4px;
+}
+.wb-md ul > li {
+  position: relative;
+  padding-left: 14px;
+}
+.wb-md ul > li::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  left: 2px;
+  width: 4px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--muted-foreground);
+}
+.wb-md ul > li.task-list-item::before {
+  content: none;
+}
+.wb-md ol {
+  padding-left: 18px;
+  list-style: decimal;
+}
+.wb-md li + li,
+.wb-md li > :is(ul, ol),
+.wb-md li > * + * {
+  margin-top: 4px;
+}
+.wb-md strong {
+  font-weight: 500;
+}
+.wb-md u {
+  text-decoration-color: var(--ring);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.wb-md code {
+  padding: 1px 4px;
+  border-radius: calc(var(--radius-segment) - 1px);
+  background: var(--well);
+  font-family: var(--font-mono);
+  font-size: var(--text-code);
+}
+.wb-md pre {
+  padding: 6px 8px;
+  border-radius: var(--radius-segment);
+  background: var(--well);
+  white-space: pre-wrap;
+}
+.wb-md pre code {
+  padding: 0;
+  background: none;
+}
+.wb-md blockquote {
+  padding-left: 10px;
+  border-left: 2px solid var(--border);
+  color: var(--muted-foreground);
+}
+.wb-md blockquote > * + * {
+  margin-top: 8px;
+}
+.wb-md table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.wb-md :is(th, td) {
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.wb-md hr {
+  border-top: 1px solid var(--border);
+}
+@media (prefers-reduced-motion: reduce) {
+  .wb-note {
+    transition: none;
+  }
+}

@@ -127,6 +127,9 @@ write_requests! {
     } => WriteResult::Ticket(
         workspace.create_ticket_from_document_following(&id, &title, follow)?,
     ),
+    CreateNote {
+        body: String,
+    } => WriteResult::Note(workspace.create_note(&body)?),
     CreateDocument {
         title: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -714,6 +717,7 @@ pub enum WriteResult {
     RemoteAttachmentRemoved(crate::RemoteAttachmentRemoval),
     Attachment(crate::Attachment),
     Document(Document),
+    Note(crate::Note),
     WorkflowGuideChosen(Option<String>),
     ProjectWorkflowGuideChosen(ProjectWorkflowGuideChoice),
     WorkflowGuideStopped,

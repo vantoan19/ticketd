@@ -3,7 +3,7 @@ import { invoke } from "@/lib/api/bridge-failure";
 import { client as ticketClient, type Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
 
-export type CaptureKind = "ticket" | "document";
+export type CaptureKind = "note" | "ticket" | "document";
 
 export const QuickCaptureSettingsSchema = z.object({
   trayEnabled: z.boolean(),
@@ -28,7 +28,7 @@ export const QuickCaptureContextSchema = z.object({
 export type QuickCaptureContext = z.infer<typeof QuickCaptureContextSchema>;
 
 export const QuickCaptureSubmitResultSchema = z.object({
-  kind: z.enum(["ticket", "document"]),
+  kind: z.enum(["note", "ticket", "document"]),
   reference: z.string().nullable(),
   documentId: z.string().nullable(),
   attachmentCount: z.number(),
@@ -41,7 +41,7 @@ export type QuickCaptureSubmitResult = z.infer<
 
 export const QuickCaptureOpenEventSchema = z.object({
   seq: z.number().int().nonnegative().default(0),
-  mode: z.enum(["ticket", "document"]).nullable(),
+  mode: z.enum(["note", "ticket", "document"]).nullable(),
   startScreenshot: z.boolean(),
   activeProjectId: z.string().nullable(),
 });

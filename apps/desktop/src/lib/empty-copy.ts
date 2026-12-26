@@ -121,7 +121,7 @@ const COPY = {
   },
   "documents-all": {
     title: "No Documents yet",
-    sentence: "Capture a thought to start a Document.",
+    sentence: "Documents you create appear here.",
   },
   "documents-trash": {
     title: "Trash is empty",

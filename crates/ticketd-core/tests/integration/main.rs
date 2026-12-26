@@ -114,6 +114,7 @@ mod ticket_updates;
 mod upgrade_progress;
 mod upgrade_timing_logs;
 mod versions;
+mod whiteboards;
 mod workspace;
 mod workspace_events;
 mod workspace_health;

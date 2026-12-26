@@ -27,6 +27,8 @@ pub enum RecordKind {
     AttachmentTags,
     Ticket,
     Document,
+    Board,
+    Note,
     WorkspaceInstructions,
     Plan,
     Project,
@@ -44,6 +46,8 @@ impl RecordKind {
             Self::TicketTagAppearance => "ticket_tag_appearance",
             Self::AttachmentTags => "attachment_tags",
             Self::Document => "document",
+            Self::Board => "board",
+            Self::Note => "note",
             Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plan",
             Self::Project => "project",
@@ -63,6 +67,8 @@ impl FromSql for RecordKind {
             "ticket_tag_appearance" => Ok(Self::TicketTagAppearance),
             "attachment_tags" => Ok(Self::AttachmentTags),
             "document" => Ok(Self::Document),
+            "board" => Ok(Self::Board),
+            "note" => Ok(Self::Note),
             "workspace_instructions" => Ok(Self::WorkspaceInstructions),
             "plan" => Ok(Self::Plan),
             "project" => Ok(Self::Project),
@@ -86,7 +92,8 @@ pub struct DirtyRecord {
 }
 
 use RecordKind::{
-    Attachment, Automation, AutomationAgent, Document, Plan, Project, Ticket, WorkspaceInstructions,
+    Attachment, Automation, AutomationAgent, Board, Document, Note, Plan, Project, Ticket,
+    WorkspaceInstructions,
 };
 
 /// Each table holding synced content, the record that owns a row, and the
@@ -97,7 +104,7 @@ use RecordKind::{
 /// credentials, whether an Automation is on), indexes derived from bodies, the
 /// bare `tags` vocabulary, and what a tracker refresh rewrites (`source_sync`,
 /// `source_conversation`).
-const CAPTURED: [(&str, RecordKind, &str); 28] = [
+const CAPTURED: [(&str, RecordKind, &str); 30] = [
     ("tickets", Ticket, "id"),
     ("activities", Ticket, "ticket_id"),
     ("evidence", Ticket, "ticket_id"),
@@ -116,6 +123,8 @@ const CAPTURED: [(&str, RecordKind, &str); 28] = [
     ("workspace_instructions", WorkspaceInstructions, "id"),
     ("document_tags", Document, "document_id"),
     ("document_pins", Document, "document_id"),
+    ("boards", Board, "id"),
+    ("notes", Note, "id"),
     ("plans", Plan, "id"),
     ("plan_documents", Plan, "plan_id"),
     ("plan_updates", Plan, "plan_id"),

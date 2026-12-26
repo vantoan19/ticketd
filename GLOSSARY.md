@@ -140,6 +140,10 @@ ticketd organizes workable outcomes and their supporting context.
 | document   | document of     | Has document    | Document of               |
 | spec       | spec of         | Has spec        | Spec of                   |
 
+**Board**: A canvas that holds notes. **Scratchpad** is the one board every Workspace always has; a second one cannot be made.
+
+**Note** (Whiteboards): A short piece of Markdown, with text or a picture, that lies on exactly one board. Not a Document or an Activity.
+
 ### Ticket sources
 
 **Ticket source**: The system owning a ticket's authoritative record — `ticketd` (**Locally owned ticket**) or an external tracker (**Externally owned ticket**).

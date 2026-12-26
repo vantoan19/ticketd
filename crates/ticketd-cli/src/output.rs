@@ -24,6 +24,7 @@ pub fn bare(result: WriteResult) -> Result<String, Failure> {
         WriteResult::RemoteAttachmentRemoved(value) => serde_json::to_string(&value)?,
         WriteResult::Attachment(value) => serde_json::to_string(&value)?,
         WriteResult::Document(value) => serde_json::to_string(&value)?,
+        WriteResult::Note(value) => serde_json::to_string(&value)?,
         WriteResult::Ticket(value) => serde_json::to_string(&value)?,
         WriteResult::Tickets(value) => serde_json::to_string(&value)?,
         WriteResult::PlanTicketMove(value) => serde_json::to_string(&value)?,

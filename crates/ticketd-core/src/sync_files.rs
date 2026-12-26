@@ -38,6 +38,9 @@ pub enum SyncKind {
     AttachmentTags,
     Project,
     Document,
+    Board,
+    /// After boards, which notes name.
+    Note,
     WorkspaceInstructions,
     Plan,
     Ticket,
@@ -48,12 +51,14 @@ pub enum SyncKind {
 }
 
 impl SyncKind {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::TicketTagLayout,
         Self::TicketTagAppearance,
         Self::AttachmentTags,
         Self::Project,
         Self::Document,
+        Self::Board,
+        Self::Note,
         Self::WorkspaceInstructions,
         Self::Plan,
         Self::Ticket,
@@ -70,6 +75,8 @@ impl SyncKind {
             Self::TicketTagAppearance => "ticket_tag_appearance",
             Self::AttachmentTags => "attachment_tags",
             Self::Document => "document",
+            Self::Board => "board",
+            Self::Note => "note",
             Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plan",
             Self::Ticket => "ticket",
@@ -91,6 +98,8 @@ impl SyncKind {
             Self::TicketTagAppearance => "ticket_tag_appearances",
             Self::AttachmentTags => "attachment_tags",
             Self::Document => "documents",
+            Self::Board => "boards",
+            Self::Note => "notes",
             Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plans",
             Self::Ticket => "tickets",
@@ -237,6 +246,8 @@ enum Type {
     Status,
     Reference,
     Choice(&'static [&'static str]),
+    /// A whole number of canvas pixels, which may be negative.
+    Pixels,
     AutomationHarness,
     DocumentRole,
     Guide,
@@ -437,6 +448,20 @@ const PLAN_ATTACHMENTS: &[Field] = &[("attachments", Type::Ids, false)];
 /// Format 10: a Document whose Details belong to a Plan update.
 const DOCUMENT_PLAN_UPDATE: &[Field] = &[("origin_plan_update", Type::Id, false)];
 const PROJECT: &[Field] = &[("name", Type::Name, true)];
+const BOARD: &[Field] = &[("name", Type::Name, true), ("created_at", Type::Time, true)];
+/// The text after the header is the note's Markdown. `board`, `x` and `y` place it.
+const NOTE: &[Field] = &[
+    ("board", Type::Id, true),
+    ("x", Type::Pixels, true),
+    ("y", Type::Pixels, true),
+    ("width", Type::Count, true),
+    (
+        "color",
+        Type::Choice(&["red", "orange", "yellow", "green", "teal", "purple"]),
+        false,
+    ),
+    ("created_at", Type::Time, true),
+];
 const PROJECT_ARCHIVE: &[Field] = &[("archived", Type::Flag, false)];
 const PROJECT_INSTRUCTIONS: &[Field] = &[(PROJECT_GUIDE_FIELD, Type::ProjectGuide, false)];
 /// The text after the header is the agent's instructions.
@@ -540,6 +565,8 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         Block::Record(SyncKind::TicketTagAppearance) => (TICKET_TAG_APPEARANCE, false),
         Block::Record(SyncKind::AttachmentTags) => (&[("tags", Type::Tags, false)], false),
         Block::Record(SyncKind::Project) => (PROJECT, false),
+        Block::Record(SyncKind::Board) => (BOARD, false),
+        Block::Record(SyncKind::Note) => (NOTE, true),
         Block::Record(SyncKind::AutomationAgent) => (AUTOMATION_AGENT, true),
         Block::Record(SyncKind::Automation) => (AUTOMATION, true),
         Block::Record(SyncKind::RecordOrigin) => (RECORD_ORIGIN, false),
@@ -819,6 +846,7 @@ fn expected(kind: Type) -> String {
         Type::Tags => "a list of tags".into(),
         Type::Texts => "a list of text items; put each in quotes".into(),
         Type::Count => "a whole number of at least 1".into(),
+        Type::Pixels => "a whole number".into(),
         Type::Edges => {
             "a list of items such as \"<id of the blocking ticket> 2026-11-11T09:30:00Z\"".into()
         }
@@ -868,6 +896,7 @@ fn check(name: &str, kind: Type, value: &SyncValue) -> Result<(), Error> {
         | (_, SyncValue::Flag(_) | SyncValue::Set(_)) => false,
         (Type::Count, SyncValue::Text(text)) => text.parse::<u32>().is_ok_and(|count| count > 0),
         (Type::Text, SyncValue::Text(_)) => true,
+        (Type::Pixels, SyncValue::Text(text)) => text.parse::<i32>().is_ok(),
         (Type::OriginLabel, SyncValue::Text(text)) => {
             provenance::label(text).as_deref() == Some(text)
         }
@@ -1060,7 +1089,7 @@ fn write_block(
         }
         match fields.get(*name) {
             // Checked to be digits when the record was read.
-            Some(SyncValue::Text(text)) if matches!(kind, Type::Count) => {
+            Some(SyncValue::Text(text)) if matches!(kind, Type::Count | Type::Pixels) => {
                 out.push_str(&format!("{name}: {text}\n"));
             }
             Some(SyncValue::Text(text)) => out.push_str(&format!("{name}: {}\n", quote(text))),
@@ -1224,7 +1253,7 @@ fn typed(
             ) => {
                 return Err(invalid());
             }
-            (Type::Count, Raw::Integer(count)) => SyncValue::Text(count.to_string()),
+            (Type::Count | Type::Pixels, Raw::Integer(count)) => SyncValue::Text(count.to_string()),
             (Type::Status, Raw::Text(text)) => {
                 SyncValue::Text(canonical_status(&text).unwrap_or(text))
             }
@@ -1433,6 +1462,7 @@ impl SyncRecord {
         let name = match self.kind {
             SyncKind::Ticket => format!("{} {}", field("ref"), field("title")),
             SyncKind::Document => field("title").to_owned(),
+            SyncKind::Note => field("body").lines().next().unwrap_or_default().to_owned(),
             SyncKind::TicketTagLayout => "Ticket tag groups".into(),
             SyncKind::TicketTagAppearance => field("name").to_owned(),
             SyncKind::AttachmentTags => self.id.clone(),
@@ -1440,6 +1470,7 @@ impl SyncRecord {
             SyncKind::WorkspaceInstructions => "Workflow guide".to_owned(),
             SyncKind::Plan
             | SyncKind::Project
+            | SyncKind::Board
             | SyncKind::AutomationAgent
             | SyncKind::Automation => field("name").to_owned(),
         };
@@ -2163,6 +2194,14 @@ fn read_record_before_source_presentation(
             ],
         )],
         SyncKind::WorkspaceInstructions => &[(READ_GUIDE_SELECTION, &[GUIDE_FIELD])],
+        SyncKind::Board => &[(
+            "SELECT name, created_at FROM boards WHERE id = ?1",
+            &["name", "created_at"],
+        )],
+        SyncKind::Note => &[(
+            "SELECT board_id, CAST(x AS TEXT), CAST(y AS TEXT), CAST(width AS TEXT), color, created_at, body FROM notes WHERE id = ?1",
+            &["board", "x", "y", "width", "color", "created_at", "body"],
+        )],
         SyncKind::Plan => &[(
             "SELECT name, purpose, archived, spec_document_id FROM plans WHERE id = ?1",
             &["name", "body", "archived", "spec"],
@@ -2249,6 +2288,8 @@ fn read_record_before_source_presentation(
         }
         SyncKind::Project
         | SyncKind::Document
+        | SyncKind::Board
+        | SyncKind::Note
         | SyncKind::WorkspaceInstructions
         | SyncKind::Plan
         | SyncKind::Ticket
@@ -2556,6 +2597,20 @@ impl Apply<'_> {
                 // The singleton is installed by the Workspace migration.
                 return Err(rusqlite::Error::QueryReturnedNoRows.into());
             }
+            SyncKind::Board => {
+                c.execute(
+                    "INSERT INTO boards (id, name, created_at) VALUES (?1, ?2, ?3)",
+                    params![id, text(fields, "name"), text(fields, "created_at")],
+                )?;
+            }
+            // Every other field is written next. A board that has not arrived yet is
+            // only named here, so the note waits for it and is not lost.
+            SyncKind::Note => {
+                c.execute(
+                    "INSERT INTO notes (id, board_id, body, x, y, width, created_at) VALUES (?1, ?2, '', 0, 0, ?3, ?4)",
+                    params![id, text(fields, "board"), crate::NOTE_WIDTH, text(fields, "created_at")],
+                )?;
+            }
             SyncKind::Plan => {
                 c.execute(
                     "INSERT INTO plans (id, name) VALUES (?1, ?2)",
@@ -2662,6 +2717,23 @@ impl Apply<'_> {
                     params![id, value],
                 )?;
             }
+            (SyncKind::Note, "body") => {
+                let body = value.unwrap_or("");
+                put(c, table, field, id, &body)?;
+                // A picture that has not arrived must not make the note unreadable.
+                crate::embedded_attachments::index_external(c, id, body)?;
+            }
+            (SyncKind::Note, "board") => put(c, table, "board_id", id, &value)?,
+            (SyncKind::Note, "x" | "y" | "width") => {
+                put(
+                    c,
+                    table,
+                    field,
+                    id,
+                    &value.and_then(|value| value.parse::<i64>().ok()),
+                )?;
+            }
+            (SyncKind::Note, "color") => put(c, table, field, id, &value)?,
             (SyncKind::AutomationAgent, "body") => {
                 put(c, table, "instructions", id, &value.unwrap_or(""))?;
             }
@@ -3086,6 +3158,8 @@ impl Apply<'_> {
                 }
                 SyncKind::Document | SyncKind::Plan => reindex_mentions(c, &record.id)?,
                 SyncKind::Project
+                | SyncKind::Board
+                | SyncKind::Note
                 | SyncKind::WorkspaceInstructions
                 | SyncKind::AutomationAgent
                 | SyncKind::Automation
@@ -3169,7 +3243,9 @@ impl Workspace {
                 Error::NotFound(format!("Workspace instructions {id}"))
             }
             SyncKind::Plan => Error::PlanNotFound(id.to_owned()),
+            SyncKind::Note => Error::NoteNotFound(id.to_owned()),
             SyncKind::Ticket
+            | SyncKind::Board
             | SyncKind::TicketTagLayout
             | SyncKind::TicketTagAppearance
             | SyncKind::AttachmentTags
@@ -3319,6 +3395,8 @@ ticket_tag_appearance: name color description icon
 attachment_tags: tags group_values
 project: name
 document: title created_at tags origin_activity trashed kept pinned
+board: name created_at
+note: board x y width color created_at
 plan: name archived spec documents
 ticket: ref title status project plan parent blocked_by blocked_since blocked_by_removed parent_removed related discovered duplicate_of duplicate_restore tags documents attachments trashed following reminder source_provider source_external_id source_locator source_display source_url source_origin source_linked_at source_authority source_authority_changed_at source_state source_closure_reason source_updated_at
 automation_agent: name harness model turn_limit time_limit_minutes read_files edit_files run_commands any_command allowed_commands use_web trashed
@@ -3349,8 +3427,8 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             "document: title summary created_at",
         );
         let format_6 = format_5.replace(
-            "document: title summary created_at tags origin_activity trashed kept pinned\n",
-            "document: title summary created_at tags origin_activity trashed kept pinned role\nworkspace_instructions: guide\n",
+            "document: title summary created_at tags origin_activity trashed kept pinned\nboard: name created_at\nnote: board x y width color created_at\n",
+            "document: title summary created_at tags origin_activity trashed kept pinned role\nboard: name created_at\nnote: board x y width color created_at\nworkspace_instructions: guide\n",
         );
         let format_7 = format_6.replace(
             "source_provider_name source_provider_icon_svg\n",

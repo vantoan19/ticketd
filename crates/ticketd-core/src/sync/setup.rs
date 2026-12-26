@@ -52,7 +52,7 @@ const PENDING_PAGE: usize = 50;
 /// a higher number is not rewritten from here.
 const SHARED_FORMAT: u64 = 1;
 /// The `sync_files.kind` values of records, as opposed to the shared files.
-const RECORDS: &str = "('ticket', 'document', 'plan', 'project', 'automation_agent', 'automation', 'ticket_tag_layout', 'ticket_tag_appearance', 'attachment_tags', 'record_origin')";
+const RECORDS: &str = "('ticket', 'document', 'board', 'note', 'plan', 'project', 'automation_agent', 'automation', 'ticket_tag_layout', 'ticket_tag_appearance', 'attachment_tags', 'record_origin')";
 
 pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch(
@@ -951,6 +951,10 @@ named_pending_records! {
         "SELECT reference, title FROM tickets WHERE id = ?1",
     Document("document", "d.id IN (SELECT id FROM documents)") =>
         "SELECT NULL, COALESCE(title, '') FROM documents WHERE id = ?1",
+    Board("board", "d.id IN (SELECT id FROM boards)") =>
+        "SELECT NULL, name FROM boards WHERE id = ?1",
+    Note("note", "d.id IN (SELECT id FROM notes)") =>
+        "SELECT NULL, substr(body, 1, instr(body || char(10), char(10)) - 1) FROM notes WHERE id = ?1",
     Plan("plan", "d.id IN (SELECT id FROM plans)") =>
         "SELECT NULL, name FROM plans WHERE id = ?1",
     Project("project", "d.id IN (SELECT id FROM projects)") =>
@@ -1443,7 +1447,7 @@ impl Workspace {
                     SyncDirection::Upload => {
                         count(
                             connection,
-                            "SELECT (SELECT COUNT(*) FROM tickets) + (SELECT COUNT(*) FROM documents) + (SELECT COUNT(*) FROM plans) + (SELECT COUNT(*) FROM projects) + (SELECT COUNT(*) FROM automations) + (SELECT COUNT(*) FROM automation_agents) + (SELECT COUNT(*) FROM attachments WHERE kind = 'local_snapshot') + (SELECT COUNT(*) FROM portable_record_origins)",
+                            "SELECT (SELECT COUNT(*) FROM tickets) + (SELECT COUNT(*) FROM documents) + (SELECT COUNT(*) FROM notes) + (SELECT COUNT(*) FROM plans) + (SELECT COUNT(*) FROM projects) + (SELECT COUNT(*) FROM automations) + (SELECT COUNT(*) FROM automation_agents) + (SELECT COUNT(*) FROM attachments WHERE kind = 'local_snapshot') + (SELECT COUNT(*) FROM portable_record_origins)",
                         )? + super::ticket_tags::ids(connection, SyncKind::TicketTagLayout)?.len()
                             as u64
                             + super::ticket_tags::ids(connection, SyncKind::TicketTagAppearance)?
