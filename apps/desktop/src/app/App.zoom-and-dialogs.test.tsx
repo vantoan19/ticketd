@@ -53,6 +53,7 @@ import {
   sidebarNewTicket,
   viewportListeners,
   viewportState,
+  openFiles,
 } from "./app-test-harness";
 
 setupAppTestLifecycle();
@@ -589,8 +590,12 @@ test("conditional History, Cleanup and Restore dialogs keep their owner through 
     finishExit(overlay);
     await vi.waitFor(() => expect(history.isConnected).toBe(false));
     await vi.waitFor(() => expect(document.activeElement).toBe(actions));
-    await user.click(screen.getByRole("button", { name: "Files" }));
-    await user.click(screen.getByRole("radio", { name: "Recent" }));
+    await openFiles();
+    for (const closing of document.querySelectorAll(
+      '[data-slot="dialog-content"], [data-slot="dialog-overlay"]',
+    ))
+      finishExit(closing);
+    await user.click(await screen.findByRole("radio", { name: "Recent" }));
     await screen.findByRole("button", { name: file.display_name });
     const more = screen.getByRole("button", { name: "More library actions" });
     more.focus();

@@ -475,7 +475,10 @@ impl Workspace {
     /// Registers one published upload directory if SQLite does not know it yet. The caller
     /// holds the upload lock. A damaged manifest is an error and its bytes stay untouched.
     fn recover_upload_locked(&self, root: &Path, name: &str) -> Result<(), Error> {
-        if self.attachment_registered(name)? {
+        if self.attachment_registered(name)?
+            || crate::artifacts::remove_abandoned_publication(&root.join(name))?
+            || crate::artifacts::attempts::settle_folder(&self.connection, &root.join(name), name)?
+        {
             return Ok(());
         }
         let manifest = root.join(name).join(UPLOAD_MANIFEST);

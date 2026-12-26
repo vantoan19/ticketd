@@ -1,0 +1,241 @@
+/* Version history, its strip and its dialogs (Desktop 73). */
+/* The version button while its history is open. */
+.artifact-bar-button.is-version[aria-expanded="true"] {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.ui-pane-header [data-favorite="false"] {
+  color: var(--icon-foreground);
+}
+.ui-pane-header [data-favorite="true"] {
+  color: var(--foreground);
+}
+
+.version-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 8px 16px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.version-body[data-many] {
+  padding-top: 0;
+}
+.version-name {
+  margin: 0 0 4px;
+  padding: 4px 8px;
+  color: var(--muted-foreground);
+}
+.version-tools {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 4;
+  padding: 8px 0;
+  background: var(--background);
+}
+.version-group + .version-group {
+  margin-top: 12px;
+}
+.version-group h3 {
+  position: sticky;
+  inset-block-start: 44px;
+  z-index: 3;
+  margin: 0;
+  padding: 4px 8px;
+  background: var(--background);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.version-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  margin-bottom: 1px;
+  padding: 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.version-row:hover {
+  background: var(--hover);
+}
+.version-row[aria-pressed="true"] {
+  background: var(--accent);
+}
+.version-row:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.version-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+.version-head b {
+  font-weight: 500;
+}
+.version-sub,
+.version-note {
+  color: var(--muted-foreground);
+}
+.version-mark {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.version-mark.is-unfinished > svg {
+  color: var(--icon-foreground);
+}
+.version-mark.is-approved {
+  color: var(--icon-positive);
+}
+.version-mark.is-caution {
+  color: var(--icon-caution);
+}
+.version-shown {
+  display: flex;
+  margin-inline-start: auto;
+  color: var(--foreground);
+}
+.version-note {
+  margin: 0;
+  padding: 8px;
+}
+.version-more {
+  color: var(--muted-foreground);
+}
+.version-fork {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 8px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--hairline);
+}
+.version-fork p {
+  margin: 0;
+  padding: 4px 8px 8px;
+  color: var(--muted-foreground);
+}
+.version-fork .artifact-row {
+  min-height: 28px;
+  gap: 8px;
+}
+.version-fork > button:last-child {
+  /* The row above already leaves 1px. */
+  margin-top: 7px;
+}
+.version-notice {
+  padding: 12px;
+}
+.version-notice p {
+  margin: 4px 0 12px;
+}
+.version-foot {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.version-strip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px 12px 4px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--background);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.version-strip > :last-child {
+  margin-inline: auto 8px;
+}
+
+.version-say,
+.version-newer {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.version-say p,
+.version-newer p {
+  margin: 0;
+}
+.version-newer > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.version-newer > div > span:last-child {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.version-newer > div b {
+  font-weight: 500;
+}
+.version-newer > div span span {
+  margin-top: 2px;
+  color: var(--muted-foreground);
+}
+/* "Keep draft" stands at the left edge, apart from the way forward. */
+.dialog-shell-form:has(.version-newer) .dialog-shell-note {
+  display: none;
+}
+.dialog-shell-form:has(.version-newer) .dialog-shell-footer > div {
+  flex: 1;
+  justify-content: space-between;
+  margin: 0;
+}
+
+.version-cleanup {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.version-cleanup label {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 8px 0;
+}
+.version-cleanup li + li {
+  border-top: 1px solid var(--hairline);
+}
+.version-cleanup input {
+  flex: none;
+  margin: 2px 0 0;
+}
+.version-cleanup label > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.version-cleanup b {
+  font-weight: 500;
+}
+.version-cleanup label > span > span,
+.version-cleanup [data-kept] b {
+  color: var(--muted-foreground);
+}

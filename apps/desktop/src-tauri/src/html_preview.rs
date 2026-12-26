@@ -12,7 +12,8 @@ use serde::Serialize;
 use tauri::http::StatusCode;
 use tauri_plugin_opener::OpenerExt;
 use ticketd_core::{
-    AttachmentHtmlBundle, AttachmentHtmlEntry, AttachmentHtmlPreview, Error, Workspace,
+    ArtifactDesignStatus, AttachmentHtmlBundle, AttachmentHtmlEntry, AttachmentHtmlPreview, Error,
+    Workspace,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -51,6 +52,15 @@ type DeliveryGuard =
 struct CheckedEntry {
     entry: AttachmentHtmlEntry,
     delivery: Option<Arc<DeliveryGuard>>,
+}
+
+/// What a preview's pages may load from beyond their own origin.
+#[derive(Clone, Copy)]
+enum Network {
+    /// Attachment reports may use hosted fonts and libraries (ADR 0040).
+    Https,
+    /// A Design is its version's files and nothing else (ADR 0066).
+    None,
 }
 
 #[derive(Serialize)]
@@ -136,6 +146,16 @@ impl PreviewHost {
         authorize: impl FnOnce() -> Result<PreviewAuthorization, Error> + Send + 'static,
         parent_origin: String,
     ) -> Result<AttachmentHtmlPreview<PreviewSession>, BridgeFailure> {
+        self.open_with_network(authorize, parent_origin, Network::Https)
+            .await
+    }
+
+    async fn open_with_network(
+        &self,
+        authorize: impl FnOnce() -> Result<PreviewAuthorization, Error> + Send + 'static,
+        parent_origin: String,
+        network: Network,
+    ) -> Result<AttachmentHtmlPreview<PreviewSession>, BridgeFailure> {
         let permit = Arc::clone(&self.reads)
             .acquire_owned()
             .await
@@ -182,7 +202,10 @@ impl PreviewHost {
         let server = Arc::new(Server {
             host,
             token: token.clone(),
-            page_response: HtmlResponse::new(&parent_origin, &token, &nonce, &link_nonce),
+            page_response: match network {
+                Network::Https => HtmlResponse::new(&parent_origin, &token, &nonce, &link_nonce),
+                Network::None => HtmlResponse::design(&parent_origin, &token, &nonce),
+            },
             pages: pages.clone(),
             lease: lease.clone(),
             read: Mutex::new(Some(read)),
@@ -871,6 +894,117 @@ fn authorize_attachment<W: std::ops::Deref<Target = Workspace>>(
     )))
 }
 
+/// An Artifact's or an attempt's pages, each read and delivery checked against the
+/// Workspace again. A macro, because the two sessions are separate types.
+macro_rules! artifact_session {
+    ($open:ident, $started:expr) => {{
+        let (pages, session) = $started;
+        let session = Arc::new(session);
+        let open = Arc::new($open);
+        AttachmentHtmlPreview::Session((
+            pages,
+            Arc::new(move |path| {
+                let entry = session.read(&*open()?, path)?;
+                let delivery: Arc<DeliveryGuard> = {
+                    let session = Arc::clone(&session);
+                    let open = Arc::clone(&open);
+                    let path = path.to_owned();
+                    Arc::new(move |write| session.with_delivery(&*open()?, &path, write))
+                };
+                Ok(CheckedEntry {
+                    entry,
+                    delivery: Some(delivery),
+                })
+            }),
+        ))
+    }};
+}
+
+fn authorize_artifact<W: std::ops::Deref<Target = Workspace>>(
+    open: impl Fn() -> Result<W, Error> + Send + Sync + 'static,
+    artifact: &str,
+    version: &str,
+) -> Result<PreviewAuthorization, Error> {
+    let started = open()?.open_artifact_html_preview(artifact, version)?;
+    Ok(artifact_session!(open, started))
+}
+
+fn authorize_artifact_attempt<W: std::ops::Deref<Target = Workspace>>(
+    open: impl Fn() -> Result<W, Error> + Send + Sync + 'static,
+    attempt: &str,
+) -> Result<PreviewAuthorization, Error> {
+    let started = open()?.open_artifact_attempt_html_preview(attempt)?;
+    Ok(artifact_session!(open, started))
+}
+
+fn parent_origin(webview: &tauri::WebviewWindow) -> Result<String, BridgeFailure> {
+    let failure = || BridgeFailure::plain("Could not locate the desktop viewer.");
+    let url = webview.url().map_err(|_| failure())?;
+    match url.scheme() {
+        // WebKit gives the Tauri custom scheme this origin for postMessage.
+        "tauri" if url.host_str() == Some("localhost") => Ok("tauri://localhost".to_owned()),
+        "http" | "https" => Ok(url.origin().ascii_serialization()),
+        _ => Err(failure()),
+    }
+}
+
+/// The destinations one Artifact version declares, or why it has none to use.
+#[tauri::command]
+pub(crate) async fn artifact_design(
+    artifact_id: String,
+    version_id: String,
+) -> Result<ArtifactDesignStatus, BridgeFailure> {
+    blocking(move || open_workspace()?.artifact_design(&artifact_id, Some(&version_id)))
+        .await
+        .map_err(|_| BridgeFailure::plain("Could not read the Design."))?
+        .map_err(BridgeFailure::from)
+}
+
+/// A live preview of one exact Artifact version, with no network.
+#[tauri::command]
+pub(crate) async fn open_artifact_preview(
+    webview: tauri::WebviewWindow,
+    host: tauri::State<'_, PreviewHost>,
+    artifact_id: String,
+    version_id: String,
+) -> Result<PreviewSession, BridgeFailure> {
+    let preview = host
+        .open_with_network(
+            move || authorize_artifact(open_workspace, &artifact_id, &version_id),
+            parent_origin(&webview)?,
+            Network::None,
+        )
+        .await?;
+    match preview {
+        AttachmentHtmlPreview::Session(session) => Ok(session),
+        AttachmentHtmlPreview::Archive { .. } => Err(BridgeFailure::plain(
+            "This version has no HTML pages to preview.",
+        )),
+    }
+}
+
+/// A live preview of the screens an attempt has delivered, with no network.
+#[tauri::command]
+pub(crate) async fn open_artifact_attempt_preview(
+    webview: tauri::WebviewWindow,
+    host: tauri::State<'_, PreviewHost>,
+    attempt_id: String,
+) -> Result<PreviewSession, BridgeFailure> {
+    let preview = host
+        .open_with_network(
+            move || authorize_artifact_attempt(open_workspace, &attempt_id),
+            parent_origin(&webview)?,
+            Network::None,
+        )
+        .await?;
+    match preview {
+        AttachmentHtmlPreview::Session(session) => Ok(session),
+        AttachmentHtmlPreview::Archive { .. } => Err(BridgeFailure::plain(
+            "This version has no HTML pages to preview.",
+        )),
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn open_html_preview(
     webview: tauri::WebviewWindow,
@@ -878,15 +1012,7 @@ pub(crate) async fn open_html_preview(
     workspace: String,
     id: String,
 ) -> Result<AttachmentHtmlPreview<PreviewSession>, BridgeFailure> {
-    let url = webview
-        .url()
-        .map_err(|_| BridgeFailure::plain("Could not locate the desktop viewer."))?;
-    let parent_origin = match url.scheme() {
-        // WebKit gives the Tauri custom scheme this origin for postMessage.
-        "tauri" if url.host_str() == Some("localhost") => "tauri://localhost".to_owned(),
-        "http" | "https" => url.origin().ascii_serialization(),
-        _ => return Err(BridgeFailure::plain("Could not locate the desktop viewer.")),
-    };
+    let parent_origin = parent_origin(&webview)?;
     host.open(
         move || authorize_attachment(open_workspace, &workspace, &id),
         parent_origin,
@@ -921,4 +1047,7 @@ command_family![
     open_html_preview,
     close_html_preview,
     open_html_preview_link,
+    artifact_design,
+    open_artifact_preview,
+    open_artifact_attempt_preview,
 ];

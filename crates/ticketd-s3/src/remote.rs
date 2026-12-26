@@ -53,6 +53,7 @@ fn subfolder(kind: RemoteKind) -> &'static str {
         RemoteKind::AgentMemory => "agent_memories",
         RemoteKind::TicketTagLayout => "ticket_tag_layouts",
         RemoteKind::AttachmentTags => "attachment_tags",
+        RemoteKind::Artifact => "artifacts",
         RemoteKind::TicketTagAppearance => "ticket_tag_appearances",
         RemoteKind::RecordOrigin => "record_origins",
         RemoteKind::Discussion => "discussions",
@@ -76,6 +77,7 @@ fn extension(kind: RemoteKind) -> &'static str {
         | RemoteKind::AgentMemory
         | RemoteKind::TicketTagLayout
         | RemoteKind::AttachmentTags
+        | RemoteKind::Artifact
         | RemoteKind::RecordOrigin
         | RemoteKind::Discussion
         | RemoteKind::TicketTagAppearance => ".md",
@@ -96,6 +98,7 @@ fn content_type(kind: RemoteKind) -> &'static str {
         | RemoteKind::AgentMemory
         | RemoteKind::TicketTagLayout
         | RemoteKind::AttachmentTags
+        | RemoteKind::Artifact
         | RemoteKind::RecordOrigin
         | RemoteKind::Discussion
         | RemoteKind::TicketTagAppearance => "text/markdown",

@@ -103,6 +103,7 @@ fn subfolder(kind: RemoteKind) -> Option<&'static str> {
         RemoteKind::AgentMemory => Some("agent_memories"),
         RemoteKind::TicketTagLayout => Some("ticket_tag_layouts"),
         RemoteKind::AttachmentTags => Some("attachment_tags"),
+        RemoteKind::Artifact => Some("artifacts"),
         RemoteKind::TicketTagAppearance => Some("ticket_tag_appearances"),
         RemoteKind::RecordOrigin => Some("record_origins"),
         RemoteKind::Discussion => Some("discussions"),
@@ -213,6 +214,7 @@ fn content_type(kind: RemoteKind) -> &'static str {
         | RemoteKind::AgentMemory
         | RemoteKind::TicketTagLayout
         | RemoteKind::AttachmentTags
+        | RemoteKind::Artifact
         | RemoteKind::RecordOrigin
         | RemoteKind::Discussion
         | RemoteKind::TicketTagAppearance => "text/markdown",

@@ -9,6 +9,7 @@ export type GoTo =
   | "agents"
   | "automations"
   | "documents"
+  | "artifacts"
   | "attachments"
   | "projects"
   | "plans"

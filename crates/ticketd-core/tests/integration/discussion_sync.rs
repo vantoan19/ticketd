@@ -665,7 +665,7 @@ fn a_location_is_carried_without_being_read() {
     assert_eq!(shown.file.unwrap().pinned.filename, "clip.mp4");
 }
 
-/// An app that reads up to a lower format sees these files as this one sees format 17.
+/// An app that reads up to a lower format sees these files as this one sees format 18.
 #[test]
 fn a_discussion_file_declares_format_16_and_a_higher_one_is_left_alone() {
     let (mut devices, _, id) = discussed();
@@ -673,7 +673,7 @@ fn a_discussion_file_declares_format_16_and_a_higher_one_is_left_alone() {
     assert!(synced.contains("format: 16\n"), "{synced}");
     let key = RemoteKey::new(RemoteKind::Discussion, &id);
     let (version, _) = devices.desks.file(&key);
-    let newer = synced.replacen("format: 16\n", "format: 17\nmood: \"happy\"\n", 1);
+    let newer = synced.replacen("format: 16\n", "format: 18\nmood: \"happy\"\n", 1);
     devices
         .remote
         .write(

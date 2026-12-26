@@ -1,3 +1,4 @@
+import { ChatSavedArtifacts } from "@/features/artifacts/chat/ChatSavedArtifacts";
 import {
   memo,
   useCallback,
@@ -1348,6 +1349,7 @@ export function RightChatSidebar({
               onClosePopover={detailsMode === "popover" ? close : undefined}
             />
           )}
+          {!subAgent && <ChatSavedArtifacts chatId={chat.id} />}
           {!subAgent && plan && hasPlan && planCounts && (
             <section className="rail-section" aria-label="Plan">
               <button

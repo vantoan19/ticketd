@@ -16,7 +16,7 @@ pub(super) fn age_expiry(
     revision: &AttachmentRevision,
     now: DateTime<Utc>,
 ) -> Option<DateTime<Utc>> {
-    if revision.current || revision.label.is_some() {
+    if revision.current || revision.label.is_some() || revision.pinned {
         return None;
     }
     DateTime::parse_from_rfc3339(revision.replaced_at.as_deref()?)
@@ -119,7 +119,10 @@ pub(crate) fn mark_file(
     }
     let expired_at = now.to_rfc3339_opts(SecondsFormat::Millis, true);
     let automatic = history(connection, file)?.into_iter().filter(|revision| {
-        !revision.entry.current && revision.entry.label.is_none() && !revision.expired()
+        !revision.entry.current
+            && revision.entry.label.is_none()
+            && !revision.entry.pinned
+            && !revision.expired()
     });
     let mut preview_expired = false;
     for (index, revision) in automatic.enumerate() {

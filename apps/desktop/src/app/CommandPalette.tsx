@@ -96,6 +96,7 @@ const targets: {
     icon: "Files",
     key: "go-documents",
   },
+  { id: "artifacts", label: "Artifacts", icon: "Box" },
   {
     id: "attachments",
     label: "Files",

@@ -8,6 +8,17 @@ const HTML_CSP: &str = concat!(
     "sandbox allow-scripts allow-same-origin allow-forms allow-modals; ",
 );
 
+/// A Design runs from its own version and reaches no other host (ADR 0066).
+const DESIGN_CSP: &str = concat!(
+    "default-src 'self' data: blob:; ",
+    "script-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; ",
+    "style-src 'self' data: blob: 'unsafe-inline'; ",
+    "frame-src 'self' data: blob: about:; ",
+    "worker-src blob:; ",
+    "object-src 'none'; base-uri 'self'; form-action 'self'; ",
+    "sandbox allow-scripts allow-same-origin allow-forms allow-modals; ",
+);
+
 const PASSIVE_DOCUMENT_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox;";
 const BRIDGE: &str = include_str!("bridge.js");
 const ANCHOR: &str = include_str!("anchor.js");
@@ -27,10 +38,22 @@ pub(super) struct HtmlResponse {
 
 impl HtmlResponse {
     pub(super) fn new(parent_origin: &str, token: &str, nonce: &str, link_nonce: &str) -> Self {
+        Self::build(parent_origin, token, nonce, Some(link_nonce))
+    }
+
+    /// A Design's pages reach only their own origin, offer no external link, and tell
+    /// the viewer which destination they are at.
+    pub(super) fn design(parent_origin: &str, token: &str, nonce: &str) -> Self {
+        Self::build(parent_origin, token, nonce, None)
+    }
+
+    fn build(parent_origin: &str, token: &str, nonce: &str, link_nonce: Option<&str>) -> Self {
+        let design = link_nonce.is_none();
         let config = serde_json::json!({
             "parentOrigin": parent_origin,
             "scope": format!("/p/{token}/"),
             "nonce": nonce,
+            "destinations": design,
         });
         let script = |link_nonce: Option<&str>| {
             let mut config = config.clone();
@@ -45,9 +68,12 @@ impl HtmlResponse {
         let unavailable_config = config.to_string().replace('<', r"\u003c");
 
         Self {
-            csp: format!("{HTML_CSP}frame-ancestors 'self' {parent_origin};"),
+            csp: format!(
+                "{}frame-ancestors 'self' {parent_origin};",
+                if design { DESIGN_CSP } else { HTML_CSP }
+            ),
             script: script(None),
-            navigation_script: script(Some(link_nonce)),
+            navigation_script: script(link_nonce),
             unavailable_csp: format!(
                 "default-src 'none'; script-src 'unsafe-inline'; sandbox allow-scripts allow-same-origin; frame-ancestors {parent_origin};"
             ),
@@ -293,5 +319,15 @@ mod tests {
             assert_eq!(parts.concat(), asset);
             assert!(csp.unwrap().contains("sandbox;"));
         }
+    }
+
+    #[test]
+    fn a_design_page_reaches_no_other_host_and_offers_no_external_link() {
+        let page = HtmlResponse::design("tauri://localhost", "token", "nonce");
+        let (csp, parts) = page.prepare("text/html", b"<p>pay</p>", true);
+        let script = String::from_utf8_lossy(parts[1]);
+        assert!(!csp.unwrap_or_default().contains("https:"));
+        assert!(script.contains("\"linkNonce\":null"));
+        assert!(script.contains("\"destinations\":true"));
     }
 }

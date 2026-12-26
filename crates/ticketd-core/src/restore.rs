@@ -352,6 +352,8 @@ impl Workspace {
         if backup::table_exists(&restored, "device")? {
             crate::device::renew_code(&restored)?;
         }
+        // Whoever was writing an attempt is not writing into this copy.
+        crate::artifacts::attempts::end_restored(&restored)?;
         // For the same reason it joins its sync folder as a device of its own.
         if backup::table_exists(&restored, "sync_state")? {
             restored.execute("UPDATE sync_state SET device_id = NULL", [])?;

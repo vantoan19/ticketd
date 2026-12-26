@@ -1,0 +1,14 @@
+# Bind an Artifact revision to the request that authorized it
+
+A person can ask for advice about a Design, open another Design and receive a reply while someone else saves a revision. The open viewer, the last message and the author of the latest save can each point to a different outcome. The [Editing agent](../../GLOSSARY.md) is attribution. Even a message with the user role can come from a generated review handoff.
+
+One deliberate local request authorizes one linked outcome from the designated Agent for a particular Artifact and starting version. Keep the reviewed version and the source discussion identifiable even if the person later chooses a newer starting version. Finding an Artifact, forwarding feedback or consulting another Agent conveys no such authority. Ordinary Chat and CLI saves remain independent of saved Agent profiles.
+
+The shared core validates the live request, the designated attempt and the starting version when committing a discussion result. Record the exact version or an unchanged outcome with the source link and the request's completion in one transaction. Recover the recorded result on retry. A successful Turn and a [replayed Chat observation](0046-retain-accepted-chat-observations.md) alone cannot establish that the save happened.
+
+## Consequences
+
+- The normal path needs no second confirmation. Existing Harness permissions and approval prompts still apply. An advising Agent keeps its own tools. An independent save cannot fulfill the request.
+- If current advances, preserve the draft for a fresh choice. Applying the feedback to current and keeping a separate alternative have different consequences for the original history.
+- If cancellation commits first, the attempt can no longer publish. If the save commits first, its result remains discoverable even when the reply is lost.
+- Visible outcomes can travel with a discussion. Execution authority stays local. Reopening a synced discussion cannot restart a request.

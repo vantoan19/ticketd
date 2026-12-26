@@ -1,0 +1,99 @@
+.artifact-older-foot {
+  flex: none;
+  padding: 8px;
+  border-top: 1px solid var(--border);
+}
+.artifact-older-foot button {
+  display: flex;
+  width: 100%;
+  min-height: 28px;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-align: start;
+}
+.artifact-older-foot button:hover {
+  background: var(--accent);
+}
+.artifact-older-foot button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.artifact-older-foot .artifact-older-count {
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+}
+.artifact-older-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.artifact-older-list p {
+  margin: 0;
+}
+.artifact-older-list .artifact-older-note {
+  color: var(--muted-foreground);
+}
+.artifact-older-head,
+.artifact-older-row,
+.artifact-older-earlier {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.artifact-older-head > div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.artifact-older-head > div > span {
+  margin-block-start: 2px;
+  color: var(--muted-foreground);
+}
+.artifact-older-fields {
+  gap: 8px;
+}
+.artifact-older-row label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.artifact-older-row input {
+  margin: 0;
+}
+.artifact-older-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Order controls appear while their row is used. */
+.artifact-older-move {
+  display: flex;
+  margin-block: -3px;
+  opacity: 0;
+}
+.artifact-older-row:hover .artifact-older-move,
+.artifact-older-row:focus-within .artifact-older-move {
+  opacity: 1;
+}
+.artifact-older-version {
+  color: var(--muted-foreground);
+}
+.artifact-older-earlier > span {
+  flex: 1;
+  min-width: 0;
+}
