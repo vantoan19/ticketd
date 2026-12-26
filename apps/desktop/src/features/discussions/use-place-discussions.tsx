@@ -66,6 +66,8 @@ export type PlaceSubject = {
   onPickCancel?: () => void;
   /** The player has its own button for marking a time. */
   marksTimes?: boolean | undefined;
+  /** False where the way back from a Chat always leads elsewhere. */
+  returns?: boolean;
   /** Quotes a place being written, where more than its own name belongs in it. */
   quoteFor?: (locator: FileLocator) => Quote | undefined;
 };
@@ -92,7 +94,9 @@ export function usePlaceDiscussions({
   const setOpen = control?.setOpen ?? setOwnOpen;
   // Words typed about one File are never sent to another.
   const [draft, setDraft] = useKept(subject.keptKey, "");
-  const back = useReturnedDiscussion(sourceId);
+  const back = useReturnedDiscussion(
+    subject.returns === false ? null : sourceId,
+  );
   const [picking, setPicking] = useState(false);
   const [view, setView] = useState<PanelView>(null);
   const toggle = useRef<HTMLButtonElement>(null);
