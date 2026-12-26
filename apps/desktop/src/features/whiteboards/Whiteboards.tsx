@@ -456,8 +456,8 @@ function Page({ board, onBoard, active, target }: Props) {
               </IconButton>
               <span className="wb-new">
                 <Button variant="default" size="sm">
-                  <DesktopIcon name="Plus" size={14} />
-                  New board
+                  <DesktopIcon name="Plus" size="inherit" />
+                  <span>New board</span>
                 </Button>
               </span>
             </>

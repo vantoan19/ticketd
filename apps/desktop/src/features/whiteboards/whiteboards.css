@@ -7,8 +7,10 @@
   height: 100%;
 }
 /* The design's spacing for the header's count and primary button. */
-.wb-pane .ui-pane-header {
-  gap: 2px;
+@media (min-width: 601px) {
+  .wb-pane .ui-pane-header {
+    gap: 2px;
+  }
 }
 .wb-pane .ui-pane-header .ui-count {
   margin-left: 2px;
@@ -18,8 +20,22 @@
   margin-left: 6px;
   padding: 0 12px;
 }
+/* The design draws the shell's leading buttons 28px wide, in icon ink. */
+@media (max-width: 600px) {
+  .wb-pane .ui-pane-header .shell-nav .ui-button {
+    width: 28px;
+    min-width: 28px;
+    color: var(--icon-foreground);
+  }
+  .wb-pane .ui-pane-header-title {
+    margin-left: 4px;
+  }
+}
 /* A narrow header keeps "New board" as a plus beside the other icons. */
 @media (max-width: 600px) {
+  .wb-pane .ui-pane-header-actions {
+    gap: 4px;
+  }
   .wb-pane .ui-pane-header .wb-new > button {
     width: 28px;
     height: 28px;
@@ -28,7 +44,13 @@
     gap: 0;
     background: transparent;
     color: var(--icon-foreground);
-    font-size: 0;
+  }
+  .wb-pane .ui-pane-header .wb-new span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   .wb-pane .ui-pane-header .wb-new > button:hover {
     background: var(--hover);
@@ -794,24 +816,37 @@ span.wb-shot {
   margin-top: 0;
   border-radius: 0;
 }
-.wb-shot-solo {
+/* The design wraps a note's lines as they come. */
+.wb-md p {
+  text-wrap: wrap;
+}
+/* One 8px step between blocks; a heading and list items sit 4px apart. */
+.wb-md > * + * {
+  margin-top: 8px;
+}
+.wb-md > .wb-shot + .wb-shot {
+  margin-top: 0;
+}
+.wb-md > .wb-shot:only-child {
   margin-bottom: -12px;
   border-radius: var(--radius-card);
 }
-.wb-md > div + div {
-  margin-top: 8px;
+.wb-md > .wb-shot:first-child:not(:only-child) + :not(.wb-shot),
+.wb-md > .wb-shot + .wb-shot + :not(.wb-shot) {
+  margin-top: 0;
 }
-.wb-md > .wb-heading {
+.wb-md
+  :is(h1, h2, h3, h4, h5, h6, p[data-bold-only], p[data-bold-only] strong) {
   font-weight: 500;
 }
-.wb-md > .wb-heading + div {
+.wb-md > :is(h1, h2, h3, h4, h5, h6, p[data-bold-only]) + * {
   margin-top: 4px;
 }
-.wb-md > .wb-item {
+.wb-md ul > li {
   position: relative;
   padding-left: 14px;
 }
-.wb-md > .wb-item::before {
+.wb-md ul > li::before {
   content: "";
   position: absolute;
   top: 8px;
@@ -821,10 +856,19 @@ span.wb-shot {
   border-radius: var(--radius-pill);
   background: var(--muted-foreground);
 }
-.wb-md > .wb-item + .wb-item {
+.wb-md ul > li.task-list-item::before {
+  content: none;
+}
+.wb-md ol {
+  padding-left: 18px;
+  list-style: decimal;
+}
+.wb-md li + li,
+.wb-md li > :is(ul, ol),
+.wb-md li > * + * {
   margin-top: 4px;
 }
-.wb-md b {
+.wb-md strong {
   font-weight: 500;
 }
 .wb-md u {
@@ -838,6 +882,37 @@ span.wb-shot {
   background: var(--well);
   font-family: var(--font-mono);
   font-size: var(--text-code);
+}
+.wb-md pre {
+  padding: 6px 8px;
+  border-radius: var(--radius-segment);
+  background: var(--well);
+  white-space: pre-wrap;
+}
+.wb-md pre code {
+  padding: 0;
+  background: none;
+}
+.wb-md blockquote {
+  padding-left: 10px;
+  border-left: 2px solid var(--border);
+  color: var(--muted-foreground);
+}
+.wb-md blockquote > * + * {
+  margin-top: 8px;
+}
+.wb-md table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.wb-md :is(th, td) {
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.wb-md hr {
+  border-top: 1px solid var(--border);
 }
 @media (prefers-reduced-motion: reduce) {
   .wb-note {

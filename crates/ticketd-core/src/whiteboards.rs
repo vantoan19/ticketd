@@ -143,16 +143,30 @@ struct Bounds {
 fn estimated_height(body: &str, width: i64) -> i64 {
     // Widths are in tenths of an ordinary 7.2px character.
     let per_line = ((width - 28) * 100 / 72).max(10);
-    let (mut lines, mut pictures) = (0, 0);
-    for line in body.lines() {
-        let line = line.trim();
+    let (mut lines, mut written, mut pictures) = (0, 0, 0);
+    let mut fenced = false;
+    for raw in body.lines() {
+        let line = raw.trim();
+        pictures += line.matches("![").count() as i64;
         if line.starts_with("![") && line.ends_with(')') {
-            pictures += 1;
             continue;
         }
-        if line.is_empty() {
+        fenced ^= line.starts_with("```") || line.starts_with("~~~");
+        // Code keeps its blank lines; elsewhere they only part the blocks.
+        if line.is_empty() && !fenced {
             continue;
         }
+        written += 1;
+        // Lists, quotes and indents leave less room, and a table cell has only
+        // its share of the card.
+        let indent = (raw.len() - raw.trim_start().len()) as i64;
+        let marked = line.starts_with(['-', '*', '+', '>'])
+            || line.starts_with(|c: char| c.is_ascii_digit());
+        let per_line = if line.starts_with('|') {
+            (per_line / (line.matches('|').count() as i64 - 1).max(1)).max(1)
+        } else {
+            (per_line - 10 * indent - if marked { 25 } else { 0 }).max(10)
+        };
         let mut used = 0;
         lines += 1;
         for word in line.split_whitespace() {
@@ -171,7 +185,8 @@ fn estimated_height(body: &str, width: i64) -> i64 {
     if lines == 0 && pictures > 0 {
         return pictures * 150;
     }
-    24 + 20 * lines + 150 * pictures
+    // 8px parts one written line from the next.
+    24 + 20 * lines + 8 * (written - 1).max(0) + 150 * pictures
 }
 
 fn tenths(character: char) -> i64 {
@@ -397,8 +412,9 @@ mod tests {
             ("Ask Kozo Mill for a sample of the 80\u{a0}g sheet", 64),
             (
                 "**For the studio sale**\n- Seconds in one box\n- Cash and card\n- Wrap them there",
-                104,
+                128,
             ),
+            ("1. a\n\n```\nx\n\ny\n```", 184),
             ("![High tide](ticketd://attachment/w/a)", 150),
             (
                 "Only the two boats on the postcard?\n\n![b](ticketd://attachment/w/a)",

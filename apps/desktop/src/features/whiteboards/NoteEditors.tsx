@@ -125,11 +125,7 @@ function Picture({
   const { url } = useInlineImage(uri);
   return (
     <span className={className}>
-      {url ? (
-        <img src={url} alt={name || alt} />
-      ) : (
-        <span>{name}</span>
-      )}
+      {url ? <img src={url} alt={name || alt} /> : <span>{name}</span>}
       <button type="button" aria-label={remove} onClick={onRemove}>
         <DesktopIcon name="X" size={className === "wb-pic" ? 14 : 12} />
       </button>
