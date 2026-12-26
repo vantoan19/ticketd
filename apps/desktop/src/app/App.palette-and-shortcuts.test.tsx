@@ -414,9 +414,9 @@ test.each(["Inbox", "Documents", "Plans", "Settings", "Files"])(
     await screen.findByRole("button", { name: "Artifacts" });
     if (view === "Files") await openFiles();
     else
-    fireEvent.click(
-      await screen.findByRole("button", { name: new RegExp(`^${view}$`) }),
-    );
+      fireEvent.click(
+        await screen.findByRole("button", { name: new RegExp(`^${view}$`) }),
+      );
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     const input = await screen.findByRole(
       "combobox",
