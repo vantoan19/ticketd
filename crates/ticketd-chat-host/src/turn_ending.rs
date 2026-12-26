@@ -331,6 +331,7 @@ pub(crate) fn recorded_turn(position: i64, ending: &TurnEnding) -> ChatTurn {
         started_at: String::new(),
         ended_at: None,
         origin: None,
+        branch_point_id: None,
     }
 }
 

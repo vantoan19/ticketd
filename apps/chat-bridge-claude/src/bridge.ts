@@ -5,6 +5,8 @@
 import { randomUUID } from "node:crypto";
 import type {
   CanUseTool,
+  ForkSessionOptions,
+  ForkSessionResult,
   Options,
   PermissionResult,
   Query,
@@ -81,8 +83,14 @@ export type QueryFn = (params: {
   options: Options;
 }) => SdkQuery;
 
+export type ForkSessionFn = (
+  sessionId: string,
+  options?: ForkSessionOptions,
+) => Promise<ForkSessionResult>;
+
 export interface BridgeDeps {
   query: QueryFn;
+  forkSession?: ForkSessionFn;
   emit: (event: BridgeEvent) => void;
   /** Bounded diagnostics for stderr; never protocol data. */
   diagnostic: (text: string) => void;
@@ -447,6 +455,7 @@ const errorInfo = (error: unknown): ErrorInfo =>
 
 export function createBridge(deps: BridgeDeps) {
   let session: Session | undefined;
+  let pendingFork: { generation: number; cancelled: boolean } | undefined;
   let lastGeneration = -1;
   let requestCounter = 0;
   const probes = new Set<() => void>();
@@ -486,6 +495,14 @@ export function createBridge(deps: BridgeDeps) {
         return void runProbe(command);
       default: {
         const current = session;
+        if (
+          command.cmd === "close" &&
+          !current &&
+          pendingFork?.generation === command.generation
+        ) {
+          pendingFork.cancelled = true;
+          return;
+        }
         if (!current || current.generation !== command.generation) {
           return current || command.generation <= lastGeneration
             ? reject(command.id, "stale_generation", "not the open generation")
@@ -739,7 +756,7 @@ export function createBridge(deps: BridgeDeps) {
   }
 
   function open(command: Extract<Command, { cmd: "open" }>) {
-    if (session) {
+    if (session || pendingFork) {
       return reject(
         command.id,
         "session_exists",
@@ -749,6 +766,44 @@ export function createBridge(deps: BridgeDeps) {
     if (command.generation <= lastGeneration) {
       return reject(command.id, "stale_generation", "generation already used");
     }
+    if (command.branch_from_session_id && command.up_to_message_id) {
+      if (!deps.forkSession) {
+        return reject(
+          command.id,
+          "sdk_error",
+          "branching is not supported by this bridge",
+        );
+      }
+      const fork = { generation: command.generation, cancelled: false };
+      pendingFork = fork;
+      lastGeneration = command.generation;
+      void deps
+        .forkSession(command.branch_from_session_id, {
+          dir: command.cwd,
+          upToMessageId: command.up_to_message_id,
+        })
+        .then(
+          (result) => {
+            if (pendingFork === fork) pendingFork = undefined;
+            if (fork.cancelled || session) return;
+            openWithSession(command, result.sessionId, result.sessionId);
+          },
+          (error: unknown) => {
+            if (pendingFork === fork) pendingFork = undefined;
+            if (fork.cancelled) return;
+            reject(command.id, "sdk_error", errorInfo(error).message);
+          },
+        );
+      return;
+    }
+    openWithSession(command, command.resume_session_id, undefined);
+  }
+
+  function openWithSession(
+    command: Extract<Command, { cmd: "open" }>,
+    resumeSessionId: string | undefined,
+    openedSessionId: string | undefined,
+  ) {
     const state: SessionState = {
       generation: command.generation,
       submissions: new Map(),
@@ -792,7 +847,7 @@ export function createBridge(deps: BridgeDeps) {
       canUseTool: (toolName, input, context) =>
         requestDecision(state, toolName, input, context),
       stderr: deps.diagnostic,
-      ...(command.resume_session_id && { resume: command.resume_session_id }),
+      ...(resumeSessionId && { resume: resumeSessionId }),
       ...(command.model && { model: command.model }),
       ...(command.effort && { effort: command.effort }),
       ...(command.permission_mode && {
@@ -872,6 +927,7 @@ export function createBridge(deps: BridgeDeps) {
       event: "session_opened",
       id: command.id,
       generation: command.generation,
+      ...(openedSessionId && { session_id: openedSessionId }),
     });
     void readOutput(opening);
     opening.query.initializationResult().then(
@@ -921,6 +977,7 @@ export function createBridge(deps: BridgeDeps) {
           event: "input_handed_to_sdk",
           generation: current.generation,
           submission_id: submission.submissionId,
+          uuid: message.uuid ?? null,
         });
       }
       yield message;
@@ -1607,6 +1664,7 @@ export function createBridge(deps: BridgeDeps) {
             generation,
             tool_use_id: text(block.tool_use_id),
             parent_tool_use_id: parent,
+            uuid: parent === null ? text(message.uuid) : null,
             is_error: block.is_error === true,
             text: full.slice(-MAX_TOOL_RESULT_CHARS),
             truncated: full.length > MAX_TOOL_RESULT_CHARS,
@@ -2112,6 +2170,7 @@ export function createBridge(deps: BridgeDeps) {
     handleLine,
     /** The host closed stdin or is going away: release the SDK session. */
     shutdown() {
+      if (pendingFork) pendingFork.cancelled = true;
       if (session) endSession(session, "closed", null);
       probes.forEach((close) => close());
     },

@@ -59,6 +59,7 @@
           "text": "Find every way a request could get past the rate limiter in src/api: a missing or spoofed API key, header case, retries, and routes mounted before the limiter. Report each one with its file and line.",
           "source": "main_agent"
         },
+        "background": true,
         "capabilities": {
           "brief": true,
           "text": true,
@@ -89,6 +90,7 @@
           "text": "Check that the tests in src/api/rate-limit.test.ts cover the limiter's edge cases: a missing key, header case, refills and separate keys. Add the cases that are missing, run them, and post the result on T-KQ29.",
           "source": "main_agent"
         },
+        "background": true,
         "capabilities": {
           "brief": true,
           "text": true,
@@ -109,6 +111,7 @@
         "type": "general-purpose",
         "model": "claude-haiku-5-5",
         "status": "completed",
+        "result": "Two typos fixed in docs/api.md.",
         "started_at": "2026-11-27T10:00:00.000Z",
         "ended_at": "2026-11-27T10:00:00.000Z",
         "runs": 1,
@@ -118,6 +121,7 @@
           "text": "Proofread the rate limit section of docs/api.md against src/api/rate-limit.ts. Fix typos and anything that no longer matches the code.",
           "source": "main_agent"
         },
+        "background": true,
         "capabilities": {
           "brief": true,
           "text": true,

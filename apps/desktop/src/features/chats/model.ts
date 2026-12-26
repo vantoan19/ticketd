@@ -25,7 +25,8 @@ import {
   stretchesOf,
   type TurnBlock,
 } from "@/features/chats/stretch";
-import { formatTime } from "@/lib/format";
+import { formatTime, plural } from "@/lib/format";
+import { firstSentence } from "@/lib/plain-text";
 import { keepUnchanged } from "@/lib/workspace-reads";
 
 export { keepUnchanged };
@@ -621,8 +622,8 @@ export type TurnRow =
       items: ItemOf<"marker">[];
       kept?: false;
     }
-  /** One run of a direct sub-agent, kept visible under a folded turn like a receipt. */
-  | { kind: "sub_agent"; key: string; item: ItemOf<"sub_agent">; kept: true }
+  /** One run of a direct sub-agent; folds when finished, stays visible while running or waiting. */
+  | { kind: "sub_agent"; key: string; item: ItemOf<"sub_agent">; kept?: false }
   /** #367: a reasoning row, and a plan that finished every step. */
   | { kind: "reasoning"; key: string; item: ItemOf<"reasoning">; kept?: false }
   | { kind: "plan"; key: string; item: ItemOf<"plan">; kept?: false };
@@ -644,6 +645,10 @@ export type Turn = {
   unconfirmed: boolean;
   /** "Worked for 2m 13s · 1 failed". */
   label: string;
+  /** Duration/outcome phrase without failed-step count (main Chat counts failed sub-agents separately). */
+  summaryLabel?: string;
+  /** Elapsed phrase alone (used in Summary detail mode). */
+  summarySpan?: string;
   rows: TurnRow[];
   /**
    * What the turn changed in ticketd as its records row says it: the host's netted
@@ -682,7 +687,7 @@ export type TranscriptPart =
   | {
       kind: "started";
       key: string;
-      by: "harness" | "ticketd";
+      by: "harness" | "ticketd" | "ticketd_continue";
       subAgent: string | undefined;
     };
 
@@ -877,7 +882,7 @@ function rowsOf(
     // The host told the decision on the step it was asked for.
     if (item.kind === "request" && item.folded) continue;
     if (item.kind === "sub_agent")
-      rows.push({ kind: "sub_agent", key: item.id, item, kept: true });
+      rows.push({ kind: "sub_agent", key: item.id, item });
     else if (item.kind === "response") {
       const previous = rows.at(-1);
       if (previous?.kind === "response")
@@ -1146,6 +1151,7 @@ export function turns(
       const n = steps.filter((step) => step.state === state).length;
       return n ? [`${n} ${word}`] : [];
     });
+    const summaryCounts = counts.filter((text) => !text.endsWith(" failed"));
     const timed =
       started !== undefined && ended !== undefined && ended >= started;
     // Time the turn waited on the person is not time it worked.
@@ -1166,6 +1172,8 @@ export function turns(
       live: ongoing && !unconfirmed,
       unconfirmed,
       label: [span, ...waitWords, ...counts].join(" · "),
+      summaryLabel: [span, ...waitWords, ...summaryCounts].join(" · "),
+      summarySpan: span,
       rows: turnRows,
       changes:
         net ??
@@ -1230,7 +1238,15 @@ function sayHowItEnded(
     const ending = limit ? "usage_limit" : "go_on";
     turn = {
       ...last.turn,
-      ...(limit && { label: last.turn.label.replace(/^Failed/, "Stopped") }),
+      ...(limit && {
+        label: last.turn.label.replace(/^Failed/, "Stopped"),
+        ...(last.turn.summaryLabel !== undefined && {
+          summaryLabel: last.turn.summaryLabel.replace(/^Failed/, "Stopped"),
+        }),
+        ...(last.turn.summarySpan !== undefined && {
+          summarySpan: last.turn.summarySpan.replace(/^Failed/, "Stopped"),
+        }),
+      }),
       marker: { ...marker, ending } as TurnMarker,
     };
     reworded.set(last.turn, turn);
@@ -1284,7 +1300,7 @@ export function turnStatus(
   // Work goes on after the reply: said once, never each sub-agent's start or end.
   if (isLive(chat) && chat.turn_running === false && chat.sub_agents) {
     const n = runningAgents({ sub_agents: chat.sub_agents });
-    if (n > 0) return `${n} ${n === 1 ? "sub-agent" : "sub-agents"} running`;
+    if (n > 0) return `${n} ${n === 1 ? "sub-agent" : "sub-agents"} working`;
   }
   if (chat.activity === "working") return "Working";
   if (chat.activity === "waiting") return "Waiting for you";
@@ -1480,6 +1496,8 @@ export function effectiveChat(
  */
 export type ComposerControls = {
   send: "start" | "send" | "queue";
+  /** Optional explicit button label override (e.g. "Send in new Chat"). */
+  label?: string;
   /** Enter, or a click, does what the word says. */
   enabled: boolean;
   /** The message can queue. Only while a turn runs. */
@@ -1726,6 +1744,7 @@ export function composerPlaceholder(
 
 export type NoticeAction =
   | "check"
+  | "continue"
   | "copy-command"
   | "help"
   | "resend"
@@ -1937,11 +1956,48 @@ const shortDay = (date: Date) =>
  * computer's own format, as every clock time in the app reads (CH-34), from
  * seconds since the epoch; "" when there is none.
  */
-function resetTime(seconds: number | null | undefined): string {
+export function resetTime(seconds: number | null | undefined): string {
   if (seconds == null) return "";
   const at = new Date(seconds * 1000);
   if (Number.isNaN(at.getTime())) return "";
   return `on ${shortDay(at)} at ${formatTime(at)}`;
+}
+
+/** True when a usage limit carries a valid reset time that is still in the future. */
+export function canScheduleContinue(
+  problem: Problem | null | undefined,
+  now = Date.now(),
+): problem is Problem & { resets_at: number } {
+  return (
+    problem?.kind === "usage_limit" &&
+    problem.resets_at != null &&
+    Number.isFinite(problem.resets_at) &&
+    problem.resets_at * 1000 > now
+  );
+}
+
+/** "at 7:31 PM" for today, or "on Dec 26 at 7:31 PM" for another local calendar day. */
+export function limitWhenLabel(seconds: number, now = Date.now()): string {
+  const at = new Date(seconds * 1000);
+  if (Number.isNaN(at.getTime())) return "";
+  const clock = formatTime(at);
+  return at.toDateString() === new Date(now).toDateString()
+    ? `at ${clock}`
+    : `on ${shortDay(at)} at ${clock}`;
+}
+
+export function continueButtonLabel(seconds: number, now = Date.now()): string {
+  return `Continue ${limitWhenLabel(seconds, now)}`;
+}
+
+export function scheduledContinueText(
+  continueAtIso: string,
+  now = Date.now(),
+): string {
+  const ms = Date.parse(continueAtIso);
+  if (Number.isNaN(ms))
+    return "Continues when the usage limit resets. If ticketd is closed then, it continues when ticketd next starts.";
+  return `Continues ${limitWhenLabel(ms / 1000, now)}. If ticketd is closed then, it continues when ticketd next starts.`;
 }
 
 /**
@@ -2183,6 +2239,69 @@ export function subAgentLabel(
       ? subAgentClock(run, now)
       : undefined;
   return `Sub-agent ${title}, ${word}${clock && !ended ? `, ${clock}` : ""}`;
+}
+
+export type SubAgentSecondLine = {
+  text: string | undefined;
+  tone?: "error" | "attention";
+};
+
+/**
+ * The single second line shown on a sub-agent's row: waiting state, current
+ * step (or "Starting…"), first sentence of its last complete answer (or steps
+ * and files fallback), failure reason in red (or "Failed"), or existing
+ * stopped/contact-lost work totals.
+ */
+export function subAgentSecondLine(
+  run: Pick<ItemOf<"sub_agent">, "status" | "run" | "detail">,
+  record:
+    | Pick<
+        SubAgent,
+        | "runs"
+        | "steps_count"
+        | "files_changed"
+        | "current_step"
+        | "result"
+        | "detail"
+      >
+    | undefined,
+  waiting: { needsApproval?: boolean; needsReply?: boolean },
+): SubAgentSecondLine {
+  const latest = record?.runs === run.run;
+  if (latest && waiting.needsApproval)
+    return { text: "Needs your approval", tone: "attention" };
+  if (latest && waiting.needsReply)
+    return { text: "Needs your answer", tone: "attention" };
+  if (run.status === "running") {
+    return { text: (latest && record?.current_step) || "Starting…" };
+  }
+  if (run.status === "failed") {
+    const reason =
+      run.detail?.trim() || (latest ? record?.detail?.trim() : undefined);
+    return { text: reason || "Failed", tone: "error" };
+  }
+  const steps = record?.steps_count;
+  const files = record?.files_changed ?? 0;
+  const stepsAndFiles =
+    record && latest && steps !== undefined
+      ? [
+          steps > 0 && plural(steps, "step"),
+          files > 0 && `${plural(files, "file")} changed`,
+          record.runs > 1 &&
+            (steps > 0 || files > 0) &&
+            `across ${plural(record.runs, "run")}`,
+        ]
+          .filter(Boolean)
+          .join(" · ") || undefined
+      : undefined;
+  if (run.status === "completed") {
+    const answer = latest && record?.result ? firstSentence(record.result) : "";
+    if (answer) return { text: answer };
+    if (record && latest && steps === undefined) return { text: "\u00a0" };
+    return { text: stepsAndFiles };
+  }
+  if (record && latest && steps === undefined) return { text: "\u00a0" };
+  return { text: stepsAndFiles };
 }
 
 /** What a marker says: why a turn stopped or failed, or a note from ticketd. */
