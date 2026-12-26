@@ -1926,3 +1926,82 @@ fn an_agent_on_another_app_answers_in_the_discussions_own_chat_there() {
     );
     assert_eq!(f.chats(), 2);
 }
+
+fn supplied(f: &Fixture, request: &AgentRequest, message: &str) -> String {
+    let Addressing::Addressed(input) = f
+        .workspace
+        .address_chat_input(&request.chat_id, message)
+        .unwrap()
+    else {
+        panic!("addressed");
+    };
+    input
+        .sections
+        .iter()
+        .map(|section| section.body.as_str())
+        .collect()
+}
+
+#[test]
+fn comments_from_a_question_stopped_before_it_left_are_given_with_the_next_one() {
+    let mut f = fixture();
+    f.workspace
+        .reply_to_discussion(&f.discussion, None, "Refunds matter too.", None)
+        .unwrap();
+    f.ask("request-1", "Can it charge twice?");
+    f.workspace.stop_agent_request("request-1").unwrap();
+
+    let second = f.ask("request-2", "And now?");
+    let message = f
+        .workspace
+        .save_chat_input(Some("request-2"), &second.chat_id, "And now?")
+        .unwrap();
+    let told = supplied(&f, &second, &message.id);
+    assert!(told.contains("Refunds matter too."), "{told}");
+    assert!(told.contains("Can it charge twice?"), "{told}");
+}
+
+#[test]
+fn a_question_behind_one_that_still_waits_is_not_held_when_that_one_leaves() {
+    let mut f = fixture();
+    let first = f.ask("request-1", "Can it charge twice?");
+    let second = f.ask("request-2", "How often?");
+    let message = f
+        .workspace
+        .save_chat_input(Some("request-2"), &second.chat_id, "How often?")
+        .unwrap();
+    f.send(&first, "Can it charge twice?");
+
+    supplied(&f, &second, &message.id);
+}
+
+#[test]
+fn a_waiting_question_is_held_once_its_agent_moves_to_another_app() {
+    let mut f = fixture();
+    let request = f.ask("request-1", "Can it charge twice?");
+    let message = f
+        .workspace
+        .save_chat_input(Some("request-1"), &request.chat_id, "Can it charge twice?")
+        .unwrap();
+    f.workspace
+        .update_agent(
+            &f.agent,
+            AgentChanges {
+                runs_with: Some(ticketd_core::RunsWith {
+                    harness: ticketd_core::AgentHarness::Codex,
+                    model: None,
+                }),
+                ..AgentChanges::default()
+            },
+        )
+        .unwrap();
+
+    let Addressing::Held { reason } = f
+        .workspace
+        .address_chat_input(&request.chat_id, &message.id)
+        .unwrap()
+    else {
+        panic!("held");
+    };
+    assert!(reason.contains("runs with codex"), "{reason}");
+}

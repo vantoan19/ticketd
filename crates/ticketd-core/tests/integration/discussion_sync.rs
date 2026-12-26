@@ -658,6 +658,11 @@ fn a_location_is_carried_without_being_read() {
         )
         .unwrap();
     assert_eq!(stored, (later.to_owned(), later.to_owned()));
+
+    // It reads as a place that cannot be shown, and the File's other discussions open.
+    let shown = thread(&devices.workspaces[1], &id).discussion;
+    assert_eq!(shown.anchor_state, ticketd_core::AnchorState::Unavailable);
+    assert_eq!(shown.file.unwrap().pinned.filename, "clip.mp4");
 }
 
 /// An app that reads up to a lower format sees these files as this one sees format 17.

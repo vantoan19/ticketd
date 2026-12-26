@@ -961,3 +961,46 @@ async fn a_stopped_or_overtaken_request_is_not_sent_again_on_resume() {
         assert_eq!(f.resumable(), [false]);
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_resume_that_never_reached_the_chat_can_be_repeated_and_is_sent_once() {
+    let mut f = Fixture::new();
+    f.invite_lead("r1", "turn-1").await;
+    end(&f.lead, "turn-1", TurnOutcome::Interrupted).await;
+    // The resume is saved, and ticketd quits before the question is sent.
+    assert_eq!(f.core().resume_advice(&f.chat).unwrap().len(), 1);
+    assert_eq!(f.resumable(), [true]);
+
+    f.advice.resume(&f.chat).await.unwrap();
+    f.advice.resume(&f.chat).await.unwrap();
+    settle().await;
+    assert_eq!(submits(&f.lead).len(), 2);
+    assert_eq!(f.resumable(), [false]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_adviser_is_shown_nothing_of_a_source_that_changed_since_it_was_approved() {
+    let mut f = Fixture::new();
+    f.invite_lead("r1", "turn-1").await;
+    let mut core = f.core();
+    let document = core
+        .discussion(f.discussion.as_ref().unwrap(), 1, 0)
+        .unwrap()
+        .discussion
+        .source
+        .id;
+    core.change_document(
+        &document,
+        ticketd_core::DocumentPatch {
+            body: Some("Payments retry automatically after a timeout. The key is hunter2.".into()),
+            ..ticketd_core::DocumentPatch::default()
+        },
+    )
+    .unwrap();
+    f.request("a1").unwrap();
+    f.dispatch("turn-1").await;
+
+    let asked = &submits(&f.adviser)[0];
+    assert!(asked.text.contains("Is the retry idempotent?"));
+    assert!(!asked.context.join("\n").contains("hunter2"));
+}

@@ -412,3 +412,39 @@ fn a_proposal_in_an_unknown_state_is_an_error_and_never_offered_again() {
     ));
     assert!(workspace.proposals(true).is_err());
 }
+
+#[test]
+fn an_earlier_profile_is_restored_without_an_adviser_deleted_since() {
+    let (_dir, mut workspace) = workspace();
+    let agent = reviewer(&mut workspace);
+    let adviser = workspace
+        .create_agent(AgentChanges {
+            name: Some("Payments".into()),
+            ..AgentChanges::default()
+        })
+        .unwrap()
+        .agent
+        .id;
+    let set = |workspace: &mut Workspace, advisers: Vec<String>, text: &str| {
+        workspace
+            .update_agent(
+                &agent,
+                AgentChanges {
+                    advisers: Some(advisers),
+                    instructions: Some(text.into()),
+                    ..AgentChanges::default()
+                },
+            )
+            .unwrap();
+    };
+    set(&mut workspace, vec![adviser.clone()], "Ask Payments.");
+    set(&mut workspace, Vec::new(), "Work alone.");
+    workspace.delete_automation_agent(&adviser).unwrap();
+
+    let earlier = workspace.revisions(&agent).unwrap()[0].id.clone();
+    workspace.restore_revision(&earlier).unwrap();
+
+    let restored = workspace.agent(&agent).unwrap();
+    assert_eq!(restored.instructions, "Ask Payments.");
+    assert!(restored.advisers.is_empty());
+}

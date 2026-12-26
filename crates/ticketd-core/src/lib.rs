@@ -275,7 +275,7 @@ pub use activities::{
 pub use advice::{ADVICE_TIMEOUT_MS, Advice, AdviceDispatch, AdviceState, LeadInput, NewAdvice};
 pub use agent_home::{AgentChats, AgentHome};
 pub use agent_templates::{AgentTemplate, agent_templates};
-pub use agents::{Agent, AgentChanges, AgentSaved, RunsWith};
+pub use agents::{Agent, AgentChanges, AgentSaved, RunsWith, owner_profile_access};
 pub use automation_advance::{AgentStart, RunAction, StartedBy, TicketData};
 pub use automation_agents::{
     AgentHarness, AutomationAgent, AutomationAgentSettings, AutomationAgentTools,
@@ -598,6 +598,11 @@ pub enum Error {
     MemoryPrivate,
     #[error("invalid memory: {0}")]
     InvalidAgentMemory(String),
+    #[error(
+        "Only the person changes Agent profiles. Suggest the change with `ticketd proposal add`; \
+         it applies once they accept it."
+    )]
+    ProfileNeedsApproval,
     #[error("agent '{0}' was not found")]
     AutomationAgentNotFound(String),
     /// Why a request for advice between Agents was refused.

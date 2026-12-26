@@ -3166,10 +3166,14 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             }
         },
         Command::Agent { command } => {
-            if origin.automation_run_id.is_some()
-                && matches!(command, AgentCommand::Create { .. } | AgentCommand::Edit { .. })
-            {
-                return Err("an Automation run cannot change Agent profiles".into());
+            if matches!(
+                command,
+                AgentCommand::Create { .. } | AgentCommand::Edit { .. }
+            ) {
+                ticketd_core::owner_profile_access(
+                    origin.chat_id.as_deref(),
+                    origin.automation_run_id.as_deref(),
+                )?;
             }
             match command {
                 AgentCommand::List => serde_json::to_string(&workspace.agents()?)?,
@@ -3208,11 +3212,13 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     question,
                 })?,
                 AdviceCommand::Wait { id, seconds } => {
-                    let until = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+                    // A wait too long for the clock has no end.
+                    let until = std::time::Instant::now()
+                        .checked_add(std::time::Duration::from_secs(seconds));
                     loop {
                         let advice = workspace.advice(&id)?;
                         if !matches!(advice.state, AdviceState::Waiting | AdviceState::Asking)
-                            || std::time::Instant::now() >= until
+                            || until.is_some_and(|until| std::time::Instant::now() >= until)
                         {
                             break advice;
                         }

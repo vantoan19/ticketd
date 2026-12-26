@@ -398,6 +398,10 @@ impl Workspace {
                 {
                     changes.handle = None;
                 }
+                // An adviser deleted since cannot come back with it.
+                if let Some(advisers) = &mut changes.advisers {
+                    advisers.retain(|id| agents.iter().any(|agent| agent.id == *id));
+                }
                 *changes = differing(changes, &profile(&agent));
                 if *changes == AgentChanges::default() {
                     return Ok(AppliedChange {

@@ -465,9 +465,14 @@ impl Workspace {
                         (chat, command)
                     }
                     _ => {
-                        let lead = workspace.agent(&request.advice.lead_agent_id);
-                        let adviser = workspace.agent(&request.advice.adviser_id);
-                        let (Ok(lead), Ok(adviser)) = (lead, adviser) else {
+                        let found = |id: &str| match workspace.agent(id) {
+                            Ok(agent) => Ok(Some(agent)),
+                            Err(Error::AutomationAgentNotFound(_)) => Ok(None),
+                            Err(error) => Err(error),
+                        };
+                        let lead = found(&request.advice.lead_agent_id)?;
+                        let adviser = found(&request.advice.adviser_id)?;
+                        let (Some(lead), Some(adviser)) = (lead, adviser) else {
                             workspace.set_advice_state(&id, AdviceState::Failed)?;
                             continue;
                         };
@@ -698,7 +703,13 @@ impl Workspace {
                 workspace.mark_resumed(id)?;
                 resumed.insert(request.advice.lead_message_id);
             }
-            let mut inputs = Vec::new();
+            // An earlier resume that never reached the Chat goes out under its own ID, so
+            // it cannot be sent twice.
+            let mut inputs: Vec<LeadInput> = workspace
+                .unsent_resumes(lead_chat_id)?
+                .into_iter()
+                .map(|(command_id, text)| LeadInput { command_id, text })
+                .collect();
             for message in resumed {
                 if let Some((command_id, text)) =
                     workspace.rearm_agent_request(lead_chat_id, &message)?

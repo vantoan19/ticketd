@@ -76,6 +76,10 @@ fn fingerprint(parts: &[&[u8]]) -> String {
         hash.update((part.len() as u64).to_le_bytes());
         hash.update(part);
     }
+    hex(hash)
+}
+
+fn hex(hash: Sha256) -> String {
     hash.finalize()
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -104,7 +108,11 @@ fn file_fingerprint(path: &Path) -> Option<String> {
     if !metadata.is_file() {
         return None;
     }
-    Some(fingerprint(&[b"file", &std::fs::read(path).ok()?]))
+    // Read in pieces: an untracked file can be larger than memory.
+    let mut hash = Sha256::new();
+    hash.update(b"file");
+    std::io::copy(&mut std::fs::File::open(path).ok()?, &mut hash).ok()?;
+    Some(hex(hash))
 }
 
 fn folder_state(folder: &Path) -> Option<FolderState> {

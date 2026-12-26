@@ -149,10 +149,14 @@ impl FileView {
             .query_row([&discussion.id], |row| Ok((row.get(0)?, row.get(1)?)))
             .optional()?;
         if let Some((pinned, original)) = stored {
-            let pinned: FileRevisionRef = serde_json::from_str(&pinned)?;
-            let original = serde_json::from_str(&original)?;
+            let (pinned, known) = read_pin(&pinned)?;
+            let (original, _) = read_pin(&original)?;
             let (state, reviewed_available) = self.check(conn, &pinned);
-            discussion.anchor_state = state;
+            discussion.anchor_state = if known {
+                state
+            } else {
+                AnchorState::Unavailable
+            };
             discussion.file = Some(FileAnchor {
                 pinned,
                 original,
@@ -161,6 +165,23 @@ impl FileView {
         }
         Ok(())
     }
+}
+
+/// A stored pin, and whether this version knows its kind of location. An unknown one
+/// reads as the whole File, so that the rest of the File's discussions still open; what
+/// is stored stays as it is.
+fn read_pin(stored: &str) -> Result<(FileRevisionRef, bool), Error> {
+    if let Ok(pin) = serde_json::from_str(stored) {
+        return Ok((pin, true));
+    }
+    let mut pin: serde_json::Value = serde_json::from_str(stored)?;
+    if let Some(fields) = pin.as_object_mut() {
+        fields.insert(
+            "locator".to_owned(),
+            serde_json::to_value(FileLocator::Whole)?,
+        );
+    }
+    Ok((serde_json::from_value(pin)?, false))
 }
 
 fn find_file(conn: &Connection, id: &str) -> Result<Option<Attachment>, Error> {

@@ -85,6 +85,7 @@ impl Error {
             Self::InvalidAgentMemory(_) => "invalid_agent_memory",
             Self::NoHomeChat => "no_home_chat",
             Self::MemoryPrivate => "memory_private",
+            Self::ProfileNeedsApproval => "profile_needs_approval",
             Self::DiscussionNotFound(_) => "discussion_not_found",
             Self::ChangeNotVerified(_) => "change_not_verified",
             Self::ChangeTargetNotAvailable => "change_target_not_available",
@@ -381,6 +382,7 @@ impl Error {
             | Self::InvalidAgentMemory(_)
             | Self::NoHomeChat
             | Self::MemoryPrivate
+            | Self::ProfileNeedsApproval
             | Self::AutomationAgentInUse(_)
             | Self::AutomationRun(_)
             | Self::AutomationRunAutomationDeleted

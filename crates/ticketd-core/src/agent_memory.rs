@@ -12,6 +12,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::chats::addressing::ParticipantKey;
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 use crate::{Error, SyncRecord, SyncValue, Workspace};
 
@@ -360,14 +361,18 @@ impl Workspace {
         })
     }
 
-    /// The offer an Agent makes from its own Home Chat. The person decides.
+    /// The offer an Agent makes from a Home Chat, for itself: a guest in another Agent's
+    /// Home offers its own. The person decides.
     pub fn suggest_home_chat_memory(
         &mut self,
         chat_id: &str,
         new: NewAgentMemory,
     ) -> Result<AgentMemory, Error> {
-        let agent_id = self.home_chat_agent(chat_id)?.ok_or(Error::NoHomeChat)?;
-        self.suggest_agent_memory(&agent_id, new)
+        let home = self.home_chat_agent(chat_id)?.ok_or(Error::NoHomeChat)?;
+        let answering = self
+            .chat_participant(chat_id)?
+            .map(|participant| ParticipantKey::parse(&participant).agent_id.to_owned());
+        self.suggest_agent_memory(answering.as_deref().unwrap_or(&home), new)
     }
 
     pub fn accept_agent_memory_suggestion(&mut self, id: &str) -> Result<AgentMemory, Error> {
