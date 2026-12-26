@@ -2170,8 +2170,11 @@ impl Workspace {
             )
             .optional()?;
         let mut version = current.map(str::to_owned);
+        // Whether `sync_files` already keeps `value` as this version of the file.
+        let mut kept = false;
         let mut value: T = match (&version, cached) {
             (Some(current), Some((Some(seen), Some(content)))) if *current == seen => {
+                kept = true;
                 read_shared(content.as_bytes(), format)?
             }
             (Some(current), _) => match fetch(current)? {
@@ -2209,11 +2212,15 @@ impl Workspace {
                         };
                         version = current.map(|file| file.version).filter(|_| read.is_some());
                         value = read.unwrap_or_default();
+                        kept = false;
                         continue;
                     }
                     Err(error) => return Err(error.into()),
                 }
                 text
+            } else if kept {
+                // The Attachment manifest is megabytes, and most runs change nothing in it.
+                return Ok(value);
             } else {
                 write_shared(id, &value)?.1
             };
