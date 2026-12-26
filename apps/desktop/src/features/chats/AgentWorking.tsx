@@ -18,7 +18,9 @@ export function AgentWorking({
     <div className="agent-working">
       <AgentFace agent={profile} size={20} />
       <span role="status">{profile.name} is working</span>
-      {profile.handle && <span>@{profile.handle}</span>}
+      {profile.handle && (
+        <span className="agent-working-handle">@{profile.handle}</span>
+      )}
       <Spinner size={16} />
       {onStop && (
         <Button type="button" variant="ghost" size="control" onClick={onStop}>

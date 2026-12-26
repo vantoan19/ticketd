@@ -54,6 +54,7 @@ export function useAgentProfile(agent: { id: string; name: string }) {
     id: agent.id,
     name: saved?.name ?? agent.name,
     handle: saved?.handle,
+    description: saved?.description,
     avatar: saved?.avatar ?? "",
   };
 }
