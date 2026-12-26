@@ -13,12 +13,12 @@ export function PadMenuRows({
   return (
     <>
       <Item onSelect={onOpen}>
-        <DesktopIcon name="ArrowUpRight" />
+        <DesktopIcon name="ArrowUpRight" size={14} />
         Open
       </Item>
       <Separator />
       <Item onSelect={onCopy}>
-        <DesktopIcon name="Link2" />
+        <DesktopIcon name="Link2" size={14} />
         Copy link
       </Item>
     </>

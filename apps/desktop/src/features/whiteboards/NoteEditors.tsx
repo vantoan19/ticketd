@@ -111,24 +111,27 @@ function Picture({
   name,
   className,
   remove,
+  alt,
   onRemove,
 }: {
   uri: string;
   name: string;
   className: string;
   remove: string;
+  /** For a picture without a name of its own. */
+  alt: string;
   onRemove: () => void;
 }) {
   const { url } = useInlineImage(uri);
   return (
     <span className={className}>
       {url ? (
-        <img src={url} alt={name || "Image to add"} />
+        <img src={url} alt={name || alt} />
       ) : (
         <span>{name}</span>
       )}
       <button type="button" aria-label={remove} onClick={onRemove}>
-        <DesktopIcon name="X" size={12} />
+        <DesktopIcon name="X" size={className === "wb-pic" ? 14 : 12} />
       </button>
     </span>
   );
@@ -170,6 +173,7 @@ export function Sheet({
           className="wb-pic"
           {...picture}
           remove="Remove picture"
+          alt="Picture to add"
           onRemove={() => writing.change({ picture: null })}
         />
       )}
@@ -201,6 +205,7 @@ export function BoardField({
           className="wb-thumb"
           {...picture}
           remove="Remove image"
+          alt="Image to add"
           onRemove={() => writing.change({ picture: null })}
         />
       )}

@@ -34,7 +34,11 @@ fn create_note(body: String, request_id: String) -> Result<Note, BridgeFailure> 
 }
 
 #[tauri::command]
-fn set_note_withdrawn(id: String, withdrawn: bool, request_id: String) -> Result<(), BridgeFailure> {
+fn set_note_withdrawn(
+    id: String,
+    withdrawn: bool,
+    request_id: String,
+) -> Result<(), BridgeFailure> {
     open_workspace()
         .and_then(|mut w| {
             w.write(

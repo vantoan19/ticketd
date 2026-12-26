@@ -520,7 +520,7 @@ function Page({ board, onBoard, active, target }: Props) {
                   <>
                     <div className="wb-label">
                       <h2>Scratchpad</h2>
-                      {notes.value && <Count>{list.length}</Count>}
+                      {list.length > 0 && <Count>{list.length}</Count>}
                       <span className="wb-fill" />
                       <DropdownMenu>
                         <span className="wb-pad-more">
@@ -533,7 +533,7 @@ function Page({ board, onBoard, active, target }: Props) {
                             </IconButton>
                           </DropdownMenuTrigger>
                         </span>
-                        <DropdownMenuContent align="end">
+                        <DropdownMenuContent align="end" className="w-64">
                           <PadMenuRows
                             onOpen={() => openBoard()}
                             onCopy={copyLink}
@@ -559,7 +559,7 @@ function Page({ board, onBoard, active, target }: Props) {
                   {boards.value?.length === 1 && (
                     <div className="wb-none">
                       <EmptyState
-                        icon={<DesktopIcon name="Whiteboard" />}
+                        icon={<DesktopIcon name="Whiteboard" size={20} />}
                         title="Give an idea its own board"
                         description="Group notes, connect them and think them through in Chat."
                       />
@@ -654,14 +654,14 @@ function BoardActions({
             <DesktopIcon name="MoreHorizontal" />
           </IconButton>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+        <DropdownMenuContent align="end" className="w-64">
           <DropdownMenuItem onSelect={onSelectAll}>
-            <DesktopIcon name="TextSelection" />
+            <DesktopIcon name="SquareMousePointer" size={14} />
             Select all
             <DropdownMenuShortcut>⌘A</DropdownMenuShortcut>
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={onCopyLink}>
-            <DesktopIcon name="Link2" />
+            <DesktopIcon name="Link2" size={14} />
             Copy link
           </DropdownMenuItem>
         </DropdownMenuContent>

@@ -140,7 +140,7 @@ ticketd organizes workable outcomes and their supporting context.
 | document   | document of     | Has document    | Document of               |
 | spec       | spec of         | Has spec        | Spec of                   |
 
-**Board**: A canvas that holds notes. **Scratchpad** is the one board every Workspace always has; a second one cannot be made.
+**Board**: A canvas that holds notes. **Scratchpad** is the one board every Workspace always has; a second one cannot be made, renamed or moved to Trash.
 
 **Note** (Whiteboards): A short piece of Markdown, with text or a picture, that lies on exactly one board. Not a Document or an Activity.
 

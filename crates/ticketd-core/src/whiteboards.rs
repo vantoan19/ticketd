@@ -24,11 +24,11 @@ const ROW: i64 = 112;
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
     migrations: &[
-    Migration {
-        id: "whiteboards.create",
-        requires: &[],
-        apply: |transaction| {
-            transaction.execute_batch(
+        Migration {
+            id: "whiteboards.create",
+            requires: &[],
+            apply: |transaction| {
+                transaction.execute_batch(
                 "CREATE TABLE boards (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, created_at TEXT NOT NULL);
                  CREATE TABLE notes (
                      id TEXT PRIMARY KEY NOT NULL,
@@ -44,26 +44,27 @@ pub(crate) const STORAGE: Storage = Storage {
                  INSERT INTO boards (id, name, created_at)
                  VALUES ('6b0b1d5e-93a4-4b5f-9a0e-2f4f3f0c7a11', 'Scratchpad', '2026-12-26T00:00:00.000Z');",
             )?;
-            // After the seed: every desktop makes its own Scratchpad, so it is not a change.
-            crate::sync::migrate_capture(transaction)
+                // After the seed: every desktop makes its own Scratchpad, so it is not a change.
+                crate::sync::migrate_capture(transaction)
+            },
+            tables: &[
+                Table::omitted("boards", "export of Whiteboards comes later", Moves),
+                Table::omitted("notes", "export of Whiteboards comes later", Moves),
+            ],
         },
-        tables: &[
-            Table::omitted("boards", "export of Whiteboards comes later", Moves),
-            Table::omitted("notes", "export of Whiteboards comes later", Moves),
-        ],
-    },
-    // Both are flags, not deletions: sync carries records, never their removal.
-    Migration {
-        id: "whiteboards.hide",
-        requires: &["whiteboards.create"],
-        apply: |transaction| {
-            Ok(transaction.execute_batch(
-                "ALTER TABLE boards ADD COLUMN trashed INTEGER NOT NULL DEFAULT 0;
+        // Both are flags, not deletions: sync carries records, never their removal.
+        Migration {
+            id: "whiteboards.hide",
+            requires: &["whiteboards.create"],
+            apply: |transaction| {
+                Ok(transaction.execute_batch(
+                    "ALTER TABLE boards ADD COLUMN trashed INTEGER NOT NULL DEFAULT 0;
                  ALTER TABLE notes ADD COLUMN withdrawn INTEGER NOT NULL DEFAULT 0;",
-            )?)
+                )?)
+            },
+            tables: &[],
         },
-        tables: &[],
-    }],
+    ],
 };
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -210,12 +211,10 @@ fn on_top(taken: &[Bounds], height: i64) -> (i64, i64) {
 impl Workspace {
     /// Every board, Scratchpad first, then by age.
     pub fn boards(&self) -> Result<Vec<Board>, Error> {
-        let mut statement = self
-            .connection
-            .prepare(
-                "SELECT id, name, created_at FROM boards WHERE NOT trashed
+        let mut statement = self.connection.prepare(
+            "SELECT id, name, created_at FROM boards WHERE NOT trashed
                  ORDER BY id != ?1, created_at, id",
-            )?;
+        )?;
         Ok(statement
             .query_map([SCRATCHPAD_BOARD_ID], |row| {
                 Ok(Board {

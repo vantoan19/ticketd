@@ -7,6 +7,9 @@
   height: 100%;
 }
 /* The design's spacing for the header's count and primary button. */
+.wb-pane .ui-pane-header {
+  gap: 2px;
+}
 .wb-pane .ui-pane-header .ui-count {
   margin-left: 2px;
 }
@@ -31,8 +34,8 @@
     background: var(--hover);
   }
   .wb-pane .ui-pane-header .wb-new > button svg {
-    width: 16px;
-    height: 16px;
+    width: 16px !important;
+    height: 16px !important;
   }
 }
 .wb-body {
@@ -225,6 +228,9 @@
 }
 .wb-sheet textarea {
   flex: 1 1 auto;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
   width: 100%;
   min-height: 28px;
   overflow: auto;
@@ -239,7 +245,7 @@
   letter-spacing: var(--text-ticket-title-tracking);
 }
 .wb-sheet textarea::placeholder {
-  color: var(--muted-foreground);
+  color: var(--placeholder);
   white-space: pre;
 }
 .wb-pic {
@@ -274,11 +280,14 @@
   justify-content: space-between;
   margin: 10px -10px 0 -8px;
 }
-.wb-foot .ui-button[data-icon-action],
-.wb-field .ui-button[data-icon-action] {
+.wb-foot .ui-button[data-icon-action] {
   color: var(--muted-foreground);
 }
+.wb-field .ui-button[data-icon-action] {
+  color: var(--icon-foreground);
+}
 .wb-add > .ui-button {
+  box-shadow: none;
   gap: 8px;
   padding: 0 12px;
   font-size: var(--text-ui);
@@ -290,8 +299,10 @@
   color: var(--disabled-foreground);
   opacity: 1;
 }
-.wb-add kbd,
-.wb-selection kbd {
+.wb-add > .ui-button:disabled kbd {
+  color: inherit;
+}
+.wb-add kbd {
   color: color-mix(in srgb, currentColor 75%, transparent);
   font-family: inherit;
   font-size: var(--text-caption);
@@ -352,6 +363,9 @@
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
   font-weight: 500;
+}
+.wb-none [data-slot="empty-state"] {
+  padding-top: 88px;
 }
 .wb-over {
   position: relative;
@@ -455,12 +469,16 @@
   height: 16px;
   margin: 0 2px;
 }
-.wb-selection .ui-button {
+.wb-float.wb-selection .ui-button {
   color: var(--muted-foreground);
 }
-.wb-selection .ui-button svg {
-  width: 14px;
-  height: 14px;
+.wb-selection kbd {
+  color: var(--disabled-foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
 }
 .wb-selection > .ui-button:first-child {
   gap: 6px;
@@ -525,6 +543,9 @@
 }
 .wb-field textarea {
   flex: 1;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
   min-width: 0;
   min-height: 20px;
   max-height: 120px;
@@ -539,7 +560,7 @@
   line-height: var(--text-row-line);
 }
 .wb-field textarea::placeholder {
-  color: var(--muted-foreground);
+  color: var(--placeholder);
 }
 .wb-thumb {
   position: relative;
@@ -597,13 +618,45 @@
 }
 
 /* The board's header: a way back, the name, and its actions. */
-.wb-pane[data-view="board"] .ui-pane-header {
-  gap: 2px;
+@media (min-width: 601px) {
+  .wb-pane[data-view="board"] .ui-pane-header[data-leading] {
+    padding-inline-start: 16px;
+  }
+  .wb-pane .ui-return-crumb > .ui-button {
+    gap: 8px;
+    margin-left: -8px;
+    padding: 0 8px;
+  }
 }
-.wb-pane[data-view="board"] .ui-pane-header .ui-count {
-  margin-left: 2px;
+/* The design's narrow header: 8px at the ends and 4px between controls. */
+@media (max-width: 600px) {
+  .wb-pane .ui-pane-header {
+    gap: 4px;
+    padding-inline: 8px;
+  }
+  .wb-pane .ui-pane-header-actions {
+    gap: 4px;
+  }
+  .wb-pane[data-view="gallery"] .ui-pane-header-title {
+    margin-left: 4px;
+  }
+  .wb-pane[data-view="gallery"] .ui-pane-header .ui-count {
+    margin-left: 4px;
+  }
+}
+.wb-pane .ui-return-crumb > .ui-button {
+  color: var(--muted-foreground);
+}
+.wb-pane .ui-return-crumb > span[aria-hidden] {
+  margin: 0 6px 0 0;
+}
+.wb-start-chat {
+  display: inline-flex;
+  margin-right: 6px;
 }
 .wb-start-chat > .ui-button {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--input);
   gap: 8px;
   padding: 0 13px;
   font-size: var(--text-ui);

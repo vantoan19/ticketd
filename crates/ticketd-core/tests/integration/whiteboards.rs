@@ -233,7 +233,12 @@ fn a_note_taken_back_is_gone_on_both_desktops_and_can_come_back() {
         .unwrap();
     settle(&mut devices);
     for workspace in &devices.workspaces {
-        assert!(workspace.board_notes(SCRATCHPAD_BOARD_ID).unwrap().is_empty());
+        assert!(
+            workspace
+                .board_notes(SCRATCHPAD_BOARD_ID)
+                .unwrap()
+                .is_empty()
+        );
         assert!(matches!(
             workspace.show_note(&note.id),
             Err(Error::NoteNotFound(_))

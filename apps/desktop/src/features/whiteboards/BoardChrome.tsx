@@ -263,20 +263,20 @@ function SelectionBar({
         <i className="wb-swatch" data-color={color ?? undefined} />
       </IconButton>
       <IconButton {...size} label="Tags" shortcut="T">
-        <DesktopIcon name="Tag" />
+        <DesktopIcon name="Tag" size={14} />
       </IconButton>
       {count === 2 && (
         <IconButton {...size} label="Connect">
-          <DesktopIcon name="Spline" />
+          <DesktopIcon name="Spline" size={14} />
         </IconButton>
       )}
       {count > 1 && (
         <IconButton {...size} label="Group" shortcut={["Mod", "G"]}>
-          <DesktopIcon name="Group" />
+          <DesktopIcon name="Group" size={14} />
         </IconButton>
       )}
       <IconButton {...size} label="More actions" tooltipLabel="More">
-        <DesktopIcon name="MoreHorizontal" />
+        <DesktopIcon name="MoreHorizontal" size={14} />
       </IconButton>
     </div>
   );
