@@ -260,9 +260,18 @@ export async function hydrateWorkspaceGraph(
   );
   const orderedNodes: WorkspaceGraph["nodes"] = [];
   const emitted = new Set<string>();
+  const structuralPlanIds = new Set(
+    previous.structuralPlans.map((plan) => plan.id),
+  );
+  const keepPlanNodes = !request.kind || request.kind === "plan";
   for (const node of previous.nodes) {
-    const refreshed = nodes.get(node.id);
+    const refreshed =
+      nodes.get(node.id) ??
+      (keepPlanNodes && node.kind === "plan" && structuralPlanIds.has(node.id)
+        ? node
+        : undefined);
     if (refreshed) {
+      nodes.set(node.id, refreshed);
       orderedNodes.push(refreshed);
       emitted.add(node.id);
     }
