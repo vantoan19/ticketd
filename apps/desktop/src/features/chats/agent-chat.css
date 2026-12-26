@@ -123,6 +123,12 @@
   background: var(--hover);
   color: var(--foreground);
 }
+.agent-exchange[open] > summary:hover {
+  background: var(--accent);
+}
+.agent-asked-reply > summary:hover {
+  background: var(--hover);
+}
 .agent-exchange[open] > summary > svg:last-child {
   margin-inline-start: auto;
 }
@@ -518,6 +524,7 @@
   max-width: 100%;
   margin: 0;
   overflow-wrap: anywhere;
+  text-align: center;
   font-size: var(--text-hero);
   font-weight: 400;
   line-height: var(--text-hero-line);
@@ -546,6 +553,9 @@
   padding: 4px 8px;
   background: var(--hover);
   color: var(--foreground);
+}
+.agent-intro .agent-starts > button:hover {
+  background: var(--accent);
 }
 .agent-intro .agent-starts > button svg {
   color: var(--icon-foreground);
@@ -691,7 +701,8 @@ form.chat-composer[data-home] .chat-composer-field textarea {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.agent-working > span[role="status"] {
+.agent-working > span[role="status"],
+.agent-working-handle {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -759,7 +770,19 @@ form.chat-composer[data-home] .chat-composer-field textarea {
   padding: 0 6px 0 0;
 }
 .agent-home-head button {
+  flex-shrink: 1;
+  min-width: 0;
   padding-inline: 6px;
+}
+/* A long name or handle is cut, not laid over the header's actions. */
+.detail-title-group:has(> .agent-home-head),
+.agent-home-head .agent-crumb-now {
+  min-width: 0;
+}
+.agent-home-head .agent-handle {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .agent-intro > small {
   line-height: var(--text-ui-line);
