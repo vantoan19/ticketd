@@ -1,0 +1,158 @@
+import { failureText } from "@/lib/api/describe-failure";
+import { useMemo, useRef, useState } from "react";
+import { whiteboardApi, type Note, type NoteChange, type Place } from "./api";
+import type { useUndo } from "./use-undo";
+
+type Patch = Partial<Pick<Note, "body" | "x" | "y" | "width" | "color">>;
+
+const patchOf = ({ body, x, y, width, color }: NoteChange): Patch => ({
+  ...(body !== undefined && { body }),
+  ...(x !== undefined && { x }),
+  ...(y !== undefined && { y }),
+  ...(width !== undefined && { width }),
+  ...(color !== undefined && { color: color || null }),
+});
+
+/** The same fields as `change`, as the note has them now: its way back. */
+function before(change: NoteChange, note: Note): NoteChange {
+  return {
+    id: note.id,
+    ...(change.body !== undefined && { body: note.body, was: change.body }),
+    ...(change.x !== undefined && { x: note.x }),
+    ...(change.y !== undefined && { y: note.y }),
+    ...(change.width !== undefined && { width: note.width }),
+    ...(change.color !== undefined && { color: note.color ?? "" }),
+  };
+}
+
+const differs = (change: NoteChange, note: Note) =>
+  Object.entries(patchOf(change)).some(
+    ([field, value]) => note[field as keyof Patch] !== value,
+  );
+
+/**
+ * One board's notes as the person sees them: a change shows at once, is saved in
+ * the order it was made, and becomes one step to undo.
+ */
+export function useBoardNotes({
+  notes,
+  undo,
+  wrote,
+  fail,
+}: {
+  notes: readonly Note[];
+  undo: ReturnType<typeof useUndo>;
+  wrote: () => Promise<void>;
+  fail: (message: string) => void;
+}) {
+  const [patches, setPatches] = useState<ReadonlyMap<string, Patch>>(new Map());
+  const list = useMemo(
+    () =>
+      patches.size
+        ? notes.map((note) => {
+            const patch = patches.get(note.id);
+            return patch ? { ...note, ...patch } : note;
+          })
+        : notes,
+    [notes, patches],
+  );
+  const queue = useRef(Promise.resolve());
+  const pending = useRef(new Map<string, number>());
+
+  /** Shown at once; nothing is saved. A drag shows its way with this. */
+  const show = (changes: readonly NoteChange[]) =>
+    setPatches((now) => {
+      const next = new Map(now);
+      for (const change of changes)
+        next.set(change.id, { ...next.get(change.id), ...patchOf(change) });
+      return next;
+    });
+  const forget = (ids: readonly string[]) =>
+    setPatches((now) => {
+      const next = new Map(now);
+      for (const id of ids) next.delete(id);
+      return next;
+    });
+
+  /**
+   * Save `changes` as one step. `saved` is how the notes were before anything
+   * was shown, when a drag has shown them elsewhere since.
+   */
+  const commit = (
+    changes: readonly NoteChange[],
+    saved: readonly Note[] = list,
+    refused?: (error: unknown) => boolean,
+  ) => {
+    const found = new Map(saved.map((note) => [note.id, note]));
+    const real = changes.filter((change) => {
+      const note = found.get(change.id);
+      return note && differs(change, note);
+    });
+    const ids = changes.map((change) => change.id);
+    if (!real.length) return forget(ids);
+    show(real);
+    const step = {
+      kind: "change" as const,
+      before: real.map((change) => before(change, found.get(change.id)!)),
+      after: [...real],
+    };
+    for (const id of ids)
+      pending.current.set(id, (pending.current.get(id) ?? 0) + 1);
+    queue.current = queue.current.then(async () => {
+      try {
+        await whiteboardApi.change([...real]);
+        undo.did(step, found.get(real[0]!.id)!.board_id);
+        await wrote();
+      } catch (error) {
+        if (!refused?.(error)) fail(failureText(error, "change the note"));
+      }
+      const done = ids.filter((id) => {
+        const left = pending.current.get(id)! - 1;
+        pending.current.set(id, left);
+        return !left;
+      });
+      if (done.length) forget(done);
+    });
+  };
+
+  /** A new note, as one step to undo. */
+  const add = async (boardId: string, body: string, place: Place) => {
+    try {
+      const note = await whiteboardApi.add(boardId, body, place);
+      undo.did({ kind: "add", noteIds: [note.id] }, boardId);
+      await wrote();
+      return note;
+    } catch (error) {
+      fail(failureText(error, "add the note"));
+      return null;
+    }
+  };
+
+  const duplicate = async (ids: string[]) => {
+    try {
+      const copies = await whiteboardApi.duplicate(ids);
+      undo.did(
+        { kind: "add", noteIds: copies.map((note) => note.id) },
+        copies[0]?.board_id,
+      );
+      await wrote();
+      return copies;
+    } catch (error) {
+      fail(failureText(error, "duplicate the notes"));
+      return [];
+    }
+  };
+
+  /** A note left empty leaves its board. */
+  const remove = async (note: Note) => {
+    try {
+      await whiteboardApi.setWithdrawn(note.id, true);
+      undo.did({ kind: "remove", noteIds: [note.id] }, note.board_id);
+      await wrote();
+    } catch (error) {
+      fail(failureText(error, "remove the empty note"));
+    }
+  };
+
+  return { list, show, commit, add, duplicate, remove };
+}

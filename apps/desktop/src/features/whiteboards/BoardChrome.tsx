@@ -1,4 +1,11 @@
+import { chord, chordKeys } from "./chord";
 import { useLayoutEffect, useRef, useState } from "react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { NoteMenuRows, type NoteActions } from "./BoardMenus";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -6,6 +13,19 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { EmptyState } from "@/components/ui/empty-state";
 import type { Note } from "./api";
 import { bounds, ZOOM, type Box, type Size, type View } from "./board-view";
+
+export type Tool = "select" | "hand" | "note";
+
+/** The design's order; "" is no color. */
+const COLORS = [
+  ["", "No color"],
+  ["red", "Red"],
+  ["orange", "Orange"],
+  ["yellow", "Yellow"],
+  ["green", "Green"],
+  ["teal", "Teal"],
+  ["purple", "Purple"],
+] as const;
 
 /** Everything that floats over an open board. */
 export function BoardChrome({
@@ -22,9 +42,14 @@ export function BoardChrome({
   view,
   size,
   field,
+  coloring,
+  onColoring,
+  onColor,
+  actions,
+  quiet,
 }: {
-  tool: "select" | "hand";
-  onTool: (tool: "select" | "hand") => void;
+  tool: Tool;
+  onTool: (tool: Tool) => void;
   undo: {
     canUndo: boolean;
     canRedo: boolean;
@@ -40,8 +65,15 @@ export function BoardChrome({
   boxes: (notes: readonly Note[]) => Box[];
   view: View;
   size: Size;
-  /** The field at the bottom, on the boards that have one. */
+  /** The field at the bottom. */
   field: React.ReactNode;
+  /** The bar over the selection shows the colors instead of its actions. */
+  coloring: boolean;
+  onColoring: (coloring: boolean) => void;
+  onColor: (color: string) => void;
+  actions: NoteActions;
+  /** Nothing floats over the selection while a note is being written. */
+  quiet: boolean;
 }) {
   return (
     <>
@@ -49,7 +81,7 @@ export function BoardChrome({
         <div className="wb-void">
           <EmptyState
             anchor="center"
-            icon={<DesktopIcon name="Note" />}
+            icon={<DesktopIcon name="Note" size={20} />}
             title="Write the first note"
             description="Or start a Chat and see where it goes."
           />
@@ -67,10 +99,18 @@ export function BoardChrome({
       <div className="wb-dock" data-tight={size.w < 900 || undefined}>
         {field}
       </div>
-      {tool === "select" && selected.length > 0 && (
+      {tool === "select" && !quiet && selected.length > 0 && (
         <SelectionBar
           count={selected.length}
-          color={selected[0]!.color}
+          color={
+            selected.every((note) => note.color === selected[0]!.color)
+              ? selected[0]!.color
+              : null
+          }
+          coloring={coloring}
+          onColoring={onColoring}
+          onColor={onColor}
+          actions={actions}
           {...over(bounds(boxes(selected)), view, size)}
         />
       )}
@@ -103,8 +143,8 @@ function ToolRail({
   onUndo,
   onRedo,
 }: {
-  tool: "select" | "hand";
-  onTool: (tool: "select" | "hand") => void;
+  tool: Tool;
+  onTool: (tool: Tool) => void;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -137,20 +177,26 @@ function ToolRail({
         <DesktopIcon name="Hand" />
       </IconButton>
       <hr />
-      <IconButton {...side} label="Note" shortcut="N">
+      <IconButton
+        {...side}
+        label="Note"
+        shortcut="N"
+        aria-pressed={tool === "note"}
+        onClick={() => onTool("note")}
+      >
         <DesktopIcon name="Note" />
       </IconButton>
       <IconButton {...side} label="Connect" shortcut="L">
         <DesktopIcon name="Spline" />
       </IconButton>
-      <IconButton {...side} label="Group" shortcut={["Mod", "G"]}>
+      <IconButton {...side} label="Group" shortcut={chordKeys("G")}>
         <DesktopIcon name="Group" />
       </IconButton>
       <hr />
       <IconButton
         {...side}
         label="Undo"
-        shortcut={["Mod", "Z"]}
+        shortcut={chordKeys("Z")}
         disabled={!canUndo}
         onClick={onUndo}
       >
@@ -159,7 +205,7 @@ function ToolRail({
       <IconButton
         {...side}
         label="Redo"
-        shortcut={["Mod", "Shift", "Z"]}
+        shortcut={chordKeys("Z", true)}
         disabled={!canRedo}
         onClick={onRedo}
       >
@@ -227,12 +273,20 @@ function ZoomBar({
 function SelectionBar({
   count,
   color,
+  coloring,
+  onColoring,
+  onColor,
+  actions,
   middle,
   y,
   width,
 }: {
   count: number;
   color: string | null;
+  coloring: boolean;
+  onColoring: (coloring: boolean) => void;
+  onColor: (color: string) => void;
+  actions: NoteActions;
   middle: number;
   y: number;
   width: number;
@@ -243,7 +297,7 @@ function SelectionBar({
   useLayoutEffect(() => {
     const half = (bar.current?.offsetWidth ?? 0) / 2;
     setX(Math.max(half + 56, Math.min(middle, width - half - 8)));
-  }, [middle, width, count]);
+  }, [middle, width, count, coloring]);
   const size = { size: "icon-compact" } as const;
   return (
     <div
@@ -253,31 +307,54 @@ function SelectionBar({
       aria-label="Selected notes"
       style={{ left: x, top: y }}
     >
-      <Button variant="ghost" size="compact">
-        <DesktopIcon name="MessageSquarePlus" size={14} />
-        {count === 1 ? "Add to chat" : `Add ${count} to chat`}
-        <kbd>⌘L</kbd>
-      </Button>
-      <hr />
-      <IconButton {...size} label="Color">
-        <i className="wb-swatch" data-color={color ?? undefined} />
-      </IconButton>
-      <IconButton {...size} label="Tags" shortcut="T">
-        <DesktopIcon name="Tag" size={14} />
-      </IconButton>
-      {count === 2 && (
-        <IconButton {...size} label="Connect">
-          <DesktopIcon name="Spline" size={14} />
-        </IconButton>
+      {coloring ? (
+        COLORS.map(([value, name]) => (
+          <IconButton
+            {...size}
+            key={name}
+            label={name}
+            aria-pressed={value === (color ?? "")}
+            onClick={() => onColor(value)}
+          >
+            <i className="wb-swatch" data-color={value || undefined} />
+          </IconButton>
+        ))
+      ) : (
+        <>
+          <Button variant="ghost" size="compact">
+            <DesktopIcon name="MessageSquarePlus" size={14} />
+            {count === 1 ? "Add to chat" : `Add ${count} to chat`}
+            <kbd>{chord("L")}</kbd>
+          </Button>
+          <hr />
+          <IconButton {...size} label="Color" onClick={() => onColoring(true)}>
+            <i className="wb-swatch" data-color={color ?? undefined} />
+          </IconButton>
+          <IconButton {...size} label="Tags" shortcut="T">
+            <DesktopIcon name="Tag" size={14} />
+          </IconButton>
+          {count === 2 && (
+            <IconButton {...size} label="Connect">
+              <DesktopIcon name="Spline" size={14} />
+            </IconButton>
+          )}
+          {count > 1 && (
+            <IconButton {...size} label="Group" shortcut={chordKeys("G")}>
+              <DesktopIcon name="Group" size={14} />
+            </IconButton>
+          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <IconButton {...size} label="More actions" tooltipLabel="More">
+                <DesktopIcon name="MoreHorizontal" size={14} />
+              </IconButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-64">
+              <NoteMenuRows one={count === 1} full={false} actions={actions} />
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </>
       )}
-      {count > 1 && (
-        <IconButton {...size} label="Group" shortcut={["Mod", "G"]}>
-          <DesktopIcon name="Group" size={14} />
-        </IconButton>
-      )}
-      <IconButton {...size} label="More actions" tooltipLabel="More">
-        <DesktopIcon name="MoreHorizontal" size={14} />
-      </IconButton>
     </div>
   );
 }

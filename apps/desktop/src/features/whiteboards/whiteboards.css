@@ -462,7 +462,7 @@
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
-.wb-selection > .ui-button:first-child {
+.wb-selection > .ui-button:first-child:not([data-icon-action]) {
   gap: 6px;
   padding: 0 10px;
   font-size: var(--text-ui);
@@ -476,22 +476,28 @@
   box-shadow: inset 0 0 0 1px var(--control-boundary);
 }
 .wb-swatch[data-color="red"] {
-  background: var(--tag-red-tint);
+  background: var(--tag-red-mark);
+  box-shadow: none;
 }
 .wb-swatch[data-color="orange"] {
-  background: var(--tag-orange-tint);
+  background: var(--tag-orange-mark);
+  box-shadow: none;
 }
 .wb-swatch[data-color="yellow"] {
-  background: var(--tag-yellow-tint);
+  background: var(--tag-yellow-mark);
+  box-shadow: none;
 }
 .wb-swatch[data-color="green"] {
-  background: var(--tag-green-tint);
+  background: var(--tag-green-mark);
+  box-shadow: none;
 }
 .wb-swatch[data-color="teal"] {
-  background: var(--tag-teal-tint);
+  background: var(--tag-teal-mark);
+  box-shadow: none;
 }
 .wb-swatch[data-color="purple"] {
-  background: var(--tag-purple-tint);
+  background: var(--tag-purple-mark);
+  box-shadow: none;
 }
 .wb-dock {
   position: absolute;
@@ -661,6 +667,11 @@
   .wb-pane .ui-pane-header .wb-new > button svg {
     min-width: 16px;
     min-height: 16px;
+  }
+}
+@media (max-width: 600px) {
+  .wb-pane[data-view="board"] .ui-pane-header .ui-count {
+    margin-left: 4px;
   }
 }
 .wb-pane .ui-return-crumb > .ui-button {
@@ -911,6 +922,239 @@ span.wb-shot {
 .wb-md hr {
   border-top: 1px solid var(--border);
 }
+/*
+ * A named board is a plain ground: no dots, and a note is an outlined card with
+ * no shadow. A colored note's edge takes its color.
+ */
+.wb-pane[data-view="board"] .wb-body[data-plain] .wb-desk {
+  background: var(--background);
+}
+.wb-note[data-color="red"] {
+  --wb-edge: color-mix(in srgb, var(--tag-red-mark) 24%, transparent);
+}
+.wb-note[data-color="orange"] {
+  --wb-edge: color-mix(in srgb, var(--tag-orange-mark) 24%, transparent);
+}
+.wb-note[data-color="yellow"] {
+  --wb-edge: color-mix(in srgb, var(--tag-yellow-mark) 24%, transparent);
+}
+.wb-note[data-color="green"] {
+  --wb-edge: color-mix(in srgb, var(--tag-green-mark) 24%, transparent);
+}
+.wb-note[data-color="teal"] {
+  --wb-edge: color-mix(in srgb, var(--tag-teal-mark) 24%, transparent);
+}
+.wb-note[data-color="purple"] {
+  --wb-edge: color-mix(in srgb, var(--tag-purple-mark) 24%, transparent);
+}
+:is(.wb-body[data-plain], .wb-boards) .wb-note {
+  box-shadow: none;
+}
+.wb-body[data-plain] .wb-note::after {
+  box-shadow: inset 0 0 0 1px var(--wb-edge, var(--input));
+  transition: box-shadow var(--dur-2) var(--ease-out);
+}
+.wb-body[data-plain] .wb-note:hover::after {
+  box-shadow: inset 0 0 0 1px var(--control-boundary);
+}
+.wb-body .wb-note[data-selected]::after {
+  box-shadow: inset 0 0 0 1.5px var(--foreground);
+}
+.wb-canvas .react-flow__node .wb-note[data-editing] {
+  cursor: text;
+  user-select: text;
+}
+.wb-body .wb-note[data-editing]::after {
+  box-shadow: 0 0 0 2px var(--ring);
+}
+.wb-node[data-aimed] .wb-note {
+  outline: 1px solid var(--ring);
+  background-image: linear-gradient(var(--ctx-target), var(--ctx-target));
+}
+/* The note's own ring says where the writing is. */
+.wb-writer .rich-document:focus-visible {
+  outline: none;
+}
+/* An open board is not a record: its menu draws no ring around it. */
+.wb-pane[data-view="board"] .wb-desk[data-ctx-target] {
+  outline: none;
+}
+.wb-pane[data-view="board"] .wb-desk[data-ctx-target]::after {
+  content: none;
+}
+.wb-writer .rich-document {
+  min-height: 20px;
+  padding: 0;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  outline: none;
+}
+
+/* The boards under Scratchpad, each its own layout drawn small. */
+.wb-boards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 24px 12px;
+  padding: 16px 16px 40px;
+}
+.wb-body[data-size="slim"] .wb-boards {
+  grid-template-columns: 1fr;
+  padding: 12px 12px 40px;
+}
+.wb-card {
+  position: relative;
+  min-width: 0;
+}
+.wb-card-open {
+  display: block;
+  width: 100%;
+  border-radius: var(--radius-card);
+  text-align: start;
+}
+.wb-preview {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+.wb-preview::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--input);
+  pointer-events: none;
+}
+.wb-card-open:hover .wb-preview::after {
+  box-shadow: inset 0 0 0 1px var(--control-boundary);
+}
+/* The design rings the preview, not the caption under it. */
+.wb-card-open[data-ctx-target] {
+  outline: none;
+  background-image: none;
+  box-shadow: none;
+}
+.wb-card-open[data-ctx-target] .wb-preview::after {
+  background: var(--ctx-target);
+  box-shadow: inset 0 0 0 1px var(--ring);
+}
+.wb-pn {
+  position: absolute;
+  overflow: hidden;
+  padding: 5px 6px;
+  border-radius: var(--tag-radius);
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--wb-edge, var(--input));
+  font-size: 10px;
+  line-height: 13px;
+}
+.wb-pn[data-color="red"] {
+  --wb-edge: color-mix(in srgb, var(--tag-red-mark) 24%, transparent);
+  background: var(--tag-red-tint);
+}
+.wb-pn[data-color="orange"] {
+  --wb-edge: color-mix(in srgb, var(--tag-orange-mark) 24%, transparent);
+  background: var(--tag-orange-tint);
+}
+.wb-pn[data-color="yellow"] {
+  --wb-edge: color-mix(in srgb, var(--tag-yellow-mark) 24%, transparent);
+  background: var(--tag-yellow-tint);
+}
+.wb-pn[data-color="green"] {
+  --wb-edge: color-mix(in srgb, var(--tag-green-mark) 24%, transparent);
+  background: var(--tag-green-tint);
+}
+.wb-pn[data-color="teal"] {
+  --wb-edge: color-mix(in srgb, var(--tag-teal-mark) 24%, transparent);
+  background: var(--tag-teal-tint);
+}
+.wb-pn[data-color="purple"] {
+  --wb-edge: color-mix(in srgb, var(--tag-purple-mark) 24%, transparent);
+  background: var(--tag-purple-tint);
+}
+.wb-pn > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.wb-pn[data-picture] {
+  padding: 0;
+}
+.wb-pn img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.wb-cap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 9px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.wb-cap b {
+  font-weight: 500;
+}
+.wb-cap small {
+  line-height: inherit;
+  color: var(--muted-foreground);
+  font-size: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.wb-card-open:hover .wb-cap b {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.wb-card-more {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  border-radius: var(--radius);
+  background: var(--segmented-thumb);
+  box-shadow: var(--shadow-segmented-thumb);
+  visibility: hidden;
+}
+.wb-card:is(:hover, :focus-within) .wb-card-more,
+.wb-card-more:has([aria-expanded="true"]) {
+  visibility: visible;
+}
+/* Where a card's notes are drawn once to learn their heights. */
+.wb-measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+.wb-measure > div {
+  position: relative;
+  width: 560px;
+}
+
+/* The board's name, being changed where it is read. */
+.wb-name {
+  width: 240px;
+  height: 28px;
+  margin-left: -8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 500;
+  outline: var(--focus-field-outline-width) solid var(--ring);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .wb-note {
     transition: none;
