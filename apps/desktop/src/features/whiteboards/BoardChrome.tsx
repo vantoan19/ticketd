@@ -1,3 +1,4 @@
+import { chord, chordKeys } from "./chord";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
   DropdownMenu,
@@ -80,7 +81,7 @@ export function BoardChrome({
         <div className="wb-void">
           <EmptyState
             anchor="center"
-            icon={<DesktopIcon name="Note" />}
+            icon={<DesktopIcon name="Note" size={20} />}
             title="Write the first note"
             description="Or start a Chat and see where it goes."
           />
@@ -188,14 +189,14 @@ function ToolRail({
       <IconButton {...side} label="Connect" shortcut="L">
         <DesktopIcon name="Spline" />
       </IconButton>
-      <IconButton {...side} label="Group" shortcut={["Mod", "G"]}>
+      <IconButton {...side} label="Group" shortcut={chordKeys("G")}>
         <DesktopIcon name="Group" />
       </IconButton>
       <hr />
       <IconButton
         {...side}
         label="Undo"
-        shortcut={["Mod", "Z"]}
+        shortcut={chordKeys("Z")}
         disabled={!canUndo}
         onClick={onUndo}
       >
@@ -204,7 +205,7 @@ function ToolRail({
       <IconButton
         {...side}
         label="Redo"
-        shortcut={["Mod", "Shift", "Z"]}
+        shortcut={chordKeys("Z", true)}
         disabled={!canRedo}
         onClick={onRedo}
       >
@@ -292,8 +293,6 @@ function SelectionBar({
 }) {
   const bar = useRef<HTMLDivElement>(null);
   const [x, setX] = useState(middle);
-  // The colors take the bar's own width, so it does not jump.
-  const [wide, setWide] = useState(0);
   // Centred on the selection, but never past an edge or under the tools.
   useLayoutEffect(() => {
     const half = (bar.current?.offsetWidth ?? 0) / 2;
@@ -306,7 +305,7 @@ function SelectionBar({
       className="wb-float wb-selection"
       role="toolbar"
       aria-label="Selected notes"
-      style={{ left: x, top: y, ...(coloring && { minWidth: wide }) }}
+      style={{ left: x, top: y }}
     >
       {coloring ? (
         COLORS.map(([value, name]) => (
@@ -325,17 +324,10 @@ function SelectionBar({
           <Button variant="ghost" size="compact">
             <DesktopIcon name="MessageSquarePlus" size={14} />
             {count === 1 ? "Add to chat" : `Add ${count} to chat`}
-            <kbd>⌘L</kbd>
+            <kbd>{chord("L")}</kbd>
           </Button>
           <hr />
-          <IconButton
-            {...size}
-            label="Color"
-            onClick={() => {
-              setWide(bar.current?.offsetWidth ?? 0);
-              onColoring(true);
-            }}
-          >
+          <IconButton {...size} label="Color" onClick={() => onColoring(true)}>
             <i className="wb-swatch" data-color={color ?? undefined} />
           </IconButton>
           <IconButton {...size} label="Tags" shortcut="T">
@@ -347,7 +339,7 @@ function SelectionBar({
             </IconButton>
           )}
           {count > 1 && (
-            <IconButton {...size} label="Group" shortcut={["Mod", "G"]}>
+            <IconButton {...size} label="Group" shortcut={chordKeys("G")}>
               <DesktopIcon name="Group" size={14} />
             </IconButton>
           )}

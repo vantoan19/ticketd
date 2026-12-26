@@ -1,3 +1,4 @@
+import { chordKeys } from "./chord";
 import { failureText } from "@/lib/api/describe-failure";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { overlays, typing } from "@/app/use-command-keys";
@@ -679,12 +680,17 @@ function Page({ board, onBoard, active, target }: Props) {
   const failed = [boards, notes].find(
     (state) => state.value === undefined && state.failure,
   );
-  const dots = {
-    "--wb-x": `${shown.x}px`,
-    "--wb-y": `${shown.y}px`,
-    "--wb-z": shown.z,
-    ...(from && { "--wb-from": from }),
-  } as React.CSSProperties;
+  // Where Scratchpad's dots lie. A named board has none, and writing these on
+  // every move would restyle each of its notes.
+  const dots =
+    scratchpad || !open
+      ? ({
+          "--wb-x": `${shown.x}px`,
+          "--wb-y": `${shown.y}px`,
+          "--wb-z": shown.z,
+          ...(from && { "--wb-from": from }),
+        } as React.CSSProperties)
+      : undefined;
   const editing = open ? edit.editing : null;
   // A note that is being written and not yet saved is on the canvas too.
   const drawn =
@@ -742,6 +748,8 @@ function Page({ board, onBoard, active, target }: Props) {
     const id =
       at(event.target as Element) ??
       (event.button === 2 ? undefined : at(document.activeElement));
+    // A menu that moves to stay in the window keeps what it is aimed at.
+    if (menuOpen && !id && event.button !== 2) return;
     setAimed({
       ids: !id ? [] : selection.has(id) ? [...selection] : [id],
       point: point(event),
@@ -789,6 +797,7 @@ function Page({ board, onBoard, active, target }: Props) {
             <ReturnCrumb
               origin="Whiteboards"
               iconOnly={slim}
+              arrowSize={14}
               onReturn={() => onBoard(null)}
             />
           }
@@ -1079,7 +1088,7 @@ function BoardActions({
           </Button>
         </span>
       )}
-      <IconButton label="Find on this board" shortcut={["Mod", "F"]}>
+      <IconButton label="Find on this board" shortcut={chordKeys("F")}>
         <DesktopIcon name="Search" />
       </IconButton>
       <IconButton label="Filter by tag">

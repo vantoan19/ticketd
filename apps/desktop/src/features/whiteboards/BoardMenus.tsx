@@ -1,3 +1,4 @@
+import { chord } from "./chord";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useMenuParts } from "@/components/ui/menu-parts";
 
@@ -58,7 +59,7 @@ export function BoardMenuRows({
       <Item onSelect={onSelectAll}>
         <DesktopIcon name="SquareMousePointer" size={14} />
         Select all
-        <Shortcut>⌘A</Shortcut>
+        <Shortcut>{chord("A")}</Shortcut>
       </Item>
       <Item onSelect={onCopy}>
         <DesktopIcon name="Link2" size={14} />
@@ -114,7 +115,7 @@ export function NoteMenuRows({
       <Item onSelect={actions.duplicate}>
         <DesktopIcon name="CopyPlus" size={14} />
         Duplicate
-        <Shortcut>⌘D</Shortcut>
+        <Shortcut>{chord("D")}</Shortcut>
       </Item>
       {one && (
         <>
@@ -161,12 +162,12 @@ export function CanvasMenuRows({
       <Item onSelect={onPaste}>
         <DesktopIcon name="Clipboard" size={14} />
         Paste as note
-        <Shortcut>⌘V</Shortcut>
+        <Shortcut>{chord("V")}</Shortcut>
       </Item>
       <Item onSelect={onSelectAll}>
         <DesktopIcon name="SquareMousePointer" size={14} />
         Select all
-        <Shortcut>⌘A</Shortcut>
+        <Shortcut>{chord("A")}</Shortcut>
       </Item>
       <Separator />
       <Item onSelect={onZoomIn}>

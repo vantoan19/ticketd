@@ -397,3 +397,23 @@ it("places a note with N and saves it when writing ends", async () => {
   );
   expect(written("add_note")).toEqual([]);
 }, 120_000);
+
+it("keeps each board's own draft", async () => {
+  const user = await openSpring();
+  await user.type(
+    screen.getByRole("textbox", { name: "Add a note" }),
+    "For spring",
+  );
+  await user.click(screen.getByRole("button", { name: "Back to Whiteboards" }));
+  expect(
+    screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Write a note" })
+      .value,
+  ).toBe("");
+  await user.click(
+    screen.getByRole("button", { name: "Spring collection, 2 notes" }),
+  );
+  expect(
+    screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Add a note" })
+      .value,
+  ).toBe("For spring");
+});
