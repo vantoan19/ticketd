@@ -7,7 +7,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
+import { FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
 import {
@@ -21,7 +21,7 @@ import { ArtifactDetails } from "../ArtifactDetails";
 import { ArtifactStage } from "../ArtifactStage";
 import { artifactRead, artifactVersionsRead } from "../artifact-reads";
 import { followsCurrent, typeIcons } from "../artifact-words";
-import { useFetchMissing } from "../use-artifact-write";
+import { useMissingFiles } from "../use-missing-files";
 import { EarlierVersion } from "../history/EarlierVersion";
 import { tellApart } from "../history/history-words";
 import { MemberFile } from "../MemberFile";
@@ -113,7 +113,7 @@ export function ArtifactTabStage({
   const [details, setDetails] = useState(false);
   const [member, setMember] = useState<string | null>(null);
   const place = useRef<ViewerPlace | undefined>(undefined);
-  const missingFiles = useFetchMissing();
+  const missingFiles = useMissingFiles(shown);
 
   const name = shown?.title;
   useEffect(() => {
@@ -163,13 +163,6 @@ export function ArtifactTabStage({
         </IconButton>
       </div>
       {view.failure && <RefreshFailed onRetry={() => void view.retry()} />}
-      {missingFiles.failure && (
-        <FailureAlert
-          size="compact"
-          failure={missingFiles.failure}
-          onRetry={missingFiles.again}
-        />
-      )}
       <EarlierVersion
         view={shown}
         narrow={false}
@@ -197,7 +190,7 @@ export function ArtifactTabStage({
           cover={cover.value?.thumbnail ?? null}
           member={member}
           knownTags={[]}
-          retrying={missingFiles.retrying}
+          missingFiles={missingFiles}
           links={{
             ticket: (reference) => ticket?.(reference),
             plan: (planId) => plan?.(planId),
@@ -207,7 +200,6 @@ export function ArtifactTabStage({
           onMember={setMember}
           onVersion={onVersion}
           onHistory={() => openPage({ choose: true })}
-          onRetry={() => missingFiles.fetch(shown)}
           narrow
           onClose={() => setDetails(false)}
         />

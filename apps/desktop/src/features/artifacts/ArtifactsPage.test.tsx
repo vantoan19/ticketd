@@ -80,7 +80,7 @@ test("a newly saved Artifact leaves the one being read on screen", async () => {
   screen.getByRole("region", { name: "Title a" });
 });
 
-test("Retry on an incomplete version fetches that version's Files", async () => {
+test("Retry on an incomplete version fetches its Files and says which did not come", async () => {
   const asked: unknown[] = [];
   const view = {
     ...artifactView,
@@ -127,4 +127,9 @@ test("Retry on an incomplete version fetches that version's Files", async () => 
   await waitFor(() =>
     expect(asked).toEqual([{ id: view.id, versionId: view.version_id }]),
   );
+  // Said in the details, which cover the page when it is one pane wide.
+  const alert = await screen.findByText(/Sync could not deliver cover\.png\./);
+  expect(alert.closest(".artifacts-details")).not.toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(asked).toHaveLength(2));
 });

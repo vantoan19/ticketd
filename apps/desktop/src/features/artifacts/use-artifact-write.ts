@@ -3,7 +3,6 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
-import { artifacts, type ArtifactView } from "@/lib/api/artifacts";
 import { useWrote } from "@/lib/workspace-reads";
 
 /** A change that adds no version, then the reads that show it. */
@@ -26,22 +25,4 @@ export function useArtifactWrite(action = "save this change") {
   /** Run the change that failed once more. */
   const retry = () => (last ? write(last) : Promise.resolve(false));
   return { write, failure, retry };
-}
-
-/** Retry on an incomplete version: fetch the Files this computer is missing. */
-export function useFetchMissing() {
-  const { write, failure, retry } = useArtifactWrite("get the missing Files");
-  const [retrying, setRetrying] = useState(false);
-  async function track(run: Promise<boolean>) {
-    setRetrying(true);
-    await run;
-    setRetrying(false);
-  }
-  return {
-    retrying,
-    failure,
-    fetch: (view: ArtifactView) =>
-      void track(write(() => artifacts.download(view.id, view.version_id))),
-    again: () => void track(retry()),
-  };
 }
