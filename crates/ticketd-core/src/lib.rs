@@ -660,6 +660,10 @@ pub enum Error {
     EmptyNote,
     #[error("note not found: {0}")]
     NoteNotFound(String),
+    #[error("board not found: {0}")]
+    BoardNotFound(String),
+    #[error("Scratchpad is permanent and cannot be renamed or moved to Trash")]
+    ScratchpadPermanent,
     #[error("a ticket title must be one line; put the rest in the description")]
     TitleNotOneLine,
     #[error("a ticket title must be at most {0} characters; put the rest in the description")]

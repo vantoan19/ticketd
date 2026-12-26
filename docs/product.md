@@ -41,7 +41,8 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
 
 ### Whiteboards
 
-- **Boards and notes:** A note lies on one board and holds text or a picture. Scratchpad is the one permanent board. Whiteboards, under Context in the sidebar (`G` then `W`), shows Scratchpad and its notes.
+- **Boards and notes:** A note lies on one board and holds text or a picture. Scratchpad is the one permanent board. Whiteboards, under Context in the sidebar (`G` then `W`), shows Scratchpad with a blank sheet to write on and its notes. Opening it turns the card into the board without moving a note; the board pans, zooms, fits and selects, and the sheet and the field at its bottom are one unsent draft. Scratchpad cannot be renamed or moved to Trash.
+- **Undo and links:** `⌘Z` takes back the person's own steps in that window; a note taken back is hidden, not deleted, so sync carries it. `ticketd://board/<id>` and `ticketd://note/<id>` open the board, or the board at that note.
 - **Capture:** Quick Capture offers Note, Ticket and Document and opens on Note; a kept draft comes back as the type it was. A note is saved to Scratchpad, in the first free place of three columns, and no other note moves.
 - **Sync:** A board and a note each sync as one file ([ADR 0065](adr/0065-boards-and-notes-are-separate-records.md)). The same text changed on two desktops goes to Needs review; position, width and color never do.
 

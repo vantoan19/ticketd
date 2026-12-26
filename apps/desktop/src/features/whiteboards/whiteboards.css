@@ -20,10 +20,624 @@
   margin-left: 6px;
   padding: 0 12px;
 }
-/* A narrow header keeps "New board" as a plus beside the other icons. */
+.wb-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.wb-gallery {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.wb-pane[data-view="board"] .wb-gallery,
+.wb-body[data-lift="on"] .wb-gallery {
+  overflow: hidden;
+}
+/* Scratchpad's card stays put; what follows slides over it. */
+.wb-pad {
+  position: sticky;
+  top: 0;
+  z-index: 0;
+  flex: none;
+  height: 496px;
+}
+.wb-body[data-size="mid"] .wb-pad {
+  height: 432px;
+}
+.wb-pane[data-view="board"] .wb-pad {
+  height: 100%;
+}
+/* The card's desk and the open board's ground are this one element. */
+.wb-desk {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 0;
+  height: 884px;
+  overflow: hidden;
+  --wb-dots: radial-gradient(
+      circle at 1px 1px,
+      color-mix(in srgb, var(--foreground) 12%, transparent) 1px,
+      transparent 1.4px
+    )
+    calc(var(--wb-x) - 1px) calc(var(--wb-y) + 11px) / calc(24px * var(--wb-z))
+    calc(24px * var(--wb-z));
+  background:
+    linear-gradient(var(--column) 44px, transparent 72px), var(--wb-dots),
+    var(--column);
+}
+.wb-desk[data-ctx-target] {
+  box-shadow: none;
+}
+.wb-desk[data-ctx-target]::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 480px;
+  background: var(--ctx-target);
+  pointer-events: none;
+}
+.wb-pane[data-view="board"] .wb-desk {
+  height: 100%;
+  background: var(--wb-dots), var(--column);
+}
+/* The dots sit below the header on a board, as on the card. */
+.wb-canvas.react-flow {
+  background: transparent;
+  user-select: none;
+}
+.wb-canvas .react-flow__node {
+  text-align: start;
+  cursor: pointer;
+}
+.wb-canvas[data-mode="hand"] .react-flow__node {
+  cursor: inherit;
+}
+.wb-canvas[data-mode="select"] .react-flow__pane {
+  cursor: default;
+}
+.wb-canvas .react-flow__nodesselection {
+  display: none;
+}
+.wb-canvas .react-flow__selection {
+  border: 0;
+  border-radius: var(--tag-radius);
+  background: var(--ctx-target);
+  box-shadow: inset 0 0 0 1px var(--ring);
+}
+.wb-node {
+  position: relative;
+  outline: none;
+}
+.wb-node:focus-visible .wb-note {
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-offset);
+}
+.wb-grip {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  z-index: 1;
+  width: 11px;
+  height: 11px;
+  border-radius: var(--tag-radius);
+  background: var(--background);
+  box-shadow: inset 0 0 0 1.5px var(--foreground);
+  cursor: nwse-resize;
+}
+.wb-label {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 52px;
+  padding: 0 12px 0 16px;
+  pointer-events: none;
+}
+.wb-body[data-size="slim"] .wb-label {
+  padding-left: 12px;
+}
+.wb-label h2 {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  font-weight: 500;
+}
+.wb-label .ui-count {
+  margin-left: 8px;
+}
+.wb-label .ui-button {
+  color: var(--icon-foreground);
+  pointer-events: auto;
+}
+.wb-label .ui-button:hover,
+.wb-label .ui-button[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--foreground) 8%, transparent);
+}
+.wb-pad-more {
+  visibility: hidden;
+}
+.wb-pad:is(:hover, :focus-within) .wb-pad-more,
+.wb-pad-more:has([aria-expanded="true"]) {
+  visibility: visible;
+}
+.wb-fill {
+  flex: 1;
+}
+
+/* The blank sheet, with two more under it. */
+.wb-sheet {
+  --wb-paper: var(--card);
+  --wb-paper-edge: color-mix(in srgb, var(--foreground) 19%, transparent);
+  position: absolute;
+  top: 60px;
+  left: 16px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  width: 252px;
+  min-height: 252px;
+  max-height: 396px;
+  padding: 18px 20px 20px;
+  border-radius: var(--radius-card);
+  background: var(--wb-paper);
+  box-shadow:
+    0 0 0 1px var(--sheet-ring),
+    0 8px 0 -3px color-mix(in srgb, var(--wb-paper), var(--column) 35%),
+    0 8px 0 -2px var(--wb-paper-edge),
+    0 16px 0 -6px color-mix(in srgb, var(--wb-paper), var(--column) 65%),
+    0 16px 0 -5px var(--wb-paper-edge),
+    var(--shadow-pad);
+  cursor: text;
+}
+:is(:root[data-theme="dark"], [data-theme-preview="dark"]) .wb-sheet {
+  --wb-paper: var(--accent);
+}
+.wb-sheet::after,
+.wb-field::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.wb-sheet:focus-within::after,
+.wb-field:focus-within::after {
+  box-shadow: inset 0 0 0 1px var(--control-boundary);
+}
+.wb-sheet textarea {
+  flex: 1 1 auto;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+  width: 100%;
+  min-height: 28px;
+  overflow: auto;
+  resize: none;
+  border: 0;
+  background: transparent;
+  outline: none;
+  scrollbar-width: none;
+  font-size: var(--text-ticket-title-compact);
+  line-height: var(--text-ticket-title-compact-line);
+  font-weight: 500;
+  letter-spacing: var(--text-ticket-title-tracking);
+}
+.wb-sheet textarea::placeholder {
+  color: var(--placeholder);
+  white-space: pre;
+}
+.wb-pic {
+  position: relative;
+  display: block;
+  flex: none;
+  height: 118px;
+  margin-bottom: 12px;
+}
+.wb-pic img {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-segment);
+  object-fit: cover;
+}
+.wb-pic button {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-segment);
+  background: var(--segmented-thumb);
+  box-shadow: var(--shadow-segmented-thumb);
+}
+.wb-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  margin: 10px -10px 0 -8px;
+}
+.wb-foot .ui-button[data-icon-action] {
+  color: var(--muted-foreground);
+}
+.wb-field .ui-button[data-icon-action] {
+  color: var(--icon-foreground);
+}
+.wb-add > .ui-button {
+  box-shadow: none;
+  gap: 8px;
+  padding: 0 12px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+}
+.wb-add > .ui-button:disabled {
+  background: var(--recessed);
+  color: var(--disabled-foreground);
+  opacity: 1;
+}
+.wb-add > .ui-button:disabled kbd {
+  color: inherit;
+}
+.wb-add kbd {
+  color: color-mix(in srgb, currentColor 75%, transparent);
+  font-family: inherit;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+}
+.wb-body[data-size="mid"] .wb-sheet {
+  width: 214px;
+  min-height: 214px;
+  max-height: 334px;
+  padding: 16px;
+}
+.wb-body[data-size="mid"] .wb-sheet textarea {
+  font-size: var(--text-reading-heading);
+  line-height: var(--text-reading-heading-line);
+}
+.wb-body[data-size="mid"] .wb-pic {
+  height: 96px;
+}
+.wb-body[data-size="mid"] .wb-foot {
+  margin-right: -6px;
+  margin-bottom: -2px;
+}
+.wb-body[data-size="slim"] .wb-sheet {
+  top: 52px;
+  right: 12px;
+  left: 12px;
+  width: auto;
+  min-height: 112px;
+  padding: 14px 16px 12px;
+}
+.wb-body[data-size="slim"] .wb-foot {
+  margin: 4px -6px 0 -8px;
+}
+.wb-hint {
+  position: absolute;
+  top: 186px;
+  right: 16px;
+  left: 292px;
+  transform: translateY(-50%);
+  text-align: center;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+.wb-body[data-size="mid"] .wb-hint {
+  top: 167px;
+  left: 254px;
+}
+.wb-body[data-size="slim"] .wb-hint {
+  top: 270px;
+  left: 16px;
+}
+.wb-hint kbd {
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+}
+.wb-none [data-slot="empty-state"] {
+  padding-top: 88px;
+}
+.wb-over {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  min-height: max(460px, calc(100% - 480px));
+  margin-top: -16px;
+  background: var(--background);
+  border-radius: var(--radius-tray) var(--radius-tray) 0 0;
+  box-shadow:
+    0 0 0 1px var(--well-ring),
+    0 -10px 24px -14px color-mix(in srgb, black 15%, transparent);
+}
+
+/* The open board's floating parts. */
+.wb-float {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--radius-panel);
+  background: var(--popover);
+  box-shadow: var(--shadow-menu);
+}
+.wb-float hr {
+  margin: 2px 6px;
+  height: 1px;
+  border: 0;
+  background: var(--hairline);
+}
+.wb-float .ui-button[data-icon-action] {
+  color: var(--icon-foreground);
+}
+.wb-float .ui-button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.wb-float .ui-button:disabled {
+  color: var(--disabled-foreground);
+  opacity: 0.5;
+}
+.wb-tools {
+  top: 12px;
+  left: 12px;
+  flex-direction: column;
+}
+.wb-mirrored {
+  display: inline-flex;
+  transform: scaleX(-1);
+}
+.wb-zoom,
+.wb-selection {
+  align-items: center;
+  height: 36px;
+}
+.wb-zoom {
+  bottom: 16px;
+  left: 12px;
+}
+.wb-body[data-size="slim"] .wb-zoom {
+  bottom: 68px;
+}
+.wb-percent {
+  width: 46px;
+  height: 28px;
+  border-radius: var(--radius);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.wb-percent:hover {
+  background: var(--accent);
+}
+.wb-zoom > .ui-button:last-child {
+  position: relative;
+  margin-left: 8px;
+}
+.wb-body[data-size="slim"] .wb-zoom > .ui-button:last-child {
+  margin-left: 0;
+}
+.wb-zoom > .ui-button:last-child::before {
+  content: "";
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: -5px;
+  width: 1px;
+  background: var(--hairline);
+}
+.wb-body[data-size="slim"] .wb-zoom > .ui-button:last-child::before {
+  content: none;
+}
+.wb-selection {
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.wb-selection hr {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+}
+.wb-float.wb-selection .ui-button {
+  color: var(--muted-foreground);
+}
+.wb-selection kbd {
+  color: var(--disabled-foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.wb-selection > .ui-button:first-child {
+  gap: 6px;
+  padding: 0 10px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
+.wb-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-pill);
+  box-shadow: inset 0 0 0 1px var(--control-boundary);
+}
+.wb-swatch[data-color="red"] {
+  background: var(--tag-red-tint);
+}
+.wb-swatch[data-color="orange"] {
+  background: var(--tag-orange-tint);
+}
+.wb-swatch[data-color="yellow"] {
+  background: var(--tag-yellow-tint);
+}
+.wb-swatch[data-color="green"] {
+  background: var(--tag-green-tint);
+}
+.wb-swatch[data-color="teal"] {
+  background: var(--tag-teal-tint);
+}
+.wb-swatch[data-color="purple"] {
+  background: var(--tag-purple-tint);
+}
+.wb-dock {
+  position: absolute;
+  right: 0;
+  bottom: 16px;
+  left: 0;
+  z-index: 4;
+  display: grid;
+  grid-template-columns: minmax(181px, 1fr) minmax(0, 560px) minmax(181px, 1fr);
+  pointer-events: none;
+}
+.wb-dock[data-tight] {
+  grid-template-columns: 181px minmax(0, 1fr) 16px;
+}
+.wb-body[data-size="slim"] .wb-dock {
+  bottom: 12px;
+  grid-template-columns: 12px minmax(0, 1fr) 12px;
+}
+.wb-field {
+  position: relative;
+  grid-column: 2;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  min-height: 44px;
+  padding: 8px;
+  border-radius: var(--radius-panel);
+  background: var(--popover);
+  box-shadow: var(--shadow-menu);
+  pointer-events: auto;
+}
+.wb-field textarea {
+  flex: 1;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+  min-width: 0;
+  min-height: 20px;
+  max-height: 120px;
+  margin: 4px 4px 4px 8px;
+  overflow: auto;
+  resize: none;
+  border: 0;
+  background: transparent;
+  outline: none;
+  scrollbar-width: none;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.wb-field textarea::placeholder {
+  color: var(--placeholder);
+}
+.wb-thumb {
+  position: relative;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-segment);
+}
+.wb-thumb + textarea {
+  margin-left: 8px;
+}
+.wb-thumb img {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+.wb-thumb::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--foreground) 12%, transparent);
+  pointer-events: none;
+}
+.wb-thumb button {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-pill);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  box-shadow: 0 0 0 2px var(--popover);
+  opacity: 0;
+}
+.wb-thumb:hover button,
+.wb-thumb button:focus-visible {
+  opacity: 1;
+}
+.wb-void {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding-bottom: 60px;
+  pointer-events: none;
+}
+
+/* The board's header: a way back, the name, and its actions. */
+@media (min-width: 601px) {
+  .wb-pane[data-view="board"] .ui-pane-header[data-leading] {
+    padding-inline-start: 16px;
+  }
+  .wb-pane .ui-return-crumb > .ui-button {
+    gap: 8px;
+    margin-left: -8px;
+    padding: 0 8px;
+  }
+}
+/*
+ * The design's narrow header: 8px at the ends, 4px between controls, the
+ * shell's buttons 28px in icon ink, and "New board" as a plus among the icons.
+ */
 @media (max-width: 600px) {
+  .wb-pane .ui-pane-header {
+    gap: 4px;
+    padding-inline: 8px;
+  }
   .wb-pane .ui-pane-header-actions {
     gap: 4px;
+  }
+  .wb-pane[data-view="gallery"] .ui-pane-header-title,
+  .wb-pane[data-view="gallery"] .ui-pane-header .ui-count {
+    margin-left: 4px;
+  }
+  .wb-pane .ui-pane-header .shell-nav {
+    gap: 4px;
+  }
+  .wb-pane .ui-pane-header .shell-nav .ui-button {
+    width: 28px;
+    min-width: 28px;
+    color: var(--icon-foreground);
+  }
+  .wb-pane .shell-nav-button > [data-slot="status-dot"] {
+    top: 4px;
+    right: 2px;
+    box-shadow: none;
   }
   .wb-pane .ui-pane-header .wb-new > button {
     width: 28px;
@@ -45,86 +659,100 @@
     background: var(--hover);
   }
   .wb-pane .ui-pane-header .wb-new > button svg {
-    width: 16px;
-    height: 16px;
+    min-width: 16px;
+    min-height: 16px;
   }
 }
-.wb-gallery {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
+.wb-pane .ui-return-crumb > .ui-button {
+  color: var(--muted-foreground);
 }
-/* Scratchpad's card stays put; what follows slides over it. */
-.wb-pad {
-  position: sticky;
-  top: 0;
-  z-index: 0;
-  height: 496px;
+.wb-pane .ui-return-crumb > span[aria-hidden] {
+  margin: 0 6px 0 0;
 }
-.wb-gallery[data-size="mid"] .wb-pad {
-  height: 432px;
+.wb-start-chat {
+  display: inline-flex;
+  margin-right: 6px;
 }
-.wb-desk {
-  position: absolute;
-  inset: 0 0 auto;
-  height: 884px;
-  overflow: hidden;
-  background:
-    linear-gradient(var(--column) 44px, transparent 72px),
-    radial-gradient(
-        circle at 1px 1px,
-        color-mix(in srgb, var(--foreground) 12%, transparent) 1px,
-        transparent 1.4px
-      )
-      calc(var(--wb-x) - 1px) calc(var(--wb-y) + 11px) /
-      calc(24px * var(--wb-z)) calc(24px * var(--wb-z)),
-    var(--column);
+.wb-start-chat > .ui-button {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--input);
+  gap: 8px;
+  padding: 0 13px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
 }
-.wb-world {
-  position: absolute;
-  top: 0;
-  left: 0;
-  transform-origin: 0 0;
+
+/*
+ * Opening and closing: what covers the board slides away and the notes stay
+ * where they are on screen.
+ */
+.wb-body[data-glide] .wb-desk {
+  transition: background-position var(--dur-4) var(--ease-out);
 }
-.wb-label {
-  position: absolute;
-  inset: 0 0 auto;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  height: 52px;
-  padding: 0 12px 0 16px;
+.wb-body[data-glide] .react-flow__viewport {
+  transition: transform var(--dur-4) var(--ease-out);
 }
-.wb-label h2 {
-  font-size: var(--text-reading);
-  line-height: var(--text-reading-line);
-  font-weight: 500;
+.wb-body[data-glide] .wb-selection {
+  animation: wb-in var(--dur-4) var(--ease-in);
 }
-@media (max-width: 600px) {
-  .wb-label {
-    padding-left: 12px;
+.wb-body[data-lift="on"] .wb-over {
+  transform: translateY(484px);
+  transition: transform var(--dur-4) cubic-bezier(0.3, 0, 0.2, 1);
+}
+.wb-body[data-lift="on"] :is(.wb-label, .wb-sheet, .wb-hint) {
+  opacity: 0;
+  transition: opacity var(--dur-lift) linear;
+}
+.wb-body[data-lift="done"] :is(.wb-float, .wb-dock) {
+  animation: wb-in var(--dur-enter) var(--ease-out);
+}
+.wb-body[data-lift^="back"] .wb-over {
+  animation: wb-back var(--dur-4) var(--ease-out);
+}
+.wb-body[data-lift^="back"] :is(.wb-label, .wb-sheet, .wb-hint) {
+  animation: wb-in var(--dur-enter) var(--ease-out);
+}
+.wb-body[data-lift="back"] .react-flow__viewport {
+  animation: wb-home var(--dur-4) var(--ease-out);
+}
+.wb-body[data-lift="back-far"] .react-flow__viewport {
+  animation: wb-in var(--dur-enter) var(--ease-out);
+}
+.wb-node[data-fresh] {
+  animation: wb-fresh var(--dur-4) var(--ease-out);
+}
+.wb-node[data-fresh="soft"] {
+  animation-name: wb-soft;
+}
+@keyframes wb-in {
+  from {
+    opacity: 0;
   }
 }
-.wb-label .ui-count {
-  margin-left: 8px;
+@keyframes wb-back {
+  from {
+    transform: translateY(484px);
+  }
 }
-.wb-label .ui-button {
-  color: var(--icon-foreground);
+@keyframes wb-home {
+  from {
+    transform: var(--wb-from);
+  }
 }
-.wb-fill {
-  flex: 1;
+@keyframes wb-fresh {
+  from {
+    transform: translate(var(--fx), var(--fy));
+  }
 }
-.wb-over {
+@keyframes wb-soft {
+  from {
+    transform: translate(0, var(--fy));
+    opacity: 0;
+  }
+}
+.wb-canvas .react-flow__node .wb-note {
   position: relative;
-  z-index: 1;
-  min-height: max(460px, calc(100% - 480px));
-  margin-top: -16px;
-  background: var(--background);
-  border-radius: var(--radius-tray) var(--radius-tray) 0 0;
-  box-shadow:
-    0 0 0 1px var(--well-ring),
-    0 -10px 24px -14px color-mix(in srgb, black 15%, transparent);
 }
 .wb-note {
   position: absolute;
@@ -285,6 +913,24 @@ span.wb-shot {
 }
 @media (prefers-reduced-motion: reduce) {
   .wb-note {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-body
+    :is(
+      .wb-desk,
+      .react-flow__viewport,
+      .wb-over,
+      .wb-label,
+      .wb-sheet,
+      .wb-hint,
+      .wb-float,
+      .wb-dock,
+      .wb-node
+    ) {
+    animation: none;
     transition: none;
   }
 }
