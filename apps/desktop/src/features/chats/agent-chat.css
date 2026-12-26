@@ -1,0 +1,902 @@
+/* Saved Agents in a Chat, drawn from the Desktop 73 Agent screens. A Chat with no
+   saved Agent matches none of this. */
+
+/* The answer: who gave it, then everything it did, indented under the name. */
+.agent-author {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-author strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+.agent-author small {
+  line-height: var(--text-ui-line);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
+.agent-author .chat-turn-time {
+  margin-inline-start: auto;
+}
+.chat-turn-unit[data-agent] > :not(.agent-author, .agent-exchange) {
+  padding-inline-start: 32px;
+}
+.chat-turn-unit[data-agent] > .agent-exchange {
+  margin-inline-start: 32px;
+}
+/* A turn's work bleeds 12px past the column for its hover fill. */
+.chat-turn-unit[data-agent] > .chat-turnpart {
+  padding-inline-start: 44px;
+}
+/* The author line carries the turn's one time, and its name replaces the app's. */
+.chat-turn-unit[data-agent] > :not(.agent-author) .chat-turn-time,
+.chat-turn-unit[data-agent] .chat-reply-author {
+  display: none;
+}
+
+/* The person's own message. */
+.chat-you > .chat-asked {
+  display: block;
+  margin-bottom: 2px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-references {
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+.agent-references > summary,
+.agent-exchange > summary,
+.agent-replied > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: default;
+  list-style: none;
+}
+.agent-references > summary::-webkit-details-marker,
+.agent-exchange summary::-webkit-details-marker {
+  display: none;
+}
+.agent-references > summary {
+  width: fit-content;
+  margin-inline-start: -6px;
+  padding: 2px 6px;
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-references > summary:hover,
+.agent-replied > summary:hover {
+  background: var(--hover);
+}
+.agent-references[open] > summary svg:last-child,
+.agent-exchange[open] > summary svg:last-child,
+.agent-replied[open] > summary svg:last-child {
+  rotate: 180deg;
+}
+.agent-references > div {
+  margin-top: 4px;
+}
+.agent-references strong {
+  font-weight: 600;
+}
+
+/* What was asked of another Agent. */
+.agent-exchange {
+  width: fit-content;
+  max-width: 100%;
+  border-radius: var(--radius-card);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-exchange[open] {
+  width: auto;
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+.agent-exchange > summary > small {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-exchange > summary .agent-face {
+  border-radius: var(--radius-card);
+}
+.agent-exchange > summary {
+  min-width: 0;
+  padding: 5px 6px 5px 0;
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+}
+.agent-exchange[open] > summary {
+  padding: 8px 12px;
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  background: var(--hover);
+  color: var(--foreground);
+}
+.agent-exchange[open] > summary:hover {
+  background: var(--accent);
+}
+.agent-asked-reply > summary:hover {
+  background: var(--hover);
+}
+.agent-exchange[open] > summary > svg:last-child {
+  margin-inline-start: auto;
+}
+.agent-exchange-log {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  margin-inline: 12px;
+  padding: 12px 0 8px;
+}
+.agent-line {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+.agent-line strong {
+  font-weight: 500;
+}
+.agent-line-name {
+  font-weight: 500;
+}
+.agent-line-name:hover {
+  text-decoration: underline;
+}
+.agent-line small {
+  line-height: var(--text-ui-line);
+  margin-inline-start: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
+.agent-line p {
+  margin-top: 2px;
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+  overflow-wrap: anywhere;
+}
+
+/* Several Agents asked at once: one row each. */
+.agent-exchange[data-many] {
+  width: auto;
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.agent-exchange[data-many] > summary {
+  padding: 10px 12px;
+  border-radius: var(--radius-card);
+  background: var(--hover);
+  color: var(--foreground);
+}
+.agent-exchange[data-many][open] > summary {
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+}
+.agent-exchange[data-many] > summary strong {
+  font-weight: 500;
+}
+.agent-exchange[data-many] > summary small,
+.agent-replied small {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
+.agent-exchange[data-many] > summary > svg:last-child {
+  margin-inline-start: auto;
+}
+.agent-asked-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 170px) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 41px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--hairline);
+  list-style: none;
+}
+.agent-asked-row strong,
+.agent-asked-question {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.agent-asked-row strong {
+  font-weight: 500;
+}
+.agent-asked-question,
+.agent-asked-state {
+  color: var(--muted-foreground);
+}
+.agent-replied > summary {
+  padding: 8px 12px;
+  border-top: 1px solid var(--hairline);
+  color: var(--muted-foreground);
+}
+.agent-asked-reply .agent-exchange-log {
+  padding-bottom: 12px;
+}
+@media (max-width: 760px) {
+  .agent-asked-row {
+    grid-template-columns: 20px minmax(0, 1fr) auto auto;
+  }
+  .agent-asked-row > :first-child {
+    grid-area: 1 / 1;
+  }
+  .agent-asked-row > :nth-child(2) {
+    grid-area: 1 / 2;
+  }
+  .agent-asked-question {
+    grid-area: 2 / 2;
+  }
+  .agent-asked-row > :nth-child(4) {
+    grid-area: 1 / 3 / span 2;
+  }
+  .agent-asked-row > :nth-child(5) {
+    grid-area: 1 / 4 / span 2;
+  }
+  .agent-asked-row {
+    row-gap: 0;
+  }
+}
+
+/* What a discussion's Chat is about, kept at the top of the reading. */
+.agent-source {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 6px;
+  margin-bottom: 24px;
+  background: var(--background);
+}
+.agent-source > button {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding: 8px 8px 8px 12px;
+  border-radius: var(--radius-card);
+  text-align: start;
+}
+.agent-source > button::before {
+  position: absolute;
+  inset-block: 8px;
+  inset-inline-start: 0;
+  width: 2px;
+  background: var(--tag-yellow-mark);
+  content: "";
+}
+.agent-source > button:enabled:hover {
+  background: var(--hover);
+}
+.agent-source > button > svg {
+  flex: none;
+}
+/* With the composer put away, the quote alone carries the way back. */
+.agent-source[data-paused] {
+  padding-block: 0;
+  margin-bottom: 22px;
+}
+.agent-source[data-paused] > button {
+  padding: 3px 8px 4px 14px;
+}
+.agent-source[data-paused] > button::before {
+  inset-block: 7px;
+}
+.agent-source > button > svg {
+  color: var(--muted-foreground);
+}
+.agent-source-words {
+  min-width: 0;
+}
+.agent-source-words span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 2px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-source-words strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: var(--text-row);
+  font-weight: 400;
+  line-height: var(--text-row-line);
+}
+/* The composer's Context, drawn beside what the Chat is about. */
+.agent-source-context:empty {
+  display: none;
+}
+.agent-source-context button {
+  gap: 4px;
+  height: auto;
+  padding: 6px 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-source .agent-source-context button > svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* A comment made on the record before the Agent was asked. */
+.agent-comment {
+  margin-bottom: 40px;
+}
+.agent-comment .agent-author {
+  margin-bottom: 2px;
+}
+.agent-comment .agent-author time {
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+}
+.agent-comment-face {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--secondary);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--muted-foreground);
+}
+.agent-comment p {
+  padding-inline-start: 32px;
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The header of a discussion's Chat: the way back, a seam, then the Chat. */
+.detail-title-group > [data-agent-crumb] {
+  max-width: 47%;
+  color: var(--muted-foreground);
+  margin-inline-start: -8px;
+}
+.agent-seam {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+}
+.detail-title-group:has(> .agent-seam) {
+  gap: 8px;
+}
+.detail-title-group > .agent-seam ~ .chat-head-mark {
+  width: 16px;
+  height: 16px;
+  color: var(--icon-foreground);
+}
+.detail-title-group > .agent-seam ~ .chat-head-mark svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* What needs the person, in the reading. */
+.agent-issue {
+  margin-block: 16px 24px;
+  padding: 16px;
+  border-radius: var(--radius-card);
+  box-shadow: inset 0 0 0 1px var(--input);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  overflow-wrap: anywhere;
+}
+.agent-issue-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.agent-issue-title svg {
+  flex: none;
+}
+.agent-issue[data-tone="warning"] .agent-issue-title svg {
+  color: var(--icon-caution);
+}
+.agent-issue[data-tone="failed"] .agent-issue-title svg {
+  color: var(--error-foreground);
+}
+.agent-issue-title strong {
+  font-weight: 500;
+}
+.agent-issue > p {
+  margin-block: 8px 12px;
+  color: var(--muted-foreground);
+}
+.agent-issue-folder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted-foreground);
+}
+.agent-issue > code {
+  display: block;
+  margin-block: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--well);
+  font-family: var(--font-mono);
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
+  white-space: pre-wrap;
+}
+.agent-issue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+.agent-discard {
+  margin-block: 8px 12px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-discard-words {
+  margin-bottom: 24px;
+  padding: 1px 0 1px 12px;
+  border-inline-start: 2px solid var(--input);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  overflow-wrap: anywhere;
+}
+
+/* A card stands a turn's distance from the words above it. */
+.chat-part[data-kind="user"] + .agent-advice-open .agent-issue,
+.chat-part[data-kind="user"] + .agent-issue {
+  margin-top: 32px;
+}
+.chat-turn-unit[data-cut] + .agent-advice-open .agent-issue {
+  margin-top: 4px;
+}
+
+/* Where the composer was, while the Chat waits on the person. */
+.agent-paused {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 8px 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-paused button {
+  color: var(--foreground);
+}
+
+/* The recipient in the composer and in the header. */
+.chat-recipient {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
+
+/* An Agent's Home Chat before its first message. */
+.chat-new[data-home] {
+  padding-block: 0 16px;
+}
+.chat-new[data-home] > div:first-child {
+  flex: 1;
+  gap: 8px;
+}
+.agent-intro {
+  flex: 1;
+  justify-content: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin-block: auto;
+  padding: 28px 20px;
+  text-align: center;
+}
+.agent-intro > .agent-face {
+  margin-bottom: 8px;
+}
+.chat-new[data-home] .agent-intro h2 {
+  max-width: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-align: center;
+  font-size: var(--text-hero);
+  font-weight: 400;
+  line-height: var(--text-hero-line);
+  letter-spacing: var(--text-hero-tracking);
+}
+.agent-intro > small {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
+.agent-intro > p {
+  max-width: 500px;
+  margin-top: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
+.agent-intro .agent-starts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+.agent-intro .agent-starts > button {
+  gap: 8px;
+  padding: 4px 8px;
+  background: var(--hover);
+  color: var(--foreground);
+}
+.agent-intro .agent-starts > button:hover {
+  background: var(--accent);
+}
+.agent-intro .agent-starts > button svg {
+  color: var(--icon-foreground);
+}
+form.chat-composer[data-home] .chat-composer-field textarea {
+  min-height: 56px;
+}
+.chat-composer[data-home] button[aria-label="Attach a source"],
+.detail-header:has(.agent-home-head) .detail-actions button,
+.detail-header:has(.agent-home-head) .detail-title-group > button {
+  color: var(--icon-foreground);
+}
+.chat-composer[data-home] .chat-send button svg {
+  width: 17px;
+  height: 17px;
+}
+.chat-composer-row button > .agent-face[data-size="20"] {
+  --agent-face-radius: var(--radius);
+  padding: 1px;
+}
+.chat-composer[data-home] .chat-composer-end button[type="submit"] {
+  border-radius: calc(var(--radius) + 1px);
+}
+
+.agent-asked-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Said once, above the box, while Send would start a new Chat. */
+.agent-continues {
+  padding: 8px 12px 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-followed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin-top: 12px;
+}
+
+/* A queued message with a recipient reads on one line: who it is for, then it. */
+.chat-queue[data-single]:has([data-to]) {
+  column-gap: 4px;
+}
+.chat-queue-main[data-to] {
+  flex-direction: row;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 8px;
+}
+.chat-queue-main[data-to] > .chat-queue-note:first-child {
+  font-size: inherit;
+}
+.chat-queue-main[data-to] > .chat-queue-text {
+  flex: 1;
+}
+.chat-queue[data-single] .chat-queue-main[data-to] > :first-child::before {
+  content: "· ";
+}
+
+/* A discussion's box and an Agent's Home: the permission trigger at the
+   control's own size. */
+.chat-composer:is([data-discussion], [data-home])
+  .chat-controls
+  [data-slot="dropdown-menu-trigger"] {
+  gap: 8px;
+}
+.chat-composer:is([data-discussion], [data-home])
+  .chat-controls
+  [data-slot="dropdown-menu-trigger"]
+  svg:first-child {
+  width: 16px;
+  height: 16px;
+}
+.chat-composer:is([data-discussion], [data-home])
+  .chat-controls
+  [data-slot="dropdown-menu-trigger"]
+  svg:last-child {
+  width: 14px;
+  height: 14px;
+}
+
+/* An Agent's Home draws the harness by its mark alone; the trigger keeps its
+   name for reading aloud and still opens model and effort. */
+.chat-composer[data-home]
+  .chat-controls
+  :is(.chat-control-label:not(.chat-permission-label), .chat-control-effort) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.chat-composer[data-home]
+  .chat-controls
+  [data-slot="popover-trigger"]
+  > svg:last-child {
+  display: none;
+}
+/* The design dates no line in an Agent's Home Chat. */
+.chat-pane:has(.chat-composer[data-home]) .agent-author .chat-turn-time {
+  display: none;
+}
+.agent-home-head .agent-home-name {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.agent-home-head .agent-handle {
+  font-weight: 400;
+}
+
+.chat-turn-unit[data-cut] .chat-line {
+  display: none;
+}
+
+/* An answer that broke: its card sits under the words it got to. */
+.chat-col > .agent-issue[data-tone="failed"] {
+  margin-inline-start: 32px;
+}
+.chat-col:has(> .agent-issue[data-tone="failed"]) .step-error-box {
+  display: none;
+}
+/* The person's words to an Agent take the drawn width, not the ordinary cap. */
+.chat-pane .chat-you-box.chat-you-box:has(.chat-asked),
+.chat-pane:has(.chat-composer[data-home]) .chat-you-box.chat-you-box {
+  max-width: 82%;
+}
+
+/* While the Agent answers: one line says so and stops it, so the box drops its
+   own stop and the reading its shimmer. */
+.agent-working {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-bottom: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-working > span[role="status"],
+.agent-working-handle {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.agent-working button {
+  height: 26px;
+  padding-inline: 4px;
+  color: var(--foreground);
+}
+.chat-composer[data-discussion] button:has(> .chat-stop-mark) {
+  display: none;
+}
+.chat-pane:has(.chat-composer[data-discussion]) .chat-working {
+  display: none;
+}
+
+/* An answer's one action sits in the space after its turn, adding no height. */
+.chat-turn-unit[data-agent] {
+  position: relative;
+}
+/* An earlier answer keeps no row for its actions: they show over the gap below
+   it while the person is on the answer. */
+.chat-turn-unit[data-agent] > .turn-actions-bar.agent-reply-actions {
+  position: absolute;
+  inset-block-start: 100%;
+  margin: 0;
+}
+@media (pointer: fine) {
+  .chat-turn-unit:not(:hover, :focus-within)
+    > .agent-reply-actions:not(:has([aria-expanded="true"])) {
+    opacity: 0;
+  }
+}
+
+/* The newest answer's results: one row on the name's x, then what it became. */
+.agent-results {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.agent-results-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.agent-results-row > .agent-reply-actions {
+  margin: 0;
+}
+.agent-results-row [data-review] {
+  border-radius: var(--radius-card);
+  padding-inline: 12px;
+}
+.agent-results > .discussion-result {
+  align-self: stretch;
+}
+
+.chat-pane:has(.chat-composer[data-home]) .chat-scroll {
+  --chat-top-padding: 16px;
+}
+.chat-composer[data-home] .chat-controls [data-slot="popover-trigger"] {
+  gap: 0;
+  min-width: 0;
+  padding: 0 6px 0 0;
+}
+.agent-home-head button {
+  flex-shrink: 1;
+  min-width: 0;
+  padding-inline: 6px;
+}
+/* A long name or handle is cut, not laid over the header's actions. */
+.detail-title-group:has(> .agent-home-head),
+.agent-home-head .agent-crumb-now {
+  min-width: 0;
+}
+.agent-home-head .agent-handle {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.agent-intro > small {
+  line-height: var(--text-ui-line);
+}
+.chat-pane.chat-pane > .detail-header.detail-header:has(.agent-home-head) {
+  padding-inline-start: 16px;
+}
+.chat-pane:has(.chat-composer[data-home]) .chat-turn-unit[data-agent] {
+  gap: 6px;
+}
+.chat-composer[data-home] .chat-controls .harness-mark,
+.chat-composer[data-home] .chat-controls .harness-mark svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* A group that is open keeps its mark pointing down. */
+.agent-exchange[data-many][open] > summary > svg:last-child {
+  rotate: none;
+}
+.agent-replied > summary > small {
+  margin-inline-start: 8px;
+}
+.agent-working button svg * {
+  fill: currentColor;
+  fill-opacity: 1;
+}
+.agent-cut-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-results-row [data-review] > svg:first-child {
+  color: var(--muted-foreground);
+}
+.agent-results > form {
+  display: flex;
+  flex-wrap: wrap;
+  align-self: stretch;
+  gap: 8px;
+}
+.agent-results > form > :not(button) {
+  flex-basis: 100%;
+}
+
+/* The quoted source heads a discussion's Chat, and the first answer follows it
+   at the source's own gap. */
+.chat-col > .agent-source + .chat-turn-unit[data-agent] {
+  padding-top: 0;
+}
+/* A turn map takes room at the end; the column stays where the box is. */
+.chat-pane:has(.chat-composer:is([data-discussion], [data-home]))
+  .chat-reading:has(.chat-outline-rail)
+  .chat-scroll {
+  padding-inline-start: max(var(--chat-gutter), 32px);
+}
+.chat-pane .chat-you-box.chat-you-box:has(.agent-references[open]) {
+  width: 82%;
+}
+.agent-cut-line::after {
+  flex: 1;
+  border-top: 1px solid var(--border);
+  content: "";
+}
+/* An answer of words alone starts right under its author, as drawn; what
+   follows it keeps the turn's own spacing. */
+.chat-turn-unit[data-agent]:has(> .agent-author + div > .chat-ai) {
+  gap: 4px;
+}
+.chat-turn-unit[data-agent]:has(> .agent-author + div > .chat-ai)
+  > .agent-author
+  + div
+  ~ * {
+  margin-top: 8px;
+}
+/* With nothing to review, the row's first words stand on the answer's text. */
+.agent-results-row > button[data-variant="ghost"]:first-child {
+  padding-inline-start: 0;
+}
+/* Opened from the plus, the record picker starts where the box does. */
+.agent-link-anchor {
+  width: 20rem;
+}
+.agent-working .agent-face[data-size="20"],
+.agent-asked-row .agent-face[data-size="20"],
+.agent-replied .agent-face[data-size="20"] {
+  --agent-face-radius: var(--radius-card);
+}
+/* An answer that opens with what was asked of another Agent starts it 10px
+   under the author, and what follows stays 12px below. */
+.chat-turn-unit[data-agent]:has(> .agent-author + .agent-exchange) {
+  gap: 10px;
+}
+.chat-turn-unit[data-agent] > .agent-author + .agent-exchange ~ * {
+  margin-top: 2px;
+}
+
+/* Who the next message can be for: the name over what the Agent does. */
+.agent-recipient-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+  margin-block: 2px;
+}
+.agent-recipient-text > small {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}

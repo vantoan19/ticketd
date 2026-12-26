@@ -101,6 +101,9 @@
 .chat-menu-option[aria-selected="true"] {
   background: var(--accent);
 }
+.chat-menu-option[aria-disabled="true"] {
+  color: var(--muted-foreground);
+}
 .chat-menu-option svg {
   flex: none;
   color: var(--icon-foreground);

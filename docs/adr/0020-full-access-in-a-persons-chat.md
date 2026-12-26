@@ -10,9 +10,11 @@ tools only, and never with Full access.
 
 - **Where and when.** Full access is a choice in the composer's Permissions menu, in
   New Chat and in an open Chat, with a one-line note on what it means. A change
-  applies from the next message. There is no confirmation step. New Chat remembers
-  the last pick per harness, as it does for every pick, but its default stays the
-  asking one.
+  applies from the next message. Picking it asks "Allow full access?" first, in the
+  same place, and says who gets it and from when; closing or going back changes
+  nothing. A Chat already in Full access, and the pick New Chat remembers, are not
+  asked again. New Chat remembers the last pick per harness, as it does for every
+  pick, but its default stays the asking one.
 - **Claude Code.** Full access is `bypassPermissions`. Every person's session starts
   with `allowDangerouslySkipPermissions`, which makes the mode available without
   turning it on, so an open Chat can switch to it. Remembering an approval never
@@ -31,6 +33,9 @@ tools only, and never with Full access.
   and the person has to watch the Chat to keep it going. The person can already
   give their harness full access in its own settings for every session;
   refusing it per Chat protects nothing that a setting cannot undo.
+- **Giving it on one pick**, as this decision first had it. Full access lets an
+  Agent change files and run commands outside the folder without asking, and one
+  slip in the menu was enough to give it. The approved design asks first.
 - **Full access by default**, as T3 Code and Orca do. A new Chat asks until the
   person chooses otherwise; once chosen, New Chat remembers it.
 - **Approving what Claude Code still asks in Full access**, as Orca does. Those

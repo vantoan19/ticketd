@@ -229,6 +229,8 @@ const hasDraft = (draft: Draft) =>
   draft.brief !== "" || draft.details !== null || draft.support !== "";
 
 type ActivityProps = {
+  /** Opens the local discussion of one update. */
+  onComment?: ((activityId: string) => void) | undefined;
   /** The view shown until the person picks one: a Tab opens on All. */
   defaultView?: ActivityView;
   composeOnOpen?: boolean;
@@ -268,6 +270,7 @@ function RecoveredActivity({
   target,
   plans = [],
   sourceName,
+  onComment,
   latestNoteId,
   representedUpdate,
   seenTime = null,
@@ -1053,6 +1056,7 @@ function RecoveredActivity({
     confirmingId: confirmDelete,
     failure: deleteError,
     onReply: reply,
+    onComment,
     onEdit: (note: AuthoredActivity) => {
       setEditError(null);
       setEdit({ id: note.id, original: note.brief, content: note.brief });
@@ -1345,6 +1349,7 @@ function RecoveredActivity({
                 note={item.note}
                 editing={Boolean(edit)}
                 onReply={updateActions.onReply}
+                onComment={updateActions.onComment}
                 onEdit={updateActions.onEdit}
                 // Delete asks in the popover anchored to the row's "…".
                 onDelete={() => updateActions.onConfirm(item.note.id, true)}
@@ -1789,12 +1794,14 @@ function UpdateRows<Note extends UpdateActionsNote>({
   note,
   editing,
   onReply,
+  onComment,
   onEdit,
   onDelete,
 }: {
   note: Note;
   editing: boolean;
   onReply: ReplyToUpdate;
+  onComment?: ((activityId: string) => void) | undefined;
   onEdit: (note: Note) => void;
   onDelete: () => void;
 }) {
@@ -1806,6 +1813,12 @@ function UpdateRows<Note extends UpdateActionsNote>({
         <DesktopIcon name="Reply" />
         Reply
       </Item>
+      {onComment && (
+        <Item onSelect={() => onComment(note.id)}>
+          <MessageSquare aria-hidden="true" />
+          Comment
+        </Item>
+      )}
       <Item disabled={editing} onSelect={() => onEdit(note)}>
         <DesktopIcon name="Pencil" />
         Edit update
@@ -1835,6 +1848,7 @@ export function UpdateActions<Note extends UpdateActionsNote>({
   confirmingId,
   failure,
   onReply,
+  onComment,
   onEdit,
   onConfirm,
   onDelete,
@@ -1847,6 +1861,7 @@ export function UpdateActions<Note extends UpdateActionsNote>({
   confirmingId: string | null;
   failure: FailureDescription | null;
   onReply: ReplyToUpdate;
+  onComment?: ((activityId: string) => void) | undefined;
   onEdit: (note: Note) => void;
   onConfirm: (id: string, open: boolean) => void;
   onDelete: (note: Note) => void;
@@ -1934,6 +1949,7 @@ export function UpdateActions<Note extends UpdateActionsNote>({
             note={note}
             editing={editing}
             onReply={(brief, id) => onReply(brief, id, trigger.current)}
+            onComment={onComment}
             onEdit={onEdit}
             onDelete={() => {
               requested.current = true;

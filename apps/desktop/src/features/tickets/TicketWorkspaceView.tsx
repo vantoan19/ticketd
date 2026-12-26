@@ -42,6 +42,7 @@ import { PlanEmptyState } from "@/features/plans/PlanEmptyState";
 import { PlanFlow } from "@/features/plans/PlanFlow";
 import { PlanHeader, type PlanMode } from "@/features/plans/PlanHeader";
 import { usePlanHeaderState } from "@/features/plans/usePlanHeaderState";
+import { PlanSideContext } from "@/features/discussions/plan-side";
 import {
   PlanOverview,
   type PlanOverviewPane,
@@ -875,6 +876,22 @@ export function TicketWorkspaceView({
     // A Plan's page reads well beside its Details down to the tabs' main width.
     minWidth: MIN_MAIN_WIDTH + DETAILS_COLUMN_WIDTH,
   });
+  // A Plan's discussion stands where Details does, on the same room's terms.
+  const [planSideHost, setPlanSideHost] = useState<HTMLDivElement | null>(null);
+  const [closePlanDiscussion, setClosePlanDiscussion] = useState<
+    (() => void) | null
+  >(null);
+  const claimPlanSide = useCallback((close: () => void) => {
+    setClosePlanDiscussion(() => close);
+    return () => setClosePlanDiscussion(null);
+  }, []);
+  const planSide = useMemo(
+    () => ({
+      host: planDetailsDocked || narrow ? null : planSideHost,
+      claim: claimPlanSide,
+    }),
+    [planDetailsDocked, narrow, planSideHost, claimPlanSide],
+  );
   const outerPlanNavigation = useContext(PlanNavigation);
   const outerTicketNavigation = useContext(TicketNavigation);
   const planRecordTabsEnabled = Boolean(
@@ -1117,11 +1134,15 @@ export function TicketWorkspaceView({
           onBack: wayBack.back,
         })}
       {...(planMainObjectActive && {
-        detailsOpen: planDetailsOpen,
+        detailsOpen: planDetailsOpen && !closePlanDiscussion,
         detailsDocked: planDetailsDocked,
         detailsId: planDetailsId,
         detailsToggleRef: planDetailsToggleRef,
-        onToggleDetails: togglePlanDetails,
+        onToggleDetails: () => {
+          if (!closePlanDiscussion) return togglePlanDetails();
+          closePlanDiscussion();
+          if (!planDetailsOpen) togglePlanDetails();
+        },
         tabsOpen: planTabsPanelOpen,
         tabsRunningTerminal: planTabsRunningTerminal,
         onToggleTabs: planTabsLayout.togglePanel,
@@ -1327,25 +1348,27 @@ export function TicketWorkspaceView({
                     <div style={{ display: "contents" }}>
                       {inbox ??
                         (overviewPlan ? (
-                          <PlanOverview
-                            key={overviewPlan.id}
-                            plan={overviewPlan}
-                            plans={workspace.plans}
-                            state={planState}
-                            work={overviewWork}
-                            projects={workspace.projects}
-                            paneRef={listRef}
-                            activityVisible={
-                              !expanded && !(narrow && narrowDetail)
-                            }
-                            onActivitySeen={reportPlanActivity}
-                            header={besideList ? planHeader : null}
-                            initialPane={overviewPanes[overviewPlan.id]}
-                            onPaneChange={rememberOverviewPane}
-                            onScroll={rememberOverviewScroll}
-                            selected={selected ?? activePlanTicketRef}
-                            onOpen={openOverviewTicket}
-                          />
+                          <PlanSideContext value={planSide}>
+                            <PlanOverview
+                              key={overviewPlan.id}
+                              plan={overviewPlan}
+                              plans={workspace.plans}
+                              state={planState}
+                              work={overviewWork}
+                              projects={workspace.projects}
+                              paneRef={listRef}
+                              activityVisible={
+                                !expanded && !(narrow && narrowDetail)
+                              }
+                              onActivitySeen={reportPlanActivity}
+                              header={besideList ? planHeader : null}
+                              initialPane={overviewPanes[overviewPlan.id]}
+                              onPaneChange={rememberOverviewPane}
+                              onScroll={rememberOverviewScroll}
+                              selected={selected ?? activePlanTicketRef}
+                              onOpen={openOverviewTicket}
+                            />
+                          </PlanSideContext>
                         ) : (
                           <>
                             {dependenciesOpen && (
@@ -1564,10 +1587,18 @@ export function TicketWorkspaceView({
             </MainObjectDetailsPopover>
           )}
       </div>
+      {planMainObjectActive && (
+        <div
+          ref={setPlanSideHost}
+          className="plan-discussion-column"
+          inert={planTabsExpanded || undefined}
+        />
+      )}
       {planMainObjectActive &&
         scopedPlan &&
         planDetailsOpen &&
-        !planDetailsDocked && (
+        !planDetailsDocked &&
+        !closePlanDiscussion && (
           <aside
             ref={connectPlanDetails}
             id={planDetailsId}

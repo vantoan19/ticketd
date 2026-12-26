@@ -123,10 +123,10 @@ export const SETTINGS_SECTIONS = [
   },
   {
     id: "agents",
-    label: "Agents",
+    label: "Chat apps",
     group: "AI",
     icon: Bot,
-    job: "Run the coding agents on this computer inside ticketd, in Chats.",
+    job: "Manage the apps that run Chats on this computer.",
   },
   {
     id: "instructions",

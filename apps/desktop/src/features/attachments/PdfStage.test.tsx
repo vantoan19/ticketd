@@ -11,7 +11,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { openPdf, PdfUnreadable } from "./pdf-document";
-import { PdfStage } from "./PdfStage";
+import { PdfStage, type PdfPlacing, type PdfReader } from "./PdfStage";
 import { fakePdf } from "@/test/fake-pdf";
 import type { Attachment } from "@/lib/api/attachments";
 
@@ -40,7 +40,13 @@ const file: Attachment = {
 };
 
 /** A scrolling stage the test controls: jsdom has no layout. */
-function Stage({ onRetry = () => {} }: { onRetry?: () => void }) {
+function Stage({
+  onRetry = () => {},
+  placing,
+}: {
+  onRetry?: () => void;
+  placing?: PdfPlacing;
+}) {
   const scroller = useRef<HTMLDivElement>(null);
   const keys = useRef<((event: KeyboardEvent) => void) | null>(null);
   return (
@@ -57,6 +63,7 @@ function Stage({ onRetry = () => {} }: { onRetry?: () => void }) {
         onRetry={onRetry}
         scrollerRef={scroller}
         keysRef={keys}
+        placing={placing}
       />
     </div>
   );
@@ -345,4 +352,49 @@ test("Next reaches a short last page that the scroll cannot bring to the top", a
   stage.to(100);
   fireEvent.scroll(stage.stage);
   await waitFor(() => expect(field.value).toBe("1"));
+});
+
+test("a discussion draws on the page in view, reads its words and scrolls to a place", async () => {
+  serve(5);
+  let reader: PdfReader | null = null;
+  const shown = vi.fn();
+  const placing: PdfPlacing = {
+    overlay: (page, current) => (current ? <b>pick on {page}</b> : null),
+    onReader: (next) => (reader = next),
+    show: null,
+    onShown: shown,
+  };
+  const view = render(<Stage placing={placing} />);
+  await screen.findByRole("img", { name: "Page 1" });
+  expect(screen.getByText("pick on 1")).toBeTruthy();
+  await expect(reader!.excerpt(2, { y: 2100, height: 50 })).resolves.toBe(
+    "Words on page 2",
+  );
+
+  const stage = scrollable();
+  view.rerender(<Stage placing={{ ...placing, show: { page: 3, y: 5000 } }} />);
+  // Pages are 990px at 125%, 16px apart: the place is halfway down page 3.
+  expect(stage.top()).toBe(16 + 2 * (990 + 16) + 495 - 300);
+  expect(await screen.findByText("pick on 3")).toBeTruthy();
+  expect(shown).toHaveBeenCalledWith(true);
+
+  view.rerender(<Stage placing={{ ...placing, show: { page: 9, y: 0 } }} />);
+  expect(shown).toHaveBeenLastCalledWith(false);
+});
+
+test("a PDF that cannot be opened says a pinned place cannot be shown", async () => {
+  vi.mocked(invoke).mockResolvedValue(new Uint8Array([1]));
+  vi.mocked(openPdf).mockRejectedValue(new PdfUnreadable());
+  const onShown = vi.fn();
+  render(
+    <Stage
+      placing={{
+        overlay: () => null,
+        onReader: () => {},
+        show: { page: 1, y: 0 },
+        onShown,
+      }}
+    />,
+  );
+  await waitFor(() => expect(onShown).toHaveBeenCalledWith(false));
 });

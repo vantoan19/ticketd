@@ -1,0 +1,367 @@
+/* Requests: the list beside the one that is open. */
+.agent-requests {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+.agent-requests .agent-bar {
+  background: var(--background);
+}
+.agent-request-list {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: var(--record-inspector-width);
+  min-height: 0;
+}
+.agent-request-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.agent-request-list > .agent-request-scroll {
+  padding: 8px 8px 24px;
+}
+.agent-request-list [data-slot="select-trigger"] {
+  width: 100%;
+}
+.agent-request-list [data-slot="select-trigger"] > svg:last-child {
+  color: var(--icon-foreground);
+  opacity: 1;
+}
+.agent-request-group {
+  margin-top: 16px;
+}
+.agent-request-group h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  margin: 0;
+  padding: 0 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.agent-requests[data-busy] .agent-request-group {
+  margin-top: 12px;
+}
+.agent-requests[data-busy] .agent-request-group:first-of-type {
+  margin-top: 8px;
+}
+.agent-requests[data-busy] .agent-request-group h2 {
+  position: sticky;
+  top: -8px;
+  z-index: 2;
+  min-height: 34px;
+  background: var(--background);
+}
+.agent-request {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 56px;
+  margin-bottom: 1px;
+  padding: 8px;
+  border-radius: var(--radius);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-align: left;
+}
+.agent-request:hover {
+  background: var(--hover);
+}
+/* Inside: the sticky group heading would cut a ring drawn around the row. */
+.agent-request:focus-visible {
+  outline-offset: var(--focus-outline-inset);
+}
+.agent-request[aria-current] {
+  background: var(--accent);
+}
+.agent-request-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+.agent-request-text > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-request-text strong {
+  font-weight: 500;
+}
+.agent-request-text small {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-request-text [data-slot="status-dot"] {
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+.agent-request-spin {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 6px;
+  vertical-align: -2px;
+  color: var(--icon-foreground);
+}
+.agent-request-spin svg {
+  display: block;
+}
+.agent-request time {
+  align-self: flex-start;
+  flex: none;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.agent-request-mark {
+  display: flex;
+  flex: none;
+  color: var(--muted-foreground);
+  opacity: 0;
+}
+.agent-request:is([aria-current], :hover, :focus-visible) .agent-request-mark {
+  opacity: 1;
+}
+
+.agent-request-detail {
+  border-left: 1px solid var(--border);
+}
+.agent-request-back {
+  display: none;
+}
+.agent-request-detail .agent-request-back + * {
+  margin-left: -8px;
+}
+.agent-request-who {
+  font-size: var(--text-row);
+  font-weight: 500;
+  line-height: var(--text-row-line);
+}
+.agent-request-handle {
+  color: var(--muted-foreground);
+}
+/* A long name or handle gives way, so the Chat button stays in reach. */
+.agent-request-detail .agent-bar > [data-slot="button"] {
+  flex-shrink: 1;
+  min-width: 0;
+}
+.agent-request-who,
+.agent-request-handle {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.agent-request-preview {
+  width: 100%;
+  max-width: 784px;
+  margin-inline: auto;
+  padding: 48px 32px 64px;
+}
+.agent-request-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-request-preview h1 {
+  margin: 8px 0 16px;
+  overflow-wrap: anywhere;
+  font-size: var(--text-title);
+  font-weight: 500;
+  line-height: var(--text-title-line);
+}
+.agent-request-quote {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 24px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-request-quote span,
+.agent-request-source {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.agent-request-source {
+  text-align: start;
+}
+.agent-request-source:hover {
+  color: var(--foreground);
+  text-decoration: underline;
+}
+.agent-request-message {
+  display: grid;
+  grid-template-columns: 24px auto 1fr;
+  align-items: center;
+  column-gap: 8px;
+  margin-bottom: 24px;
+}
+.agent-request-you {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-pill);
+  background: var(--hover);
+  color: var(--muted-foreground);
+}
+.agent-request-message strong {
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+}
+.agent-request-message time {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-request-message p {
+  grid-column: 2 / -1;
+  grid-row: 2;
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
+.agent-request-card {
+  margin: 16px 0;
+  padding: 16px;
+  border-radius: var(--radius-card);
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+.agent-request-message + .agent-request-card {
+  margin-top: 0;
+}
+.agent-request-card h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: var(--text-row);
+  font-weight: 500;
+  line-height: var(--text-row-line);
+}
+.agent-request-card pre {
+  max-height: 160px;
+  margin: 10px 0 0;
+  padding: 8px 12px;
+  overflow: auto;
+  border-radius: var(--radius);
+  background: var(--hover);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: "Geist Mono", ui-monospace, monospace;
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
+}
+.agent-request-card p {
+  margin: 10px 0 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-request-go {
+  margin-top: 16px;
+}
+
+/* A long list answers where it stands. */
+.agent-request-from {
+  max-width: 64ch;
+  margin: 0 0 16px;
+  overflow-wrap: anywhere;
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
+/* A button cannot break across lines, so a long title is cut, not centred. */
+.agent-request-chat {
+  max-width: 75%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--control-boundary);
+  text-underline-offset: 3px;
+}
+.agent-request-command {
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border-radius: var(--radius-card);
+  background: var(--hover);
+}
+.agent-request-command pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: "Geist Mono", ui-monospace, monospace;
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
+}
+.agent-request-command button {
+  margin: 4px 0 -4px -8px;
+}
+.agent-request-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Narrow panes: the list, or the one that was chosen. */
+:where([data-width~="max-760"]) .agent-request-list {
+  flex: 1;
+  width: auto;
+}
+:where([data-width~="max-760"]) .agent-request-list > .agent-request-scroll {
+  width: 100%;
+  max-width: 650px;
+  margin-inline: auto;
+}
+/* With the list alone on screen no row is the open one. */
+:where([data-width~="max-760"])
+  .agent-requests:not([data-chosen])
+  .agent-request[aria-current]:not(:hover) {
+  background: transparent;
+}
+:where([data-width~="max-760"])
+  .agent-requests:not([data-chosen])
+  .agent-request[aria-current]:not(:hover, :focus-visible)
+  .agent-request-mark {
+  opacity: 0;
+}
+:where([data-width~="max-760"]) .agent-request-detail {
+  display: none;
+  border-left: 0;
+}
+:where([data-width~="max-760"])
+  .agent-requests[data-chosen]
+  .agent-request-list {
+  display: none;
+}
+:where([data-width~="max-760"])
+  .agent-requests[data-chosen]
+  .agent-request-detail {
+  display: flex;
+}
+:where([data-width~="max-760"]) .agent-request-back {
+  display: inline-flex;
+}
+:where([data-width~="max-760"]) .agent-request-preview {
+  padding: 24px 16px 32px;
+}

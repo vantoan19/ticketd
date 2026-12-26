@@ -1,3 +1,16 @@
+import {
+  useAskedAgent,
+  useCanSendQueued,
+} from "@/features/chats/recipient-context";
+import { useAgentChat } from "@/features/chats/agent-chat-context";
+import { AgentResults } from "@/features/chats/AgentResults";
+import { AgentReplyMenu } from "@/features/chats/AgentReplyMenu";
+import { AdviceFold } from "@/features/chats/AdviceFold";
+import {
+  AgentAuthor,
+  MessageRecipient,
+  MessageReferenceList,
+} from "@/features/chats/AgentParts";
 import { renderedLines } from "@/components/ui/rendered-lines";
 import { failureText } from "@/lib/api/describe-failure";
 import {
@@ -126,7 +139,6 @@ import {
   failureMarkerMatches,
   stopMarkerText,
   workedFor,
-  canSendQueued,
   isLive,
   turnRuns,
   lastOf,
@@ -213,6 +225,8 @@ export type TranscriptActions = {
   sendAgain?: (queuedId: string) => void;
   editAgain?: (queuedId: string) => void;
 };
+
+const noop = () => {};
 
 const DELIVERY_CAPTION = {
   // Saved here is not the same as received there.
@@ -420,6 +434,10 @@ function UserMessage({
 }) {
   const { opening, waiting, harness, interruptsTools, chat } =
     useContext(UserMessageContext);
+  const asked = useAskedAgent(item.id);
+  const { homeAgentId, paused } = useAgentChat();
+  const named = asked && asked.id !== homeAgentId ? asked : undefined;
+  const canSendNow = useCanSendQueued(chat);
   // An unsent message is still in the queue: its actions act on it there, so
   // nothing is ever sent twice.
   const queued =
@@ -442,8 +460,9 @@ function UserMessage({
   ];
   const openFile: OpenChatFile = (target, opener) =>
     preview?.(target, opener, messageFiles);
+  // A paused discussion's card says what became of the message.
   const caption =
-    opening && item.delivery === "sending"
+    paused || (opening && item.delivery === "sending")
       ? ""
       : waiting.has(item.id)
         ? steerCaption(harness, interruptsTools)
@@ -476,9 +495,11 @@ function UserMessage({
           ) : (
             <ImageTiles images={item.images} />
           ))}
+        {named && !item.text && <MessageRecipient agent={named} />}
         {item.text && (
           <div className="chat-you-box">
             <div className="chat-you">
+              {named && <MessageRecipient agent={named} />}
               <div
                 ref={text}
                 data-chat-search={item.id}
@@ -487,6 +508,7 @@ function UserMessage({
                 <span className="sr-only">You: </span>
                 <SentText text={item.text} />
               </div>
+              {asked && <MessageReferenceList messageId={item.id} />}
             </div>
             <div className="chat-you-actions">
               {/* One copy confirmation everywhere: the shared CopyButton (CH-51). */}
@@ -537,7 +559,7 @@ function UserMessage({
               !item.attachments?.length && (
                 <span className="chat-caption-actions">
                   <span aria-hidden>·</span>
-                  {canSendQueued(chat, queued) && (
+                  {canSendNow(queued) && (
                     <button type="button" onClick={() => sendAgain(queued.id)}>
                       Send again
                     </button>
@@ -688,7 +710,41 @@ function ReplyActions({
   actions: TranscriptActions;
 }) {
   const quoteTarget = useContext(ChatQuoteContext);
+  const agent = useAgentChat();
   if (item.state !== "complete") return null;
+  const quote =
+    !readOnly && quoteTarget
+      ? () =>
+          addQuote(quoteTarget.chatId, {
+            source: quoteTarget.source,
+            text: item.text.trim(),
+            record: null,
+          })
+      : undefined;
+  // An Agent's own Chat keeps an answer's actions behind one control.
+  if (agent.discussion || agent.homeAgentId) {
+    const { results } = agent;
+    const menu = (
+      <AgentReplyMenu
+        text={item.text}
+        onSave={readOnly ? undefined : () => actions.saveAsDocument(item)}
+        onQuote={quote}
+      />
+    );
+    return results?.answerId === item.id ? (
+      <AgentResults
+        discussionId={results.discussionId}
+        conclusion={item.text}
+        readOnly={readOnly}
+        onReview={results.open}
+        onOpenTicket={results.openTicket}
+      >
+        {menu}
+      </AgentResults>
+    ) : (
+      menu
+    );
+  }
   return (
     <div className="turn-actions-bar">
       <CopyButton
@@ -709,18 +765,8 @@ function ReplyActions({
           <span className="chat-turn-save-compact">Save Document</span>
         </Button>
       )}
-      {!readOnly && quoteTarget && (
-        <Button
-          variant="ghost"
-          size="compact-caption"
-          onClick={() =>
-            addQuote(quoteTarget.chatId, {
-              source: quoteTarget.source,
-              text: item.text.trim(),
-              record: null,
-            })
-          }
-        >
+      {quote && (
+        <Button variant="ghost" size="compact-caption" onClick={quote}>
           <MessageSquare aria-hidden /> Quote
         </Button>
       )}
@@ -1804,6 +1850,18 @@ const TurnView = memo(function TurnView({
   searched?: ChatSearchMatch | undefined;
 }) {
   const density = useTranscriptDetail();
+  const answering = useAskedAgent(...turn.ids);
+  const {
+    adviceByAnswer,
+    onAdviceChange = noop,
+    discussion,
+    paused,
+  } = useAgentChat();
+  // An answer cut off before a word has no author to name: the card speaks.
+  const cut = discussion && paused === "Interrupted" && !turn.final;
+  const asked = turn.ids
+    .map((id) => adviceByAnswer?.get(id))
+    .find((found) => found !== undefined);
   const key = `${chatId}:${turn.key}`;
   const [toggled, setToggled] = useState(() =>
     savedToggle(`${chatId}:`, turn.ids),
@@ -1943,9 +2001,17 @@ const TurnView = memo(function TurnView({
     // One unit includes work, the response, changes, and its action row.
     <div
       className="chat-turn-unit"
+      data-agent={answering && !cut ? "" : undefined}
+      data-cut={cut ? "" : undefined}
       data-chat-jump={turn.key}
       data-seen={turn.ids.at(-1)}
     >
+      {answering && !cut && (
+        <AgentAuthor agent={answering} time={<TurnTime turn={turn} />} />
+      )}
+      {answering && asked && (
+        <AdviceFold advice={asked} lead={answering} onChange={onAdviceChange} />
+      )}
       {work && (
         <div
           ref={part}
@@ -2015,8 +2081,9 @@ const TurnView = memo(function TurnView({
         </div>
       )}
       {/* A finished turn with no work shows its time on a quiet line, where its
-          work line would be. */}
-      {(!work || summaryOnly) &&
+          work line would be. An Agent's answer has it beside the name. */}
+      {!answering &&
+        (!work || summaryOnly) &&
         !turn.live &&
         turn.started &&
         turnClock(turn.started) && (
@@ -2045,6 +2112,10 @@ const TurnView = memo(function TurnView({
             })}
           />
         </div>
+      )}
+      {/* An answer that broke partway says so where its words end. */}
+      {discussion && turn.final && turn.marker?.reason === "failed" && (
+        <p className="agent-cut-line">The answer stops here.</p>
       )}
       {/* Below the response, in order: the stop marker, then #367's changed
           files row, then #364's records row. */}
@@ -2546,6 +2617,7 @@ export function Transcript({
   contentRef,
   lead,
   trail,
+  workingName,
   readOnly: readOnlyView = false,
 }: {
   /** A view that only reads (a sub-agent's): nothing in it saves or sends. */
@@ -2560,6 +2632,8 @@ export function Transcript({
   lead?: ReactNode;
   /** After the last part: how a sub-agent ended. */
   trail?: ReactNode;
+  /** The saved Agent the running turn answers, named on its working line. */
+  workingName?: string | undefined;
   /** Set while picking history; holds the chosen message ids. */
   picked?: ReadonlySet<string> | undefined;
   pickDisabled?: boolean;
@@ -2869,14 +2943,21 @@ export function Transcript({
                             label="Writing"
                             fromShown
                           />
-                        ) : agentsRun ? null : chat.doing ? ( // The main agent only waits on sub-agents: their rows spin and the strip counts them, so no second line.
+                        ) : agentsRun ? null : chat.doing && // The main agent only waits on sub-agents: their rows spin and the strip counts them, so no second line.
+                          !(workingName && chat.doing.label === "Working") ? (
                           <WorkingLine
                             label={chat.doing.label}
                             since={chat.doing.since}
                             items={items}
                           />
                         ) : (
-                          <WorkingLine label="Working…" />
+                          <WorkingLine
+                            label={
+                              workingName
+                                ? `${workingName} is working…`
+                                : "Working…"
+                            }
+                          />
                         )}
                       </BetweenSteps>
                     ) : (
