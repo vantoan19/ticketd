@@ -1683,6 +1683,66 @@ test("palette keeps stale Plan progress and offers one keyboard Retry until reco
   expect(batches).toBe(5);
 });
 
+test("a Plan progress failure leaves search complete once a failed lookup recovers", async ({
+  onTestFinished,
+}) => {
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  onTestFinished(() => token.mockRestore());
+  let failSearch = true;
+  bridge.invoke.mockImplementation((command: string, args) => {
+    if (command === "list_plans")
+      return [{ id: "p1", name: "Launch", archived: false }];
+    if (command === "active_plan_counts") throw new Error("private Plan cause");
+    if (command === "search_documents" && failSearch)
+      throw new Error("private search cause");
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await screen.findByRole("button", { name: "Launch" });
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  const input = await screen.findByRole("combobox", {
+    name: "Search tickets and destinations",
+  });
+  fireEvent.change(input, { target: { value: "unmatched title" } });
+  const failed = await screen.findByText(/Couldn't search Documents/);
+  expect(screen.getAllByRole("alert")).toHaveLength(2);
+  expect(screen.getByText("Some results couldn't be loaded.")).toBeTruthy();
+  failSearch = false;
+  fireEvent.click(
+    within(failed.closest<HTMLElement>('[role="alert"]')!).getByRole("button", {
+      name: "Retry",
+    }),
+  );
+  await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(1));
+  expect(screen.getByText("No tickets or destinations found.")).toBeTruthy();
+  expect(screen.getByText(/Couldn't load Plan progress/)).toBeTruthy();
+  expect(document.activeElement).toBe(input);
+
+  expect(screen.queryByText(/private Plan cause/)).toBeNull();
+  const user = userEvent.setup();
+  const alert = within(screen.getByRole("alert"));
+  await user.tab();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Clear search" }),
+  );
+  await user.tab();
+  expect(document.activeElement).toBe(
+    alert.getByRole("button", { name: "Retry" }),
+  );
+  await user.tab();
+  expect(document.activeElement).toBe(
+    alert.getByRole("button", { name: "Details" }),
+  );
+  await user.keyboard("{Enter}");
+  const details = await screen.findByRole("dialog", {
+    name: "Failure details",
+  });
+  expect(details.textContent).toContain(
+    "Nothing was changed. Try again, or open Details to see why.",
+  );
+  expect(details.textContent).toContain("private Plan cause");
+});
+
 test("footer destinations share their registered go-to sequences", async () => {
   bridge.invoke.mockImplementation((command: string) =>
     command === "list_trash" ? [] : bridgeDefault(command),
