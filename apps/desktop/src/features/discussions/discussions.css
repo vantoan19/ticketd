@@ -1013,6 +1013,8 @@ button.discussion-quote:hover {
   min-width: 2px;
   min-height: 2px;
   border: 2px solid var(--primary);
+  /* The page under it can be white in dark mode, or dark in light mode. */
+  outline: 1px solid var(--primary-foreground);
 }
 .file-regions-box[data-draft] {
   border-style: dashed;
@@ -1023,6 +1025,10 @@ button.discussion-quote:hover {
   left: 0;
   translate: -50% -50%;
   pointer-events: auto;
+}
+.file-regions-pin .ui-button[aria-pressed="true"] {
+  color: var(--primary-foreground);
+  box-shadow: 0 0 0 1px var(--primary-foreground);
 }
 .file-discussions {
   flex: none;
