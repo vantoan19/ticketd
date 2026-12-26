@@ -568,6 +568,15 @@ pub struct ChatLinkedRecord {
     pub trashed: bool,
 }
 
+/// A Ticket as a Chat list row needs it, with its current status and bounded title.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatListTicket {
+    pub id: String,
+    pub reference: String,
+    pub title: String,
+    pub status: crate::Status,
+}
+
 /// Which agent scope an explicit `ticketd chat link`, `unlink`, or `links` call targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -3782,7 +3791,25 @@ fn read_sub_agent_link_pairs(
     Ok(pairs)
 }
 
-fn load_sub_agent_ticket_details(
+fn linked_record_select(kind: ChatLinkKind) -> String {
+    match kind {
+        ChatLinkKind::Project => "SELECT NULL, substr(name, 1, 200), 0 FROM projects".to_owned(),
+        ChatLinkKind::Ticket => {
+            "SELECT reference, substr(title, 1, 200), trashed FROM tickets".to_owned()
+        }
+        ChatLinkKind::Document => format!(
+            "SELECT NULL, {}, d.trashed FROM documents d",
+            crate::documents::HEADING
+        ),
+        ChatLinkKind::Plan => "SELECT NULL, substr(name, 1, 200), 0 FROM plans".to_owned(),
+    }
+}
+
+fn linked_record_fields(row: &Row<'_>) -> rusqlite::Result<(Option<String>, String, bool)> {
+    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+}
+
+fn load_linked_ticket_details(
     connection: &Connection,
     ticket_ids: &[&str],
 ) -> Result<HashMap<String, SubAgentLinkedTicket>, Error> {
@@ -4250,29 +4277,12 @@ impl Workspace {
 
     /// The Chat's linked records as they are now, in link order.
     pub fn chat_linked_records(&self, id: &str) -> Result<Vec<ChatLinkedRecord>, Error> {
-        let heading = crate::documents::HEADING;
         let mut records = Vec::new();
         for link in self.chat(id)?.links {
-            let query = match link.kind {
-                ChatLinkKind::Project => {
-                    "SELECT NULL, substr(name, 1, 200), 0 FROM projects WHERE id = ?1".to_owned()
-                }
-                ChatLinkKind::Ticket => {
-                    "SELECT reference, substr(title, 1, 200), trashed FROM tickets WHERE id = ?1"
-                        .to_owned()
-                }
-                ChatLinkKind::Document => {
-                    format!("SELECT NULL, {heading}, d.trashed FROM documents d WHERE d.id = ?1")
-                }
-                ChatLinkKind::Plan => {
-                    "SELECT NULL, substr(name, 1, 200), 0 FROM plans WHERE id = ?1".to_owned()
-                }
-            };
+            let query = format!("{} WHERE id = ?1", linked_record_select(link.kind));
             let found = self
                 .connection
-                .query_row(&query, [&link.id], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                })
+                .query_row(&query, [&link.id], linked_record_fields)
                 .optional()?;
             // Linked records are trashed, never deleted; a missing one has nothing to show.
             if let Some((reference, title, trashed)) = found {
@@ -4286,6 +4296,53 @@ impl Workspace {
             }
         }
         Ok(records)
+    }
+
+    /// One row per supplied Chat, in its resolved link order. The Chat already includes
+    /// pending auto-links and suppressions that a join on chat_links alone would miss.
+    pub fn chat_list_tickets(&self, chats: &[Chat]) -> Result<Vec<Vec<ChatListTicket>>, Error> {
+        let mut ids = HashMap::<_, Vec<_>>::new();
+        for link in chats.iter().flat_map(|chat| &chat.links) {
+            ids.entry(link.kind).or_default().push(link.id.as_str());
+        }
+        if ids.is_empty() {
+            return Ok(vec![Vec::new(); chats.len()]);
+        }
+        self.read(|_| {
+            let ticket_ids = ids.remove(&ChatLinkKind::Ticket).unwrap_or_default();
+            let tickets = load_linked_ticket_details(&self.connection, &ticket_ids)?;
+            // List rows discard other labels, but corrupt linked records must still fail the read.
+            for (kind, targets) in ids {
+                let sql = format!(
+                    "{} WHERE id IN (SELECT value FROM json_each(?1))",
+                    linked_record_select(kind)
+                );
+                let mut statement = self.connection.prepare_cached(&sql)?;
+                let mut rows = statement.query([serde_json::to_string(&targets)?])?;
+                while let Some(row) = rows.next()? {
+                    linked_record_fields(row)?;
+                }
+            }
+
+            let mut rows = Vec::with_capacity(chats.len());
+            for chat in chats {
+                let mut row = Vec::new();
+                for link in &chat.links {
+                    if link.kind == ChatLinkKind::Ticket
+                        && let Some(ticket) = tickets.get(&link.id)
+                    {
+                        row.push(ChatListTicket {
+                            id: ticket.id.clone(),
+                            reference: ticket.reference.clone(),
+                            title: ticket.title.clone(),
+                            status: ticket.status.parse()?,
+                        });
+                    }
+                }
+                rows.push(row);
+            }
+            Ok(rows)
+        })
     }
 
     /// Chats with the most recently changed first.
@@ -4609,7 +4666,7 @@ impl Workspace {
                         .filter(|(sa, _)| sa == &native_id)
                         .map(|(_, tid)| tid.as_str())
                         .collect();
-                    let details = load_sub_agent_ticket_details(connection, &ticket_ids)?;
+                    let details = load_linked_ticket_details(connection, &ticket_ids)?;
                     let links = ticket_ids
                         .into_iter()
                         .filter_map(|tid| {
@@ -6019,7 +6076,7 @@ impl Workspace {
             read_chat(connection, chat_id)?;
             let pairs = read_sub_agent_link_pairs(connection, chat_id)?;
             let ticket_ids: Vec<&str> = pairs.iter().map(|(_, tid)| tid.as_str()).collect();
-            let details = load_sub_agent_ticket_details(connection, &ticket_ids)?;
+            let details = load_linked_ticket_details(connection, &ticket_ids)?;
             let mut by_agent: HashMap<String, Vec<SubAgentLinkedTicket>> = HashMap::new();
             for (native_id, ticket_id) in pairs {
                 if let Some(ticket) = details.get(&ticket_id) {
