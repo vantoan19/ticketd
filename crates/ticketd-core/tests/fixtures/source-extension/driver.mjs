@@ -25,6 +25,7 @@ const schema = {
   fields: [
     { key: "mode", label: "Mode", type: "text", required: true },
     { key: "port", label: "Fixture port", type: "text" },
+    { key: "hold_page", label: "Discovery page to hold", type: "text" },
     {
       key: "fixture_key",
       label: "Fixture key",
@@ -246,7 +247,14 @@ async function dispatch({ id, method, params }, signal) {
     case "options":
       return { result: [] };
     case "discover": {
-      if (mode === "retire_cooperative" || mode === "retire_ignore") {
+      const holdPage = params.config?.hold_page;
+      const holding =
+        holdPage === undefined ||
+        params.cursor === (holdPage === "final" ? "2" : null);
+      if (
+        holding &&
+        (mode === "retire_cooperative" || mode === "retire_ignore")
+      ) {
         const socket = createConnection(Number(port), "127.0.0.1");
         await new Promise((resolve, reject) => {
           socket.once("connect", resolve);
@@ -288,7 +296,13 @@ async function dispatch({ id, method, params }, signal) {
         ["2", [[moved, last], null]],
       ]);
       const [issues, next_cursor] = pages.get(params.cursor) ?? [[], null];
-      return { result: { issues, next_cursor, skipped: [] } };
+      return {
+        result: {
+          issues,
+          next_cursor: holdPage === "only" ? null : next_cursor,
+          skipped: [],
+        },
+      };
     }
     case "fetch": {
       const id = params.reference.identity.id;
