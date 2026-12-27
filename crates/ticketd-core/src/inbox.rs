@@ -158,6 +158,8 @@ fn review_identities(
                     origin: None,
                     from_project_status: None,
                     to_project_status: None,
+                    from_agent: None,
+                    to_agent: None,
                     kind: "status".into(),
                     from_value: row.get(2)?,
                     to_value: row.get(3)?,
@@ -607,6 +609,8 @@ impl Workspace {
                             editing_agent: row.get(6)?,
                             from_project_status: row.get(8)?,
                             to_project_status: row.get(9)?,
+                            from_agent: None,
+                            to_agent: None,
                         }),
                         None => None,
                     };

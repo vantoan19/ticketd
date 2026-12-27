@@ -756,6 +756,38 @@ pub(crate) fn using_agent(connection: &Connection, agent: &str) -> Result<Vec<St
         .collect())
 }
 
+/// The Agents run by an Automation that works on the tickets of `project_id`: one
+/// with no Project condition, or one that names this Project.
+pub(crate) fn agents_for_project(
+    connection: &Connection,
+    project_id: Option<&str>,
+) -> Result<HashSet<String>, Error> {
+    fn collect(steps: &[Step], agents: &mut HashSet<String>) {
+        for step in steps {
+            if let StepAction::RunAgent {
+                agent_id: Some(id), ..
+            } = &step.action
+            {
+                agents.insert(id.clone());
+            }
+            for path in step.action.paths() {
+                collect(path, agents);
+            }
+        }
+    }
+    let mut agents = HashSet::new();
+    for automation in load(connection, None)? {
+        let applies = automation.definition.conditions.iter().all(|condition| {
+            !matches!(condition, Condition::Project { any_of }
+                if !any_of.iter().any(|id| Some(id.as_str()) == project_id))
+        });
+        if applies {
+            collect(&automation.definition.steps, &mut agents);
+        }
+    }
+    Ok(agents)
+}
+
 /// The name for a copy of `name`: its own " copy" or " copy N" ending dropped, then
 /// the first of " copy", " copy 2", … that no Automation in `taken` has, shortened
 /// to fit the name limit.

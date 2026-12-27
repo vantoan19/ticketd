@@ -2,4 +2,8 @@
 import type { ProjectStatusRef } from "./ProjectStatusRef";
 import type { RecordOrigin } from "./RecordOrigin";
 
-export type HistoryEntry = { origin?: RecordOrigin, kind: string, from_value: string, to_value: string, timestamp: string, editing_agent: string | null, from_project_status?: ProjectStatusRef, to_project_status?: ProjectStatusRef, };
+export type HistoryEntry = { origin?: RecordOrigin, kind: string, from_value: string, to_value: string, timestamp: string, editing_agent: string | null, from_project_status?: ProjectStatusRef, to_project_status?: ProjectStatusRef,
+/**
+ * The Agents' names, on an `assigned_agent` change. The values are their ids.
+ */
+from_agent?: string, to_agent?: string, };

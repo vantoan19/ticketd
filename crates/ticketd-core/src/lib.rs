@@ -54,6 +54,8 @@ pub use office::{
     DeckStop, DeckText, PresentationContent, Sheet, SpreadsheetContent, read_presentation,
     read_spreadsheet,
 };
+mod assigned_agent;
+pub use assigned_agent::AssignedAgent;
 mod agent_memory;
 pub use agent_memory::{
     AgentMemory, MAX_MEMORY_CHARS, MemoryRecall, MemoryScope, MemoryStatus, MemoryVersion,
@@ -439,6 +441,9 @@ pub enum Error {
     /// A Project status that cannot be named, or a change to one that is refused.
     #[error("{0}")]
     ProjectStatus(String),
+    /// A name that no saved Agent has, or that more than one has.
+    #[error("{0}")]
+    AssignedAgent(String),
     #[error("ticket '{0}' was changed elsewhere since it was loaded")]
     TicketChanged(String),
     #[error("document '{0}' was changed elsewhere since it was loaded")]
@@ -908,6 +913,10 @@ pub struct Ticket {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_status: Option<ProjectStatusRef>,
+    /// The Agent assigned to it. Assigning starts no work.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assigned_agent: Option<AssignedAgent>,
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// Device-local identity of the latest status change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -981,6 +990,23 @@ pub struct TicketPatch {
     /// The id of the Project status a person acted on, checked like `expected_status`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_project_status: Option<String>,
+    /// A saved Agent by name, handle or id to assign; null clears it.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_project_patch"
+    )]
+    pub assigned_agent: Option<Option<String>>,
+    /// The id of the Agent a person saw assigned, or null for none, checked like
+    /// `expected_status`.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_project_patch"
+    )]
+    pub expected_assigned_agent: Option<Option<String>>,
     pub editing_agent: Option<String>,
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(
@@ -1010,6 +1036,10 @@ struct PatchInput {
     status: Option<String>,
     project_status: Option<String>,
     expected_project_status: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_project_patch")]
+    assigned_agent: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_project_patch")]
+    expected_assigned_agent: Option<Option<String>>,
     editing_agent: Option<String>,
     #[serde(default, deserialize_with = "deserialize_project_patch")]
     project_id: Option<Option<String>>,
@@ -1043,6 +1073,8 @@ impl TryFrom<PatchInput> for TicketPatch {
             status,
             project_status,
             expected_project_status: input.expected_project_status,
+            assigned_agent: input.assigned_agent,
+            expected_assigned_agent: input.expected_assigned_agent,
             editing_agent: input.editing_agent,
             project_id: input.project_id,
             plan_id: input.plan_id,
@@ -1959,6 +1991,7 @@ fn ticket_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Ticket> {
             )
         })?,
         project_status: None,
+        assigned_agent: None,
         status_history_number: None,
         body: row.get(4)?,
         updated_at: None,

@@ -1138,6 +1138,7 @@ fn a_ticket_row_says_what_the_full_ticket_says_without_its_body() {
                     assert!(ticket.source.is_none());
                     TicketRow {
                         project_status: None,
+                        assigned_agent: None,
                         local_number: ticket.local_number.unwrap(),
                         tags: ticket.tags,
                         latest_update,

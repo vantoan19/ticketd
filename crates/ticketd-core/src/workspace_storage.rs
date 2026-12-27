@@ -87,6 +87,7 @@ const RECORDS: &[Storage] = &[
     crate::scoped_tags::STORAGE,
     crate::search::STORAGE,
     crate::statuses::STORAGE,
+    crate::assigned_agent::STORAGE,
     crate::source::conversation::STORAGE,
     crate::source::credentials::STORAGE,
     crate::source::freshness::STORAGE,

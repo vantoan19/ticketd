@@ -110,6 +110,14 @@ Evidence kinds include `branch`, `worktree`, `pull-request`, `commit`, and
 `verification`; values are recorded text, not execution or verification by ticketd.
 Use evidence IDs returned by `evidence list` for edit/delete operations.
 
+## Assigned Agent
+
+`ticketd change T-KQ1 --assigned-agent Folio` assigns a saved Agent by name,
+handle or ID, and `--clear-assigned-agent` removes it. JSON writes take
+`assigned_agent`, where `null` clears it. Ticket output adds `assigned_agent`
+with the Agent's name and whether it is still available. Assigning starts no
+work: `--agent` still names who makes the change.
+
 ## Project statuses
 
 A Project can have its own statuses, each with one of the kinds above except
