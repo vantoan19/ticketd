@@ -163,7 +163,7 @@ pub fn promote_record_attachment(
                 }
                 Err(error) => {
                     tracing::warn!(
-                        error_kind = error.kind().code(),
+                        error_kind = error.diagnostic_name(),
                         "could not read ticket to promote quick capture attachment; will retry"
                     );
                     return PromotionOutcome::RetryLater;
@@ -189,7 +189,7 @@ pub fn promote_record_attachment(
                     return PromotionOutcome::Done;
                 }
                 tracing::warn!(
-                    error_kind = error.kind().code(),
+                    error_kind = error.diagnostic_name(),
                     "could not update ticket body with Drive attachment URI; will retry"
                 );
                 return PromotionOutcome::RetryLater;
@@ -207,7 +207,7 @@ pub fn promote_record_attachment(
                 Err(error) if error.kind() == FailureKind::NotFound => PromotionOutcome::Done,
                 Err(error) => {
                     tracing::warn!(
-                        error_kind = error.kind().code(),
+                        error_kind = error.diagnostic_name(),
                         "could not replace ticket attachment association; will retry"
                     );
                     PromotionOutcome::RetryLater
@@ -222,7 +222,7 @@ pub fn promote_record_attachment(
                 }
                 Err(error) => {
                     tracing::warn!(
-                        error_kind = error.kind().code(),
+                        error_kind = error.diagnostic_name(),
                         "could not read document to promote quick capture attachment; will retry"
                     );
                     return PromotionOutcome::RetryLater;
@@ -249,7 +249,7 @@ pub fn promote_record_attachment(
                     return PromotionOutcome::Done;
                 }
                 tracing::warn!(
-                    error_kind = error.kind().code(),
+                    error_kind = error.diagnostic_name(),
                     "could not update document body with Drive attachment URI; will retry"
                 );
                 return PromotionOutcome::RetryLater;
@@ -281,7 +281,7 @@ fn read_local_snapshot(attachment_id: &str) -> SnapshotRead {
         Ok(workspace) => workspace,
         Err(error) => {
             tracing::warn!(
-                error_kind = error.kind().code(),
+                error_kind = error.diagnostic_name(),
                 "could not open workspace to read queued quick capture attachment; will retry"
             );
             return SnapshotRead::RetryLater;
@@ -294,7 +294,7 @@ fn read_local_snapshot(attachment_id: &str) -> SnapshotRead {
         }
         Err(error) => {
             tracing::warn!(
-                error_kind = error.kind().code(),
+                error_kind = error.diagnostic_name(),
                 "could not inspect queued quick capture attachment; will retry"
             );
             return SnapshotRead::RetryLater;
@@ -312,7 +312,7 @@ fn read_local_snapshot(attachment_id: &str) -> SnapshotRead {
             return SnapshotRead::TerminalMissing;
         }
         tracing::warn!(
-            error_kind = error.kind().code(),
+            error_kind = error.diagnostic_name(),
             "could not export local snapshot for queued quick capture upload; will retry"
         );
         return SnapshotRead::RetryLater;
@@ -373,7 +373,7 @@ fn process_one(item: &PendingDriveUpload) -> ItemOutcome {
             Ok(attachment) => attachment.id,
             Err(error) => {
                 tracing::warn!(
-                    error_kind = error.kind().code(),
+                    error_kind = error.diagnostic_name(),
                     attempts = item.attempts + 1,
                     "queued quick capture drive upload failed; will retry"
                 );
@@ -388,7 +388,7 @@ fn process_one(item: &PendingDriveUpload) -> ItemOutcome {
         Ok(workspace) => workspace,
         Err(error) => {
             tracing::warn!(
-                error_kind = error.kind().code(),
+                error_kind = error.diagnostic_name(),
                 "uploaded quick capture file to drive but could not open workspace for promotion; will retry promotion"
             );
             return ItemOutcome::RetryLater {

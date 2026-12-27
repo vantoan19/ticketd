@@ -6,14 +6,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import {
-  ArrowLeft,
-  Check,
-  Maximize2,
-  Minimize2,
-  Trash2,
-  X,
-} from "lucide-react";
+import { Check, Trash2 } from "@/lib/icons";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   Alert,
   AlertActions,
@@ -23,7 +17,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { ChoiceTile, ChoiceTiles } from "@/components/ui/choice-tiles";
 import { DialogShell } from "@/components/ui/dialog-shell";
-import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
+import {
+  FailureAlert,
+  FailureCaption,
+  FailureState,
+} from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { SheetFooter } from "@/components/ui/sheet";
@@ -32,6 +30,8 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip } from "@/components/ui/tooltip";
+import { WaitingGate } from "@/components/ui/waiting";
+import { useWaitingDelay } from "@/lib/waiting";
 import {
   automationAgentSettingsSchema,
   type AutomationAgent,
@@ -70,11 +70,11 @@ function ToolRow({
   children?: ReactNode;
 }) {
   return (
-    <div className="agent-tool">
-      <span className="agent-tool-title">{title}</span>
-      <span className="agent-tool-desc">{description}</span>
-      <span className="agent-tool-control">{control}</span>
-      {children && <div className="agent-tool-more">{children}</div>}
+    <div className="auto-agent-tool">
+      <span className="auto-agent-tool-title">{title}</span>
+      <span className="auto-agent-tool-desc">{description}</span>
+      <span className="auto-agent-tool-control">{control}</span>
+      {children && <div className="auto-agent-tool-more">{children}</div>}
     </div>
   );
 }
@@ -150,7 +150,11 @@ function LimitRow({
       }
     >
       {invalid && (
-        <p id={noteId} role="alert" className="agent-hint agent-hint-error">
+        <p
+          id={noteId}
+          role="alert"
+          className="auto-agent-hint auto-agent-hint-error"
+        >
           A whole number from 1 to {most}. Until then, {value} is kept.
         </p>
       )}
@@ -251,6 +255,9 @@ export function AgentForm({
     saving === 0 && (isSheet || unsaved) && !own.includes(arrived);
   const statusOf = useHarnessStatus();
   const catalogState = useHarnessCatalogState();
+  const waitingCatalog = useWaitingDelay(
+    catalogState.status === "idle" || catalogState.status === "loading",
+  );
   const catalog = catalogState.entries;
   const [deleting, setDeleting] = useState(false);
   /** Returns focus to Delete when the confirmation closes. */
@@ -325,7 +332,7 @@ export function AgentForm({
           if (!deletionBlocked) setDeleting(true);
         }}
       >
-        <Trash2 data-icon="inline-start" aria-hidden="true" />
+        <DesktopIcon name="Trash2" data-icon="inline-start" />
         {isSheet ? "Delete" : "Delete…"}
       </Button>
     </Tooltip>
@@ -348,7 +355,7 @@ export function AgentForm({
         <div className="detail-title-group">
           {single && (
             <IconButton label="Back to Agents" onClick={onReturn}>
-              <ArrowLeft aria-hidden />
+              <DesktopIcon name="ArrowLeft" />
             </IconButton>
           )}
           <h2
@@ -363,23 +370,23 @@ export function AgentForm({
           {!isSheet && deleteAction}
           {expanded ? (
             <IconButton label="Show beside the list" onClick={onReturn}>
-              <Minimize2 aria-hidden />
+              <DesktopIcon name="Minimize2" />
             </IconButton>
           ) : (
             !single &&
             onExpand && (
               <IconButton label="Expand agent" onClick={onExpand}>
-                <Maximize2 aria-hidden />
+                <DesktopIcon name="Maximize2" />
               </IconButton>
             )
           )}
           <IconButton label="Close agent" disabled={creating} onClick={onClose}>
-            <X aria-hidden />
+            <DesktopIcon name="X" />
           </IconButton>
         </div>
       </div>
-      <div className="agent-form" inert={creating || undefined}>
-        <div className="agent-column">
+      <div className="auto-agent-form" inert={creating || undefined}>
+        <div className="auto-agent-column">
           {saveFailure && !elsewhere && (
             <FailureAlert
               size="compact"
@@ -415,8 +422,8 @@ export function AgentForm({
               />
             </Alert>
           )}
-          <div className="agent-field">
-            <label className="agent-label" htmlFor={`${fieldId}-name`}>
+          <div className="auto-agent-field">
+            <label className="auto-agent-label" htmlFor={`${fieldId}-name`}>
               Name
             </label>
             <Input
@@ -430,15 +437,17 @@ export function AgentForm({
               onChange={(event) => change({ name: event.target.value })}
             />
           </div>
-          <div className="agent-field">
-            <span className="agent-label" id={`${fieldId}-harness`}>
+          <div className="auto-agent-field">
+            <span className="auto-agent-label" id={`${fieldId}-harness`}>
               Harness
             </span>
             {(catalogState.status === "idle" ||
               catalogState.status === "loading") && (
-              <p role="status" className="agent-hint">
-                Loading harness choices…
-              </p>
+              <WaitingGate when={waitingCatalog}>
+                <p role="status" className="auto-agent-hint">
+                  Loading harness choices…
+                </p>
+              </WaitingGate>
             )}
             {catalogState.status === "failed" && (
               <FailureState
@@ -486,7 +495,7 @@ export function AgentForm({
                     // The agent's own harness stays shown as chosen where it is missing.
                     disabled={!standing.usable && id !== draft.harness}
                     description={
-                      <span className="agent-standing">
+                      <span className="auto-agent-standing">
                         <StatusDot tone={standing.tone} />
                         {standing.label}
                       </span>
@@ -496,16 +505,24 @@ export function AgentForm({
               </ChoiceTiles>
             )}
             {missing.map(({ id, name }) => (
-              <p key={id} className="agent-hint">
+              <p key={id} className="auto-agent-hint">
                 {statusOf.reason(id) ??
                   `${name} cannot run on this computer. Install or update it, then open this again.`}
               </p>
             ))}
+            {catalogState.status === "ready" && statusOf.failure && (
+              <FailureCaption
+                label={
+                  statusOf.kept ? "Couldn't check again" : "Couldn't check"
+                }
+                failure={statusOf.failure}
+                onRetry={() => void statusOf.retry()}
+              />
+            )}
           </div>
-          <div className="agent-field">
-            <label className="agent-label" htmlFor={`${fieldId}-model`}>
+          <div className="auto-agent-field">
+            <label className="auto-agent-label" htmlFor={`${fieldId}-model`}>
               Model
-              <small>Leave empty for the harness default</small>
             </label>
             <Input
               id={`${fieldId}-model`}
@@ -516,8 +533,11 @@ export function AgentForm({
               }
             />
           </div>
-          <div className="agent-field">
-            <label className="agent-label" htmlFor={`${fieldId}-instructions`}>
+          <div className="auto-agent-field">
+            <label
+              className="auto-agent-label"
+              htmlFor={`${fieldId}-instructions`}
+            >
               Instructions
               <small>The first message of every run, before the ticket</small>
             </label>
@@ -529,8 +549,8 @@ export function AgentForm({
               onChange={(event) => change({ instructions: event.target.value })}
             />
           </div>
-          <div className="agent-field">
-            <span className="agent-label">Allowed tools</span>
+          <div className="auto-agent-field">
+            <span className="auto-agent-label">Allowed tools</span>
             <SettingsList>
               {TOOLS.map(({ key, title: tool, description }) => {
                 return (
@@ -541,6 +561,7 @@ export function AgentForm({
                     control={
                       <Switch
                         aria-label={tool}
+                        size="compact"
                         checked={draft.tools[key]}
                         disabled={
                           key === "run_commands" &&
@@ -606,11 +627,11 @@ export function AgentForm({
               </SettingsListFooter>
             </SettingsList>
             {reach?.tool_note && (
-              <p className="agent-hint">{reach.tool_note}</p>
+              <p className="auto-agent-hint">{reach.tool_note}</p>
             )}
           </div>
-          <div className="agent-field">
-            <span className="agent-label">
+          <div className="auto-agent-field">
+            <span className="auto-agent-label">
               Limits
               <small>A step that reaches one fails</small>
             </span>

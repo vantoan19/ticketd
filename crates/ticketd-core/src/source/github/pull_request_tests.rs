@@ -1120,6 +1120,49 @@ fn moving_a_ticket_to_a_different_project_login_hides_an_in_flight_observation()
 }
 
 #[test]
+fn a_login_change_refreshes_a_link_before_its_background_deadline() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    let started = Utc::now();
+    let elapsed = Arc::new(AtomicUsize::new(0));
+    let refresher = refresher_with_elapsed_clock(started, &elapsed);
+    let original = github("idle-original", PrivatePullRequest);
+    assert!(refresher.tick(&workspace, None, &original).unwrap());
+
+    let requests = Arc::new(AtomicUsize::new(0));
+    let request_count = Arc::clone(&requests);
+    let replacement = github("idle-replacement", move |request: &HttpRequest| {
+        request_count.fetch_add(1, Ordering::Relaxed);
+        Ok(match request.url.strip_prefix(DEFAULT_API_URL).unwrap() {
+            "/user" => json_response(json!({"login": "replacement", "id": 42})),
+            "/graphql" => json_response(json!({"data": {"repository": null}})),
+            _ => panic!("unexpected request {}", request.url),
+        })
+    });
+
+    // Keep the Ticket closed and switch accounts before its background deadline.
+    elapsed.store(10, Ordering::Relaxed);
+    assert!(refresher.tick(&workspace, None, &replacement).unwrap());
+    assert_eq!(requests.load(Ordering::Relaxed), 2);
+
+    let cached = refresher
+        .read_ticket(
+            &workspace,
+            &ticket.reference,
+            GithubPullRequestRead::Cached,
+            &replacement,
+        )
+        .unwrap()
+        .remove(0);
+    assert!(cached.observation.is_none());
+    assert_eq!(
+        cached.problem,
+        Some(crate::GithubPullRequestProblem::AccessDenied)
+    );
+}
+
+#[test]
 fn scheduled_watches_use_the_foreground_interval_only_while_checks_are_active() {
     use std::sync::Arc;
 

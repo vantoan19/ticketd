@@ -1,4 +1,4 @@
-import { X } from "lucide-react";
+import { X } from "@/lib/icons";
 import { IconButton } from "@/components/ui/icon-button";
 import type { Quote } from "@/features/chats/quotes";
 

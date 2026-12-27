@@ -4695,18 +4695,43 @@ mod duplicate_review_outcomes {
 
     #[test]
     fn the_preview_names_the_normalized_source_and_refuses_an_oversized_review() {
-        let (_dir, mut ws) = workspace();
+        let (dir, mut ws) = workspace();
         tickets(&mut ws, 1);
         let preview = ws.preview_dependency_move("T-KQ1", "T-KQ2").unwrap();
         assert_eq!(preview.source, "T-KQ1");
-        for n in 0..1001 {
-            let dependent = ws.create_ticket(&format!("Dependent {n}")).unwrap();
-            block(&mut ws, "T-KQ1", &dependent.reference);
+
+        // Seed both directions in one transaction to avoid 2,000 individual writes.
+        let source = ws.show_ticket("T-KQ1").unwrap().id;
+        let mut db = rusqlite::Connection::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let tx = db.transaction().unwrap();
+        for n in 1..=1000 {
+            let id = uuid::Uuid::new_v4().to_string();
+            tx.execute(
+                "INSERT INTO tickets (id, reference, title, status) VALUES (?1, ?2, 'Neighbor', 'Todo')",
+                [&id, &format!("T-AB{n}")],
+            )
+            .unwrap();
+            let edge = if n <= 500 {
+                [&source, &id]
+            } else {
+                [&id, &source]
+            };
+            tx.execute(
+                "INSERT INTO dependencies (blocker_id, dependent_id) VALUES (?1, ?2)",
+                edge,
+            )
+            .unwrap();
         }
-        let error = ws
-            .preview_duplicate_dependencies("T-KQ1", "T-KQ2")
-            .unwrap_err();
-        assert!(matches!(error, Error::InvalidBatch(_)), "{error}");
+        tx.commit().unwrap();
+
+        let preview = ws.preview_duplicate_dependencies("T-KQ1", "T-KQ2").unwrap();
+        assert_eq!(preview.edges.len(), 1000);
+
+        block(&mut ws, "T-KQ1", "T-KQ3");
+        assert!(matches!(
+            ws.preview_duplicate_dependencies("T-KQ1", "T-KQ2"),
+            Err(Error::InvalidBatch(message)) if message.contains("1000")
+        ));
     }
 
     #[test]
@@ -4989,20 +5014,16 @@ fn dependency_graph_reports_hub_omissions_and_can_recenter() {
 #[test]
 fn dependency_graph_reports_omitted_edges_in_dense_graph() {
     let dir = tempfile::tempdir().unwrap();
-    let mut workspace = Workspace::open(dir.path().join("dense.sqlite")).unwrap();
+    let path = dir.path().join("dense.sqlite");
+    let mut workspace = Workspace::open(&path).unwrap();
     let tickets: Vec<_> = (0..26)
         .map(|_| workspace.create_ticket("Node").unwrap())
         .collect();
-    for i in 0..tickets.len() {
-        for j in i + 1..tickets.len() {
-            workspace
-                .add_dependency(&tickets[i].reference, &tickets[j].reference, None)
-                .unwrap();
-        }
-    }
+    crate::support::connect_all_tickets(&path, tickets.len());
     let graph = workspace.dependency_graph(&tickets[0].reference).unwrap();
     assert_eq!(graph.nodes.len(), 26);
     assert_eq!(graph.edges.len(), graph.max_edges);
+    assert!(!graph.omitted_neighbors);
     assert!(graph.omitted_edges);
     assert!(graph.truncated);
 }

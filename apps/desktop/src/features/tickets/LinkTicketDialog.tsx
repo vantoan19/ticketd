@@ -34,7 +34,7 @@ export function LinkTicketDialog({
   onLinked: () => Promise<void>;
   resolveReturnFocus?: () => HTMLElement | null;
 }) {
-  const [kind, setKind] = useState<AddableKind>("related");
+  const [kind, setKind] = useState<AddableKind>(initialKind ?? "related");
   const [query, setQuery] = useState("");
   const [chosen, setChosen] = useState<Ticket | null>(null);
   const [error, setError] = useState<FailureDescription | null>(null);
@@ -138,7 +138,8 @@ export function LinkTicketDialog({
         <div className="flex flex-col gap-2">
           <TicketPicker
             label="Ticket"
-            rows={3}
+            // The list is as long as its matches, not a fixed height.
+            rows={0}
             query={query}
             onQueryChange={setQuery}
             autoFocus

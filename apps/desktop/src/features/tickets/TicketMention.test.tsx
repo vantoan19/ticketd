@@ -19,7 +19,11 @@ import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => bridge);
+vi.mock("@tauri-apps/api/core", async () => ({
+  invoke: (await import("@/test/ticket-row-fixtures")).withTicketRowFixtures(
+    bridge.invoke,
+  ),
+}));
 
 const scrollIntoView = Element.prototype.scrollIntoView;
 beforeEach(() => {
@@ -83,7 +87,7 @@ let show: (reference: string) => Promise<Ticket>;
 let listStamp = 0;
 function Harness() {
   const workspace = useTicketWorkspace(vi.fn(), vi.fn());
-  const bulk = useBulkEdit(workspace.refresh);
+  const bulk = useBulkEdit(() => workspace.refresh());
   const [hidden, setHidden] = useState(false);
   useEffect(() => {
     api.select = workspace.setSelected;

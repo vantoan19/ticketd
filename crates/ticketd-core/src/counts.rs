@@ -1,6 +1,7 @@
 use crate::{Error, Workspace, readiness, relationships};
 use serde::{Deserialize, Serialize};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Counts shown beside the workspace sidebar views.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SidebarCounts {
@@ -46,6 +47,7 @@ impl Workspace {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Exact totals for the Linked and Files sections, independently of their loaded pages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct TicketPeekCounts {
@@ -90,6 +92,7 @@ impl Workspace {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Tickets of one filtered result set, by status.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub struct StatusCounts {

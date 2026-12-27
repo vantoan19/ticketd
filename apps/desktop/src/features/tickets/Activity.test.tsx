@@ -20,6 +20,7 @@ import {
 import type { ComponentProps } from "react";
 import type { ChangeSignal } from "@/lib/workspace-reads";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { Activity as ActivitySection } from "./Activity";
 import { OpenTicketFor } from "./open-ticket/parts/activity-testing";
 import { ticketFor } from "./open-ticket/parts/ticket-fixture";
@@ -62,6 +63,7 @@ beforeAll(async () => {
   await editor.LazySourceEditor.preload();
 });
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   bridge.invoke.mockReset();
   localStorage.clear();
@@ -360,7 +362,7 @@ test("an unloaded targeted note can be edited and deleted without a stale copy",
     { button: 0, ctrlKey: false },
   );
   fireEvent.click(
-    await screen.findByRole("menuitem", { name: "Delete update" }),
+    await screen.findByRole("menuitem", { name: "Delete update…" }),
   );
   fireEvent.click(await screen.findByRole("button", { name: "Delete update" }));
   await waitFor(() =>
@@ -841,7 +843,9 @@ test("opens the exact supporting Document from its update", async () => {
       <Activity reference="T-KQ993" projects={[]} active trashed={false} />
     </DocumentNavigation.Provider>,
   );
-  fireEvent.click(await screen.findByRole("button", { name: "Open details" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Details · Document Open" }),
+  );
   expect(open).toHaveBeenCalledWith("doc-exact");
 });
 
@@ -1231,7 +1235,8 @@ test("a saved update shows an attachment link alone on its line as a card", asyn
       return [{ type: "authored", activity: note }];
     if (command === "ticket_history") return [];
     if (command === "resolve_attachment_uri") return log;
-    if (command === "attachment_availability") return [];
+    if (command === "attachment_availability")
+      return [{ id: log.id, state: "downloaded", progress: null }];
     throw new Error(`Unexpected command: ${command}`);
   });
   render(
@@ -1289,7 +1294,7 @@ test("deleting an update uses ConfirmPopover with safe Cancel focus, Escape retu
   trigger.focus();
   fireEvent.keyDown(trigger, { key: "Enter" });
   fireEvent.click(
-    await screen.findByRole("menuitem", { name: "Delete update" }),
+    await screen.findByRole("menuitem", { name: "Delete update…" }),
   );
 
   const confirm = await screen.findByRole("alertdialog", {
@@ -1322,7 +1327,7 @@ test("deleting an update uses ConfirmPopover with safe Cancel focus, Escape retu
   trigger.focus();
   fireEvent.keyDown(trigger, { key: "Enter" });
   fireEvent.click(
-    await screen.findByRole("menuitem", { name: "Delete update" }),
+    await screen.findByRole("menuitem", { name: "Delete update…" }),
   );
   const reopened = await screen.findByRole("alertdialog", {
     name: "Delete this update?",
@@ -1345,6 +1350,67 @@ test("deleting an update uses ConfirmPopover with safe Cancel focus, Escape retu
       ([command]) => command === "delete_activity",
     ),
   ).toHaveLength(2);
+});
+
+test("right-clicking an update opens Reply, Edit update, Copy text and an anchored Delete update… confirm with Cancel focused", async () => {
+  let feed = [
+    {
+      type: "authored" as const,
+      activity: {
+        id: "u1",
+        ticket_id: "ticket-1",
+        brief: "Authored outcome to remove",
+        reported_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+        editing_agent: null,
+        supporting_document_id: null,
+      },
+    },
+  ];
+  bridge.invoke.mockImplementation(async (command: string) => {
+    if (command === "activity_feed") return feed;
+    if (command === "ticket_history") return [];
+    if (command === "list_documents") return [];
+    if (command === "list_sources") return [];
+    if (command === "delete_activity") {
+      feed = [];
+      return null;
+    }
+    return [];
+  });
+
+  render(<Activity reference="T-KQ1" projects={[]} active trashed={false} />);
+
+  const text = await screen.findByText("Authored outcome to remove");
+  fireEvent.contextMenu(text);
+  const menu = await screen.findByRole("menu", { name: "Update actions" });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual(["Reply", "Edit update", "Copy text", "Delete update…"]);
+  fireEvent.click(
+    within(menu).getByRole("menuitem", { name: "Delete update…" }),
+  );
+
+  const confirm = await screen.findByRole("alertdialog", {
+    name: "Delete this update?",
+  });
+  const cancel = within(confirm).getByRole("button", { name: "Cancel" });
+  await waitFor(() => expect(document.activeElement).toBe(cancel));
+  expect(bridge.invoke).not.toHaveBeenCalledWith(
+    "delete_activity",
+    expect.anything(),
+  );
+
+  fireEvent.click(
+    within(confirm).getByRole("button", { name: "Delete update" }),
+  );
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(bridge.invoke).toHaveBeenCalledWith("delete_activity", {
+    reference: "T-KQ1",
+    id: "u1",
+  });
 });
 
 test("T-UB729: failed composer submission renders FailureAlert inline inside the composer without portaling across the right rail and preserves focus and draft", async () => {
@@ -1496,4 +1562,29 @@ test("T-UB729: restores composer focus when submitting via Post update drops but
     expect(composer.contains(document.activeElement)).toBe(true),
   );
   expect(document.activeElement).toBe(briefField);
+});
+
+test("waits 300 ms before showing Loading activity and withholds empty states until settled", async () => {
+  vi.useFakeTimers();
+  const feed = deferred<unknown[]>();
+  bridge.invoke.mockImplementation((command: string) => {
+    if (command === "activity_feed") return feed.promise;
+    return Promise.resolve([]);
+  });
+
+  render(
+    <Activity reference="T-WAIT-1" projects={[]} active trashed={false} />,
+  );
+
+  act(() => vi.advanceTimersByTime(299));
+  expect(screen.queryByText("Loading activity…")).toBeNull();
+  expect(screen.queryByText(/No (activity|updates)/)).toBeNull();
+
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.getByText("Loading activity…")).toBeTruthy();
+
+  await act(async () => {
+    feed.resolve([]);
+  });
+  expect(screen.queryByText("Loading activity…")).toBeNull();
 });

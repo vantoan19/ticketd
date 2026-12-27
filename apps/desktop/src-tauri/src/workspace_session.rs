@@ -72,23 +72,41 @@ impl Session {
                 },
             });
         }
-        let workspace = initialize().inspect_err(|error| {
-            // Only a failed upgrade or its backup is kept: the next attempt would write
-            // another backup. Other failures, such as a folder that is not there yet,
-            // are cheap to try again.
-            state.failed_upgrade = match error {
-                Error::Migration { backup, source } => Some(UpgradeFailure::Migration {
-                    backup: backup.clone(),
-                    reason: source.to_string(),
-                }),
-                Error::PreMigrationBackup { workspace, source } => Some(UpgradeFailure::Backup {
-                    workspace: workspace.clone(),
-                    source: Arc::clone(source),
-                }),
-                _ => None,
-            };
-        })?;
-        let found = WorkspaceSession::for_file(workspace.workspace_info()?.path)?;
+        let init_started = std::time::Instant::now();
+        tracing::info!("workspace session first open started");
+        let opened = initialize()
+            .and_then(|workspace| WorkspaceSession::for_file(workspace.workspace_info()?.path));
+        let elapsed_ms = crate::elapsed_ms(init_started);
+        let found = match opened {
+            Ok(found) => {
+                tracing::info!(elapsed_ms, "workspace session first open finished");
+                found
+            }
+            Err(error) => {
+                tracing::warn!(
+                    elapsed_ms,
+                    error_kind = error.kind().code(),
+                    "workspace session first open failed"
+                );
+                // Only a failed upgrade or its backup is kept: the next attempt would write
+                // another backup. Other failures, such as a folder that is not there yet,
+                // are cheap to try again.
+                state.failed_upgrade = match &error {
+                    Error::Migration { backup, source } => Some(UpgradeFailure::Migration {
+                        backup: backup.clone(),
+                        reason: source.to_string(),
+                    }),
+                    Error::PreMigrationBackup { workspace, source } => {
+                        Some(UpgradeFailure::Backup {
+                            workspace: workspace.clone(),
+                            source: Arc::clone(source),
+                        })
+                    }
+                    _ => None,
+                };
+                return Err(error);
+            }
+        };
         state.session = Some(Arc::clone(&found));
         Ok(found)
     }
@@ -246,5 +264,59 @@ mod tests {
 
         std::fs::rename(&preserved, &path).unwrap();
         assert_eq!(open().unwrap().list_tickets().unwrap(), vec![ticket]);
+    }
+
+    #[test]
+    fn first_session_open_logs_start_and_elapsed_ms_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("Quarterly-plan-for-jdoe.sqlite3");
+        let logs_dir = directory.path().join("logs");
+        let logs = ticketd_diagnostics::DesktopLogs::open(&logs_dir, Default::default());
+        let session = Session::new();
+
+        logs.with_default(|| {
+            assert!(
+                session
+                    .session(|| Err(Error::Backup("locked elsewhere".into())))
+                    .is_err()
+            );
+            session.open(|| Workspace::open(&path)).unwrap();
+            // Second use hits the cached session and does not emit first-open events again.
+            session.open(|| Workspace::open(&path)).unwrap();
+        });
+
+        let mut lines = Vec::new();
+        for entry in std::fs::read_dir(&logs_dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|ext| ext == "log") {
+                for line in std::fs::read_to_string(path).unwrap().lines() {
+                    lines.push(serde_json::from_str::<serde_json::Value>(line).unwrap());
+                }
+            }
+        }
+        for line in &lines {
+            assert!(!line.to_string().contains("Quarterly-plan-for-jdoe"));
+        }
+
+        let failed = lines
+            .iter()
+            .find(|l| l["message"] == "workspace session first open failed")
+            .expect("first open failed");
+        assert_eq!(failed["level"], "WARN");
+        assert_eq!(failed["error_kind"], "failed");
+        assert!(failed["elapsed_ms"].is_u64());
+
+        let started_count = lines
+            .iter()
+            .filter(|l| l["message"] == "workspace session first open started")
+            .count();
+        assert_eq!(started_count, 2);
+
+        let finished: Vec<_> = lines
+            .iter()
+            .filter(|l| l["message"] == "workspace session first open finished")
+            .collect();
+        assert_eq!(finished.len(), 1);
+        assert!(finished[0]["elapsed_ms"].is_u64());
     }
 }

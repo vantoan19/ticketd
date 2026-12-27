@@ -317,10 +317,16 @@ test("signed-out S3 disables refresh and keeps its sign-in action and progress",
       provider: "s3",
       state: "needs_attention",
       recovery: "authorization_expired",
+      pending_total: 3,
+      pending_uploads: [change],
     }),
     "1 thing needs you",
   );
   const card = await details(trigger, "S3");
+  // The count is said once, and the list of changes is left out.
+  expect(card.getByText(/3 changes upload once you sign in/)).toBeTruthy();
+  expect(card.queryByText("3 changes waiting to upload")).toBeNull();
+  expect(card.queryByText("T-AB1 A Workspace change")).toBeNull();
   expect(
     screen.getByRole<HTMLButtonElement>("button", {
       name: "Sign in to sync S3",
@@ -453,7 +459,7 @@ test("ordinary upload progress stays tied to the current pass as more changes ar
   expect(
     screen.getByRole("button", {
       name: "Google Drive",
-      description: "Uploading 3 of 8",
+      description: "3 of 8",
     }),
   ).toBeTruthy();
   expect(card.getByText("Uploading · saved on this computer")).toBeTruthy();

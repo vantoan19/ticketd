@@ -9,11 +9,26 @@ import {
   turns,
   type TranscriptPart,
 } from "@/features/chats/model";
+import { isContextInjectionStep } from "@/features/chats/stretch";
+import { plural } from "@/lib/format";
 
 /** How a sub-agent's last run ended, when it did not simply finish or fail. */
 export type Ending =
   | { kind: "stopped"; by: SubAgent["stopped_by"]; reason: string | null }
   | { kind: "lost"; resumable: boolean };
+
+/** Folded steps plus the final Result or Failure card for an ended sub-agent. */
+export type SubAgentEndedSummary = (
+  | { kind: "result"; text: string }
+  | { kind: "failed"; reason: string | null }
+  | { kind: "none" }
+) & {
+  foldLabel: string;
+  hasFold: boolean;
+  foldedParts: TranscriptPart[];
+  resultItemId?: string | undefined;
+  failureMarkerId?: string | undefined;
+};
 
 /** What the sub-agent's view derives from its Chat and transcript. */
 export type SubAgentViewData = {
@@ -25,11 +40,130 @@ export type SubAgentViewData = {
   /** The sub-agent's own items, in order. */
   items: TranscriptItem[];
   parts: TranscriptPart[];
-  brief: { source: string; text: string | null; reported: boolean };
+  brief: {
+    source: string;
+    fromSubAgent: boolean;
+    text: string | null;
+    reported: boolean;
+  };
   ending: Ending | null;
+  endedSummary: SubAgentEndedSummary | null;
   /** ticketd's note on what the harness does not report. */
   limits: boolean;
 };
+
+function buildEndedSummary(
+  agent: SubAgent,
+  own: TranscriptItem[],
+  parts: TranscriptPart[],
+): SubAgentEndedSummary | null {
+  if (
+    !agent.capabilities.end ||
+    (agent.status !== "completed" && agent.status !== "failed")
+  ) {
+    return null;
+  }
+  const transcriptSteps = parts.reduce(
+    (sum, part) =>
+      part.kind === "turn"
+        ? sum +
+          part.turn.rows.filter(
+            (row) => row.kind === "step" && !isContextInjectionStep(row.step),
+          ).length
+        : sum,
+    0,
+  );
+  const stepsCount =
+    agent.steps_count === undefined
+      ? transcriptSteps
+      : Math.max(agent.steps_count, transcriptSteps);
+  const filesChanged = agent.files_changed ?? 0;
+  const foldParts = [
+    stepsCount > 0 ? plural(stepsCount, "step") : null,
+    filesChanged > 0 ? `${plural(filesChanged, "file")} changed` : null,
+  ].filter(Boolean);
+  const foldLabel = foldParts.length > 0 ? foldParts.join(" · ") : "Steps";
+
+  let resultItemId: string | undefined;
+  let failureMarkerId: string | undefined;
+  let outcome:
+    | { kind: "result"; text: string }
+    | { kind: "failed"; reason: string | null }
+    | { kind: "none" } = { kind: "none" };
+
+  if (agent.status === "completed") {
+    const lastResponse = [...own]
+      .reverse()
+      .find(
+        (item): item is Extract<TranscriptItem, { kind: "response" }> =>
+          item.kind === "response" && item.state === "complete",
+      );
+    const resultText =
+      agent.result?.trim() || lastResponse?.text.trim() || null;
+    if (resultText) {
+      outcome = { kind: "result", text: resultText };
+      if (lastResponse && lastResponse.text.trim() === resultText) {
+        resultItemId = lastResponse.id;
+      }
+    }
+  } else {
+    const lastFailure = [...own]
+      .reverse()
+      .find(
+        (item): item is Extract<TranscriptItem, { kind: "marker" }> =>
+          item.kind === "marker" && item.reason === "failed",
+      );
+    const reason = agent.detail?.trim() || lastFailure?.message?.trim() || null;
+    outcome = { kind: "failed", reason };
+    failureMarkerId = lastFailure?.id;
+  }
+
+  const foldedParts: TranscriptPart[] = [];
+  for (const part of parts) {
+    if (part.kind === "item") {
+      if (part.item.id === resultItemId || part.item.id === failureMarkerId) {
+        continue;
+      }
+      foldedParts.push(part);
+      continue;
+    }
+    if (part.kind === "turn") {
+      const { final: turnFinal, marker: turnMarker, ...rest } = part.turn;
+      const final = turnFinal?.id === resultItemId ? undefined : turnFinal;
+      const marker =
+        turnMarker?.id === failureMarkerId ? undefined : turnMarker;
+      if (
+        rest.rows.length === 0 &&
+        !final &&
+        !marker &&
+        !rest.plan &&
+        !rest.files &&
+        rest.changes.length === 0
+      ) {
+        continue;
+      }
+      foldedParts.push({
+        ...part,
+        turn: {
+          ...rest,
+          ...(final && { final }),
+          ...(marker && { marker }),
+        },
+      });
+      continue;
+    }
+    foldedParts.push(part);
+  }
+
+  return {
+    ...outcome,
+    foldLabel,
+    hasFold: foldedParts.length > 0 || stepsCount > 0 || filesChanged > 0,
+    foldedParts,
+    resultItemId,
+    failureMarkerId,
+  };
+}
 
 /** The sub-agent's own items split by run, oldest first, in the order each run began. */
 function runsOf(items: TranscriptItem[]) {
@@ -88,10 +222,13 @@ export function subAgentView(
     parts.push(...turns(run, viewChat, now, words));
   });
   const parent = ancestors.at(-1);
-  const asked =
-    agent.brief?.source === "sub_agent" || agent.parent
-      ? `Asked by the sub-agent ${parent?.title ?? "that started it"}`
-      : "Asked by the main agent";
+  const fromSubAgent =
+    agent.brief?.source === "sub_agent" || Boolean(agent.parent);
+  const asked = fromSubAgent
+    ? parent?.title
+      ? `Asked by ${parent.title}`
+      : "Asked by another sub-agent"
+    : "Asked by the main agent";
   const text = agent.brief?.text?.trim() || null;
   const reported = agent.capabilities.brief;
   return {
@@ -101,9 +238,8 @@ export function subAgentView(
     items: own,
     parts,
     brief: {
-      source: [asked, agent.type, agent.model ?? chat.harness.name]
-        .filter(Boolean)
-        .join(" · "),
+      source: asked,
+      fromSubAgent,
       text:
         text ??
         (reported
@@ -121,6 +257,7 @@ export function subAgentView(
         : agent.status === "lost"
           ? { kind: "lost", resumable: agent.capabilities.resume }
           : null,
+    endedSummary: buildEndedSummary(agent, own, parts),
     limits: !agent.capabilities.text && !agent.capabilities.end,
   };
 }
@@ -142,9 +279,16 @@ export function runningTree(agents: readonly SubAgent[]) {
   return list;
 }
 
-/** "N sub-agents running". */
+/** "N sub-agents working". */
 export const runningWords = (count: number) =>
-  `${count} ${count === 1 ? "sub-agent" : "sub-agents"} running`;
+  `${count} ${count === 1 ? "sub-agent" : "sub-agents"} working`;
+
+/** The pill's words; waiting sub-agents lead before the count still working. */
+export function stripWords(count: number, waiting: number) {
+  if (waiting === 0) return runningWords(count);
+  const needs = `${waiting} ${waiting === 1 ? "sub-agent needs" : "sub-agents need"} you`;
+  return count > waiting ? `${needs} · ${count - waiting} working` : needs;
+}
 
 export type AgentBranch = {
   agent: SubAgent;
@@ -153,6 +297,9 @@ export type AgentBranch = {
   descendantCount: number;
   approval: boolean;
   needsApproval: boolean;
+  /** It asks a question, or one below it does, and no approval says so first. */
+  question: boolean;
+  needsReply: boolean;
   live: boolean;
 };
 
@@ -168,6 +315,15 @@ export function agentBranches(
       item.state === "pending",
   );
   const owners = new Set(approvals.map((item) => item.owner));
+  const askers = new Set(
+    items.flatMap((item) =>
+      item.kind === "request" &&
+      item.request === "question" &&
+      item.state === "pending"
+        ? [item.owner]
+        : [],
+    ),
+  );
   const ids = new Set(agents.map((agent) => agent.id));
   const childrenOf = new Map<string, SubAgent[]>();
   const roots: SubAgent[] = [];
@@ -191,6 +347,7 @@ export function agentBranches(
     parent: string | null,
   ): AgentBranch {
     const approval = owners.has(agent.id);
+    const question = !approval && askers.has(agent.id);
     const branch: AgentBranch = {
       agent,
       depth,
@@ -198,6 +355,8 @@ export function agentBranches(
       descendantCount: 0,
       approval,
       needsApproval: approval,
+      question,
+      needsReply: question,
       live: agent.status === "running",
     };
     visited.set(agent.id, { branch, parent });
@@ -207,6 +366,7 @@ export function agentBranches(
       branch.children.push(next);
       branch.descendantCount += 1 + next.descendantCount;
       branch.needsApproval ||= next.needsApproval;
+      branch.needsReply ||= next.needsReply;
       branch.live ||= next.live;
     }
     return branch;

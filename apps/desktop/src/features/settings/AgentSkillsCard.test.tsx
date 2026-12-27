@@ -1,6 +1,7 @@
 import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -9,6 +10,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { AgentSkillsCard } from "@/features/settings/AgentSkillsCard";
 import {
   SettingsStateContext,
@@ -19,6 +21,7 @@ const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   invoke.mockReset();
 });
@@ -254,11 +257,24 @@ test("an edited copy is left alone and is replaced only through the review, whic
   expect(
     screen.queryByRole("button", { name: /^(Install|Update) for/ }),
   ).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Replace for Codex" }));
+  const replace = screen.getByRole("button", { name: "Replace for Codex" });
+  replace.focus();
+  fireEvent.click(replace);
+  const review = await screen.findByRole("dialog", {
+    name: "Replace the Codex skill?",
+  });
+  const cancel = within(review).getByRole("button", { name: "Cancel" });
+  expect(document.activeElement).toBe(cancel);
+  expect(review.textContent).toContain("Folder");
+  expect(review.textContent).toContain("~/.agents/skills/ticketd");
+  expect(review.textContent).toContain("current SKILL.md is saved beside it");
+  fireEvent.click(cancel);
+  await waitFor(() => expect(document.activeElement).toBe(replace));
   expect(invoke).not.toHaveBeenCalledWith(
     "install_agent_skill",
     expect.anything(),
   );
+  fireEvent.click(replace);
   fireEvent.click(await screen.findByRole("button", { name: "Replace" }));
   expect((await screen.findByRole("status")).textContent).toContain(
     "~/.agents/skills/ticketd/SKILL.md.backup-1",
@@ -408,7 +424,7 @@ test("with no supported agent on this computer the status says what to do and ev
   expect(screen.queryByRole("button", { name: /^Install for/ })).toBeNull();
 });
 
-test("the Replace review shows the folder, and the footer links open Command line and Agents", async () => {
+test("the Replace review shows the file, and the footer links open Command line and Agents", async () => {
   bridge([
     [
       { ...claude, state: "edited" },
@@ -425,15 +441,47 @@ test("the Replace review shows the folder, and the footer links open Command lin
     await screen.findByRole("button", { name: "Replace for Claude Code" }),
   );
   const dialog = await screen.findByRole("dialog");
-  // The folder as PathText: its last folder on line one, the rest under it.
-  expect(within(dialog).getByText("ticketd")).toBeTruthy();
-  expect(dialog.textContent).toContain(".claude/skills");
+  expect(dialog.textContent).toContain("~/.claude/skills/ticketd");
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
   const agents = screen.getByRole("region", {
-    name: "Agents on this computer",
+    name: "Chat apps on this computer",
   });
   fireEvent.click(within(agents).getByRole("button", { name: "Command line" }));
   expect(openPage).toHaveBeenLastCalledWith("command-line");
-  fireEvent.click(within(agents).getByRole("button", { name: "Agents" }));
+  fireEvent.click(within(agents).getByRole("button", { name: "Chat apps" }));
   expect(openPage).toHaveBeenLastCalledWith("agents");
+});
+
+test("waits 300 ms before announcing Checking agent skills while keeping reserved slot height", async () => {
+  vi.useFakeTimers();
+  const list = deferred<(typeof claude)[]>();
+  invoke.mockImplementation((command: string) => {
+    if (command === "check_cli") return Promise.resolve(cliFound);
+    if (command === "agent_skills") return list.promise;
+    return Promise.resolve(null);
+  });
+  const { container } = render(<AgentSkillsCard />);
+
+  expect(container.querySelector(".skill-status-reserve")).not.toBeNull();
+  act(() => vi.advanceTimersByTime(299));
+  expect(
+    screen.queryByRole("status", { name: "Checking agent skills" }),
+  ).toBeNull();
+
+  act(() => vi.advanceTimersByTime(1));
+  expect(
+    screen.getByRole("status", { name: "Checking agent skills" }),
+  ).toBeTruthy();
+
+  await act(async () => {
+    list.resolve([
+      { ...claude, ...installed },
+      { ...codex, ...installed },
+      { ...antigravity, ...installed },
+    ]);
+  });
+  expect(
+    screen.queryByRole("status", { name: "Checking agent skills" }),
+  ).toBeNull();
+  expect(skillStatus()).toBe("Installed");
 });

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   currentHeading,
   type OutlineHeading,
@@ -31,10 +31,14 @@ export function useCurrentHeading(
   /** Sections folded away: their headings are not on the page, and a fold moves the rest. */
   folded?: ReadonlySet<string>,
   introFolded?: ReadonlySet<string>,
-): { current: string | null; goTo: (id: string) => void } {
+) {
   const [live, setLive] = useState<string | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
   const held = useRef<string | null>(null);
+  const endJump = useCallback(() => {
+    held.current = null;
+    setChosen(null);
+  }, []);
   useEffect(() => {
     if (!scroller || headings.length === 0) return;
     const measure = () => {
@@ -48,14 +52,10 @@ export function useCurrentHeading(
       const index = currentHeading(offsets, READING_LINE);
       const id = index === null ? null : (headings[index]?.id ?? null);
       setLive(id);
-      if (held.current !== null && held.current === id) {
-        held.current = null;
-        setChosen(null);
-      }
+      if (held.current !== null && held.current === id) endJump();
     };
     const release = () => {
-      held.current = null;
-      setChosen(null);
+      endJump();
       measure();
     };
     measure();
@@ -69,7 +69,7 @@ export function useCurrentHeading(
       for (const type of ["wheel", "touchstart", "keydown", "pointerdown"])
         scroller.removeEventListener(type, release);
     };
-  }, [scroller, headings, folded, introFolded]);
+  }, [scroller, headings, folded, introFolded, endJump]);
   const goTo = (id: string) => {
     if (!scroller) return;
     held.current = id;
@@ -85,5 +85,6 @@ export function useCurrentHeading(
       ? current
       : (headings[0]?.id ?? null),
     goTo,
+    endJump,
   };
 }

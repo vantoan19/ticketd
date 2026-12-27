@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDownIcon, ExternalLink } from "lucide-react";
+import { ChevronDown } from "@/lib/icons";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   Alert,
   AlertActions,
@@ -412,7 +413,7 @@ function SignInRow({
           trailing={
             <Button size="sm" onClick={onSignIn}>
               Sign in
-              <ExternalLink aria-hidden="true" />
+              <DesktopIcon name="ExternalLink" size="inherit" />
             </Button>
           }
         />
@@ -515,7 +516,7 @@ function BucketField({
           disabled={busy}
           onClick={onList}
         >
-          <ChevronDownIcon />
+          <ChevronDown />
         </IconButton>
       )}
     </div>
@@ -596,7 +597,7 @@ function CliNotice({
             }}
           >
             How to install
-            <ExternalLink aria-hidden="true" />
+            <DesktopIcon name="ExternalLink" size="inherit" />
           </Button>
         </AlertActions>
       </Alert>

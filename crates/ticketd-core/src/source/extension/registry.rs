@@ -29,6 +29,7 @@ const STAGING_PREFIX: &str = ".source-stage-";
 const PACKAGE_DIR: &str = "package";
 const OWNERSHIP_MARKER: &str = ".ticketd-source-install";
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A device-local extension registration. Connections keep their own settings.
 #[derive(Serialize, Clone)]
 pub struct RegisteredExtension {
@@ -39,11 +40,13 @@ pub struct RegisteredExtension {
     pub hosts: Vec<String>,
     /// The program and arguments as the manifest names them, such as `node dist/index.js`.
     pub command: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// The folder an installed extension was added from, when it is known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<PathBuf>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// An installed extension and whether it still matches what was approved.
 #[derive(Serialize, Clone)]
 pub struct ExtensionState {
@@ -384,11 +387,17 @@ impl ExtensionRegistry {
         #[cfg(not(debug_assertions))]
         let path = folder.join("extensions");
         let registry = Self::new(path);
-        #[cfg(debug_assertions)]
+        #[cfg(feature = "perf-lab")]
+        {
+            registry.set_log_dir(&folder.join("logs"));
+            Ok(registry)
+        }
+        #[cfg(all(debug_assertions, not(feature = "perf-lab")))]
         if crate::test_workspace_env().is_some() {
             registry.set_log_dir(&folder.join("logs"));
             return Ok(registry);
         }
+        #[cfg(not(feature = "perf-lab"))]
         if let Some(dirs) = directories::BaseDirs::new() {
             // Match the desktop's Tauri log folder so its export can include
             // operations performed by the CLI.
@@ -400,6 +409,7 @@ impl ExtensionRegistry {
             };
             registry.set_log_dir(&logs);
         }
+        #[cfg(not(feature = "perf-lab"))]
         Ok(registry)
     }
 

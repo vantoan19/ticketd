@@ -3,6 +3,7 @@ use serde::Serialize;
 
 use crate::{Error, Status, Workspace};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PlanActivity {
     pub reference: String,
@@ -13,6 +14,7 @@ pub struct PlanActivity {
     pub change: PlanActivityChange,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PlanActivityChange {

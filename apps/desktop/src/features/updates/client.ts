@@ -25,7 +25,12 @@ const snapshot = lazySchema(() =>
       z.object({ status: z.literal("checking") }),
       z.object({ status: z.literal("up_to_date"), checked_at: z.number() }),
       z.object({ status: z.literal("check_failed") }),
-      z.object({ status: z.literal("downloading"), update: updateInfo }),
+      z.object({
+        status: z.literal("downloading"),
+        update: updateInfo,
+        percent: z.number().int().min(0).max(100).nullable(),
+        manual: z.boolean(),
+      }),
       z.object({
         status: z.literal("download_failed"),
         update: updateInfo,
@@ -34,6 +39,8 @@ const snapshot = lazySchema(() =>
       }),
       z.object({ status: z.literal("manual_install"), update: updateInfo }),
       z.object({ status: z.literal("ready"), update: updateInfo }),
+      z.object({ status: z.literal("closing_chats"), update: updateInfo }),
+      z.object({ status: z.literal("installing"), update: updateInfo }),
     ]),
   ),
 );

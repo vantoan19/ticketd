@@ -14,6 +14,7 @@ use serde::Serialize;
 
 use crate::managed_worktrees::git_command;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct WorktreeStorageMeasurement {
     pub size_bytes: Option<u64>,

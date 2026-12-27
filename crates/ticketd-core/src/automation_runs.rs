@@ -3,12 +3,27 @@
 //! order; `automation_advance` moves a started run along, and `automation_endings`
 //! decides how it ends.
 
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::exported(
+        "automation_run_steps",
+        "run_id, position, step_id, status, reason, chat_id, started_at, ended_at",
+        Moves,
+    ).legacy_export_order(72),
+    Table::exported(
+        "automation_runs",
+        "id, automation_id, event_id, event, ticket_id, definition, status, reason, attention_cleared, created_at, started_at, ended_at",
+        Moves,
+    ).legacy_export_order(71),
+]);
+
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::automation_endings::{Cause, end, end_each};
-use crate::automation_matching::{LOCAL_SOURCE, TicketFacts, matches};
+use crate::automation_matching::{LOCAL_SOURCE, TicketFacts, event_kind, matches_trigger};
 use crate::automation_schedule::due;
 use crate::automations::{AutomationDefinition, Step, Trigger};
 use crate::events::WorkspaceEvent;
@@ -26,6 +41,7 @@ pub(crate) const NEEDS_YOU: &str = "status = 'needs_attention' AND attention_cle
 pub(crate) const DISMISSED: i64 = 1;
 const RAN_AGAIN: i64 = 2;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// How the person answered a run that needed attention.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -34,6 +50,7 @@ pub enum RunAnswer {
     RanAgain,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AutomationRunStatus {
@@ -57,6 +74,7 @@ impl AutomationRunStatus {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The status of a step a run reached. A step with no record was not reached: it is
 /// Waiting while the run is active and Not run once it has ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +85,7 @@ pub enum AutomationStepStatus {
     Failed,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomationRunStep {
     pub step_id: String,
@@ -82,6 +101,7 @@ pub struct AutomationRunStep {
     pub ended_at: Option<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The ticket a run acts on, as it is called now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomationRunTicket {
@@ -90,6 +110,7 @@ pub struct AutomationRunTicket {
     pub title: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomationRun {
     pub id: String,
@@ -122,6 +143,7 @@ pub struct AutomationRun {
     pub steps: Vec<AutomationRunStep>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A run as a list shows it: no definition, event or steps. The run view reads the
 /// whole run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -169,6 +191,7 @@ pub enum AutomationRunScope {
     Ticket(String),
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The runs going now and the Chats their agents work in: what quitting would stop.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunningAutomationRuns {
@@ -462,7 +485,7 @@ pub(crate) fn expire(
 ) -> Result<(), Error> {
     let cutoff = crate::events::cutoff(connection, now, RETENTION_DAYS)?;
     let pending_chats = serde_json::to_string(pending_chats)?;
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let transaction = crate::write_scope::begin_immediate(connection)?;
     transaction.execute_batch(
         "CREATE TEMP TABLE IF NOT EXISTS expired_runs (id TEXT PRIMARY KEY); DELETE FROM expired_runs;",
     )?;
@@ -489,33 +512,55 @@ pub(crate) fn expire(
     Ok(())
 }
 
+// Repeat the automation_runs_active predicate so SQLite can skip finished runs.
+const QUEUED_RUNS: &str =
+    "SELECT r.id FROM automation_runs r JOIN automations a ON a.id = r.automation_id
+     WHERE r.status IN ('queued', 'running') AND r.status = 'queued' AND a.trashed = 0";
+
+fn running_count(connection: &Connection) -> Result<usize, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT COUNT(*) FROM automation_runs
+             WHERE status IN ('queued', 'running') AND status = 'running'",
+        )?
+        .query_row([], |row| row.get(0))?)
+}
+
 /// The ids of the Running runs that are not one of `going`.
 fn running_but_not(connection: &Connection, going: &[String]) -> Result<Vec<String>, Error> {
     let going = serde_json::to_string(going)?;
-    let mut statement = connection.prepare(
-        "SELECT id FROM automation_runs WHERE status = 'running' AND id NOT IN (SELECT value FROM json_each(?1))",
+    // A direct ORDER BY rowid can make SQLite scan the entire history.
+    let mut statement = connection.prepare_cached(
+        "SELECT id FROM automation_runs WHERE rowid IN (
+             SELECT rowid FROM automation_runs
+             WHERE status IN ('queued', 'running') AND status = 'running'
+               AND id NOT IN (SELECT value FROM json_each(?1))
+         ) ORDER BY rowid",
     )?;
     Ok(statement
         .query_map([going], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?)
 }
 
-/// Whether some switched-on schedule is due at `now` or is seen for the first time, so
-/// that `queue_scheduled_automation_runs` has something to write. Read only; the write
-/// decides again under the lock.
-fn schedules_to_update(connection: &Connection, now: chrono::NaiveDateTime) -> Result<bool, Error> {
-    let on = {
-        let mut statement = connection
-            .prepare("SELECT automation_id, schedule_from FROM automation_device_state")?;
-        statement
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-            })?
-            .collect::<Result<Vec<_>, _>>()?
-    };
-    for (automation_id, since) in on {
-        let definition = match crate::automations::one(connection, &automation_id) {
-            Ok(automation) => automation.definition,
+struct ScheduleUpdate {
+    automation_id: String,
+    /// A schedule seen for the first time starts counting without starting a run.
+    run: Option<AutomationDefinition>,
+}
+
+fn next_schedule_update(
+    rows: &mut rusqlite::Rows<'_>,
+    now: chrono::NaiveDateTime,
+) -> Result<Option<ScheduleUpdate>, Error> {
+    while let Some(row) = rows.next()? {
+        let automation_id = row.get(0)?;
+        let since: Option<String> = row.get(1)?;
+        let Some(name) = row.get(2)? else {
+            return Err(Error::AutomationNotFound(automation_id));
+        };
+        let definition = match crate::automations::decode(name, &row.get::<_, String>(3)?) {
+            Ok(definition) => definition,
+            // A definition this build cannot read keeps its place in the schedule.
             Err(Error::InvalidAutomation(_)) => continue,
             Err(error) => return Err(error),
         };
@@ -524,11 +569,14 @@ fn schedules_to_update(connection: &Connection, now: chrono::NaiveDateTime) -> R
         };
         let since =
             since.and_then(|since| chrono::NaiveDateTime::parse_from_str(&since, LOCAL_TIME).ok());
-        if since.is_none_or(|since| due(schedule, since, now)) {
-            return Ok(true);
-        }
+        let run = match since {
+            Some(since) if !due(schedule, since, now) => continue,
+            Some(_) => Some(definition),
+            None => None,
+        };
+        return Ok(Some(ScheduleUpdate { automation_id, run }));
     }
-    Ok(false)
+    Ok(None)
 }
 
 pub(crate) fn chat_owner(connection: &Connection, chat_id: &str) -> Result<Option<String>, Error> {
@@ -616,6 +664,10 @@ impl Workspace {
                     .collect::<Result<Vec<_>, _>>()?
             };
             let mut created = 0;
+            // Inside this write lock the log is fixed. Remember the last event of each
+            // kind so later Automations can skip unrelated pages without caching bodies.
+            let mut scanned_after = i64::MAX;
+            let mut last_by_kind = std::collections::HashMap::new();
             for (automation_id, mut cursor) in cursors {
                 let definition = match crate::automations::one(transaction, &automation_id) {
                     Ok(automation) => automation.definition,
@@ -625,12 +677,27 @@ impl Workspace {
                     Err(error) => return Err(error),
                 };
                 let snapshot = serde_json::to_string(&definition)?;
-                loop {
+                let trigger = definition.trigger.as_ref();
+                let scan_all = cursor < scanned_after;
+                scanned_after = scanned_after.min(cursor);
+                let last_candidate = event_kind(trigger)
+                    .and_then(|kind| last_by_kind.get(&kind).copied())
+                    .unwrap_or(0);
+                while scan_all || cursor < last_candidate {
                     let events = crate::events::after(transaction, cursor, EVENT_BATCH)?;
                     let Some(last) = events.last() else { break };
                     cursor = last.id;
+                    if scan_all {
+                        last_by_kind.extend(events.iter().map(|event| (event.kind, event.id)));
+                    }
                     for event in &events {
-                        if !matches(&definition, event, &facts(transaction, &event.ticket_id)?) {
+                        if !matches_trigger(trigger, event) {
+                            continue;
+                        }
+                        if !definition.conditions.is_empty()
+                            && !facts(transaction, &event.ticket_id)?
+                                .satisfies(&definition.conditions)
+                        {
                             continue;
                         }
                         // The active-run index refuses a second run for the ticket.
@@ -646,6 +713,10 @@ impl Workspace {
                         ],
                     )?;
                     }
+                }
+                // Folded or expired events can leave gaps after the last retained row.
+                if let Some(last) = last_by_kind.values().max() {
+                    cursor = cursor.max(*last);
                 }
                 transaction.execute(
                 "UPDATE automation_device_state SET cursor = ?2 WHERE automation_id = ?1 AND cursor <> ?2",
@@ -669,48 +740,37 @@ impl Workspace {
                 .map_err(|error| Error::AutomationRun(format!("'{now}' is not a time: {error}")))?,
             None => chrono::Local::now().naive_local(),
         };
-        // As for events: nothing due and nothing first seen takes no write lock.
-        if !schedules_to_update(&self.connection, now)? {
+        // Keep switch-on order, including a missing or trashed Automation so its error surfaces.
+        let mut schedules = self.connection.prepare_cached(
+            "SELECT d.automation_id, d.schedule_from, a.name, a.definition
+             FROM automation_device_state d
+             LEFT JOIN automations a ON a.id = d.automation_id AND a.trashed = 0
+             ORDER BY d.rowid",
+        )?;
+        // Stop at the first change, then decide again under the write lock.
+        if next_schedule_update(&mut schedules.query([])?, now)?.is_none() {
             return Ok(0);
         }
         crate::write_scope::run(&self.connection, |transaction| {
-            let on = {
-                let mut statement = transaction
-                    .prepare("SELECT automation_id, schedule_from FROM automation_device_state")?;
-                statement
-                    .query_map([], |row| {
-                        Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-                    })?
-                    .collect::<Result<Vec<_>, _>>()?
-            };
+            let mut rows = schedules.query([])?;
+            let mut to_advance = Vec::new();
             let mut created = 0;
-            for (automation_id, since) in on {
-                let definition = match crate::automations::one(transaction, &automation_id) {
-                    Ok(automation) => automation.definition,
-                    // As in matching: one this build cannot read is left alone.
-                    Err(Error::InvalidAutomation(_)) => continue,
-                    Err(error) => return Err(error),
-                };
-                let Some(Trigger::Schedule { schedule }) = &definition.trigger else {
-                    continue;
-                };
-                let since = since.and_then(|since| {
-                    chrono::NaiveDateTime::parse_from_str(&since, LOCAL_TIME).ok()
-                });
-                // Seen on for the first time: it counts from now.
-                let fires = since.is_some_and(|since| due(schedule, since, now));
-                if since.is_some() && !fires {
-                    continue;
-                }
-                if fires
-                    && queue_without_ticket(transaction, &automation_id, &definition)?.is_some()
+            while let Some(update) = next_schedule_update(&mut rows, now)? {
+                if let Some(definition) = update.run
+                    && queue_without_ticket(transaction, &update.automation_id, &definition)?
+                        .is_some()
                 {
                     created += 1;
                 }
-                transaction.execute(
+                to_advance.push(update.automation_id);
+            }
+            // Finish reading device state before updating it on this connection.
+            let mut update = transaction.prepare_cached(
                 "UPDATE automation_device_state SET schedule_from = ?2 WHERE automation_id = ?1",
-                params![automation_id, now.format(LOCAL_TIME).to_string()],
             )?;
+            let now = now.format(LOCAL_TIME).to_string();
+            for automation_id in to_advance {
+                update.execute(params![automation_id, now])?;
             }
             Ok(created)
         })
@@ -749,41 +809,29 @@ impl Workspace {
     /// Automation never start.
     pub fn start_automation_runs(&mut self, limit: usize) -> Result<Vec<AutomationRun>, Error> {
         // Read first: with every slot taken or nothing queued, nothing is written.
-        let running: usize = self.connection.query_row(
-            "SELECT COUNT(*) FROM automation_runs WHERE status = 'running'",
-            [],
-            |row| row.get(0),
-        )?;
-        let queued: bool = self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM automation_runs r JOIN automations a ON a.id = r.automation_id WHERE r.status = 'queued' AND a.trashed = 0)",
-            [],
-            |row| row.get(0),
-        )?;
-        if running >= limit || !queued {
+        if limit == 0
+            || running_count(&self.connection)? >= limit
+            || !self.connection.prepare_cached(QUEUED_RUNS)?.exists([])?
+        {
             return Ok(Vec::new());
         }
         crate::write_scope::run(&self.connection, |transaction| {
-            let running: usize = transaction.query_row(
-                "SELECT COUNT(*) FROM automation_runs WHERE status = 'running'",
-                [],
-                |row| row.get(0),
-            )?;
-            let ids = {
-                let mut statement = transaction.prepare(
-                "SELECT r.id FROM automation_runs r JOIN automations a ON a.id = r.automation_id WHERE r.status = 'queued' AND a.trashed = 0 ORDER BY r.event_id, r.rowid LIMIT ?1",
-            )?;
-                statement
-                    .query_map([limit.saturating_sub(running)], |row| {
-                        row.get::<_, String>(0)
-                    })?
-                    .collect::<Result<Vec<_>, _>>()?
-            };
+            let slots = limit.saturating_sub(running_count(transaction)?);
+            if slots == 0 {
+                return Ok(Vec::new());
+            }
+            let ids = transaction
+                .prepare_cached(&format!(
+                    "{QUEUED_RUNS} ORDER BY r.event_id, r.rowid LIMIT ?1"
+                ))?
+                .query_map([slots], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
             let mut started = Vec::new();
             for id in ids {
                 transaction.execute(
-                &format!("UPDATE automation_runs SET status = 'running', started_at = {NOW} WHERE id = ?1"),
-                [&id],
-            )?;
+                    &format!("UPDATE automation_runs SET status = 'running', started_at = {NOW} WHERE id = ?1"),
+                    [&id],
+                )?;
                 started.push(one(transaction, &id)?);
             }
             Ok(started)
@@ -1103,4 +1151,156 @@ impl Workspace {
             )
         })
     }
+}
+
+#[test]
+fn idle_run_checks_do_not_scan_finished_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("history.sqlite3")).unwrap();
+    workspace
+        .connection
+        .execute_batch(
+            "INSERT INTO automations (id, name, definition) VALUES ('manual', 'Manual', '{}');
+             WITH RECURSIVE history(i) AS (
+                 VALUES (1) UNION ALL SELECT i + 1 FROM history WHERE i < 1000
+             )
+             INSERT INTO automation_runs (id, automation_id, event_id, event, definition, status)
+             SELECT 'run-' || i, 'manual', 0, 'null', '{}', 'completed' FROM history;",
+        )
+        .unwrap();
+
+    // Interrupt a scan of the history, leaving ample room for both idle checks.
+    workspace.connection.progress_handler(1000, Some(|| true));
+    assert_eq!(
+        workspace.end_running_automation_runs(&[], "gone").unwrap(),
+        0
+    );
+    assert!(workspace.start_automation_runs(1).unwrap().is_empty());
+}
+
+#[test]
+fn an_idle_schedule_check_does_not_query_each_enabled_automation() {
+    use crate::{NotifyTarget, StepAction};
+    use rusqlite::trace::TraceEventCodes;
+    use std::cell::Cell;
+
+    thread_local! {
+        static QUERIES: Cell<usize> = const { Cell::new(0) };
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("schedules.sqlite3")).unwrap();
+    let mut poll_after_enabling = |more| {
+        for _ in 0..more {
+            let automation = workspace
+                .create_automation(AutomationDefinition {
+                    name: "Triage".into(),
+                    trigger: Some(Trigger::TicketCreated),
+                    conditions: vec![],
+                    steps: vec![Step {
+                        id: "notify".into(),
+                        action: StepAction::Notify {
+                            text: "Ready".into(),
+                            opens: NotifyTarget::Ticket,
+                            on_failure: None,
+                        },
+                    }],
+                })
+                .unwrap();
+            workspace
+                .set_automation_enabled(&automation.id, true)
+                .unwrap();
+        }
+        QUERIES.set(0);
+        workspace.connection.trace_v2(
+            TraceEventCodes::SQLITE_TRACE_STMT,
+            Some(|_| QUERIES.set(QUERIES.get() + 1)),
+        );
+        assert_eq!(
+            workspace
+                .queue_scheduled_automation_runs(Some("2026-11-15T13:00:00"))
+                .unwrap(),
+            0
+        );
+        workspace
+            .connection
+            .trace_v2(TraceEventCodes::empty(), None);
+        QUERIES.get()
+    };
+    let one = poll_after_enabling(1);
+    assert!(one > 0);
+    assert_eq!(poll_after_enabling(9), one);
+}
+
+#[test]
+fn only_triggered_automations_with_conditions_need_ticket_facts() {
+    use crate::{Condition, NotifyTarget, StepAction};
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("events.sqlite3")).unwrap();
+    let enable = |workspace: &mut Workspace, trigger, conditions| {
+        let automation = workspace
+            .create_automation(AutomationDefinition {
+                name: "Triage".into(),
+                trigger: Some(trigger),
+                conditions,
+                steps: vec![Step {
+                    id: "notify".into(),
+                    action: StepAction::Notify {
+                        text: "Ready".into(),
+                        opens: NotifyTarget::Ticket,
+                        on_failure: None,
+                    },
+                }],
+            })
+            .unwrap();
+        workspace
+            .set_automation_enabled(&automation.id, true)
+            .unwrap();
+        automation.id
+    };
+    let created = enable(&mut workspace, Trigger::TicketCreated, vec![]);
+    let earlier = workspace.create_ticket("Before tag notifications").unwrap();
+    workspace.add_tag(&earlier.reference, "ready").unwrap();
+    let tagged = enable(
+        &mut workspace,
+        Trigger::TagAdded {
+            tag: "ready".into(),
+        },
+        vec![Condition::Tag {
+            tag: "bug".into(),
+            has: true,
+        }],
+    );
+    let ticket = workspace.create_ticket("Fix login").unwrap();
+    workspace.add_tag(&ticket.reference, "other").unwrap();
+    let head = workspace.workspace_event_head().unwrap();
+    let deny_tags = |context: AuthContext<'_>| match context.action {
+        AuthAction::Read {
+            table_name: "ticket_tags",
+            column_name: "tag_name",
+        } => Authorization::Deny,
+        _ => Authorization::Allow,
+    };
+    workspace.connection.authorizer(Some(deny_tags));
+    assert_eq!(workspace.queue_automation_runs().unwrap(), 2);
+    for id in [&created, &tagged] {
+        assert_eq!(workspace.automation_cursor(id).unwrap(), Some(head));
+    }
+
+    workspace
+        .connection
+        .authorizer(None::<fn(AuthContext<'_>) -> Authorization>);
+    workspace.add_tag(&ticket.reference, "ready").unwrap();
+    workspace.connection.authorizer(Some(deny_tags));
+    assert!(workspace.queue_automation_runs().is_err());
+    assert_eq!(workspace.automation_cursor(&tagged).unwrap(), Some(head));
+
+    workspace
+        .connection
+        .authorizer(None::<fn(AuthContext<'_>) -> Authorization>);
+    workspace.add_tag(&ticket.reference, "bug").unwrap();
+    assert_eq!(workspace.queue_automation_runs().unwrap(), 1);
+    assert_eq!(workspace.automation_runs(&tagged).unwrap().len(), 1);
+    assert_eq!(workspace.queue_automation_runs().unwrap(), 0);
 }

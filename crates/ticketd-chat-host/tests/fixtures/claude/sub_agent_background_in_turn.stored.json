@@ -22,7 +22,8 @@
       "ending": null,
       "started_at": "2026-11-27T10:00:00.000Z",
       "ended_at": null,
-      "origin": null
+      "origin": null,
+      "branch_point_id": "uuid-20b"
     },
     "seen_through": 0,
     "read_through": null,
@@ -85,7 +86,8 @@
         "ending": null,
         "started_at": "2026-11-27T10:00:00.000Z",
         "ended_at": null,
-        "origin": null
+        "origin": null,
+        "branch_point_id": "uuid-20b"
       }
     },
     {

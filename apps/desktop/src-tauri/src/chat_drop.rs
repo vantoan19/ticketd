@@ -1,4 +1,5 @@
 //! The native drop grants a draft temporary access to those exact selected files.
+use crate::command_dispatch::blocking;
 use std::{
     collections::VecDeque,
     path::PathBuf,
@@ -123,7 +124,7 @@ pub async fn chat_capture_dropped_file(
         .flatten()
         .ok_or_else(|| refused("Drop the file again to attach it."))?
         .map_err(refused)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let limit = crate::open_workspace()?.attachment_upload_limit()?;
         file.capture(limit)
             .map(AttachmentInput::from_content)
@@ -182,3 +183,5 @@ mod tests {
         assert_eq!(content.bytes(), b"selected");
     }
 }
+
+command_family![chat_capture_dropped_file,];

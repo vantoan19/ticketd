@@ -31,6 +31,9 @@ export function freezeMotionClock(): {
 } {
   const was = MotionGlobalConfig.useManualTiming ?? false;
   MotionGlobalConfig.useManualTiming = true;
+  // At time 0 the library takes a motion that ends at once for one it has
+  // already drawn, and leaves the element where the motion began.
+  frameData.timestamp ||= 1;
   let skew = 0;
   let performanceNow: { mockRestore(): void } | undefined;
   return {

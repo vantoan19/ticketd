@@ -1,4 +1,5 @@
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   createContext,
   use,
@@ -8,7 +9,6 @@ import {
   type ReactNode,
 } from "react";
 import {
-  Background,
   BaseEdge,
   getSmoothStepPath,
   getStraightPath,
@@ -28,26 +28,23 @@ import {
   CircleDot,
   CircleMinus,
   CirclePlus,
-  Ellipsis,
   GitBranchPlus,
   MessageSquare,
   Pencil,
   Play,
-  Plus,
   Split,
   SquarePen,
   Tag,
-  Trash2,
-} from "lucide-react";
+} from "@/lib/icons";
 import "@xyflow/react/dist/style.css";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import { useMenuParts } from "@/components/ui/menu-parts";
 import { IconButton } from "@/components/ui/icon-button";
 import { Appear } from "@/components/ui/motion";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -69,6 +66,7 @@ import {
 import {
   CARD_ICONS,
   cardColor,
+  cardWords,
   cardName,
   openCard,
   PATH_LABEL_SHAPE,
@@ -77,6 +75,7 @@ import {
   triggerCard,
   type Card,
 } from "@/features/automations/flow-cards";
+import { useCardSize } from "./use-card-size";
 import { FlowView } from "@/features/automations/FlowView";
 import {
   everyStep,
@@ -172,8 +171,46 @@ function useActions(): CanvasContext {
   return actions;
 }
 
-function TriggerMenu({ children }: { children: ReactNode }) {
+/** What starts it, as rows: the ⋯ menu lists them, and the right-click menu offers them under Change trigger. */
+function TriggerRows() {
   const { onChooseTrigger } = useActions();
+  const { Item, Label, Separator } = useMenuParts();
+  return (
+    <>
+      <Label>A ticket changes</Label>
+      {TICKET_TRIGGERS.map(({ kind, label, icon: Icon, ...rest }) => (
+        <Item
+          key={kind}
+          className="items-start whitespace-normal"
+          onSelect={() => onChooseTrigger(kind)}
+        >
+          <Icon aria-hidden />
+          <span className="flow-menu-item-text">
+            {label}
+            {"note" in rest && <small>{rest.note}</small>}
+          </span>
+        </Item>
+      ))}
+      <Separator />
+      <Label>Without a ticket</Label>
+      {OTHER_TRIGGERS.map(({ kind, label, note, icon: Icon }) => (
+        <Item
+          key={kind}
+          className="items-start whitespace-normal"
+          onSelect={() => onChooseTrigger(kind)}
+        >
+          <Icon aria-hidden />
+          <span className="flow-menu-item-text">
+            {label}
+            <small>{note}</small>
+          </span>
+        </Item>
+      ))}
+    </>
+  );
+}
+
+function TriggerMenu({ children }: { children: ReactNode }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
@@ -182,37 +219,76 @@ function TriggerMenu({ children }: { children: ReactNode }) {
         className="w-70"
         aria-label="What starts it"
       >
-        <DropdownMenuLabel>A ticket changes</DropdownMenuLabel>
-        {TICKET_TRIGGERS.map(({ kind, label, icon: Icon, ...rest }) => (
-          <DropdownMenuItem
-            key={kind}
-            className="items-start whitespace-normal"
-            onSelect={() => onChooseTrigger(kind)}
-          >
-            <Icon aria-hidden />
-            <span className="flow-menu-item-text">
-              {label}
-              {"note" in rest && <small>{rest.note}</small>}
-            </span>
-          </DropdownMenuItem>
-        ))}
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel>Without a ticket</DropdownMenuLabel>
-        {OTHER_TRIGGERS.map(({ kind, label, note, icon: Icon }) => (
-          <DropdownMenuItem
-            key={kind}
-            className="items-start whitespace-normal"
-            onSelect={() => onChooseTrigger(kind)}
-          >
-            <Icon aria-hidden />
-            <span className="flow-menu-item-text">
-              {label}
-              <small>{note}</small>
-            </span>
-          </DropdownMenuItem>
-        ))}
+        <TriggerRows />
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** A step's actions, in its ⋯ menu and its right-click menu alike. */
+function StepRows({
+  id,
+  failureSteps,
+}: {
+  id: string;
+  /** How many steps its failure path holds; null with none; absent where it cannot have one. */
+  failureSteps: number | null | undefined;
+}) {
+  const { onDeleteStep, onSetFailurePath } = useActions();
+  const { Item, Separator, Shortcut, kind } = useMenuParts();
+  return (
+    <>
+      {failureSteps === null && (
+        <Item
+          className="items-start whitespace-normal"
+          onSelect={() => onSetFailurePath(id, true)}
+        >
+          <GitBranchPlus aria-hidden="true" />
+          <span className="flow-menu-item-text">
+            Add failure path
+            {kind === "dropdown" && (
+              <small>Steps that run only if this step fails</small>
+            )}
+          </span>
+        </Item>
+      )}
+      {typeof failureSteps === "number" && (
+        <Item
+          variant={failureSteps > 0 ? "destructive" : "default"}
+          onSelect={() => onSetFailurePath(id, false)}
+        >
+          <CircleMinus aria-hidden="true" />
+          {/* It asks first when steps would go with the path. */}
+          {failureSteps > 0 ? "Remove failure path…" : "Remove failure path"}
+        </Item>
+      )}
+      {failureSteps !== undefined && !failureSteps && <Separator />}
+      <Item
+        variant="destructive"
+        aria-label="Delete step…"
+        onSelect={() => onDeleteStep(id)}
+      >
+        <DesktopIcon name="Trash" size="inherit" />
+        Delete step…
+        {kind === "context" && <Shortcut>⌫</Shortcut>}
+      </Item>
+    </>
+  );
+}
+
+/** What the trigger's right-click menu offers: Change trigger, over the same choices as its ⋯ menu. */
+function TriggerContextRows() {
+  const { Sub, SubTrigger, SubContent } = useMenuParts();
+  return (
+    <Sub>
+      <SubTrigger>
+        <Pencil aria-hidden="true" />
+        Change trigger
+      </SubTrigger>
+      <SubContent>
+        <TriggerRows />
+      </SubContent>
+    </Sub>
   );
 }
 
@@ -293,16 +369,17 @@ function CardNode({ data }: NodeProps<Node<CardData>>) {
   const { card, place, selected, failureSteps } = data;
   // An empty trigger's prompt is already what it needs.
   const needs = data.needs === card.title ? undefined : data.needs;
-  const { onSelect, onDeleteStep, onSetFailurePath } = useActions();
+  const { onSelect, onDeleteStep } = useActions();
   const Icon = CARD_ICONS[card.icon];
+  const words = cardWords(card);
   const face = (
     <>
       <span className="flow-card-icon">
         <Icon size={16} aria-hidden />
       </span>
       <span className="flow-card-text">
-        <span className="flow-card-kind">{card.kind}</span>
-        <span className="flow-card-title">{card.shown ?? card.title}</span>
+        <span className="flow-card-kind">{words.kind}</span>
+        <span className="flow-card-title">{words.title}</span>
         {needs ? (
           <span className="flow-card-status">
             <StatusDot tone="attention" />
@@ -340,24 +417,41 @@ function CardNode({ data }: NodeProps<Node<CardData>>) {
               <button {...main}>{face}</button>
             </TriggerMenu>
           ) : (
-            <button
-              {...main}
-              aria-pressed={selected}
-              onClick={() => openCard(card.id, selected, onSelect)}
-              // Delete on a step asks before it goes; the trigger stays.
-              onKeyDown={(event) => {
-                if (event.key === "Delete" && card.menu === "step")
-                  onDeleteStep(card.id);
-              }}
+            <ContextMenuTarget
+              label={`${cardName(card)} actions`}
+              ring="card"
+              selected={selected}
+              indicators={card.menu === "change-trigger"}
+              menu={() =>
+                card.menu === "step" ? (
+                  <StepRows id={card.id} failureSteps={failureSteps} />
+                ) : (
+                  <TriggerContextRows />
+                )
+              }
             >
-              {face}
-            </button>
+              <button
+                {...main}
+                aria-pressed={selected}
+                onClick={() => openCard(card.id, selected, onSelect)}
+                // Delete on a step asks before it goes; the trigger stays.
+                onKeyDown={(event) => {
+                  if (
+                    (event.key === "Delete" || event.key === "Backspace") &&
+                    card.menu === "step"
+                  )
+                    onDeleteStep(card.id);
+                }}
+              >
+                {face}
+              </button>
+            </ContextMenuTarget>
           )}
           {card.menu === "change-trigger" && (
             <span className="flow-card-menu nodrag nopan">
               <TriggerMenu>
                 <IconButton label="Change what starts it">
-                  <Ellipsis aria-hidden />
+                  <DesktopIcon name="Ellipsis" size="inherit" />
                 </IconButton>
               </TriggerMenu>
             </span>
@@ -366,10 +460,10 @@ function CardNode({ data }: NodeProps<Node<CardData>>) {
             <span className="flow-card-menu nodrag nopan">
               <IconButton
                 label="Delete step…"
-                variant="destructive"
+                variant="ghost"
                 onClick={() => onDeleteStep(card.id)}
               >
-                <Trash2 aria-hidden="true" />
+                <DesktopIcon name="Trash" size="inherit" />
               </IconButton>
             </span>
           )}
@@ -378,43 +472,11 @@ function CardNode({ data }: NodeProps<Node<CardData>>) {
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <IconButton label={`Actions for ${cardName(card)}`}>
-                    <Ellipsis aria-hidden />
+                    <DesktopIcon name="Ellipsis" size="inherit" />
                   </IconButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" aria-label="Step actions">
-                  {failureSteps === null && (
-                    <DropdownMenuItem
-                      className="items-start whitespace-normal"
-                      onSelect={() => onSetFailurePath(card.id, true)}
-                    >
-                      <GitBranchPlus aria-hidden="true" />
-                      <span className="flow-menu-item-text">
-                        Add failure path
-                        <small>Steps that run only if this step fails</small>
-                      </span>
-                    </DropdownMenuItem>
-                  )}
-                  {typeof failureSteps === "number" && (
-                    <DropdownMenuItem
-                      variant={failureSteps > 0 ? "destructive" : "default"}
-                      onSelect={() => onSetFailurePath(card.id, false)}
-                    >
-                      <CircleMinus aria-hidden="true" />
-                      {/* It asks first when steps would go with the path. */}
-                      {failureSteps > 0
-                        ? "Remove failure path…"
-                        : "Remove failure path"}
-                    </DropdownMenuItem>
-                  )}
-                  {!failureSteps && <DropdownMenuSeparator />}
-                  <DropdownMenuItem
-                    variant="destructive"
-                    aria-label="Delete step…"
-                    onSelect={() => onDeleteStep(card.id)}
-                  >
-                    <Trash2 aria-hidden="true" />
-                    Delete step…
-                  </DropdownMenuItem>
+                  <StepRows id={card.id} failureSteps={failureSteps} />
                 </DropdownMenuContent>
               </DropdownMenu>
             </span>
@@ -468,7 +530,7 @@ function AddNode({ data }: NodeProps<Node<AddData>>) {
           <DropdownMenuTrigger asChild>
             {/* Its own button: a round + that hides on a line until wanted. */}
             <button type="button" className="flow-add" aria-label={data.name}>
-              <Plus size={data.end ? 16 : 14} aria-hidden />
+              <DesktopIcon name="Plus" size={data.end ? 16 : 14} />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent
@@ -577,6 +639,10 @@ export function FlowCanvas({
   const { trigger, steps } = definition;
   // Every step and every path, so that a path added with nothing on it counts.
   const shape = JSON.stringify(flowSteps(steps));
+  const canvas = useRef<HTMLDivElement>(null);
+  const size = useCardSize(canvas, steps);
+  // Cards narrow with a narrow canvas; full width until it is measured.
+  const across = size.measured ? size.across : 1;
   // The steps present when the flow opened do not animate; each one added
   // after that arrives (and keeps its entrance mounted, so it never replays).
   const [tracker, setTracker] = useState(() => ({
@@ -613,13 +679,15 @@ export function FlowCanvas({
     const layout = layoutFlow(flowSteps(steps));
     const places = stepPlaces(steps);
     const nodes: Node[] = layout.items.map((item) => {
-      const position = { x: item.x, y: item.y };
+      // The + at a path's end keeps its size, so its middle moves with the cards.
+      const half = item.kind === "end" ? END_SIZE / 2 : 0;
+      const position = { x: (item.x + half) * across - half, y: item.y };
       if (item.kind === "card")
         return {
           id: item.id,
           type: "card",
           position,
-          width: CARD_WIDTH,
+          width: CARD_WIDTH * across,
           height: CARD_HEIGHT,
           data: {
             card: cardOf(item.id),
@@ -638,7 +706,7 @@ export function FlowCanvas({
         id: item.id,
         type: "add",
         position,
-        width: end ? END_SIZE : CARD_WIDTH,
+        width: end ? END_SIZE : CARD_WIDTH * across,
         height: end ? END_SIZE : GAP,
         data: {
           index: item.index,
@@ -682,6 +750,7 @@ export function FlowCanvas({
     selected,
     arrived,
     catalog,
+    across,
   ]);
   const {
     onSelect,
@@ -710,7 +779,11 @@ export function FlowCanvas({
     ],
   );
   return (
-    <div className="flow-canvas">
+    <div
+      className="flow-canvas"
+      ref={canvas}
+      data-slim={(size.measured && size.slim) || undefined}
+    >
       {notice && <div className="flow-notice">{notice}</div>}
       <ActionsContext value={context}>
         <ReactFlowProvider>
@@ -732,9 +805,7 @@ export function FlowCanvas({
             zoomOnDoubleClick={false}
             deleteKeyCode={null}
             proOptions={{ hideAttribution: true }}
-          >
-            <Background />
-          </ReactFlow>
+          />
           {/* After the steps in the Tab order. */}
           <FlowView shape={shape} selected={selected} />
         </ReactFlowProvider>

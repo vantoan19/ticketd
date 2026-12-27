@@ -1,0 +1,94 @@
+/* Send to Chat: the button over the composer and its dialog (Desktop 73). */
+.artifact-sharebar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+  color: var(--muted-foreground);
+}
+
+.send-to-chat p {
+  margin: 2px 0 0;
+  color: var(--muted-foreground);
+}
+.send-to-chat-subject {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.send-to-chat-subject > span:last-child {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+.send-to-chat-subject b {
+  font-weight: 500;
+}
+.send-to-chat-subject > span > span {
+  color: var(--muted-foreground);
+}
+.send-to-chat-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.send-to-chat-field > label {
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+}
+.send-to-chat-field [data-slot="select-trigger"] {
+  width: 100%;
+  height: 35px;
+  padding-inline: 8px;
+}
+.send-to-chat-field textarea {
+  min-height: 82px;
+  padding: 8px;
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
+/* One line behind a filled triangle, as the design's summary is. A button draws no
+   list marker, so the triangle is drawn here. */
+.send-to-chat .ui-disclosure-trigger {
+  width: fit-content;
+  min-height: 0;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.send-to-chat .ui-disclosure-trigger::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  background: currentcolor;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+.send-to-chat .ui-disclosure-trigger[aria-expanded="true"]::before {
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+.send-to-chat .ui-disclosure-trigger > svg {
+  display: none;
+}
+.send-to-chat .ui-disclosure-body {
+  padding: 0;
+}
+.send-to-chat-related {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.send-to-chat-related label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.send-to-chat-related input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}

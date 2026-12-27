@@ -131,7 +131,7 @@ fn a_file_choice_made_before_its_waiting_tags_apply_requires_review() {
         remote::{RemoteError, RemoteKey, RemoteKind, RemoteOp},
     };
 
-    let mut devices = Devices::new(&["Studio", "Laptop"]);
+    let mut devices = Devices::with_rollback_journal(&["Studio", "Laptop"]);
     devices.workspaces[1]
         .set_sync_settings("Laptop", 60, AttachmentDownload::OnOpen)
         .unwrap();
@@ -224,7 +224,7 @@ fn managed_file_choices_arrive_before_identity_and_bytes(conditional_writes: boo
         remote::{RemoteCapabilities, RemoteKey, RemoteKind, RemoteStorage},
     };
 
-    let mut devices = Devices::new(&["Studio", "Laptop"]);
+    let mut devices = Devices::with_rollback_journal(&["Studio", "Laptop"]);
     devices.workspaces[1]
         .set_sync_settings("Laptop", 60, AttachmentDownload::OnOpen)
         .unwrap();
@@ -465,7 +465,7 @@ fn applying_a_legacy_layout_republishes_the_retained_file_scope() {
         },
     };
 
-    let mut devices = Devices::new(&["Studio"]);
+    let mut devices = Devices::with_rollback_journal(&["Studio"]);
     let studio = &mut devices.workspaces[0];
     let group = studio.create_ticket_tag_group("Phase", &[]).unwrap();
     scope(studio, &group.id, &[TagCollection::Files]);

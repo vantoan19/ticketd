@@ -45,12 +45,18 @@ export const worktreeStorage = {
       await invoke("worktree_storage_preview_removal", { id }),
     );
   },
-  async remove(id: string, review: string, acknowledgeIgnored: boolean) {
+  async remove(
+    id: string,
+    review: string,
+    acknowledgeIgnored: boolean,
+    closeRunningTerminals = false,
+  ) {
     return removalSchema.parse(
       await invoke("worktree_storage_remove", {
         id,
         review,
         acknowledgeIgnored,
+        closeRunningTerminals,
       }),
     );
   },
@@ -59,6 +65,21 @@ export const worktreeStorage = {
   },
 };
 
+const runningTerminalOwnerSchema = lazySchema(() =>
+  z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("chat"), id: z.string() }),
+    z.object({ kind: z.literal("ticket"), id: z.string() }),
+    z.object({ kind: z.literal("plan"), id: z.string() }),
+  ]),
+);
+const runningTerminalSchema = lazySchema(() =>
+  z.object({
+    id: z.string(),
+    title: z.string(),
+    shell_name: z.string(),
+    owner: runningTerminalOwnerSchema,
+  }),
+);
 const previewSchema = lazySchema(() =>
   z.object({
     path: z.string(),
@@ -87,6 +108,7 @@ const previewSchema = lazySchema(() =>
       ])
       .nullable(),
     review: z.string().nullable(),
+    running_terminals: z.array(runningTerminalSchema).default([]),
   }),
 );
 const removalSchema = lazySchema(() =>
@@ -98,4 +120,5 @@ const removalSchema = lazySchema(() =>
   ]),
 );
 
+export type WorktreeRunningTerminal = z.infer<typeof runningTerminalSchema>;
 export type WorktreeRemovalPreview = z.infer<typeof previewSchema>;

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { LoaderCircle } from "lucide-react";
 import { Progress } from "@/components/ui/progress";
+import { Spinner } from "@/components/ui/spinner";
 import { StatusDot } from "@/components/ui/status-dot";
 import { formatUsageResetTime, type UsageWindow } from "./agent-usage";
 import type { SyncStatusTone } from "./sync-status-model";
@@ -17,7 +17,7 @@ export function SyncStatusIndicator({
   return (
     <span className="sync-status-indicator" data-tone={tone}>
       {tone && <StatusDot tone={tone} />}
-      {busy && <LoaderCircle aria-hidden="true" data-spinning="" />}
+      {busy && <Spinner size={12} />}
       <span>{children}</span>
     </span>
   );
@@ -56,9 +56,11 @@ export function SyncStatusProgress({
 export function SyncStatusUsageWindows({
   windows,
   now,
+  showRemaining = false,
 }: {
   windows: UsageWindow[];
   now: number;
+  showRemaining?: boolean;
 }) {
   return (
     <div className="sync-status-usage-windows">
@@ -88,6 +90,14 @@ export function SyncStatusUsageWindows({
                 {window.used_percent}%
               </span>
             </div>
+            {showRemaining && (
+              <span className="text-muted-foreground">
+                {new Intl.NumberFormat(undefined, {
+                  maximumFractionDigits: 2,
+                }).format(100 - window.used_percent)}
+                % remaining
+              </span>
+            )}
             <SyncStatusProgress
               label={window.label}
               percent={window.used_percent}

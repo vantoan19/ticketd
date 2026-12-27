@@ -16,13 +16,41 @@ const KNOWN: Record<string, number> = {
   "styles.css": 11,
 };
 
-function filesUnder(dir: string): string[] {
+const catalogDir = join(srcDir, "../../design-system");
+function filesUnder(dir: string, extension = ".css"): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) return filesUnder(path);
-    return path.endsWith(".css") ? [path] : [];
+    if (entry.isDirectory()) {
+      if (
+        dir.startsWith(catalogDir) &&
+        [
+          "node_modules",
+          "coverage",
+          "dist",
+          "storybook-static",
+          "target",
+        ].includes(entry.name)
+      )
+        return [];
+      return filesUnder(path, extension);
+    }
+    return path.endsWith(extension) &&
+      (extension === ".css" || !path.includes(".test."))
+      ? [path]
+      : [];
   });
 }
+
+const stylesheets = [...filesUnder(srcDir), ...filesUnder(catalogDir)];
+
+it("checks the Catalog preview and rejects literal styles", () => {
+  expect(stylesheets).toContain(join(catalogDir, ".storybook", "preview.css"));
+  expect(
+    findings(
+      ".preview { color: #fff; border-radius: 5px; background: var(--surface) !important; }",
+    ),
+  ).toHaveLength(3);
+});
 
 /** Raw colors, literal radii and !important, outside token definitions. */
 function findings(css: string): string[] {
@@ -52,7 +80,7 @@ function findings(css: string): string[] {
 it("stylesheets take colors and radii from the design tokens", () => {
   const counts: Record<string, number> = {};
   const added: string[] = [];
-  for (const file of filesUnder(srcDir)) {
+  for (const file of stylesheets) {
     const key = relative(srcDir, file).replaceAll("\\", "/");
     const list = findings(readFileSync(file, "utf8"));
     if (list.length > 0) counts[key] = list.length;
@@ -74,7 +102,7 @@ it("no custom property is defined in terms of itself", () => {
   // A self-reference is invalid at computed-value time, so every use of the
   // token silently computes to its initial value (border-radius: 0).
   const cyclic: string[] = [];
-  for (const file of filesUnder(srcDir)) {
+  for (const file of stylesheets) {
     const css = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     for (const m of css.matchAll(/(--[\w-]+)\s*:\s*([^;{}]*)/g)) {
       const [, name = "", value = ""] = m;
@@ -94,20 +122,37 @@ it("the radius tokens match DESIGN.md section 4", () => {
   );
   const radius = (name: string) =>
     new RegExp(name + ": *([^;]+);").exec(root)?.[1]?.trim();
-  expect(radius("--radius")).toBe("6px");
-  expect(radius("--radius-card")).toBe("8px");
-  expect(radius("--radius-segment")).toBe("4px");
+  expect(radius("--radius")).toBe("7px");
+  expect(radius("--radius-card")).toBe("9px");
+  expect(radius("--radius-segment")).toBe("5px");
   expect(radius("--radius-panel")).toBe("12px");
   expect(radius("--radius-tray")).toBe("14px");
-  expect(radius("--radius-sheet")).toBe("10px");
+  expect(radius("--radius-sheet")).toBe("var(--radius-panel)");
   expect(radius("--radius-pill")).toBe("9999px");
+});
+
+it("the desktop and scoped previews declare the Desktop 70 canvas and hierarchy", () => {
+  const css = readFileSync(join(srcDir, "styles.css"), "utf8");
+  const light = parseTokenBlock(css, "[data-theme-preview] {");
+  const dark = parseTokenBlock(css, '[data-theme-preview="dark"] {');
+  expect(resolveHex("--background", light)).toBe("#ffffff");
+  expect(resolveHex("--background", dark, light)).toBe("#101010");
+  expect(resolveHex("--surface", dark, light)).toBe("#101010");
+  expect(light.get("--text-caption")).toBe("12px");
+  expect(light.get("--text-ui")).toBe("13px");
+  expect(light.get("--text-ui-line")).toBe("18px");
+  expect(light.get("--text-title")).toBe("24px");
+  expect(light.get("--text-title-line")).toBe("32px");
+  expect(light.get("--pane-header-height")).toBe("48px");
+  expect(light.get("--control-height")).toBe("28px");
+  expect(light.get("--header-control-height")).toBe("var(--control-height)");
 });
 
 it("feature stylesheets do not restyle a shared part's colour, type or fill", () => {
   // docs/agents/ui.md step 1: a change to colour, type, size or shape of a
   // shared part is a variant on the part, not a selector in a feature file.
   const restyled: string[] = [];
-  for (const file of filesUnder(srcDir)) {
+  for (const file of stylesheets) {
     const key = relative(srcDir, file).replaceAll("\\", "/");
     if (key === "styles.css") continue;
     const css = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
@@ -167,9 +212,118 @@ function motionFindings(source: string): string[] {
 
 it("every stylesheet motion duration and delay comes from a motion token", () => {
   const offenders: string[] = [];
-  for (const file of filesUnder(srcDir))
+  for (const file of stylesheets)
     for (const finding of motionFindings(readFileSync(file, "utf8")))
       offenders.push(`${relative(srcDir, file)}: ${finding}`);
+  expect(offenders).toEqual([]);
+});
+
+function endlessAnimationFindings(css: string): string[] {
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const changes = new Map(
+    [
+      ...clean.matchAll(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)/g),
+    ].map(([, name = "", steps = ""]) => [
+      name,
+      [...steps.matchAll(/([\w-]+)\s*:/g)].map((m) => m[1] ?? ""),
+    ]),
+  );
+  const checkKeyframe = (name: string, findingsList: string[]) => {
+    for (const property of changes.get(name) ?? []) {
+      if (!/^(transform|translate|rotate|scale|opacity)$/.test(property)) {
+        findingsList.push(`${name}: ${property}`);
+      }
+    }
+  };
+  const findingsList: string[] = [];
+  for (const [, selector = "", body = ""] of clean.matchAll(
+    /([^{}@]+)\{([^{}]*)\}/g,
+  )) {
+    const trimmedSelector = selector.trim();
+    const isEndless =
+      /animation(?:-iteration-count)?\s*:[^;{}]*\binfinite\b/.test(body) ||
+      /animation\s*:[^;{}]*var\(--animate-spin\)/.test(body);
+    if (!isEndless) continue;
+    // An endless animation must never target an SVG element directly.
+    for (const part of trimmedSelector.split(",")) {
+      const leaf = part.trim();
+      if (
+        /(?:^|[\s>+~])svg(?![\w-])/.test(leaf) ||
+        leaf === ".chat-spin" ||
+        /\.pull-request-check-icon\b/.test(leaf)
+      ) {
+        findingsList.push(`svg-target: ${leaf}`);
+      }
+    }
+    for (const [, value = ""] of body.matchAll(
+      /animation\s*:\s*([^;{}]*(?:\binfinite\b|var\(--animate-spin\)))/g,
+    )) {
+      for (const part of value
+        .split(/,(?![^(]*\))/)
+        .filter(
+          (item) =>
+            item.includes("infinite") || item.includes("var(--animate-spin)"),
+        )) {
+        if (part.includes("var(--animate-spin)")) {
+          checkKeyframe("spin", findingsList);
+        }
+        for (const token of part.trim().split(/\s+/)) {
+          checkKeyframe(token, findingsList);
+        }
+      }
+    }
+    if (/animation-iteration-count\s*:[^;{}]*\binfinite\b/.test(body)) {
+      for (const [, names = ""] of body.matchAll(
+        /animation-name\s*:\s*([^;{}]+)/g,
+      )) {
+        for (const name of names.split(",").map((item) => item.trim())) {
+          if (name) checkKeyframe(name, findingsList);
+        }
+      }
+    }
+  }
+  return [...new Set(findingsList)];
+}
+
+it("an endless animation only moves, turns or fades a box, never an SVG or a background", () => {
+  // Anything else repaints the window at the screen's full rate for as long as it runs.
+  const css = stylesheets.map((file) => readFileSync(file, "utf8")).join("\n");
+  expect(endlessAnimationFindings(css)).toEqual([]);
+  expect(
+    endlessAnimationFindings(
+      "@keyframes glow { from { background-position: 0 0; } to { background-position: 100% 0; } } .box { animation: glow var(--dur-shimmer) linear infinite; }",
+    ),
+  ).toContain("glow: background-position");
+  expect(
+    endlessAnimationFindings(
+      "@keyframes glow { from { background-position: 0 0; } to { background-position: 100% 0; } } .box { animation-name: glow; animation-iteration-count: infinite; }",
+    ),
+  ).toContain("glow: background-position");
+  expect(
+    endlessAnimationFindings(
+      "@keyframes spin { to { transform: rotate(360deg); } } .icon > svg { animation: spin var(--dur-spin) steps(36) infinite; }",
+    ),
+  ).toContain("svg-target: .icon > svg");
+});
+
+it("every turning icon uses Spinner or a turning box, with no raw animate-spin or chat-spin", () => {
+  const offenders: string[] = [];
+  for (const file of [
+    ...filesUnder(srcDir, ".tsx"),
+    ...filesUnder(catalogDir, ".tsx"),
+  ]) {
+    const key = relative(srcDir, file).replaceAll("\\", "/");
+    const source = readFileSync(file, "utf8");
+    if (/\b(?:motion-safe:)?animate-spin\b/.test(source))
+      offenders.push(`${key}: animate-spin`);
+    if (/\bchat-spin\b/.test(source)) offenders.push(`${key}: chat-spin`);
+    if (
+      /<(?:LoaderCircle|RefreshCw|DesktopIcon)\b[^>]*\bdata-spinning\b/.test(
+        source,
+      )
+    )
+      offenders.push(`${key}: data-spinning on SVG`);
+  }
   expect(offenders).toEqual([]);
 });
 
@@ -246,31 +400,37 @@ it("rejects raw times in arbitrary animation utilities and inline shorthands", (
 });
 
 it("component motion utilities use duration tokens", () => {
-  function componentsUnder(dir: string): string[] {
-    return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) return componentsUnder(path);
-      return path.endsWith(".tsx") && !path.includes(".test.") ? [path] : [];
-    });
-  }
   const offenders: string[] = [];
-  for (const file of componentsUnder(srcDir))
+  for (const file of [
+    ...filesUnder(srcDir, ".tsx"),
+    ...filesUnder(catalogDir, ".tsx"),
+  ])
     for (const finding of componentMotionFindings(readFileSync(file, "utf8")))
       offenders.push(`${relative(srcDir, file)}: ${finding}`);
   expect(offenders).toEqual([]);
 });
 
-it("reduced motion zeroes every duration token, including previews", () => {
+it("reduced motion zeroes every animation and transition duration token except loading delay, including previews", () => {
   const css = readFileSync(join(srcDir, "styles.css"), "utf8");
   const durations = [
-    ...new Set([...css.matchAll(/(--dur-[\w-]+):/g)].map((m) => m[1])),
+    ...new Set(
+      [...css.matchAll(/(--dur-[\w-]+):/g)].flatMap((m) =>
+        m[1] ? [m[1]] : [],
+      ),
+    ),
   ];
   expect(durations).toContain("--dur-1");
+  expect(durations).toContain("--dur-loading-delay");
   const reduced = css.slice(
     css.indexOf("@media (prefers-reduced-motion: reduce)"),
   );
   expect(reduced).toMatch(/:root,\s*\[data-theme-preview\]/);
-  for (const token of durations) expect(reduced).toContain(`${token}: 0ms;`);
+  const keptInReducedMotion = new Set(["--dur-loading-delay"]);
+  for (const token of durations) {
+    if (keptInReducedMotion.has(token))
+      expect(reduced).not.toContain(`${token}: 0ms;`);
+    else expect(reduced).toContain(`${token}: 0ms;`);
+  }
   expect(reduced).toContain("animation: none !important");
 });
 
@@ -291,6 +451,35 @@ function parseTokenBlock(
   }
   return tokens;
 }
+
+function expectResolvedTokens(tokens: Map<string, string>) {
+  const checked = new Set<string>();
+  function visit(name: string, path: string[]) {
+    if (checked.has(name)) return;
+    expect(path, `circular token ${[...path, name].join(" → ")}`).not.toContain(
+      name,
+    );
+    const value = tokens.get(name);
+    expect(
+      value,
+      `missing token ${name} referenced by ${path.at(-1)}`,
+    ).toBeDefined();
+    for (const [, reference] of (value ?? "").matchAll(/var\(\s*(--[\w-]+)/g)) {
+      if (reference) visit(reference, [...path, name]);
+    }
+    checked.add(name);
+  }
+  for (const name of tokens.keys()) visit(name, []);
+}
+
+it("every theme and Tailwind compatibility token resolves in both themes", () => {
+  const css = readFileSync(join(srcDir, "styles.css"), "utf8");
+  const light = parseTokenBlock(css, "[data-theme-preview] {");
+  const dark = parseTokenBlock(css, '[data-theme-preview="dark"] {');
+  const utilities = parseTokenBlock(css, "@theme inline");
+  expectResolvedTokens(new Map([...light, ...utilities]));
+  expectResolvedTokens(new Map([...light, ...dark, ...utilities]));
+});
 
 function resolveHex(
   tokenName: string,
@@ -343,7 +532,12 @@ it("semantic icon ink tokens meet WCAG contrast across card, surface, popover, a
   expect(themeInline.get("--color-icon-caution")).toBe("var(--icon-caution)");
 
   const surfaces = ["--card", "--surface", "--popover", "--recessed"] as const;
-  const icons = ["--icon-positive", "--icon-caution"] as const;
+  const icons = [
+    "--icon-positive",
+    "--icon-caution",
+    "--icon-progress",
+    "--icon-review",
+  ] as const;
 
   for (const icon of icons) {
     const lightInk = resolveHex(icon, light);
@@ -363,7 +557,7 @@ it("semantic icon ink tokens meet WCAG contrast across card, surface, popover, a
   }
 });
 
-it("dark ink tokens meet WCAG contrast across background, recessed, surface, card, and popover, and dark surfaces rise with elevation", () => {
+it("dark ink tokens meet WCAG contrast on docked, raised and editable surfaces", () => {
   const css = readFileSync(join(srcDir, "styles.css"), "utf8");
   const light = parseTokenBlock(css, "[data-theme-preview] {");
   const dark = parseTokenBlock(css, '[data-theme-preview="dark"] {');
@@ -396,11 +590,10 @@ it("dark ink tokens meet WCAG contrast across background, recessed, surface, car
 
   const lum = (token: string) =>
     relativeLuminance(resolveHex(token, dark, light));
-  expect(lum("--background")).toBeLessThan(lum("--surface"));
-  expect(lum("--surface")).toBeLessThan(lum("--recessed"));
-  expect(lum("--recessed")).toBeLessThan(lum("--well"));
-  expect(lum("--well")).toBeLessThan(lum("--card"));
-  expect(lum("--card")).toBeLessThan(lum("--popover"));
+  expect(lum("--background")).toBe(lum("--surface"));
+  for (const raised of ["--popover", "--card", "--well", "--recessed"]) {
+    expect(lum("--surface")).toBeLessThan(lum(raised));
+  }
 
   for (const token of [
     "--stage-background",
@@ -425,5 +618,55 @@ it("dark ink tokens meet WCAG contrast across background, recessed, surface, car
     "--scrollbar-thumb-active",
   ]) {
     expect(light.get(token), `light ${token}`).toBeDefined();
+  }
+});
+
+it("Desktop 70 token reconciliation keeps destructive, error, chip-well, and sidebar-accent exact", () => {
+  const css = readFileSync(join(srcDir, "styles.css"), "utf8");
+  const light = parseTokenBlock(css, "[data-theme-preview] {");
+  const dark = parseTokenBlock(css, '[data-theme-preview="dark"] {');
+
+  expect(resolveHex("--chip-well", light)).toBe("#f5f5f5");
+  expect(resolveHex("--chip-well", dark, light)).toBe("#232323");
+
+  expect(resolveHex("--destructive", light)).toBe("#991b1b");
+  expect(resolveHex("--destructive", dark, light)).toBe("#ff7a7f");
+  expect(resolveHex("--error-foreground", light)).toBe("#b52729");
+  expect(resolveHex("--error-foreground", dark, light)).toBe("#ff9087");
+
+  // Active sidebar rows match Desktop 70 pixels (#ebebeb / #303030).
+  expect(resolveHex("--sidebar-accent", light)).toBe("#ebebeb");
+  expect(resolveHex("--sidebar-accent", dark, light)).toBe("#303030");
+
+  // Light destructive and both error-foreground pairs meet WCAG 4.5:1.
+  for (const surface of [
+    "--background",
+    "--recessed",
+    "--surface",
+    "--card",
+    "--popover",
+    "--error-surface",
+  ] as const) {
+    expect(
+      contrastRatio(
+        resolveHex("--destructive", light),
+        resolveHex(surface, light),
+      ),
+      `light --destructive on ${surface}`,
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      contrastRatio(
+        resolveHex("--error-foreground", light),
+        resolveHex(surface, light),
+      ),
+      `light --error-foreground on ${surface}`,
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      contrastRatio(
+        resolveHex("--error-foreground", dark, light),
+        resolveHex(surface, dark, light),
+      ),
+      `dark --error-foreground on ${surface}`,
+    ).toBeGreaterThanOrEqual(4.5);
   }
 });

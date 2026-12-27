@@ -10,9 +10,14 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Ticket } from "@/lib/api/client";
-import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
+import {
+  bridgeDefault,
+  unknownCommands,
+  registeredFileAvailability,
+} from "@/test/bridge-defaults";
 import { TickingChanges } from "@/test/ticking-changes";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { OpenTicket } from "./open-ticket";
 import { TestOpenTicket } from "./open-ticket/testing";
 import { TicketPage } from "./TicketPage";
@@ -65,8 +70,34 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   bridge.invoke.mockReset();
   expect(unknownCommands.splice(0)).toEqual([]);
+});
+
+test("a slow ticket opening shows one named wait, then immediately yields to the ticket", async () => {
+  vi.useFakeTimers();
+  const pending = deferred<Ticket>();
+  bridge.invoke.mockReturnValueOnce(pending.promise);
+  render(
+    <TickingChanges>
+      <OpenTicket reference="T-KQ1">
+        <p>Ticket loaded</p>
+      </OpenTicket>
+    </TickingChanges>,
+  );
+
+  act(() => void vi.advanceTimersByTime(299));
+  expect(screen.queryByRole("status")).toBeNull();
+
+  act(() => void vi.advanceTimersByTime(1));
+  const status = screen.getAllByRole("status", { name: "Loading ticket" });
+  expect(status).toHaveLength(1);
+  expect(within(status[0]!).getByText("Loading ticket…")).toBeTruthy();
+
+  await act(async () => pending.resolve(ticket));
+  expect(screen.getByText("Ticket loaded")).toBeTruthy();
+  expect(screen.queryByRole("status")).toBeNull();
 });
 
 test("a change made by the CLI appears in a section of the open page", async () => {
@@ -117,6 +148,8 @@ test("leaving the Board peek layout keeps the current file preview open", async 
   bridge.invoke.mockImplementation(async (command: string, args?: object) => {
     if (command === "ticket_attachments") return [attachment];
     if (command === "attachment_workspace_id") return "workspace-test";
+    if (command === "attachment_availability")
+      return registeredFileAvailability(args, [attachment.id]);
     if (command === "attachment_preview")
       return {
         attachment,

@@ -1,0 +1,122 @@
+.token-browser {
+  padding: 40px clamp(16px, 4vw, 40px);
+  max-width: 850px;
+  overflow-wrap: anywhere;
+}
+.token-toolbar,
+.token-groups,
+.token-toolbar a,
+.token-browser h2,
+.token-rows li,
+.token-springs > div {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.token-toolbar {
+  margin: 24px 0 12px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.token-toolbar a {
+  gap: 4px;
+  color: var(--link-foreground);
+}
+.token-toolbar a:hover {
+  text-decoration: underline;
+}
+.token-groups {
+  gap: 4px;
+  flex-wrap: wrap;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+.token-browser h2 {
+  margin-bottom: 4px;
+}
+.token-intro {
+  color: var(--muted-foreground);
+}
+.token-rows {
+  font: var(--text-code)/var(--text-ui-line) var(--font-mono);
+}
+.token-rows li {
+  padding-block: 14px;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.token-rows li > div {
+  order: -1;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+.token-rows li > span {
+  font-family: Geist, sans-serif;
+}
+.token-rows i {
+  display: block;
+  flex: none;
+  background: var(--surface);
+  height: 36px;
+  width: 64px;
+  max-width: 100%;
+  border-radius: var(--radius);
+}
+.token-rows summary {
+  cursor: pointer;
+  color: var(--link-foreground);
+}
+.token-rows summary:focus-visible {
+  outline: 2px solid var(--ring);
+}
+.token-colors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+  column-gap: 28px;
+}
+.token-colors li {
+  flex-wrap: nowrap;
+  justify-content: start;
+}
+.token-colors li > div {
+  order: 0;
+}
+.token-colors i {
+  width: 42px;
+  height: 42px;
+}
+.token-springs {
+  margin-top: 16px;
+  padding: 16px;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+}
+.token-springs > div {
+  margin: 0 8px 16px 0;
+}
+.token-springs span {
+  width: 72px;
+}
+.token-springs > div > div {
+  flex: 1;
+  height: 2px;
+  background: var(--track);
+}
+.token-springs i {
+  display: block;
+  position: relative;
+  width: 12px;
+  height: 12px;
+  transform: translate(-50%, -5px);
+  background: var(--foreground);
+  border-radius: var(--radius-pill);
+}
+@media (forced-colors: active) {
+  .token-rows i,
+  .token-springs i,
+  .token-groups [aria-pressed="true"] {
+    outline: 2px solid Highlight;
+  }
+}

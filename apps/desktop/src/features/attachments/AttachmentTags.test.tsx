@@ -82,6 +82,7 @@ test("File Details edits a saved missing file and reflects later Workspace tag e
           unused_size_bytes: 0,
         };
       case "attachment_availability":
+        return [{ id: file.id, state: "downloaded", progress: null }];
       case "attachment_home_set":
         return [];
       case "attachment_workspace_id":

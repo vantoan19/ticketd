@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { lazySchema } from "./lazy-schema";
+import type { RecordOrigin as WireRecordOrigin } from "./bindings/RecordOrigin";
+import type { ValidatedWire } from "./validated-wire";
 
 export const recordOriginSchema = lazySchema(() =>
   z.object({
@@ -13,4 +15,7 @@ export const recordOriginSchema = lazySchema(() =>
   }),
 );
 
-export type RecordOrigin = z.infer<typeof recordOriginSchema>;
+export type RecordOrigin = ValidatedWire<
+  typeof recordOriginSchema,
+  WireRecordOrigin
+>;

@@ -161,7 +161,7 @@ export function DriveAccessRecovery({
     access?.failure?.message ??
     (uploadedCopy
       ? "Uploaded copy · Content can change in Drive. Export verifies original bytes; remote content is not cached automatically."
-      : "Current source content · No local snapshot. Open this file in Drive; its content can change independently. Remote bytes are not cached automatically.");
+      : "Open the latest version in Google Drive. Changes there appear here when you refresh. The file stays online.");
   return (
     <PreviewState
       family={family}
@@ -241,13 +241,12 @@ export function DriveAccessRecovery({
           )}
           {kind === "select_file" && (
             <p className="attachment-hint">
-              Account access and ticketd authorization are separate. Select only
-              this original file in the Drive Picker.
+              Access applies only to the file you choose.
             </p>
           )}
           {configuration && <DriveSetupNotice configuration={configuration} />}
           <small className="attachment-hint">
-            Last-known details and authored references are preserved.
+            Your saved details and links stay in place.
           </small>
           {error && <FailureAlert size="compact" failure={error} />}
         </>

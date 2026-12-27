@@ -1,0 +1,3 @@
+[env]
+# The desktop uses JSON numbers and never sends JavaScript BigInt over IPC.
+TS_RS_LARGE_INT = "number"

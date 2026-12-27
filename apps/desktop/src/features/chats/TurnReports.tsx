@@ -12,12 +12,15 @@ import {
   FileDiff,
   FilePlus2,
   ListTodo,
-  LoaderCircle,
-} from "lucide-react";
+} from "@/lib/icons";
 import "@/features/chats/turn-reports.css";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { Card, CardFooter } from "@/components/ui/card";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
+import { ChangedFileRows } from "./chat-menus";
+import { useChatMenuActions } from "./chat-menu-actions";
 import {
   Popover,
   PopoverContent,
@@ -26,7 +29,7 @@ import {
 import { Tooltip } from "@/components/ui/tooltip";
 import { useCopy } from "@/components/ui/use-copy";
 import { TranscriptMarkdown } from "./ChatMarkdown";
-import type { OpenChatFile } from "./chat-file-tabs";
+import { fileTabTitle, type OpenChatFile } from "./chat-file-tabs";
 import type { ChangedFile, PlanStep, ItemOf } from "@/features/chats/client";
 import { duration } from "@/features/chats/model";
 import { useTranscriptDetail } from "@/features/chats/transcript-detail";
@@ -84,11 +87,7 @@ export function ReasoningRow({ item }: { item: ItemOf<"reasoning"> }) {
   const line = (
     <>
       <span className="chat-row-icon" aria-hidden="true">
-        {running ? (
-          <LoaderCircle size={12} className="chat-spin" />
-        ) : (
-          <Brain size={16} />
-        )}
+        {running ? <Spinner size={12} /> : <Brain size={16} />}
       </span>
       <span className="chat-step-words">
         {words.text}
@@ -149,32 +148,44 @@ export function PlanSteps({
   /** What a step that is not done reads as. */
   open?: "Not finished" | "Not confirmed";
 }) {
+  const [unfolded, setUnfolded] = useState(false);
+  // In a plan that ended open, three or more done steps fold into one line.
+  const done = steps.filter((step) => step.status === "completed").length;
+  const folds = open !== undefined && done >= 3;
   return (
     <ul className="chat-plan-steps">
-      {steps.map((step, index) => (
-        <li
-          key={index}
-          data-done={step.status === "completed" ? "" : undefined}
-          data-now={step.status === "in_progress" && !open ? "" : undefined}
-        >
-          <StepGlyph
-            step={step}
-            open={
-              open ??
-              (step.status === "in_progress" ? "In progress" : "Not finished")
-            }
-          />
-          <span>
-            {step.text}
-            {open && step.status !== "completed" && (
-              <>
-                <span aria-hidden> · </span>
-                <span data-outcome="">{open}</span>
-              </>
-            )}
-          </span>
+      {folds && (
+        <li data-fold="" data-done="">
+          <CircleCheck size={14} aria-hidden />
+          {/* A plain button, so the words are the target and keep the row's type. */}
+          <button
+            type="button"
+            aria-expanded={unfolded}
+            onClick={() => setUnfolded(!unfolded)}
+          >
+            {`${done} steps done`}
+            <ChevronRight size={12} className="chat-chevron" aria-hidden />
+          </button>
         </li>
-      ))}
+      )}
+      {steps.map((step, index) =>
+        folds && !unfolded && step.status === "completed" ? null : (
+          <li
+            key={index}
+            data-done={step.status === "completed" ? "" : undefined}
+            data-now={step.status === "in_progress" && !open ? "" : undefined}
+          >
+            <StepGlyph
+              step={step}
+              open={
+                open ??
+                (step.status === "in_progress" ? "In progress" : "Not finished")
+              }
+            />
+            <span>{step.text}</span>
+          </li>
+        ),
+      )}
     </ul>
   );
 }
@@ -209,7 +220,10 @@ export function PlanCard({
       <section className="chat-plan" aria-label={`Plan, ${count.text}`}>
         <div className="chat-plan-body">
           <div className="chat-plan-head">
-            <span className="chat-plan-title">Plan · {count.text}</span>
+            <span className="chat-plan-title">
+              Plan · {count.text}
+              <span className="chat-plan-state">{` · ${open}`}</span>
+            </span>
           </div>
           {item.explanation && (
             <p className="chat-plan-note">{item.explanation}</p>
@@ -299,6 +313,7 @@ export function FileRow({
 }) {
   const [failure, setFailure] = useState("");
   const { copied, copy } = useCopy();
+  const menu = useChatMenuActions();
   const kind = file.confirmed ? fileKind(file) : null;
   const words = (
     <>
@@ -324,51 +339,73 @@ export function FileRow({
   );
   return (
     <li>
-      <div className="chat-file">
-        {file.kind === "deleted" && !onPreview ? (
-          <Tooltip content={file.path}>
-            <div className="chat-file-main">{words}</div>
-          </Tooltip>
-        ) : (
-          // A plain row, not a Button: the whole file row is the target.
-          <Tooltip content={file.path}>
-            <button
-              type="button"
-              className="chat-file-main"
-              aria-label={fileLabel(file, !!onPreview)}
-              onClick={(event) => {
-                if (onPreview) {
-                  onPreview(
-                    {
+      <ContextMenuTarget
+        label={`${file.path} actions`}
+        menu={() => (
+          <ChangedFileRows
+            relativePath={file.path}
+            openPath={file.open_path}
+            actions={menu}
+            onOpenInTab={
+              onPreview
+                ? () =>
+                    onPreview({
                       kind: "diff",
                       path: file.open_path,
-                      title: file.path,
+                      title: fileTabTitle(file.path),
                       toolId: reportId,
-                    },
-                    event.currentTarget,
-                  );
-                  return;
-                }
-                void onOpen(file.open_path).then(
-                  () => setFailure(""),
-                  (reason: unknown) =>
-                    setFailure(failureText(reason, `open ${file.path}`)),
-                );
-              }}
-            >
-              {words}
-            </button>
-          </Tooltip>
+                    })
+                : undefined
+            }
+          />
         )}
-        <span className="chat-file-copy">
-          <IconButton
-            label={copied ? "Copied" : "Copy path"}
-            onClick={() => void copy("Path", file.path)}
-          >
-            {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
-          </IconButton>
-        </span>
-      </div>
+      >
+        <div className="chat-file">
+          {file.kind === "deleted" && !onPreview ? (
+            <Tooltip content={file.path}>
+              <div className="chat-file-main">{words}</div>
+            </Tooltip>
+          ) : (
+            // A plain row, not a Button: the whole file row is the target.
+            <Tooltip content={file.path}>
+              <button
+                type="button"
+                className="chat-file-main"
+                aria-label={fileLabel(file, !!onPreview)}
+                onClick={(event) => {
+                  if (onPreview) {
+                    onPreview(
+                      {
+                        kind: "diff",
+                        path: file.open_path,
+                        title: fileTabTitle(file.path),
+                        toolId: reportId,
+                      },
+                      event.currentTarget,
+                    );
+                    return;
+                  }
+                  void onOpen(file.open_path).then(
+                    () => setFailure(""),
+                    (reason: unknown) =>
+                      setFailure(failureText(reason, `open ${file.path}`)),
+                  );
+                }}
+              >
+                {words}
+              </button>
+            </Tooltip>
+          )}
+          <span className="chat-file-copy">
+            <IconButton
+              label={copied ? "Copied" : "Copy path"}
+              onClick={() => void copy("Path", file.path)}
+            >
+              {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
+            </IconButton>
+          </span>
+        </div>
+      </ContextMenuTarget>
       {failure && <p className="chat-file-error">{failure}</p>}
     </li>
   );

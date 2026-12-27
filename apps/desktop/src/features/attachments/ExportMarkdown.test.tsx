@@ -155,10 +155,9 @@ test("complete external-link exports explain remote bytes and recipient access",
     screen.getByRole("button", { name: "Export Markdown with files" }),
   );
   const result = await screen.findByRole("dialog", { name: "Export complete" });
-  expect(
-    within(result).getByText(/Recipients need access in Google Drive/)
-      .textContent,
-  ).toContain("does not include their bytes");
+  within(result).getByText(
+    "Recipients need Google Drive access to open the linked files.",
+  );
   expect(within(result).getByText("Current plan")).toBeTruthy();
 });
 

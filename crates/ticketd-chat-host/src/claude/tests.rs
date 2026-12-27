@@ -29,8 +29,7 @@ use crate::{
 };
 
 #[cfg(unix)]
-#[path = "../../../ticketd-core/tests/support/worktree_git.rs"]
-mod worktree_git;
+use ticketd_test_support::workspace::worktree_git;
 
 const GENERATION: RuntimeGeneration = RuntimeGeneration(7);
 const CLAUDE: &str = "/opt/claude/bin/claude";
@@ -51,7 +50,9 @@ async fn open_with(fixture: &str, session: SessionStart) -> (Peer, Result<Opened
         session,
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -89,6 +90,7 @@ fn start_turn(id: &str, text: &str) -> Submission {
         generation: GENERATION,
         kind: SubmissionKind::StartTurn,
         text: text.to_owned(),
+        context: Vec::new(),
         attachments: Vec::new(),
     }
 }
@@ -141,6 +143,7 @@ async fn a_file_only_message_keeps_the_snapshot_readable_until_claude_closes() {
     )
     .unwrap();
     let submission = Submission {
+        context: Vec::new(),
         attachments: vec![file],
         ..start_turn("sub-1", "")
     };
@@ -183,6 +186,7 @@ async fn a_rejected_submission_releases_only_its_handoff_copy() {
     )
     .unwrap();
     let submission = || Submission {
+        context: Vec::new(),
         attachments: vec![file.clone()],
         ..start_turn("sub-1", "")
     };
@@ -253,6 +257,7 @@ async fn claude_checks_image_size_before_queuing_or_sending_a_chat_attachment() 
     let (mut peer, runtime, _events) = open().await;
     let outcome = runtime
         .submit(Submission {
+            context: Vec::new(),
             attachments: vec![image],
             ..start_turn("sub-1", "Look at this")
         })
@@ -286,6 +291,7 @@ async fn handing_input_to_the_sdk_is_a_write_and_later_evidence_arrives_as_event
             "delta text-1 \"Here\"",
             &processing("sub-1", "local-turn-1"),
             "delta text-1 \" you go\"",
+            "turn-branch-point local-turn-1 uuid-1",
             "message text-1 \"Here you go\"",
             // Thinking whose start the bridge did not report has no times.
             "reasoning thinking-1 done None None Some(\"pondering\") None",
@@ -357,6 +363,7 @@ async fn output_keeps_flowing_while_a_permission_or_question_waits_for_its_answe
         [
             "turn-started local-turn-1",
             &processing("sub-1", "local-turn-1"),
+            "turn-branch-point local-turn-1 uuid-1",
             "tool toolu_1 \"Write\" Running None",
             // Listed as soon as the edit starts; confirmed only by its result.
             "files [\"Modified /work/chat-1/a.txt unconfirmed\"]",
@@ -385,7 +392,7 @@ async fn output_keeps_flowing_while_a_permission_or_question_waits_for_its_answe
         seen(&mut events).await,
         [
             "resolved 7-1 Answered",
-            "question 7-2 Which scope? \"Which scope?\" [\"Small\", \"Large\"]",
+            "question 7-2 Which scope? \"Which scope?\" [\"Small: Only this file\", \"Large: The whole folder\"]",
         ]
     );
 
@@ -583,6 +590,7 @@ async fn unknown_traffic_is_reported_declined_and_never_ends_a_turn() {
             "unknown from_the_future",
             "unknown delta",
             "unknown command_rejected",
+            "turn-branch-point local-turn-1 uuid-1",
             "unknown server_tool_use",
             "unknown tool_result",
             // A question that cannot be shown is declined, as the transcript checks.
@@ -829,7 +837,9 @@ async fn a_native_claude_process_blocks_removal_after_the_bridge_is_lost() {
         session: SessionStart::New,
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -925,7 +935,9 @@ async fn a_new_session_opens_with_new_chats_picks() {
         session: SessionStart::New,
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings {
             model: Some("sonnet".to_owned()),
@@ -954,7 +966,9 @@ async fn a_chat_taken_over_from_a_run_resumes_with_new_chats_defaults() {
         session: SessionStart::Resume(NativeSessionId::new("sess-9")),
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: true,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -976,7 +990,9 @@ async fn a_chat_taken_over_before_its_session_exists_opens_with_new_chats_defaul
         session: SessionStart::New,
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: true,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -1007,9 +1023,44 @@ async fn a_resumed_chat_opens_with_the_settings_it_last_ran_with() {
         session: SessionStart::Resume(NativeSessionId::new("sess-9")),
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: Some(recorded.to_string()),
         settings: StartSettings::default(),
+    };
+    let opening = open_over(io, &request, Path::new(CLAUDE), Options::default());
+    let (opened, ()) = tokio::join!(opening, peer.play());
+
+    assert!(opened.is_ok(), "the session opens");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_without_a_model_does_not_resume_on_anothers() {
+    let (mut peer, io) = pipes();
+    peer.load(fixture!("resume_own_default_model"));
+    let recorded = json!({
+        "claude_code_version": "2.1.322",
+        "cwd": "/work/chat-1",
+        "model": "claude-opus-test",
+        "permission_mode": "plan",
+        "reopen_with": {"permission_mode": "plan"},
+    });
+    let request = OpenRequest {
+        generation: GENERATION,
+        chat_id: "chat-1".into(),
+        working_directory: PathBuf::from("/work/chat-1"),
+        session: SessionStart::Resume(NativeSessionId::new("sess-9")),
+        unattended: None,
+        ticketd_cli: None,
+        codex_account: None,
+        taken_over: false,
+        isolate_memory: false,
+        recorded_settings: Some(recorded.to_string()),
+        settings: StartSettings {
+            forget_recorded_model: true,
+            ..StartSettings::default()
+        },
     };
     let opening = open_over(io, &request, Path::new(CLAUDE), Options::default());
     let (opened, ()) = tokio::join!(opening, peer.play());
@@ -1034,7 +1085,9 @@ async fn a_resumed_chat_in_full_access_stays_in_it() {
         session: SessionStart::Resume(NativeSessionId::new("sess-9")),
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: Some(recorded.to_string()),
         settings: StartSettings::default(),
     };
@@ -1062,7 +1115,9 @@ async fn a_resumed_chat_opens_with_the_effort_it_last_ran_with() {
         session: SessionStart::Resume(NativeSessionId::new("sess-9")),
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: Some(recorded.to_string()),
         settings: StartSettings::default(),
     };
@@ -1136,7 +1191,9 @@ async fn a_record_from_an_earlier_ticketd_reopens_asking_before_edits() {
         session: SessionStart::Resume(NativeSessionId::new("sess-9")),
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: Some(earlier.to_string()),
         settings: StartSettings::default(),
     };
@@ -1681,7 +1738,9 @@ async fn an_unattended_session_opens_with_the_agents_settings_and_reports_limit_
         session: SessionStart::New,
         unattended: Some(reader_that_tests()),
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -2132,6 +2191,63 @@ mod sub_agents {
     }
 
     #[test]
+    fn a_failed_foreground_sub_agent_carries_its_error_output_unless_stopped() {
+        let ended = |after_interrupt: bool, text: &str, truncated: bool| {
+            let mut session = Session::default();
+            session.event(
+                "assistant_content",
+                &json!({"parent_tool_use_id": null, "blocks": [
+                    {"type": "tool_use", "id": "toolu_a", "name": "Agent", "input": {}}]}),
+            );
+            session.event("sub_agent_started", &started("fore", "toolu_a", false));
+            if after_interrupt {
+                session.interrupt_written();
+            }
+            let (events, _) = session
+                .event(
+                    "tool_result",
+                    &json!({
+                        "tool_use_id": "toolu_a",
+                        "parent_tool_use_id": null,
+                        "is_error": true,
+                        "text": text,
+                        "truncated": truncated
+                    }),
+                )
+                .expect("modeled");
+            events
+                .into_iter()
+                .find_map(|event| match event {
+                    EventKind::SubAgentEnded {
+                        outcome, detail, ..
+                    } => Some((outcome, detail)),
+                    _ => None,
+                })
+                .expect("SubAgentEnded emitted")
+        };
+
+        assert_eq!(
+            ended(false, "  Sub-agent crashed before finishing.  ", false),
+            (
+                SubAgentOutcome::Failed,
+                Some("Sub-agent crashed before finishing.".to_owned())
+            )
+        );
+        assert_eq!(
+            ended(false, "tail of error", true),
+            (
+                SubAgentOutcome::Failed,
+                Some("[earlier output truncated]\ntail of error".to_owned())
+            )
+        );
+        assert_eq!(ended(false, "   ", false), (SubAgentOutcome::Failed, None));
+        assert_eq!(
+            ended(true, "Request interrupted by user", false),
+            (SubAgentOutcome::Stopped(SubAgentStopper::Person), None)
+        );
+    }
+
+    #[test]
     fn a_stopped_sub_agent_was_stopped_by_the_person_after_stop_and_by_the_main_agent_otherwise() {
         let stopped = |session: &mut Session| {
             session.event("sub_agent_started", &started("t1", "toolu_a", true));
@@ -2176,6 +2292,88 @@ mod sub_agents {
         assert!(matches!(events.as_slice(),
             [EventKind::SubAgentEnded { outcome: SubAgentOutcome::Failed, detail: Some(detail), .. }]
             if detail == "output limit"));
+
+        let mut session = Session::default();
+        session.event("sub_agent_started", &started("t2", "toolu_b", false));
+        let (events, _) = session
+            .event(
+                "sub_agent_updated",
+                &json!({"task_id": "t2", "run_id": "r1", "status": "failed", "description": null, "background": null, "error": "   "}),
+            )
+            .expect("modeled");
+        assert!(matches!(
+            events.as_slice(),
+            [EventKind::SubAgentEnded {
+                outcome: SubAgentOutcome::Failed,
+                detail: None,
+                ..
+            }]
+        ));
+    }
+
+    #[test]
+    fn a_failed_sub_agent_ending_carries_its_summary_or_reason_and_other_outcomes_do_not() {
+        let ended_detail = |status: &str, reason: Option<&str>, summary: &str| {
+            let mut session = Session::default();
+            session.event("sub_agent_started", &started("t1", "toolu_a", true));
+            let (events, _) = session
+                .event(
+                    "sub_agent_ended",
+                    &json!({
+                        "task_id": "t1",
+                        "run_id": "r1",
+                        "tool_use_id": "toolu_a",
+                        "status": status,
+                        "reason": reason,
+                        "summary": summary
+                    }),
+                )
+                .expect("modeled");
+            events
+                .into_iter()
+                .find_map(|event| match event {
+                    EventKind::SubAgentEnded {
+                        outcome, detail, ..
+                    } => Some((outcome, detail)),
+                    _ => None,
+                })
+                .expect("SubAgentEnded emitted")
+        };
+
+        assert_eq!(
+            ended_detail(
+                "failed",
+                Some("worker_restart"),
+                "  Hit the output limit.  "
+            ),
+            (
+                SubAgentOutcome::Failed,
+                Some("Hit the output limit.".to_owned())
+            )
+        );
+        assert_eq!(
+            ended_detail("failed", Some("rate_limited"), "   "),
+            (SubAgentOutcome::Failed, Some("rate_limited".to_owned()))
+        );
+        assert_eq!(
+            ended_detail("failed", None, ""),
+            (SubAgentOutcome::Failed, None)
+        );
+        assert_eq!(
+            ended_detail("completed", None, "Done."),
+            (SubAgentOutcome::Completed, None)
+        );
+        assert_eq!(
+            ended_detail("stopped", Some("worker_restart"), "Stopped."),
+            (SubAgentOutcome::Stopped(SubAgentStopper::MainAgent), None)
+        );
+        let long = "x".repeat(ticketd_core::CHAT_NOTICE_LIMIT + 25);
+        assert_eq!(
+            ended_detail("failed", None, &long)
+                .1
+                .map(|d| d.chars().count()),
+            Some(ticketd_core::CHAT_NOTICE_LIMIT)
+        );
     }
 
     #[test]
@@ -2680,6 +2878,7 @@ async fn thinking_the_plan_files_and_context_carry_only_what_claude_code_reporte
             &processing("sub-1", "local-turn-1"),
             "reasoning thinking-1 running Some(1730910000000) None None None",
             "reasoning thinking-1 done Some(1730910000000) Some(1730910012000) None None",
+            "turn-branch-point local-turn-1 uuid-1",
             "reasoning thinking-1 done Some(1730910000000) Some(1730910012000) Some(\"The handler has no limit.\") None",
             // Redacted thinking is timed and has no text.
             "reasoning thinking-2 running Some(1730910013000) None None None",
@@ -3401,7 +3600,9 @@ async fn claude_code_s_version_is_asked_once_until_the_executable_changes() {
         session: SessionStart::New,
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -4184,5 +4385,249 @@ mod background_tasks {
         // Over: no more questions.
         sleep(Duration::from_secs(10)).await;
         assert!(peer.try_written().await.unwrap().is_none());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn branching_opens_claude_bridge_with_branch_fields_and_tracks_main_chain_uuids() {
+    let (mut peer, io) = pipes();
+    let request = OpenRequest {
+        generation: GENERATION,
+        chat_id: "chat-branch".into(),
+        working_directory: PathBuf::from("/work/chat-1"),
+        session: SessionStart::Branch {
+            session: NativeSessionId::new("sess-source"),
+            up_to: "uuid-prev-end".into(),
+        },
+        unattended: None,
+        isolate_memory: false,
+        ticketd_cli: None,
+        codex_account: None,
+        taken_over: false,
+        recorded_settings: None,
+        settings: StartSettings::default(),
+    };
+    let (opened, ()) = tokio::join!(
+        open_over(io, &request, Path::new(CLAUDE), Options::default()),
+        async {
+            let hello = peer.written().await;
+            peer.send(&format!(
+                "{}\n",
+                json!({"v":1,"event":"hello","id":hello["id"],"protocol":1,"managed_process_markers":2,"sdk_version":"0.3.322","sdk_claude_code_version":"2.1.322"})
+            ))
+            .await;
+            let inspect = peer.written().await;
+            peer.send(&format!(
+                "{}\n",
+                json!({"v":1,"event":"inspection","id":inspect["id"],"claude_executable":CLAUDE,"claude_version":"2.1.322","sdk_version":"0.3.322","sdk_claude_code_version":"2.1.322","pairing":"matched","error":null})
+            ))
+            .await;
+            let open = peer.written().await;
+            assert_eq!(open["cmd"], "open");
+            assert_eq!(open["branch_from_session_id"], "sess-source");
+            assert_eq!(open["up_to_message_id"], "uuid-prev-end");
+            assert!(open.get("resume_session_id").is_none());
+            peer.send(&format!(
+                "{}\n",
+                json!({"v":1,"event":"session_opened","id":open["id"],"generation":7,"session_id":"sess-forked"})
+            ))
+            .await;
+            peer.send(&format!(
+                "{}\n",
+                json!({"v":1,"event":"session_initialized","generation":7,"claude_code_version":"2.1.322","models":[],"commands":[]})
+            ))
+            .await;
+        }
+    );
+    let mut opened = opened.expect("claude branch open succeeds");
+    let seen = drain(&mut opened.events).await;
+    assert!(seen.iter().any(|event| matches!(
+        event,
+        EventKind::SessionIdentified { native_session } if native_session.0 == "sess-forked"
+    )));
+
+    // Verify Session tracks latest main-agent non-sidechain UUID across input, assistant, and tool_result.
+    let mut session = super::session::Session::default();
+    session.input_handed_to_sdk("sub-1", Some("uuid-user-1"));
+    let (ev, _) = session
+        .event("input_processing", &json!({"submission_ids": ["sub-1"]}))
+        .unwrap();
+    assert!(ev.iter().any(|event| matches!(
+        event,
+        EventKind::TurnBranchPoint { branch_point, .. } if branch_point == "uuid-user-1"
+    )));
+    let (ev, _) = session
+        .event(
+            "assistant_content",
+            &json!({"uuid": "uuid-asst-1", "parent_tool_use_id": null, "blocks": [{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "ls"}}]}),
+        )
+        .unwrap();
+    assert!(ev.iter().any(|event| matches!(
+        event,
+        EventKind::TurnBranchPoint { branch_point, .. } if branch_point == "uuid-asst-1"
+    )));
+    // Sidechain assistant frame must NOT advance branch point.
+    let (ev, _) = session
+        .event(
+            "assistant_content",
+            &json!({"uuid": "uuid-sidechain", "parent_tool_use_id": "toolu_agent", "blocks": []}),
+        )
+        .unwrap();
+    assert!(
+        !ev.iter()
+            .any(|event| matches!(event, EventKind::TurnBranchPoint { .. }))
+    );
+    // Main-agent tool_result advances branch point.
+    let (ev, _) = session
+        .event(
+            "tool_result",
+            &json!({"uuid": "uuid-tool-res-1", "tool_use_id": "toolu_1", "parent_tool_use_id": null, "is_error": false, "text": "ok", "truncated": false, "outcome": null}),
+        )
+        .unwrap();
+    assert!(ev.iter().any(|event| matches!(
+        event,
+        EventKind::TurnBranchPoint { branch_point, .. } if branch_point == "uuid-tool-res-1"
+    )));
+}
+
+#[tokio::test(start_paused = true)]
+async fn probe_combined_reads_readiness_usage_and_options_in_one_pass() {
+    let (mut peer, io) = pipes();
+    peer.load(concat!(
+        r#"{"client":{"id":"c1","cmd":"hello","protocol":1}}"#, "\n",
+        r#"{"server":{"v":1,"id":"c1","event":"hello","protocol":1,"managed_process_markers":2,"sdk_version":"0.3.322","sdk_claude_code_version":"2.1.322"}}"#, "\n",
+        r#"{"client":{"id":"c2","cmd":"inspect","claude_executable":"/fake/claude"}}"#, "\n",
+        r#"{"server":{"v":1,"id":"c2","event":"inspection","claude_executable":"/fake/claude","claude_version":"2.1.322","sdk_version":"0.3.322","sdk_claude_code_version":"2.1.322","pairing":"matched","error":null}}"#, "\n",
+        r#"{"client":{"id":"c3","cmd":"probe","claude_executable":"/fake/claude","include_usage":true}}"#, "\n",
+        r#"{"server":{"v":1,"id":"c3","event":"probe","models":[{"value":"default","resolved_model":null,"display_name":"Default","description":"Opus","effort_levels":["high"]}],"account":{"subscription_type":"max","token_source":"oauth","api_key_source":"none","api_provider":"firstParty"},"usage":{"state":"reported","account":"sample@example.com","plan":"Max","windows":[{"label":"Session","used_percent":35,"resets_at":1795942800,"scope":"account"}]},"error":null}}"#, "\n",
+    ));
+
+    let ((inspection, usage, offered), ()) = tokio::join!(
+        super::runtime::probe_combined(io, Path::new("/fake/claude"), Options::default()),
+        async {
+            peer.play().await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        }
+    );
+    assert!(matches!(
+        inspection,
+        Inspection::Installed {
+            login: LoginState::SignedIn,
+            ..
+        }
+    ));
+    let usage = usage.expect("combined probe should include usage");
+    assert_eq!(usage.state, UsageState::Reported);
+    assert_eq!(usage.windows[0].used_percent, 35.0);
+    assert_eq!(offered.unwrap().unwrap().models.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn probe_combined_maps_signed_out_usage_state() {
+    let (mut peer, io) = pipes();
+    peer.load(concat!(
+        r#"{"client":{"id":"c1","cmd":"hello","protocol":1}}"#, "\n",
+        r#"{"server":{"v":1,"id":"c1","event":"hello","protocol":1,"managed_process_markers":2,"sdk_version":"0.3.322","sdk_claude_code_version":"2.1.322"}}"#, "\n",
+        r#"{"client":{"id":"c2","cmd":"inspect","claude_executable":"/fake/claude"}}"#, "\n",
+        r#"{"server":{"v":1,"id":"c2","event":"inspection","claude_executable":"/fake/claude","claude_version":"2.1.322","sdk_version":"0.3.322","sdk_claude_code_version":"2.1.322","pairing":"matched","error":null}}"#, "\n",
+        r#"{"client":{"id":"c3","cmd":"probe","claude_executable":"/fake/claude","include_usage":true}}"#, "\n",
+        r#"{"server":{"v":1,"id":"c3","event":"probe","models":[],"account":null,"usage":{"state":"signed_out","account":null,"plan":null,"windows":[]},"error":null}}"#, "\n",
+    ));
+    let ((inspection, usage, _), ()) = tokio::join!(
+        super::runtime::probe_combined(io, Path::new("/fake/claude"), Options::default()),
+        async {
+            peer.play().await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        }
+    );
+    assert!(matches!(
+        inspection,
+        Inspection::Installed {
+            login: LoginState::SignedOut,
+            ..
+        }
+    ));
+    assert_eq!(usage.unwrap().state, UsageState::SignedOut);
+}
+
+#[test]
+fn rate_limit_event_emits_live_update_and_keeps_rejected_reset() {
+    let mut session = super::session::Session::default();
+    let (events, _) = session
+        .event(
+            "rate_limit",
+            &json!({
+                "event": "rate_limit",
+                "status": "rejected",
+                "rate_limit_type": "five_hour",
+                "utilization": 0.91,
+                "resets_at": 1795942800,
+                "is_using_overage": false
+            }),
+        )
+        .expect("rate_limit should be handled");
+    match events.as_slice() {
+        [EventKind::RateLimitsUpdated(update)] => {
+            assert_eq!(update.status, Some(crate::RateLimitStatus::Rejected));
+            assert!(!update.replaces_all);
+            assert_eq!(update.windows[0].label, "Session");
+            assert_eq!(update.windows[0].used_percent_x100, Some(9100));
+            assert_eq!(update.windows[0].resets_at, Some(1795942800));
+            assert_eq!(update.windows[0].scope, Some(crate::UsageScope::Account));
+        }
+        other => panic!("expected RateLimitsUpdated, got {other:?}"),
+    }
+    let _ = session.event("input_processing", &json!({"submission_ids": ["sub-1"]}));
+    let _ = session.event(
+        "assistant_content",
+        &json!({"error": "rate_limit", "blocks": [], "aborted": false}),
+    );
+    let (ended, _) = session
+        .event(
+            "turn_result",
+            &json!({
+                "correlation": "uuid",
+                "submission_ids": ["sub-1"],
+                "unmatched_uuids": [],
+                "pending_submission_ids": [],
+                "pending_steer_submission_ids": [],
+                "subtype": "error_during_execution",
+                "is_error": true,
+                "result_text": "Rate limit reached",
+                "errors": ["rate limited"],
+                "denials": []
+            }),
+        )
+        .expect("turn_result should be handled");
+    let resets_at = ended.iter().find_map(|event| match event {
+        EventKind::TurnEnded {
+            outcome: crate::TurnOutcome::Failed(problem),
+            ..
+        } => problem.resets_at,
+        _ => None,
+    });
+    assert_eq!(resets_at, Some(1795942800));
+
+    // Values outside the documented 0.0..=1.0 fraction scale must be rejected (None).
+    let (over_scale, _) = session
+        .event(
+            "rate_limit",
+            &json!({
+                "event": "rate_limit",
+                "status": "allowed_warning",
+                "rate_limit_type": "five_hour",
+                "utilization": 1.2,
+                "resets_at": 1795942800,
+                "is_using_overage": true
+            }),
+        )
+        .expect("rate_limit should be handled");
+    match over_scale.as_slice() {
+        [EventKind::RateLimitsUpdated(update)] => {
+            assert_eq!(update.windows[0].used_percent_x100, None);
+        }
+        other => panic!("expected RateLimitsUpdated, got {other:?}"),
     }
 }

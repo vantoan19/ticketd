@@ -14,39 +14,88 @@ import "@/features/settings/pages/appearance.css";
 
 type Resolved = "light" | "dark";
 
-/** Small token-scoped windows; System shows its light and dark halves together. */
-function MiniScreen({ theme }: { theme: Resolved }) {
+/** A token-scoped Board window; System shows its light and dark halves together. */
+function MiniWindow({ theme }: { theme: Resolved }) {
   return (
-    <span className="mini-screen" data-theme-preview={theme}>
-      <span className="mini-side">
+    <span className="mgmt-mini-window" data-theme-preview={theme}>
+      <span className="mgmt-mini-toolbar">
         <i />
-        <i data-on="" />
         <i />
+        <i />
+        <b />
       </span>
-      <span className="mini-pane">
-        <b data-head="" />
-        <b />
-        <b />
-        <b />
+      <span className="mgmt-mini-content">
+        <span className="mgmt-mini-sidebar">
+          <b />
+          <i />
+          <i />
+          <i />
+          <br />
+          <i />
+          <i />
+        </span>
+        <span className="mgmt-mini-board">
+          {[3, 2, 2].map((cards, lane) => (
+            <span key={lane} className="mgmt-mini-lane">
+              <b />
+              {Array.from({ length: cards }, (_, card) => (
+                <span key={card} className="mgmt-mini-card">
+                  <i />
+                  <i />
+                </span>
+              ))}
+            </span>
+          ))}
+        </span>
       </span>
     </span>
   );
 }
+
 function ThemeMini({ theme }: { theme: "system" | Resolved }) {
   return (
+    <span className="mgmt-theme-preview" aria-hidden="true">
+      <span
+        className="mgmt-theme-art"
+        data-system={theme === "system" || undefined}
+      >
+        <MiniWindow theme={theme === "system" ? "light" : theme} />
+        {theme === "system" && <MiniWindow theme="dark" />}
+      </span>
+    </span>
+  );
+}
+
+/** A window with a ticket beside its list, or across its whole width. */
+function LayoutMini({ layout }: { layout: OpenTicketsPreference }) {
+  return (
     <span
-      className="mini"
-      data-system={theme === "system" || undefined}
+      className="mgmt-ticket-preview"
+      data-layout={layout}
       aria-hidden="true"
     >
-      {theme === "system" ? (
-        <>
-          <MiniScreen theme="light" />
-          <MiniScreen theme="dark" />
-        </>
-      ) : (
-        <MiniScreen theme={theme} />
-      )}
+      <span className="mgmt-mini-toolbar">
+        <i />
+        <i />
+        <i />
+        <b />
+      </span>
+      <span className="mgmt-mini-content">
+        {layout === "split" && (
+          <span className="mgmt-mini-ticket-list">
+            <b />
+            <i />
+            <i />
+            <i />
+          </span>
+        )}
+        <span className="mgmt-mini-ticket-body">
+          <b />
+          <i />
+          <i />
+          <i />
+        </span>
+      </span>
     </span>
   );
 }
@@ -81,64 +130,72 @@ export function AppearancePage() {
         title="Theme"
         caption={`System follows your operating system${systemDark === null ? "." : systemDark ? ", and is dark right now." : ", and is light right now."}`}
       >
-        <ChoiceTiles
-          aria-label="Theme"
-          variant="preview"
-          columns={3}
-          value={theme}
-          onValueChange={(value) =>
-            report(
-              setPreference("theme", value as "system" | Resolved),
-              "theme",
-              "the theme",
-            )
-          }
-        >
-          <ChoiceTile
-            value="system"
-            title="System"
-            preview={<ThemeMini theme="system" />}
-          />
-          <ChoiceTile
-            value="light"
-            title="Light"
-            preview={<ThemeMini theme="light" />}
-          />
-          <ChoiceTile
-            value="dark"
-            title="Dark"
-            preview={<ThemeMini theme="dark" />}
-          />
-        </ChoiceTiles>
+        <div className="mgmt-theme-tiles">
+          <ChoiceTiles
+            aria-label="Theme"
+            variant="preview"
+            columns={3}
+            value={theme}
+            onValueChange={(value) =>
+              report(
+                setPreference("theme", value as "system" | Resolved),
+                "theme",
+                "the theme",
+              )
+            }
+          >
+            <ChoiceTile
+              value="system"
+              title="System"
+              preview={<ThemeMini theme="system" />}
+            />
+            <ChoiceTile
+              value="light"
+              title="Light"
+              preview={<ThemeMini theme="light" />}
+            />
+            <ChoiceTile
+              value="dark"
+              title="Dark"
+              preview={<ThemeMini theme="dark" />}
+            />
+          </ChoiceTiles>
+        </div>
         {failed("theme")}
       </SettingsSection>
       <SettingsSection
         title="Open tickets"
         caption="Applies the next time you open a ticket from a list."
       >
-        <ChoiceTiles
-          aria-label="Open tickets"
-          variant="rows"
-          value={openTickets}
-          onValueChange={(value) =>
-            report(
-              setPreference("openTickets", value as OpenTicketsPreference),
-              "open",
-              "the Open tickets choice",
-            )
-          }
-        >
-          <ChoiceTile
-            value="split"
-            title="Beside the list"
-            description="The list narrows so you can move with J and K while you read."
-          />
-          <ChoiceTile
-            value="expanded"
-            title="Full width"
-            description="The ticket takes the whole panel; Esc returns to the list."
-          />
-        </ChoiceTiles>
+        <div className="mgmt-layout-tiles">
+          <ChoiceTiles
+            aria-label="Open tickets"
+            variant="rows"
+            value={openTickets}
+            onValueChange={(value) =>
+              report(
+                setPreference("openTickets", value as OpenTicketsPreference),
+                "open",
+                "the Open tickets choice",
+              )
+            }
+          >
+            <ChoiceTile
+              value="split"
+              title="Beside the list"
+              description="Move between tickets with J and K while you read."
+            >
+              <LayoutMini layout="split" />
+            </ChoiceTile>
+            <ChoiceTile
+              value="expanded"
+              title="Full width"
+              description="Press Esc to return to the list."
+            >
+              <LayoutMini layout="expanded" />
+            </ChoiceTile>
+          </ChoiceTiles>
+        </div>
         {failed("open")}
       </SettingsSection>
     </SettingsPage>

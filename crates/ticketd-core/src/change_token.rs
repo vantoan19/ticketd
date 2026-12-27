@@ -1,8 +1,15 @@
-use crate::{Error, Workspace};
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
+    "workspace_changes",
+    "the counter views poll to notice a change",
+    Unchanged,
+)]);
+
+use crate::{Error, Workspace, format::ChangeToken};
 use rusqlite::Connection;
 
-/// Tables that change nothing a view shows, or change on every read or background
-/// tick, so they must not move the workspace change token.
+/// Frozen exclusions for the numbered migrations that discover tables in SQLite.
 fn is_untracked(table: &str) -> bool {
     table.starts_with("sqlite_")
         || table == "workspace_changes"
@@ -12,8 +19,6 @@ fn is_untracked(table: &str) -> bool {
         || table == "attachment_opens"
         // The event log is read by its own cursor and shown nowhere.
         || table == "workspace_events"
-        // Device-local: when this person last looked at a Plan's updates.
-        || table == "plan_update_reads"
         // Chat tables change many times a second while a turn streams; Chat views
         // follow `chat_changes` instead.
         || table == "chats"
@@ -41,13 +46,25 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
-/// Makes one table move the change token. For a table added after `migrate` last
-/// ran: running `migrate` again would also start tracking every other table added
-/// since, such as the sync bookkeeping a background run writes.
+/// Installs the trigger for one table. Reuse this from the numbered migrations
+/// that shipped before named steps acquired their own tracking policy.
 pub(crate) fn track(connection: &Connection, table: &str) -> Result<(), Error> {
     for event in ["INSERT", "UPDATE", "DELETE"] {
         connection.execute_batch(&format!(
             "CREATE TRIGGER IF NOT EXISTS workspace_change_{table}_{event} AFTER {event} ON \"{table}\" BEGIN UPDATE workspace_changes SET token = token + 1 WHERE id = 1; END;"
+        ))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn set_tracking(connection: &Connection, table: &Table) -> Result<(), Error> {
+    if table.change_token == ChangeToken::Moves {
+        return track(connection, table.name);
+    }
+    for event in ["INSERT", "UPDATE", "DELETE"] {
+        connection.execute_batch(&format!(
+            "DROP TRIGGER IF EXISTS workspace_change_{}_{event}",
+            table.name
         ))?;
     }
     Ok(())

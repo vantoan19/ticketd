@@ -1,3 +1,35 @@
+use crate::format::{
+    ChangeToken::{Moves, Unchanged},
+    Storage, Table,
+};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "activity_graph_numbers",
+        "an index derived from Activity text, rebuilt from it",
+        Unchanged,
+    ),
+    Table::omitted(
+        "activity_graph_targets",
+        "an index derived from Activity text, rebuilt from it",
+        Moves,
+    ),
+    Table::exported(
+        "activity_mentions",
+        "activity_id, target_id, passage",
+        Moves,
+    )
+    .legacy_export_order(15),
+    Table::exported("context_mentions", "source_id, target_id, passage", Moves)
+        .legacy_export_order(13),
+    Table::exported(
+        "numeric_mentions",
+        "source_id, activity, reference, passage",
+        Unchanged,
+    )
+    .legacy_export_order(14),
+]);
+
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -89,7 +121,25 @@ pub(crate) fn migrate(tx: &Connection) -> Result<(), Error> {
 /// ticket created later appears, and the context graph and link lists always agree.
 /// Explicit ticket-to-Document references (the `ticket_documents` table) join them with the
 /// an empty passage (there is no text to quote) and `explicit` set.
-pub(crate) const DOCUMENT_MENTIONS: &str = "(SELECT source_id, target_id, passage, 0 AS explicit FROM context_mentions UNION SELECT n.source_id, t.id, n.passage, 0 FROM numeric_mentions n JOIN tickets t ON t.reference = n.reference WHERE n.activity = 0 UNION SELECT ticket_id, document_id, '', 1 FROM ticket_documents)";
+const DOCUMENT_MENTIONS: &str = "(SELECT source_id, target_id, passage, 0 AS explicit FROM context_mentions UNION SELECT n.source_id, t.id, n.passage, 0 FROM numeric_mentions n JOIN tickets t ON t.reference = n.reference WHERE n.activity = 0 UNION SELECT ticket_id, document_id, '', 1 FROM ticket_documents)";
+
+/// Target-first `FROM` clause for non-activity Ticket links pointing to one Document (`doc_id`),
+/// binding `tickets` under `ticket_alias`.
+///
+/// Unions distinct source IDs from the covering target/document link indexes (`context_mentions_target`
+/// and `ticket_documents_by_document`), then forces a primary-key `CROSS JOIN` into `tickets` so
+/// non-Ticket sources are discarded without scanning `tickets` or resolving `numeric_mentions`.
+///
+/// `ticket_alias` must be a valid SQL table alias distinct from the internal `m` subquery alias;
+/// callers project and filter Ticket columns via `{ticket_alias}.*` (for example, `"t"` -> `t.id`,
+/// `t.trashed`, `t.status`).
+pub(crate) fn document_linked_tickets_from(doc_id: &str, ticket_alias: &str) -> String {
+    format!(
+        "FROM (SELECT m.source_id FROM context_mentions m WHERE m.target_id = {doc_id} \
+         UNION SELECT td.ticket_id AS source_id FROM ticket_documents td WHERE td.document_id = {doc_id}) m \
+         CROSS JOIN tickets {ticket_alias} ON {ticket_alias}.id = m.source_id"
+    )
+}
 
 /// The numeric mention index as Workspaces at format versions 41 to 55 had it, keyed by the
 /// ticket number as written. Format version 56 gave tickets device references and replaced it
@@ -629,19 +679,29 @@ impl Workspace {
         offset: u32,
     ) -> Result<Vec<DocumentBacklink>, Error> {
         self.read(|_| {
-        self.show_document(id)?;
-        let mut statement = self.connection.prepare(&format!("SELECT t.reference, t.title, m.passage, t.trashed FROM {DOCUMENT_MENTIONS} m JOIN tickets t ON t.id = m.source_id WHERE m.target_id = ?1 AND m.explicit = 0 ORDER BY t.number, m.passage LIMIT ?2 OFFSET ?3"))?;
-        let links = statement
-            .query_map(params![id, limit.clamp(1, 100), offset], |r| {
-                Ok(DocumentBacklink {
-                    source_reference: r.get::<_, String>(0)?,
-                    source_title: r.get(1)?,
-                    passage: r.get(2)?,
-                    source_trashed: r.get(3)?,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(links)
+            self.show_document(id)?;
+            let mut statement = self.connection.prepare(
+                "SELECT t.reference, t.title, m.passage, t.trashed \
+             FROM context_mentions m \
+             CROSS JOIN tickets t ON t.id = m.source_id \
+             WHERE m.target_id = ?1 \
+             ORDER BY t.number, m.passage LIMIT ?2 OFFSET ?3",
+            )?;
+            let links = statement
+                .query_map(params![id, limit.clamp(1, 100), offset], |r| {
+                    Ok(DocumentBacklink {
+                        source_reference: r.get::<_, String>(0)?,
+                        source_title: r.get(1)?,
+                        passage: r.get(2)?,
+                        source_trashed: r.get(3)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(links)
         })
     }
 }
+
+#[cfg(test)]
+#[path = "document_links_tests.rs"]
+pub(crate) mod query_plan_tests;

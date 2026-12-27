@@ -8,7 +8,7 @@
 .plan-split-bar {
   display: flex;
   gap: 2px;
-  height: 6px;
+  height: 5px;
   min-width: 0;
   overflow: hidden;
 }

@@ -13,7 +13,7 @@ export function PageZoomStatus({ zoom }: { zoom: PageZoom }) {
       const failure = describeFailure(outcome.error, "change zoom");
       line.show({
         tone: "error",
-        message: "Couldn't change zoom. Your previous zoom is kept. Try again.",
+        message: "Couldn’t change zoom.",
         details: failure.details,
         action: { label: "Retry", run: () => retry(outcome.percent) },
       });

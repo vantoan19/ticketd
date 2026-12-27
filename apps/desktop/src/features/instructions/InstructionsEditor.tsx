@@ -6,7 +6,7 @@ import {
   FileText,
   MoreHorizontal,
   Trash2,
-} from "lucide-react";
+} from "@/lib/icons";
 import {
   useContext,
   useRef,

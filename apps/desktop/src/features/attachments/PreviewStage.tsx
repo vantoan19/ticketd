@@ -2,35 +2,49 @@ import {
   useCallback,
   useEffect,
   useRef,
+  useState,
   type ReactNode,
   type RefObject,
 } from "react";
-import { CloudDownload, Info } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { Progress } from "@/components/ui/progress";
+import { useStatusLine } from "@/components/ui/use-status-line";
 import { storageName } from "@/features/sync/storage-name";
 import { useSyncStatus } from "@/features/sync/sync-status";
-import { attachments, type Attachment } from "@/lib/api/attachments";
+import {
+  attachments,
+  type Attachment,
+  type HtmlPreviewArchiveFallback,
+} from "@/lib/api/attachments";
 import { syncApi } from "@/lib/sync-api";
+import { useVisible } from "@/lib/workspace-reads";
 import { DriveAccessRecovery } from "./DriveAccessRecovery";
-import { HtmlStage, type HtmlStageCommands } from "./HtmlStage";
+import {
+  HtmlStage,
+  type HtmlPlacing,
+  type HtmlStageCommands,
+} from "./HtmlStage";
 import { ImageStage } from "./ImageStage";
 import {
   PdfStage,
   type CapturePdfPosition,
+  type PdfPlacing,
   type PdfReadingPosition,
   type StageKeys,
 } from "./PdfStage";
 import { PreviewLoading, PreviewState, RetryActions } from "./PreviewState";
-import { SVG_LIMIT, SvgStage } from "./SvgStage";
+import { drawnFromSvg } from "./preview-places";
+import { SvgStage } from "./SvgStage";
 import { TextStage } from "./TextStage";
 import { UnsupportedPreview } from "./UnsupportedPreview";
 import { extensionLabel, fileType } from "./file-words";
 import { formatProgress, formatSize } from "./format-size";
-import { openBlocked } from "./preview-actions";
+import { openBlocked, restoreQuarantinedFile } from "./preview-actions";
 import type { Preview } from "./use-attachment-preview";
+import type { MediaPlacing } from "@/features/discussions/media-player";
 
 /** The largest file the app previews at all (100 MiB); a picture under it that is too large has too many pixels. */
 const PREVIEW_BYTES = 100 * 1024 * 1024;
@@ -40,13 +54,29 @@ function Media({
   mime,
   url,
   onError,
+  placing,
 }: {
+  placing?: MediaPlacing | undefined;
   file: Attachment;
   mime: string;
   url: string;
   onError: () => void;
 }) {
   const media = useRef<HTMLMediaElement>(null);
+  const onPlayer = placing?.onPlayer;
+  const [player, setPlayer] = useState<HTMLMediaElement | null>(null);
+  const attach = useCallback(
+    (node: HTMLMediaElement | null) => {
+      media.current = node;
+      setPlayer(node);
+      onPlayer?.(node);
+    },
+    [onPlayer],
+  );
+  const visible = useVisible();
+  useEffect(() => {
+    if (!visible) media.current?.pause();
+  }, [visible]);
   useEffect(() => {
     const element = media.current;
     // Strict Mode rehearses cleanup/setup; restore the source on each setup too.
@@ -60,26 +90,18 @@ function Media({
   }, [url]);
   const props = {
     src: url,
-    controls: true,
+    controls: !placing?.frame,
     preload: "metadata",
     onError,
     "aria-label": file.display_name,
   } as const;
-  return mime.startsWith("audio/") ? (
-    <audio
-      {...props}
-      ref={(node) => {
-        media.current = node;
-      }}
-    />
+  const audio = mime.startsWith("audio/");
+  const element = audio ? (
+    <audio {...props} ref={attach} />
   ) : (
-    <video
-      {...props}
-      ref={(node) => {
-        media.current = node;
-      }}
-    />
+    <video {...props} ref={attach} />
   );
+  return placing?.frame ? placing.frame(element, player, audio) : element;
 }
 
 /** The recessed stage: the file itself, or one plain sentence about why not. */
@@ -98,9 +120,15 @@ export function PreviewStage({
   pdfReadingPosition,
   onHtmlEscape,
   htmlStageCommands,
+  dismissTextFind,
   htmlPreviewActive = true,
   imageControls,
   narrowPicture = false,
+  pictureOverlay,
+  pdfPlacing,
+  htmlPlacing,
+  htmlInset,
+  mediaPlacing,
 }: {
   preview: Preview;
   /** The viewer's stage takes focus when it opens, so the reading keys work at once. */
@@ -118,13 +146,38 @@ export function PreviewStage({
   onNavigate?: (() => void) | undefined;
   onHtmlEscape?: (() => void) | undefined;
   htmlStageCommands?: React.Ref<HtmlStageCommands> | undefined;
+  dismissTextFind?: React.Ref<() => boolean> | undefined;
   /** Only the selected Chat tab owns a live HTML preview session. */
   htmlPreviewActive?: boolean;
   imageControls?: ReactNode;
+  /** Pins drawn over a picture. */
+  pictureOverlay?: ReactNode;
+  /** A discussion's places on PDF pages and in HTML reports. */
+  pdfPlacing?: PdfPlacing | undefined;
+  htmlPlacing?: HtmlPlacing | undefined;
+  /** The room around an HTML report's page, where a viewer wants other than the usual. */
+  htmlInset?: number | undefined;
+  mediaPlacing?: MediaPlacing | undefined;
   narrowPicture?: boolean;
   renaming: boolean;
 }) {
-  const { file, info, busy, error, external, awaited, failed } = preview;
+  const { file, info: facts, busy, error, external, awaited, failed } = preview;
+  const previewKey = `${preview.workspace}/${file?.id}/${file?.locator}/${preview.attempt}`;
+  const [archiveFallback, setArchiveFallback] = useState<{
+    previewKey: string;
+    result: HtmlPreviewArchiveFallback;
+  }>();
+  if (archiveFallback && archiveFallback.previewKey !== previewKey)
+    setArchiveFallback(undefined);
+  const info =
+    facts?.html_bundle_pending && archiveFallback?.previewKey === previewKey
+      ? {
+          ...facts,
+          status: archiveFallback.result.archive_status,
+          message: archiveFallback.result.message,
+          html_bundle_pending: false,
+        }
+      : facts;
   const { apply, status: syncStatus } = useSyncStatus();
   const scroller = useRef<HTMLDivElement | null>(null);
   const stageKeys: StageKeys = useRef(null);
@@ -136,6 +189,11 @@ export function PreviewStage({
     },
     [stageRef],
   );
+  function retryPreview() {
+    // Retry replaces the failed canvas. Leave keyboard focus in the file.
+    scroller.current?.focus({ preventScroll: true });
+    preview.retry();
+  }
   const type = fileType(file?.original_filename ?? "", info?.media_type);
   const provider = syncStatus?.provider;
   const storage = storageName(provider);
@@ -152,21 +210,24 @@ export function PreviewStage({
         onNavigate={onNavigate}
       />
     );
+  const statusLine = useStatusLine();
   const notice = file?.quarantined && !preview.gone && (
-    <Alert size="compact">
-      <Info aria-hidden="true" />
+    <Alert size="compact" data-quarantine="">
+      <DesktopIcon name="Info" size="inherit" />
       <AlertDescription>
         Quarantined. Restore it to use it in new places.
       </AlertDescription>
       <Button
-        variant="outline"
         size="compact"
         disabled={busy}
         onClick={() =>
           void preview.action("restore the file", async () => {
-            await attachments.restore(file.id, crypto.randomUUID());
-            preview.retryIfShown(file.id);
-            onChanged?.();
+            statusLine.show(
+              await restoreQuarantinedFile(file, () => {
+                preview.retryIfShown(file.id);
+                onChanged?.();
+              }),
+            );
           })
         }
       >
@@ -326,17 +387,39 @@ export function PreviewStage({
               ) : null
             ) : preview.stored?.state === "not_downloaded" ? (
               <Button size="sm" disabled={busy} onClick={download}>
-                <CloudDownload aria-hidden="true" />
+                <DesktopIcon name="CloudDownload" />
                 Download{size !== null && ` · ${formatSize(size)}`}
               </Button>
             ) : null
           }
         />
       );
-  } else if (info && !preview.availability.known)
-    // Until the storage says where the bytes are, a file read ahead must not
-    // be read, nor taken for one with no preview: it may still be in Drive.
+  } else if (preview.availabilityFailure && !preview.availabilityKnown)
+    body = (
+      <FailureState
+        failure={preview.availabilityFailure}
+        onRetry={preview.availability.retry}
+      />
+    );
+  else if (!preview.availabilityKnown)
     body = <PreviewLoading shape={type.family === "pdf" ? "page" : "block"} />;
+  else if (preview.availabilityOmitted)
+    body = (
+      <PreviewState
+        family={type.family}
+        label={label}
+        title="File unavailable"
+        sentence="This Workspace did not list the file."
+        action={
+          <RetryActions
+            onRetry={() => {
+              void preview.availability.retry();
+              preview.retry();
+            }}
+          />
+        }
+      />
+    );
   else if (failed && file)
     body = (
       <PreviewState
@@ -370,6 +453,7 @@ export function PreviewStage({
           onNaturalSize={preview.setPictureSize}
           controls={imageControls}
           narrow={narrowPicture}
+          overlay={pictureOverlay}
           scrollerRef={scroller}
           keysRef={stageKeys}
         />
@@ -382,6 +466,7 @@ export function PreviewStage({
           mime={info.media_type}
           url={mediaUrl}
           onError={preview.mediaFailed}
+          placing={mediaPlacing}
         />
       );
   } else if (info?.status === "unavailable")
@@ -391,9 +476,9 @@ export function PreviewStage({
         label={label}
         role="alert"
         title="Couldn’t read this file"
-        sentence="ticketd can’t read its stored copy on this computer."
+        sentence="Check that the stored copy is accessible on this computer, then try again."
         action={
-          <RetryActions onRetry={preview.retry} details={info.message ?? ""} />
+          <RetryActions onRetry={retryPreview} details={info.message ?? ""} />
         }
       />
     );
@@ -415,9 +500,13 @@ export function PreviewStage({
         keysRef={stageKeys}
         capturePosition={capturePdfPosition}
         readingPosition={pdfReadingPosition}
+        placing={pdfPlacing}
       />
     );
-  } else if ((info?.html || info?.html_bundle) && file) {
+  } else if (
+    (info?.html || info?.html_bundle || info?.html_bundle_pending) &&
+    file
+  ) {
     reportShown = htmlPreviewActive;
     body = htmlPreviewActive && (
       <HtmlStage
@@ -426,16 +515,16 @@ export function PreviewStage({
         attempt={preview.attempt}
         onRetry={preview.retry}
         onEscape={onHtmlEscape}
+        onBundlePages={preview.recordBundle}
+        onArchiveFallback={(result) =>
+          setArchiveFallback({ previewKey, result })
+        }
         commands={htmlStageCommands}
+        placing={htmlPlacing}
+        inset={htmlInset}
       />
     );
-  } else if (
-    info?.text &&
-    file &&
-    !info.text.partial &&
-    info.text.total_bytes <= SVG_LIMIT &&
-    /\.svg$/i.test(file.original_filename)
-  ) {
+  } else if (file && drawnFromSvg(preview)) {
     // An SVG is a picture, drawn as an image (never as a document).
     pictureShown = true;
     body = (
@@ -446,6 +535,7 @@ export function PreviewStage({
         attempt={preview.attempt}
         onRetry={preview.retry}
         onError={preview.mediaFailed}
+        overlay={pictureOverlay}
         onNaturalSize={preview.setPictureSize}
         scrollerRef={scroller}
         keysRef={stageKeys}
@@ -457,9 +547,10 @@ export function PreviewStage({
       <TextStage
         workspace={preview.workspace}
         file={file}
+        dismissFind={dismissTextFind}
         scope={info.text}
         attempt={preview.attempt}
-        onRetry={preview.retry}
+        onRetry={retryPreview}
         scrollerRef={scroller}
         keysRef={stageKeys}
         reachable={!stageRef}
@@ -501,8 +592,8 @@ export function PreviewStage({
         ? `ticketd can't show what's inside a ${type.word}.`
         : "ticketd can't preview this file.",
     );
-  else if (error && !awaited)
-    body = <FailureState failure={error} onRetry={preview.retry} />;
+  else if (error)
+    body = <FailureState failure={error} onRetry={retryPreview} />;
   else
     body = <PreviewLoading shape={type.family === "pdf" ? "page" : "block"} />;
   return (
@@ -511,8 +602,8 @@ export function PreviewStage({
       className="attachment-preview-stage"
       // The format showing in the stage (a PDF's or picture's zoom keys) hears the keys first.
       onKeyDown={(event) => stageKeys.current?.(event)}
+      tabIndex={stageRef ? (stageTabIndex ?? (textShown ? 0 : -1)) : -1}
       {...(stageRef && {
-        tabIndex: stageTabIndex ?? (textShown ? 0 : -1),
         role: "group",
         "aria-label": [file?.display_name ?? "File", type.word, place]
           .filter(Boolean)
@@ -524,6 +615,20 @@ export function PreviewStage({
       data-text={textShown ? "" : undefined}
     >
       {notice}
+      {preview.refreshFailure && (
+        <FailureAlert
+          size="compact"
+          failure={preview.refreshFailure.failure}
+          onRetry={preview.refreshFailure.retry}
+        />
+      )}
+      {preview.availabilityKnown && preview.availabilityFailure && (
+        <FailureAlert
+          size="compact"
+          failure={preview.availabilityFailure}
+          onRetry={preview.availability.retry}
+        />
+      )}
       <div
         // Another file is another canvas: it fades in rather than swapping.
         key={place ? (file?.id ?? "") : undefined}

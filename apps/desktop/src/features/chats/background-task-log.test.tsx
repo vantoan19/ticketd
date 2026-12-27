@@ -13,7 +13,6 @@ import { ChatFileTabs } from "./ChatFileTabs";
 import { StepRow } from "./Transcript";
 import { ChatFilesContext } from "./files";
 import { BackgroundTasksContext } from "./background-task-context";
-import { createChatFileTabs } from "./chat-file-tabs";
 import {
   antigravityTasks,
   claudeTasks,
@@ -27,6 +26,7 @@ import {
   type ChatClient,
 } from "./client";
 import { createMockChatClient } from "./mock-client";
+import { createOwnerTabsRegistry } from "@/features/tabs/owner-tabs";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
@@ -280,7 +280,10 @@ test("the tab opens from a background-task target and closes with the bar", asyn
   const fixture = claudeTasks();
   const chat = fixture.chat.chat;
   const client = createMockChatClient({ chats: [fixture.chat] });
-  const store = createChatFileTabs().forChat(chat.id);
+  const store = createOwnerTabsRegistry().forOwner({
+    kind: "chat",
+    id: chat.id,
+  });
   render(
     <ChatClientContext value={client}>
       <BackgroundTasksContext
@@ -336,7 +339,7 @@ test.each([
   render(<BackgroundTaskBadge task={taskOf(id)} onOpen={() => {}} />);
   const badge = screen.getByRole("button", { name: /^Background task/ });
   expect(badge.textContent?.replace(/\s+/g, " ").trim()).toMatch(words);
-  expect(badge.querySelector(".chat-spin")).toBeNull();
+  expect(badge.querySelector(".ui-spin")).toBeNull();
 });
 
 test("the Step badge opens the task's tab and follows the task's state", () => {

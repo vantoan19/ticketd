@@ -232,14 +232,14 @@ impl TicketTool {
             if self.slots.is_closed() {
                 return Err(CLOSED.to_owned());
             }
-            Process::spawn(&mut process, self.worktree_use.as_ref())
+            Process::spawn(process, self.worktree_use.as_ref())
         }
         .map_err(|error| format!("could not start the ticketd command line: {error}"))?;
         let raw_child = child.child().map_err(|error| error.to_string())?;
         let missing = || "the ticketd command line has no standard streams".to_owned();
-        let mut stdin = raw_child.stdin.take();
-        let mut stdout = raw_child.stdout.take().ok_or_else(missing)?;
-        let mut stderr = raw_child.stderr.take().ok_or_else(missing)?;
+        let mut stdin = raw_child.stdin();
+        let mut stdout = raw_child.stdout().ok_or_else(missing)?;
+        let mut stderr = raw_child.stderr().ok_or_else(missing)?;
         // Written from its own task: a command that prints before it reads cannot
         // stall on a full pipe. Dropping the pipe ends the command's input.
         let input = call.stdin.unwrap_or_default();

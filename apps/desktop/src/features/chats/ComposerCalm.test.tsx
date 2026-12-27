@@ -224,19 +224,17 @@ test("bottom tray uses pure --surface with a 28px scroll fade on .chat-reading a
     /\.chat-reading:has\(\.chat-jump\[data-shown\]\)::after \{[^}]*bottom: 40px;/,
   );
   expect(chatsCss).toMatch(
-    /\.chat-scroll \{[^}]*padding: var\(--chat-top-padding\) var\(--chat-gutter\) 28px;[^}]*scroll-padding-bottom: 28px;/,
+    /\.chat-scroll \{[^}]*padding: var\(--chat-top-padding\) var\(--chat-gutter\) 12px;[^}]*scroll-padding-block: 16px;/,
   );
   expect(chatsCss).toMatch(/\.chat-jump \{[^}]*z-index: 3;/);
   expect(chatsCss).toMatch(/\.chat-tray \.chat-composer \{[^}]*z-index: auto;/);
-  expect(chatsCss).toMatch(
-    /\.chat-tray \.chat-menu \{[^}]*max-height: min\(240px, 34vh\);[^}]*overflow-y: auto;/,
-  );
+  expect(chatsCss).toMatch(/\.chat-tray \.chat-menu \{[^}]*overflow-y: auto;/);
   const trayRoles = /\.chat-tray \{([^}]*)\}/.exec(chatsRoles)?.[1] ?? "";
   expect(trayRoles).toContain("background: transparent");
   expect(trayRoles).toContain("box-shadow: none");
 });
 
-test("PlanPill, SubAgentStrip, and BackgroundTaskPill sit in one borderless .chat-tray-whisper below the composer", async () => {
+test("sub-agents, background tasks and the Plan have one pill each above the composer (T-UB837)", async () => {
   const base = subAgentPartFixtures().plan;
   const monitor = backgroundTaskSchema.parse({
     id: "watch",
@@ -255,27 +253,32 @@ test("PlanPill, SubAgentStrip, and BackgroundTaskPill sit in one borderless .cha
     },
   });
   const hideDetails = screen.queryAllByRole("button", {
-    name: /^Hide Chat details/,
+    name: /^Details/,
   })[0];
-  if (hideDetails) fireEvent.click(hideDetails);
+  if (hideDetails?.getAttribute("aria-pressed") === "true") {
+    fireEvent.click(hideDetails);
+  }
   const tray = document.querySelector<HTMLElement>(".chat-tray")!;
   const form = tray.querySelector<HTMLFormElement>("form.chat-composer")!;
-  const whisper = tray.querySelector<HTMLElement>(".chat-tray-whisper")!;
-  expect(whisper).toBeTruthy();
-  expect(
-    form.compareDocumentPosition(whisper) & Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
-  const plan = within(whisper).getByRole("button", { name: /2 of 4 done/ });
-  const strip = within(whisper).getByRole("button", {
-    name: "2 sub-agents running",
+  const running = within(tray).getByRole("group", {
+    name: "Running in this Chat",
   });
-  const taskPill = within(whisper).getByRole("button", {
+  // Above the bottom-anchored composer.
+  expect(
+    form.compareDocumentPosition(running) & Node.DOCUMENT_POSITION_PRECEDING,
+  ).toBeTruthy();
+  expect(running.classList.contains("chat-running")).toBe(true);
+  const strip = within(running).getByRole("button", {
+    name: "2 sub-agents working",
+  });
+  const taskPill = within(running).getByRole("button", {
     name: /Watch the deploy log/,
   });
-  expect(plan.parentElement).toBe(strip.parentElement);
-  expect(taskPill.parentElement).toBe(whisper);
-  expect(whisper.textContent).not.toMatch(/\bworkers?\b/i);
-  expect(whisper.querySelectorAll(".chat-whisper-sep")).toHaveLength(2);
+  const plan = within(running).getByRole("button", { name: /2 of 4 done/ });
+  // One pill per kind, in this order, with no separators between them.
+  expect([...running.children]).toEqual([strip, taskPill, plan]);
+  expect(running.querySelectorAll(".chat-whisper-sep")).toHaveLength(0);
+  expect(running.textContent).not.toMatch(/\bworkers?\b/i);
 });
 
 test("queued items embed transparently inside form.chat-composer above the field, collapsing 1 item to a single row", async () => {
@@ -411,10 +414,14 @@ test("keyboard Enter and Space on request pager retain button focus, isolate per
     screen.getByRole("button", { name: "Next request" }),
   );
 
-  // Card 2 keeps its own isolated answerDraft.
-  const answerInput = screen.getByRole("textbox", { name: "Answer" });
-  fireEvent.change(answerInput, { target: { value: "us-east-1" } });
-  expect((answerInput as HTMLInputElement).value).toBe("us-east-1");
+  // The message box now answers card 2, with a draft of its own.
+  const answerBox = () =>
+    screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: /Answer, or pick above/,
+    });
+  expect(answerBox().value).toBe("");
+  fireEvent.change(answerBox(), { target: { value: "us-east-1" } });
+  expect(answerBox().value).toBe("us-east-1");
 
   // Space on Previous steps back to card 1 and preserves focus on Previous.
   const prev = screen.getByRole("button", { name: "Previous request" });
@@ -427,20 +434,12 @@ test("keyboard Enter and Space on request pager retain button focus, isolate per
   expect(document.activeElement).toBe(
     screen.getByRole("button", { name: "Previous request" }),
   );
-  expect(
-    (
-      screen.getByRole("textbox", {
-        name: /Answer, or pick above/,
-      }) as HTMLTextAreaElement
-    ).value,
-  ).toBe("release");
+  expect(answerBox().value).toBe("release");
 
   // Step forward once more to verify card 2 draft survived.
   fireEvent.click(screen.getByRole("button", { name: "Next request" }));
   await screen.findByText("2 of 2");
-  expect(
-    (screen.getByRole("textbox", { name: "Answer" }) as HTMLInputElement).value,
-  ).toBe("us-east-1");
+  expect(answerBox().value).toBe("us-east-1");
 });
 
 test("ActivityDock focusTarget auto-selects and focuses card #2+ when matched", async () => {
@@ -482,7 +481,7 @@ test("ActivityDock focusTarget auto-selects and focuses card #2+ when matched", 
   expect(document.activeElement).toBe(heading);
 });
 
-test("approval card command well is single-line and horizontally scrollable with an inset tray and F2 footer", async () => {
+test("approval card command well wraps on a recessed tray and F2 footer", async () => {
   const approvalWithCommand: TranscriptItem = {
     ...approval,
     command: "npm test -- src/features/chats/ComposerCalm.test.tsx --run",
@@ -501,16 +500,16 @@ test("approval card command well is single-line and horizontally scrollable with
   expect(document.querySelector('[data-slot="approval-footer"]')).toBeTruthy();
 
   expect(chatsRoles).toMatch(
-    /\.chat-approval-command\s*\{[^}]*background:\s*var\(--well-tray\);[^}]*box-shadow:\s*var\(--shadow-tray\);/,
+    /\.chat-approval-command\s*\{[^}]*background:\s*var\(--recessed\);/,
   );
   expect(chatsRoles).toMatch(
-    /\.chat-approval-command > \.chat-out\s*\{[^}]*background:\s*transparent;[^}]*box-shadow:\s*none;[^}]*white-space:\s*pre;/,
+    /\.chat-approval-command > \.chat-out\s*\{[^}]*background:\s*transparent;[^}]*box-shadow:\s*none;[^}]*white-space:\s*pre-wrap;/,
   );
   expect(chatsCss).toMatch(
     /\.chat-approval-content\s*\{[^}]*padding:\s*12px 16px;/,
   );
   expect(chatsCss).toMatch(
-    /\.chat-request-footer\s*\{[^}]*padding:\s*8px 16px;/,
+    /\.chat-request-footer\s*\{[^}]*padding:\s*10px 16px;/,
   );
   expect(chatsCss).toMatch(/\.chat-approval-command\s*\{[^}]*display:\s*flex;/);
   expect(chatsCss).toMatch(/\.chat-approval-copy\s*\{[^}]*position:\s*static;/);
@@ -559,6 +558,333 @@ test("sub-agent view puts ActivityDock above its hairline card and keeps calm St
     }),
   ).toBeTruthy();
   expect(chatsRoles).toMatch(
-    /\.chat-tray > \.chat-subagent-foot\s*\{[^}]*border-radius:\s*var\(--radius-panel\);[^}]*background:\s*var\(--surface\);[^}]*box-shadow:\s*var\(--shadow-border-base\);/,
+    /\.chat-tray > \.chat-subagent-foot\s*\{[^}]*border-radius:\s*var\(--radius-panel\);[^}]*background:\s*var\(--surface\);/,
   );
+});
+
+test("Codex account whisper line shows only for a named account, never System login", async () => {
+  await open({
+    chat: chatState({
+      id: "c1",
+      title: "System Codex Chat",
+      harness: { id: "codex", name: "Codex" },
+    }),
+    items: [],
+  });
+  expect(screen.queryByText(/Account:/)).toBeNull();
+  expect(screen.queryByText(/System login/)).toBeNull();
+
+  cleanup();
+  await open({
+    chat: chatState({
+      id: "c2",
+      title: "Work Codex Chat",
+      harness: { id: "codex", name: "Codex" },
+      codex_account: {
+        id: "8a816453-4463-48ae-83da-3d2c52234f4a",
+        name: "Work",
+      },
+    }),
+    items: [],
+  });
+  expect(await screen.findByText("Account: Work")).toBeTruthy();
+});
+
+test("ArrowUp in an empty box focuses a waiting card first, otherwise recalls the last sent message as editable draft text", async () => {
+  const sentMessages: TranscriptItem[] = [
+    {
+      id: "u1",
+      at,
+      kind: "user",
+      text: "Check the retry loop",
+      delivery: "delivered",
+    },
+    {
+      id: "r1",
+      at,
+      kind: "response",
+      text: "Looking at retries now.",
+      state: "complete",
+    },
+    {
+      id: "u2",
+      at,
+      kind: "user",
+      text: "Keep timeouts under 5s",
+      delivery: "delivered",
+    },
+    {
+      id: "u3",
+      at,
+      kind: "user",
+      text: "Draft that never sent",
+      delivery: "not_sent",
+    },
+    {
+      id: "u4",
+      at,
+      kind: "user",
+      text: "",
+      delivery: "delivered",
+    },
+  ];
+  await open({
+    chat: chatState({ id: "c1", title: "Recall Chat" }),
+    items: sentMessages,
+  });
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: /Codex$/,
+  });
+  expect(box.value).toBe("");
+  fireEvent.keyDown(box, { key: "ArrowUp", shiftKey: true });
+  expect(box.value).toBe("");
+  fireEvent.keyDown(box, { key: "ArrowUp" });
+  expect(box.value).toBe("Keep timeouts under 5s");
+
+  // Once the box holds text, ArrowUp leaves the draft alone.
+  fireEvent.change(box, { target: { value: "Keep timeouts under 3s" } });
+  fireEvent.keyDown(box, { key: "ArrowUp" });
+  expect(box.value).toBe("Keep timeouts under 3s");
+
+  // When a waiting card is pending, ArrowUp focuses its first choice instead of recalling.
+  cleanup();
+  await open({
+    chat: chatState({ id: "c2", title: "Waiting Chat", activity: "waiting" }),
+    items: [...sentMessages.slice(0, 3), approval],
+  });
+  const waitingBox = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: /Codex$/,
+  });
+  waitingBox.focus();
+  fireEvent.keyDown(waitingBox, { key: "ArrowUp" });
+  expect(waitingBox.value).toBe("");
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Allow once" }),
+  );
+});
+
+test("editing an earlier message branches into a new Chat, restores drafts on cancel, and recovers on failure (T-UB953)", async () => {
+  const sourceChat = {
+    chat: chatState({
+      id: "source-1",
+      title: "Payment retries",
+      editable_message_ids: ["u2"],
+    }),
+    items: [
+      {
+        id: "u1",
+        at,
+        kind: "user" as const,
+        text: "Original first",
+        delivery: "delivered" as const,
+        turn_id: "t1",
+      },
+      {
+        id: "u2",
+        at,
+        kind: "user" as const,
+        text: "Second prompt",
+        delivery: "delivered" as const,
+        turn_id: "t2",
+        attachments: [
+          {
+            id: "att-1",
+            name: "spec.txt",
+            media_type: "text/plain",
+          },
+        ],
+      },
+      {
+        id: "u-steer",
+        at,
+        kind: "user" as const,
+        text: "Steer note",
+        delivery: "delivered" as const,
+        turn_id: "t2",
+        steer: true,
+      },
+    ],
+  };
+  const client = createMockChatClient({ chats: [sourceChat] });
+  const branchSpy = vi.spyOn(client, "branchFromMessage");
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads>
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Payment retries/ }),
+  );
+  await screen.findByRole("heading", { name: "Payment retries" });
+
+  // Only eligible message u2 offers Edit.
+  const editButtons = screen.getAllByRole("button", { name: "Edit message" });
+  expect(editButtons).toHaveLength(1);
+
+  // Type an unsent draft first, then start editing u2.
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: /Codex$/,
+  });
+  fireEvent.change(box, { target: { value: "My unsent draft" } });
+  fireEvent.click(editButtons[0]!);
+
+  expect(
+    screen.getByText(
+      "Sending starts a new Chat from here. This Chat and your files stay as they are.",
+    ),
+  ).toBeTruthy();
+  expect(
+    within(screen.getByRole("list", { name: "Kept attachments" })).getByText(
+      "spec.txt",
+    ),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Send in new Chat" })).toBeTruthy();
+  const branchBox = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: /Codex$/,
+  });
+  expect(branchBox.value).toBe("Second prompt");
+
+  // Canceling with X restores the unsent draft intact.
+  fireEvent.click(screen.getByRole("button", { name: "Cancel editing" }));
+  expect(
+    screen.queryByText(
+      "Sending starts a new Chat from here. This Chat and your files stay as they are.",
+    ),
+  ).toBeNull();
+  expect(
+    screen.getByRole<HTMLTextAreaElement>("textbox", { name: /Codex$/ }).value,
+  ).toBe("My unsent draft");
+
+  // Re-open Edit, simulate failure -> keeps edited text & kept attachments and shows reason in WaitingCard with Details toggle.
+  fireEvent.click(screen.getByRole("button", { name: "Edit message" }));
+  const editedBox = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: /Codex$/,
+  });
+  fireEvent.change(editedBox, { target: { value: "Second prompt edited" } });
+  branchSpy.mockRejectedValueOnce(
+    new Error("workspace database error: Fork point unavailable"),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Send in new Chat" }));
+  expect(await screen.findByText(/Fork point unavailable/)).toBeTruthy();
+  const errorCard = screen.getByRole("alert");
+  expect(errorCard.textContent).not.toContain("workspace database error:");
+  fireEvent.click(within(errorCard).getByRole("button", { name: "Details" }));
+  expect(errorCard.textContent).toContain(
+    "workspace database error: Fork point unavailable",
+  );
+  expect(
+    within(screen.getByRole("list", { name: "Kept attachments" })).getByText(
+      "spec.txt",
+    ),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole<HTMLTextAreaElement>("textbox", { name: /Codex$/ }).value,
+  ).toBe("Second prompt edited");
+
+  // Retry succeeds: opens new Chat with "Continues from Payment retries" back-link and ticketd note caption.
+  fireEvent.click(screen.getByRole("button", { name: "Send in new Chat" }));
+  const backLink = await screen.findByRole("button", {
+    name: "Continues from Payment retries",
+  });
+  expect(
+    screen.getByRole("button", {
+      name: "With a note that files may have changed",
+    }),
+  ).toBeTruthy();
+  expect(branchSpy).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      source_chat_id: "source-1",
+      message_id: "u2",
+      message: "Second prompt edited",
+      source_attachment_ids: ["att-1"],
+    }),
+  );
+
+  // Clicking "Continues from Payment retries" returns to the source Chat.
+  fireEvent.click(backLink);
+  await screen.findByRole("heading", { name: "Payment retries" });
+  await waitFor(() => {
+    expect(document.activeElement?.getAttribute("data-chat-search")).toBe("u2");
+  });
+});
+
+test("partial branch failure surfaces send_error with Details and draft recovery, and archived Continues from preserves Archived scope", async () => {
+  const archivedSource = {
+    chat: chatState({
+      id: "archived-src",
+      title: "Archived retries",
+      retention: "archived",
+      editable_message_ids: ["u1"],
+    }),
+    items: [
+      {
+        id: "u1",
+        at,
+        kind: "user" as const,
+        text: "Original archived prompt",
+        delivery: "delivered" as const,
+        turn_id: "t1",
+      },
+    ],
+  };
+  const client = createMockChatClient({ chats: [archivedSource] });
+  const originalBranch = client.branchFromMessage!.bind(client);
+  vi.spyOn(client, "branchFromMessage").mockImplementationOnce(
+    async (input) => {
+      const created = await originalBranch(input);
+      return {
+        ...created,
+        send_error: "storage: could not queue first turn",
+      };
+    },
+  );
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads>
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+  // Open Archived scope and select the source Chat.
+  fireEvent.keyDown(screen.getByRole("button", { name: /^Chats/ }), {
+    key: "Enter",
+  });
+  fireEvent.click(
+    await screen.findByRole("menuitemradio", { name: "Archived Chats" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Archived retries/ }),
+  );
+  await screen.findByRole("heading", { name: "Archived retries" });
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit message" }));
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: /Codex$/,
+  });
+  fireEvent.change(box, { target: { value: "Edited archived prompt" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send in new Chat" }));
+
+  const notice = await screen.findByRole("alert");
+  expect(notice.textContent).toContain("Couldn’t send the first message");
+  expect(notice.textContent).toContain("Could not queue first turn.");
+  expect(notice.textContent).not.toContain("storage:");
+  fireEvent.click(within(notice).getByRole("button", { name: "Details" }));
+  expect(notice.textContent).toContain("storage: could not queue first turn");
+  expect(
+    screen.getByRole<HTMLTextAreaElement>("textbox", { name: /Codex$/ }).value,
+  ).toBe("Edited archived prompt");
+
+  // Following "Continues from Archived retries" keeps the Archived list scope.
+  const backLink = screen.getByRole("button", {
+    name: "Continues from Archived retries",
+  });
+  fireEvent.click(backLink);
+  await screen.findByRole("heading", { name: "Archived retries" });
+  expect(screen.getByRole("button", { name: "Archived Chats" })).toBeTruthy();
 });

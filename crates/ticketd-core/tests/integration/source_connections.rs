@@ -1106,11 +1106,11 @@ fn a_staggered_second_connection_runs_while_the_first_is_rate_limited() {
 }
 
 #[test]
-fn an_unrepresentable_rate_limit_keeps_a_healthy_batch_and_allows_retry() {
+fn an_oversized_rate_limit_clamps_to_one_hour_keeps_a_healthy_batch_and_allows_retry() {
     use ticketd_core::source::SourceHealth;
 
-    // Also cover a delay that fits a signed integer but reaches the year 10000.
-    for seconds in [u64::MAX, i64::MAX as u64, 253_402_300_800] {
+    // Cover values beyond 1 hour, including 10 years, year 10000, i64::MAX, and u64::MAX.
+    for seconds in [315_360_000, 253_402_300_800, i64::MAX as u64, u64::MAX] {
         let remote = fake_source::FakeSource::default();
         remote.0.lock().unwrap().account_from_assignee = true;
         let mut engine = Engine::new();
@@ -1143,7 +1143,7 @@ fn an_unrepresentable_rate_limit_keeps_a_healthy_batch_and_allows_retry() {
         assert_eq!(report.failures.len(), 1);
         assert_eq!(report.failures[0].connection_id.as_deref(), Some("fake"));
         assert_eq!(report.failures[0].code, "rate_limited");
-        assert_eq!(report.failures[0].retry_after_secs, Some(300));
+        assert_eq!(report.failures[0].retry_after_secs, Some(3600));
         let reopened = open().unwrap();
         let statuses = reopened.source_statuses().unwrap();
         assert_eq!(statuses[0].health, SourceHealth::Delayed);
@@ -1153,13 +1153,13 @@ fn an_unrepresentable_rate_limit_keeps_a_healthy_batch_and_allows_retry() {
                 .as_ref()
                 .unwrap()
                 .message
-                .contains("300 seconds")
+                .contains("3600 seconds")
         );
         assert_eq!(
             statuses[0].retry_after.as_deref(),
-            Some("1970-01-01T00:05:00.000Z")
+            Some("1970-01-01T01:00:00.000Z")
         );
-        assert_eq!(reopened.source_hold_until().unwrap(), Some(300));
+        assert_eq!(reopened.source_hold_until().unwrap(), Some(3600));
         assert_eq!(statuses[1].health, SourceHealth::Synced);
         assert_eq!(
             reopened.show_ticket(&report.imported[0]).unwrap().title,
@@ -1168,8 +1168,7 @@ fn an_unrepresentable_rate_limit_keeps_a_healthy_batch_and_allows_retry() {
         drop(reopened);
 
         remote.0.lock().unwrap().rate_limited_account = None;
-        // Default failure backoff is ten minutes, including the fallback hold.
-        clock.0.store(600, std::sync::atomic::Ordering::Relaxed);
+        clock.0.store(3600, std::sync::atomic::Ordering::Relaxed);
         assert!(matches!(
             coordinator.tick(&engine, &open).unwrap(),
             Run::Ran(_)
@@ -1337,4 +1336,279 @@ fn restoring_a_legacy_backup_preserves_the_devices_own_settings() {
         })
         .unwrap();
     assert_eq!(account, "device-account");
+}
+
+struct NamedFakeSource {
+    provider: &'static str,
+    inner: fake_source::FakeSource,
+}
+
+impl ticketd_core::source::Connector for NamedFakeSource {
+    fn descriptor(&self) -> ticketd_core::source::ConnectorDescriptor {
+        let mut descriptor = self.inner.descriptor();
+        descriptor.provider = self.provider.into();
+        descriptor
+    }
+
+    fn presentation(&self) -> ticketd_core::source::SourcePresentation {
+        self.inner.presentation()
+    }
+
+    fn validate(
+        &self,
+        config: &ticketd_core::source::ConfigValues,
+    ) -> Result<Vec<ticketd_core::source::FieldIssue>, ticketd_core::source::SourceError> {
+        self.inner.validate(config)
+    }
+
+    fn check_connection(
+        &self,
+        config: &ticketd_core::source::ConfigValues,
+    ) -> Result<ticketd_core::source::ConnectionCheck, ticketd_core::source::SourceError> {
+        self.inner.check_connection(config)
+    }
+
+    fn options(
+        &self,
+        field: &str,
+        query: &str,
+        config: &ticketd_core::source::ConfigValues,
+    ) -> Result<Vec<ticketd_core::source::ChoiceOption>, ticketd_core::source::SourceError> {
+        self.inner.options(field, query, config)
+    }
+
+    fn discover(
+        &self,
+        request: ticketd_core::source::DiscoveryRequest<'_>,
+    ) -> Result<ticketd_core::source::DiscoveryPage, ticketd_core::source::SourceError> {
+        self.inner.discover(request)
+    }
+
+    fn fetch(
+        &self,
+        config: &ticketd_core::source::ConfigValues,
+        reference: &ticketd_core::source::ExternalRef,
+    ) -> Result<ticketd_core::source::ExternalIssue, ticketd_core::source::SourceError> {
+        self.inner.fetch(config, reference)
+    }
+
+    fn conversation(
+        &self,
+        config: &ticketd_core::source::ConfigValues,
+        reference: &ticketd_core::source::ExternalRef,
+    ) -> Result<ticketd_core::source::Conversation, ticketd_core::source::SourceError> {
+        self.inner.conversation(config, reference)
+    }
+
+    fn repository_for_destination(&self, destination: &str) -> Option<String> {
+        self.inner.repository_for_destination(destination)
+    }
+
+    fn same_destination(&self, first: &str, second: &str) -> bool {
+        self.inner.same_destination(first, second)
+    }
+
+    fn publication(&self) -> Option<&dyn ticketd_core::source::Publication> {
+        self.inner.publication()
+    }
+}
+
+#[test]
+fn save_source_refuses_to_overwrite_a_different_providers_connection_and_add_creates_its_own() {
+    use ticketd_core::source::SourceError;
+
+    let desk = fake_source::FakeSource::default();
+    desk.0.lock().unwrap().account_from_assignee = true;
+    desk.0.lock().unwrap().display_name = Some("Desk".into());
+    let desk_next = fake_source::FakeSource::default();
+    desk_next.0.lock().unwrap().account_from_assignee = true;
+    desk_next.0.lock().unwrap().display_name = Some("Desk Next".into());
+
+    let mut engine = Engine::new();
+    engine
+        .register(Box::new(NamedFakeSource {
+            provider: "desk",
+            inner: desk.clone(),
+        }))
+        .unwrap();
+    engine
+        .register(Box::new(NamedFakeSource {
+            provider: "desk-2",
+            inner: desk_next.clone(),
+        }))
+        .unwrap();
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+
+    let first = workspace
+        .add_source_connection(
+            &engine,
+            "desk",
+            Some("desk"),
+            Some("Desk North"),
+            &values("alice", "owner/north"),
+        )
+        .unwrap()
+        .source;
+    let second = workspace
+        .add_source_connection(
+            &engine,
+            "desk",
+            Some("desk-2"),
+            Some("Desk Studio"),
+            &values("bob", "owner/existing"),
+        )
+        .unwrap()
+        .source;
+    assert_eq!(first.id, "desk");
+    assert_eq!(second.id, "desk-2");
+    assert_eq!(
+        workspace.next_source_connection_id("desk-2").unwrap(),
+        "desk-2-2"
+    );
+
+    desk.0.lock().unwrap().connection_calls = 0;
+    desk_next.0.lock().unwrap().connection_calls = 0;
+    let inbox = values("bob", "owner/inbox");
+    let refusal = workspace
+        .save_source(&engine, "desk-2", &inbox)
+        .expect_err("save_source must refuse to overwrite desk's desk-2 connection");
+    assert!(
+        matches!(
+            refusal,
+            ticketd_core::Error::Source(SourceError::InvalidConfiguration(_))
+        ),
+        "unexpected error: {refusal}"
+    );
+    assert!(
+        refusal.to_string().contains("desk"),
+        "error should name the owning provider: {refusal}"
+    );
+    assert_eq!(desk.0.lock().unwrap().connection_calls, 0);
+    assert_eq!(desk_next.0.lock().unwrap().connection_calls, 0);
+
+    drop(workspace);
+    let mut reopened = Workspace::open(&path).unwrap();
+    let persisted = reopened.source_connection("desk-2").unwrap();
+    assert_eq!(persisted.provider, "desk");
+    assert_eq!(persisted.name, "Desk Studio");
+    assert_eq!(persisted.config, second.config);
+
+    let created = reopened
+        .add_source_connection(&engine, "desk-2", Some("desk-2-2"), None, &inbox)
+        .unwrap()
+        .source;
+    assert_eq!(created.id, "desk-2-2");
+    assert_eq!(created.provider, "desk-2");
+    assert_eq!(created.config, inbox);
+    drop(reopened);
+
+    let final_workspace = Workspace::open(&path).unwrap();
+    let old_desk_2 = final_workspace.source_connection("desk-2").unwrap();
+    assert_eq!(old_desk_2.provider, "desk");
+    assert_eq!(old_desk_2.config, second.config);
+    let new_conn = final_workspace.source_connection("desk-2-2").unwrap();
+    assert_eq!(new_conn.provider, "desk-2");
+    assert_eq!(new_conn.config, inbox);
+}
+
+#[test]
+fn update_source_connection_for_provider_refuses_mismatch_before_and_during_write() {
+    use ticketd_core::source::SourceError;
+
+    let desk = fake_source::FakeSource::default();
+    desk.0.lock().unwrap().account_from_assignee = true;
+    desk.0.lock().unwrap().display_name = Some("Desk".into());
+    let desk_next = fake_source::FakeSource::default();
+    desk_next.0.lock().unwrap().account_from_assignee = true;
+    desk_next.0.lock().unwrap().display_name = Some("Desk Next".into());
+
+    let mut engine = Engine::new();
+    engine
+        .register(Box::new(NamedFakeSource {
+            provider: "desk",
+            inner: desk.clone(),
+        }))
+        .unwrap();
+    engine
+        .register(Box::new(NamedFakeSource {
+            provider: "desk-2",
+            inner: desk_next.clone(),
+        }))
+        .unwrap();
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    workspace
+        .add_source_connection(
+            &engine,
+            "desk",
+            Some("desk"),
+            Some("Desk North"),
+            &values("alice", "owner/north"),
+        )
+        .unwrap();
+    let original = values("bob", "owner/existing");
+    workspace
+        .add_source_connection(
+            &engine,
+            "desk",
+            Some("desk-2"),
+            Some("Desk Studio"),
+            &original,
+        )
+        .unwrap();
+
+    desk.0.lock().unwrap().connection_calls = 0;
+    desk_next.0.lock().unwrap().connection_calls = 0;
+    let inbox = values("bob", "owner/inbox");
+    let mismatch = workspace
+        .update_source_connection_for_provider(&engine, "desk-2", "desk-2", &inbox)
+        .expect_err("wrong provider must be refused");
+    assert!(matches!(
+        mismatch,
+        ticketd_core::Error::Source(SourceError::InvalidConfiguration(_))
+    ));
+    assert!(mismatch.to_string().contains("desk"), "{mismatch}");
+    assert_eq!(desk.0.lock().unwrap().connection_calls, 0);
+    assert_eq!(desk_next.0.lock().unwrap().connection_calls, 0);
+    assert_eq!(
+        workspace.source_connection("desk-2").unwrap().config,
+        original
+    );
+
+    // Matching provider updates succeed.
+    let updated = values("bob", "owner/updated");
+    let outcome = workspace
+        .update_source_connection_for_provider(&engine, "desk", "desk-2", &updated)
+        .unwrap();
+    assert_eq!(outcome.source.provider, "desk");
+    assert_eq!(outcome.source.config, updated);
+
+    // A concurrent swap to another provider before commit is refused inside write_source's transaction.
+    let swap_path = path.clone();
+    desk.0.lock().unwrap().after_check = Some(std::sync::Arc::new(move || {
+        Connection::open(&swap_path)
+            .unwrap()
+            .execute(
+                "UPDATE source_connections SET provider = 'desk-2', revision = 'swapped-rev' WHERE id = 'desk-2'",
+                [],
+            )
+            .unwrap();
+    }));
+    let swapped = workspace
+        .update_source_connection_for_provider(&engine, "desk", "desk-2", &inbox)
+        .expect_err("concurrent provider swap must be refused");
+    assert!(matches!(
+        swapped,
+        ticketd_core::Error::Source(SourceError::InvalidConfiguration(_))
+    ));
+    assert!(swapped.to_string().contains("desk-2"), "{swapped}");
+    let reopened = Workspace::open(&path).unwrap();
+    let persisted = reopened.source_connection("desk-2").unwrap();
+    assert_eq!(persisted.provider, "desk-2");
+    assert_eq!(persisted.config, updated);
 }

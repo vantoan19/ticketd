@@ -16,9 +16,10 @@ export function chatFailure(
   reason: unknown,
   action: string,
   retry?: () => void,
+  options?: { readable?: boolean },
 ): ChatFailureNotice {
   return {
-    failure: describeFailure(reason, action),
+    failure: describeFailure(reason, action, options),
     ...(retry && { retry }),
   };
 }

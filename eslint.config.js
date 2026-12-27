@@ -5,12 +5,40 @@ import reactHooks from "eslint-plugin-react-hooks";
 import reactRefresh from "eslint-plugin-react-refresh";
 import { plugin as shadcn } from "@shadcn/lint";
 
+const failureRules = [
+  {
+    selector:
+      "CallExpression[callee.name='String'][arguments.0.type='Identifier'][arguments.0.name=/^(reason|error|err|e|cause|failure|caught)$/]",
+    message:
+      "Raw failure text reaches people. Use describeFailure(reason, action) or failureText(reason, action) from lib/api/describe-failure.ts; the raw text belongs under Details.",
+  },
+  {
+    selector:
+      "TemplateLiteral > MemberExpression[property.name='message'][object.type='CallExpression'][object.callee.name='toFailure']",
+    message:
+      "Raw failure text reaches people. Use describeFailure(reason, action) or failureText(reason, action) from lib/api/describe-failure.ts; the raw text belongs under Details.",
+  },
+];
+const nativeTitle = {
+  selector:
+    "JSXOpeningElement[name.type='JSXIdentifier'][name.name=/^[a-z]/] > JSXAttribute[name.name='title']",
+  message:
+    "Use Tooltip from components/ui/tooltip (or IconButton's label) instead of a native title attribute.",
+};
 export default tseslint.config(
-  { ignores: ["**/dist/**", "**/src-tauri/**", "target/**"] },
+  {
+    ignores: [
+      "**/dist/**",
+      "apps/design-system/coverage/**",
+      "apps/design-system/storybook-static/**",
+      "**/src-tauri/**",
+      "target/**",
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ["apps/desktop/**/*.{ts,tsx}"],
+    files: ["apps/desktop/**/*.{ts,tsx}", "apps/design-system/**/*.{ts,tsx}"],
     languageOptions: { globals: globals.browser },
     plugins: { "react-hooks": reactHooks, "react-refresh": reactRefresh },
     rules: {
@@ -27,27 +55,13 @@ export default tseslint.config(
     // Error language (DESIGN.md section 12): raw failure text never reaches
     // people. Describe it with describeFailure(reason, action) and keep the
     // raw text under Details (FailureAlert, FailureDetails).
-    files: ["apps/desktop/src/**/*.{ts,tsx}"],
+    files: ["apps/desktop/src/**/*.{ts,tsx}", "apps/design-system/**/*.ts"],
     ignores: [
       "**/*.test.{ts,tsx}",
       "apps/desktop/src/lib/api/bridge-failure.ts",
     ],
     rules: {
-      "no-restricted-syntax": [
-        "error",
-        {
-          selector:
-            "CallExpression[callee.name='String'][arguments.0.type='Identifier'][arguments.0.name=/^(reason|error|err|e|cause|failure|caught)$/]",
-          message:
-            "Raw failure text reaches people. Use describeFailure(reason, action) or failureText(reason, action) from lib/api/describe-failure.ts; the raw text belongs under Details.",
-        },
-        {
-          selector:
-            "TemplateLiteral > MemberExpression[property.name='message'][object.type='CallExpression'][object.callee.name='toFailure']",
-          message:
-            "Raw failure text reaches people. Use describeFailure(reason, action) or failureText(reason, action) from lib/api/describe-failure.ts; the raw text belongs under Details.",
-        },
-      ],
+      "no-restricted-syntax": ["error", ...failureRules],
     },
   },
   {
@@ -83,7 +97,7 @@ export default tseslint.config(
   {
     // Design-system rules (DESIGN.md section 11). Findings that predate them
     // are held in apps/desktop/eslint-suppressions.json, which only shrinks.
-    files: ["apps/desktop/src/**/*.tsx"],
+    files: ["apps/desktop/src/**/*.tsx", "apps/design-system/**/*.tsx"],
     ignores: ["**/*.test.tsx"],
     plugins: { shadcn },
     settings: {
@@ -97,15 +111,14 @@ export default tseslint.config(
       // DESIGN.md section 4: native title tooltips are drawn by the OS in the
       // wrong theme and never reach the keyboard. Component props named
       // `title` (DialogShell, EmptyState) are unaffected.
-      "no-restricted-syntax": [
-        "error",
-        {
-          selector:
-            "JSXOpeningElement[name.type='JSXIdentifier'][name.name=/^[a-z]/] > JSXAttribute[name.name='title']",
-          message:
-            "Use Tooltip from components/ui/tooltip (or IconButton's label) instead of a native title attribute.",
-        },
-      ],
+      "no-restricted-syntax": ["error", nativeTitle],
     },
+  },
+  {
+    // Flat config replaces no-restricted-syntax as a whole. Keep both checks
+    // on Catalog UI, including stories beside the production components.
+    files: ["apps/design-system/**/*.tsx", "apps/desktop/src/**/*.stories.tsx"],
+    ignores: ["**/*.test.tsx"],
+    rules: { "no-restricted-syntax": ["error", ...failureRules, nativeTitle] },
   },
 );

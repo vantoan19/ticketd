@@ -4,7 +4,7 @@
 .plan-record-column {
   display: flex;
   flex-direction: column;
-  gap: 32px;
+  gap: 48px;
   min-width: 0;
 }
 .plan-record-column > .plan-record-section {
@@ -27,13 +27,6 @@
 .plan-record-column .ticket-files {
   gap: 10px;
 }
-/* The 576px text column holds three 140px cards: the row wraps, as in the
-   design, rather than scrolling sideways. */
-.plan-record-column .ticket-files-grid:not([data-show-all]) {
-  flex-wrap: wrap;
-  overflow: visible;
-  gap: 12px;
-}
 /* One entry has nothing to connect to: the rail waits for a second. */
 .plan-record-column .ui-timeline:has(> li:only-child)::before {
   display: none;
@@ -48,51 +41,41 @@
   font-size: var(--text-code);
 }
 
-/* The Latest update jump card: Paper & Dot, no colored stripe. Unread it is a
-   card; seen it is a quiet well. */
+/* The Latest update jump card: a bordered card with the first sentence as its
+   headline, indented under its author. */
 .plan-latest-card {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
   width: 100%;
-  padding: 16px 20px;
-  border: 0;
+  padding: 16px;
+  border: 1px solid var(--input);
   border-radius: var(--radius-card);
-  background: var(--card);
-  box-shadow: var(--shadow-card);
+  background: var(--background);
   color: var(--foreground);
   text-align: start;
   cursor: pointer;
   transition: background-color var(--dur-2) var(--ease-out);
 }
 .plan-latest-card:hover {
-  background: var(--card-hover);
-}
-.plan-latest-card[data-unread="false"] {
-  border-radius: var(--radius-panel);
-  background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--border);
-}
-.plan-latest-card[data-unread="false"]:hover {
   background: var(--hover);
 }
 .plan-latest-byline {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-height: 20px;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .plan-latest-author {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   color: var(--foreground);
-  font-size: var(--text-ui);
   font-weight: 500;
-  line-height: var(--text-ui-line);
 }
 .plan-latest-author > svg {
   width: 14px;
@@ -108,9 +91,6 @@
 }
 .plan-latest-jump {
   margin-inline-start: auto;
-  color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
 }
 .plan-latest-card:hover .plan-latest-jump {
   color: var(--foreground);
@@ -118,10 +98,330 @@
 .plan-latest-brief {
   display: -webkit-box;
   overflow: hidden;
-  font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
+  padding-inline-start: 28px;
+  color: var(--icon-foreground);
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
-  /* The design's paragraph balances its last line. */
   text-wrap: pretty;
+}
+.plan-latest-brief > strong {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--foreground);
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  font-weight: 500;
+}
+
+/* Section headings, their actions, and the rows under them (Desktop 73). */
+.plan-record-column .plan-record-section [data-slot="section-header"] {
+  min-height: 28px;
+}
+.plan-record-column .plan-record-section [data-slot="section-header"] h2 {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.plan-record-column
+  .plan-record-section
+  [data-slot="section-header"]
+  h2
+  .ui-count,
+.plan-record-column
+  .plan-record-section
+  [data-slot="section-header"]
+  > .ui-count {
+  margin-inline-start: 4px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
+.plan-record-column .plan-record-section [data-slot="section-header"] button {
+  height: 28px;
+  padding: 0 8px;
+  gap: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+}
+.plan-record-column .evidence-section .evidence-item {
+  grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1.2fr) auto auto;
+  padding-block: 10px;
+  row-gap: 2px;
+}
+/* From four rows on, the times differ in length: one width keeps the values in line. */
+.plan-record-column
+  .evidence-section
+  .evidence-list:has(> .evidence-item:nth-child(4))
+  .evidence-item {
+  grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1.2fr) 72px auto;
+}
+.plan-record-column[data-width~="max-480"]
+  .evidence-section
+  .evidence-list
+  .evidence-item {
+  grid-template-columns: 24px minmax(0, 1fr) auto auto;
+}
+.plan-record-column .pull-request-meta > time + div::before {
+  content: "· ";
+}
+.plan-record-column .evidence-section .evidence-item-title strong {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+}
+.plan-record-column .evidence-section .evidence-item-name > div:nth-child(2) {
+  margin-top: 2px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
+.plan-record-column .evidence-section .evidence-item-value {
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.plan-record-column .evidence-section .evidence-item-meta time {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+}
+.plan-record-column
+  .evidence-section
+  .evidence-item:has(.evidence-kind-icon[aria-label="Verification"])
+  .evidence-item-value {
+  color: var(--icon-positive);
+}
+.plan-record-column .ticket-files-grid.file-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: -3px;
+  padding: 3px;
+  overflow: visible;
+}
+.plan-record-column .ticket-files .file-card-band {
+  padding: 9px 1px 0;
+}
+.plan-record-column .ticket-files .file-card-caption {
+  overflow: hidden;
+  padding-top: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* With all of them open the cards are smaller, so a group reads at a glance. */
+.plan-record-column .ticket-files-grid.file-grid[data-show-all] {
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+}
+.plan-record-column .ticket-files-grid[data-show-all] .file-card {
+  width: 140px;
+}
+:where([data-width~="max-480"])
+  .plan-record-column
+  .ticket-files-grid[data-show-all]
+  .file-card {
+  width: 100%;
+}
+.plan-record-column .ticket-files-grid > .plan-record-file-group,
+.plan-record-column .ticket-files-grid > .plan-record-file-more {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+.plan-record-column
+  .ticket-files-grid
+  > .plan-record-file-more
+  + .plan-record-file-group {
+  margin-top: 12px;
+}
+.plan-record-file-group h3 {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 500;
+}
+.plan-record-file-more button {
+  height: 32px;
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.plan-record-column .ticket-files-grid > .file-card-item,
+.plan-record-column .ticket-files-grid .file-card {
+  width: 100%;
+  min-width: 0;
+}
+.plan-record-column .ticket-files :is(.file-card-name, .file-card-caption) {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.plan-record-column .ticket-files .file-card-name {
+  font-weight: 500;
+}
+.plan-record-column[data-width~="max-480"]
+  .ticket-files-grid.file-grid:not([data-show-all]) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.plan-record-column .evidence-section .evidence-item .evidence-kind-icon {
+  display: flex;
+  width: 24px;
+  height: 24px;
+  padding: 4px;
+  border-radius: calc(var(--radius) - 1px);
+  background: color-mix(in srgb, var(--status-ready) 11%, transparent);
+}
+.plan-record-column .ticket-files .file-grid .file-card-frame {
+  border-radius: var(--radius-card);
+  background: var(--column);
+  box-shadow: 0 0 0 1px var(--input);
+}
+.plan-record-column .ticket-files .file-card-frame > .file-card-page {
+  background: var(--sheet);
+}
+.plan-record-column .activity [data-slot="segmented-control"] {
+  height: 28px;
+  border-radius: var(--radius);
+}
+.plan-record-column .activity [data-slot="segmented-control"] [role="radio"] {
+  height: 24px;
+  min-width: max-content;
+  padding: 0 12px;
+  border-radius: calc(var(--radius) - 1px);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
+.plan-record-column
+  .activity
+  [data-slot="segmented-control"]
+  [data-slot="glide"] {
+  border-radius: calc(var(--radius) - 1px);
+}
+.plan-record-column .activity-composer {
+  border: 1px solid var(--input);
+  border-radius: var(--radius-card);
+  box-shadow: none;
+}
+.plan-record-column .activity-composer-idle {
+  min-height: 44px;
+}
+.plan-record-column
+  .evidence-section
+  .evidence-kind-icon[aria-label="Verification"] {
+  color: var(--status-ready);
+}
+.plan-record-column .activity-composer-idle {
+  padding-inline: 14px;
+  color: var(--disabled-foreground);
+}
+.plan-record-column .activity-composer-prompt svg {
+  color: inherit;
+}
+.plan-record-column .activity-composer-idle [data-slot="kbd"] {
+  height: 16px;
+  min-width: 20px;
+  border: 0;
+  box-shadow: var(--shadow-border-base);
+  color: var(--foreground);
+}
+/* The record names a pull request's number one step under its title. */
+.plan-record-column .pull-request-identity {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+/* An agent's mark takes the 20px place a portrait would. */
+.plan-record-column .plan-latest-author > svg {
+  margin-inline: 3px;
+}
+
+/* A narrow main pane, such as beside Tabs: tighter sections and Latest card. */
+:where([data-width~="max-640"]) .plan-record-column {
+  gap: 32px;
+}
+:where([data-width~="max-519"]) .plan-record-column .plan-latest-card {
+  padding: 12px;
+}
+:where([data-width~="max-519"]) .plan-record-column .plan-latest-brief {
+  padding-inline-start: 0;
+}
+:where([data-width~="max-519"]) .plan-record-column .plan-latest-jump {
+  white-space: nowrap;
+}
+.plan-record-column .activity-composer {
+  border: 1px solid var(--input);
+  border-radius: var(--radius-card);
+  background: var(--background);
+  box-shadow: none;
+}
+.plan-record-column .activity-composer:focus-within {
+  border-color: var(--input-focus);
+  outline: var(--focus-field-outline-width) solid var(--input-focus);
+}
+.plan-record-column .activity-composer kbd {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+}
+.plan-record-column .activity [data-slot="segmented-control"] {
+  box-shadow: none;
+}
+
+/* Updates read as running text: name, then handle and age, then the body. */
+.plan-record-column .activity .activity-author {
+  gap: 8px;
+  font-weight: 400;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.plan-record-column .activity .activity-author > strong {
+  font-weight: 500;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.plan-record-column .activity .activity-author time {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.plan-record-column
+  .activity
+  .ui-comment-row
+  .markdown-document
+  :is(p, li, .slate-p) {
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
+.plan-record-column .activity .ui-comment-row .markdown-document {
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+  letter-spacing: 0;
+}
+.plan-record-column .activity .ui-comment-row .ui-event-row-badge {
+  width: 24px;
+  height: 24px;
+}
+.plan-record-column .activity .ui-comment-row-main {
+  gap: 6px;
+}
+.plan-record-column .activity .activity-composer[data-open]:focus-within {
+  box-shadow: none;
+}
+.plan-record-more button {
+  margin-top: 4px;
+  height: 32px;
+  padding: 0 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+}
+.plan-record-column .plan-latest-new {
+  line-height: var(--text-caption-line);
 }

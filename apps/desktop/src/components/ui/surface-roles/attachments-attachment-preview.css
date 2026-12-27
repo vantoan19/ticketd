@@ -24,7 +24,7 @@
 }
 .attachment-preview-version-title {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
+  font-size: var(--text-ui);
   font-weight: 400;
 }
 .attachment-preview-text {
@@ -64,7 +64,7 @@
   user-select: none;
 }
 .attachment-picture .attachment-preview-image {
-  border-radius: var(--radius-segment);
+  border-radius: var(--tag-radius);
   box-shadow: var(--shadow-medium);
 }
 .attachment-preview-image[data-zoom="in"] {
@@ -88,18 +88,6 @@
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
-.attachment-state-tile {
-  border-radius: var(--radius-card);
-  background: var(--surface);
-  box-shadow: var(--shadow-border-base);
-  color: var(--muted-foreground);
-}
-.attachment-state-title {
-  color: var(--foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  font-weight: 500;
-}
 .attachment-state-sentence,
 .attachment-state-progress {
   color: var(--muted-foreground);
@@ -119,44 +107,27 @@
 .attachment-set-file [data-slot="button"]:focus-visible {
   outline-offset: 4px;
 }
-.attachment-unsupported-card .attachment-state-tile {
-  box-shadow: var(--shadow-small);
-}
 .attachment-unsupported-card .attachment-state-label {
   color: var(--muted-foreground);
   font-weight: 400;
 }
-.attachment-unsupported-card .attachment-state-title {
-  font-size: var(--text-reading);
-  line-height: var(--text-doc-line);
-}
-.attachment-unsupported-card .attachment-preview-facts {
-  border-radius: var(--radius-panel);
-  background: var(--surface);
-  box-shadow: var(--shadow-small);
-}
 .attachment-preview-details {
   background: var(--surface);
-  box-shadow: -1px 0 0 var(--group-hairline);
 }
 .attachment-preview-details > h3,
 .attachment-preview-tags h3,
 .attachment-preview-usage h3 {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 500;
 }
 .attachment-preview-facts {
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .attachment-preview-facts .attachment-facts {
   font-size: inherit;
-  line-height: inherit;
-}
-.attachment-preview-facts .attachment-facts dt {
-  font-size: var(--text-caption);
   line-height: inherit;
 }
 .attachment-preview-text:focus-visible {
@@ -220,9 +191,8 @@
   outline-offset: -2px;
 }
 .attachment-comparison figcaption {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .attachment-comparison img {
   outline: 1px solid var(--group-hairline);

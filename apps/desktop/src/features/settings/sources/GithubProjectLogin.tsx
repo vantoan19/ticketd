@@ -1,3 +1,4 @@
+import "@/features/settings/sources/github-login.css";
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -107,7 +108,7 @@ export function GithubProjectLogin({
       {editing && (
         <form
           id={formId}
-          className="flex flex-col gap-3 px-4 pb-4"
+          className="github-login-form flex flex-col gap-3 px-4 pb-4"
           onSubmit={(event) => {
             event.preventDefault();
             if (draft.trim()) void save(draft.trim());

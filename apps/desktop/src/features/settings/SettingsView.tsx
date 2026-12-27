@@ -10,6 +10,7 @@ import {
   type SettingsPageId,
 } from "@/features/settings/settings-sections";
 import { useSources } from "@/features/settings/sources/use-sources";
+import { sourcePageId } from "@/features/settings/sources/source-rows";
 import { TagsPage } from "@/features/settings/pages/TagsPage";
 import type { SourceEntry } from "@/lib/api/sources";
 import type { SyncProvider } from "@/lib/sync-api";
@@ -23,6 +24,8 @@ import { AgentsPage } from "@/features/settings/pages/AgentsPage";
 import { AgentSkillsPage } from "@/features/settings/pages/AgentSkillsPage";
 import { AppearancePage } from "@/features/settings/pages/AppearancePage";
 import { AttentionPage } from "@/features/settings/pages/AttentionPage";
+import { BrowserPage } from "@/features/settings/pages/BrowserPage";
+import { TerminalPage } from "@/features/settings/pages/TerminalPage";
 import { QuickCapturePage } from "@/features/settings/pages/QuickCapturePage";
 import { AutomationsPage } from "@/features/settings/pages/AutomationsPage";
 import { BackupsExportPage } from "@/features/settings/pages/BackupsExportPage";
@@ -42,6 +45,7 @@ import { useFadeThrough } from "@/features/settings/fade-through";
 import { showSetting } from "@/features/settings/settings-highlight";
 import { useSettingsState } from "@/features/settings/use-settings-state";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { browserClient, useBrowserSupported } from "@/lib/api/browser";
 // The keyframes of the page's own entrance (settings-layout.css plays them).
 import "@/components/ui/enter";
 import "@/features/settings/settings.css";
@@ -106,8 +110,27 @@ export function SettingsView({
     setRestores((count) => count + 1);
     await onRestore();
   };
-  const { entries: sources, github, githubFailure, readCatalog } = useSources();
-  const chosen = resolveSettingsPage(chosenName);
+  const {
+    entries: sources,
+    github,
+    githubFailure,
+    githubReadinessFailure,
+    readCatalog,
+    refreshGithubReadiness,
+    checkGithubReadiness,
+  } = useSources();
+  const {
+    target,
+    clearTarget,
+    setNavOpen,
+    browserSupported: contextBrowserSupported,
+  } = useSettingsState();
+  const detectedBrowserSupported = useBrowserSupported(
+    browserClient,
+    contextBrowserSupported === undefined,
+  );
+  const browserSupported = contextBrowserSupported ?? detectedBrowserSupported;
+  const chosen = resolveSettingsPage(chosenName, { browserSupported });
   // Choosing another page fades the open one out, then the next arrives.
   const { shown: selected, leaving } = useFadeThrough(chosen);
   // Every page shares one scroll container, so a page would otherwise open at
@@ -119,7 +142,6 @@ export function SettingsView({
   // A result of Search opens its page and shows the setting there. The page
   // is `selected` once the old one has faded out. Going elsewhere first drops
   // the request, so it never fires on a later visit.
-  const { target, clearTarget, setNavOpen } = useSettingsState();
   const shownSetting = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (target && target.page !== chosen) clearTarget?.();
@@ -183,6 +205,8 @@ export function SettingsView({
       {selected === "setup" && <SetupPage />}
       {selected === "appearance" && <AppearancePage />}
       {selected === "attention" && <AttentionPage />}
+      {selected === "terminal" && <TerminalPage />}
+      {selected === "browser" && browserSupported && <BrowserPage />}
       {selected === "quick-capture" && <QuickCapturePage />}
       {selected === "files" && <FilesPage key={restores} />}
       {selected === "tags" && <TagsPage key={restores} />}
@@ -231,16 +255,19 @@ export function SettingsView({
         hidden={selected !== "source-control"}
         integration={github}
         failure={githubFailure}
+        readinessFailure={githubReadinessFailure}
         target={sourceControlTarget}
-        onCheck={() => readCatalog?.()}
+        onCheck={() => checkGithubReadiness?.()}
+        onRetryLocal={() => readCatalog?.()}
         onChanged={() => {
           if (onSourcesChanged) void onSourcesChanged();
           else readCatalog?.();
+          void refreshGithubReadiness?.(false);
         }}
       />
       {selected === "ticket-sources" && (
         <SourcesPage
-          onOpen={(id) => onSelect?.(`source-${id}`)}
+          onOpen={(pageId) => onSelect?.(pageId)}
           onChanged={onSourcesChanged}
           {...(projectSourceSetup &&
             projectSourceSetup.provider !== "github" &&
@@ -259,7 +286,9 @@ export function SettingsView({
         hidden={selected !== "source-github"}
         integration={github}
         failure={githubFailure}
-        onCheck={() => readCatalog?.()}
+        readinessFailure={githubReadinessFailure}
+        onCheck={() => checkGithubReadiness?.()}
+        onRetryLocal={() => readCatalog?.()}
         onBack={() => onSelect?.("ticket-sources")}
         onOpenSourceControl={(githubHost) =>
           onSelect?.("source-control", { githubHost })
@@ -269,6 +298,7 @@ export function SettingsView({
           onProjectSourceCancel && {
             projectSetup: {
               repository: projectSourceSetup.repository,
+              projectId: projectSourceSetup.projectId,
               onSaved: () => onProjectSourceSaved("github"),
               onCancel: onProjectSourceCancel,
             },
@@ -276,26 +306,27 @@ export function SettingsView({
         onChanged={() => {
           if (onSourcesChanged) void onSourcesChanged();
           else readCatalog?.();
+          void refreshGithubReadiness?.(false);
         }}
       />
       {sources
         .filter(({ connector }) => connector.provider !== "github")
-        .map((entry) => (
-          <SourcePage
-            key={`${restores}:${entry.saved?.id ?? entry.connector.provider}`}
-            entry={entry}
-            active={
-              selected ===
-              `source-${entry.saved?.id ?? entry.connector.provider}`
-            }
-            onBack={() => onSelect?.("ticket-sources")}
-            {...(onSourcesChanged && {
-              onChanged: (added?: SourceEntry) => onSourcesChanged(added),
-            })}
-            onOpen={(id) => onSelect?.(`source-${id}`)}
-            {...(onProjectLinked && { onProjectLinked })}
-          />
-        ))}
+        .map((entry) => {
+          const pageId = sourcePageId(entry);
+          return (
+            <SourcePage
+              key={`${restores}:${pageId}`}
+              entry={entry}
+              active={selected === pageId}
+              onBack={() => onSelect?.("ticket-sources")}
+              {...(onSourcesChanged && {
+                onChanged: (added?: SourceEntry) => onSourcesChanged(added),
+              })}
+              onOpen={(nextPageId) => onSelect?.(nextPageId)}
+              {...(onProjectLinked && { onProjectLinked })}
+            />
+          );
+        })}
     </div>
   );
 }

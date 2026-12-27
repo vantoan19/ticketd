@@ -58,11 +58,69 @@ describe("describeFailure", () => {
     expect(failure.sentence).toBe("The disk is full, so nothing changed.");
   });
 
+  it.each([
+    { code: "new_failure" },
+    { code: "batch_operation", cause: "new_failure", index: 0 },
+  ])("offers no retry for an unrecognized wire failure ($code)", (failure) => {
+    expect(
+      describeFailure(
+        { ...failure, message: "diagnostics" },
+        "save the update",
+        {
+          readable: true,
+        },
+      ),
+    ).toMatchObject({
+      title: "Couldn't save the update",
+      sentence:
+        "The result couldn't be confirmed. Check the saved state before trying again.",
+      action: null,
+      details: "diagnostics",
+    });
+  });
+
   it("offers no Retry for a file that is too large, and no button for a limit that cannot be changed", () => {
     expect(
       describeFailure({ code: "too_large", message: "x" }, "attach report.pdf")
         .action,
     ).toBeNull();
+  });
+
+  it("names a damaged upload by its ID, says its files were kept, and offers Retry after repair", () => {
+    const id = "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f";
+    const described = describeFailure(
+      {
+        code: "damaged_upload",
+        message: `attachment: damaged upload ${id} (its recovery record is not valid: x). Its files were kept`,
+      },
+      "load files",
+    );
+    expect(described.sentence).toBe(
+      `A damaged upload (ID ${id}) stopped this. Its files were kept; repair or remove its folder in the Workspace's attachments folder, then try again.`,
+    );
+    expect(described.action).toBe("retry");
+    expect(described.details).toContain(id);
+  });
+
+  it("describes workspace_locked with Retry and preserves raw lock details", () => {
+    expect(
+      describeFailure(
+        {
+          code: "workspace_locked",
+          message:
+            "another ticketd upload or process is holding the attachment upload lock",
+        },
+        "back up your workspace",
+      ),
+    ).toEqual({
+      code: "workspace_locked",
+      title: "Couldn't back up your workspace",
+      sentence:
+        "Another ticketd operation is using the workspace. Nothing changed.",
+      action: "retry",
+      details:
+        "another ticketd upload or process is holding the attachment upload lock",
+    });
   });
 });
 

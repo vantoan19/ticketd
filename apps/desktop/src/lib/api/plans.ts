@@ -1,4 +1,4 @@
-import { invoke } from "@/lib/api/bridge-failure";
+import { invoke, toFailure } from "@/lib/api/bridge-failure";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { z } from "zod";
 import { ticketStatuses } from "@/lib/statuses";
@@ -6,7 +6,7 @@ import { attachmentSchema } from "./attachments";
 import {
   evidencePageSchema,
   evidenceSchema,
-  graphSchema,
+  statusCountsSchema,
   ticketSchema,
   type Evidence,
   type EvidenceInput,
@@ -28,6 +28,21 @@ const planSchema = lazySchema(() =>
     purpose: z.string().default(""),
   }),
 );
+const activePlanCountsSchema = lazySchema(() => {
+  const outcome = z.union([
+    statusCountsSchema.omit({ counted: true, total: true }),
+    z
+      .object({ code: z.literal("failed"), message: z.string() })
+      .transform(toFailure),
+  ]);
+  return z.record(
+    z.string().min(1),
+    z.unknown().transform((value) => {
+      const parsed = outcome.safeParse(value);
+      return parsed.success ? parsed.data : new Error(parsed.error.message);
+    }),
+  );
+});
 const workGroupSchema = lazySchema(() =>
   z.enum([
     "In review",
@@ -104,7 +119,12 @@ const viewSchema = lazySchema(() =>
     }),
     documents: z
       .array(
-        z.object({ id: z.string(), heading: z.string(), trashed: z.boolean() }),
+        z.object({
+          id: z.string(),
+          heading: z.string(),
+          trashed: z.boolean(),
+          origin_ticket: z.string().nullish(),
+        }),
       )
       .default([]),
     counts: z.object({
@@ -189,6 +209,11 @@ export type PlanFlowSnapshot = z.infer<typeof flowSchema>;
 export type PlanActivity = z.infer<typeof activitySchema>[number];
 export type PlanTicketFiles = z.infer<typeof filesSchema>[number];
 export const plansClient = {
+  async activeCounts(ids: string[]) {
+    return activePlanCountsSchema.parse(
+      await invoke("active_plan_counts", { ids }),
+    );
+  },
   async files(id: string) {
     return filesSchema.parse(await invoke("plan_files", { id }));
   },
@@ -212,9 +237,6 @@ export const plansClient = {
       documentId,
       requestId: crypto.randomUUID(),
     });
-  },
-  async graph(id: string) {
-    return graphSchema.parse(await invoke("plan_dependency_graph", { id }));
   },
   async flow(id: string) {
     return flowSchema.parse(await invoke("plan_flow", { id }));

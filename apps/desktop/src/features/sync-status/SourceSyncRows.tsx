@@ -1,5 +1,5 @@
-import { CircleDot } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
 import { repositoryName } from "@/features/settings/sources/github-repositories";
@@ -16,7 +16,7 @@ import {
 } from "@/lib/api/describe-failure";
 import { workspaceClient } from "@/lib/api/workspace";
 import type { SourceEntry } from "@/lib/api/sources";
-import { formatTime } from "@/lib/format";
+import { formatTime, pauseDeadline } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { SyncStatusIndicator } from "./SyncStatusParts";
 import type { SyncStatusLink, SyncStatusRow } from "./sync-status-model";
@@ -165,6 +165,10 @@ export function useSourceSyncRows(): SyncStatusRow[] {
           ),
         ].join(", ")
       : saved?.account;
+    const pauseTime =
+      health?.health === "delayed" && !signedOut && !unavailable
+        ? pauseDeadline(health?.retry_after, now)
+        : null;
     const facts = [
       ...(target ? [target] : []),
       ...(health?.tracked_tickets != null
@@ -173,14 +177,16 @@ export function useSourceSyncRows(): SyncStatusRow[] {
       ...(account ? [{ label: "Account", value: account }] : []),
       ...(signedOut
         ? [{ label: "Checks", value: "Paused until you sign in" }]
-        : interval
-          ? [
-              {
-                label: "Checks",
-                value: `Every ${interval % 60 === 0 ? `${interval / 60} min` : `${interval} s`}`,
-              },
-            ]
-          : []),
+        : pauseTime
+          ? [{ label: "Checks", value: `Paused until ${pauseTime}` }]
+          : interval
+            ? [
+                {
+                  label: "Checks",
+                  value: `Every ${interval % 60 === 0 ? `${interval / 60} min` : `${interval} s`}`,
+                },
+              ]
+            : []),
       ...(issueCount && state && !signedOut
         ? [{ label: "Issues", value: String(issueCount) }]
         : []),
@@ -305,7 +311,7 @@ export function useSourceSyncRows(): SyncStatusRow[] {
     {
       id: "source-add",
       name: "No ticket sources",
-      icon: <CircleDot size={16} />,
+      icon: <DesktopIcon name="CircleDot" />,
       placeholder: true,
       action: {
         label: "Add",
