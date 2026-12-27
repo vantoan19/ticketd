@@ -217,6 +217,10 @@ impl Engine {
         self.extension_approvals = Some(approvals.into());
     }
 
+    pub(super) fn extension_approvals(&self) -> Option<&RegistryApprovals> {
+        self.extension_approvals.as_deref()
+    }
+
     // Workflows use the guard that belongs to the engine that gathered
     // the results.
     pub(super) fn lock_extension_approval(
@@ -232,7 +236,7 @@ impl Engine {
         &self,
         providers: impl IntoIterator<Item = &'a str>,
     ) -> ExtensionApprovals<'_> {
-        ExtensionApprovals::lock(self.extension_approvals.as_deref(), providers)
+        ExtensionApprovals::lock(self.extension_approvals(), providers)
     }
 
     /// Adds a connector, refusing one that speaks another contract version or
