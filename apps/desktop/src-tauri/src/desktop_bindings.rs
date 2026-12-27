@@ -53,6 +53,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::NewNote,
         core::NoteChange,
         core::BoardPreview,
+        core::Group,
         core::StatusCounts,
         core::Ticket,
         core::TicketRow,
