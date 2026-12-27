@@ -252,7 +252,10 @@ fn trash_and_restore_reach_the_other_desktop_and_a_backup() {
     settle(&mut devices);
     for workspace in &devices.workspaces {
         assert!(bin(workspace).is_empty());
-        assert_eq!(workspace.board_notes(&board.id).unwrap(), [kept.clone()]);
+        assert_eq!(
+            workspace.board_notes(&board.id).unwrap(),
+            std::slice::from_ref(&kept)
+        );
         assert_eq!(workspace.show_note(&slip.id).unwrap(), slip);
     }
 }

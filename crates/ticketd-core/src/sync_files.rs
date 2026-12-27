@@ -4059,8 +4059,8 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             "document: title summary created_at",
         );
         let format_6 = format_5.replace(
-            "document: title summary created_at tags origin_activity trashed kept pinned\nboard: name created_at trashed\nnote: board x y width color created_at withdrawn author tickets documents\n",
-            "document: title summary created_at tags origin_activity trashed kept pinned role\nboard: name created_at trashed\nnote: board x y width color created_at withdrawn author tickets documents\nworkspace_instructions: guide\n",
+            "document: title summary created_at tags origin_activity trashed kept pinned\nboard: name created_at trashed trashed_at\nnote: board x y width color created_at withdrawn author tickets documents trashed_at\n",
+            "document: title summary created_at tags origin_activity trashed kept pinned role\nboard: name created_at trashed trashed_at\nnote: board x y width color created_at withdrawn author tickets documents trashed_at\nworkspace_instructions: guide\n",
         );
         let format_7 = format_6.replace(
             "source_provider_name source_provider_icon_svg\n",
