@@ -52,6 +52,7 @@ import { BoardField, Sheet, type Writing } from "./NoteEditors";
 import { BoardChrome, type Tool } from "./BoardChrome";
 import { useBoardTabs } from "./BoardTabs";
 import { SHOW_NOTE } from "@/features/chats/board-chat";
+import { useLinkedWork } from "./use-linked-work";
 import {
   estimatedHeight,
   fitView,
@@ -139,6 +140,13 @@ function Page({ board, onBoard, active, target }: Props) {
     active: active && open,
     width: frame.w,
     mainRef: main,
+  });
+  const work = useLinkedWork({
+    boardId,
+    boardName: name ?? "Scratchpad",
+    open: tabs.openRecord,
+    onMade: (noteId, recordId, id) =>
+      undo.did({ kind: "link", noteId, recordId }, id),
   });
   const size = padSize(frame.w || body.w);
   const slim = size === "slim";
@@ -564,6 +572,16 @@ function Page({ board, onBoard, active, target }: Props) {
         one && copy(one.body, "Copied Markdown", "the Markdown"),
       share: () => tabs.share(ids),
       openChat: tabs.openChat,
+      createTicket: () => {
+        if (!one) return;
+        setSelection(new Set([one.id]));
+        work.createTicket(one);
+      },
+      createDocument: () => {
+        if (!one) return;
+        setSelection(new Set([one.id]));
+        work.createDocument(one);
+      },
     };
   };
   const fit = () => glideTo(fitView(boxes(list), body));
@@ -981,6 +999,8 @@ function Page({ board, onBoard, active, target }: Props) {
                             : NONE
                         }
                         writer={writer}
+                        links={work.byNote}
+                        onOpenLink={tabs.openRecord}
                         onPlace={(event) => {
                           const at = point(event);
                           placeAt(at.x - 120, at.y - 22);
@@ -1085,7 +1105,7 @@ function Page({ board, onBoard, active, target }: Props) {
                 editOf([...selection], () => ({ color }));
               }}
               actions={noteActions([...selection])}
-              quiet={Boolean(editing)}
+              quiet={Boolean(editing) || Boolean(work.editor)}
               boxes={boxes}
               view={shown}
               size={body}
@@ -1095,6 +1115,7 @@ function Page({ board, onBoard, active, target }: Props) {
         </div>
       </div>
       {tabs.panel}
+      {work.editor}
     </div>
   );
 }

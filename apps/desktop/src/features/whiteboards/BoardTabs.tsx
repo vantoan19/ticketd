@@ -7,6 +7,7 @@ import {
 import { openChatTab, startChatTab } from "@/features/chats/chat-tab";
 import { useChatClient } from "@/features/chats/client";
 import { draftOf } from "@/features/chats/drafts";
+import { openDocumentInMainObjectTab } from "@/features/tabs/document-tab-opener";
 import { useChatList } from "@/features/chats/use-chats";
 import { MainObjectTabsPanel } from "@/features/tabs/MainObjectTabsPanel";
 import { MainObjectHeaderControls } from "@/features/tabs/MainObjectWorkspace";
@@ -122,6 +123,28 @@ export function useBoardTabs({
     expanded: layout.expanded,
     rememberFocus: layout.rememberFocus,
     controls,
+    /** A ticket or Document, in the Tabs' preview slot. */
+    openRecord: (record: {
+      kind: "ticket" | "document";
+      record_id: string;
+      label: string;
+      title: string;
+    }) => {
+      if (record.kind === "document")
+        openDocumentInMainObjectTab(store, record.record_id, {
+          title: record.title,
+        });
+      else
+        store.open({
+          kind: "record",
+          recordKind: "ticket",
+          id: record.label,
+          reference: record.label,
+          // As every ticket tab: named by its reference.
+          title: record.label,
+        });
+      layout.openPanel();
+    },
     startChat: () => {
       startChatTab(client, store);
       layout.openPanel();

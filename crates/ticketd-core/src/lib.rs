@@ -111,12 +111,14 @@ pub use participation::{
     MessageReferences, NewAgentRequest,
 };
 mod documents;
+mod note_links;
 mod whiteboard_chat;
 mod whiteboards;
 pub use documents::{
     Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,
     DocumentSummary, DocumentTicketContext,
 };
+pub use note_links::{NoteLink, NoteLinkKind};
 pub use whiteboard_chat::{ChatSharedNotes, SharedNote};
 pub use whiteboards::{
     Board, BoardPreview, NOTE_WIDTH, NewNote, Note, NoteChange, NoteSource, Place, PreviewNote,

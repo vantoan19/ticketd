@@ -1,6 +1,6 @@
 import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
-import { useRef, useState } from "react";
+import { useRef, useState, type ComponentProps } from "react";
 import {
   act,
   cleanup,
@@ -119,7 +119,7 @@ function Harness({
   plans = [],
   seed,
 }: {
-  seed?: { key: number; body: string; project: string | null };
+  seed?: ComponentProps<typeof CreateTicketDialog>["seed"];
   create: (
     title: string,
     body: string,
@@ -295,6 +295,64 @@ test("Create ticket from selection seeds the body in the source project, with an
     true,
   );
   expect(create).not.toHaveBeenCalled();
+});
+
+test("a ticket from a note starts filled in; Cancel creates nothing and Create links the note", async () => {
+  const create = vi.fn().mockResolvedValue("T-CK79");
+  const onLinked = vi.fn();
+  const linked: unknown[] = [];
+  answers.invoke.mockImplementation(async (command, args) => {
+    if (command === "set_note_link") linked.push(args);
+    if (command === "search_tags") return [];
+    if (command === "ticket_tag_vocabulary")
+      return { groups: [], tags: [], read_only: false };
+    if (command === "draft_retentions") return [];
+    return command === "draft_cutover_pending" ? false : null;
+  });
+  render(
+    <Harness
+      create={create}
+      navigation={{ project: "p", plan: "" }}
+      projects={[{ id: "p", name: "Desktop app", path: "/w", paths: ["/w"] }]}
+      seed={{
+        key: 1,
+        title: "Sample pack",
+        body: "Three papers.\n\nFrom Spring collection",
+        tags: ["pricing"],
+        project: null,
+        note: "n1",
+        onLinked,
+      }}
+    />,
+  );
+  const title = () => screen.getByRole("textbox", { name: "Title" });
+  expect(title()).toHaveProperty("value", "Sample pack");
+  expect(
+    screen.getByRole("button", { name: "Project: No project" }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(create).not.toHaveBeenCalled();
+  expect(linked).toEqual([]);
+  // What was filled in is kept, as any unsent ticket is.
+  fireEvent.click(screen.getByRole("button", { name: "New ticket" }));
+  expect(title()).toHaveProperty("value", "Sample pack");
+  fireEvent.click(screen.getByRole("button", { name: "Create ticket" }));
+  await waitFor(() => expect(onLinked).toHaveBeenCalledWith("T-CK79"));
+  expect(create.mock.calls[0]?.slice(0, 6)).toEqual([
+    "Sample pack",
+    "Three papers.\n\nFrom Spring collection",
+    "Todo",
+    null,
+    null,
+    ["pricing"],
+  ]);
+  expect(linked).toEqual([
+    expect.objectContaining({
+      noteId: "n1",
+      record: "T-CK79",
+      linked: true,
+    }),
+  ]);
 });
 
 test("Ctrl+Enter in the title creates the ticket", async () => {

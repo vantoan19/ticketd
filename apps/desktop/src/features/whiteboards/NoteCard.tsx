@@ -9,6 +9,8 @@ import { useInlineImage } from "@/features/markdown/use-inline-image";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import type { Note } from "./api";
+import type { NoteLink } from "./note-links";
+import { NoteRefs } from "./NoteRefs";
 
 type MdNode = { type: string; value?: string; children?: MdNode[] | undefined };
 
@@ -113,12 +115,16 @@ export function NoteCard({
   note,
   selected,
   writer,
+  links,
+  onOpenLink,
   going = false,
   onOrigin,
 }: {
   note: Note;
   selected: boolean;
   writer?: React.ReactNode;
+  links?: readonly NoteLink[] | undefined;
+  onOpenLink?: ((link: NoteLink) => void) | undefined;
   /** Goes with the next message of the Chat beside the board. */
   going?: boolean;
   /** Opens the Chat the note came from, when it is on this computer. */
@@ -144,31 +150,33 @@ export function NoteCard({
           </ReactMarkdown>
         )}
       </div>
-      {note.author && (
+      {Boolean(links?.length || note.author) && (
         <footer className="wb-note-foot">
-          {note.chat_id && onOrigin ? (
-            <button
-              type="button"
-              className="wb-by nodrag nopan"
-              onClick={() => onOrigin(note.chat_id!)}
-            >
-              <HarnessMark
-                harness={note.author}
-                name={AUTHORS[note.author] ?? note.author}
-                decorative
-              />
-              {AUTHORS[note.author] ?? note.author}
-            </button>
-          ) : (
-            <span className="wb-by">
-              <HarnessMark
-                harness={note.author}
-                name={AUTHORS[note.author] ?? note.author}
-                decorative
-              />
-              {AUTHORS[note.author] ?? note.author}
-            </span>
-          )}
+          {links && <NoteRefs links={links} onOpen={onOpenLink} />}
+          {note.author &&
+            (note.chat_id && onOrigin ? (
+              <button
+                type="button"
+                className="wb-by nodrag nopan"
+                onClick={() => onOrigin(note.chat_id!)}
+              >
+                <HarnessMark
+                  harness={note.author}
+                  name={AUTHORS[note.author] ?? note.author}
+                  decorative
+                />
+                {AUTHORS[note.author] ?? note.author}
+              </button>
+            ) : (
+              <span className="wb-by">
+                <HarnessMark
+                  harness={note.author}
+                  name={AUTHORS[note.author] ?? note.author}
+                  decorative
+                />
+                {AUTHORS[note.author] ?? note.author}
+              </span>
+            ))}
         </footer>
       )}
       {going && (

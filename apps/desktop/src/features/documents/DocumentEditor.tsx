@@ -339,6 +339,16 @@ type DocumentEditorProps = {
   initial: Document | null;
   reading?: DocumentReading;
   modalCapture?: ModalCapture;
+  /**
+   * A new Document that starts filled in (from a note). Its draft has its own
+   * recovery owner, and `link` is part of each save until it succeeds.
+   */
+  seed?: {
+    owner: string;
+    title: string;
+    body: string;
+    link: (document: Document) => Promise<void>;
+  };
   readOnlyReason?: string | null;
   onClose: () => void;
   onSaved?: (document: Document) => void;
@@ -388,6 +398,7 @@ function RecoveredDocumentEditor({
   initial,
   reading,
   modalCapture,
+  seed,
   readOnlyReason = null,
   onClose,
   onSaved,
@@ -435,7 +446,8 @@ function RecoveredDocumentEditor({
   const recovery = useDraftRecovery();
   const fallbackWorkspace = useRef<string | null>(null);
   const [restoringCapture, setRestoringCapture] = useState(!initial);
-  const recoveryOwner = `document:${initial?.id ?? "capture"}`;
+  const seeded = !!seed;
+  const recoveryOwner = seed?.owner ?? `document:${initial?.id ?? "capture"}`;
   const [recovered] = useState(() =>
     recovery.read(recoveryOwner, recoverySchema),
   );
@@ -505,10 +517,10 @@ function RecoveredDocumentEditor({
     refreshLinksRef.current();
   }, [reader]);
   const [title, setTitle] = useState(
-    recovered?.draft.title ?? initial?.title ?? "",
+    recovered?.draft.title ?? initial?.title ?? seed?.title ?? "",
   );
   const [body, setBody] = useState(
-    recovered?.draft.body ?? initial?.body ?? "",
+    recovered?.draft.body ?? initial?.body ?? seed?.body ?? "",
   );
   const [summary, setSummary] = useState(
     recovered?.draft.summary ?? initial?.summary ?? "",
@@ -585,8 +597,9 @@ function RecoveredDocumentEditor({
   const editorPending = useRef(false);
   const saved = useRef<Snapshot>(
     recovered?.saved ?? {
-      title,
-      body,
+      // What a seed filled in is not saved yet, so autosave takes it.
+      title: seed ? "" : title,
+      body: seed ? "" : body,
       suggestion: null,
       summary: storedSummary(initial?.summary ?? ""),
     },
@@ -665,7 +678,7 @@ function RecoveredDocumentEditor({
       .then((workspaceId) => {
         if (!active) return null;
         fallbackWorkspace.current = workspaceId;
-        return recovered ? null : readCaptureTextDraft(workspaceId);
+        return recovered || seeded ? null : readCaptureTextDraft(workspaceId);
       })
       .then((value) => {
         if (!active || !value || draft.current.body || draft.current.title)
@@ -697,7 +710,7 @@ function RecoveredDocumentEditor({
       active = false;
       fallbackWorkspace.current = null;
     };
-  }, [initial, recovered]);
+  }, [initial, recovered, seeded]);
   const lastVersion = useRef<string | null>(
     initial ? `${initial.updated_at}|${initial.trashed}` : null,
   );
@@ -851,6 +864,8 @@ function RecoveredDocumentEditor({
         request.requestId,
         request.summary ?? undefined,
       );
+      // Fails the save, so the same request is kept and tried again.
+      await seed?.link(result);
       window.clearTimeout(slow);
       id.current = result.id;
       revision.current = result.updated_at;
@@ -871,7 +886,7 @@ function RecoveredDocumentEditor({
       setStatus("Saved on this computer");
       void wrote();
       onSaved?.(result);
-      if (!initial && fallbackWorkspace.current)
+      if (!initial && !seed && fallbackWorkspace.current)
         void clearCaptureTextDraft(fallbackWorkspace.current).catch(() => {});
       refreshLinks();
       if (
@@ -1392,6 +1407,15 @@ function RecoveredDocumentEditor({
       variant="capture-title"
       placeholder="Document title"
       autoFocus={!modalCapture}
+      // A title filled in from a note is not selected: typing must not replace it.
+      onFocus={
+        seed
+          ? ({ currentTarget: input }) =>
+              requestAnimationFrame(() =>
+                input.setSelectionRange(input.value.length, input.value.length),
+              )
+          : undefined
+      }
       readOnly={locked || restoringCapture}
       value={titleValue}
       onChange={(event) => changeTitle(event.target.value)}
