@@ -45,6 +45,11 @@
 .rail-status [data-slot="select-trigger"] svg {
   color: var(--muted-foreground);
 }
+/* The ticket's own status keeps ink, Done included. */
+.ticket-rail-property .rail-row svg.status-glyph,
+.ticket-report-state .status-glyph {
+  color: var(--foreground);
+}
 .rail-row-value {
   white-space: nowrap;
 }
@@ -157,7 +162,7 @@
 /* The ticket's label: names that open each agent (DESIGN §7). */
 .ticket-agent-name,
 .ticket-agent-others {
-  font-weight: 600;
+  font-weight: 500;
   color: var(--foreground);
   text-decoration: underline;
   text-underline-offset: 3px;

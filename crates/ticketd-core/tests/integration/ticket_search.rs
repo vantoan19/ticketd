@@ -202,3 +202,133 @@ fn search_follows_changes_to_bodies_and_briefs() {
             .is_empty()
     );
 }
+
+#[test]
+fn board_totals_match_independent_column_counts_for_the_same_filter() {
+    use ticketd_core::{Availability, Status, TicketTagGroupFilter};
+
+    let Searched {
+        mut workspace,
+        _dir,
+    } = workspace();
+    let tickets = workspace.list_tickets().unwrap();
+    let reference = |title| &tickets.iter().find(|t| t.title == title).unwrap().reference;
+    let importer = reference("Ship the importer");
+    let parser = reference("Review the parser");
+    let exporter = reference("Retire the exporter");
+    for (ticket, status) in [(parser, Status::InReview), (exporter, Status::Done)] {
+        workspace
+            .change_ticket(
+                ticket,
+                TicketPatch {
+                    status: Some(status),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    workspace.add_dependency(parser, importer, None).unwrap();
+    let tag_group = workspace
+        .create_ticket_tag_group("Type", &["bug".into(), "design".into()])
+        .unwrap();
+    for (ticket, tag) in [(importer, "bug"), (parser, "bug"), (exporter, "design")] {
+        workspace.add_tag(ticket, tag).unwrap();
+    }
+    let bug = workspace
+        .ticket_tag_vocabulary()
+        .unwrap()
+        .tags
+        .into_iter()
+        .find(|tag| tag.name == "bug")
+        .unwrap();
+    let broad = TicketFilter {
+        query: "the".into(),
+        limit: 1,
+        offset: 50,
+        ..Default::default()
+    };
+    let cases = [
+        (TicketFilter::default(), [4, 0, 1, 1, 0, 0]),
+        (broad.clone(), [2, 0, 1, 1, 0, 0]),
+        (
+            TicketFilter {
+                query: "no tickets match".into(),
+                ..Default::default()
+            },
+            [0; 6],
+        ),
+        (
+            TicketFilter {
+                tag_groups: vec![TicketTagGroupFilter {
+                    group_id: tag_group.id,
+                    tag_ids: vec![bug.id],
+                    include_empty: false,
+                }],
+                ..Default::default()
+            },
+            [1, 0, 1, 0, 0, 0],
+        ),
+        (
+            TicketFilter {
+                availability: Some(Availability::Ready),
+                ..Default::default()
+            },
+            [3, 0, 0, 0, 0, 0],
+        ),
+        (
+            TicketFilter {
+                status: Some(Status::InReview),
+                ..broad
+            },
+            [0, 0, 1, 0, 0, 0],
+        ),
+    ];
+    let statuses = [
+        Status::Todo,
+        Status::InProgress,
+        Status::InReview,
+        Status::Done,
+        Status::Canceled,
+        Status::Duplicate,
+    ];
+    for (filter, expected) in cases {
+        let count = workspace.count_tickets(&filter).unwrap();
+        assert_eq!(
+            [
+                count.todo,
+                count.in_progress,
+                count.in_review,
+                count.done,
+                count.canceled,
+                count.duplicate,
+            ],
+            expected
+        );
+        for (status, expected) in statuses.into_iter().zip(expected) {
+            if filter.status.is_none_or(|wanted| wanted == status) {
+                let column = TicketFilter {
+                    status: Some(status),
+                    ..filter.clone()
+                };
+                assert_eq!(workspace.count_tickets(&column).unwrap().total(), expected);
+            }
+        }
+    }
+
+    workspace
+        .change_ticket(
+            parser,
+            TicketPatch {
+                status: Some(Status::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let ready = workspace
+        .count_tickets(&TicketFilter {
+            availability: Some(Availability::Ready),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!((ready.todo, ready.total()), (4, 4));
+}

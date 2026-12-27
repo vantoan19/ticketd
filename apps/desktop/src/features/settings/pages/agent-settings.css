@@ -1,0 +1,141 @@
+.settings-page-column > .settings-page-header:has(.codex-chat-start) {
+  flex-wrap: nowrap;
+}
+
+.codex-account-row,
+.codex-installation-row,
+.agent-overview-row {
+  column-gap: 16px;
+}
+
+.codex-account-row {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.codex-account-row > .settings-list-row-main {
+  min-width: 7rem;
+}
+
+.codex-account-row > .settings-list-row-trailing {
+  margin-inline-start: auto;
+}
+
+@media (min-width: 768px) {
+  .settings-page-header:has(.codex-chat-start) > [data-slot="icon-tile"] {
+    align-self: center;
+  }
+}
+
+@media (max-width: 767px) {
+  .settings-page-header:has(.codex-chat-start) {
+    column-gap: 10px;
+  }
+
+  .settings-page-lede:has(.codex-chat-start) {
+    text-wrap: wrap;
+  }
+
+  .codex-account-row > [data-slot="icon-tile"] {
+    display: none;
+  }
+
+  .codex-account-row,
+  .codex-installation-row {
+    padding-inline: 12px;
+  }
+
+  .cli-details.codex-installation-path {
+    grid-template-columns: 80px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 419px) {
+  .settings-page-column > .settings-page-header:has(.codex-chat-start) {
+    flex-wrap: wrap;
+  }
+
+  .settings-page-header:has(.codex-chat-start) > .settings-page-heading {
+    flex: 1 1 70%;
+  }
+}
+
+.codex-accounts {
+  container-type: inline-size;
+}
+
+.account-columns {
+  padding: 8px 74px 8px 16px;
+}
+
+.account-reset {
+  width: 5.75rem;
+  text-align: right;
+}
+
+.codex-account-row > .settings-list-row-detail {
+  max-width: 16rem;
+}
+
+.codex-account-row > .settings-list-row-detail [data-slot="progress"] {
+  width: 5.25rem;
+}
+
+.account-limit-reset {
+  display: none;
+}
+
+@container (max-width: 32rem) {
+  .account-limit-reset {
+    display: inline;
+  }
+  .settings-page .account-limit-reset {
+    font-size: var(--text-ui);
+    line-height: var(--text-ui-line);
+  }
+  .account-reset,
+  .codex-account-row > [data-slot="icon-tile"] {
+    display: none;
+  }
+  .settings-page
+    .codex-accounts:has(.account-columns)
+    .settings-list-row.codex-account-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    column-gap: 8px;
+    padding-inline: 12px;
+  }
+  .settings-page
+    .codex-accounts:has(.account-columns)
+    .codex-account-row
+    > :is(
+      .settings-list-row-main,
+      .settings-list-row-detail,
+      .settings-list-row-trailing
+    ) {
+    align-self: center;
+    margin-block: 0;
+    min-width: 0;
+    max-width: none;
+  }
+  .settings-page
+    .codex-accounts:has(.account-columns)
+    .codex-account-row
+    > .settings-list-row-detail {
+    justify-self: end;
+  }
+  .settings-page
+    .codex-accounts:has(.account-columns)
+    .codex-account-row
+    > .settings-list-row-detail
+    .ui-button {
+    padding-inline: 4px;
+  }
+  .account-columns {
+    padding-inline: 12px 72px;
+  }
+  .codex-account-row > .settings-list-row-detail [data-slot="progress"] {
+    width: 3rem;
+  }
+}

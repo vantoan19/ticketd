@@ -188,10 +188,10 @@ export function SaveDocumentDialog({
           onChange={(event) => setTitle(event.target.value)}
         />
       </div>
-      <p className="chat-fine">
+      <p className="chat-save-hint">
         {plan
-          ? "Saves this plan as a checklist; only finished steps are checked. The rest of the Chat isn’t copied."
-          : "Saves this one response. The rest of the Chat isn’t copied."}
+          ? "Only completed steps will be checked in the saved plan."
+          : "Only this reply will be saved. You can edit it in Documents."}
       </p>
       {error && <FailureAlert size="compact" failure={error} />}
     </DialogShell>

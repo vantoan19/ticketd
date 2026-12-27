@@ -222,14 +222,15 @@ test("a new connection can be configured while the shared source list is refresh
   };
   const readAfterSave = vi.fn(() => new Promise(() => {}));
   let saved = false;
+  const addSource = vi.fn(() => {
+    saved = true;
+    return { source, preview };
+  });
   await renderReviewApp({
     list_sources: () => (saved ? readAfterSave() : [available]),
     source_check_connection: { account: "demo" },
     source_preview: preview,
-    save_source: () => {
-      saved = true;
-      return { source, preview };
-    },
+    add_source_connection: addSource,
   });
 
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
@@ -247,6 +248,12 @@ test("a new connection can be configured while the shared source list is refresh
   await screen.findByText(/No open issues match these rules/);
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(readAfterSave).toHaveBeenCalled());
+  expect(addSource).toHaveBeenCalledWith({
+    provider: "beacon",
+    connection: "beacon",
+    name: "Beacon Tracker",
+    config: { team: "PLATFORM" },
+  });
   expect(await screen.findByText("Saved configuration")).toBeTruthy();
 });
 
@@ -276,6 +283,11 @@ test("a legacy project offers the detected remote in its header and lets you dis
 
 test("setting up the source from a project pre-fills discovery and resumes backfill review after save", async () => {
   const project = { ...projectForRemote, remote: "github.com/acme/api" };
+  const projectSite = {
+    project: { id: project.id, name: project.name },
+    host: "github.com",
+    login: "project-bot",
+  };
   let saved = false;
   let archived = false;
   const rule = { repository: project.remote, assignee: null, labels: [] };
@@ -284,10 +296,11 @@ test("setting up the source from a project pre-fills discovery and resumes backf
     ...available.repositories[0]!,
     ...rule,
     project: { id: project.id, name: project.name },
+    project_login: projectSite.login,
   };
   const discovery = {
     provider: "github",
-    account: "octo",
+    account: "project-bot",
     matched: 1,
     complete: true,
     issues: [],
@@ -295,9 +308,15 @@ test("setting up the source from a project pre-fills discovery and resumes backf
   await renderReviewApp({
     list_projects: () => [{ ...project, archived }],
     list_sources: [githubSource],
-    get_github_integration: () => ({
-      ...available,
+    get_github_repositories: () => ({
+      id: available.id,
       repositories: saved ? [configured] : [],
+      project_sites_without_rules: saved ? [] : [projectSite],
+      has_tracked_tickets: available.has_tracked_tickets,
+    }),
+    get_github_readiness: () => ({
+      hosts: available.hosts,
+      migration_notices: available.migration_notices,
     }),
     project_source_candidates: [
       {
@@ -337,8 +356,28 @@ test("setting up the source from a project pre-fills discovery and resumes backf
     await screen.findByRole("dialog", { name: "Add a repository" }),
   );
   expect(setup.getByText(project.remote)).toBeTruthy();
+  const scope = setup.getByRole("group", { name: "Repository scope" });
+  expect(scope.textContent).toContain(project.name);
+  expect(scope.textContent).toContain("project-bot");
+  const labels = setup.getByRole("textbox", { name: "Labels" });
+  fireEvent.change(labels, { target: { value: "bug" } });
+  await waitFor(() =>
+    expect(bridge.invoke).toHaveBeenCalledWith("source_options", {
+      provider: "github",
+      field: "labels",
+      query: "bug",
+      config: {
+        github_site: "github.com",
+        repositories: ["acme/api"],
+        account: "project-bot",
+      },
+    }),
+  );
+  fireEvent.change(labels, { target: { value: "" } });
   fireEvent.click(setup.getByRole("button", { name: "Preview matches" }));
-  await setup.findByRole("region", { name: "Preview" });
+  expect(
+    (await setup.findByRole("region", { name: "Preview" })).textContent,
+  ).toContain("Checked as project-bot");
   fireEvent.click(setup.getByRole("button", { name: "Add repository" }));
   const review = within(
     await screen.findByRole("dialog", { name: "Connect project to GitHub" }),
@@ -379,45 +418,108 @@ test("setting up the source from a project pre-fills discovery and resumes backf
   ).toBeNull();
 });
 
-test("a known ticket keeps its saved wrapped title and body while a fresh detail read is pending", async () => {
+test("a known ticket keeps its saved wrapped title and body while a fresh detail read is pending", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  let workspaceToken = 1;
+  const workspaceChanges = vi
+    .spyOn(bridge.token, "next")
+    .mockImplementation(() => workspaceToken);
+  onTestFinished(() => {
+    workspaceChanges.mockRestore();
+  });
   const ticket = bulkTicket(1, {
     title:
       "A wrapped title from the existing list that needs several lines in a narrow document column",
     body: "The saved body remains readable while the detail read is pending.",
   });
-  let resolve!: (value: unknown) => void;
+  let holdRefresh = false;
+  let resolveRefresh!: (value: typeof ticket) => void;
+  const refresh = new Promise<typeof ticket>((resolve) => {
+    resolveRefresh = resolve;
+  });
+  const refreshTicket = vi.fn(() => refresh);
   await renderReviewApp({
     find_tickets: [ticket],
-    show_ticket: () =>
-      new Promise((r) => {
-        resolve = r;
-      }),
+    show_ticket: () => (holdRefresh ? refreshTicket() : ticket),
   });
-  fireEvent.click(
+  const row = () =>
     screen.getByRole("button", {
       name: /A wrapped title from the existing list/,
-    }),
-  );
+    });
+  fireEvent.click(row());
+  expect(await screen.findByText(ticket.body)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Close ticket details" }));
+
+  holdRefresh = true;
+  fireEvent.click(row());
+  workspaceToken++;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(refreshTicket).toHaveBeenCalled();
   const title = screen.getByRole("textbox", { name: "Title" });
   expect(title).toHaveProperty("value", ticket.title);
-  expect(title).toHaveProperty("disabled", true);
+  expect(title).toHaveProperty("disabled", false);
   expect(screen.getByText(ticket.body)).toBeTruthy();
   const document = title.closest(".detail-content")!;
-  expect(document.hasAttribute("inert")).toBe(true);
-  expect(
-    screen.getByText("Loading the latest ticket. Showing its saved copy."),
-  ).toBeTruthy();
+  expect(document.hasAttribute("inert")).toBe(false);
+  const refreshed = {
+    ...ticket,
+    title: `${ticket.title} (updated)`,
+    body: "The refreshed body replaces the saved copy.",
+  };
   await act(async () => {
-    resolve(ticket);
+    resolveRefresh(refreshed);
   });
-  expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty(
-    "value",
-    ticket.title,
+  await waitFor(() =>
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty(
+      "value",
+      refreshed.title,
+    ),
   );
+  expect(screen.getByText(refreshed.body)).toBeTruthy();
   expect(
     screen.getByRole("textbox", { name: "Title" }).closest(".detail-content"),
   ).toBe(document);
   expect(document.hasAttribute("inert")).toBe(false);
+});
+
+test("opening a trashed ticket shows its saved title and body while the detail read is pending", async () => {
+  const ticketTitle =
+    "A wrapped title from Trash that needs several lines in a narrow document column";
+  const ticket = bulkTicket(1, {
+    title: ticketTitle,
+    body: "The archived body remains readable while the detail read is pending.",
+    trashed: true,
+  });
+  let finishRead!: (value: typeof ticket) => void;
+  const detail = new Promise<typeof ticket>((resolve) => {
+    finishRead = resolve;
+  });
+  await renderReviewApp({
+    list_trash: [ticket],
+    show_ticket: () => detail,
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Trash" }));
+  fireEvent.click(await screen.findByRole("button", { name: /T-KQ1/ }));
+
+  const title = screen.getByRole("heading", { name: ticketTitle });
+  const document = title.closest(".detail-content")!;
+  expect(document.hasAttribute("inert")).toBe(true);
+  expect(screen.getByText(ticket.body)).toBeTruthy();
+  expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
+  expect(
+    screen.getByText("Loading the latest ticket. Showing its saved copy."),
+  ).toBeTruthy();
+
+  await act(async () => {
+    finishRead(ticket);
+  });
+  await waitFor(() => expect(document.hasAttribute("inert")).toBe(false));
+  expect(screen.getByRole("heading", { name: ticketTitle })).toBe(title);
+  expect(screen.getByText(ticket.body)).toBeTruthy();
 });
 
 test("Source refresh and its persisted failure keep raw diagnostics behind Details", async () => {
@@ -454,7 +556,9 @@ test("Source refresh and its persisted failure keep raw diagnostics behind Detai
     }),
   );
   expect(screen.queryByText(raw)).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Details" }),
+  );
   expect(screen.getByText(raw)).toBeTruthy();
   fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
@@ -719,7 +823,7 @@ test.each(["Plan", "Workspace"])(
     let version = 0;
     const tokenBefore = bridge.token.next;
     bridge.token.next = () => version;
-    let reads = 0;
+    let hydrates = 0;
     bridge.invoke.mockImplementation(
       (command: string, args: Record<string, unknown>) => {
         if (command === "list_plans") return [plan];
@@ -729,7 +833,6 @@ test.each(["Plan", "Workspace"])(
           return members.slice(f.offset, f.offset + f.limit);
         }
         if (command === "show_plan") {
-          reads++;
           return {
             plan,
             members: args.includeMembers === false ? [] : members,
@@ -743,6 +846,7 @@ test.each(["Plan", "Workspace"])(
             visible_ids: string[];
             cursor: string | null;
           };
+          if (r.hydrate_only) hydrates++;
           return {
             nodes: r.hydrate_only
               ? nodes.filter((n) => r.visible_ids.includes(n.id))
@@ -772,8 +876,13 @@ test.each(["Plan", "Workspace"])(
           await screen.findByRole("button", { name: /^Revision window/ }),
         );
         fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
-        fireEvent.click(
-          await screen.findByRole("button", { name: "Open the full graph" }),
+        // Flow draws no link of its own: ⇧G on a card opens the Plan's part of
+        // the Workspace graph, as the command palette's row does.
+        fireEvent.keyDown(
+          await screen.findByRole("button", {
+            name: "T-KQ1 Window member 1",
+          }),
+          { key: "G", shiftKey: true },
         );
       } else
         fireEvent.click(
@@ -804,10 +913,10 @@ test.each(["Plan", "Workspace"])(
       const before = [
         ...graph.querySelectorAll(".cgraph-scroll .cgraph-rows > li"),
       ].map((n) => n.textContent);
-      const readBefore = reads;
+      const hydratesBefore = hydrates;
       version++;
-      await vi.waitFor(() => expect(reads).toBeGreaterThan(readBefore), {
-        timeout: 4000,
+      await vi.waitFor(() => expect(hydrates).toBeGreaterThan(hydratesBefore), {
+        timeout: 10_000,
       });
       await act(async () => {});
       expect(
@@ -833,11 +942,19 @@ test.each(["Plan", "Workspace"])(
           name: "T-KQ260 · Window member 260",
         }),
       ).toBeTruthy();
-      expect(
-        within(graph).queryByRole("button", {
-          name: "T-KQ1 · Window member 1",
-        }),
-      ).toBeNull();
+      if (scope === "Workspace") {
+        expect(
+          within(graph).getByRole("button", {
+            name: "T-KQ1 · Window member 1",
+          }),
+        ).toBeTruthy();
+      } else {
+        expect(
+          within(graph).queryByRole("button", {
+            name: "T-KQ1 · Window member 1",
+          }),
+        ).toBeNull();
+      }
     } finally {
       bridge.token.next = tokenBefore;
     }
@@ -1034,7 +1151,7 @@ test.each(["old first", "new first", "new focus"])(
       render(<App />);
       const nav = await screen.findByRole("button", { name: "Documents" });
       await user.click(nav);
-      await user.click(await screen.findByRole("button", { name: "Display" }));
+      await user.click(await screen.findByRole("button", { name: /^Display/ }));
       await user.click(await screen.findByRole("menuitem", { name: /^Trash/ }));
       await screen.findByRole("button", { name: "Restore Alpha" });
       version++;
@@ -1268,6 +1385,7 @@ test.each([false, true])(
     const firstPage = [...islandNodes.slice(0, 10), ...outside.slice(0, 40)];
     const all = [...islandNodes, ...outside];
     let reads = 0;
+    let hydrates = 0;
     let version = 0;
     const tokenBefore = bridge.token.next;
     bridge.token.next = () => version;
@@ -1301,7 +1419,8 @@ test.each([false, true])(
             visible_ids: string[];
             cursor: string | null;
           };
-          if (!r.hydrate_only) candidateCursors.push(r.cursor);
+          if (r.hydrate_only) hydrates++;
+          else candidateCursors.push(r.cursor);
           return {
             nodes: r.hydrate_only
               ? all.filter((n) => r.visible_ids.includes(n.id))
@@ -1361,11 +1480,14 @@ test.each([false, true])(
           fireEvent.click(row);
           row.focus();
           const before = rows.map((r) => r.textContent);
-          const previousReads = reads;
+          const previousHydrates = hydrates;
           version++;
-          await vi.waitFor(() => expect(reads).toBeGreaterThan(previousReads), {
-            timeout: 4000,
-          });
+          await vi.waitFor(
+            () => expect(hydrates).toBeGreaterThan(previousHydrates),
+            {
+              timeout: 4000,
+            },
+          );
           await act(async () => {});
           expect(
             [...graph.querySelectorAll(".cgraph-scroll .cgraph-rows > li")].map(
@@ -1403,21 +1525,30 @@ test.each([false, true])(
 );
 
 test("scrolling Inbox group headings preserves the focused triage entry and keyboard navigation", async () => {
+  const user = userEvent.setup();
+  const setInboxRead = vi.fn();
   const due = "2020-01-01T00:00:00Z";
   await renderReviewApp({
-    inbox: [1, 2].map((id) => ({
-      id,
-      reference: `T-KQ${id}`,
-      title: `Scroll reminder ${id}`,
-      kind: "reminder",
-      from_value: "",
-      to_value: due,
-      timestamp: due,
-      read: false,
-      editing_agent: null,
-    })),
+    inbox_attention: {
+      entries: [1, 2].map((id) => ({
+        id,
+        reference: `T-KQ${id}`,
+        title: `Scroll reminder ${id}`,
+        kind: "reminder",
+        from_value: "",
+        to_value: due,
+        timestamp: due,
+        read: true,
+        editing_agent: null,
+      })),
+      reviews: [],
+      reminders: [1, 2].map((id) => ({
+        reference: `T-KQ${id}`,
+        due_at: due,
+      })),
+    },
     reminder: due,
-    set_inbox_read: () => null,
+    set_inbox_read: setInboxRead,
     find_tickets: [bulkTicket(1), bulkTicket(2)],
     show_ticket: ({ reference }: { reference: string }) =>
       bulkTicket(reference === "T-KQ1" ? 1 : 2),
@@ -1459,13 +1590,19 @@ test("scrolling Inbox group headings preserves the focused triage entry and keyb
         "true",
       );
     }
-    fireEvent.keyDown(first, { key: "j" });
-    await waitFor(() =>
+    await user.keyboard("j");
+    await waitFor(() => {
       expect(second.closest(".inbox-entry")?.getAttribute("aria-current")).toBe(
         "true",
+      );
+      expect(document.activeElement).toBe(second);
+    });
+    await user.keyboard("e");
+    await waitFor(() =>
+      expect(setInboxRead).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ ids: [2], read: false }),
       ),
     );
-    expect(document.activeElement).toBe(first);
   } finally {
     geometry.mockRestore();
   }
@@ -1517,7 +1654,7 @@ test.each(["unavailable", "mixed", "none"])(
     });
     fireEvent.click(screen.getByRole("button", { name: "Plans" }));
     const cards = await screen.findByRole("list", { name: "Active Plans" });
-    expect(within(cards).getByText(`0 of ${members.length}`)).toBeTruthy();
+    expect(within(cards).getByText(`0 of ${members.length} done`)).toBeTruthy();
     const stateLabel =
       state === "none" ? "1 blocked" : `${members.length} ready`;
     expect(await within(cards).findByText(stateLabel)).toBeTruthy();

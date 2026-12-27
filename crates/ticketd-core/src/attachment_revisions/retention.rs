@@ -16,7 +16,7 @@ pub(super) fn age_expiry(
     revision: &AttachmentRevision,
     now: DateTime<Utc>,
 ) -> Option<DateTime<Utc>> {
-    if revision.current || revision.label.is_some() {
+    if revision.current || revision.label.is_some() || revision.pinned {
         return None;
     }
     DateTime::parse_from_rfc3339(revision.replaced_at.as_deref()?)
@@ -74,11 +74,12 @@ pub(crate) fn clear_current(
     attachment_id: &str,
     revision_id: &str,
 ) -> Result<(), Error> {
-    connection.execute(
-        "UPDATE attachment_revisions SET replaced_at = NULL, expired_at = NULL
-         WHERE attachment_id = ?1 AND id = ?2 AND (replaced_at IS NOT NULL OR expired_at IS NOT NULL)",
-        params![attachment_id, revision_id],
-    )?;
+    connection
+        .prepare_cached(
+            "UPDATE attachment_revisions SET replaced_at = NULL, expired_at = NULL
+             WHERE attachment_id = ?1 AND id = ?2 AND (replaced_at IS NOT NULL OR expired_at IS NOT NULL)",
+        )?
+        .execute(params![attachment_id, revision_id])?;
     Ok(())
 }
 
@@ -119,16 +120,25 @@ pub(crate) fn mark_file(
     }
     let expired_at = now.to_rfc3339_opts(SecondsFormat::Millis, true);
     let automatic = history(connection, file)?.into_iter().filter(|revision| {
-        !revision.entry.current && revision.entry.label.is_none() && !revision.expired()
+        !revision.entry.current
+            && revision.entry.label.is_none()
+            && !revision.entry.pinned
+            && !revision.expired()
     });
+    let mut preview_expired = false;
     for (index, revision) in automatic.enumerate() {
         if age_expiry(&revision.entry, now).is_some() || index >= AUTOMATIC_LIMIT {
-            connection.execute(
+            let updated = connection.execute(
                 "UPDATE attachment_revisions SET expired_at = ?3
                  WHERE attachment_id = ?1 AND id = ?2 AND expired_at IS NULL",
                 params![file.id, revision.entry.id, expired_at],
             )?;
+            preview_expired |= updated != 0
+                && crate::attachment_previews::is_live_html_name(&revision.entry.filename);
         }
+    }
+    if preview_expired {
+        crate::attachment_previews::authorization::drain_delivery(connection)?;
     }
     Ok(())
 }

@@ -11,8 +11,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::{Connection, OptionalExtension, ToSql, params, types::ValueRef};
 use saphyr::{LoadableYamlNode, Scalar, Yaml};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use crate::DiscussionAnchor;
 use crate::harnesses::{HARNESS_DESCRIPTORS, UnattendedSupport, descriptor};
 use crate::provenance::{self, OriginChannel};
 use crate::{
@@ -27,6 +29,7 @@ use crate::{
     },
 };
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The record kinds that each have their own sync file, in an order that applies a
 /// relationship's target before its owner where the kinds allow it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -35,6 +38,8 @@ pub enum SyncKind {
     TicketTagLayout,
     TicketTagAppearance,
     AttachmentTags,
+    /// Before the records that can link to an Artifact.
+    Artifact,
     Project,
     Document,
     WorkspaceInstructions,
@@ -43,14 +48,17 @@ pub enum SyncKind {
     /// Before Automations, whose steps name agents.
     AutomationAgent,
     Automation,
+    AgentMemory,
     RecordOrigin,
+    Discussion,
 }
 
 impl SyncKind {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 14] = [
         Self::TicketTagLayout,
         Self::TicketTagAppearance,
         Self::AttachmentTags,
+        Self::Artifact,
         Self::Project,
         Self::Document,
         Self::WorkspaceInstructions,
@@ -58,7 +66,9 @@ impl SyncKind {
         Self::Ticket,
         Self::AutomationAgent,
         Self::Automation,
+        Self::AgentMemory,
         Self::RecordOrigin,
+        Self::Discussion,
     ];
 
     /// The kind as a file's `kind` field and the sync tables spell it.
@@ -68,13 +78,16 @@ impl SyncKind {
             Self::TicketTagLayout => "ticket_tag_layout",
             Self::TicketTagAppearance => "ticket_tag_appearance",
             Self::AttachmentTags => "attachment_tags",
+            Self::Artifact => "artifact",
             Self::Document => "document",
             Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plan",
             Self::Ticket => "ticket",
             Self::AutomationAgent => "automation_agent",
             Self::Automation => "automation",
+            Self::AgentMemory => "agent_memory",
             Self::RecordOrigin => "record_origin",
+            Self::Discussion => "discussion",
         }
     }
 
@@ -89,13 +102,16 @@ impl SyncKind {
             Self::TicketTagLayout => "ticket_tag_layouts",
             Self::TicketTagAppearance => "ticket_tag_appearances",
             Self::AttachmentTags => "attachment_tags",
+            Self::Artifact => "artifacts",
             Self::Document => "documents",
             Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plans",
             Self::Ticket => "tickets",
             Self::AutomationAgent => "automation_agents",
             Self::Automation => "automations",
+            Self::AgentMemory => "agent_memories",
             Self::RecordOrigin => "record_origins",
+            Self::Discussion => "discussions",
         }
     }
 
@@ -132,10 +148,24 @@ const FILE_FORMAT_WITH_PLAN_RECORDS: i64 = 10;
 // Desktops that can read Plan records must still leave Project instruction records alone.
 const FILE_FORMAT_WITH_PROJECT_INSTRUCTIONS: i64 = 11;
 const FILE_FORMAT_WITH_EVIDENCE_VERSIONS: i64 = 12;
+/// An Automation agent file that carries the saved Agent's profile.
+const FILE_FORMAT_WITH_AGENT_PROFILE: i64 = 13;
+/// An Agent memory file. A desktop that does not know the kind never lists its folder.
+const FILE_FORMAT_WITH_AGENT_MEMORY: i64 = 14;
+const FILE_FORMAT_WITH_AGENT_ADVISERS: i64 = 15;
+/// Discussion files with their comment and outcome sections. Once released, a new kind
+/// of discussion source, outcome or section needs a higher number.
+const FILE_FORMAT_WITH_DISCUSSIONS: i64 = 16;
+/// Artifact files. Older desktops must leave an Artifact's history alone.
+const FILE_FORMAT_WITH_ARTIFACTS: i64 = 17;
+/// A discussion on an Artifact, or with an Artifact as an outcome. A ticketd that reads
+/// other discussions must leave these alone.
+const FILE_FORMAT_WITH_ARTIFACT_DISCUSSIONS: i64 = 18;
 /// The highest format this version reads. A file that says a higher number
 /// is left alone until this desktop runs a ticketd that reads it.
-const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_EVIDENCE_VERSIONS;
+const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_ARTIFACT_DISCUSSIONS;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The records kept as sections of their ticket's file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -144,6 +174,21 @@ pub enum SyncPartKind {
     Evidence,
     /// An automatic Plan event; only a Plan's file has them.
     PlanEvent,
+    /// A comment or reply; only a discussion's file has them.
+    Comment,
+    /// What a discussion's conclusion became; only a discussion's file has them.
+    Outcome,
+    /// One immutable version of an Artifact; only an Artifact's file has them.
+    ArtifactVersion,
+    /// One choice between competing versions; only an Artifact's file has them.
+    ArtifactChoice,
+    /// One acceptance of an exact version; only an Artifact's file has them.
+    ArtifactAcceptance,
+    /// A confirmation that grouped older Files into the Artifact, its undo, or an undo
+    /// that later work overrode; only an Artifact's file has them.
+    ArtifactGrouping,
+    /// One release of a version's contents; only an Artifact's file has them.
+    ArtifactRelease,
 }
 
 impl SyncPartKind {
@@ -152,10 +197,18 @@ impl SyncPartKind {
             Self::Activity => "activity",
             Self::Evidence => "evidence",
             Self::PlanEvent => "plan_event",
+            Self::Comment => "comment",
+            Self::Outcome => "outcome",
+            Self::ArtifactVersion => "artifact_version",
+            Self::ArtifactChoice => "artifact_choice",
+            Self::ArtifactAcceptance => "artifact_acceptance",
+            Self::ArtifactGrouping => "artifact_grouping",
+            Self::ArtifactRelease => "artifact_release",
         }
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// One field of a sync file. An absent field, an empty set and a false flag mean the same.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -169,7 +222,8 @@ pub enum SyncValue {
 
 type Fields = BTreeMap<String, SyncValue>;
 
-/// An Activity, Implementation evidence or Plan event section of a ticket's or Plan's file.
+/// A section of a record's file: an Activity, Implementation evidence or Plan event of a
+/// ticket or Plan, or a comment of a discussion.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncPart {
     pub kind: SyncPartKind,
@@ -184,6 +238,12 @@ impl SyncPart {
             SyncPartKind::Activity => "reported_at",
             SyncPartKind::Evidence => "created_at",
             SyncPartKind::PlanEvent => "occurred_at",
+            SyncPartKind::Comment | SyncPartKind::Outcome => "created_at",
+            SyncPartKind::ArtifactVersion
+            | SyncPartKind::ArtifactChoice
+            | SyncPartKind::ArtifactAcceptance
+            | SyncPartKind::ArtifactGrouping
+            | SyncPartKind::ArtifactRelease => "created_at",
         };
         (self.kind, text(&self.fields, time).unwrap_or(""), &self.id)
     }
@@ -423,6 +483,68 @@ fn read_guide_selection(c: &Connection) -> Result<Option<String>, Error> {
         })?,
     )
 }
+const ARTIFACT: &[Field] = &[
+    ("title", Type::Name, true),
+    ("summary", Type::Text, false),
+    (
+        "type",
+        Type::Choice(&[
+            "design",
+            "image",
+            "video",
+            "audio",
+            "presentation",
+            "spreadsheet",
+            "file",
+        ]),
+        true,
+    ),
+    ("origin", Type::Text, true),
+    ("alternative_of", Type::Id, false),
+    ("tags", Type::Tags, false),
+    ("links", Type::Texts, false),
+    ("archived", Type::Flag, false),
+    ("favorite", Type::Flag, false),
+];
+const ARTIFACT_VERSION: &[Field] = &[
+    ("number", Type::Count, true),
+    ("predecessor", Type::Id, false),
+    ("starting_version", Type::Id, false),
+    ("restored_from", Type::Id, false),
+    ("kept_aside", Type::Flag, false),
+    ("created_at", Type::Time, true),
+    ("primary", Type::Name, true),
+    ("origin", Type::Text, true),
+    ("members", Type::Text, true),
+    ("note", Type::Text, false),
+];
+const ARTIFACT_CHOICE: &[Field] = &[
+    ("chosen", Type::Id, true),
+    ("contenders", Type::Ids, true),
+    ("seen", Type::Ids, false),
+    ("created_at", Type::Time, true),
+    ("origin", Type::Text, true),
+];
+const ARTIFACT_ACCEPTANCE: &[Field] = &[
+    ("version", Type::Id, true),
+    ("created_at", Type::Time, true),
+    ("origin", Type::Text, true),
+];
+const ARTIFACT_GROUPING: &[Field] = &[
+    ("fact", Type::Choice(&["item", "undo", "kept"]), true),
+    ("grouping", Type::Id, true),
+    ("proposal", Type::Text, false),
+    ("title", Type::Text, false),
+    ("created", Type::Text, false),
+    ("undo", Type::Id, false),
+    ("created_at", Type::Time, true),
+    ("origin", Type::Text, false),
+];
+const ARTIFACT_RELEASE: &[Field] = &[
+    ("version", Type::Id, true),
+    ("created_at", Type::Time, true),
+    ("origin", Type::Text, true),
+];
 const PLAN: &[Field] = &[
     ("name", Type::Name, true),
     ("archived", Type::Flag, false),
@@ -436,6 +558,17 @@ const DOCUMENT_PLAN_UPDATE: &[Field] = &[("origin_plan_update", Type::Id, false)
 const PROJECT: &[Field] = &[("name", Type::Name, true)];
 const PROJECT_ARCHIVE: &[Field] = &[("archived", Type::Flag, false)];
 const PROJECT_INSTRUCTIONS: &[Field] = &[(PROJECT_GUIDE_FIELD, Type::ProjectGuide, false)];
+/// The text after the header is what the Agent remembers; a forgotten memory has none.
+/// `alternatives` holds the competing versions of one changed on two desktops.
+const AGENT_MEMORY: &[Field] = &[
+    ("agent", Type::Id, true),
+    ("project", Type::Id, false),
+    ("all_projects", Type::Flag, false),
+    ("source", Type::Text, false),
+    ("created_at", Type::Time, true),
+    ("forgotten", Type::Flag, false),
+    ("alternatives", Type::Texts, false),
+];
 /// The text after the header is the agent's instructions.
 const AUTOMATION_AGENT: &[Field] = &[
     ("name", Type::Text, false),
@@ -453,6 +586,17 @@ const AUTOMATION_AGENT: &[Field] = &[
     ("use_web", Type::Flag, false),
     ("trashed", Type::Flag, false),
 ];
+/// The saved Agent's profile, from format 13. An absent field is an empty one.
+const AGENT_PROFILE: &[Field] = &[
+    ("handle", Type::Text, false),
+    ("avatar", Type::Text, false),
+    ("description", Type::Text, false),
+    ("preferences", Type::Text, false),
+    ("chat_harness", Type::Text, false),
+    ("chat_model", Type::Text, false),
+];
+/// Who the Agent may ask for advice, from format 15.
+const AGENT_ADVISERS: &[Field] = &[("advisers", Type::Texts, false)];
 /// The text after the header is the trigger, conditions and steps: one block of
 /// JSON, because steps nest and a header does not. It is one field, so it merges
 /// and goes to review as a whole.
@@ -507,6 +651,71 @@ const PLAN_EVENT: &[Field] = &[
     ("agent", Type::Text, false),
 ];
 
+/// The whole record or passage is one field, so competing relocations are one review.
+/// `pinned` and `original_pin` place it in a File. They are carried as stored: a new
+/// kind of location needs nothing here.
+const DISCUSSION: &[Field] = &[
+    (
+        "source_kind",
+        Type::Choice(&[
+            "document",
+            "ticket",
+            "ticket_update",
+            "attachment",
+            "plan",
+            "artifact",
+        ]),
+        true,
+    ),
+    // A GUID, or `<ticket GUID>/<Activity GUID>` for one update.
+    ("source", Type::Text, true),
+    ("anchor", Type::Text, false),
+    ("pinned", Type::Text, false),
+    ("original_pin", Type::Text, false),
+    ("resolved_at", Type::Time, false),
+    ("created_at", Type::Time, true),
+    ("updated_at", Type::Time, true),
+];
+const COMMENT: &[Field] = &[
+    ("parent", Type::Id, false),
+    // Absent for an ordinary comment.
+    ("kind", Type::Text, false),
+    ("created_at", Type::Time, true),
+    ("updated_at", Type::Time, true),
+    ("agent", Type::Text, false),
+];
+
+/// The text after the header is the passage the conclusion was drawn from. The section
+/// GUID is made from `action`, which an outcome is recorded under and need not be one.
+const OUTCOME: &[Field] = &[
+    ("action", Type::Name, true),
+    (
+        "kind",
+        Type::Choice(&["ticket", "document", "implementation", "artifact"]),
+        true,
+    ),
+    ("target", Type::Name, true),
+    ("created_at", Type::Time, true),
+    ("agent", Type::Text, false),
+    ("revision", Type::Text, false),
+    ("partial", Type::Flag, false),
+];
+
+/// The last part of a folder's path, or all of it where it has only one.
+fn folder_name(path: &str) -> String {
+    std::path::Path::new(path).file_name().map_or_else(
+        || path.to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+fn outcome_section_id(action: &str) -> String {
+    let digest = Sha256::digest(action.as_bytes());
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    Uuid::from_bytes(bytes).to_string()
+}
+
 /// A header with what follows it: a record, or a section of a ticket's file.
 #[derive(Clone, Copy)]
 enum Block {
@@ -527,6 +736,7 @@ impl Block {
 fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + Clone, bool) {
     let (fields, has_body): (&[Field], bool) = match block {
         Block::Record(SyncKind::Ticket) => (TICKET, true),
+        Block::Record(SyncKind::Artifact) => (ARTIFACT, false),
         Block::Record(SyncKind::Document) if format >= FILE_FORMAT_WITH_DOCUMENT_SUMMARY => {
             (DOCUMENT_WITH_SUMMARY, true)
         }
@@ -539,10 +749,19 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         Block::Record(SyncKind::Project) => (PROJECT, false),
         Block::Record(SyncKind::AutomationAgent) => (AUTOMATION_AGENT, true),
         Block::Record(SyncKind::Automation) => (AUTOMATION, true),
+        Block::Record(SyncKind::AgentMemory) => (AGENT_MEMORY, true),
         Block::Record(SyncKind::RecordOrigin) => (RECORD_ORIGIN, false),
         Block::Part(SyncPartKind::Activity) => (ACTIVITY, true),
         Block::Part(SyncPartKind::Evidence) => (EVIDENCE, false),
         Block::Part(SyncPartKind::PlanEvent) => (PLAN_EVENT, false),
+        Block::Record(SyncKind::Discussion) => (DISCUSSION, false),
+        Block::Part(SyncPartKind::Comment) => (COMMENT, true),
+        Block::Part(SyncPartKind::Outcome) => (OUTCOME, true),
+        Block::Part(SyncPartKind::ArtifactVersion) => (ARTIFACT_VERSION, false),
+        Block::Part(SyncPartKind::ArtifactChoice) => (ARTIFACT_CHOICE, false),
+        Block::Part(SyncPartKind::ArtifactAcceptance) => (ARTIFACT_ACCEPTANCE, false),
+        Block::Part(SyncPartKind::ArtifactGrouping) => (ARTIFACT_GROUPING, false),
+        Block::Part(SyncPartKind::ArtifactRelease) => (ARTIFACT_RELEASE, false),
     };
     let versioned_fields = match block {
         Block::Record(SyncKind::Ticket) if format < FILE_FORMAT_WITH_TYPED_SOURCE => {
@@ -592,9 +811,23 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         }
         _ => &[],
     };
+    let agent_profile = match block {
+        Block::Record(SyncKind::AutomationAgent) if format >= FILE_FORMAT_WITH_AGENT_PROFILE => {
+            AGENT_PROFILE
+        }
+        _ => &[],
+    };
+    let agent_advisers = match block {
+        Block::Record(SyncKind::AutomationAgent) if format >= FILE_FORMAT_WITH_AGENT_ADVISERS => {
+            AGENT_ADVISERS
+        }
+        _ => &[],
+    };
     (
         fields
             .iter()
+            .chain(agent_profile)
+            .chain(agent_advisers)
             .chain(versioned_fields)
             .chain(presentation)
             .chain(project_instructions)
@@ -1001,6 +1234,7 @@ fn write_block(
         }
         Block::Record(SyncKind::Document) if grouped => FILE_FORMAT_WITH_SCOPED_TAGS,
         Block::Record(SyncKind::Project) => FILE_FORMAT_WITH_PROJECT_ARCHIVE,
+        Block::Record(SyncKind::Artifact) => FILE_FORMAT_WITH_ARTIFACTS,
         // A released ticketd rejects a glyph outside its five as a mistake and replaces the file,
         // even one that reads format 8; only a number it does not read makes it leave the file
         // alone. The format follows the icon, so a legacy glyph, an image or no icon returns to
@@ -1021,6 +1255,21 @@ fn write_block(
         }
         Block::Record(SyncKind::Document) if fields.contains_key("summary") => {
             FILE_FORMAT_WITH_DOCUMENT_SUMMARY
+        }
+        Block::Record(SyncKind::AutomationAgent) if fields.contains_key("advisers") => {
+            FILE_FORMAT_WITH_AGENT_ADVISERS
+        }
+        Block::Record(SyncKind::AutomationAgent)
+            if AGENT_PROFILE
+                .iter()
+                .any(|(name, ..)| fields.contains_key(*name)) =>
+        {
+            FILE_FORMAT_WITH_AGENT_PROFILE
+        }
+        Block::Record(SyncKind::AgentMemory) => FILE_FORMAT_WITH_AGENT_MEMORY,
+        Block::Record(SyncKind::Discussion)
+        | Block::Part(SyncPartKind::Comment | SyncPartKind::Outcome) => {
+            FILE_FORMAT_WITH_DISCUSSIONS
         }
         _ => 1,
     }
@@ -1270,6 +1519,27 @@ fn blocks(file: &str) -> Result<Vec<(Option<SyncPartKind>, String)>, Error> {
             "<!-- ticketd:plan_event -->" => {
                 blocks.push((Some(SyncPartKind::PlanEvent), String::new()));
             }
+            "<!-- ticketd:comment -->" => {
+                blocks.push((Some(SyncPartKind::Comment), String::new()));
+            }
+            "<!-- ticketd:outcome -->" => {
+                blocks.push((Some(SyncPartKind::Outcome), String::new()));
+            }
+            "<!-- ticketd:artifact_version -->" => {
+                blocks.push((Some(SyncPartKind::ArtifactVersion), String::new()));
+            }
+            "<!-- ticketd:artifact_acceptance -->" => {
+                blocks.push((Some(SyncPartKind::ArtifactAcceptance), String::new()));
+            }
+            "<!-- ticketd:artifact_grouping -->" => {
+                blocks.push((Some(SyncPartKind::ArtifactGrouping), String::new()));
+            }
+            "<!-- ticketd:artifact_release -->" => {
+                blocks.push((Some(SyncPartKind::ArtifactRelease), String::new()));
+            }
+            "<!-- ticketd:artifact_choice -->" => {
+                blocks.push((Some(SyncPartKind::ArtifactChoice), String::new()));
+            }
             marker if marker.starts_with("<!-- ticketd:") => {
                 return Err(bad(format!(
                     "unknown section marker '{marker}'; a text line that starts this way is written with a leading backslash"
@@ -1393,6 +1663,15 @@ impl SyncRecord {
         format!("{}/{}.md", self.kind.table(), self.id)
     }
 
+    fn discusses_an_artifact(&self) -> bool {
+        self.kind == SyncKind::Discussion
+            && (text(&self.fields, "source_kind") == Some("artifact")
+                || self.parts.iter().any(|part| {
+                    part.kind == SyncPartKind::Outcome
+                        && text(&part.fields, "kind") == Some("artifact")
+                }))
+    }
+
     /// The record's file text. The same record always gives the same bytes.
     pub fn to_markdown(&self) -> String {
         self.to_text(&Labels::new())
@@ -1409,6 +1688,8 @@ impl SyncRecord {
             FILE_FORMAT_WITH_EVIDENCE_VERSIONS
         } else if self.kind == SyncKind::Plan && !self.parts.is_empty() {
             FILE_FORMAT_WITH_PLAN_RECORDS
+        } else if self.discusses_an_artifact() {
+            FILE_FORMAT_WITH_ARTIFACT_DISCUSSIONS
         } else {
             1
         };
@@ -1433,8 +1714,11 @@ impl SyncRecord {
             SyncKind::TicketTagLayout => "Ticket tag groups".into(),
             SyncKind::TicketTagAppearance => field("name").to_owned(),
             SyncKind::AttachmentTags => self.id.clone(),
+            SyncKind::AgentMemory => format!("Agent memory {}", self.id),
+            SyncKind::Artifact => field("title").to_owned(),
             SyncKind::RecordOrigin => format!("{} origin ({})", field("record_kind"), self.id),
             SyncKind::WorkspaceInstructions => "Workflow guide".to_owned(),
+            SyncKind::Discussion => format!("Discussion {}", self.id),
             SyncKind::Plan
             | SyncKind::Project
             | SyncKind::AutomationAgent
@@ -1489,6 +1773,12 @@ impl SyncRecord {
                         }
                         Some(_) => return Err(bad("field 'format' must be a whole number")),
                     };
+                    if kind == SyncKind::Discussion && format < FILE_FORMAT_WITH_DISCUSSIONS {
+                        return Err(bad("discussion requires format 16 or later"));
+                    }
+                    if kind == SyncKind::Artifact && format < FILE_FORMAT_WITH_ARTIFACTS {
+                        return Err(bad("artifact requires format 17 or later"));
+                    }
                     if kind == SyncKind::WorkspaceInstructions
                         && format < FILE_FORMAT_WITH_DOCUMENT_ROLE
                     {
@@ -1556,6 +1846,53 @@ impl SyncRecord {
         Ok((record, legacy_github_id))
     }
 
+    fn validate_discussion(&self) -> Result<(), Error> {
+        let source = text(&self.fields, "source").unwrap_or("");
+        let named = if text(&self.fields, "source_kind") == Some("ticket_update") {
+            source
+                .split_once('/')
+                .is_some_and(|(ticket, activity)| is_guid(ticket) && is_guid(activity))
+        } else {
+            is_guid(source)
+        };
+        if !named {
+            return Err(bad("field 'source' does not name a record of its kind"));
+        }
+        if let Some(anchor) = text(&self.fields, "anchor") {
+            serde_json::from_str::<DiscussionAnchor>(anchor)
+                .map_err(|error| bad(format!("field 'anchor' is not a passage: {error}")))?;
+        }
+        let (pinned, original) = (
+            text(&self.fields, "pinned"),
+            text(&self.fields, "original_pin"),
+        );
+        if pinned.is_some() != original.is_some() {
+            return Err(bad("'pinned' and 'original_pin' go together"));
+        }
+        for pin in [pinned, original].into_iter().flatten() {
+            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(pin)
+                .map_err(|error| bad(format!("a File location is not an object: {error}")))?;
+        }
+        Ok(())
+    }
+
+    /// A comment has text and answers only a comment of its own discussion.
+    fn validate_comment(&self, part: &SyncPart) -> Result<(), Error> {
+        if text(&part.fields, "body").unwrap_or("").trim().is_empty() {
+            return Err(bad(format!("comment '{}' has no text", part.id)));
+        }
+        let parent = text(&part.fields, "parent");
+        if parent.is_some_and(|parent| {
+            parent == part.id || !self.parts.iter().any(|other| other.id == parent)
+        }) {
+            return Err(bad(format!(
+                "comment '{}' answers a comment this discussion does not have",
+                part.id
+            )));
+        }
+        Ok(())
+    }
+
     /// Enforce current command policy before accepting or applying a snapshot.
     /// Parsing also reads historical merge bases, which must keep their original values.
     pub(crate) fn validate_agent_command_policy(&self) -> Result<(), Error> {
@@ -1615,10 +1952,16 @@ impl SyncRecord {
                     matches!(self.kind, SyncKind::Ticket | SyncKind::Plan)
                 }
                 SyncPartKind::PlanEvent => self.kind == SyncKind::Plan,
+                SyncPartKind::Comment | SyncPartKind::Outcome => self.kind == SyncKind::Discussion,
+                SyncPartKind::ArtifactVersion
+                | SyncPartKind::ArtifactChoice
+                | SyncPartKind::ArtifactAcceptance
+                | SyncPartKind::ArtifactGrouping
+                | SyncPartKind::ArtifactRelease => self.kind == SyncKind::Artifact,
             };
             if !allowed {
                 return Err(bad(
-                    "only a ticket or a Plan has Activity and evidence sections, and only a Plan has event sections",
+                    "only a ticket or a Plan has Activity and evidence sections, only a Plan has event sections, and only a discussion has comment and outcome sections",
                 ));
             }
             validate(
@@ -1641,9 +1984,18 @@ impl SyncRecord {
             if part.kind == SyncPartKind::PlanEvent {
                 validate_plan_event(part)?;
             }
+            if part.kind == SyncPartKind::Comment {
+                self.validate_comment(part)?;
+            }
+        }
+        if self.kind == SyncKind::Discussion {
+            self.validate_discussion()?;
         }
         if ticket_tags::is_vocabulary(self.kind) {
             ticket_tags::validate(self)?;
+        }
+        if self.kind == SyncKind::Artifact {
+            crate::sync::artifacts::validate(self)?;
         }
         if self.kind == SyncKind::RecordOrigin {
             provenance::validate_sync_record(self)?;
@@ -1866,6 +2218,9 @@ fn read_record(c: &Connection, kind: SyncKind, id: &str) -> Result<Option<SyncRe
     if kind == SyncKind::AttachmentTags {
         return ticket_tags::read_attachment(c, id);
     }
+    if kind == SyncKind::Artifact {
+        return crate::sync::artifacts::read(c, id);
+    }
     let mut record = read_record_before_source_presentation(c, kind, id)?;
     if let Some(record) = &mut record {
         for part in &mut record.parts {
@@ -1906,6 +2261,17 @@ fn part_table(record: SyncKind, part: SyncPartKind) -> (&'static str, &'static s
         (true, SyncPartKind::Evidence) => ("plan_evidence", "plan_id"),
         // Only a Plan's file has events; validation rejects them anywhere else.
         (_, SyncPartKind::PlanEvent) => ("plan_events", "plan_id"),
+        (_, SyncPartKind::Comment) => ("discussion_entries", "discussion_id"),
+        (_, SyncPartKind::Outcome) => ("discussion_outcomes", "discussion_id"),
+        (_, SyncPartKind::ArtifactVersion) => ("artifact_versions", "artifact_id"),
+        (_, SyncPartKind::ArtifactChoice) => ("artifact_choices", "artifact_id"),
+        (_, SyncPartKind::ArtifactGrouping) => ("artifact_grouping_items", "artifact_id"),
+        // An acceptance belongs to its version, which belongs to the Artifact.
+        (_, SyncPartKind::ArtifactAcceptance) => (
+            "artifact_acceptances",
+            "(SELECT artifact_id FROM artifact_versions v WHERE v.id = version_id)",
+        ),
+        (_, SyncPartKind::ArtifactRelease) => ("artifact_releases", "artifact_id"),
     }
 }
 
@@ -2122,7 +2488,10 @@ fn read_record_before_source_presentation(
         "SELECT due_at FROM ticket_reminders WHERE ticket_id = ?1 AND person = '{LOCAL_PERSON}'"
     );
     let queries: &[(&str, &[&str])] = match kind {
-        SyncKind::TicketTagLayout | SyncKind::TicketTagAppearance | SyncKind::AttachmentTags => {
+        SyncKind::TicketTagLayout
+        | SyncKind::TicketTagAppearance
+        | SyncKind::AttachmentTags
+        | SyncKind::Artifact => {
             return Ok(None);
         }
         SyncKind::Project => &[(
@@ -2164,8 +2533,12 @@ fn read_record_before_source_presentation(
             "SELECT name, purpose, archived, spec_document_id FROM plans WHERE id = ?1",
             &["name", "body", "archived", "spec"],
         )],
+        SyncKind::AgentMemory => &[(
+            "SELECT agent_id, project_id, all_projects, source, created_at, forgotten, text FROM agent_memories WHERE id = ?1",
+            &["agent", "project", "all_projects", "source", "created_at", "forgotten", "body"],
+        )],
         SyncKind::AutomationAgent => &[(
-            "SELECT name, harness, model, CAST(turn_limit AS TEXT), CAST(time_limit_minutes AS TEXT), read_files, edit_files, run_commands, any_command, allowed_commands, use_web, instructions, trashed FROM automation_agents WHERE id = ?1",
+            "SELECT name, harness, model, CAST(turn_limit AS TEXT), CAST(time_limit_minutes AS TEXT), read_files, edit_files, run_commands, any_command, allowed_commands, use_web, instructions, trashed, NULLIF(handle, ''), NULLIF(avatar, ''), NULLIF(description, ''), NULLIF(preferences, ''), chat_harness, chat_model, NULLIF(advisers, '[]') FROM automation_agents WHERE id = ?1",
             &[
                 "name",
                 "harness",
@@ -2180,11 +2553,31 @@ fn read_record_before_source_presentation(
                 "use_web",
                 "body",
                 "trashed",
+                "handle",
+                "avatar",
+                "description",
+                "preferences",
+                "chat_harness",
+                "chat_model",
+                "advisers",
             ],
         )],
         SyncKind::Automation => &[(
             "SELECT name, definition, trashed FROM automations WHERE id = ?1",
             &["name", "body", "trashed"],
+        )],
+        SyncKind::Discussion => &[(
+            "SELECT source_kind, source_id, CASE WHEN quote IS NOT NULL THEN json_object('quote', quote, 'original_quote', original_quote, 'prefix', prefix, 'suffix', suffix, 'position', position, 'revision', revision) END, a.pinned, a.original, resolved_at, created_at, updated_at FROM discussions LEFT JOIN discussion_file_anchors a ON a.discussion_id = discussions.id WHERE id = ?1",
+            &[
+                "source_kind",
+                "source",
+                "anchor",
+                "pinned",
+                "original_pin",
+                "resolved_at",
+                "created_at",
+                "updated_at",
+            ],
         )],
         SyncKind::Ticket => &[
             (
@@ -2229,8 +2622,20 @@ fn read_record_before_source_presentation(
             }
         }
     }
-    // The two columns stored as JSON are written for a reader.
+    // The columns stored as JSON are written for a reader.
     match kind {
+        SyncKind::AgentMemory => {
+            let stored: String = c.query_row(
+                "SELECT alternatives FROM agent_memories WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )?;
+            let alternatives: BTreeSet<String> = serde_json::from_str(&stored)
+                .map_err(|error| Error::SyncFile(error.to_string()))?;
+            if !alternatives.is_empty() {
+                fields.insert("alternatives".into(), SyncValue::Set(alternatives));
+            }
+        }
         SyncKind::AutomationAgent => {
             let commands: BTreeSet<String> =
                 serde_json::from_str(text(&fields, "allowed_commands").unwrap_or("[]"))
@@ -2252,9 +2657,69 @@ fn read_record_before_source_presentation(
         | SyncKind::TicketTagLayout
         | SyncKind::TicketTagAppearance
         | SyncKind::AttachmentTags
-        | SyncKind::RecordOrigin => {}
+        | SyncKind::Artifact
+        | SyncKind::RecordOrigin
+        | SyncKind::Discussion => {}
     }
     let mut parts = Vec::new();
+    if kind == SyncKind::Discussion {
+        // `kind` is left out for an ordinary comment, the column's default.
+        let comments = rows(
+            c,
+            "SELECT id, parent_id, NULLIF(kind, 'comment'), created_at, updated_at, editing_agent, body FROM discussion_entries WHERE discussion_id = ?1",
+            id,
+            &[
+                "id",
+                "parent",
+                "kind",
+                "created_at",
+                "updated_at",
+                "agent",
+                "body",
+            ],
+        )?;
+        for mut fields in comments {
+            if let Some(SyncValue::Text(id)) = fields.remove("id") {
+                parts.push(SyncPart {
+                    kind: SyncPartKind::Comment,
+                    id,
+                    fields,
+                });
+            }
+        }
+        let outcomes = rows(
+            c,
+            "SELECT id, kind, target_id, created_at, editing_agent, revision, NULLIF(partial, 0), quote FROM discussion_outcomes WHERE discussion_id = ?1",
+            id,
+            &[
+                "action",
+                "kind",
+                "target",
+                "created_at",
+                "agent",
+                "revision",
+                "partial",
+                "body",
+            ],
+        )?;
+        for mut fields in outcomes {
+            if text(&fields, "kind") == Some("implementation")
+                && let Some(folder) = text(&fields, "target")
+            {
+                // Where the folder is stays on this desktop, as a Project's does.
+                let name = folder_name(folder);
+                fields.insert("target".into(), SyncValue::Text(name));
+            }
+            if let Some(action) = text(&fields, "action") {
+                parts.push(SyncPart {
+                    kind: SyncPartKind::Outcome,
+                    id: outcome_section_id(action),
+                    fields,
+                });
+            }
+        }
+        parts.sort_by(|a, b| a.order().cmp(&b.order()));
+    }
     if kind == SyncKind::Ticket {
         let mut statement = c.prepare(
             "SELECT blocker_id || ' ' || created_at FROM dependencies WHERE dependent_id = ?1 AND created_at != ''",
@@ -2532,6 +2997,7 @@ impl Apply<'_> {
     fn create(&self) -> Result<(), Error> {
         let (c, id, fields) = (self.c, &self.record.id, &self.record.fields);
         match self.record.kind {
+            SyncKind::Artifact => {}
             SyncKind::Project => {
                 // The checkout folder is device-local and is chosen on each device.
                 c.execute(
@@ -2591,6 +3057,17 @@ impl Apply<'_> {
                 )?;
             }
             SyncKind::Automation => crate::automations::create_arrived(c, id)?,
+            SyncKind::AgentMemory => {
+                return Err(bad("this record kind must be applied as a whole"));
+            }
+            // No foreign key names the source: a discussion that arrives first is
+            // held, unlisted, until its own record does.
+            SyncKind::Discussion => {
+                c.execute(
+                    "INSERT INTO discussions (id, source_kind, source_id) VALUES (?1, ?2, ?3)",
+                    params![id, text(fields, "source_kind"), text(fields, "source")],
+                )?;
+            }
             SyncKind::TicketTagLayout
             | SyncKind::TicketTagAppearance
             | SyncKind::AttachmentTags
@@ -2637,6 +3114,47 @@ impl Apply<'_> {
         }
         match (record.kind, field) {
             (SyncKind::Ticket, "blocked_since") => self.write_edge_times()?,
+            (SyncKind::Discussion, "source") => put(c, table, "source_id", id, &value)?,
+            (SyncKind::Discussion, "anchor") => {
+                let anchor = value
+                    .map(serde_json::from_str::<DiscussionAnchor>)
+                    .transpose()?;
+                let anchor = anchor.as_ref();
+                c.execute(
+                    "UPDATE discussions SET quote = ?2, original_quote = ?3, prefix = ?4,
+                       suffix = ?5, position = ?6, revision = ?7 WHERE id = ?1",
+                    params![
+                        id,
+                        anchor.map(|a| &a.quote),
+                        anchor.map(|a| &a.original_quote),
+                        anchor.map(|a| &a.prefix),
+                        anchor.map(|a| &a.suffix),
+                        anchor.map(|a| a.position),
+                        anchor.map(|a| &a.revision),
+                    ],
+                )?;
+            }
+            (SyncKind::Discussion, "pinned" | "original_pin") => {
+                // No File is named: a location that arrives first waits with its discussion.
+                if let Some(pin) = value {
+                    let column = if field == "pinned" {
+                        "pinned"
+                    } else {
+                        "original"
+                    };
+                    c.execute(
+                        &format!(
+                            "INSERT INTO discussion_file_anchors (discussion_id, pinned, original)
+                             VALUES (?1, ?2, ?2)
+                             ON CONFLICT(discussion_id) DO UPDATE SET {column} = excluded.{column}"
+                        ),
+                        params![id, pin],
+                    )?;
+                }
+            }
+            (SyncKind::Discussion, "source_kind" | "resolved_at" | "created_at" | "updated_at") => {
+                put(c, table, field, id, &value)?
+            }
             (SyncKind::Ticket, "ref") => {
                 return Err(bad(format!(
                     "ticket {id} has another reference in this Workspace; a reference never changes"
@@ -2672,6 +3190,12 @@ impl Apply<'_> {
                 )?;
             }
             (SyncKind::AutomationAgent, "harness") => put(c, table, field, id, &value)?,
+            (SyncKind::AutomationAgent, "handle" | "avatar" | "description" | "preferences") => {
+                put(c, table, field, id, &value.unwrap_or(""))?;
+            }
+            (SyncKind::AutomationAgent, "chat_harness" | "chat_model") => {
+                put(c, table, field, id, &value)?;
+            }
             (SyncKind::AutomationAgent, "turn_limit" | "time_limit_minutes") => {
                 put(c, table, field, id, &count(fields, field))?;
             }
@@ -2681,7 +3205,7 @@ impl Apply<'_> {
             ) => {
                 put(c, table, field, id, &flag)?;
             }
-            (SyncKind::AutomationAgent, "allowed_commands") => {
+            (SyncKind::AutomationAgent, "allowed_commands" | "advisers") => {
                 let commands = serde_json::to_string(&set(fields, field))
                     .map_err(|error| bad(error.to_string()))?;
                 put(c, table, field, id, &commands)?;
@@ -2840,6 +3364,13 @@ impl Apply<'_> {
         }
         let field = |name: &str| text(&part.fields, name);
         match part.kind {
+            SyncPartKind::ArtifactVersion
+            | SyncPartKind::ArtifactChoice
+            | SyncPartKind::ArtifactAcceptance
+            | SyncPartKind::ArtifactGrouping
+            | SyncPartKind::ArtifactRelease => {
+                // Artifact files are applied by their own module.
+            }
             SyncPartKind::Activity => {
                 let document = match field("document") {
                     Some(document) if !exists(c, "documents", document)? => {
@@ -2909,6 +3440,27 @@ impl Apply<'_> {
                 }
                 c.execute(&format!("INSERT INTO {table} (id, {column}, kind, name, value, created_at, updated_at, editing_agent, versions) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, name = excluded.name, value = excluded.value, created_at = excluded.created_at, updated_at = excluded.updated_at, editing_agent = excluded.editing_agent, versions = excluded.versions"),
                     params![part.id, owner_id, field("kind"), field("name"), local_value.or(value), field("created_at"), field("updated_at"), field("agent"), serde_json::to_string(&versions)?])?;
+            }
+            SyncPartKind::Comment => {
+                // Parents are linked once every comment of the file is in.
+                c.execute("INSERT INTO discussion_entries (id, discussion_id, kind, body, editing_agent, created_at, updated_at) VALUES (?1, ?2, COALESCE(?3, 'comment'), ?4, ?5, ?6, ?7) ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, body = excluded.body, editing_agent = excluded.editing_agent, created_at = excluded.created_at, updated_at = excluded.updated_at",
+                    params![part.id, owner_id, field("kind"), field("body"), field("agent"), field("created_at"), field("updated_at")])?;
+            }
+            SyncPartKind::Outcome => {
+                // Neither the target nor the source need be here yet. The desktop that
+                // confirmed an implementation keeps the path behind the folder's name.
+                let folder: Option<String> = c
+                    .query_row(
+                        "SELECT target_id FROM discussion_outcomes WHERE id = ?1 AND kind = 'implementation'",
+                        [field("action")],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let target = field("target");
+                let folder = folder.filter(|folder| Some(folder_name(folder).as_str()) == target);
+                let target = folder.as_deref().or(target);
+                c.execute("INSERT INTO discussion_outcomes (id, discussion_id, kind, target_id, quote, editing_agent, created_at, revision, partial) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, target_id = excluded.target_id, quote = excluded.quote, editing_agent = excluded.editing_agent, created_at = excluded.created_at, revision = excluded.revision, partial = excluded.partial WHERE discussion_id = excluded.discussion_id",
+                    params![field("action"), owner_id, field("kind"), target, field("body").filter(|quote| !quote.is_empty()), field("agent"), field("created_at"), field("revision"), matches!(part.fields.get("partial"), Some(SyncValue::Flag(true)))])?;
             }
             SyncPartKind::PlanEvent => {
                 // Applying sync records no event of its own; this is another desktop's.
@@ -3064,7 +3616,10 @@ impl Apply<'_> {
             )?;
         }
         for gone in &current.parts {
-            if !record.parts.iter().any(|part| part.id == gone.id) {
+            // A comment or outcome is never removed by a file that leaves it out.
+            if !matches!(gone.kind, SyncPartKind::Comment | SyncPartKind::Outcome)
+                && !record.parts.iter().any(|part| part.id == gone.id)
+            {
                 let (table, _) = part_table(record.kind, gone.kind);
                 c.execute(&format!("DELETE FROM {table} WHERE id = ?1"), [&gone.id])?;
             }
@@ -3073,6 +3628,14 @@ impl Apply<'_> {
             let current = current.parts.iter().find(|current| current.id == part.id);
             if current != Some(part) {
                 self.write_part(part, current)?;
+            }
+        }
+        for part in &record.parts {
+            if part.kind == SyncPartKind::Comment {
+                c.execute(
+                    "UPDATE discussion_entries SET parent_id = ?2 WHERE id = ?1 AND parent_id IS NOT ?2",
+                    params![part.id, text(&part.fields, "parent")],
+                )?;
             }
         }
         if created {
@@ -3086,10 +3649,13 @@ impl Apply<'_> {
                 | SyncKind::WorkspaceInstructions
                 | SyncKind::AutomationAgent
                 | SyncKind::Automation
+                | SyncKind::AgentMemory
                 | SyncKind::TicketTagLayout
                 | SyncKind::TicketTagAppearance
                 | SyncKind::AttachmentTags
-                | SyncKind::RecordOrigin => {}
+                | SyncKind::Artifact
+                | SyncKind::RecordOrigin
+                | SyncKind::Discussion => {}
             }
         }
         if matches!(
@@ -3145,9 +3711,12 @@ impl Workspace {
         if kind == SyncKind::AttachmentTags {
             return ticket_tags::attachment_ids(&self.connection);
         }
-        let mut statement = self
-            .connection
-            .prepare(&format!("SELECT id FROM {} ORDER BY id", kind.scan_table()))?;
+        let mut query = format!("SELECT id FROM {}", kind.scan_table());
+        if kind == SyncKind::Artifact {
+            // A removed Artifact's record still travels.
+            query.push_str(" UNION SELECT artifact_id FROM artifact_retired");
+        }
+        let mut statement = self.connection.prepare(&format!("{query} ORDER BY id"))?;
         Ok(statement
             .query_map([], |row| row.get(0))?
             .collect::<Result<_, _>>()?)
@@ -3170,9 +3739,12 @@ impl Workspace {
             | SyncKind::TicketTagLayout
             | SyncKind::TicketTagAppearance
             | SyncKind::AttachmentTags
+            | SyncKind::Artifact
             | SyncKind::RecordOrigin => Error::NotFound(id.to_owned()),
             SyncKind::AutomationAgent => Error::AutomationAgentNotFound(id.to_owned()),
+            SyncKind::AgentMemory => Error::AgentMemoryNotFound(id.to_owned()),
             SyncKind::Automation => Error::AutomationNotFound(id.to_owned()),
+            SyncKind::Discussion => Error::DiscussionNotFound(id.to_owned()),
         })
     }
 
@@ -3224,6 +3796,10 @@ impl Workspace {
                 provenance::apply_sync_record(transaction, record)?;
                 return Ok(Vec::new());
             }
+            if record.kind == SyncKind::AgentMemory {
+                crate::agent_memory::apply(transaction, record)?;
+                return Ok(Vec::new());
+            }
             if record.kind == SyncKind::TicketTagLayout {
                 return crate::ticket_tag_moves::track_layout_write(transaction, || {
                     ticket_tags::apply(transaction, record)
@@ -3231,6 +3807,9 @@ impl Workspace {
             }
             if ticket_tags::is_vocabulary(record.kind) {
                 return ticket_tags::apply(transaction, record);
+            }
+            if record.kind == SyncKind::Artifact {
+                return crate::sync::artifacts::apply(transaction, record);
             }
             if record.kind == SyncKind::AttachmentTags {
                 if crate::attachment_revisions::merge::active(transaction, &record.id)?.is_some() {
@@ -3334,7 +3913,26 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
     fn the_fields_and_section_markers_of_the_current_format_are_pinned() {
         // A section kind added here must also join `parts` below.
         match SyncPartKind::Activity {
-            SyncPartKind::Activity | SyncPartKind::Evidence | SyncPartKind::PlanEvent => {}
+            SyncPartKind::Activity
+            | SyncPartKind::Evidence
+            | SyncPartKind::PlanEvent
+            | SyncPartKind::ArtifactVersion
+            | SyncPartKind::ArtifactChoice
+            | SyncPartKind::ArtifactAcceptance
+            | SyncPartKind::ArtifactGrouping
+            | SyncPartKind::ArtifactRelease
+            | SyncPartKind::Comment
+            | SyncPartKind::Outcome => {}
+        }
+        // A discussion source kind added here must also join `DISCUSSION`, and whatever
+        // locates its passage or place must travel in the discussion's file.
+        match crate::DiscussionSourceKind::Document {
+            crate::DiscussionSourceKind::Document
+            | crate::DiscussionSourceKind::Ticket
+            | crate::DiscussionSourceKind::TicketUpdate
+            | crate::DiscussionSourceKind::Attachment
+            | crate::DiscussionSourceKind::Plan
+            | crate::DiscussionSourceKind::Artifact => {}
         }
         let format_3 = FORMAT_1.replace(
             "source_state source_closure_reason source_updated_at",
@@ -3381,7 +3979,40 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             "<!-- ticketd:evidence -->: kind name value created_at updated_at agent\n",
             "<!-- ticketd:evidence -->: kind name value created_at updated_at agent versions\n",
         );
-        assert_eq!(LATEST_FILE_FORMAT, 12);
+        // Format 13: the saved Agent's profile in its Automation agent file.
+        let format_13 = format_12.replace(
+            "use_web trashed\n",
+            "use_web trashed handle avatar description preferences chat_harness chat_model\n",
+        );
+        assert_ne!(format_13, format_12);
+        // Format 14: Agent memory files.
+        let format_14 = format_13.replace(
+            "automation: name trashed\n",
+            "automation: name trashed\nagent_memory: agent project all_projects source created_at forgotten alternatives\n",
+        );
+        assert_ne!(format_14, format_13);
+        // Format 15: who the Agent may ask for advice.
+        let format_15 = format_14.replace("chat_model\n", "chat_model advisers\n");
+        assert_ne!(format_15, format_14);
+        // Format 16: discussions with their comment and outcome sections.
+        let format_16 = format_15
+            .replace(
+                "<!-- ticketd:activity -->",
+                "discussion: source_kind source anchor pinned original_pin resolved_at created_at updated_at\n<!-- ticketd:activity -->",
+            )
+            + "<!-- ticketd:comment -->: parent kind created_at updated_at agent\n<!-- ticketd:outcome -->: action kind target created_at agent revision partial\n";
+        // Format 17: an Artifact's file and its version, choice, acceptance and grouping sections.
+        let format_17 = format_16.replace(
+            "project: name archived workflow_guide\n",
+            "artifact: title summary type origin alternative_of tags links archived favorite\nproject: name archived workflow_guide\n",
+        ) + "<!-- ticketd:artifact_version -->: number predecessor starting_version restored_from kept_aside created_at primary origin members note\n\
+             <!-- ticketd:artifact_choice -->: chosen contenders seen created_at origin\n\
+             <!-- ticketd:artifact_acceptance -->: version created_at origin\n\
+             <!-- ticketd:artifact_grouping -->: fact grouping proposal title created undo created_at origin\n\
+             <!-- ticketd:artifact_release -->: version created_at origin\n";
+        // Format 18 adds an Artifact as a discussion's source and outcome, not a field.
+        let format_18 = format_17.clone();
+        assert_eq!(LATEST_FILE_FORMAT, 18);
         for (format, expected) in [
             (1, FORMAT_1),
             (2, FORMAT_1),
@@ -3395,15 +4026,31 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             (10, format_10.as_str()),
             (11, format_11.as_str()),
             (12, format_12.as_str()),
+            (13, format_13.as_str()),
+            (14, format_14.as_str()),
+            (15, format_15.as_str()),
+            (16, format_16.as_str()),
+            (17, format_17.as_str()),
+            (18, format_18.as_str()),
         ] {
             let parts = [
                 SyncPartKind::Activity,
                 SyncPartKind::Evidence,
                 SyncPartKind::PlanEvent,
+                SyncPartKind::Comment,
+                SyncPartKind::Outcome,
+                SyncPartKind::ArtifactVersion,
+                SyncPartKind::ArtifactChoice,
+                SyncPartKind::ArtifactAcceptance,
+                SyncPartKind::ArtifactGrouping,
+                SyncPartKind::ArtifactRelease,
             ];
             let blocks = SyncKind::ALL
                 .into_iter()
                 .filter(|kind| *kind != SyncKind::WorkspaceInstructions || format >= 6)
+                .filter(|kind| *kind != SyncKind::AgentMemory || format >= 14)
+                .filter(|kind| *kind != SyncKind::Discussion || format >= 16)
+                .filter(|kind| *kind != SyncKind::Artifact || format >= FILE_FORMAT_WITH_ARTIFACTS)
                 .map(|kind| (kind.name().to_owned(), Block::Record(kind)))
                 .chain(parts.into_iter().map(|kind| {
                     (
@@ -3412,8 +4059,26 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
                     )
                 }))
                 .filter(|(_, block)| {
-                    format >= FILE_FORMAT_WITH_PLAN_RECORDS
-                        || !matches!(block, Block::Part(SyncPartKind::PlanEvent))
+                    (format >= FILE_FORMAT_WITH_PLAN_RECORDS
+                        || !matches!(block, Block::Part(SyncPartKind::PlanEvent)))
+                        && (format >= FILE_FORMAT_WITH_DISCUSSIONS
+                            || !matches!(
+                                block,
+                                Block::Part(SyncPartKind::Comment | SyncPartKind::Outcome)
+                            ))
+                })
+                .filter(|(_, block)| {
+                    format >= FILE_FORMAT_WITH_ARTIFACTS
+                        || !matches!(
+                            block,
+                            Block::Part(
+                                SyncPartKind::ArtifactVersion
+                                    | SyncPartKind::ArtifactChoice
+                                    | SyncPartKind::ArtifactAcceptance
+                                    | SyncPartKind::ArtifactGrouping
+                                    | SyncPartKind::ArtifactRelease
+                            )
+                        )
                 });
             let mut written = String::new();
             for (label, block) in blocks {

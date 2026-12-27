@@ -1,0 +1,285 @@
+// @vitest-environment jsdom
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, expect, test } from "vitest";
+import type { ArtifactLibraryEntry } from "@/lib/api/artifacts";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { TestReads } from "@/lib/workspace-reads/testing";
+import { ArtifactsPage } from "./ArtifactsPage";
+import { freshArtifactsPlace } from "./artifacts-place";
+import { artifactView } from "./organize/test-fixtures";
+
+afterEach(() => {
+  cleanup();
+  clearMocks();
+});
+
+const entry = (id: string): ArtifactLibraryEntry => ({
+  id,
+  title: `Title ${id}`,
+  summary: null,
+  artifact_type: "file",
+  current_version_id: `${id}-1`,
+  number: 1,
+  changed_at: "2026-12-25T09:00:00Z",
+  author: null,
+  projects: [],
+  plans: [],
+  tickets: [],
+  tags: [],
+  favorite: false,
+  archived: false,
+  unresolved: false,
+  incomplete: false,
+  member_count: 1,
+  primary: "file.txt",
+  primary_filename: "notes.bin",
+  thumbnail: null,
+});
+
+test("a newly saved Artifact leaves the one being read on screen", async () => {
+  let entries = [entry("a")];
+  mockIPC((command, args) => {
+    if (command === "artifact_library")
+      return { entries, total: entries.length };
+    if (command === "artifact_library_filters")
+      return {
+        authors: [],
+        by_person: true,
+        tags: [],
+        tickets: [],
+        plans: [],
+        projects: [],
+      };
+    if (command !== "artifact_open") return undefined;
+    const { id } = args as { id: string };
+    return { ...artifactView, id, title: `Title ${id}`, files: [], links: [] };
+  });
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
+      <ArtifactsPage
+        places={{ recall: () => undefined, remember: () => {} }}
+        onOpenChat={() => {}}
+        links={{ ticket: () => {}, plan: () => {}, document: () => {} }}
+      />
+    </TestReads>,
+  );
+  await screen.findByRole("region", { name: "Title a" });
+
+  entries = [entry("b"), entry("a")];
+  act(() => signal.change());
+  await screen.findByRole("button", { name: /Title b/ });
+  screen.getByRole("region", { name: "Title a" });
+});
+
+test("Retry on an incomplete version fetches its Files and says which did not come", async () => {
+  const asked: unknown[] = [];
+  const view = {
+    ...artifactView,
+    links: [],
+    files: [
+      {
+        name: "cover.png",
+        role: "primary",
+        primary: true,
+        file_id: "file-1",
+        filename: "cover.png",
+        size_bytes: 1,
+        locator: "file-1/cover.png",
+        target: null,
+        missing: "not on this computer",
+      },
+    ],
+  };
+  mockIPC((command, args) => {
+    if (command === "artifact_download") asked.push(args);
+    if (command === "artifact_open" || command === "artifact_download")
+      return view;
+    if (command === "artifact_library") return { entries: [], total: 0 };
+    return undefined;
+  });
+  render(
+    <TestReads signal={fakeChangeSignal()}>
+      <ArtifactsPage
+        places={{
+          recall: <T,>() =>
+            ({
+              ...freshArtifactsPlace,
+              open: { id: view.id, version: null },
+              details: true,
+            }) as T,
+          remember: () => {},
+        }}
+        onOpenChat={() => {}}
+        links={{ ticket: () => {}, plan: () => {}, document: () => {} }}
+      />
+    </TestReads>,
+  );
+  const details = within(
+    await screen.findByRole("complementary", { name: "Artifact details" }),
+  );
+  fireEvent.click(await details.findByRole("button", { name: "Retry" }));
+  await waitFor(() =>
+    expect(asked).toEqual([{ id: view.id, versionId: view.version_id }]),
+  );
+  // Said in the details, which cover the page when it is one pane wide.
+  await details.findByText(/Sync could not deliver cover\.png\./);
+  fireEvent.click(details.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(asked).toHaveLength(2));
+});
+
+const version = (number: number, current: boolean) => ({
+  id: `version-${number}`,
+  number,
+  current,
+  saved_at: "2026-12-18T10:00:00Z",
+  saved_by: null,
+  device: null,
+  note: null,
+  restored_from: null,
+  approvals: [],
+  removed: false,
+  contender: false,
+  shared_base: false,
+  draft_base: null,
+  passed_over: [],
+});
+
+const missingCover = {
+  name: "cover.png",
+  role: "primary",
+  primary: true,
+  file_id: "file-1",
+  filename: "cover.png",
+  size_bytes: 1,
+  locator: "file-1/cover.png",
+  target: null,
+  missing: "its stored bytes are missing",
+};
+
+/** The page on one Artifact whose cover is not on this computer. */
+function openMissing({
+  setting,
+  removed = false,
+}: {
+  setting: "automatic" | "on_open";
+  removed?: boolean;
+}) {
+  const asked: unknown[] = [];
+  const view = { ...artifactView, links: [], files: [missingCover] };
+  mockIPC((command, args) => {
+    if (command === "artifact_download") asked.push(args);
+    if (command === "artifact_open" || command === "artifact_download")
+      return view;
+    if (command === "artifact_versions")
+      return [{ ...version(1, true), removed }];
+    if (command === "artifact_library") return { entries: [], total: 0 };
+    if (command === "sync_settings")
+      return {
+        desktop_name: "Desk",
+        device_code: "AA",
+        poll_interval_secs: 60,
+        attachment_download: setting,
+      };
+    return undefined;
+  });
+  render(
+    <TestReads signal={fakeChangeSignal()}>
+      <ArtifactsPage
+        places={{
+          recall: <T,>() =>
+            ({
+              ...freshArtifactsPlace,
+              open: { id: view.id, version: null },
+            }) as T,
+          remember: () => {},
+        }}
+        onOpenChat={() => {}}
+        links={{ ticket: () => {}, plan: () => {}, document: () => {} }}
+      />
+    </TestReads>,
+  );
+  return asked;
+}
+
+test("Download when opened gets a version's Files once, and then the viewer offers Retry", async () => {
+  const asked = openMissing({ setting: "on_open" });
+  await screen.findByText(/Sync could not deliver cover\.png\./);
+  expect(asked).toEqual([
+    { id: artifactView.id, versionId: artifactView.version_id },
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(asked).toHaveLength(2));
+});
+
+test("Download automatically leaves the Files to sync, with Retry in the viewer", async () => {
+  const asked = openMissing({ setting: "automatic" });
+  await screen.findByText("cover.png is unavailable");
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(asked).toEqual([]);
+  fireEvent.click(retry);
+  await waitFor(() => expect(asked).toHaveLength(1));
+});
+
+test("A version removed by cleanup is not asked for again", async () => {
+  const asked = openMissing({ setting: "on_open", removed: true });
+  await screen.findByText("cover.png is unavailable");
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull(),
+  );
+  expect(asked).toEqual([]);
+});
+
+test("Choosing an older version keeps the focus on it in the history", async () => {
+  mockIPC((command, args) => {
+    if (command === "artifact_open") {
+      const { versionId } = args as { versionId?: string | null };
+      const number = versionId === "version-1" ? 1 : 2;
+      return {
+        ...artifactView,
+        current_version_id: "version-2",
+        current_number: 2,
+        next_number: 3,
+        version_id: `version-${number}`,
+        number,
+      };
+    }
+    if (command === "artifact_versions")
+      return [version(2, true), version(1, false)];
+    if (command === "artifact_library") return { entries: [], total: 0 };
+    return undefined;
+  });
+  render(
+    <TestReads signal={fakeChangeSignal()}>
+      <ArtifactsPage
+        places={{
+          recall: <T,>() =>
+            ({
+              ...freshArtifactsPlace,
+              open: { id: artifactView.id, version: null },
+              history: true,
+            }) as T,
+          remember: () => {},
+        }}
+        onOpenChat={() => {}}
+        links={{ ticket: () => {}, plan: () => {}, document: () => {} }}
+      />
+    </TestReads>,
+  );
+  const older = await screen.findByRole("button", { name: /^v1/ });
+  older.focus();
+  fireEvent.click(older);
+  await screen.findByText("Earlier version · v1");
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: /^v1/ }),
+  );
+});

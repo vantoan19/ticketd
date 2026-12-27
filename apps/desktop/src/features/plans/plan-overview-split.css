@@ -1,4 +1,5 @@
-/* The Dual-Column Split: both panes on --surface, one hairline between them. */
+/* The Overview: one column under a Plan | Tickets switch, both panes on
+   --surface. Beside an open ticket the rail is the navigator. */
 .plan-overview-split {
   display: flex;
   flex: 1;
@@ -7,8 +8,9 @@
 }
 .plan-overview-switch {
   display: flex;
-  justify-content: center;
-  padding: 8px 12px;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
 }
 .plan-overview-record,
 .plan-overview-rail {
@@ -33,7 +35,7 @@
   flex-basis: 326px;
 }
 /* Beside an open ticket the rail is the navigator, and narrow it is a page. */
-.plan-overview-split:is([data-layout="navigator"], [data-layout="narrow"])
+.plan-overview-split:is([data-layout="navigator"], [data-layout="single"])
   .plan-overview-rail {
   flex: 1;
   border-inline-start: 0;
@@ -58,4 +60,197 @@
 }
 .plan-overview-rail-column > [data-slot="empty-state"] {
   padding-top: 0;
+}
+
+/* A Plan in a Tabs panel tab keeps its own `.read.compact` rules (record-tab.css). */
+/* Desktop 73: an 800px column with 32px gutters; the Plan | Tickets switch,
+   the title and the purpose lead both panes. */
+.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
+  :is(.plan-overview-scroll, .plan-overview-rail-scroll) {
+  scrollbar-gutter: auto;
+}
+.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
+  .plan-overview-split
+  :is(.plan-overview-column, .plan-overview-rail-column) {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 800px;
+  margin-inline: auto;
+  padding: 24px 32px 80px;
+}
+.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
+  .plan-overview-split
+  .plan-overview-rail-column {
+  gap: 0;
+}
+.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
+  .plan-overview-rail
+  .plan-overview-switch {
+  margin-bottom: 32px;
+}
+.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
+  .plan-overview-switch
+  > [data-slot="button"] {
+  height: 28px;
+  margin-left: auto;
+  padding: 0 12px;
+  gap: 8px;
+  border: 1px solid var(--input);
+  background: var(--background);
+  box-shadow: none;
+  font-weight: 400;
+}
+.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
+  .plan-overview-switch
+  > [data-slot="button"]:hover {
+  background: var(--hover);
+}
+.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
+  .plan-overview-head {
+  gap: 4px;
+}
+.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
+  .plan-overview-title {
+  margin: 0;
+  font-size: var(--text-title);
+  line-height: var(--text-title-line);
+  letter-spacing: var(--text-ticket-title-tracking);
+  font-weight: 500;
+  text-wrap: pretty;
+}
+.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
+  .plan-overview-purpose {
+  min-height: 28px;
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
+.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
+  .plan-overview-purpose-edit {
+  display: inline-flex;
+  max-width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 2px 8px;
+  gap: 8px;
+  border-radius: var(--radius);
+}
+.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
+  .plan-overview-purpose-edit:hover {
+  background: var(--hover);
+}
+.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
+  .plan-overview-purpose-edit
+  > svg {
+  width: 14px;
+  height: 14px;
+}
+.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
+  .plan-overview-switch
+  .ui-segmented {
+  display: inline-flex;
+  width: auto;
+  height: 28px;
+  min-height: 28px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: none;
+}
+.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
+  .plan-overview-switch
+  .ui-segmented
+  [role="radio"] {
+  height: 24px;
+  min-width: max-content;
+  padding: 0 12px;
+  border-radius: calc(var(--radius) - 1px);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
+.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
+  .plan-overview-switch
+  .ui-segmented
+  [role="radio"]:is([data-state="checked"], :hover) {
+  color: var(--foreground);
+}
+.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
+  .plan-overview-switch
+  .ui-segmented
+  .ui-glide {
+  border-radius: calc(var(--radius) - 1px);
+}
+.plan-overview-switch-summary {
+  margin-left: auto;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-variant-numeric: tabular-nums;
+}
+.plan-overview[data-layout="single"]:not(
+    .record-tab-plan-body .plan-overview
+  )[data-width~="max-640"]
+  .plan-overview-split
+  :is(.plan-overview-column, .plan-overview-rail-column) {
+  padding: 24px 24px 48px;
+}
+.plan-overview[data-layout="single"]:not(
+    .record-tab-plan-body .plan-overview
+  )[data-width~="max-640"]
+  .plan-overview-title {
+  font-size: var(--text-ticket-title-compact);
+  line-height: var(--text-ticket-title-compact-line);
+}
+.plan-overview[data-layout="single"]:not(
+    .record-tab-plan-body .plan-overview
+  )[data-width~="max-430"]
+  .plan-overview-split
+  :is(.plan-overview-column, .plan-overview-rail-column) {
+  padding: 16px 16px 48px;
+}
+.plan-overview[data-layout="single"]:not(
+    .record-tab-plan-body .plan-overview
+  )[data-width~="max-430"]
+  .plan-overview-rail
+  .plan-overview-switch {
+  margin-bottom: 24px;
+}
+/* `.read.compact` (a Tabs panel tab): 20px 22px 26px, and the smaller title. */
+.plan-overview[data-layout="single"]:not(
+    .record-tab-plan-body .plan-overview
+  )[data-compact]
+  .plan-overview-split
+  :is(.plan-overview-column, .plan-overview-rail-column) {
+  padding: 20px 22px 26px;
+}
+.plan-overview[data-layout="single"]:not(
+    .record-tab-plan-body .plan-overview
+  )[data-compact]
+  .plan-overview-title {
+  font-size: var(--text-ticket-title-compact);
+  line-height: var(--text-ticket-title-compact-line);
+}
+.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
+  .plan-overview-split
+  .plan-overview-column {
+  gap: 32px;
+}
+.plan-overview-switch-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 4px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.main-object-workspace:has(> .main-details-column:not([hidden]))
+  .plan-overview-switch-progress {
+  display: none;
+}
+:where([data-width~="max-430"]) .plan-overview-switch-progress svg {
+  display: none;
 }

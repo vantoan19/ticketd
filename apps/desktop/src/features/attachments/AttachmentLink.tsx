@@ -64,7 +64,9 @@ export function AttachmentLink({
         }}
       >
         {family && (
-          <FileIcon family={family} className="attachment-link-glyph" />
+          <span className="attachment-link-glyph">
+            <FileIcon family={family} />
+          </span>
         )}
         {children}
       </RecordLink>

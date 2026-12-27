@@ -1,4 +1,10 @@
-function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
+function startHtmlPreviewBridge({
+  nonce,
+  linkNonce,
+  parentOrigin,
+  scope,
+  destinations,
+}) {
   // A nested document belongs to the report, not to the surrounding viewer.
   if (window.parent === window || window.parent !== window.top) return;
 
@@ -23,10 +29,45 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
       return;
     }
   }
+  // A Design's viewer follows where the prototype is, down to its query and hash.
+  let lastDestination;
+  function reportDestination() {
+    const path = destinations && pagePath(location.pathname);
+    if (!path) return;
+    const query = location.search.slice(1);
+    const hash = location.hash.slice(1);
+    const key = JSON.stringify([path, query, hash]);
+    if (key === lastDestination) return;
+    lastDestination = key;
+    send("destination-reached", { path, query, hash, documentId });
+  }
+
+  function goTo({ path, query, hash }) {
+    if ([path, query, hash].some((part) => typeof part !== "string")) return;
+    const here =
+      pagePath(location.pathname) === path &&
+      location.search.slice(1) === query &&
+      location.hash.slice(1) === hash;
+    if (here) {
+      lastDestination = undefined;
+      reportDestination();
+      return;
+    }
+    location.replace(
+      scope +
+        path.split("/").map(encodeURIComponent).join("/") +
+        (query && "?" + query) +
+        (hash && "#" + hash),
+    );
+  }
+
   let lastPath;
   function reportLocation() {
+    reportDestination();
     const path = pagePath(location.pathname);
     if (path && path !== lastPath) {
+      // Another page starts its own steps.
+      if (lastPath) places.forget();
       lastPath = path;
       send("location", { path, documentId });
     }
@@ -105,7 +146,7 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
 
   const resize = new ResizeObserver(scheduleLayout);
   function scheduleLayout() {
-    if (!animation) animation = requestAnimationFrame(reportLayout);
+    if (!animation) animation = requestAnimationFrame(() => reportLayout());
   }
 
   function countRightEdgeBoxes(body, clientWidth) {
@@ -141,7 +182,7 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
     }
   }
 
-  function reportLayout() {
+  function reportLayout(force = false) {
     animation = 0;
     const root = document.documentElement;
     const body = document.body;
@@ -197,7 +238,8 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
       width &&
       height &&
       clientWidth &&
-      Object.keys(metrics).some((key) => metrics[key] !== lastMetrics?.[key])
+      (force ||
+        Object.keys(metrics).some((key) => metrics[key] !== lastMetrics?.[key]))
     ) {
       lastMetrics = metrics;
       const { canvasColor, ...dimensions } = metrics;
@@ -214,6 +256,11 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
     "::highlight(ticketd-preview-find) { background: #ffdb71; color: #211b10; }" +
     "::highlight(ticketd-preview-find-current) { background: #ffa651; color: #211b10; }";
   const findElements = new WeakSet();
+  // Its pick-mode listeners go first, so a pick never follows a link below.
+  const places = previewPicker(document, {
+    send,
+    ignore: (element) => findElements.add(element),
+  });
   let clearPaint = [];
   let query = "";
   let matches = [];
@@ -516,6 +563,54 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
     });
   }
 
+  let savedReadingPosition;
+  let restoringReadingPosition;
+  let restoreTimer;
+  let lastScrolledElement;
+  function stopReadingRestore() {
+    clearTimeout(restoreTimer);
+    restoreTimer = undefined;
+    restoringReadingPosition = undefined;
+  }
+
+  function applyReadingPosition() {
+    if (!restoringReadingPosition) return;
+    const { left, top, width, height, nested } = restoringReadingPosition;
+    window.scrollTo({ left, top, behavior: "instant" });
+    const scroller = nested?.target.deref();
+    if (nested && scroller?.isConnected) {
+      scroller.scrollTo({
+        left: nested.left,
+        top: nested.top,
+        behavior: "instant",
+      });
+      if (
+        scroller.scrollLeft !== nested.left ||
+        scroller.scrollTop !== nested.top
+      )
+        return;
+    }
+    if (
+      window.innerWidth === width &&
+      window.innerHeight === height &&
+      window.scrollX === left &&
+      window.scrollY === top
+    )
+      stopReadingRestore();
+  }
+
+  // Fit may resize the viewport after the pane reopens, but the timer never writes scroll.
+  window.addEventListener("resize", applyReadingPosition);
+  for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) {
+    window.addEventListener(
+      type,
+      (event) => {
+        if (event.isTrusted) stopReadingRestore();
+      },
+      { capture: true, passive: true },
+    );
+  }
+
   window.addEventListener("message", (event) => {
     const data = event.data;
     if (
@@ -524,12 +619,75 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
       data?.nonce !== nonce
     )
       return;
+    if (destinations && data.type === "go-to") {
+      goTo(data);
+      return;
+    }
     if (data.type === "sample-canvas") {
       if (sampleCanvas(document.documentElement)) scheduleLayout();
       return;
     }
+    if (data.type === "measure-layout") {
+      if (animation) cancelAnimationFrame(animation);
+      reportLayout(true);
+      return;
+    }
+    if (data.type === "anchor-pick") {
+      places.start();
+      return;
+    }
+    if (data.type === "anchor-stop") {
+      places.stop();
+      return;
+    }
+    if (data.type === "restore-reading-position") {
+      if (!savedReadingPosition) return;
+      stopReadingRestore();
+      restoringReadingPosition = savedReadingPosition;
+      savedReadingPosition = undefined;
+      restoreTimer = setTimeout(stopReadingRestore, 300);
+      applyReadingPosition();
+      return;
+    }
     if (!Number.isSafeInteger(data.requestId) || data.requestId <= 0) return;
-    if (data.type === "check-location") {
+    if (data.type === "anchor-show") {
+      if (
+        typeof data.selector === "string" &&
+        data.selector.length <= 8192 &&
+        typeof data.quote === "string" &&
+        data.quote.length <= 8192
+      ) {
+        const { requestId, steps } = data;
+        if (Array.isArray(steps) && steps.length && steps.length <= 30)
+          places
+            .restore(data)
+            .catch(() => ({ found: false, restored: false }))
+            .then((result) => send("anchor-shown", { requestId, ...result }));
+        else send("anchor-shown", { requestId, found: places.show(data) });
+      }
+    } else if (destinations && data.type === "elements-request") {
+      send("elements", {
+        requestId: data.requestId,
+        items: places.targets(),
+      });
+    } else if (data.type === "save-reading-position") {
+      const scroller = lastScrolledElement?.deref();
+      savedReadingPosition = restoringReadingPosition ?? {
+        left: window.scrollX,
+        top: window.scrollY,
+        width: window.innerWidth,
+        height: window.innerHeight,
+        nested: scroller?.isConnected
+          ? {
+              target: lastScrolledElement,
+              left: scroller.scrollLeft,
+              top: scroller.scrollTop,
+            }
+          : undefined,
+      };
+      stopReadingRestore();
+      send("reading-position-saved", { requestId: data.requestId });
+    } else if (data.type === "check-location") {
       const path = pagePath(location.pathname);
       send("location-confirmed", {
         requestId: data.requestId,
@@ -688,7 +846,15 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
   prefersDark.addEventListener("change", scheduleLayout);
   forcedColors.addEventListener("change", scheduleLayout);
   window.addEventListener("resize", scheduleLayout);
-  window.addEventListener("scroll", scheduleLayout, true);
+  window.addEventListener(
+    "scroll",
+    (event) => {
+      if (event.target instanceof Element && !findElements.has(event.target))
+        lastScrolledElement = new WeakRef(event.target);
+      scheduleLayout();
+    },
+    true,
+  );
   new MutationObserver((changes) => {
     const authored = changes.filter(({ target }) => !findElements.has(target));
     if (

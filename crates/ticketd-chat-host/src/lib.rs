@@ -4,6 +4,8 @@
 //! write workspace storage and never decide queue policy; the supervisor does both
 //! through core workflows.
 
+mod addressed;
+mod advice;
 mod antigravity;
 mod attachment_input;
 pub mod attention;
@@ -13,6 +15,7 @@ mod codex;
 pub mod conditions;
 #[cfg(test)]
 mod conformance;
+mod connection;
 pub mod context;
 mod contract;
 pub mod diffstat;
@@ -21,6 +24,7 @@ mod host;
 mod host_script;
 mod install;
 mod json_rpc;
+mod monitor;
 mod outcome;
 mod persistence;
 mod preview;
@@ -35,18 +39,33 @@ mod stdio;
 pub mod step_kind;
 mod subscription;
 mod supervisor;
-pub mod testing;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod test_hooks;
+
+// Unit tests implement the local trait types, while downstream tests use the
+// normally compiled host. Share the script without linking a second host here.
+#[cfg(test)]
+extern crate self as ticketd_chat_host;
+#[cfg(test)]
+#[path = "../../ticketd-test-support/src/chat.rs"]
+mod testing;
 mod tool_steps;
 mod turn_ending;
 mod unattended;
-mod usage_cache;
 mod wire;
 mod write_credit;
 
+pub use addressed::AddressSource;
+pub use advice::{AdviceClock, AdviceCoordinator, with_advice};
 pub use claude::{BRIDGE_SIDECAR_NAME, ClaudeAdapter, read_claude_steps};
-pub use codex::CodexAdapter;
+pub use codex::{
+    CodexAccounts, CodexAdapter, CodexSignIn, CodexUpdate, InstallError as CodexInstallError,
+    InstallStage as CodexInstallStage, ManagedCodex,
+};
 pub use contract::*;
 pub use host::*;
+pub use preview::overlay_live_item;
 #[cfg(all(debug_assertions, unix))]
 pub use recording::prepare_harness_recording;
 pub use registry::{HostResources, REGISTRATIONS, Registration, registration};
@@ -56,4 +75,12 @@ pub use subscription::{
 pub use tool_steps::*;
 pub use turn_ending::{StopReason, TurnEnding};
 pub use unattended::TurnEnd;
-pub use usage_cache::{HarnessUsageUpdate, USAGE_CACHE_TTL, USAGE_FAILURE_BACKOFF_MAX};
+/// How long a harness's listed models are reused before asking again.
+/// Model catalogs can change server-side while the CLI version stays the same.
+pub const OPTIONS_TTL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+pub use monitor::{
+    HarnessMonitor, HarnessSnapshot, HarnessUsageUpdate, PAUSED_ACCOUNT_REASON,
+    READINESS_RETRY_DELAY, READINESS_TTL, REMOVED_ACCOUNT_REASON, TargetCatalogSnapshot,
+    TargetState, TargetUsageSnapshot, USAGE_CACHE_TTL, USAGE_FAILURE_BACKOFF_MAX,
+};

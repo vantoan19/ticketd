@@ -1,5 +1,5 @@
-import { FolderOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   describeFailure,
@@ -46,12 +46,13 @@ export function RevealButton({
   if (display === "icon")
     return (
       <IconButton
+        type="button"
         label={label}
         {...name}
         {...(disabled !== undefined && { disabled })}
         onClick={() => void reveal()}
       >
-        <FolderOpen aria-hidden="true" />
+        <DesktopIcon name="FolderOpen" />
       </IconButton>
     );
   return (
@@ -63,7 +64,7 @@ export function RevealButton({
       {...(disabled !== undefined && { disabled })}
       onClick={() => void reveal()}
     >
-      <FolderOpen aria-hidden="true" />
+      <DesktopIcon name="FolderOpen" />
       {label}
     </Button>
   );

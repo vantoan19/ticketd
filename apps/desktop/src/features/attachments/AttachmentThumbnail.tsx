@@ -1,29 +1,24 @@
-import { useState, type Ref } from "react";
 import {
-  Archive,
-  File,
-  FileAudio,
-  FileCode,
-  FileImage,
-  FileSpreadsheet,
-  FileText,
-  FileVideo,
-} from "lucide-react";
+  DesktopIcon,
+  type DesktopIconName,
+} from "@/components/ui/desktop-icon";
+import { useState, type Ref } from "react";
+import type { ThumbnailAvailability } from "@/features/sync-review/availability";
 import type { Attachment } from "@/lib/api/attachments";
 import { useNearStill, type Still } from "./attachment-still";
 import { fileType, type FileFamily } from "./file-words";
 import "./attachment-thumbnail.css";
 
-const ICONS: Record<FileFamily, typeof File> = {
-  image: FileImage,
-  audio: FileAudio,
-  video: FileVideo,
-  text: FileText,
-  code: FileCode,
-  table: FileSpreadsheet,
-  pdf: FileText,
-  archive: Archive,
-  file: File,
+const ICONS: Record<FileFamily, DesktopIconName> = {
+  image: "FileImage",
+  audio: "FileHeadphone",
+  video: "FilePlay",
+  text: "FileText",
+  code: "FileCode",
+  table: "FileSpreadsheet",
+  pdf: "FileText",
+  archive: "Archive",
+  file: "File",
 };
 
 /** The glyph of a file's family: image, audio, video, text, code, table, archive (AT-24). */
@@ -34,8 +29,9 @@ export function FileIcon({
   family: FileFamily;
   className?: string;
 }) {
-  const Icon = ICONS[family];
-  return <Icon aria-hidden="true" {...(className && { className })} />;
+  const icon = <DesktopIcon name={ICONS[family]} size="inherit" />;
+  // The class goes on a wrapper: the icon's own look is not restyled.
+  return className ? <span className={className}>{icon}</span> : icon;
 }
 
 type ThumbnailSize =
@@ -48,21 +44,21 @@ type ThumbnailSize =
 export function AttachmentThumbnail({
   file,
   size = "icon",
-  available = true,
+  storage,
 }: {
   file: Attachment;
   size?: ThumbnailSize;
-  available?: boolean;
+  storage?: ThumbnailAvailability | undefined;
 }) {
   const thumbnail = useNearStill(
     file,
-    available,
     size === "navigator" ||
       size === "stack" ||
       size === "strip" ||
       size === "contact"
       ? "picture-or-pdf"
       : "picture",
+    storage,
   );
   return (
     <AttachmentThumbnailFrame
@@ -118,7 +114,12 @@ export function AttachmentThumbnailFrame({
         />
       )}
       {pdf && (
-        <img src={pdf.url} alt="" onError={() => setFailedPdf(pdf.url)} />
+        <img
+          data-paper=""
+          src={pdf.url}
+          alt=""
+          onError={() => setFailedPdf(pdf.url)}
+        />
       )}
     </span>
   );

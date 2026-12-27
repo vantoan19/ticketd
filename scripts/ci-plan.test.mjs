@@ -62,6 +62,7 @@ const table = [
   ["apps/desktop/package.json", DESKTOP],
   ["apps/desktop/visual/instructions.mjs", DESKTOP],
   // Frontend only.
+  ["apps/design-system/.storybook/main.ts", FRONTEND],
   ["apps/docs/content/docs/install.mdx", FRONTEND],
   ["apps/docs/check-pages.mjs", FRONTEND],
   // The docs site includes the glossary (content/docs/reference/glossary.mdx).
@@ -69,7 +70,12 @@ const table = [
   // The docs site includes the privacy policy (content/docs/reference/privacy.mdx).
   ["PRIVACY.md", FRONTEND],
   ["THIRD_PARTY_NOTICES.md", NONE],
-  ["DESIGN.md", NONE],
+  ["DESIGN.md", FRONTEND],
+  ["docs/design/components.md", FRONTEND],
+  ["skills/ticketd-ui/SKILL.md", FRONTEND],
+  ["apps/design-system/Coverage.mdx", FRONTEND],
+  ["apps/desktop/src/styles.css", DESKTOP],
+  ["apps/desktop/src/components/ui/button.stories.tsx", DESKTOP],
   // Embedded by Rust at compile time.
   ["apps/desktop/src/features/chats/client.ts", ALL],
   ["apps/desktop/src/features/chats/Transcript.tsx", ALL],
@@ -80,6 +86,12 @@ const table = [
   ["apps/desktop/src-tauri/src/lib.rs", ALL],
   ["apps/desktop/src-tauri/tauri.conf.json", ALL],
   ["apps/desktop/src-tauri/icons/32x32.png", ALL],
+  ["apps/desktop/src/lib/api/bindings/NewChatInput.ts", ALL],
+  ["apps/desktop/src/lib/api/bindings/wire-fixtures.json", ALL],
+  [
+    "crates/ticketd-source-linear/description.json",
+    { ...RUST, frontend: true },
+  ],
   // Rust only.
   ["crates/ticketd-core/src/lib.rs", RUST],
   ["skills/ticketd/SKILL.md", RUST],
@@ -104,6 +116,7 @@ const table = [
   [".gitattributes", ALL],
   ["scripts/check", ALL],
   ["scripts/check.test.mjs", ALL],
+  ["scripts/require-vitest-pass.mjs", ALL],
   ["scripts/ci-plan.mjs", ALL],
   [".github/workflows/quality.yml", ALL],
   [".github/workflows/pages.yml", ALL],
@@ -343,18 +356,18 @@ test("cli: running outside a git repository runs everything", () => {
   assert.equal(result.outputs.rust, "true");
 });
 
-test("cli: a rename out of a Rust folder still counts as a Rust change", () => {
+test("cli: a rename out of Linear metadata still checks Rust and frontend consumers", () => {
+  const metadata = "crates/ticketd-source-linear/description.json";
   const dir = repo((d) => {
-    mkdirSync(path.join(d, "crates/x"), { recursive: true });
-    writeFileSync(
-      path.join(d, "crates/x/lib.rs"),
-      "a long enough line of content\n".repeat(20),
-    );
+    mkdirSync(path.dirname(path.join(d, metadata)), { recursive: true });
+    writeFileSync(path.join(d, metadata), "{}\n");
   });
-  git(dir, "mv", "crates/x/lib.rs", "docs/lib.md");
+  git(dir, "mv", metadata, "docs/description.json");
   git(dir, "commit", "-q", "-m", "rename");
   const result = cli(dir, ["--base", "HEAD^1", "--event", "pull_request"]);
   assert.equal(result.outputs.rust, "true");
+  assert.equal(result.outputs.frontend, "true");
+  assert.equal(result.outputs.visual, "false");
 });
 
 test("cli: an unknown option fails the plan job instead of guessing", () => {

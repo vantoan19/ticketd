@@ -18,6 +18,7 @@ tokio = { version = "1", features = ["rt", "time"] }
 tracing.workspace = true
 
 [dev-dependencies]
+ticketd-test-support = { workspace = true, features = ["chat", "workspace"] }
 # Tests assert literal Ticket references, so they build the fixed device code in.
 ticketd-core = { workspace = true, features = ["test-device-code", "fake-remote", "test-template-db"] }
 tempfile = "3"

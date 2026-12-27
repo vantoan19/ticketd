@@ -44,6 +44,7 @@ describe("the background task view-model contract", () => {
     expect(rankSchema.options).toEqual([
       "approval",
       "question",
+      "blocked",
       "working",
       "failed",
       "monitoring",

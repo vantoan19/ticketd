@@ -20,19 +20,50 @@
   align-items: center;
   gap: 8px;
   min-height: 44px;
-  padding: 6px 16px;
+  padding: 8px 12px;
 }
 /* The switch keeps the row's end; at a narrow pane the filters wrap to a
    second row instead of clipping it. */
 .cgraph-filters[data-wrap] {
   flex-wrap: wrap;
 }
+/* The return crumb already names the centred item. */
+.cgraph-subject[data-same] {
+  display: none;
+}
 .cgraph-switch {
   display: inline-flex;
   flex: none;
   align-items: center;
   gap: 8px;
+  min-height: 28px;
   margin-left: auto;
+}
+/* A smaller switch than a settings row's: 30 by 18 on the filter row. */
+.cgraph-switch [data-slot="switch"] {
+  width: 30px;
+  height: 28px;
+}
+.cgraph-switch [data-slot="switch-track"] {
+  width: 30px;
+  height: 18px;
+  padding: 2px;
+}
+.cgraph-switch [data-slot="switch-thumb"] {
+  width: 14px;
+  height: 14px;
+}
+.cgraph-switch [data-state="unchecked"] [data-slot="switch-track"] {
+  background: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+.cgraph-switch [data-state="unchecked"] [data-slot="switch-thumb"] {
+  background: var(--background);
+  box-shadow: var(--shadow-segmented-thumb);
+}
+.cgraph-switch [data-state="checked"] [data-slot="switch-thumb"] {
+  translate: 12px 0;
+  transform: none;
 }
 .cgraph-search {
   width: 240px;
@@ -57,8 +88,9 @@
 .cgraph-scroll {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 8px 16px 24px;
-  overflow-y: auto;
+  padding: 8px 8px 24px;
+  overflow: clip scroll;
+  scroll-padding-block: 8px;
 }
 .cgraph-caption {
   margin: 0 0 8px;
@@ -72,13 +104,23 @@
   padding-top: 48px;
 }
 .cgraph-group {
-  margin-top: 12px;
+  margin-top: 8px;
+}
+.cgraph-group:not(:first-child) {
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
 }
 .cgraph-group > h3 {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 0 0 2px;
+  min-height: 20px;
+  margin: 0;
+  padding-inline: 8px;
+}
+.cgraph-group > h3 .ui-count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
 }
 .cgraph-rows {
   margin: 0;
@@ -92,7 +134,10 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
-  margin-left: -8px;
+}
+.cgraph-expand [data-slot="button"] {
+  height: 28px;
+  padding: 0 8px;
 }
 .cgraph-expand > p {
   margin: 0 0 0 8px;
@@ -113,9 +158,71 @@
   z-index: 2000;
   display: flex;
   align-items: center;
-  height: 18px;
-  padding: 0 6px;
+  height: 16px;
+  padding: 0 4px;
   pointer-events: none;
+}
+
+/* The graphs' zoom control floats: taller, rounder, with Fit set apart. */
+.cgraph-page .ui-graph-zoom {
+  gap: 2px;
+  height: 36px;
+  padding: 4px;
+  border-radius: var(--radius-panel);
+  background: var(--popover);
+  box-shadow: var(--shadow-menu);
+  color: var(--icon-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+}
+.cgraph-page .ui-graph-zoom-percent {
+  width: 46px;
+  color: var(--foreground);
+  font-weight: 400;
+}
+.cgraph-page .ui-graph-zoom [data-slot="button"]:last-of-type {
+  position: relative;
+  margin-left: 8px;
+}
+.cgraph-page .ui-graph-zoom [data-slot="button"]:last-of-type::before {
+  position: absolute;
+  inset: 4px auto 4px -5px;
+  width: 1px;
+  background: var(--hairline);
+  content: "";
+}
+
+.cgraph-page .ui-graph-zoom [data-slot="button"] {
+  color: var(--icon-foreground);
+}
+
+/* The header: the same 16px start as other panes, and quiet unchosen views. */
+.cgraph-page .ui-pane-header {
+  padding-left: 16px;
+}
+@media (max-width: 600px) {
+  .cgraph-page .ui-pane-header {
+    padding-inline: 8px;
+  }
+}
+.cgraph-page .ui-pane-header .ui-pane-header-actions {
+  gap: 8px;
+}
+.cgraph-page .ui-return-crumb > .ui-button {
+  padding-inline: 8px;
+  color: var(--muted-foreground);
+}
+.cgraph-page .ui-segmented [role="radio"][aria-checked="false"] {
+  color: var(--muted-foreground);
+}
+.cgraph-page .ui-segmented [role="radio"]:disabled {
+  opacity: 1;
+}
+
+.cgraph-page .ui-pane-header [data-graph-filter] {
+  padding-inline: 12px;
+  color: var(--muted-foreground);
 }
 
 /* Below 640px of pane the panel moves under the canvas or list at a fixed
@@ -125,7 +232,63 @@
 }
 :where([data-width~="max-640"]) .cgraph-body .ui-graph-panel {
   width: auto;
-  height: 40%;
+  height: min(40%, 224px);
+}
+:where([data-width~="max-640"]) .cgraph-body .ui-graph-panel-body {
+  gap: 8px;
+  padding: 12px;
+}
+:where([data-width~="max-640"]) .cgraph-body .ui-graph-panel-head {
+  gap: 4px;
+}
+:where([data-width~="max-640"]) .cgraph-body .ui-graph-panel-section {
+  padding-top: 8px;
+}
+:where([data-width~="max-640"]) .cgraph-filters {
+  gap: 4px;
+  padding: 8px;
+}
+:where([data-width~="max-640"])
+  .cgraph-page[aria-label="Graph"]
+  .ui-pane-header
+  .ui-count,
+.cgraph-page[data-width~="max-640"][aria-label="Graph"]
+  .ui-pane-header
+  .ui-count {
+  display: none;
+}
+
+/* A narrow canvas draws its foot smaller, with the caption beside the zoom. */
+.cgraph-page[data-width~="max-580"] .ui-graph-canvas .ui-graph-legend {
+  gap: 4px 12px;
+  padding: 4px 8px;
+}
+.cgraph-page[data-width~="max-580"] .ui-graph-canvas > .ui-graph-legend {
+  top: 4px;
+  right: 8px;
+}
+.cgraph-page[data-width~="max-580"] .ui-graph-canvas .ui-graph-foot {
+  bottom: 12px;
+  gap: 4px;
+}
+.cgraph-page[data-width~="max-580"]
+  .ui-graph-canvas
+  .ui-graph-foot
+  .ui-graph-footnote {
+  max-width: calc(100% - 168px);
+  margin-bottom: 0;
+  align-self: flex-end;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.cgraph-page[data-width~="max-580"]
+  .ui-graph-canvas
+  .ui-graph-foot
+  .ui-graph-footnote:has(button) {
+  max-width: 100%;
+}
+.cgraph-page[data-width~="max-580"] .ui-graph-footnote button {
+  padding-inline: 4px;
 }
 :where([data-width~="max-640"]) .cgraph-search {
   flex: 1 1 160px;
@@ -144,4 +307,106 @@
 .cgraph-scope {
   flex: none;
   padding: 4px 20px;
+}
+
+/* The list: a Plan heads its rows, and tickets without one follow a rule. */
+.cgraph-scroll .cgraph-rows > li[data-kind="plan"] {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.cgraph-scroll .cgraph-rows > li:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.cgraph-scroll
+  .cgraph-rows
+  > li[data-plan-member]
+  + li:not([data-plan-member], [data-kind="plan"]) {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.cgraph-scroll .ui-graph-row > button {
+  min-height: 36px;
+}
+.cgraph-scroll
+  .cgraph-rows
+  > li[data-kind="plan"]
+  .ui-graph-row
+  .ui-graph-row-title {
+  font-weight: var(--font-weight-medium);
+}
+.cgraph-scroll .ui-graph-row-trailing {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+/* Wide enough, a row is one line: icon, Reference, title, caption. */
+.cgraph-scroll[data-width~="min-530"] .ui-graph-row > button {
+  grid-template-columns: 16px 64px minmax(0, 1fr) minmax(108px, 26%);
+  align-items: center;
+  height: 40px;
+  gap: 8px;
+}
+.cgraph-scroll[data-width~="min-530"]
+  .ui-graph-row
+  > button
+  :is(.ui-reference, .ui-graph-row-caption) {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.cgraph-scroll[data-width~="min-530"]
+  .ui-graph-row
+  > button
+  .ui-graph-row-title {
+  display: block;
+  grid-area: 1 / 3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cgraph-scroll[data-width~="min-530"]
+  .ui-graph-row
+  > button
+  .ui-graph-row-title[data-inline] {
+  grid-area: 1 / 2 / auto / 4;
+}
+.cgraph-scroll[data-width~="min-530"]
+  .ui-graph-row
+  > button
+  .ui-graph-row-caption {
+  display: block;
+  grid-area: 1 / 4;
+  justify-self: end;
+  max-width: 100%;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cgraph-scroll[data-width~="min-530"]
+  .cgraph-rows
+  > li:not([data-kind="plan"]):has(+ li:not([data-kind="plan"])):not(
+    :has(.ui-graph-row:is(:hover, [data-current]))
+  ):not(:has(+ li .ui-graph-row:is(:hover, [data-current]))) {
+  box-shadow: inset 0 -1px var(--hairline);
+}
+.cgraph-scroll[data-width~="max-529"]
+  .ui-graph-row
+  > button:has(.ui-reference) {
+  grid-template-columns: 16px auto 1fr;
+}
+.cgraph-scroll[data-width~="max-529"]
+  .ui-graph-row
+  > button:has(.ui-reference)
+  .ui-graph-row-caption {
+  grid-area: 1 / 3;
+}
+.cgraph-scroll[data-width~="max-529"]
+  .ui-graph-row
+  > button:has(.ui-reference)
+  .ui-graph-row-title {
+  grid-area: 2 / 2 / auto / -1;
 }

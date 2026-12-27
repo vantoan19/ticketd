@@ -1,3 +1,11 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
+    "attachment_revisions",
+    "attachment_id, id, payload_id, filename, size_bytes, first_saved_at, saved_at, author, label, replaced_at, expired_at",
+    Moves,
+).legacy_export_order(5)]);
+
 use std::{
     fs::{self, File},
     io::{Seek, SeekFrom},
@@ -5,7 +13,7 @@ use std::{
 };
 
 use chrono::{DateTime, Duration, Utc};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -15,11 +23,13 @@ use crate::{
 };
 
 mod duplicate_attachments;
+pub(crate) use duplicate_attachments::without_version;
 pub(crate) mod merge;
 pub use duplicate_attachments::{DuplicateAttachmentCandidate, DuplicateAttachmentGroup};
 pub(crate) mod retention;
 pub use merge::{AttachmentMerge, MergedAttachmentSource};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentRevision {
     pub id: String,
@@ -27,17 +37,25 @@ pub struct AttachmentRevision {
     pub size_bytes: u64,
     pub first_saved_at: Option<String>,
     pub saved_at: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaced_at: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expired_at: Option<String>,
     pub author: Option<String>,
     pub label: Option<String>,
     pub current: bool,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged_source: Option<MergedAttachmentSource>,
+    /// An Artifact version opens these exact bytes, so they never expire. Read from this
+    /// Workspace's Artifacts; never stored or synced with the revision.
+    #[serde(skip)]
+    pub(crate) pinned: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentContentUpdate {
     pub attachment: Attachment,
@@ -113,14 +131,25 @@ pub(crate) fn managed_directory(attachment: &Attachment) -> Option<&str> {
     .then_some(directory)
 }
 
+pub(crate) fn expired_revision() -> Error {
+    Error::Attachment("This file revision has expired.".into())
+}
+
 impl Revision {
     pub(crate) fn expired(&self) -> bool {
-        !self.entry.current && self.entry.label.is_none() && self.entry.expired_at.is_some()
+        !self.entry.current
+            && self.entry.label.is_none()
+            && !self.entry.pinned
+            && self.entry.expired_at.is_some()
     }
 
-    fn ensure_available(&self) -> Result<(), Error> {
-        if self.expired() || retention::age_expiry(&self.entry, Utc::now()).is_some() {
-            return Err(Error::Attachment("This file revision has expired.".into()));
+    pub(crate) fn available(&self) -> bool {
+        !self.expired() && retention::age_expiry(&self.entry, Utc::now()).is_none()
+    }
+
+    pub(crate) fn ensure_available(&self) -> Result<(), Error> {
+        if !self.available() {
+            return Err(expired_revision());
         }
         Ok(())
     }
@@ -142,7 +171,7 @@ impl Revision {
 
     pub(crate) fn store(&self, tx: &Connection, attachment_id: &str) -> Result<(), Error> {
         let entry = &self.entry;
-        tx.execute(
+        let updated = tx.prepare_cached(
             "INSERT INTO attachment_revisions
                 (attachment_id, id, payload_id, filename, size_bytes, first_saved_at, saved_at, author, label, replaced_at, expired_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
@@ -156,10 +185,69 @@ impl Revision {
              WHERE payload_id != excluded.payload_id OR (label IS NULL AND excluded.label IS NOT NULL)
                 OR (replaced_at IS NULL AND excluded.replaced_at IS NOT NULL)
                 OR (expired_at IS NULL AND excluded.expired_at IS NOT NULL)",
+        )?.execute(
             params![attachment_id, entry.id, self.payload_id, entry.filename, entry.size_bytes,
                 entry.first_saved_at, entry.saved_at, entry.author, entry.label, entry.replaced_at, entry.expired_at],
         )?;
+        if updated > 0
+            && entry.expired_at.is_some()
+            && crate::attachment_previews::is_live_html_name(&entry.filename)
+        {
+            crate::attachment_previews::authorization::drain_delivery(tx)?;
+        }
         Ok(())
+    }
+}
+
+const REVISION_QUERY: &str =
+    "SELECT r.id, r.payload_id, r.filename, r.size_bytes, r.first_saved_at, r.saved_at,
+            COALESCE(r.author, CASE WHEN r.id = ?1 THEN
+                (SELECT actor FROM record_origins WHERE kind = 'attachment' AND record_id = ?1
+                 ORDER BY created_at LIMIT 1) END), r.label, r.replaced_at, r.expired_at
+     FROM attachment_revisions r WHERE r.attachment_id = ?1";
+
+fn revision_from_row(row: &Row<'_>) -> rusqlite::Result<Revision> {
+    Ok(Revision {
+        payload_id: row.get(1)?,
+        entry: AttachmentRevision {
+            id: row.get(0)?,
+            filename: row.get(2)?,
+            size_bytes: row.get(3)?,
+            first_saved_at: row.get(4)?,
+            saved_at: row.get(5)?,
+            replaced_at: row.get(8)?,
+            expired_at: row.get(9)?,
+            author: row.get(6)?,
+            label: row.get(7)?,
+            current: false,
+            merged_source: None,
+            pinned: false,
+        },
+    })
+}
+
+fn legacy_revision(tx: &Connection, file: &Attachment) -> Result<Revision, Error> {
+    Ok(Revision {
+        payload_id: file.id.clone(),
+        entry: AttachmentRevision {
+            id: file.id.clone(), filename: file.original_filename.clone(),
+            size_bytes: file.size_bytes.unwrap_or_default(), first_saved_at: file.added_at.clone(),
+            saved_at: file.added_at.clone(),
+            replaced_at: None,
+            expired_at: None,
+            author: tx.query_row(
+                "SELECT (SELECT actor FROM record_origins WHERE kind = 'attachment' AND record_id = ?1
+                 ORDER BY created_at LIMIT 1)", [&file.id], |row| row.get(0),
+            )?,
+            label: None, current: true, merged_source: None, pinned: false,
+        },
+    })
+}
+
+fn mark_current(revision: &mut Revision, file: &Attachment) {
+    revision.entry.current = revision.locator(&file.id) == file.locator;
+    if revision.entry.current || revision.entry.label.is_some() || revision.entry.pinned {
+        revision.entry.expired_at = None;
     }
 }
 
@@ -167,58 +255,66 @@ pub(crate) fn history(tx: &Connection, file: &Attachment) -> Result<Vec<Revision
     if file.kind != AttachmentKind::LocalSnapshot {
         return Ok(Vec::new());
     }
-    let mut statement = tx.prepare(
-        "SELECT r.id, r.payload_id, r.filename, r.size_bytes, r.first_saved_at, r.saved_at,
-                COALESCE(r.author, CASE WHEN r.id = ?1 THEN
-                    (SELECT actor FROM record_origins WHERE kind = 'attachment' AND record_id = ?1
-                     ORDER BY created_at LIMIT 1) END), r.label, r.replaced_at, r.expired_at
-         FROM attachment_revisions r WHERE r.attachment_id = ?1 ORDER BY r.saved_at DESC, r.id DESC",
-    )?;
+    let mut statement = tx.prepare_cached(&format!(
+        "{REVISION_QUERY} ORDER BY r.saved_at DESC, r.id DESC"
+    ))?;
     let mut revisions = statement
-        .query_map([&file.id], |row| {
-            Ok(Revision {
-                payload_id: row.get(1)?,
-                entry: AttachmentRevision {
-                    id: row.get(0)?,
-                    filename: row.get(2)?,
-                    size_bytes: row.get(3)?,
-                    first_saved_at: row.get(4)?,
-                    saved_at: row.get(5)?,
-                    replaced_at: row.get(8)?,
-                    expired_at: row.get(9)?,
-                    author: row.get(6)?,
-                    label: row.get(7)?,
-                    current: false,
-                    merged_source: None,
-                },
-            })
-        })?
+        .query_map([&file.id], revision_from_row)?
         .collect::<Result<Vec<_>, _>>()?;
     if revisions.is_empty() {
-        revisions.push(Revision {
-            payload_id: file.id.clone(),
-            entry: AttachmentRevision {
-                id: file.id.clone(), filename: file.original_filename.clone(),
-                size_bytes: file.size_bytes.unwrap_or_default(), first_saved_at: file.added_at.clone(),
-                saved_at: file.added_at.clone(),
-                replaced_at: None,
-                expired_at: None,
-                author: tx.query_row(
-                    "SELECT (SELECT actor FROM record_origins WHERE kind = 'attachment' AND record_id = ?1
-                     ORDER BY created_at LIMIT 1)", [&file.id], |row| row.get(0),
-                )?,
-                label: None, current: true, merged_source: None,
-            },
-        });
+        revisions.push(legacy_revision(tx, file)?);
     }
+    let pinned = crate::artifacts::protected_payloads(tx, &file.id)?;
     for revision in &mut revisions {
-        revision.entry.current = revision.locator(&file.id) == file.locator;
-        if revision.entry.current || revision.entry.label.is_some() {
-            revision.entry.expired_at = None;
-        }
+        revision.entry.pinned = pinned.contains(&revision.payload_id);
+        mark_current(revision, file);
     }
     revisions.sort_by_key(|revision| !revision.entry.current);
     Ok(revisions)
+}
+
+/// Resolve one saved revision in the caller's snapshot. Preview delivery uses
+/// this while it holds the writer lock, so it must never recover an upload here.
+pub(crate) fn read_revision_snapshot(
+    tx: &Connection,
+    id: &str,
+    revision_id: &str,
+) -> Result<Attachment, Error> {
+    let file = attachments::read_attachment(tx, id)?;
+    recorded_revision(tx, file, revision_id)?.ok_or_else(expired_revision)
+}
+
+/// One recorded revision as an installable snapshot, or `None` once it has expired.
+fn recorded_revision(
+    tx: &Connection,
+    file: Attachment,
+    revision_id: &str,
+) -> Result<Option<Attachment>, Error> {
+    let id = &file.id;
+    if file.kind != AttachmentKind::LocalSnapshot {
+        return Err(Error::NotFound(revision_id.to_owned()));
+    }
+    let revision = tx
+        .prepare_cached(&format!("{REVISION_QUERY} AND r.id = ?2"))?
+        .query_row(params![id, revision_id], revision_from_row)
+        .optional()?;
+    let mut revision = match revision {
+        Some(revision) => revision,
+        None if id == revision_id
+            && !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM attachment_revisions WHERE attachment_id = ?1)",
+                [id],
+                |row| row.get::<_, bool>(0),
+            )? =>
+        {
+            legacy_revision(tx, &file)?
+        }
+        None => return Err(Error::NotFound(revision_id.to_owned())),
+    };
+    revision.entry.pinned =
+        crate::artifacts::protected_payloads(tx, id)?.contains(&revision.payload_id);
+    mark_current(&mut revision, &file);
+    Ok(revision.available().then(|| revision.snapshot(file)))
 }
 
 pub(crate) fn kept_revision(
@@ -230,6 +326,36 @@ pub(crate) fn kept_revision(
         .into_iter()
         .find(|revision| revision.entry.id == version && revision.entry.label.is_some())
         .ok_or_else(|| Error::Attachment("Keep this revision before copying a link to it.".into()))
+}
+
+/// The revision an Artifact member may pin: the current one, or the one named.
+pub(crate) fn pinnable_revision(
+    tx: &Connection,
+    id: &str,
+    revision_id: Option<&str>,
+) -> Result<(Attachment, Revision), Error> {
+    merge::ensure_unmerged(tx, id)?;
+    let file = attachments::read_attachment(tx, id)?;
+    if file.kind != AttachmentKind::LocalSnapshot {
+        return Err(Error::Artifact(format!(
+            "'{}' is a live external file; download it and save the member from that path, so ticketd keeps a managed snapshot",
+            file.display_name
+        )));
+    }
+    if file.quarantined || file.purge_state != AttachmentPurgeState::Retained {
+        return Err(Error::Artifact(format!(
+            "File {id} is quarantined or purged; restore it before saving it in an Artifact"
+        )));
+    }
+    let revision = history(tx, &file)?
+        .into_iter()
+        .find(|revision| match revision_id {
+            Some(wanted) => revision.entry.id == wanted,
+            None => revision.entry.current,
+        })
+        .ok_or_else(|| Error::Artifact(format!("File {id} has no such revision")))?;
+    revision.ensure_available()?;
+    Ok((file, revision))
 }
 
 fn active_file(tx: &Connection, id: &str) -> Result<Attachment, Error> {
@@ -268,7 +394,7 @@ fn reject_drive_upload_content_change(tx: &Connection, id: &str) -> Result<(), E
     Ok(())
 }
 
-fn selected_revision(
+pub(crate) fn selected_revision(
     tx: &Connection,
     file: &Attachment,
     revision_id: Option<&str>,
@@ -352,6 +478,7 @@ fn keep_revision(
             label: Some(label),
             current: false,
             merged_source: None,
+            pinned: false,
         },
         payload_id,
     };
@@ -373,8 +500,9 @@ impl Workspace {
     }
 
     pub fn attachment_history(&self, id: &str) -> Result<Vec<AttachmentRevision>, Error> {
+        self.prepare_known_file(id)?;
         self.read(|_| {
-            let file = self.attachment(id)?;
+            let file = attachments::read_attachment(&self.connection, id)?;
             let mut history = merge::visible_history(&self.connection, &file)?;
             let now = Utc::now();
             // Report the deadline even if upkeep has not yet recorded expiry for sync.
@@ -415,14 +543,27 @@ impl Workspace {
         id: &str,
         revision_id: &str,
     ) -> Result<Attachment, Error> {
+        self.prepare_known_file(id)?;
+        crate::read_scope::run(&self.connection, |tx| {
+            read_revision_snapshot(tx, id, revision_id)
+        })
+    }
+
+    /// The recorded state of one revision, read directly, or `None` when there is nothing
+    /// to install: the File is no longer registered or the revision has expired. Unlike
+    /// `revision_snapshot` it never recovers interrupted uploads, so a sync download cannot
+    /// register an unrelated upload or take the upload lock.
+    pub(crate) fn recorded_revision_snapshot(
+        &self,
+        id: &str,
+        revision_id: &str,
+    ) -> Result<Option<Attachment>, Error> {
         self.read(|_| {
-            let file = self.attachment(id)?;
-            let revision = history(&self.connection, &file)?
-                .into_iter()
-                .find(|revision| revision.entry.id == revision_id)
-                .ok_or_else(|| Error::NotFound(revision_id.to_owned()))?;
-            revision.ensure_available()?;
-            Ok(revision.snapshot(file))
+            if !self.attachment_registered(id)? {
+                return Ok(None);
+            }
+            let file = attachments::read_attachment(&self.connection, id)?;
+            recorded_revision(&self.connection, file, revision_id)
         })
     }
 
@@ -578,6 +719,7 @@ impl Workspace {
             let merge = current.entry.id != id
                 && label.is_none()
                 && current.entry.label.is_none()
+                && !current.entry.pinned
                 && current.entry.author == author
                 && current
                     .entry
@@ -632,6 +774,7 @@ impl Workspace {
                     label,
                     current: true,
                     merged_source: None,
+                    pinned: false,
                 },
                 payload_id,
             };
@@ -796,6 +939,7 @@ fn copy_forward(
             label: None,
             current: true,
             merged_source: None,
+            pinned: false,
         },
         payload_id,
     };
@@ -822,6 +966,11 @@ fn set_current_at(tx: &Connection, snapshot: &Attachment, now: DateTime<Utc>) ->
         && let Some(at) = &successor.entry.first_saved_at
     {
         retention::record_replacement(tx, &snapshot.id, &displaced.entry.id, at)?;
+    }
+    if previous.locator != snapshot.locator
+        && crate::attachment_previews::is_live_html_name(&previous.original_filename)
+    {
+        crate::attachment_previews::authorization::revoke(tx, &snapshot.id, false)?;
     }
     tx.execute(
         "UPDATE attachments SET original_filename = ?2, size_bytes = ?3, locator = ?4 WHERE id = ?1",

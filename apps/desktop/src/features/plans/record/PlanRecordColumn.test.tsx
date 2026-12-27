@@ -11,9 +11,13 @@ import {
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import type { Attachment } from "@/lib/api/attachments";
+import type { EvidenceInput } from "@/lib/api/client";
 import type { PlanRecord } from "@/lib/api/plan-records";
 import type { View } from "@/lib/api/plans";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { workspaceClient } from "@/lib/api/workspace";
+import { DocumentNavigation } from "@/features/documents/navigation";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import {
   planEventFixture,
@@ -136,7 +140,7 @@ let feed: ReturnType<typeof planFeedFixture>;
 let view: View;
 let calls: [string, unknown][];
 let restOfEvidence: (typeof branch)[];
-const onUnread = vi.fn();
+let failEvidence: boolean;
 
 beforeEach(() => {
   record = planRecordFixture();
@@ -144,7 +148,7 @@ beforeEach(() => {
   view = emptyView;
   calls = [];
   restOfEvidence = [];
-  onUnread.mockReset();
+  failEvidence = false;
   Element.prototype.scrollIntoView = vi.fn();
   bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {
     calls.push([command, args]);
@@ -160,8 +164,27 @@ beforeEach(() => {
           proof: [],
           pull_requests: [],
         };
+      case "add_plan_evidence": {
+        if (failEvidence) {
+          failEvidence = false;
+          throw { code: "workspace_locked", message: "Temporary lock" };
+        }
+        const saved = {
+          ...branch,
+          ...(args as { input: EvidenceInput }).input,
+          id: "saved",
+        };
+        record = {
+          ...record,
+          evidence: {
+            ...record.evidence,
+            items: [saved, ...record.evidence.items],
+            total: record.evidence.total + 1,
+          },
+        };
+        return saved;
+      }
       case "mark_plan_updates_read":
-      case "add_plan_evidence":
       case "set_plan_attachment":
       case "delete_plan_update":
         return null;
@@ -180,12 +203,14 @@ afterEach(() => {
 function Column({
   visible = true,
   shortcutsActive = true,
+  signal,
 }: {
   visible?: boolean;
   shortcutsActive?: boolean;
+  signal?: ReturnType<typeof fakeChangeSignal>;
 }) {
   return (
-    <TestReads>
+    <TestReads {...(signal && { signal })}>
       <StatusLineRegion>
         <PlanRecordColumn
           view={view}
@@ -194,7 +219,6 @@ function Column({
           wrapUp={null}
           visible={visible}
           shortcutsActive={shortcutsActive}
-          onUnreadChange={onUnread}
         />
       </StatusLineRegion>
     </TestReads>
@@ -285,6 +309,66 @@ test("renders head, Latest card, Evidence, Files & Documents and Activity in ord
   expect(screen.getByRole("button", { name: /Review 2/ })).toBeTruthy();
 });
 
+test("right-clicking the pull request offers Open link and Copy link address", async () => {
+  midRun();
+  const openLink = vi
+    .spyOn(workspaceClient, "openLink")
+    .mockResolvedValue(undefined);
+  render(<Column />);
+  fireEvent.contextMenu(
+    await screen.findByRole("button", { name: /Open Integration PR/ }),
+  );
+  const menu = await screen.findByRole("menu", { name: "Link actions" });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual(["Open link↵", "Copy link address"]);
+  fireEvent.click(within(menu).getByRole("menuitem", { name: /Open link/ }));
+  await waitFor(() =>
+    expect(openLink).toHaveBeenCalledWith(pullRequest.evidence[0]!.value),
+  );
+});
+
+test("right-clicking a Document card offers the card's rows with Open and Copy Markdown link first", async () => {
+  midRun();
+  const openDocument = vi.fn();
+  render(
+    <DocumentNavigation value={openDocument}>
+      <Column />
+    </DocumentNavigation>,
+  );
+  const cards = within(
+    await screen.findByRole("list", { name: "Plan files and Documents" }),
+  ).getAllByRole("listitem");
+  fireEvent.contextMenu(cards[0]!);
+  const menu = await screen.findByRole("menu", { name: "The spec actions" });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual([
+    expect.stringMatching(/^Open/),
+    "Stop using as spec",
+    "Copy Markdown link",
+    "Remove from Plan",
+  ]);
+  fireEvent.click(
+    within(menu).getByRole("menuitem", { name: "Stop using as spec" }),
+  );
+  await waitFor(() => expect(written("set_plan_spec")).toHaveLength(1));
+  fireEvent.contextMenu(cards[0]!);
+  fireEvent.click(
+    within(
+      await screen.findByRole("menu", { name: "The spec actions" }),
+    ).getByRole("menuitem", { name: /^Open/ }),
+  );
+  expect(openDocument).toHaveBeenCalledWith(
+    "spec",
+    "Back to Plans that tell their own story",
+  );
+});
+
 test("the Latest card is new until clicked, then jumps to Activity and clears", async () => {
   midRun();
   render(<Column />);
@@ -345,19 +429,13 @@ test("marks the latest update read once while visible, and not while hidden", as
     ]),
   );
   // The re-read says it is read now: the card still shows this visit's New.
-  await waitFor(() => expect(onUnread).toHaveBeenLastCalledWith(false));
+  await waitFor(() => expect(written("plan_record")).toHaveLength(2));
   expect(written("mark_plan_updates_read")).toHaveLength(1);
   expect(
     screen
       .getByRole("button", { name: /Go to the latest Plan update/ })
       .getAttribute("data-unread"),
   ).toBe("true");
-});
-
-test("reports the live unread state to the shell", async () => {
-  midRun();
-  render(<Column visible={false} />);
-  await waitFor(() => expect(onUnread).toHaveBeenCalledWith(true));
 });
 
 test("the timeline flags updates newer than the last look and divides Earlier", async () => {
@@ -451,31 +529,70 @@ test("never shows or reads member ticket records", async () => {
   expect(ticketCommands).toEqual([]);
 });
 
-test("a slow first read shows a skeleton only after 300ms", async () => {
+test("a slow first read shows an immediate skeleton only after 300ms (no doubled 600ms delay)", async () => {
   vi.useFakeTimers();
-  let release: (value: unknown) => void = () => {};
-  bridge.invoke.mockImplementation((command: string, args?: unknown) => {
-    if (command === "plan_record")
-      return new Promise((resolve) => {
-        release = resolve;
-      });
-    return Promise.resolve(
-      planRecordBridge()(command, args) ??
-        bridgeDefault(command, args as never),
+  try {
+    let releaseRecord: (value: unknown) => void = () => {};
+    let releaseFeed: (value: unknown) => void = () => {};
+    bridge.invoke.mockImplementation((command: string, args?: unknown) => {
+      if (command === "plan_record")
+        return new Promise((resolve) => {
+          releaseRecord = resolve;
+        });
+      if (command === "plan_record_feed")
+        return new Promise((resolve) => {
+          releaseFeed = resolve;
+        });
+      return Promise.resolve(
+        planRecordBridge()(command, args) ??
+          bridgeDefault(command, args as never),
+      );
+    });
+    render(<Column />);
+    act(() => void vi.advanceTimersByTime(299));
+    expect(
+      screen.queryByRole("status", { name: "Loading the Plan record" }),
+    ).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    const recordLoading = screen.getByRole("status", {
+      name: "Loading the Plan record",
+    });
+    expect(
+      [...recordLoading.querySelectorAll('[data-slot="skeleton"]')].every(
+        (el) => el.hasAttribute("data-immediate"),
+      ),
+    ).toBe(true);
+
+    await act(async () =>
+      releaseRecord(planRecordFixture({ update_count: 1 })),
     );
-  });
-  render(<Column />);
-  expect(
-    screen.queryByRole("status", { name: "Loading the Plan record" }),
-  ).toBeNull();
-  act(() => void vi.advanceTimersByTime(300));
-  expect(
-    screen.getByRole("status", { name: "Loading the Plan record" }),
-  ).toBeTruthy();
-  await act(async () => release(planRecordFixture()));
-  expect(
-    screen.queryByRole("status", { name: "Loading the Plan record" }),
-  ).toBeNull();
+    expect(
+      screen.queryByRole("status", { name: "Loading the Plan record" }),
+    ).toBeNull();
+
+    // Feed skeleton also waits 300ms without a second CSS delay.
+    act(() => void vi.advanceTimersByTime(299));
+    expect(
+      screen.queryByRole("status", { name: "Loading activity" }),
+    ).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    const activityLoading = screen.getByRole("status", {
+      name: "Loading activity",
+    });
+    expect(
+      activityLoading
+        .querySelector('[data-slot="skeleton"]')
+        ?.hasAttribute("data-immediate"),
+    ).toBe(true);
+
+    await act(async () => releaseFeed([]));
+    expect(
+      screen.queryByRole("status", { name: "Loading activity" }),
+    ).toBeNull();
+    expect(screen.getByText(/No Plan updates yet/)).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("a failed re-read keeps the known record and Retry reads again", async () => {
@@ -607,8 +724,9 @@ test("an archived Plan stays writable for records and keeps Document actions rea
   ).toBeNull();
 });
 
-test("adds Plan evidence through the dialog", async () => {
+test("retries Plan evidence with the same request and clears the saved draft", async () => {
   midRun();
+  failEvidence = true;
   render(<Column />);
   const [add] = await screen.findAllByRole("button", { name: "Add" });
   fireEvent.click(add!);
@@ -620,7 +738,18 @@ test("adds Plan evidence through the dialog", async () => {
     target: { value: "https://github.com/ticketd/app/pull/700" },
   });
   fireEvent.click(within(dialog).getByRole("button", { name: /Add evidence/ }));
-  await waitFor(() => expect(written("add_plan_evidence")).toHaveLength(1));
+  await within(dialog).findByRole("alert");
+  expect(within(dialog).getByLabelText("Name")).toHaveProperty(
+    "value",
+    "Handoff run",
+  );
+  expect(within(dialog).getByLabelText("Pull request URL")).toHaveProperty(
+    "value",
+    "https://github.com/ticketd/app/pull/700",
+  );
+  fireEvent.click(within(dialog).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(written("add_plan_evidence")).toHaveLength(2);
   expect(written("add_plan_evidence")[0]?.[1]).toMatchObject({
     planId: "plan-1",
     input: {
@@ -629,6 +758,38 @@ test("adds Plan evidence through the dialog", async () => {
       value: "https://github.com/ticketd/app/pull/700",
     },
   });
+  expect(written("add_plan_evidence")[1]).toEqual(
+    written("add_plan_evidence")[0],
+  );
+  expect(written("add_evidence")).toHaveLength(0);
+  expect(
+    await screen.findAllByText("Handoff run", { exact: true }),
+  ).toHaveLength(1);
+  fireEvent.click(add!);
+  expect(screen.getByLabelText("Name")).toHaveProperty("value", "");
+});
+
+test("Escape resumes Plan evidence at the quiet opener and Cancel discards it", async () => {
+  render(<Column />);
+  const add = await screen.findByRole("button", { name: "Add evidence" });
+  fireEvent.click(add);
+  const dialog = await screen.findByRole("dialog", { name: "Add evidence" });
+  fireEvent.change(within(dialog).getByLabelText("Name"), {
+    target: { value: "Draft Plan evidence" },
+  });
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(add));
+  fireEvent.click(add);
+  expect(screen.getByLabelText("Name")).toHaveProperty(
+    "value",
+    "Draft Plan evidence",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(document.activeElement).toBe(add));
+  fireEvent.click(add);
+  expect(screen.getByLabelText("Name")).toHaveProperty("value", "");
+  expect(written("add_plan_evidence")).toHaveLength(0);
   expect(written("add_evidence")).toHaveLength(0);
 });
 
@@ -644,6 +805,21 @@ test("Review walks only the Plan's own files", async () => {
       /ticket_attachments|attachment_list_for_ticket/.test(name),
     ),
   ).toHaveLength(0);
+});
+
+test("Show more in a file group stays to fold the files again", async () => {
+  midRun();
+  record = {
+    ...record,
+    files: Array.from({ length: 26 }, (_, n) => file(`File ${n}`, `f${n}`)),
+  };
+  render(<Column />);
+  fireEvent.click(await screen.findByRole("button", { name: "Show all 27" }));
+  const more = screen.getByRole("button", { name: "Show 1 more" });
+  fireEvent.click(more);
+
+  expect(more.textContent).toBe("Show fewer");
+  expect(more.getAttribute("aria-expanded")).toBe("true");
 });
 
 test("expanding the evidence reads the records past the first page", async () => {
@@ -699,5 +875,86 @@ test("a failed read of the remaining evidence says so and Retry reads again", as
   fireEvent.click(await screen.findByRole("button", { name: /3 more/ }));
   fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
   expect(await screen.findByText("Record 7")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
+test("starts plan_record and plan_record_feed together in the initial tick", async () => {
+  const answer = bridge.invoke.getMockImplementation()!;
+  const started: string[] = [];
+  let releaseRecord!: (value: unknown) => void;
+  let releaseFeed!: (value: unknown) => void;
+  bridge.invoke.mockImplementation((command: string, args?: unknown) => {
+    if (command === "plan_record" || command === "plan_record_feed") {
+      started.push(command);
+      return new Promise((resolve) => {
+        if (command === "plan_record") releaseRecord = resolve;
+        else releaseFeed = resolve;
+      });
+    }
+    return answer(command, args);
+  });
+
+  render(<Column />);
+  await waitFor(() => {
+    expect(started).toContain("plan_record");
+    expect(started).toContain("plan_record_feed");
+  });
+
+  await act(async () => {
+    releaseRecord(planRecordFixture({ update_count: 1 }));
+    releaseFeed([]);
+  });
+});
+
+test("keeps expanded Plan evidence items on screen with Retry when a refresh fails", async () => {
+  const signal = fakeChangeSignal();
+  const item = (n: number) => ({
+    ...branch,
+    id: `ev-${n}`,
+    name: `Record ${n}`,
+  });
+  restOfEvidence = [item(6), item(7)];
+  record = planRecordFixture({
+    evidence: {
+      items: [1, 2, 3, 4, 5].map(item),
+      total: 7,
+      ordinary_total: 7,
+      proof: [],
+      pull_requests: [],
+    },
+  });
+  const answer = bridge.invoke.getMockImplementation()!;
+  let failPage = false;
+  bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {
+    if (command === "plan_evidence_page" && failPage)
+      throw new Error("disk busy");
+    return answer(command, args);
+  });
+
+  render(<Column signal={signal} />);
+  await screen.findByText("Record 1");
+  fireEvent.click(await screen.findByRole("button", { name: /3 more/ }));
+  await screen.findByText("Record 7");
+  expect(screen.getByText("Record 6")).toBeTruthy();
+
+  failPage = true;
+  record = planRecordFixture({
+    evidence: {
+      items: [1, 2, 3, 4, 5].map(item),
+      total: 8,
+      ordinary_total: 8,
+      proof: [],
+      pull_requests: [],
+    },
+  });
+  act(() => signal.change());
+  await screen.findByText(/Couldn't load the rest of the evidence/);
+  expect(screen.getByText("Record 6")).toBeTruthy();
+  expect(screen.getByText("Record 7")).toBeTruthy();
+
+  failPage = false;
+  restOfEvidence = [item(6), item(7), item(8)];
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByText("Record 8");
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });

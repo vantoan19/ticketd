@@ -1,7 +1,8 @@
 import { useCallback, useLayoutEffect, useState } from "react";
-import { GripVertical, Plus } from "lucide-react";
+import { GripVertical, Plus, Search } from "@/features/settings/icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
@@ -39,7 +40,14 @@ import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
 import { TagScopeDialog } from "@/features/settings/tags/TagScopeDialog";
 import "./tags-page.css";
 
+/** From this many tags the page searches them and shows each group's most used. */
+const MANY_TAGS = 20;
+/** How many a long group shows before "Show more". */
+const SHOWN_TAGS = 5;
+
 export function TagsPage() {
+  const [query, setQuery] = useState("");
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const [editor, setEditor] = useState<{
     edit: TicketTagGroupEdit;
     opener: HTMLElement | null;
@@ -83,6 +91,20 @@ export function TagsPage() {
     organize.pending || editor !== null || scopeEditor !== null;
   const other = vocabulary?.tags.filter((tag) => tag.group_id === null) ?? [];
   const empty = emptyCopy("ticket-tag-groups");
+  const many = (vocabulary?.tags.length ?? 0) >= MANY_TAGS;
+  const needle = many ? query.trim().toLowerCase() : "";
+  /** A long vocabulary reads most used first; a short one as it was made. */
+  function ordered(tags: TicketTagVocabulary["tags"]) {
+    return many
+      ? [...tags].sort((a, b) => b.usage_count - a.usage_count)
+      : tags;
+  }
+  const matching = (tags: TicketTagVocabulary["tags"]) =>
+    needle
+      ? tags.filter((tag) => tag.name.toLowerCase().includes(needle))
+      : tags;
+  const count = (tags: unknown[]) =>
+    many && <span className="tags-count">{tags.length}</span>;
   const activeTag =
     !returned && detail && vocabulary?.tags.find(({ id }) => id === detail.id);
   const activeGroup =
@@ -96,7 +118,15 @@ export function TagsPage() {
     setDetail({ id, opener: button });
   }
 
-  function tagList(label: string, tags: TicketTagVocabulary["tags"]) {
+  function tagList(
+    key: string,
+    label: string,
+    all: TicketTagVocabulary["tags"],
+  ) {
+    const found = matching(ordered(all));
+    const short =
+      many && !needle && !opened.has(key) && found.length > SHOWN_TAGS + 1;
+    const tags = short ? found.slice(0, SHOWN_TAGS) : found;
     return (
       <SettingsList
         className="settings-tag-list"
@@ -112,13 +142,24 @@ export function TagsPage() {
             {...(tag.description && { description: tag.description })}
             detail={
               <div
-                className="settings-tag-usage text-xs tabular-nums text-muted-foreground"
+                className="settings-tag-usage tabular-nums text-muted-foreground"
                 role="group"
                 aria-label="Usage by collection"
               >
-                <span>Tickets {tag.usage_count}</span>
-                <span>Documents {tag.document_usage_count}</span>
-                <span>Files {tag.file_usage_count}</span>
+                {tag.usage_count +
+                  tag.document_usage_count +
+                  tag.file_usage_count ===
+                0 ? (
+                  <span className="tags-unused">Not used</span>
+                ) : (
+                  <>
+                    <span>Tickets {tag.usage_count.toLocaleString()}</span>
+                    <span>
+                      Documents {tag.document_usage_count.toLocaleString()}
+                    </span>
+                    <span>Files {tag.file_usage_count.toLocaleString()}</span>
+                  </>
+                )}
               </div>
             }
             trailing={
@@ -148,6 +189,15 @@ export function TagsPage() {
             }
           />
         ))}
+        {short && (
+          <button
+            type="button"
+            className="settings-more"
+            onClick={() => setOpened(new Set([...opened, key]))}
+          >
+            Show {found.length - SHOWN_TAGS} more
+          </button>
+        )}
       </SettingsList>
     );
   }
@@ -176,6 +226,23 @@ export function TagsPage() {
           )
         }
       >
+        {many && !failure && (
+          <label className="tags-find">
+            <Search aria-hidden />
+            <Input
+              type="search"
+              placeholder="Find a tag"
+              aria-label="Find a tag"
+              value={query}
+              onChange={(event) => setQuery(event.currentTarget.value)}
+            />
+          </label>
+        )}
+        {needle && matching(vocabulary?.tags ?? []).length === 0 && (
+          <p role="status" className="text-sm text-muted-foreground">
+            No tags match.
+          </p>
+        )}
         {blocked && (
           <p role="status" className="text-sm text-muted-foreground">
             {blocked}
@@ -219,24 +286,28 @@ export function TagsPage() {
             const tags = vocabulary.tags.filter(
               (tag) => tag.group_id === group.id,
             );
+            if (needle && matching(tags).length === 0) return null;
             return (
               <SettingsSection
                 key={group.id}
                 title={group.name}
                 headingDetails={
-                  <span
-                    className="flex flex-wrap items-center gap-1"
-                    role="group"
-                    aria-label={`Applies to ${scope.join(", ") || "no collections"}`}
-                  >
-                    {(scope.length ? scope : ["No collections"]).map(
-                      (label) => (
-                        <Badge key={label} size="sm">
-                          {label}
-                        </Badge>
-                      ),
-                    )}
-                  </span>
+                  <>
+                    {count(tags)}
+                    <span
+                      className="flex flex-wrap items-center gap-1"
+                      role="group"
+                      aria-label={`Applies to ${scope.join(", ") || "no collections"}`}
+                    >
+                      {(scope.length ? scope : ["No collections"]).map(
+                        (label) => (
+                          <Badge key={label} size="sm">
+                            {label}
+                          </Badge>
+                        ),
+                      )}
+                    </span>
+                  </>
                 }
                 {...(organize.target === group.id && {
                   className: "rounded-md ring-1 ring-ring",
@@ -300,13 +371,14 @@ export function TagsPage() {
                   </>
                 }
               >
-                {tagList(group.name, tags)}
+                {tagList(group.id, group.name, tags)}
               </SettingsSection>
             );
           })}
-        {vocabulary && !failure && (
+        {vocabulary && !failure && (!needle || matching(other).length > 0) && (
           <SettingsSection
             title={groups.length ? "Other tags" : "Tags"}
+            headingDetails={count(other)}
             actions={
               <TagLookMenu
                 groupId={null}
@@ -320,7 +392,7 @@ export function TagsPage() {
             }
           >
             {other.length ? (
-              tagList("Other tags", other)
+              tagList("other", "Other tags", other)
             ) : (
               <SettingsList role="list" aria-label="Other tags">
                 <SettingsRow

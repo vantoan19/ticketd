@@ -87,7 +87,7 @@ export function SourceRepositoryRoutes({
             <table
               ref={table}
               tabIndex={-1}
-              className="source-table"
+              className="source-table source-routes"
               aria-label={title}
             >
               <thead>
@@ -99,7 +99,7 @@ export function SourceRepositoryRoutes({
               <tbody>
                 {routes.map((route) => (
                   <tr key={route.repository}>
-                    <th scope="row" className="font-normal break-all">
+                    <th scope="row" className="break-all">
                       {route.repository}
                     </th>
                     <td>

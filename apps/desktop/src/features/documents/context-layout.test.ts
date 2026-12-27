@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { CARD_HEIGHT, CARD_WIDTH, layoutContextGraph } from "./context-layout";
+import { segmentHitsRect } from "./edge-routing";
 
 test("leaves every line room for its label and arrowhead between the cards", () => {
   const edges = [
@@ -47,6 +48,51 @@ test("lays out cycles deterministically and preserves existing positions", () =>
   expect(first).toEqual(layoutContextGraph(input));
   expect(Number.isFinite(first.c?.x)).toBe(true);
   expect(first.b).not.toEqual(first.c);
+});
+
+test("a card squeezed between placed cards settles above them with room for its label", () => {
+  const positions = { a: { x: 400, y: 240 }, b: { x: 400, y: 384 } };
+  const points = layoutContextGraph({
+    nodes: ["c", "b", "a"],
+    positions,
+    edges: [{ source: "a", target: "c", label: "blocks" }],
+  });
+  expect(points).toMatchObject(positions);
+  expect(points.c!.x).toBeCloseTo(400);
+  expect(points.c!.y).toBeCloseTo(123);
+});
+
+test("cards moving only vertically finish separating in their original column", () => {
+  const points = layoutContextGraph({
+    nodes: ["a", "b", "c", "d"],
+    positions: { a: { x: 500, y: 330 } },
+    edges: [],
+  });
+  expect(points.d!.x).toBe(points.b!.x);
+  expect(points.d!.y).toBeGreaterThan(points.b!.y + CARD_HEIGHT);
+  expect(points.d!.y).toBeLessThan(points.a!.y - CARD_HEIGHT);
+});
+
+test("swapping cards keeps both dependency lines clear of the center card", () => {
+  const points = layoutContextGraph({
+    nodes: ["a", "b", "c", "d"],
+    center: "a",
+    edges: [
+      { source: "a", target: "b", label: "blocks" },
+      { source: "a", target: "c", label: "blocks" },
+      { source: "b", target: "c", label: "blocks" },
+      { source: "b", target: "d", label: "blocks" },
+    ],
+    positions: {},
+  });
+  const center = {
+    x: points.a!.x - CARD_WIDTH / 2,
+    y: points.a!.y - CARD_HEIGHT / 2,
+    width: CARD_WIDTH,
+    height: CARD_HEIGHT,
+  };
+  expect(segmentHitsRect(points.b!, points.c!, center)).toBe(false);
+  expect(segmentHitsRect(points.b!, points.d!, center)).toBe(false);
 });
 
 function overlaps(points: Record<string, { x: number; y: number }>) {

@@ -1,5 +1,5 @@
 import { useImperativeHandle, useRef, type ReactNode, type Ref } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight } from "@/features/settings/icons";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { IconTile } from "@/components/ui/icon-tile";
@@ -8,10 +8,15 @@ import { IconTile } from "@/components/ui/icon-tile";
 export function SettingsList({
   children,
   className,
+  footerTone,
   ...props
-}: React.ComponentProps<"div">) {
+}: React.ComponentProps<"div"> & { footerTone?: "recessed" }) {
   return (
-    <div className={cn("settings-list", className)} {...props}>
+    <div
+      className={cn("settings-list", className)}
+      data-footer={footerTone}
+      {...props}
+    >
       {children}
     </div>
   );

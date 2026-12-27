@@ -1,5 +1,5 @@
 import { useContext, useRef, useState, type RefObject } from "react";
-import { BookOpenText } from "lucide-react";
+import { BookOpenText } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -145,7 +145,7 @@ function GuidePopover({
         aria-label="Workflow guide"
         align="start"
         variant="form-footer"
-        className="w-70 max-w-(--radix-popover-content-available-width)"
+        className="w-80 max-w-(--radix-popover-content-available-width)"
         tabIndex={-1}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
@@ -165,12 +165,12 @@ function GuidePopover({
       >
         <PopoverBody>
           <section aria-label="Workflow guide">
-            <div className="chat-pop-title">
+            <div className="chat-pop-title chat-guide-title">
               <span className="wrap-anywhere">
                 {guide?.title ?? "No workflow guide"}
               </span>
             </div>
-            <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+            <p className="chat-guide-note mt-2 flex items-center gap-2 text-muted-foreground">
               {projectId && projectName && (
                 <ProjectIcon
                   project={{ id: projectId, title: projectName }}
@@ -179,19 +179,19 @@ function GuidePopover({
               )}
               <span className="wrap-anywhere">
                 {override
-                  ? `Set for ${projectName}${matchedBy ? ` (from ${matchedBy})` : ""}`
+                  ? `${projectName}${matchedBy ? ` · Matched by ${matchedBy}` : ""}`
                   : project
                     ? `Workspace default · inherited by ${project.name}`
                     : "Workspace default"}
               </span>
             </p>
-            <small className="mt-1 block text-xs text-muted-foreground">
+            <small className="chat-guide-note mt-2 block text-muted-foreground">
               {override
                 ? [
                     defaultTitle &&
-                      `Overrides Workspace default (“${defaultTitle}”).`,
+                      `Replaces the workspace guide “${defaultTitle}”.`,
                     guide
-                      ? "Sent with your first message and stays fixed for this Chat."
+                      ? "This guide stays fixed from your first message."
                       : "No workflow guide will be sent with your first message.",
                   ]
                     .filter(Boolean)

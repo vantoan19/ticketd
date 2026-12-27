@@ -69,6 +69,23 @@ ticketd chat links
   that record until it is explicitly linked again. `ticketd chat links` prints
   the caller's active links as JSON.
 
+## Read desktop terminals
+
+When the ticketd desktop app is running, you can inspect visible terminals owned
+by the current Chat or its directly linked tickets and Plans:
+
+```sh
+ticketd terminal list
+ticketd terminal read <TERMINAL_ID> [--offset <N>] [--limit <N>]
+```
+
+- Access is read-only; there is no command to type into a desktop terminal.
+- Terminals marked **Hide from agents** in the desktop app, unlinked records,
+  and terminals owned by other Chats are omitted from `list` and refused on
+  `read`.
+- Use `next_offset` and `has_more` from the JSON response to page through long
+  output. Each read is shown as an expandable Step in the Chat.
+
 ## Follow the Chat's reporting instructions
 
 Use the workflow guide sent with the Chat's first message. Before working on a

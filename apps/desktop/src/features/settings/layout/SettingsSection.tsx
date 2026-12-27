@@ -5,7 +5,7 @@ import { SectionHeader } from "@/components/ui/section-header";
 /**
  * A titled group on a Settings page: a level 2 heading row with an optional
  * caption and actions (Check again, Refresh now, a status label), then the
- * content, usually a `SettingsList`. Sections sit 32px apart.
+ * content, usually a `SettingsList`.
  */
 export function SettingsSection({
   title,
@@ -22,7 +22,7 @@ export function SettingsSection({
   title: ReactNode;
   /** A group nested inside another section uses a deeper heading level. */
   level?: 2 | 3 | 4;
-  /** A muted line under the title, at most 520px wide. */
+  /** A muted line under the title. */
   caption?: ReactNode;
   /** Controls at the end of the heading row. */
   actions?: ReactNode;
@@ -45,6 +45,7 @@ export function SettingsSection({
     >
       <SectionHeader
         level={level}
+        variant="settings"
         titleId={titleId}
         title={title}
         caption={caption}

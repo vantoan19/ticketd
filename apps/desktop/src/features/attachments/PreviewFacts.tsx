@@ -1,5 +1,5 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useContext, type ReactNode } from "react";
-import { FileText, Ticket } from "lucide-react";
 import { RecordLink } from "@/components/ui/record-link";
 import { Time } from "@/components/ui/time";
 import { DocumentNavigation } from "@/features/documents/navigation";
@@ -38,7 +38,8 @@ export function PreviewFacts({
   if (!file) return null;
   const type = fileType(file.original_filename, info?.media_type);
   const usage = info?.usage;
-  const pages = info?.html_bundle?.pages.length;
+  const pages =
+    info?.html_bundle?.pages.length ?? preview.bundlePages(file.locator);
   const facts = (
     <dl className="attachment-facts">
       <dt>Added</dt>
@@ -66,18 +67,35 @@ export function PreviewFacts({
           <dt>Type</dt>
           <dd>
             {pages === undefined
-              ? type.word
+              ? info?.html_bundle_pending
+                ? "ZIP archive"
+                : type.word
               : `HTML bundle · ${pages} ${pages === 1 ? "page" : "pages"}`}
             {pictureSize &&
               ` · ${pictureSize.width} × ${pictureSize.height} px`}
           </dd>
-          <dt>Stored</dt>
-          <dd>{storageWord(preview.stored)}</dd>
+          {preview.availabilityKnown && (
+            <>
+              <dt>Stored</dt>
+              <dd>
+                {preview.availabilityOmitted
+                  ? "Unavailable"
+                  : storageWord(preview.stored)}
+              </dd>
+            </>
+          )}
         </>
       )}
       <dt>Original name</dt>
-      <dd className="attachment-facts-name">{file.original_filename}</dd>
-      {(info?.html || info?.html_bundle) && (
+      <dd
+        className="attachment-facts-name"
+        data-same-name={
+          file.original_filename === file.display_name || undefined
+        }
+      >
+        {file.original_filename}
+      </dd>
+      {(info?.html || info?.html_bundle || pages !== undefined) && (
         <>
           <dt>Preview</dt>
           <dd>Isolated sandbox · Interactive &amp; online</dd>
@@ -97,10 +115,11 @@ export function PreviewFacts({
       ) : (
         <ul className="attachment-uses" aria-label="Attachment usage">
           {usage.entries.map((entry) => {
-            const Icon = entry.target?.kind === "ticket" ? Ticket : FileText;
+            const icon =
+              entry.target?.kind === "ticket" ? "Ticket" : "FileText";
             return (
               <li key={`${entry.kind}:${entry.owner}`}>
-                <Icon aria-hidden="true" />
+                <DesktopIcon name={icon} size="inherit" />
                 <div>
                   {(entry.target?.kind === "ticket" && openTicket) ||
                   (entry.target?.kind === "document" && openDocument) ? (

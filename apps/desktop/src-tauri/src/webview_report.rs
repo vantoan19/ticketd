@@ -8,3 +8,5 @@ use ticketd_diagnostics::{WebviewError, record_webview_error};
 pub fn report_webview_error(report: WebviewError) {
     record_webview_error(&report);
 }
+
+command_family![report_webview_error,];

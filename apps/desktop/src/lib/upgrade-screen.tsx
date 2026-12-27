@@ -1,8 +1,9 @@
-import { CircleArrowUp, LoaderCircle, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureDetails } from "@/components/ui/failure-alert";
 import { IconTile } from "@/components/ui/icon-tile";
 import { Progress } from "@/components/ui/progress";
+import { Spinner } from "@/components/ui/spinner";
 import { Step, Steps } from "@/components/ui/steps";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { WorkspacePath } from "@/lib/recovery-screen";
@@ -17,15 +18,16 @@ function Progressing({
   leaving: boolean;
 }) {
   const waiting = upgrade.state === "waiting";
-  const backingUp =
-    upgrade.state === "needs_upgrade" || upgrade.state === "backing_up";
-  const percent = upgrade.state === "backing_up" ? upgrade.percent : 0;
+  const preparing =
+    upgrade.state === "needs_upgrade" || upgrade.state === "preparing_backup";
+  const backingUp = upgrade.state === "backing_up";
+  const stepOneCurrent = preparing || backingUp;
   return (
     <main className="recovery-screen" data-leaving={leaving ? "" : undefined}>
       <div role="status" className="recovery-screen-body">
         <p className="recovery-wordmark">ticketd</p>
         <IconTile>
-          <CircleArrowUp />
+          <DesktopIcon name="CircleArrowUp" size={20} />
         </IconTile>
         <h1 className="recovery-title">Upgrading your workspace</h1>
         <p className="recovery-sentence">
@@ -35,7 +37,7 @@ function Progressing({
         </p>
         {waiting ? (
           <p className="recovery-sentence upgrade-waiting">
-            <LoaderCircle size={16} className="chat-spin" aria-hidden="true" />
+            <Spinner size={16} aria-hidden="true" />
             Waiting for it to finish
           </p>
         ) : (
@@ -44,18 +46,30 @@ function Progressing({
               <Step
                 title="Back up your workspace"
                 description="Kept next to it, in case anything goes wrong"
-                state={backingUp ? "current" : "done"}
+                state={stepOneCurrent ? "current" : "done"}
                 action={
-                  backingUp && (
-                    <span className="upgrade-step-trail">
-                      <Progress aria-label="Backup progress" value={percent} />
-                      <span
-                        aria-hidden="true"
-                        className="upgrade-step-percent text-xs leading-4 tabular-nums text-muted-foreground"
-                      >
-                        {percent}%
+                  preparing ? (
+                    <span className="upgrade-step-trail text-muted-foreground">
+                      <Spinner size={16} aria-hidden="true" />
+                      <span className="whitespace-nowrap">
+                        Preparing backup…
                       </span>
                     </span>
+                  ) : (
+                    backingUp && (
+                      <span className="upgrade-step-trail">
+                        <Progress
+                          aria-label="Backup progress"
+                          value={upgrade.percent}
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="upgrade-step-percent text-muted-foreground"
+                        >
+                          {upgrade.percent}%
+                        </span>
+                      </span>
+                    )
                   )
                 }
               />
@@ -70,11 +84,7 @@ function Progressing({
                 action={
                   upgrade.state === "upgrading" && (
                     <span className="upgrade-step-trail">
-                      <LoaderCircle
-                        size={16}
-                        className="chat-spin"
-                        aria-hidden="true"
-                      />
+                      <Spinner size={16} aria-hidden="true" />
                     </span>
                   )
                 }
@@ -98,17 +108,22 @@ function UpgradeFailure({
   const workspace = useWorkspaceLocation();
   const upgradeFailed = upgrade.backup_path !== null;
   const path = upgrade.backup_path ?? workspace;
+  const diskFull = upgrade.failure.kind === "disk_full";
   const sentence = upgradeFailed
-    ? "Nothing in it was changed, so the previous version of ticketd can still open it. The backup made before the upgrade is here:"
-    : upgrade.failure.kind === "disk_full"
-      ? "The disk is full, so ticketd can't make the backup it needs before upgrading. Nothing was changed. Free up some space, then retry."
-      : describeFailure(upgrade.failure, "back up your workspace").sentence;
+    ? diskFull
+      ? "The disk filled up after ticketd saved the backup below. Your workspace is unchanged and still opens in the previous version. Free up space, then retry."
+      : "Nothing in it was changed, so the previous version of ticketd can still open it. The backup made before the upgrade is here:"
+    : diskFull
+      ? "The disk is full. Your workspace is unchanged. Free up space and retry to save a backup before upgrading."
+      : upgrade.failure.kind === "workspace_locked"
+        ? "Another ticketd upload or process is holding the lock, so ticketd can't make the backup it needs before upgrading. Nothing was changed. Wait for it to finish, then retry."
+        : describeFailure(upgrade.failure, "back up your workspace").sentence;
   return (
     <main className="recovery-screen">
       <div role="alert" className="recovery-screen-body">
         <p className="recovery-wordmark">ticketd</p>
         <IconTile>
-          <TriangleAlert />
+          <DesktopIcon name="TriangleAlert" size={20} />
         </IconTile>
         <h1 className="recovery-title">
           {upgradeFailed

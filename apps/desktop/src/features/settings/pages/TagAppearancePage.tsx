@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from "react";
-import { Tag } from "lucide-react";
+import { Tag } from "@/features/settings/icons";
 import { RadioGroup } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -158,7 +158,12 @@ export function TagAppearancePage({
       label={tag.name}
       icon={Tag}
       iconContent={
-        <TagChoiceIcon color={tag.color} icon={tag.icon} size="tile" />
+        <TagChoiceIcon
+          color={tag.color}
+          icon={tag.icon}
+          size="tile"
+          glyphSize={20}
+        />
       }
       lede={group}
       onBack={back}
@@ -222,7 +227,7 @@ export function TagAppearancePage({
                   );
                   if (color) void setColor(color);
                 }}
-                className="flex flex-wrap gap-1.5 aria-disabled:opacity-60"
+                className="flex flex-wrap gap-1 aria-disabled:opacity-60"
               >
                 {ticketTagColors.map((color) => (
                   <RadioGroup.Item

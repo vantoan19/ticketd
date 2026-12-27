@@ -1,3 +1,18 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::exported("project_checkouts", "project_id, path", Moves).legacy_export_order(20),
+    Table::exported_with_omissions(
+        "projects",
+        "id, name, path, remote, archived, workflow_guide_mode, workflow_guide_id, trashed_workflow_guide_id",
+        &[(
+            "archive_change",
+            "an identifier for the desktop's short-lived archive Undo",
+        )],
+        Moves,
+    ).legacy_export_order(19),
+]);
+
 use std::path::{Component, Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -7,6 +22,7 @@ use uuid::Uuid;
 use crate::project_remote::normalize_project_remote;
 use crate::{Error, Workspace, detect_project_remote};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Project {
     pub id: String,
@@ -19,6 +35,7 @@ pub struct Project {
     pub archived: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct ProjectArchiveOutcome {
     pub project: Project,

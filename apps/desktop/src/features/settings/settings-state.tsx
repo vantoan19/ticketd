@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from "react";
 import { agentSkillsClient, type AgentSkill } from "@/lib/api/agent-skills";
+import { useBrowserSupported } from "@/lib/api/browser";
 import { client, type AgentUpdate } from "@/lib/api/client";
 import { cliClient, type CliStatus } from "@/lib/api/cli";
 import { useNotificationPermission } from "@/lib/notification-permission";
@@ -17,7 +18,7 @@ import { useSyncStatus } from "@/features/sync/sync-status";
 import { useSources } from "@/features/settings/sources/use-sources";
 import { deriveSetup } from "@/features/setup/setup-state";
 import { useChatClient } from "@/features/chats/client";
-import { agentChecksStore } from "@/features/settings/agent-checks";
+import { harnessStore } from "@/features/chats/harness-store";
 import {
   chatNeedsSetup,
   cliNeedsSetup,
@@ -130,21 +131,21 @@ export function SettingsStateProvider({
             // Unread: the step stays unticked and the next reading tries again.
           }
         })();
-      if (reads("agents")) void agentChecksStore(chats).refresh();
+      if (reads("agents")) void harnessStore(chats).refresh();
     },
     [chats],
   );
   // The dot follows every answer to the agents' check, whoever asked: the
   // sidebar at startup, the page's Check again, or the window regaining focus.
   useEffect(() => {
-    const store = agentChecksStore(chats);
+    const store = harnessStore(chats);
     const follow = () => {
-      const checks = store.getSnapshot();
+      const checks = store.getChecks();
       setNeedsSetup((current) => {
         const next = { ...current };
         if (checks.phase === "idle" || checks.phase === "failed")
           delete next.agents;
-        else if (checks.phase === "done")
+        else if (checks.harnesses.length)
           next.agents = chatNeedsSetup([...checks.harnesses]);
         return next;
       });
@@ -229,6 +230,7 @@ export function SettingsStateProvider({
   // Hiding it works the same way: the sidebar does not jump under the person.
   const setupRow = !hiddenOnOpen && !finishedOnOpen;
   const hideSetup = useCallback(() => setPreference("setupHidden", true), []);
+  const browserSupported = useBrowserSupported();
 
   const value = useMemo(
     () => ({
@@ -246,6 +248,7 @@ export function SettingsStateProvider({
       hideSetup,
       navOpen,
       setNavOpen,
+      browserSupported,
     }),
     [
       query,
@@ -260,6 +263,7 @@ export function SettingsStateProvider({
       setupRow,
       hideSetup,
       navOpen,
+      browserSupported,
     ],
   );
   return (

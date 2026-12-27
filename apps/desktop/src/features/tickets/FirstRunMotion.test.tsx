@@ -119,25 +119,19 @@ const host = () =>
     '[data-slot="view-region"] .first-run-host',
   );
 
-test("the guide arranges its own entrance: header, icon, title, lede, the steps card with each step, hint, one stagger step apart", () => {
+test("the guide arranges its own entrance: header, heading, the steps card, hint, one stagger step apart", () => {
   render(<Page first />);
   expect(host()?.hasAttribute("data-own-entrance")).toBe(true);
   const parts = Array.from(
     host()!.querySelectorAll<HTMLElement>("[data-enter]"),
   );
-  // The card arrives with its first step, so it is never an empty box.
   expect(
     parts.map((part) => part.style.getPropertyValue("--enter-step")),
-  ).toEqual(["0", "1", "2", "3", "4", "4", "5", "6", "7"]);
+  ).toEqual(["0", "1", "2", "3"]);
   expect(parts[0]?.querySelector('[data-slot="pane-header"]')).not.toBeNull();
-  expect(parts[2]?.querySelector("h2")).not.toBeNull();
-  expect(parts[4]?.dataset.slot).toBe("steps");
-  expect(parts.slice(5, 8).map((part) => part.dataset.slot)).toEqual([
-    "step",
-    "step",
-    "step",
-  ]);
-  expect(parts[8]?.textContent).toContain("to search or jump anywhere");
+  expect(parts[1]?.querySelector("h2")).not.toBeNull();
+  expect(parts[2]?.dataset.slot).toBe("steps");
+  expect(parts[3]?.textContent).toContain("to search or jump anywhere");
 });
 
 test("the guide leaves once: the shell's inert picture fades, the live guide is gone at once", () => {

@@ -1,4 +1,4 @@
-import { Clock, Sun, Sunrise } from "lucide-react";
+import { Clock, Sun, Sunrise } from "@/lib/icons";
 import { formatTime } from "@/lib/format";
 
 /**

@@ -6,6 +6,9 @@
   height: 100%;
   min-height: 0;
   contain: inline-size layout style;
+  /* The design's Plan page reads at 14/20; the app's own base is 13/18. */
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
 }
 .plan-overview-scroll {
   --plan-overview-scrollbar: 0px;

@@ -425,7 +425,7 @@ test("Recent errors names the setting of the app, not the module", async () => {
   [
     "Workspace sync",
     "Automations",
-    "Agents",
+    "Chat apps",
     "Ticket sources",
     "Attention",
   ].forEach((page, index) =>

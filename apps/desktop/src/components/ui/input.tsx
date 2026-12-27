@@ -1,6 +1,7 @@
 import * as React from "react";
 import { cn } from "cn";
 import "./patterns.css";
+import "./fields.css";
 
 /**
  * A text field. `variant="inline"` edits text in place (a Plan's name in its
@@ -14,7 +15,13 @@ function Input({
   variant = "default",
   ...props
 }: React.ComponentProps<"input"> & {
-  variant?: "default" | "inline" | "title" | "document-title" | "capture-title";
+  variant?:
+    | "default"
+    | "inline"
+    | "title"
+    | "document-title"
+    | "capture-title"
+    | "ticket-title";
 }) {
   return (
     <input

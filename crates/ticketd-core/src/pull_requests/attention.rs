@@ -13,6 +13,7 @@ use crate::{
 
 type Candidates = HashMap<Option<String>, HashMap<GithubPullRequest, HashSet<String>>>;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Each deadline represents one distinct PR that needs attention for the reason.
 #[derive(Debug, Serialize)]
 pub struct GithubPullRequestAttention {

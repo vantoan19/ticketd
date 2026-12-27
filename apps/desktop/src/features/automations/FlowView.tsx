@@ -9,8 +9,8 @@ import {
   ZOOM_ROOM,
 } from "@/features/automations/canvas-layout";
 
-/** Around a flow that fits with room to spare. */
-const PADDING = 0.2;
+/** As small as a flow is shrunk to be seen whole. */
+const LEAST_READ_ZOOM = 0.62;
 
 /**
  * Keeps a flow in view and readable, for the editor and a run alike. The whole
@@ -28,11 +28,14 @@ export function FlowView({
   shape,
   selected,
   start,
+  followSelection = false,
 }: {
   shape: string;
   selected: string | null;
   /** What to show first while nothing is selected, as the steps a run reached. */
   start?: string[];
+  /** Reveals a card selected from outside the canvas, such as a timeline. */
+  followSelection?: boolean;
 }) {
   const flow = useReactFlow();
   const width = useStore((state) => state.width);
@@ -44,10 +47,19 @@ export function FlowView({
   /** Fits the whole flow when it reads whole; says whether it did. */
   const fitReadable = () => {
     const bounds = flow.getNodesBounds(flow.getNodes());
-    const room = (side: number) => (side - 2 * MARGIN) / READABLE_ZOOM;
-    if (bounds.width > room(width) || bounds.height > room(height))
+    // A flow is shown at full size, or a little smaller, centred.
+    const fitted = Math.min(
+      1,
+      (width - 24) / bounds.width,
+      (height - 20) / bounds.height,
+    );
+    if (!bounds.width || !bounds.height || fitted < LEAST_READ_ZOOM)
       return false;
-    void flow.fitView({ minZoom: READABLE_ZOOM, maxZoom: 1, padding: PADDING });
+    void flow.setViewport({
+      zoom: fitted,
+      x: (width - fitted * bounds.width) / 2 - bounds.x * fitted,
+      y: (height - fitted * bounds.height) / 2 - bounds.y * fitted,
+    });
     return true;
   };
   const fit = () => {
@@ -101,10 +113,20 @@ export function FlowView({
         bottom: `${ZOOM_ROOM}px`,
       },
     });
+  // Zoomed out, a flow's labels grow against their cards.
+  useEffect(() => {
+    canvas?.style.setProperty(
+      "--flow-label-scale",
+      String(Math.min(1.55, Math.max(1, 1 / zoom))),
+    );
+  }, [canvas, zoom]);
   // The card selected when the canvas resizes; choosing another card alone
   // leaves the view where the person put it.
   const refit = useEffectEvent(fit);
   useEffect(() => refit(), [shape, width, height]);
+  useEffect(() => {
+    if (followSelection && selected) refit();
+  }, [followSelection, selected]);
   // The canvas is moved by a transform, not scrolled, so the browser does not
   // bring a focused card or + into view by itself.
   useEffect(() => {

@@ -3,6 +3,9 @@ import { themeFade } from "@/lib/motion-tokens";
 import { useEffect, useSyncExternalStore } from "react";
 import { z } from "zod";
 
+/** The widths where an unchosen sidebar folds to its rail. public/theme.js repeats it. */
+export const SIDEBAR_FOLD_QUERY = "(min-width: 768px) and (max-width: 1179px)";
+
 /** Personal, per-computer interface choices. They never leave this machine. */
 const preferencesSchema = z.object({
   theme: z.enum(["system", "light", "dark"]).catch("system"),
@@ -16,7 +19,12 @@ const preferencesSchema = z.object({
   planListDone: z.record(z.string(), z.boolean()).catch({}),
   /** The newest Plan activity seen in Overview, saved on this computer. */
   planLastLook: z.record(z.string(), z.iso.datetime()).catch({}),
-  sidebarCollapsed: z.boolean().catch(false),
+  /** `auto` follows the window width until the person folds or opens it. */
+  sidebar: z.enum(["auto", "folded", "open"]).catch("auto"),
+  /** Which long sidebar groups are open, by group. */
+  sidebarGroups: z.record(z.string(), z.boolean()).catch({}),
+  /** When each Project and Plan was last opened here, by id. */
+  sidebarOpened: z.record(z.string(), z.number()).catch({}),
   ticketRows: z.enum(["detailed", "simple"]).catch("simple"),
   followCreated: z.boolean().catch(true),
   /** Settings > Attention > Chat notifications. On by default; it takes effect once notifications are allowed. */
@@ -39,11 +47,14 @@ const preferencesSchema = z.object({
   setupFinished: z.boolean().catch(false),
   /** The Settings page last used; Settings opens on it when nothing needs the person. */
   settingsPage: z.string().catch("appearance"),
+  /** Where web links in Chats, tickets, Plans and Documents open on this computer. */
+  browserOpenLinks: z.enum(["ask", "in-app", "external"]).catch("ask"),
 });
 
 export type Preferences = z.infer<typeof preferencesSchema>;
 export type ThemePreference = Preferences["theme"];
 export type OpenTicketsPreference = Preferences["openTickets"];
+export type BrowserOpenLinksPreference = Preferences["browserOpenLinks"];
 
 const STORAGE_KEY = "ticketd.preferences";
 const DEFAULTS: Preferences = {
@@ -54,7 +65,9 @@ const DEFAULTS: Preferences = {
   ticketLayout: "list",
   planListDone: {},
   planLastLook: {},
-  sidebarCollapsed: false,
+  sidebar: "auto",
+  sidebarGroups: {},
+  sidebarOpened: {},
   ticketRows: "simple",
   followCreated: true,
   notifyChats: true,
@@ -67,6 +80,7 @@ const DEFAULTS: Preferences = {
   setupHidden: false,
   setupFinished: false,
   settingsPage: "appearance",
+  browserOpenLinks: "ask",
 };
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 
@@ -82,7 +96,12 @@ function readRaw(): string | null {
 function parsePreferences(raw: string | null): Preferences {
   if (raw === null) return DEFAULTS;
   try {
-    return preferencesSchema.parse(JSON.parse(raw));
+    const stored = JSON.parse(raw) as Record<string, unknown>;
+    // Once a true/false choice. Only `true` was surely chosen: `false` was
+    // also written by saving any other preference.
+    if (stored.sidebar === undefined && stored.sidebarCollapsed === true)
+      stored.sidebar = "folded";
+    return preferencesSchema.parse(stored);
   } catch {
     return DEFAULTS;
   }
@@ -109,6 +128,7 @@ export function applyTheme(resolved: "light" | "dark") {
   const root = document.documentElement;
   root.dataset.theme = resolved;
   root.classList.toggle("dark", resolved === "dark");
+  root.style.colorScheme = resolved;
 }
 
 const FADING_ATTRIBUTE = "data-theme-fading";
@@ -181,6 +201,28 @@ export function setPreference<K extends keyof Preferences>(
   return true;
 }
 
+/**
+ * Remembers that a Project or Plan was opened, for the sidebar's order on the
+ * next launch. Writes quietly without notifying `usePreferences()` subscribers
+ * because nothing sorts live on `sidebarOpened`, so opening a Plan does not
+ * trigger a second full-app draw.
+ */
+export function rememberOpened(id: string) {
+  const current = getSnapshot();
+  const next: Preferences = {
+    ...current,
+    sidebarOpened: { ...current.sidebarOpened, [id]: Date.now() },
+  };
+  try {
+    const raw = JSON.stringify(next);
+    localStorage.setItem(STORAGE_KEY, raw);
+    snapshotRaw = raw;
+    snapshot = next;
+  } catch {
+    // Best-effort sidebar ordering; ignore storage failures.
+  }
+}
+
 /** Keep the Done disclosure usable for this session when storage fails. */
 export function setPlanListDone(planId: string, open: boolean): boolean {
   const current = getSnapshot();
@@ -193,6 +235,23 @@ export function setPlanListDone(planId: string, open: boolean): boolean {
 
 export function usePreferences(): Preferences {
   return useSyncExternalStore(subscribe, getSnapshot, () => DEFAULTS);
+}
+
+function subscribeToFoldWidth(listener: () => void) {
+  const media = window.matchMedia(SIDEBAR_FOLD_QUERY);
+  media.addEventListener("change", listener);
+  return () => media.removeEventListener("change", listener);
+}
+
+/** Whether the sidebar is folded to its rail (the narrow sheet aside). */
+export function useSidebarFolded(): boolean {
+  const { sidebar } = usePreferences();
+  const narrow = useSyncExternalStore(
+    subscribeToFoldWidth,
+    () => window.matchMedia(SIDEBAR_FOLD_QUERY).matches,
+    () => false,
+  );
+  return sidebar === "auto" ? narrow : sidebar === "folded";
 }
 
 function subscribeToSystemTheme(listener: () => void) {
@@ -269,6 +328,6 @@ function syncWindowTheme(theme: ThemePreference) {
 /** The transparent macOS title bar shows the window color: the canvas. */
 function syncWindowColor(resolved: "light" | "dark") {
   void windowClient.setBackgroundColor(
-    resolved === "dark" ? "#0A0A0A" : "#FAFAFA",
+    resolved === "dark" ? "#101010" : "#FFFFFF",
   );
 }

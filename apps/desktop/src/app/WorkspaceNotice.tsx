@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { TriangleAlert } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   Popover,
@@ -7,6 +7,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { WorkspaceNoticeContext } from "@/lib/workspace-notice-context";
+import { useWorkspaceState } from "@/lib/workspace-state";
 
 /** A reserved header control reports the failure before it is safe to move the pane. */
 export function WorkspaceNotice({
@@ -16,6 +17,8 @@ export function WorkspaceNotice({
   label: string;
   children: ReactNode;
 }) {
+  // A write failure opens a little further from the header and the window edge.
+  const failing = useWorkspaceState() !== null;
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -25,11 +28,13 @@ export function WorkspaceNotice({
           variant="attention"
           data-workspace-notice=""
         >
-          <TriangleAlert aria-hidden="true" />
+          <DesktopIcon name="TriangleAlert" size="inherit" />
         </IconButton>
       </PopoverTrigger>
       <PopoverContent
         align="end"
+        alignOffset={-2}
+        {...(failing && { sideOffset: 6 })}
         aria-label="Workspace notice"
         variant="workspace"
       >

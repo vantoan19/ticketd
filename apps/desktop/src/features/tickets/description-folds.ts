@@ -4,7 +4,7 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import type { MarkdownBlockRange } from "@/features/markdown/block-ranges";
-import { acceptanceSection } from "./acceptance-section";
+import { acceptanceSectionFromTree } from "./acceptance-section";
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 const FOLD_THRESHOLD = 2_600;
@@ -28,9 +28,11 @@ function foldLabel(blocks: readonly { node: RootContent; text: string }[]) {
 
 /** Fold the two runs around acceptance, using offsets into the whole description. */
 export function describeTicketMarkdown(markdown: string, peek = false) {
-  const acceptance = acceptanceSection(markdown);
+  const tree = parser.parse(markdown);
+  const hasHeading = tree.children.some((node) => node.type === "heading");
+  const acceptance = acceptanceSectionFromTree(tree, markdown.length);
   const folds: Fold[] = [];
-  const blocks = parser.parse(markdown).children.flatMap((node) => {
+  const blocks = tree.children.flatMap((node) => {
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     if (
@@ -44,7 +46,8 @@ export function describeTicketMarkdown(markdown: string, peek = false) {
     return [{ node, start, end, text, length: Array.from(text).length }];
   });
   const length = blocks.reduce((sum, block) => sum + block.length, 0);
-  if (!peek && length <= FOLD_THRESHOLD) return { acceptance, folds };
+  if (!peek && length <= FOLD_THRESHOLD)
+    return { acceptance, folds, hasHeading };
 
   let openingLength = 0;
   let openingEnd = 0;
@@ -82,5 +85,5 @@ export function describeTicketMarkdown(markdown: string, peek = false) {
   } else {
     addFold("remainder", remainder);
   }
-  return { acceptance, folds };
+  return { acceptance, folds, hasHeading };
 }

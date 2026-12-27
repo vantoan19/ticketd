@@ -18,6 +18,7 @@ fn open_workspace() -> Result<ticketd_core::WorkspaceGuard, ticketd_core::Error>
     crate::open_workspace()
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// An agent as the Agents list shows it: with the Automations that use it, which
 /// is why it cannot be deleted while there are any.
 #[derive(serde::Serialize)]
@@ -27,7 +28,7 @@ pub struct ListedAgent {
     used_by: Vec<String>,
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn automation_agent_list() -> Result<Vec<ListedAgent>, String> {
     open_workspace()
         .and_then(|workspace| {
@@ -52,7 +53,7 @@ pub fn automation_agent_defaults() -> AutomationAgentSettings {
 }
 
 /// The Agents pane creates with defaults; the sheet submits its completed draft.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn automation_agent_create(
     settings: Option<AutomationAgentSettings>,
 ) -> Result<AutomationAgent, String> {
@@ -64,7 +65,7 @@ pub fn automation_agent_create(
         .map_err(|error| error.to_string())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn automation_agent_update(
     id: String,
     settings: AutomationAgentSettings,
@@ -74,14 +75,14 @@ pub fn automation_agent_update(
         .map_err(|error| error.to_string())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn automation_agent_delete(id: String) -> Result<(), String> {
     open_workspace()
         .and_then(|mut workspace| workspace.delete_automation_agent(&id))
         .map_err(|error| error.to_string())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn automation_list() -> Result<Vec<Automation>, String> {
     open_workspace()
         .and_then(|workspace| workspace.automations())
@@ -89,7 +90,7 @@ pub fn automation_list() -> Result<Vec<Automation>, String> {
 }
 
 /// A new Automation starts empty and off, and is edited in place.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn automation_create() -> Result<Automation, String> {
     open_workspace()
         .and_then(|mut workspace| workspace.create_automation(AutomationDefinition::default()))
@@ -97,7 +98,7 @@ pub fn automation_create() -> Result<Automation, String> {
 }
 
 /// One of the examples the empty page offers, as an Automation that is off.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn automation_create_example(example: AutomationExample) -> Result<Automation, String> {
     open_workspace()
         .and_then(|mut workspace| workspace.create_example_automation(example))
@@ -105,7 +106,7 @@ pub fn automation_create_example(example: AutomationExample) -> Result<Automatio
 }
 
 /// A copy of an Automation, off.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn automation_duplicate(id: String) -> Result<Automation, String> {
     open_workspace()
         .and_then(|mut workspace| workspace.duplicate_automation(&id))
@@ -117,7 +118,7 @@ pub fn automation_duplicate(id: String) -> Result<Automation, String> {
 /// `typing` is an edit still being made, such as a field being typed in: it is
 /// stored unless that would switch the Automation off, and the answer is the
 /// Automation as it is stored either way.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn automation_update(
     id: String,
     definition: AutomationDefinition,
@@ -141,7 +142,7 @@ pub async fn automation_delete(
     runner: State<'_, AutomationRunner>,
     id: String,
 ) -> Result<(), String> {
-    let runner = runner.get().map_err(|error| error.to_string())?;
+    let runner = runner.get_for_command().await?;
     runner
         .delete_automation(&id)
         .await
@@ -149,7 +150,7 @@ pub async fn automation_delete(
 }
 
 /// On or off for this device only.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn automation_set_enabled(id: String, enabled: bool) -> Result<Automation, String> {
     open_workspace()
         .and_then(|mut workspace| workspace.set_automation_enabled(&id, enabled))
@@ -159,7 +160,7 @@ pub fn automation_set_enabled(id: String, enabled: bool) -> Result<Automation, S
 /// A step's text with its fields filled in from the ticket changed most recently,
 /// and `tag` for the tag from the event. `None` while the Workspace has no ticket.
 /// With `has_ticket` false it reads as a run without a ticket fills it in.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn automation_text_preview(
     text: String,
     tag: Option<String>,
@@ -192,7 +193,7 @@ fn run_page(
 }
 
 /// An Automation's runs on this device, newest first.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn automation_run_list(
     automation_id: String,
     limit: Option<u32>,
@@ -202,7 +203,7 @@ pub fn automation_run_list(
 }
 
 /// The runs of every Automation on this device, newest first.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn automation_run_list_all(
     limit: Option<u32>,
     offset: Option<u32>,
@@ -211,7 +212,7 @@ pub fn automation_run_list_all(
 }
 
 /// The runs that acted on a ticket, newest first.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn automation_run_list_for_ticket(
     reference: String,
     limit: Option<u32>,
@@ -221,7 +222,7 @@ pub fn automation_run_list_for_ticket(
 }
 
 /// The run the person took over through this Chat, if they did.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn automation_run_taken_over_in(chat_id: String) -> Result<Option<ListedRun>, String> {
     open_workspace()
         .and_then(|workspace| workspace.automation_run_taken_over_in(&chat_id))
@@ -229,6 +230,7 @@ pub fn automation_run_taken_over_in(chat_id: String) -> Result<Option<ListedRun>
         .map_err(|error| error.to_string())
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum AgentChatSave {
@@ -236,6 +238,7 @@ enum AgentChatSave {
     Failed { detail: String },
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize)]
 pub struct RunDetails {
     #[serde(flatten)]
@@ -244,7 +247,7 @@ pub struct RunDetails {
 }
 
 /// One run with its saved steps and the current agent Chat's save state.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn automation_run_get(bridge: State<'_, ChatBridge>, id: String) -> Result<RunDetails, String> {
     let run = open_workspace()
         .and_then(|workspace| workspace.automation_run(&id))
@@ -273,7 +276,7 @@ pub async fn automation_run_stop(
     runner: State<'_, AutomationRunner>,
     id: String,
 ) -> Result<AutomationRun, String> {
-    let runner = runner.get().map_err(|error| error.to_string())?;
+    let runner = runner.get_for_command().await?;
     runner
         .stop_run(&id)
         .await
@@ -282,7 +285,7 @@ pub async fn automation_run_stop(
 
 /// Queues a new run for the event that started a finished one, which then no
 /// longer needs the person.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn automation_run_again(id: String) -> Result<AutomationRun, String> {
     open_workspace()
         .and_then(|mut workspace| workspace.run_automation_again(&id))
@@ -291,7 +294,7 @@ pub fn automation_run_again(id: String) -> Result<AutomationRun, String> {
 
 /// "Run now": queues a run of an Automation that is run by hand. The runner starts
 /// it at its next pass.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn automation_run_now(id: String) -> Result<AutomationRun, String> {
     open_workspace()
         .and_then(|mut workspace| workspace.run_automation_now(&id))
@@ -299,7 +302,7 @@ pub fn automation_run_now(id: String) -> Result<AutomationRun, String> {
 }
 
 /// The person wants nothing more from a run that needs attention.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn automation_run_dismiss(id: String) -> Result<AutomationRun, String> {
     open_workspace()
         .and_then(|mut workspace| workspace.dismiss_automation_run(&id))
@@ -313,13 +316,14 @@ pub async fn automation_stop_and_turn_off(
     runner: State<'_, AutomationRunner>,
     id: String,
 ) -> Result<Automation, String> {
-    let runner = runner.get().map_err(|error| error.to_string())?;
+    let runner = runner.get_for_command().await?;
     runner
         .stop_and_turn_off(&id)
         .await
         .map_err(|error| error.to_string())
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// How many runs execute at once on this device, with what the setting starts at
 /// and the most it takes.
 #[derive(serde::Serialize)]
@@ -329,7 +333,7 @@ pub struct RunsAtOnce {
     most: usize,
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn automation_runs_at_once() -> Result<RunsAtOnce, String> {
     open_workspace()
         .and_then(|workspace| workspace.automation_runs_at_once())
@@ -341,7 +345,7 @@ pub fn automation_runs_at_once() -> Result<RunsAtOnce, String> {
         .map_err(|error| error.to_string())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn set_automation_runs_at_once(runs: usize) -> Result<(), String> {
     open_workspace()
         .and_then(|mut workspace| workspace.set_automation_runs_at_once(runs))
@@ -370,3 +374,33 @@ pub fn set_start_at_login(app: AppHandle, enabled: bool) -> Result<(), String> {
     }
     .map_err(|error| error.to_string())
 }
+
+command_family![
+    automation_agent_list: blocking,
+    automation_agent_defaults,
+    automation_agent_create: blocking,
+    automation_agent_update: blocking,
+    automation_agent_delete: blocking,
+    automation_list: blocking,
+    automation_create: blocking,
+    automation_create_example: blocking,
+    automation_duplicate: blocking,
+    automation_update: blocking,
+    automation_delete,
+    automation_set_enabled: blocking,
+    automation_run_list: blocking,
+    automation_run_list_all: blocking,
+    automation_text_preview: blocking,
+    automation_run_get: blocking,
+    automation_run_stop,
+    automation_run_again: blocking,
+    automation_run_now: blocking,
+    automation_run_dismiss: blocking,
+    automation_run_taken_over_in: blocking,
+    automation_run_list_for_ticket: blocking,
+    automation_stop_and_turn_off,
+    automation_runs_at_once: blocking,
+    set_automation_runs_at_once: blocking,
+    start_at_login,
+    set_start_at_login,
+];

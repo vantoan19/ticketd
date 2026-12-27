@@ -14,6 +14,7 @@ import { AutomationsView } from "@/features/automations/AutomationsView";
 import type {
   Automation,
   AutomationAgent,
+  AutomationAgentSettings,
   AutomationDefinition,
   AutomationRun,
 } from "@/features/automations/client";
@@ -220,9 +221,11 @@ test("a simple Automation is built from a trigger card and one +, each set up in
   const stepPanel = await screen.findByRole("complementary", {
     name: "Run agent",
   });
-  await choose(
-    within(stepPanel).getByRole("button", { name: "Agent" }),
-    /Triage/,
+  fireEvent.keyDown(within(stepPanel).getByRole("button", { name: "Agent" }), {
+    key: "Enter",
+  });
+  fireEvent.click(
+    await screen.findByRole("menuitemradio", { name: /^Triage/ }),
   );
   // The panel says what the chosen agent may do.
   expect(
@@ -253,6 +256,16 @@ test("a simple Automation is built from a trigger card and one +, each set up in
         .textContent,
     ).toContain("Claude Code · in web-app"),
   );
+  fireEvent.keyDown(
+    within(stepPanel).getByRole("button", { name: "Agent: Triage" }),
+    { key: "Enter" },
+  );
+  expect(
+    await screen.findByRole("menuitemradio", {
+      name: /^Triage/,
+      checked: true,
+    }),
+  ).toBeTruthy();
 });
 
 test("Cancel closes the new agent sheet without creating or assigning an agent", async () => {
@@ -348,6 +361,70 @@ test("a Run agent step says when its agent's harness cannot run on this computer
         .disabled,
     ).toBe(false);
   } finally {
+    chat.setHarnesses([
+      { id: "claude-code", name: "Claude Code", status: "ready" },
+      { id: "codex", name: "Codex", status: "ready" },
+    ]);
+  }
+});
+
+test("a Run agent step keeps its harness warning and offers Retry when a re-check fails", async () => {
+  chat.setHarnesses([
+    { id: "claude-code", name: "Claude Code", status: "not_installed" },
+    { id: "codex", name: "Codex", status: "ready" },
+  ]);
+  const originalHarnesses = chat.harnesses;
+  try {
+    const steps = await openFirst([
+      automation({
+        trigger: { kind: "tag_added", tag: "bug" },
+        steps: [runAgent("s1", "agent-1", "C:\\code\\web-app")],
+      }),
+    ]);
+    fireEvent.click(
+      within(steps).getByRole("button", { name: /^Run agent: Triage, / }),
+    );
+    const panel = await screen.findByRole("complementary", {
+      name: "Run agent",
+    });
+    expect(
+      await within(panel).findByText(
+        "Claude Code is not installed on this computer, so this step cannot run here.",
+      ),
+    ).toBeTruthy();
+    fireEvent.click(within(panel).getByRole("button", { name: "Close panel" }));
+
+    chat.harnesses = () => Promise.reject(new Error("probe failed"));
+    fireEvent.click(
+      within(steps).getByRole("button", { name: /^Run agent: Triage, / }),
+    );
+    const reopened = await screen.findByRole("complementary", {
+      name: "Run agent",
+    });
+    const alert = await within(reopened).findByRole("alert");
+    expect(alert.textContent).toContain("Couldn't check again");
+    expect(
+      within(reopened).getByText(
+        "Claude Code is not installed on this computer, so this step cannot run here.",
+      ),
+    ).toBeTruthy();
+
+    chat.harnesses = originalHarnesses;
+    chat.setHarnesses([
+      { id: "claude-code", name: "Claude Code", status: "ready" },
+      { id: "codex", name: "Codex", status: "ready" },
+    ]);
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(
+        within(reopened).queryByText(
+          "Claude Code is not installed on this computer, so this step cannot run here.",
+        ),
+      ).toBeNull(),
+    );
+    expect(within(reopened).queryByText("Couldn't check again")).toBeNull();
+  } finally {
+    chat.harnesses = originalHarnesses;
     chat.setHarnesses([
       { id: "claude-code", name: "Claude Code", status: "ready" },
       { id: "codex", name: "Codex", status: "ready" },
@@ -527,9 +604,9 @@ test("a list row shows the name, On or Off, and the tag that starts it; a row th
   const [on, off] = within(
     screen.getByRole("list", { name: "Automations" }),
   ).getAllByRole("button");
-  expect(on?.textContent).toBe("Triage new ticketsOnready-for-triage");
+  expect(on?.textContent).toBe("Triage new ticketsready-for-triageOn");
   expect(on?.hasAttribute("data-off")).toBe(false);
-  expect(off?.textContent).toBe("New AutomationOffno trigger yet");
+  expect(off?.textContent).toBe("New Automationno trigger yetOff");
   expect(off?.hasAttribute("data-off")).toBe(true);
 });
 
@@ -1115,4 +1192,57 @@ test("a new agent opened in the right-edge Sheet omits Delete and shows Cancel a
     "disabled",
     true,
   );
+});
+
+test("Loading agent settings waits 300 ms before appearing when creating an agent", async () => {
+  const steps = await openFirst([
+    automation({ steps: [runAgent("s1", null, null)] }),
+  ]);
+  fireEvent.click(
+    within(steps).getByRole("button", {
+      name: /^Run agent: Choose an agent, /,
+    }),
+  );
+  const panel = await screen.findByRole("complementary", { name: "Run agent" });
+
+  let resolveDefaults!: (settings: AutomationAgentSettings) => void;
+  const defaults = new Promise<AutomationAgentSettings>((resolve) => {
+    resolveDefaults = resolve;
+  });
+  const baseInvoke = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "automation_agent_defaults") return defaults;
+    return baseInvoke(command, args);
+  });
+
+  vi.useFakeTimers();
+  try {
+    fireEvent.keyDown(within(panel).getByRole("button", { name: "Agent" }), {
+      key: "Enter",
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    fireEvent.click(screen.getByRole("menuitem", { name: /New agent/ }));
+    const dialog = screen.getByRole("dialog", { name: "Agent" });
+    act(() => void vi.advanceTimersByTime(299));
+    expect(within(dialog).queryByText("Loading agent settings…")).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    expect(within(dialog).getByText("Loading agent settings…")).toBeTruthy();
+
+    await act(async () => {
+      resolveDefaults({
+        name: "",
+        harness: "claude-code",
+        model: null,
+        instructions: "",
+        tools: TRIAGE.tools,
+        turn_limit: 40,
+        time_limit_minutes: 20,
+      });
+    });
+    expect(within(dialog).queryByText("Loading agent settings…")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    ChatJournalCutoff, Error, FORMAT_VERSION, SettledChatJournalCutoff, Workspace, backup,
-    backup_archive, backup_review, chats::QUEUED_CHAT_INPUT, default_path, session,
+    ChatJournalCutoff, Error, SettledChatJournalCutoff, Workspace, backup, backup_archive,
+    backup_review, chats::QUEUED_CHAT_INPUT, default_path, session,
 };
 
 /// The installed Workspace's safety copy and any warning about the final directory sync.
@@ -159,6 +159,24 @@ fn pause_restored_chat_queues(staged: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+fn clear_restored_chat_continuations(staged: &Connection) -> Result<(), Error> {
+    if !backup::table_exists(staged, "chats")? {
+        return Ok(());
+    }
+    let has_continue_at: bool = staged.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('chats') WHERE name = 'continue_at')",
+        [],
+        |row| row.get(0),
+    )?;
+    if has_continue_at {
+        staged.execute(
+            "UPDATE chats SET continue_at = NULL WHERE continue_at IS NOT NULL",
+            [],
+        )?;
+    }
+    Ok(())
+}
+
 /// Called under the exclusive workspace lock, before opening any connection.
 pub(crate) fn recover(workspace: &Path) -> Result<(), Error> {
     let marker = sibling(workspace, ".restore.json");
@@ -176,6 +194,7 @@ pub(crate) fn recover(workspace: &Path) -> Result<(), Error> {
     let committed = workspace.is_file()
         && backup_archive::digest(&mut File::open(workspace)?)? == journal.database_sha256;
     if committed {
+        crate::attachment_previews::authorization::clear_after_restore(workspace);
         if retired.exists() {
             fs::remove_dir_all(&retired)?;
         }
@@ -259,9 +278,9 @@ impl Workspace {
                 &captured
             }
         };
-        let lock = backup::resolve(workspace)
+        let lock = crate::workspace_lock::resolve(workspace)
             .ok()
-            .map(|r| backup::lock_path(&r));
+            .map(|r| crate::workspace_lock::lock_path(&r));
         let lock_existed = lock.as_ref().is_some_and(|lock| lock.exists());
         let result = Self::restore_checked(workspace, backup, keep_sync_folder, cutoff);
         // A restore that fails before it replaces anything leaves no new lock file behind.
@@ -333,6 +352,8 @@ impl Workspace {
         if backup::table_exists(&restored, "device")? {
             crate::device::renew_code(&restored)?;
         }
+        // Whoever was writing an attempt is not writing into this copy.
+        crate::artifacts::attempts::end_restored(&restored)?;
         // For the same reason it joins its sync folder as a device of its own.
         if backup::table_exists(&restored, "sync_state")? {
             restored.execute("UPDATE sync_state SET device_id = NULL", [])?;
@@ -347,10 +368,14 @@ impl Workspace {
         } else {
             Connection::open_in_memory()?
         };
-        session::configure(&current)?;
+        crate::workspace_storage::configure(&current)?;
         let version: i64 = current.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version > FORMAT_VERSION {
-            return Err(Error::NewerSchema(version));
+        // A damaged ledger can be the reason for restoring. Preserve the existing
+        // Workspace when its compatibility markers identify a newer build.
+        if let Err(error @ (Error::NewerSchema(_) | Error::UnknownWorkspaceMigration(_))) =
+            crate::workspace_storage::SCHEMA.needs_upgrade(&current, version)
+        {
+            return Err(error);
         }
         let local_recovery = backup
             .parent()
@@ -387,7 +412,7 @@ impl Workspace {
             {
                 let version =
                     restored.pragma_query_value(None, "user_version", |row| row.get(0))?;
-                crate::format::migrate(&mut restored, version)?;
+                crate::workspace_storage::SCHEMA.migrate(&mut restored, version)?;
             }
             crate::source::forget_connections(&restored)?;
             crate::source::retain_connections(&mut restored, &current)?;
@@ -403,7 +428,9 @@ impl Workspace {
         // A failed pause leaves the live Workspace alone, and an installed copy is
         // safe even if the desktop is interrupted before reconciling its Chats.
         pause_restored_chat_queues(&restored)?;
+        clear_restored_chat_continuations(&restored)?;
         crate::chats::journal::renew_generation(&restored)?;
+        crate::chats::addressing::forget_restored_sessions(&restored)?;
         drop(restored);
         staged.as_file().sync_all()?;
         let root = backup_archive::attachment_root(&workspace);

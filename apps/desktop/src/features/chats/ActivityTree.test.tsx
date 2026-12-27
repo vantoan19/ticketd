@@ -22,6 +22,7 @@ import {
 import type { OpenChatFile } from "@/features/chats/chat-file-tabs";
 import { createMockChatClient } from "@/features/chats/mock-client";
 import { agentBranches } from "@/features/chats/sub-agents";
+import { SubAgentStrip } from "@/features/chats/SubAgentStrip";
 import {
   SubAgentTree,
   type AgentTreeState,
@@ -30,16 +31,59 @@ import {
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 afterEach(cleanup);
 
+test("a sub-agent that asks a question waits for the person", () => {
+  const base = claudeTasks();
+  show({
+    ...base,
+    chat: {
+      ...base.chat,
+      items: [
+        {
+          id: "req-ask",
+          kind: "request",
+          request: "question",
+          owner: base.chat.chat.sub_agents[0]!.id,
+          title: "Which list?",
+          options: [],
+          free_text: true,
+          state: "pending",
+          at: new Date().toISOString(),
+        },
+      ],
+    },
+  });
+  const row = leaf(/Check limiter test coverage.*needs reply/i);
+  expect(row.querySelector('[data-tone="attention"]')).toBeTruthy();
+});
+
+test("a lone sub-agent that waits shows the amber dot, not work", () => {
+  const agent = claudeTasks().chat.chat.sub_agents[0]!;
+  render(
+    <SubAgentStrip
+      agents={[{ ...agent, status: "running" }]}
+      waiting={new Map([[agent.id, "Needs reply"]])}
+      onOpen={() => {}}
+      onStop={() => {}}
+      heldRef={{ current: null }}
+    />,
+  );
+  const pill = screen.getByRole("button", { name: /, Needs reply/ });
+  expect(pill.querySelector('[data-tone="attention"]')).toBeTruthy();
+  expect(pill.querySelector('[data-slot="spinner"]')).toBeNull();
+});
+
 function Tree({
   fixture,
   openFile,
   tasks,
   agents = true,
+  initialFilter = "all",
 }: {
   fixture: TaskFixture;
   openFile: OpenChatFile;
   tasks?: BackgroundTask[];
   agents?: boolean;
+  initialFilter?: AgentTreeState["filter"];
 }) {
   const chat = {
     ...fixture.chat.chat,
@@ -47,7 +91,7 @@ function Tree({
     sub_agents: agents ? fixture.chat.chat.sub_agents : [],
   };
   const [state, setState] = useState<AgentTreeState>({
-    filter: "all",
+    filter: initialFilter,
     showEarlier: false,
     earlierTasks: new Set(),
   });
@@ -108,6 +152,7 @@ test("the section header is quiet without count pills, uses borderless radio lin
   expect(
     leaf(/^Long-running Dev server on port 3000, monitoring$/),
   ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /^\d+ finished$/ }));
   expect(leaf(/^Shell Lint the API, failed$/).textContent).toContain("Failed");
   expect(leaf(/^Shell Seed the test database, stopped$/).textContent).toContain(
     "Stopped",
@@ -120,65 +165,48 @@ test("the section header is quiet without count pills, uses borderless radio lin
   );
   // A persistent monitor reads Monitoring and does not spin; a finite task spins.
   expect(leaf(/^Monitor Watch/).textContent).toContain("Monitoring");
-  expect(leaf(/^Monitor Watch/).querySelector(".chat-spin")).toBeNull();
+  expect(leaf(/^Monitor Watch/).querySelector(".ui-spin")).toBeNull();
   expect(
-    leaf(/^Shell Run the API tests/).querySelector(".chat-spin"),
+    leaf(/^Shell Run the API tests/).querySelector(".ui-spin"),
   ).toBeTruthy();
 });
 
-test("running tasks come first, and an owner's tasks come before its child sub-agents", () => {
+test("running work comes first in the order it started, then finished behind one line", () => {
   show(claudeTasks());
+  expect(
+    screen.queryByRole("button", { name: /^Shell Build the docs/ }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /^\d+ finished$/ }));
   const names = screen
     .getAllByRole("button", {
       name: /^(Shell|Monitor|Long-running|MCP task|Workflow|Background task)|Check|Main Chat/,
     })
     .map((button) => button.getAttribute("aria-label") ?? button.textContent);
   const at = (text: RegExp) => names.findIndex((name) => text.test(name ?? ""));
-  // Running tasks list newest first, like the finished ones; a monitor keeps its place.
-  const startedAgo = (title: string) =>
-    Date.now() -
-    Date.parse(
-      claudeTasks().chat.chat.background_tasks.find(
-        (one) => one.title === title,
-      )!.started_at,
-    );
-  expect(startedAgo("Watch the deploy log")).toBeGreaterThan(
-    startedAgo("Run the API tests"),
-  );
-  expect(at(/Run the API tests/)).toBeLessThan(at(/Watch the deploy log/));
-  expect(at(/Dev server on port 3000/)).toBeLessThan(at(/Build the docs/));
+  expect(at(/Watch the deploy log/)).toBeLessThan(at(/Run the API tests/));
   expect(at(/Run the API tests/)).toBeLessThan(at(/Build the docs/));
-  expect(at(/Watch the deploy log/)).toBeLessThan(at(/Build the docs/));
-  // The sub-agent's own task is listed under it, after the Main Chat's tasks.
-  expect(at(/Index the repository/)).toBeGreaterThan(at(/Build the docs/));
+  expect(at(/Dev server on port 3000/)).toBeLessThan(at(/Build the docs/));
 });
 
-test("an owner lists the latest five finished tasks and folds the rest behind Show N earlier tasks", () => {
+test("the Main Chat lists eight running rows, then offers the rest", () => {
   const base = claudeTasks();
-  const finished: BackgroundTask[] = Array.from({ length: 8 }, (_, index) => ({
-    ...base.chat.chat.background_tasks[1]!,
-    id: `done-${index}`,
-    title: `Finished job ${index + 1}`,
-    ended_at: new Date(1_700_000_000_000 + index * 1000).toISOString(),
+  const running: BackgroundTask[] = Array.from({ length: 11 }, (_, index) => ({
+    ...base.chat.chat.background_tasks[0]!,
+    id: `run-${index}`,
+    title: `Running job ${index + 1}`,
+    state: "running",
+    started_at: new Date(1_700_000_000_000 + index * 1000).toISOString(),
   }));
-  show(base, { tasks: finished });
-  expect(
-    screen.getAllByRole("button", { name: /^Shell Finished job/ }),
-  ).toHaveLength(5);
-  // The latest finish shows; the oldest are held back.
-  expect(screen.queryByRole("button", { name: /Finished job 1,/ })).toBeNull();
-  expect(leaf(/Finished job 8,/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Show 3 earlier tasks" }));
-  expect(
-    screen.getAllByRole("button", { name: /^Shell Finished job/ }),
-  ).toHaveLength(8);
-  fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
-  expect(
-    screen.getAllByRole("button", { name: /^Shell Finished job/ }),
-  ).toHaveLength(5);
+  show(base, { tasks: running, agents: false });
+  const rows = () =>
+    screen.queryAllByRole("button", { name: /^Shell Running job/ });
+  expect(rows()).toHaveLength(8);
+  fireEvent.click(screen.getByRole("button", { name: "Show 3 more running" }));
+  expect(rows()).toHaveLength(11);
+  expect(document.activeElement).toBe(rows()[8]);
 });
 
-test("a finished sub-agent that owns a running task stays out of the earlier fold", () => {
+test("a finished sub-agent that owns a running task stays out of the finished line", () => {
   const base = claudeTasks();
   const first = base.chat.chat.sub_agents[0]!;
   const agents = Array.from({ length: 7 }, (_, index) => ({
@@ -209,8 +237,8 @@ test("a finished sub-agent that owns a running task stays out of the earlier fol
   };
   show(fixture, { tasks: [owned] });
   expect(screen.getByText("Finished agent 0")).toBeTruthy();
-  // The other five oldest-but-one finished agents past the cap are held back.
-  expect(screen.getByRole("button", { name: "Show 1 earlier" })).toBeTruthy();
+  // The finished agents fold into one line.
+  expect(screen.getByRole("button", { name: "6 finished" })).toBeTruthy();
 });
 
 test("Live keeps running work, Tasks lists owners with their tasks", () => {
@@ -220,7 +248,7 @@ test("Live keeps running work, Tasks lists owners with their tasks", () => {
   expect(
     screen.queryByRole("button", { name: /^Shell Build the docs/ }),
   ).toBeNull();
-  expect(screen.queryByRole("button", { name: /Show \d+ earlier/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /\d+ finished/ })).toBeNull();
   fireEvent.click(filter("Tasks"));
   expect(screen.getByText("Main Chat")).toBeTruthy();
   expect(screen.getByText("L1")).toBeTruthy();
@@ -230,11 +258,18 @@ test("Live keeps running work, Tasks lists owners with their tasks", () => {
 
 test("Live with nothing running says so", () => {
   const base = claudeTasks();
+  const settled = base.chat.chat.background_tasks.filter(
+    (task) => task.state !== "running",
+  );
+  // Keep more than 8 total rows so the All / Live / Tasks filter bar renders.
+  const extras: BackgroundTask[] = [0, 1].map((index) => ({
+    ...settled[0]!,
+    id: `bt-settled-${index}`,
+    title: `Finished check ${index + 1}`,
+  }));
   show(base, {
     agents: false,
-    tasks: base.chat.chat.background_tasks.filter(
-      (task) => task.state !== "running",
-    ),
+    tasks: [...settled, ...extras],
   });
   fireEvent.click(filter("Live"));
   expect(screen.getByText("Nothing running.")).toBeTruthy();
@@ -377,4 +412,30 @@ test("flattens nested branch lists from depth 2 onward and marks Tasks owner row
   const activity = within(screen.getByRole("region", { name: "Activity" }));
   const ownerRow = activity.getByText("Main Chat").closest("[data-static]");
   expect(ownerRow).toBeTruthy();
+});
+
+test("shows All / Live / Tasks only with more than 8 rows or an active filter", () => {
+  const base = claudeTasks();
+  const sixTasks = base.chat.chat.background_tasks.slice(0, 6);
+  const sevenTasks = base.chat.chat.background_tasks.slice(0, 7);
+
+  // 1 Main Chat + 1 sub-agent + 6 tasks = 8 rows: filter bar stays hidden.
+  const eight = show(base, { tasks: sixTasks });
+  expect(
+    eight.region.queryByRole("radiogroup", { name: "Filter activity" }),
+  ).toBeNull();
+  cleanup();
+
+  // 1 Main Chat + 1 sub-agent + 7 tasks = 9 rows: filter bar appears.
+  const nine = show(base, { tasks: sevenTasks });
+  expect(
+    nine.region.getByRole("radiogroup", { name: "Filter activity" }),
+  ).toBeTruthy();
+  cleanup();
+
+  // Even with <= 8 rows, an active non-"all" filter keeps the bar visible.
+  const active = show(codexTasks(), { initialFilter: "tasks" });
+  expect(
+    active.region.getByRole("radiogroup", { name: "Filter activity" }),
+  ).toBeTruthy();
 });

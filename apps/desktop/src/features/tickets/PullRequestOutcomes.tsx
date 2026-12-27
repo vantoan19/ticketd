@@ -5,14 +5,11 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import {
-  ArrowUpRight,
-  CircleDashed,
-  CircleX,
-  LoaderCircle,
-} from "lucide-react";
+import { ArrowUpRight, CircleDashed, CircleX, LoaderCircle } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Disclosure } from "@/components/ui/disclosure";
+import { Spinner } from "@/components/ui/spinner";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Time } from "@/components/ui/time";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -113,6 +110,7 @@ export function PullRequestReview({
           triggerRef={trigger}
           label={<OutcomeLabel>{content}</OutcomeLabel>}
           variant="caption"
+          iconSize={12}
           closeOnEscape
         >
           <div className="pull-request-outcome-details">
@@ -182,7 +180,7 @@ function ChecksFailed({ label, stale }: { label: string; stale: boolean }) {
       className="pull-request-check-failure"
       data-stale={stale ? "" : undefined}
     >
-      <CircleX aria-hidden="true" />
+      <DesktopIcon name="CircleX" size="inherit" />
       {label}
     </span>
   );
@@ -280,6 +278,7 @@ export function PullRequestChecks({
           ref={fallback}
           label={<OutcomeLabel>{status}</OutcomeLabel>}
           variant="caption"
+          iconSize={12}
           closeOnEscape
           triggerRef={trigger}
         >
@@ -392,7 +391,11 @@ function CheckRow({
         className="w-fit min-w-0 max-w-full justify-start"
         onClick={() => openLink(url)}
       >
-        {CheckIcon && (
+        {group === "running" && !stale ? (
+          <span className="pull-request-check-icon inline-flex">
+            <Spinner data-icon="inline-start" />
+          </span>
+        ) : CheckIcon ? (
           <CheckIcon
             aria-hidden="true"
             data-icon="inline-start"
@@ -400,8 +403,10 @@ function CheckRow({
             className="pull-request-check-icon"
             data-stale={stale ? "" : undefined}
           />
-        )}
-        <span className="truncate">{check.name}</span>
+        ) : null}
+        <span className="whitespace-normal wrap-anywhere text-start">
+          {check.name}
+        </span>
         <ArrowUpRight data-icon="inline-end" />
       </Button>
       <span

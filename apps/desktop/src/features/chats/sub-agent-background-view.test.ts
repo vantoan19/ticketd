@@ -38,6 +38,7 @@ describe("the host's view of background sub-agents", () => {
       current_step: "Reading src/api/rate-limit.test.ts",
       steps_count: 1,
       files_changed: 0,
+      background: true,
     });
     expect(chat.sub_agents[1]?.usage).toBeUndefined();
     // The turn that started them ended, and their own steps stay theirs.

@@ -11,7 +11,13 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Field, FieldLabel } from "@/components/ui/field";
-import { AlignLeft, CircleDot, Link, RefreshCw, UserRound } from "lucide-react";
+import {
+  AlignLeft,
+  CircleDot,
+  Link,
+  RefreshCw,
+  UserRound,
+} from "@/features/settings/icons";
 import { CommandBlock } from "@/components/ui/command-block";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureDetails } from "@/components/ui/failure-alert";
@@ -51,7 +57,7 @@ import {
 } from "@/features/settings/sources/source-rows";
 import { SourcePreview } from "@/features/settings/sources/SourcePreview";
 import { useNow } from "@/lib/use-now";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, pauseDeadline } from "@/lib/format";
 import {
   sourcesClient,
   toSourceFailure,
@@ -216,6 +222,7 @@ export function SourceCard({
   adding,
   initialRepository,
   onBack,
+  onCreated,
   onProjectLinked,
   manage,
   tag,
@@ -227,6 +234,8 @@ export function SourceCard({
   manage?: ReactNode;
   /** Returns to the Ticket sources list (Back and Escape). Adding uses its own `onCancel`. */
   onBack?: () => void;
+  /** Called after an unsaved entry creates its first connection via explicit add. */
+  onCreated?: (source: SavedSource) => void;
   adding?: {
     id: string;
     onAdded: (source: SavedSource) => void;
@@ -243,6 +252,7 @@ export function SourceCard({
   const { presentation, provider } = connector;
   const [saved, setSaved] = useState<SavedSource | null>(entry.saved);
   const [name, setName] = useState(connector.name);
+  const firstConnectionId = !saved ? entry.next_id : undefined;
   const connectionId = adding?.id ?? saved?.id;
   const publishes = connector.capabilities.includes("publish");
   const syncedFields = connector.capabilities.includes("comments")
@@ -470,6 +480,14 @@ export function SourceCard({
   const refreshing = connectionId
     ? runningSync !== undefined || !!activeSync
     : schedule.refreshing;
+  const pauseTime =
+    saved &&
+    !refreshing &&
+    !entry.unavailable &&
+    account?.status !== "signed_out" &&
+    health?.health === "delayed"
+      ? pauseDeadline(health.retry_after, now)
+      : null;
   const previewMatches = () =>
     run(
       "previewing",
@@ -487,10 +505,18 @@ export function SourceCard({
       () =>
         adding
           ? sourcesClient.add(connector.provider, adding.id, name, config)
-          : sourcesClient.save(connector.provider, config, connectionId),
+          : firstConnectionId
+            ? sourcesClient.add(
+                connector.provider,
+                firstConnectionId,
+                connector.name,
+                config,
+              )
+            : sourcesClient.save(connector.provider, config, connectionId),
       (outcome) => {
         setSaved(outcome.source);
-        adding?.onAdded(outcome.source);
+        if (adding) adding.onAdded(outcome.source);
+        else if (firstConnectionId) onCreated?.(outcome.source);
         setDraft(draftFromConfig(fields, outcome.source.config));
         setPreviewed({
           key: configKey(outcome.source.config),
@@ -806,7 +832,11 @@ export function SourceCard({
                     </span>
                   </StatusLabel>
                 }
-                description={healthSentence}
+                description={
+                  pauseTime
+                    ? `${healthSentence ? `${healthSentence.replace(/ Wait a moment\.$/, "")} ` : ""}Automatic sync is paused until ${pauseTime}.`
+                    : healthSentence
+                }
                 trailing={
                   health.error && (
                     <FailureDetails small details={health.error.message} />
@@ -927,11 +957,15 @@ export function SourceCard({
                         : "Not synced yet"}
               </span>
             }
-            description={`Runs when ticketd opens${
-              schedule.intervalSecs
-                ? ` and every ${Math.max(1, Math.round(schedule.intervalSecs / 60))} minutes while it is open`
-                : " and periodically while it is open"
-            }. An issue that stops matching stays in your workspace and keeps syncing.`}
+            description={`${
+              pauseTime
+                ? `Paused until ${pauseTime}. Select ${retry ? "Retry" : "Sync now"} to retry immediately and clear the pause on success.`
+                : `Runs when ticketd opens${
+                    schedule.intervalSecs
+                      ? ` and every ${Math.max(1, Math.round(schedule.intervalSecs / 60))} minutes while it is open`
+                      : " and periodically while it is open"
+                  }.`
+            } An issue that stops matching stays in your workspace and keeps syncing.`}
           />
           {(outcome?.error || outcome?.cancelError) && (
             <SettingsRow

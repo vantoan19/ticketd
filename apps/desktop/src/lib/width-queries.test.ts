@@ -42,20 +42,26 @@ afterEach(() => {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve));
 
-it("writes the breakpoints a pane mounted later is within, and clears them while it has no size", async () => {
+it("writes the breakpoints a pane mounted later is within, and keeps them while it is hidden", async () => {
   const pane = document.createElement("section");
   pane.className = "ticket-list";
+  Object.defineProperty(pane, "clientWidth", { value: 400 });
   document.body.append(pane);
   await settle();
   expect(observed.has(pane)).toBe(true);
+  // Before the observer reports, which is after the pane was styled without them.
+  expect(pane.getAttribute("data-width")?.split(" ")).toContain("max-400");
 
   report(pane, 700);
   const tokens = pane.getAttribute("data-width")?.split(" ") ?? [];
   expect(tokens).toContain("max-799");
   expect(tokens).not.toContain("max-640");
 
+  // Without them, showing the pane again would style its whole subtree twice.
   report(pane, 0);
-  expect(pane.hasAttribute("data-width")).toBe(false);
+  expect(pane.getAttribute("data-width")?.split(" ")).toEqual(tokens);
+  report(pane, 1200);
+  expect(pane).toHaveProperty("dataset.width", "min-530 min-760");
 
   pane.remove();
   await settle();

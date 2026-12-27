@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { Check } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 
 type EditBars = {
@@ -134,7 +134,11 @@ export function FloatingEditBar({
                   aria-keyshortcuts="Escape"
                   onClick={onDone}
                 >
-                  <Check data-icon="inline-start" aria-hidden="true" />
+                  <DesktopIcon
+                    name="Check"
+                    size={14}
+                    data-icon="inline-start"
+                  />
                   Done
                   <ButtonKeyHint>Esc</ButtonKeyHint>
                 </Button>

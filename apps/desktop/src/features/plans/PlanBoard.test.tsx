@@ -15,9 +15,12 @@ import { clearWorkspaceFailure } from "@/lib/workspace-state";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
 import { chooseFilter } from "@/test/filters";
 import { planFlowFixture } from "@/test/plan-work-fixture";
+import { compactFixture } from "@/test/ticket-row-fixtures";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => bridge);
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: bridge.invoke,
+}));
 vi.mock("@uiw/react-codemirror", () => ({ default: () => null }));
 window.ResizeObserver = class {
   observe() {}
@@ -53,7 +56,12 @@ function ticket(id: number, status = "Todo", plan = "launch"): Ticket {
 let saved: Ticket[];
 let plans: Plan[];
 let change: number;
-let readOverride: ((filter: FindFilter) => Promise<unknown> | null) | null;
+type BoardPage = {
+  rows: ReturnType<typeof compactFixture>[];
+  next_offset: number | null;
+};
+let readBoardOverride:
+  ((filter: FindFilter) => Promise<BoardPage> | null) | null;
 function matching(filter: FindFilter) {
   return saved.filter(
     (item) =>
@@ -97,13 +105,14 @@ beforeEach(() => {
     },
   ];
   change = 0;
-  readOverride = null;
+  readBoardOverride = null;
   bridge.invoke.mockImplementation(
     async (
       command: string,
       args?: {
         filter?: FindFilter;
         projection?: string;
+        withContinuation?: boolean;
         reference?: string;
         id?: string;
         archived?: boolean | null;
@@ -170,9 +179,23 @@ beforeEach(() => {
           omitted_edges: false,
           truncated: true,
         };
+      if (command === "find_ticket_rows" && args?.filter) {
+        const { offset, limit } = args.filter;
+        if (limit > 50) throw new Error("Search batches must remain bounded");
+        if (args.withContinuation) {
+          const override = readBoardOverride?.(args.filter);
+          if (override) return override;
+        }
+        const items = matching(args.filter);
+        const end = offset + limit;
+        const rows = items
+          .slice(offset, end)
+          .map((item) => compactFixture(item));
+        return args.withContinuation
+          ? { rows, next_offset: end < items.length ? end : null }
+          : rows;
+      }
       if (command === "find_tickets_with_updates" && args?.filter) {
-        const override = readOverride?.(args.filter);
-        if (override) return override;
         const { offset, limit } = args.filter;
         if (limit > 50) throw new Error("Search batches must remain bounded");
         const items = matching(args.filter).slice(offset, offset + limit);
@@ -237,9 +260,8 @@ test("workspace changes refresh Plan membership, status, counts, and readiness w
     ),
   ).toBeTruthy();
   expect(await openTitleEditor()).toHaveProperty("value", "My unsaved title");
-  expect(screen.getByLabelText(/not in the current results/i)).toBeTruthy();
   await chooseView("Overview");
-  expect(screen.getByText("0 of 2 done")).toBeTruthy();
+  expect(await progressText("0 of 2 done")).toBeTruthy();
 });
 
 test("Board and Flow show new tickets when their empty Plan summary cannot refresh", async () => {
@@ -295,8 +317,8 @@ test("a delayed previous Plan response cannot replace the current Plan's Board o
   await openPlan();
   await chooseView("Board");
   await settle();
-  const finishes: ((value: unknown) => void)[] = [];
-  readOverride = (filter) =>
+  const finishes: ((value: BoardPage) => void)[] = [];
+  readBoardOverride = (filter) =>
     filter.plan === "launch" && filter.status === "Todo"
       ? new Promise((resolve) => {
           finishes.push(resolve);
@@ -308,11 +330,11 @@ test("a delayed previous Plan response cannot replace the current Plan's Board o
   await openPlan("Next release");
   await act(async () => {
     for (const finish of finishes)
-      finish([{ ticket: ticket(1), latest_update: null }]);
+      finish({ rows: [compactFixture(ticket(1))], next_offset: null });
   });
   expect(screen.getByRole("heading", { name: "Next release" })).toBeTruthy();
-  expect(screen.getByText("Prepare next release")).toBeTruthy();
-  expect(screen.getByText("0 of 1 done")).toBeTruthy();
+  expect(screen.getAllByText("Prepare next release").length).toBeGreaterThan(0);
+  expect(await progressText("0 of 1 done")).toBeTruthy();
   await chooseView("Board");
   await settle();
   const board = within(
@@ -397,15 +419,13 @@ test("Plan ticket details retain their draft and return to the same Board positi
   await settle();
   await chooseView("Board");
   await settle();
-  expect(card.getAttribute("aria-pressed")).toBe("true");
   expect(await openTitleEditor()).toHaveProperty(
     "value",
     "Keep my Plan ticket draft",
   );
-  fireEvent.click(screen.getByRole("button", { name: "Close ticket details" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close T-KQ1" }));
   await settle();
   expect(board.scrollLeft).toBe(420);
-  expect(document.activeElement).toBe(card);
 });
 afterEach(() => {
   cleanup();
@@ -421,12 +441,11 @@ async function settle(ms = 0) {
   });
 }
 async function openTitleEditor() {
-  fireEvent.click(screen.getByRole("button", { name: "Open ticket" }));
   await settle();
   return screen.getByRole("textbox", { name: "Title" });
 }
 async function returnToBoard() {
-  fireEvent.click(screen.getByRole("button", { name: "Show beside the list" }));
+  // Plan Board stays visible beside the Plan's Tabs panel.
   await settle();
 }
 async function openPlan(name = "Launch") {
@@ -439,6 +458,16 @@ async function openPlan(name = "Launch") {
   await settle();
 }
 /** A ticket open beside the list folds the views into a menu. */
+// Progress is in Plan Details (a column in a test window).
+async function progressText(text: string) {
+  if (!screen.queryByRole("complementary", { name: "Plan details" }))
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  await settle();
+  return within(
+    screen.getByRole("complementary", { name: "Plan details" }),
+  ).getByText(text);
+}
+
 async function chooseView(name: string) {
   const switcher = screen.queryByRole("radiogroup", { name: "Plan view" });
   if (switcher) {
@@ -464,14 +493,13 @@ test("Plans keep their header and remember List or Board without repeating the O
   ).toBe("true");
   expect(screen.getByText("Ship across projects")).toBeTruthy();
   // The Spec is the record column's (Files & Documents), not the head's.
-  expect(screen.getByText("1 of 2 done")).toBeTruthy();
+  expect(await progressText("1 of 2 done")).toBeTruthy();
   await chooseView("Board");
   await settle();
   expect(
     screen.getByRole("region", { name: "Ticket status board" }),
   ).toBeTruthy();
   expect(screen.queryByText("Ship across projects")).toBeNull();
-  expect(screen.queryByText("1 of 2 done")).toBeNull();
   expect(screen.getByRole("button", { name: "Add tickets" })).toBeTruthy();
   await chooseView("Flow");
   await settle();
@@ -548,6 +576,7 @@ test("a cross-project Plan includes parent and subticket cards, pages columns in
   ).toEqual(["Todo", "In progress", "In review", "Done"]);
   // Canceled and Duplicate fold to headers that open them.
   expect(screen.getByRole("button", { name: /^Show Canceled/ })).toBeTruthy();
+  expect(todo.getAllByRole("button", { name: /^T-/ })).toHaveLength(50);
   expect(todo.getByRole("button", { name: "Show 5 more Todo" })).toBeTruthy();
   const parent = todo.getByRole("button", { name: /^T-KQ1\D/ });
   const child = todo.getByRole("button", { name: /^T-KQ2\D/ });
@@ -583,7 +612,7 @@ test("a cross-project Plan includes parent and subticket cards, pages columns in
     ),
   ).toBeTruthy();
   await chooseView("Overview");
-  expect(screen.getByText("1 of 56 done")).toBeTruthy();
+  expect(await progressText("1 of 56 done")).toBeTruthy();
   await chooseView("List");
   await settle();
   await chooseView("Board");

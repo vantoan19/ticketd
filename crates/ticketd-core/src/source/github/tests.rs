@@ -4116,6 +4116,121 @@ fn refresh_batches_empty_conversations_and_reads_existing_events_with_their_rest
 }
 
 #[test]
+fn matching_github_rest_entries_do_not_prove_the_other_list_is_empty() {
+    use crate::source::ConversationEntry::{Comment, Event};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn probe(id: u64, comments: u64, nodes: Value) -> Value {
+        json!({"issue": {
+            "databaseId": id, "comments": {"totalCount": comments},
+            "timelineItems": {"nodes": nodes, "pageInfo": {"hasNextPage": false}}
+        }})
+    }
+
+    let round = Arc::new(AtomicUsize::new(0));
+    let step = round.clone();
+    let api = test_api(move |request| {
+        let i = step.load(Ordering::SeqCst);
+        match api_endpoint(request) {
+            "user" => ok(json!({"id": 1, "login": "octo"})),
+            "repos/o/r/issues?state=open&per_page=100" => {
+                let mut existing = public_issue(107, 7, "o/r");
+                existing["comments"] = json!(1);
+                if i == 0 {
+                    return ok(json!([existing]));
+                }
+                existing["updated_at"] = json!("2026-01-03T00:00:00Z");
+                let mut new = public_issue(108, 8, "o/r");
+                new["comments"] = json!(1);
+                ok(json!([existing, new]))
+            }
+            "graphql" if i == 0 => ok(json!({"data": {
+                "i0": probe(107, 1, json!([{"__typename": "AssignedEvent"}]))
+            }})),
+            "graphql" => ok(json!({"data": {
+                "i0": probe(107, 0, json!([{"__typename": "AssignedEvent"}])),
+                "i1": probe(108, 1, json!([]))
+            }})),
+            "repos/o/r/issues/7/comments?per_page=100" => ok(json!([gh_comment(
+                901,
+                Some("octo"),
+                "saved",
+                "2026-01-01T00:00:00Z"
+            )])),
+            "repos/o/r/issues/7/events?per_page=100" => ok(json!([{
+                "id": 902, "event": "assigned", "assignee": {"login": "octo"}, "created_at": "2026-01-01T01:00:00Z"
+            }])),
+            "repos/o/r/issues/8/comments?per_page=100" => ok(json!([gh_comment(
+                903,
+                Some("octo"),
+                "new reply",
+                "2026-01-01T00:00:00Z"
+            )])),
+            "repos/o/r/issues/8/events?per_page=100" => ok(json!([{
+                "id": 904, "event": "reopened", "created_at": "2026-01-01T01:00:00Z"
+            }])),
+            endpoint => panic!("unexpected GitHub endpoint: {endpoint}"),
+        }
+    });
+
+    let mut engine = Engine::new();
+    engine
+        .register(Box::new(GithubConnector::using_api(
+            DEFAULT_API_URL.into(),
+            api,
+        )))
+        .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = crate::Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+    workspace
+        .add_source_connection(
+            &engine,
+            PROVIDER,
+            None,
+            None,
+            &config(json!({"repositories": ["o/r"]})),
+        )
+        .unwrap();
+    let refresh = |workspace: &mut crate::Workspace, i| {
+        round.store(i, Ordering::SeqCst);
+        let report = workspace
+            .refresh_connection(&engine, PROVIDER, &Default::default())
+            .unwrap();
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+        report.imported
+    };
+    let entries = |workspace: &crate::Workspace, reference: &str| {
+        workspace
+            .source_conversation(reference)
+            .unwrap()
+            .into_iter()
+            .map(|entry| match entry {
+                Comment { id, .. } => format!("comment {id}"),
+                Event { event, id, .. } => format!("{event} {id}"),
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let existing = &refresh(&mut workspace, 0)[0];
+    assert_eq!(
+        entries(&workspace, existing),
+        ["comment 901", "assigned 902"]
+    );
+    let new = &refresh(&mut workspace, 1)[0];
+    let stored =
+        |workspace: &crate::Workspace| [entries(workspace, existing), entries(workspace, new)];
+    let after = stored(&workspace);
+    assert!(refresh(&mut workspace, 2).is_empty());
+    let retry = stored(&workspace);
+
+    let expected = [
+        ["comment 901", "assigned 902"],
+        ["comment 903", "reopened 904"],
+    ];
+    assert_eq!([after, retry], [expected, expected]);
+}
+
+#[test]
 fn the_https_transport_confirms_each_permanent_hop_of_a_transferred_issue() {
     let api = test_api(|request| match api_endpoint(request) {
         "repos/o/one/issues/7" => status(
@@ -4412,7 +4527,12 @@ fn recovering_without_the_original_github_login_tracks_the_issue_and_allows_repl
     assert!(!recovered.replayed);
     assert_eq!(recovered.ticket.source.unwrap().id, "107");
     assert_eq!(
-        workspace.source_schedule().unwrap(),
+        workspace
+            .source_schedule()
+            .unwrap()
+            .into_iter()
+            .map(|source| (source.id, source.hold_until))
+            .collect::<Vec<_>>(),
         [("github-tracked:github.com/o/r".into(), 0)]
     );
 

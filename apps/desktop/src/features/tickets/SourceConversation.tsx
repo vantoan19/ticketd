@@ -7,18 +7,17 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { Fragment, useEffect, useState } from "react";
+import type { LucideIcon } from "lucide-react";
 import {
-  ChevronDown,
-  ChevronRight,
+  Circle,
   CircleAlert,
   MessageSquare,
-  Circle,
   UserMinus,
   UserPlus,
-  type LucideIcon,
-} from "lucide-react";
+} from "@/lib/icons";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
 import { SourceLink } from "@/features/tickets/SourceLink";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 
 import { client } from "@/lib/api/client";
 import type { ConversationEntry, TicketSource } from "@/lib/api/client";
@@ -167,9 +166,9 @@ export function SourceConversation({
             onClick={() => setExpanded((open) => !open)}
           >
             {expanded ? (
-              <ChevronDown aria-hidden="true" />
+              <DesktopIcon name="ChevronDown" size={14} />
             ) : (
-              <ChevronRight aria-hidden="true" />
+              <DesktopIcon name="ChevronRight" size={14} />
             )}
             <span className="source-conversation-title">
               <strong>{name} conversation</strong>{" "}
@@ -247,7 +246,7 @@ export function SourceConversation({
                           aria-expanded={commentsExpanded}
                           onClick={() => setCommentsExpanded((open) => !open)}
                         >
-                          <ChevronRight aria-hidden="true" />
+                          <DesktopIcon name="ChevronRight" size={14} />
                           <span>{comments.length - 2} more comments</span>
                         </button>
                       </li>

@@ -55,6 +55,17 @@ export function RowHighlight({
     observer.observe(row, { attributes: true, attributeFilter: [attribute] });
     return () => observer.disconnect();
   }, [attribute]);
+  // The palette paints keyboard selection itself. Reuse the marker for pointer
+  // fill so moving the highlight never invalidates the whole dialog via :has().
+  if (attribute === "data-selected" && group === null)
+    return (
+      <span
+        ref={marker}
+        data-slot="highlight"
+        aria-hidden="true"
+        className={mode === "pointer" ? "ui-glide bg-accent" : "hidden"}
+      />
+    );
   return (
     <>
       <span ref={marker} hidden />

@@ -1,6 +1,14 @@
 //! The device code and counter that make Ticket references unique across the desktops
 //! sharing a Workspace: `T-` + two uppercase letters + this device's counter (`T-KQ43`).
 //! The reference is a stored label; a ticket's GUID stays its identity.
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
+    "device",
+    "this installation's device code and counter",
+    Unchanged,
+)]);
+
 use rusqlite::Connection;
 use uuid::Uuid;
 
