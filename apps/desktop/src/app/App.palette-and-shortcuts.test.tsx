@@ -1762,6 +1762,54 @@ test("palette cycles lookup errors and keeps Plan progress visible after search 
   expect(input).toHaveProperty("value", "unmatched title");
 });
 
+test("palette keeps Plan details focused when a ticket search retry fails", async ({
+  onTestFinished,
+}) => {
+  const user = userEvent.setup();
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  onTestFinished(() => token.mockRestore());
+  let retry = false;
+  let rejectRetry: ((reason: Error) => void) | undefined;
+  bridge.invoke.mockImplementation((command: string, args) => {
+    if (command === "list_plans")
+      return [{ id: "p1", name: "Launch", archived: false }];
+    if (command === "active_plan_counts") throw new Error("private Plan cause");
+    if (command === "search_tickets") {
+      if (!retry) throw new Error("ticket search failed");
+      return new Promise((_, reject) => {
+        rejectRetry = reject;
+      });
+    }
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await screen.findByRole("button", { name: "Launch" });
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  const input = await screen.findByRole("combobox", {
+    name: "Search tickets and destinations",
+  });
+  await screen.findByText(/Couldn't load Plan progress/);
+  fireEvent.change(input, { target: { value: "unmatched title" } });
+  const alert = within(screen.getByRole("alert"));
+  await user.click(await alert.findByRole("button", { name: /Next error/ }));
+  expect(alert.getByText(/Couldn't search tickets/)).toBeTruthy();
+  retry = true;
+  await user.click(alert.getByRole("button", { name: "Retry" }));
+  await user.click(alert.getByRole("button", { name: "Details" }));
+  const copy = await screen.findByRole("button", { name: "Copy details" });
+  copy.focus();
+  await vi.waitFor(() => expect(rejectRetry).toBeTypeOf("function"));
+  await act(async () => rejectRetry?.(new Error("ticket search failed again")));
+
+  const next = await alert.findByRole("button", { name: /Next error/ });
+  expect(alert.getByText(/Couldn't load Plan progress/)).toBeTruthy();
+  expect(screen.getByText("private Plan cause")).toBeTruthy();
+  expect(document.activeElement).toBe(copy);
+  await user.keyboard("{Escape}");
+  await user.click(next);
+  expect(alert.getByText(/Couldn't search tickets/)).toBeTruthy();
+});
+
 test("footer destinations share their registered go-to sequences", async () => {
   bridge.invoke.mockImplementation((command: string) =>
     command === "list_trash" ? [] : bridgeDefault(command),
