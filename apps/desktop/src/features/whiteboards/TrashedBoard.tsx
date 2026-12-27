@@ -79,6 +79,8 @@ export function TrashedBoard({
       w: note.width,
       h: heights.get(note.id) ?? estimatedHeight(note),
     }));
+  const zoom = (z: number) => setView(zoomView(view, z, size));
+  const fit = () => setView(fitView(boxes(list), size));
   const onKey = useEffectEvent((event: KeyboardEvent) => {
     const from = event.target as HTMLElement;
     if (from.closest?.(`${overlays}, [data-tabs-panel]`)) return;
@@ -109,8 +111,6 @@ export function TrashedBoard({
     window.addEventListener("keydown", listen);
     return () => window.removeEventListener("keydown", listen);
   }, [active]);
-  const zoom = (z: number) => setView(zoomView(view, z, size));
-  const fit = () => setView(fitView(boxes(list), size));
   return (
     <div className="wb-trashed">
       <PaneHeader

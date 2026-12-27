@@ -342,16 +342,6 @@ function Page({
       }),
     });
   });
-  useEffect(() => {
-    window.addEventListener(SHOW_NOTE, showNote);
-    window.addEventListener(RESTORED_NOTES, restored);
-    window.addEventListener(NOTE_CAPTURED, captured);
-    return () => {
-      window.removeEventListener(NOTE_CAPTURED, captured);
-      window.removeEventListener(SHOW_NOTE, showNote);
-      window.removeEventListener(RESTORED_NOTES, restored);
-    };
-  }, []);
   /* The canvas goes after the person's own notes only: never an agent's, the
      command line's or one that synced in. */
   const [arriving, setArriving] = useState<readonly string[]>([]);
@@ -364,6 +354,16 @@ function Page({
     if (board === SCRATCHPAD_BOARD_ID)
       bring([(event as CustomEvent<string>).detail]);
   });
+  useEffect(() => {
+    window.addEventListener(SHOW_NOTE, showNote);
+    window.addEventListener(RESTORED_NOTES, restored);
+    window.addEventListener(NOTE_CAPTURED, captured);
+    return () => {
+      window.removeEventListener(NOTE_CAPTURED, captured);
+      window.removeEventListener(SHOW_NOTE, showNote);
+      window.removeEventListener(RESTORED_NOTES, restored);
+    };
+  }, []);
   const [had, setHad] = useState(returned);
   if (had !== returned) {
     setHad(returned);
