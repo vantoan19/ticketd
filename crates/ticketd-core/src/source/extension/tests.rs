@@ -478,6 +478,18 @@ async fn cancel_discovery(mode: &'static str, limits: Limits) -> (String, String
 }
 
 #[test]
+fn a_request_larger_than_the_pipe_reaches_a_reading_extension() {
+    let connector = fixture_connector(Arc::new(Host::default()), "first");
+    connector
+        .options(
+            "field",
+            &"a".repeat(2 * 1024 * 1024),
+            &configuration("valid"),
+        )
+        .unwrap();
+}
+
+#[test]
 fn a_timeout_covers_reads_and_blocked_writes() {
     let host = Arc::new(Host::with_limits(Limits {
         request: Duration::from_millis(300),
@@ -496,7 +508,8 @@ fn a_timeout_covers_reads_and_blocked_writes() {
         &"a".repeat(2 * 1024 * 1024),
         &configuration("valid"),
     );
-    assert!(output.unwrap_err().to_string().contains("timed out"));
+    let error = output.unwrap_err();
+    assert!(error.to_string().contains("timed out"), "{error:?}");
     assert!(connector.check_connection(&configuration("valid")).is_ok());
 }
 
@@ -876,6 +889,15 @@ fn fixture_listener() -> TcpListener {
 
 fn fixture_socket(listener: &TcpListener, timeout: Duration) -> TcpStream {
     fixture_socket_until(listener, timeout, || false).unwrap()
+}
+
+fn assert_fixture_closed(mut child: TcpStream) {
+    match child.read(&mut [0]) {
+        Ok(count) => assert_eq!(count, 0, "the source fixture sent unexpected data"),
+        // Terminating the Job Object can reset the child's socket instead of sending FIN.
+        Err(error) if cfg!(windows) && error.kind() == std::io::ErrorKind::ConnectionReset => {}
+        Err(error) => panic!("the source fixture did not close its socket: {error}"),
+    }
 }
 
 fn fixture_socket_until(
@@ -1613,12 +1635,8 @@ fn removing_an_extension_closes_both_saved_connections_and_keeps_the_other_provi
     registry.remove("retiring").unwrap();
 
     assert_eq!(streams.len(), 2);
-    for mut stream in streams {
-        assert_eq!(
-            stream.read(&mut [0]).unwrap(),
-            0,
-            "removed child still owns its socket"
-        );
+    for stream in streams {
+        assert_fixture_closed(stream);
     }
     let (id, original) = neighbor.unwrap();
     assert_eq!(account("neighbor", &id, &config).unwrap().account, original);
@@ -1664,7 +1682,7 @@ async fn local_registration_change_reports_unconfirmed_shutdown(action: &str) {
         .unwrap()
         .for_connection("scripted", "scripted", &config);
     engine.check_connection("scripted", &config).unwrap();
-    let mut child = fixture_socket(&listener, Duration::from_secs(2));
+    let child = fixture_socket(&listener, Duration::from_secs(2));
     registry.set_host_limits(Limits {
         retire: Duration::ZERO,
         ..Limits::default()
@@ -1707,7 +1725,7 @@ async fn local_registration_change_reports_unconfirmed_shutdown(action: &str) {
         usize::from(action == "replaced")
     );
     assert!(engine.check_connection("scripted", &config).is_err());
-    assert_eq!(child.read(&mut [0]).unwrap(), 0);
+    assert_fixture_closed(child);
     assert!(
         tokio::time::timeout(Duration::from_millis(100), registry.next_shutdown_notices())
             .await

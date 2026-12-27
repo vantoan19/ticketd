@@ -243,12 +243,7 @@ fn refresh_after_unconfirmed_idle_shutdown(caller: RefreshCaller, expected_code:
         .for_connection("scripted", "scripted", &lifetime)
         .check_connection("scripted", &lifetime)
         .unwrap();
-    let mut child = fixture_socket(&listener, Duration::from_secs(5));
-    match child.read(&mut [0]) {
-        Ok(count) => assert_eq!(count, 0),
-        Err(error) if cfg!(windows) && error.kind() == std::io::ErrorKind::ConnectionReset => {}
-        Err(error) => panic!("the source fixture did not close its socket: {error}"),
-    }
+    assert_fixture_closed(fixture_socket(&listener, Duration::from_secs(5)));
     assert_eq!(registry.list().unwrap().len(), 1);
 
     let report = match caller {
