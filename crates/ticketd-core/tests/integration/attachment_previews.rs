@@ -419,19 +419,27 @@ fn a_photo_states_the_size_it_is_shown_at_when_its_camera_lay_on_its_side() {
     };
     let mut elsewhere = little(6);
     elsewhere[4..8].fill(0xff);
-    for (name, exif, turned) in [
-        ("upright", little(1), false),
-        ("upside down", little(3), false),
-        ("on its side", little(6), true),
-        ("on its side, big-endian", big(8), true),
-        ("entries past the end", elsewhere, false),
-        ("cut off", little(6)[..12].to_vec(), false),
-        ("empty", Vec::new(), false),
+    for (name, blocks, turned) in [
+        ("upright", vec![little(1)], false),
+        ("upside down", vec![little(3)], false),
+        ("on its side", vec![little(6)], true),
+        ("on its side, big-endian", vec![big(8)], true),
+        (
+            "two blocks, the first counts",
+            vec![little(1), little(6)],
+            false,
+        ),
+        ("entries past the end", vec![elsewhere], false),
+        ("cut off", vec![little(6)[..12].to_vec()], false),
+        ("empty", vec![Vec::new()], false),
     ] {
-        let mut photo = b"\xff\xd8\xff\xe1".to_vec();
-        photo.extend(u16::try_from(exif.len() + 8).unwrap().to_be_bytes());
-        photo.extend(b"Exif\0\0");
-        photo.extend(exif);
+        let mut photo = b"\xff\xd8".to_vec();
+        for exif in blocks {
+            photo.extend(b"\xff\xe1");
+            photo.extend(u16::try_from(exif.len() + 8).unwrap().to_be_bytes());
+            photo.extend(b"Exif\0\0");
+            photo.extend(exif);
+        }
         // A frame of 4000 x 3000: its height comes first.
         photo.extend(b"\xff\xc0\0\x11\x08\x0b\xb8\x0f\xa0\x03");
         let file = workspace

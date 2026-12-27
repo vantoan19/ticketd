@@ -1364,7 +1364,7 @@ fn image_dimensions(header: &[u8], mime: &str) -> Option<(u32, u32)> {
         },
         "image/jpeg" => {
             let mut offset = 2;
-            let mut on_its_side = false;
+            let mut orientation = None;
             while offset + 4 <= header.len() {
                 if header[offset] != 0xff {
                     return None;
@@ -1380,17 +1380,16 @@ fn image_dimensions(header: &[u8], mime: &str) -> Option<(u32, u32)> {
                 if length < 2 {
                     return None;
                 }
-                if marker == 0xe1 {
-                    on_its_side |= header
+                if marker == 0xe1 && orientation.is_none() {
+                    orientation = header
                         .get(offset + 4..offset + 2 + length)
-                        .and_then(exif_orientation)
-                        .is_some_and(|orientation| (5..=8).contains(&orientation));
+                        .and_then(exif_orientation);
                 }
                 if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) {
                     let size = header.get(offset + 5..offset + 9)?;
                     let height = u32::from(u16::from_be_bytes([size[0], size[1]]));
                     let width = u32::from(u16::from_be_bytes([size[2], size[3]]));
-                    return Some(if on_its_side {
+                    return Some(if matches!(orientation, Some(5..=8)) {
                         (height, width)
                     } else {
                         (width, height)
@@ -1420,6 +1419,7 @@ fn exif_orientation(segment: &[u8]) -> Option<usize> {
     let entries = number(4, 4)?;
     let orientation = (0..number(entries, 2)?)
         .map(|entry| entries + 2 + 12 * entry)
+        .take_while(|&entry| entry < tiff.len())
         .find(|&entry| number(entry, 2) == Some(0x0112))?;
     number(orientation + 8, 2)
 }

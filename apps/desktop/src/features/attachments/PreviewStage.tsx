@@ -540,7 +540,7 @@ export function PreviewStage({
     pictureShown = true;
     body = (
       <SvgStage
-        key={`${preview.workspace}/${file.id}/${preview.attempt}`}
+        key={`${preview.workspace}/${file.id}/${file.locator}/${preview.attempt}`}
         workspace={preview.workspace}
         file={file}
         attempt={preview.attempt}
