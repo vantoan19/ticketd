@@ -6,7 +6,6 @@ import {
 } from "@/lib/api/client";
 import { getGithubRepositories } from "@/lib/api/github";
 import { sourcesClient } from "@/lib/api/sources";
-import type { TicketStatus } from "@/lib/statuses";
 import { progressSummary } from "./ticket-row";
 import { pagedRead, read } from "@/lib/workspace-reads";
 
@@ -107,7 +106,9 @@ export const statusCountsRead = read({
 });
 
 export type BoardColumnArgs = {
-  status: TicketStatus;
+  /** The column's name, for the failure words. */
+  name: string;
+  /** The Board's filter narrowed to the column. */
   filter: FindFilter;
 };
 
@@ -118,10 +119,9 @@ export const boardColumnCardsRead = pagedRead<
   TicketListValue
 >({
   key: "board-column-cards",
-  call: async ({ status, filter }, offset) => {
+  call: async ({ filter }, offset) => {
     const page = await client.findTicketRowPage({
       ...filter,
-      status,
       offset,
       limit: PAGE_SIZE,
     });
@@ -129,8 +129,8 @@ export const boardColumnCardsRead = pagedRead<
   },
   next: (page) => page.nextOffset,
   join: joinTicketPages,
-  failure: ({ status }) => `load ${status} tickets`,
-  more: ({ status }) => `load more ${status} tickets`,
+  failure: ({ name }) => `load ${name} tickets`,
+  more: ({ name }) => `load more ${name} tickets`,
 });
 
 export const sourceCountsRead = read({

@@ -248,9 +248,12 @@ export function TicketWorkspaceView({
     workspace.layout === "board" && !inboxMode
       ? workspace.board.columns
           .filter((column) =>
-            isBoardColumnUnavailable(column, savedBoardLimits?.[column.status]),
+            isBoardColumnUnavailable(
+              column,
+              savedBoardLimits?.[column.id ?? column.status],
+            ),
           )
-          .map((column) => column.status)
+          .map((column) => column.id ?? column.status)
           .join(",")
       : "";
   const planState = usePlanView(planScope);

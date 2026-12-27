@@ -13,6 +13,7 @@ import {
 } from "react";
 import { useSourceConnectionRefresh } from "./useSourceConnectionRefresh";
 import { useTicketBoard } from "./useTicketBoard";
+import { builtInBoardColumns, columnSpec } from "./board-columns";
 import { useBoardStatus } from "./useBoardStatus";
 import {
   client,
@@ -74,6 +75,7 @@ export { PAGE_SIZE } from "./ticket-workspace-reads";
 function boardLimitsOf(
   columns: readonly {
     status: string;
+    id?: string;
     tickets: readonly unknown[];
     error: string;
     loading: boolean;
@@ -83,12 +85,13 @@ function boardLimitsOf(
   const limits: Record<string, number> = {};
   let any = false;
   for (const column of columns) {
+    const id = column.id ?? column.status;
     const extent =
       column.error || column.loading
-        ? (previous?.[column.status] ?? column.tickets.length)
+        ? (previous?.[id] ?? column.tickets.length)
         : column.tickets.length;
     if (extent > PAGE_SIZE) {
-      limits[column.status] = extent;
+      limits[id] = extent;
       any = true;
     }
   }
@@ -738,7 +741,13 @@ export function useTicketWorkspace(
     active &&
     layout === "board" &&
     (!navigation.plan || planView === "tickets");
-  const board = useTicketBoard(filterArgs, boardActive, boardLimits);
+  // The Board's columns. A Project with its own statuses passes them here.
+  const board = useTicketBoard(
+    filterArgs,
+    boardActive,
+    boardLimits,
+    builtInBoardColumns,
+  );
   const retryBoardFailed = board.retryFailed;
   const loadMoreBoard = useRef(board.loadMore);
   useLayoutEffect(() => {
@@ -774,7 +783,9 @@ export function useTicketWorkspace(
     let current = true;
     const step = (targetStatus: string) => {
       if (!current || revealing.current !== reveal) return;
-      const column = board.columns.find((item) => item.status === targetStatus);
+      const column = board.columns.find(
+        (item) => columnSpec(item).id === targetStatus,
+      );
       if (!column || column.loading || !column.current) return;
       if (
         column.error ||
@@ -784,7 +795,7 @@ export function useTicketWorkspace(
         clearReveal();
         return;
       }
-      void loadMoreBoard.current(column.status);
+      void loadMoreBoard.current(targetStatus);
     };
     if (
       revealStatus.current?.reference === reveal &&
@@ -805,12 +816,13 @@ export function useTicketWorkspace(
             clearReveal();
             return;
           }
+          const column = (board.source ?? builtInBoardColumns).columnOf(ticket);
           revealStatus.current = {
             reference: reveal,
-            status: ticket.status,
+            status: column,
             revision,
           };
-          step(ticket.status);
+          step(column);
         },
         () => {
           if (
@@ -832,6 +844,7 @@ export function useTicketWorkspace(
     layout,
     trash,
     board.columns,
+    board.source,
     checkingFilters,
     clearReveal,
   ]);
@@ -925,7 +938,7 @@ export function useTicketWorkspace(
     };
     for (const column of board.columns) {
       if (column.total === null) return null;
-      next[statusCountKey[column.status]] = column.total;
+      next[statusCountKey[column.status]] += column.total;
       summed += column.total;
     }
     next.total = summed;
@@ -1088,7 +1101,7 @@ export function useTicketWorkspace(
       : revealStatus.current?.reference !== reveal
         ? true
         : (board.columns.find(
-            (column) => column.status === revealStatus.current?.status,
+            (column) => columnSpec(column).id === revealStatus.current?.status,
           )?.current ?? true);
   const revealCurrent =
     reveal === null
@@ -1322,12 +1335,20 @@ export function useTicketWorkspace(
       const { total } = await client.countTickets(reviewFilter);
       return readPages(reviewFilter, Math.ceil(total / PAGE_SIZE));
     }
-    const column = board.columns.find(({ status }) => status === "In review");
+    // The Board may hold more than one column of this kind.
+    const columns = board.columns.filter(
+      ({ status }) => status === "In review",
+    );
     const loaded =
       layout === "board"
-        ? (column?.tickets ?? [])
+        ? columns.flatMap((column) => column.tickets)
         : tickets.filter(({ status }) => status === "In review");
-    const reviewCount = layout === "board" ? column?.total : counts?.in_review;
+    const reviewCount =
+      layout !== "board"
+        ? counts?.in_review
+        : columns.every((column) => column.total !== null)
+          ? columns.reduce((sum, column) => sum + (column.total ?? 0), 0)
+          : null;
     if (reviewCount == null || loaded.length >= reviewCount) return loaded;
     return readPages(reviewFilter, Math.ceil(reviewCount / PAGE_SIZE));
   }
