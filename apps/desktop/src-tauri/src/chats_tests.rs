@@ -10967,144 +10967,101 @@ fn choice(label: &str, description: Option<&str>) -> ticketd_chat_host::Question
 #[tokio::test]
 async fn branch_from_message_copies_setup_links_and_attachments_without_copying_history() {
     let f = Fixture::new().await;
-    let ticket = f.core().create_ticket("Retry policy").unwrap();
-    let mut first_input = f.input("First message");
-    first_input.links = vec![LinkRef {
-        kind: LinkKind::Ticket,
-        id: ticket.id.clone(),
-    }];
-    let source_id = f.chats.create(first_input).await.unwrap().chat_id;
-    settle().await;
-    f.core()
-        .record_chat_session(
-            &source_id,
-            "codex-source-sess",
-            ticketd_core::ChatSessionOrigin::New,
-        )
-        .unwrap();
-    f.core()
-        .set_chat_effective_settings(
-            &source_id,
-            r#"{"model":"gpt-5","reasoningEffort":"medium","reopen_with":{"permission":"own"}}"#,
-        )
-        .unwrap();
-    settle().await;
-    // Complete turn 1 with native_turn_id "codex-turn-1".
-    let u1 = f
-        .core()
-        .chat_snapshot(&source_id, 20)
-        .unwrap()
-        .items
-        .into_iter()
-        .find_map(|item| match item {
-            ChatItem::Message(msg) if msg.role == ChatRole::User => Some(msg),
-            _ => None,
-        })
-        .unwrap();
-    let u1_id = u1.id.clone();
-    let u1_att = if let Some(attempt) = u1.attempts.first() {
-        attempt.id.clone()
-    } else {
-        f.core()
-            .record_chat_submission(
-                &source_id,
-                &u1_id,
-                "att-u1",
-                ticketd_core::ChatSubmissionIntent::NewTurn,
-            )
-            .unwrap();
-        "att-u1".to_owned()
-    };
-    f.core()
-        .record_chat_observations(
-            &source_id,
-            vec![
-                ChatObservation::TurnStarted {
-                    turn_id: "turn-1".into(),
-                    native_turn_id: Some("codex-turn-1".into()),
-                    origin: None,
-                },
-                ChatObservation::SubmissionProcessing {
-                    attempt_id: u1_att,
-                    turn_id: "turn-1".into(),
-                },
-                ChatObservation::AssistantText {
-                    message_id: "reply-1".into(),
-                    turn_id: Some("turn-1".into()),
-                    owner: ChatOwner::Main,
-                    text: "First answer".into(),
-                    complete: true,
-                },
-                ChatObservation::TurnEnded {
-                    turn_id: "turn-1".into(),
-                    state: ChatTurnState::Completed,
-                    detail: None,
-                    problem: None,
-                    problem_resets_at: None,
-                    ending: Some("completed".into()),
-                },
-            ],
-        )
-        .unwrap();
-    let att_data = "data:text/plain;base64,aGVsbG8=";
-    f.chats
-        .send_linking_to(
-            &source_id,
-            "Second message",
-            SendMode::Auto,
-            &[],
-            vec![AttachmentInput {
-                name: "notes.txt".into(),
-                data_url: att_data.into(),
-            }],
+    // The fake Harness supports one live runtime. Build the source history
+    // without starting a second runtime that could displace the branch.
+    let mut core = f.core();
+    let ticket = core.create_ticket("Retry policy").unwrap();
+    let source_id = core
+        .create_chat(
             None,
-            None,
-            &[],
+            NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: f.dir.path().to_string_lossy().into_owned(),
+                folder_managed: false,
+                links: vec![ChatLink {
+                    kind: ChatLinkKind::Ticket,
+                    id: ticket.id.clone(),
+                }],
+            },
         )
-        .await
-        .unwrap();
-    settle().await;
-    let u2 = f
-        .core()
-        .chat_snapshot(&source_id, 20)
         .unwrap()
-        .items
-        .into_iter()
-        .find_map(|item| match item {
-            ChatItem::Message(msg) if msg.text == "Second message" => Some(msg),
-            _ => None,
-        })
+        .id;
+    let u1_id = core
+        .save_chat_input(None, &source_id, "First message")
+        .unwrap()
+        .id;
+    core.record_chat_session(
+        &source_id,
+        "codex-source-sess",
+        ticketd_core::ChatSessionOrigin::New,
+    )
+    .unwrap();
+    core.set_chat_effective_settings(
+        &source_id,
+        r#"{"model":"gpt-5","reasoningEffort":"medium","reopen_with":{"permission":"own"}}"#,
+    )
+    .unwrap();
+    core.record_chat_submission(&source_id, &u1_id, "att-u1", ChatSubmissionIntent::NewTurn)
+        .unwrap();
+    core.record_chat_observations(
+        &source_id,
+        vec![
+            ChatObservation::TurnStarted {
+                turn_id: "turn-1".into(),
+                native_turn_id: Some("codex-turn-1".into()),
+                origin: None,
+            },
+            ChatObservation::SubmissionProcessing {
+                attempt_id: "att-u1".into(),
+                turn_id: "turn-1".into(),
+            },
+            ChatObservation::AssistantText {
+                message_id: "reply-1".into(),
+                turn_id: Some("turn-1".into()),
+                owner: ChatOwner::Main,
+                text: "First answer".into(),
+                complete: true,
+            },
+            ChatObservation::TurnEnded {
+                turn_id: "turn-1".into(),
+                state: ChatTurnState::Completed,
+                detail: None,
+                problem: None,
+                problem_resets_at: None,
+                ending: Some("completed".into()),
+            },
+        ],
+    )
+    .unwrap();
+    let file = ChatAttachmentContent::from_data_url(
+        "notes.txt",
+        "data:text/plain;base64,aGVsbG8=",
+        core.attachment_upload_limit().unwrap(),
+    )
+    .unwrap();
+    let u2 = core
+        .save_chat_input_with_attachments(None, &source_id, "Second message", &[file])
         .unwrap();
     let kept_att_id = u2.attachments[0].id.clone();
-    let attempt_id = if let Some(attempt) = u2.attempts.first() {
-        attempt.id.clone()
-    } else {
-        f.core()
-            .record_chat_submission(
-                &source_id,
-                &u2.id,
-                "att-u2",
-                ticketd_core::ChatSubmissionIntent::NewTurn,
-            )
-            .unwrap();
-        "att-u2".to_owned()
-    };
-    f.core()
-        .record_chat_observations(
-            &source_id,
-            vec![
-                ChatObservation::TurnStarted {
-                    turn_id: "turn-2".into(),
-                    native_turn_id: Some("codex-turn-2".into()),
-                    origin: None,
-                },
-                ChatObservation::SubmissionProcessing {
-                    attempt_id,
-                    turn_id: "turn-2".into(),
-                },
-            ],
-        )
+    core.record_chat_submission(&source_id, &u2.id, "att-u2", ChatSubmissionIntent::NewTurn)
         .unwrap();
+    core.record_chat_observations(
+        &source_id,
+        vec![
+            ChatObservation::TurnStarted {
+                turn_id: "turn-2".into(),
+                native_turn_id: Some("codex-turn-2".into()),
+                origin: None,
+            },
+            ChatObservation::SubmissionProcessing {
+                attempt_id: "att-u2".into(),
+                turn_id: "turn-2".into(),
+            },
+        ],
+    )
+    .unwrap();
+    drop(core);
 
     // 1. Fork failure creates NO broken Chat and leaves the source Chat untouched.
     let before_count = f.core().list_chats(ChatListFilter::Active).unwrap().len();
@@ -11153,7 +11110,11 @@ async fn branch_from_message_copies_setup_links_and_attachments_without_copying_
         })
         .await
         .unwrap();
-    settle().await;
+    assert_eq!(branched.send_error, None);
+    tokio::time::timeout(Duration::from_secs(10), f.fake.wait_for_submissions(1))
+        .await
+        .unwrap();
+    assert!(f.submitted()[0].ends_with("Second message edited"));
     let branch_open = f
         .fake
         .opens()

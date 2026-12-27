@@ -920,7 +920,9 @@ async fn an_interrupted_request_that_asked_no_advice_is_sent_again_only_on_resum
 
     f.advice.resume(&f.chat).await.unwrap();
     f.advice.resume(&f.chat).await.unwrap();
-    settle().await;
+    tokio::time::timeout(Duration::from_secs(10), f.lead.wait_for_submissions(2))
+        .await
+        .unwrap();
     let sent = submits(&f.lead);
     assert_eq!(sent.len(), 2, "once");
     assert_eq!(sent[1].text, "Can a retry charge twice?");
@@ -930,6 +932,7 @@ async fn an_interrupted_request_that_asked_no_advice_is_sent_again_only_on_resum
     f.lead_answers("turn-2", "Yes, twice.").await;
     assert_eq!(f.core().publish_agent_answers().unwrap().len(), 1);
     assert_eq!(f.replies(), ["Yes, twice."]);
+    assert_eq!(submits(&f.lead).len(), 2, "no duplicate after the reply");
 }
 
 #[tokio::test(start_paused = true)]
