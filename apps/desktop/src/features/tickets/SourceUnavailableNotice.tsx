@@ -38,9 +38,10 @@ export function SourceUnavailableNotice({
   const notice = source ? unavailableNotice(source) : null;
   if (!source || !notice || hidden) return null;
   const name = source.provider_name;
-  const oldProgram =
-    failure?.code === "extension_approval_retired" ||
-    failure?.code === "extension_shutdown_unconfirmed";
+  const retired = failure?.code === "extension_approval_retired";
+  const canRefresh =
+    notice.canRetry !== false &&
+    (!failure || failure.action === "retry" || retired);
   return (
     <Alert
       presentation="card"
@@ -69,7 +70,7 @@ export function SourceUnavailableNotice({
         leading={
           <>
             <SourceLink url={source.url}>Open on {name}</SourceLink>
-            {notice.canRetry !== false && retrying && (
+            {canRefresh && retrying && (
               <span role="status">Refreshing {name}…</span>
             )}
             {failure && !retrying && (
@@ -87,15 +88,15 @@ export function SourceUnavailableNotice({
         trailing={
           <>
             <TakeOwnership ticket={ticket} refresh={refresh} variant="paper" />
-            {notice.canRetry !== false && (
+            {canRefresh && (
               <Button
                 size="compact"
                 variant="paper"
                 disabled={retrying}
-                onClick={() => void retry(!oldProgram)}
+                onClick={() => void retry(!retired)}
               >
                 <DesktopIcon name="RefreshCw" size={14} />
-                {oldProgram ? "Refresh" : "Retry now"}
+                {retired ? "Refresh" : "Retry now"}
               </Button>
             )}
           </>

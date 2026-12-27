@@ -245,8 +245,14 @@ test("a previously unavailable Ticket shows restart guidance after an unconfirme
   const warning = await within(notice).findByRole("alert");
   expect(warning.textContent).toContain("Quit and restart ticketd.");
   expect(
-    within(notice).queryByRole("button", { name: "Retry now" }),
+    within(notice).queryByRole("button", { name: /^(Retry now|Refresh)$/ }),
   ).toBeNull();
+  expect(
+    within(notice).getByRole("button", { name: "Take ownership…" }),
+  ).toBeTruthy();
+  expect(
+    within(notice).getByRole("link", { name: "Open on GitHub" }),
+  ).toBeTruthy();
   expect(screen.queryByText(raw)).toBeNull();
   fireEvent.click(within(notice).getByRole("button", { name: "Details" }));
   expect(screen.getByText(raw)).toBeTruthy();
