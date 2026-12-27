@@ -60,7 +60,7 @@ function Choices({ ticket, refresh, close }: Props) {
   const current = ticket.assigned_agent;
   const gone = current && !current.available ? current : undefined;
   const agents = useRead(agentsRead, null).value;
-  const [used, setUsed] = useState<string[]>([]);
+  const [used, setUsed] = useState<string[]>();
   const [picked, setPicked] = useState<string | undefined>(
     gone ? undefined : current?.id,
   );
@@ -72,7 +72,7 @@ function Choices({ ticket, refresh, close }: Props) {
     void client
       .projectAgents(ticket.project_id)
       .then((ids) => active && setUsed(ids))
-      .catch(() => undefined);
+      .catch(() => active && setUsed([]));
     return () => {
       active = false;
     };
@@ -108,7 +108,7 @@ function Choices({ ticket, refresh, close }: Props) {
         `Assigned ${reference} to ${choice.name}. No work has started.`,
       );
   };
-  const rank = (id: string) => (used.includes(id) ? 0 : 1);
+  const rank = (id: string) => (used?.includes(id) ? 0 : 1);
   const choices: Choice[] = [...(agents ?? [])]
     .sort((a, b) => rank(a.id) - rank(b.id))
     .map((agent) => ({
@@ -136,7 +136,8 @@ function Choices({ ticket, refresh, close }: Props) {
         assignChoice();
       }}
     >
-      {agents && (
+      {/* Listed once in order, so that the highlight starts on the first row. */}
+      {agents && used && (
         <ChoiceList
           label="Agents"
           size="tall"

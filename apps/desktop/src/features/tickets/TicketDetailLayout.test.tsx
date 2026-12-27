@@ -915,6 +915,7 @@ test("the context line reads Status, Project / Plan, blockers, subtickets, tags,
           : item.textContent,
       ),
   ).toEqual([
+    "AgentA",
     "Blocked by…",
     "Subticket…",
     "Link a ticket…",

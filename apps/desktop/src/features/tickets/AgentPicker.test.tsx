@@ -61,7 +61,11 @@ vi.mock("@tauri-apps/api/core", () => ({
       assigned_agent: bridge.assigned,
     } satisfies Ticket;
     if (command === "agent_list") return bridge.agents;
-    if (command === "project_agents") return ["folio"];
+    // Answers after the Agents do, as a slower read can.
+    if (command === "project_agents") {
+      await new Promise((done) => setTimeout(done, 50));
+      return ["folio"];
+    }
     if (command === "show_ticket" || command === "change_ticket") return ticket;
     return command === "workspace_change_token"
       ? 1
@@ -97,11 +101,15 @@ async function open(newAgent = vi.fn()) {
 
 test("the Project's Agents come first and ↵ on the picked one assigns it, with Undo", async () => {
   const picker = await open();
-  const rows = await within(picker).findAllByRole("option");
+  await within(picker).findAllByRole("option");
+  await act(() => new Promise<void>((done) => setTimeout(done, 100)));
+  const rows = within(picker).getAllByRole("option");
   expect(rows.map((row) => row.textContent)).toEqual([
     expect.stringContaining("Folio · @folio"),
     expect.stringContaining("Designer · @designer"),
   ]);
+  // The highlight starts on the first row, not on the first by name.
+  expect(rows[0]!.getAttribute("aria-selected")).toBe("true");
   expect(within(picker).queryByText("No Agent")).toBeNull();
   const assign = within(picker).getByRole("button", { name: "Assign" });
   expect(assign).toHaveProperty("disabled", true);
