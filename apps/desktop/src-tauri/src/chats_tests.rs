@@ -11279,6 +11279,8 @@ async fn an_agent_on_another_app_answers_in_one_new_chat_that_continues_this_one
         })
         .unwrap()
         .agent;
+    let board = f.core().create_board("Spring").unwrap().id;
+    f.core().set_chat_board(&earlier, &board).unwrap();
     let send = ContinueChatInput {
         command_id: uuid::Uuid::new_v4().to_string(),
         chat_id: earlier.clone(),
@@ -11305,6 +11307,11 @@ async fn an_agent_on_another_app_answers_in_one_new_chat_that_continues_this_one
     );
     assert_eq!(new.harness, "claude-code");
     assert_eq!(new.execution_folder, old.execution_folder);
+    assert_eq!(
+        core.chat_board(&new.id).unwrap().map(|b| b.id),
+        Some(board),
+        "the new Chat stays beside the board"
+    );
     let sent = format!("{:?}", claude.written());
     assert_eq!(sent.matches("Word it for me").count(), 1, "{sent}");
     assert!(sent.contains("Write plainly."), "{sent}");
