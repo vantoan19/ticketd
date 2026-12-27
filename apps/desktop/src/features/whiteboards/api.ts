@@ -54,6 +54,51 @@ const previewSchema = lazySchema(() =>
   }),
 );
 
+const matchesSchema = lazySchema(() =>
+  z.object({
+    boards: z.array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        count: z.number(),
+        changed_at: z.string(),
+      }),
+    ),
+    notes: z.array(
+      z.object({
+        id: z.string(),
+        board_id: z.string(),
+        board: z.string(),
+        line: z.string(),
+        changed_at: z.string(),
+        tags: z.array(z.string()),
+      }),
+    ),
+  }),
+);
+const placeSchema = lazySchema(() =>
+  z.object({
+    id: z.string(),
+    board_id: z.string(),
+    x: z.number(),
+    y: z.number(),
+    group: z.string().nullable(),
+  }),
+);
+const moveSchema = lazySchema(() =>
+  z.object({
+    board_id: z.string(),
+    board_name: z.string(),
+    created: z.boolean(),
+    before: z.array(placeSchema),
+    after: z.array(placeSchema),
+    cut: z.array(z.object({ from: z.string(), to: z.string() })),
+  }),
+);
+
+export type NoteMove = z.infer<typeof moveSchema>;
+export type MoveTarget =
+  { kind: "board"; id: string } | { kind: "new"; name: string };
 const trashedSchema = lazySchema(() =>
   z.object({
     board: boardSchema,
@@ -162,6 +207,12 @@ export const whiteboardApi = {
     z.array(noteSchema).parse(await write("change_notes", { changes })),
   duplicate: async (ids: string[]) =>
     z.array(noteSchema).parse(await write("duplicate_notes", { ids })),
+  /** Moves notes to another board, or to one the move makes. */
+  move: async (ids: string[], target: MoveTarget) =>
+    moveSchema.parse(await write("move_notes", { ids, target })),
+  /** Takes a move back, or makes it again: Undo and Redo. */
+  setMove: async (moved: NoteMove, undone: boolean) =>
+    void (await write("set_note_move", { moved, undone })),
   /** The Chats on this computer a note went to or came from. */
   chats: async (noteId: string) =>
     z.array(z.string()).parse(await invoke("note_chats", { noteId })),
@@ -184,6 +235,13 @@ export const whiteboardApi = {
   connect: async (from: string, to: string, connected: boolean) =>
     void (await write("connect_notes", { from, to, connected })),
 };
+
+export const searchRead = read({
+  key: "whiteboard-search",
+  call: async (query: string) =>
+    matchesSchema.parse(await invoke("search_whiteboards", { query })),
+  failure: "search Whiteboards",
+});
 
 export const noteRead = read({
   key: "note",

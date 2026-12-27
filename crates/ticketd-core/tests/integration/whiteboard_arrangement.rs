@@ -2,7 +2,8 @@
 #![allow(clippy::unwrap_used)] // Setup that fails must fail the test.
 
 use ticketd_core::{
-    NewNote, Note, NoteChange, Place, SCRATCHPAD_BOARD_ID, SyncKind, SyncRecord, Workspace,
+    MoveTarget, NewNote, Note, NoteChange, Place, SCRATCHPAD_BOARD_ID, SyncKind, SyncRecord,
+    Workspace,
 };
 
 use crate::support::sync_desks::{Devices, desks};
@@ -312,4 +313,248 @@ fn a_new_note_keeps_clear_of_a_group() {
         tags: Vec::new(),
     };
     assert!(workspace.add_note(&board, note).unwrap().y > 172);
+}
+
+/// A move takes notes, their connectors to each other and their identity; it
+/// leaves their group and the notes behind them, and comes back whole.
+#[test]
+fn a_move_takes_notes_to_another_board_and_back() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = workspace(&directory);
+    let board = workspace.create_board("Spring").unwrap().id;
+    let target = workspace.create_board("Gift wrapping").unwrap().id;
+    add(&mut workspace, &target, "Ribbon", 84, 64);
+    let [a, b, c] = ["A", "B", "C"].map(|body| add(&mut workspace, &board, body, 0, 0).id);
+    workspace.connect_notes(&a, &b, true).unwrap();
+    workspace.connect_notes(&b, &c, true).unwrap();
+    workspace.connect_notes(&c, &a, true).unwrap();
+    let group = workspace.group_notes(&[b.clone(), c.clone()]).unwrap();
+    workspace.rename_group(&board, &group.id, "Launch").unwrap();
+    let before = workspace.board_notes(&board).unwrap();
+    let whole = arrangement(&workspace, &board);
+
+    let moved = workspace
+        .move_notes(
+            &[a.clone(), b.clone()],
+            MoveTarget::Board { id: target.clone() },
+        )
+        .unwrap();
+
+    assert_eq!(
+        (moved.board_name.as_str(), moved.created),
+        ("Gift wrapping", false)
+    );
+    // C stays where it was, without its connectors to what left.
+    let mut left = before[2].clone();
+    left.connects.clear();
+    assert_eq!(workspace.board_notes(&board).unwrap(), [left]);
+    assert_eq!(
+        arrangement(&workspace, &target),
+        [
+            row("Ribbon", "", &[]),
+            row("A", "", &["B"]),
+            row("B", "", &[])
+        ]
+    );
+    // The same notes, beside what was there.
+    let places = |id: &str| {
+        let note = workspace.show_note(id).unwrap();
+        (note.board_id, note.x, note.y, note.created_at)
+    };
+    assert_eq!(
+        [places(&a), places(&b)],
+        [
+            (target.clone(), 348, 64, before[0].created_at.clone()),
+            (target.clone(), 612, 64, before[1].created_at.clone()),
+        ]
+    );
+
+    workspace.set_note_move(&moved, true).unwrap();
+    assert_eq!(arrangement(&workspace, &board), whole);
+    let undone = workspace.board_notes(&board).unwrap();
+    assert_eq!(undone, before);
+    workspace.set_note_move(&moved, false).unwrap();
+    assert_eq!(workspace.board_notes(&board).unwrap().len(), 1);
+
+    // All or none: one note that is gone moves nothing.
+    let error = workspace.move_notes(
+        &[c.clone(), "gone".into()],
+        MoveTarget::Board { id: target },
+    );
+    assert!(error.is_err());
+    assert_eq!(workspace.board_notes(&board).unwrap().len(), 1);
+}
+
+#[test]
+fn undoing_a_move_takes_back_the_board_it_made() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = workspace(&directory);
+    let note = add(&mut workspace, SCRATCHPAD_BOARD_ID, "A thought", 84, 64);
+    let moved = workspace
+        .move_notes(
+            std::slice::from_ref(&note.id),
+            MoveTarget::New {
+                name: " Autumn ".into(),
+            },
+        )
+        .unwrap();
+    assert!(moved.created);
+    let names = |workspace: &Workspace| {
+        workspace
+            .boards()
+            .unwrap()
+            .into_iter()
+            .map(|board| board.name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&workspace), ["Scratchpad", "Autumn"]);
+
+    workspace.set_note_move(&moved, true).unwrap();
+    assert_eq!(names(&workspace), ["Scratchpad"]);
+    workspace.set_note_move(&moved, false).unwrap();
+    assert_eq!(names(&workspace), ["Scratchpad", "Autumn"]);
+
+    // A note that reached the board meanwhile keeps it in the gallery.
+    add(&mut workspace, &moved.board_id, "Another", 348, 64);
+    workspace.set_note_move(&moved, true).unwrap();
+    assert_eq!(names(&workspace), ["Scratchpad", "Autumn"]);
+}
+
+/// One desktop moves notes while the other rewrites one of them.
+#[test]
+fn a_move_reaches_the_other_desktop_as_a_move() {
+    let mut devices = Devices::new(&["Desk A", "Desk B"]);
+    let board = devices.workspaces[0].create_board("Spring").unwrap().id;
+    let [a, b, c] =
+        ["A", "B", "C"].map(|body| add(&mut devices.workspaces[0], &board, body, 0, 0).id);
+    devices.workspaces[0].connect_notes(&a, &b, true).unwrap();
+    devices.workspaces[0].connect_notes(&b, &c, true).unwrap();
+    devices.workspaces[0]
+        .group_notes(std::slice::from_ref(&a))
+        .unwrap();
+    settle(&mut devices);
+
+    let moved = devices.workspaces[0]
+        .move_notes(
+            &[a.clone(), b.clone()],
+            MoveTarget::New {
+                name: "Gifts".into(),
+            },
+        )
+        .unwrap();
+    devices.workspaces[1]
+        .change_notes(vec![NoteChange {
+            id: a.clone(),
+            body: Some("A, rewritten".into()),
+            ..NoteChange::default()
+        }])
+        .unwrap();
+    settle(&mut devices);
+
+    for workspace in &devices.workspaces {
+        assert!(workspace.sync_conflicts().unwrap().is_empty());
+        assert_eq!(
+            arrangement(workspace, &moved.board_id),
+            [row("A, rewritten", "", &["B"]), row("B", "", &[])]
+        );
+        assert_eq!(arrangement(workspace, &board), [row("C", "", &[])]);
+    }
+
+    devices.workspaces[0].set_note_move(&moved, true).unwrap();
+    settle(&mut devices);
+    for workspace in &devices.workspaces {
+        assert_eq!(workspace.boards().unwrap().len(), 2);
+        assert_eq!(workspace.board_notes(&board).unwrap().len(), 3);
+        assert_eq!(workspace.show_note(&a).unwrap().body, "A, rewritten");
+    }
+}
+
+#[test]
+fn search_looks_at_board_names_and_the_words_of_every_note() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = workspace(&directory);
+    let board = workspace.create_board("Paper names").unwrap().id;
+    add(&mut workspace, SCRATCHPAD_BOARD_ID, "Gift note", 84, 64);
+    let listed = add(
+        &mut workspace,
+        &board,
+        "**Photos**\n- Paper close-ups",
+        0,
+        0,
+    );
+    let gone = add(&mut workspace, &board, "paper, taken back", 0, 100);
+    workspace.set_note_withdrawn(&gone.id, true).unwrap();
+    let trashed = workspace.create_board("Old paper").unwrap().id;
+    add(&mut workspace, &trashed, "paper in Trash", 0, 0);
+    workspace.set_board_trashed(&trashed, true).unwrap();
+
+    let found = workspace.search_whiteboards(" PAPER ").unwrap();
+    assert_eq!(
+        found
+            .boards
+            .iter()
+            .map(|b| (b.name.as_str(), b.count))
+            .collect::<Vec<_>>(),
+        [("Paper names", 1)]
+    );
+    assert_eq!(
+        found
+            .notes
+            .iter()
+            .map(|n| (n.id.as_str(), n.board.as_str(), n.line.as_str()))
+            .collect::<Vec<_>>(),
+        [(listed.id.as_str(), "Paper names", "Paper close-ups")]
+    );
+    // Words, not Markdown marks; no words find nothing.
+    assert!(workspace.search_whiteboards("**").unwrap().notes.is_empty());
+    assert!(
+        workspace
+            .search_whiteboards("  ")
+            .unwrap()
+            .boards
+            .is_empty()
+    );
+}
+
+#[test]
+fn search_and_moves_leave_trash_alone() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = workspace(&directory);
+    let spring = workspace.create_board("Spring").unwrap().id;
+    let gift = workspace.create_board("Gift").unwrap().id;
+    let kept = add(&mut workspace, &spring, "paper kept", 0, 0).id;
+    let binned = add(&mut workspace, &spring, "paper binned", 0, 200).id;
+    workspace
+        .set_notes_trashed(std::slice::from_ref(&binned), true)
+        .unwrap();
+    let found = workspace.search_whiteboards("paper").unwrap();
+    assert_eq!(found.notes.len(), 1);
+    workspace
+        .tag_notes(std::slice::from_ref(&kept), "ideas", true)
+        .unwrap();
+    let found = workspace.search_whiteboards("paper").unwrap();
+    assert_eq!(found.notes[0].tags, ["ideas"]);
+    let to_gift = || MoveTarget::Board { id: gift.clone() };
+    assert!(workspace.move_notes(&[binned], to_gift()).is_err());
+
+    workspace.set_board_trashed(&gift, true).unwrap();
+    assert!(
+        workspace
+            .search_whiteboards("gift")
+            .unwrap()
+            .boards
+            .is_empty()
+    );
+    assert!(
+        workspace
+            .move_notes(std::slice::from_ref(&kept), to_gift())
+            .is_err()
+    );
+    workspace.set_board_trashed(&gift, false).unwrap();
+    let moved = workspace
+        .move_notes(std::slice::from_ref(&kept), to_gift())
+        .unwrap();
+    assert_eq!(workspace.board_notes(&gift).unwrap()[0].tags, ["ideas"]);
+    workspace.set_board_trashed(&spring, true).unwrap();
+    assert!(workspace.set_note_move(&moved, true).is_err());
 }

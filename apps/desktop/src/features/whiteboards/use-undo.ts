@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { toFailure } from "@/lib/api/bridge-failure";
-import { whiteboardApi, type NoteChange } from "./api";
+import { whiteboardApi, type NoteChange, type NoteMove } from "./api";
 import { tagNotes } from "./note-tags";
 import { setNoteLink } from "./note-links";
 
@@ -10,6 +10,7 @@ import { setNoteLink } from "./note-links";
  */
 export type Step =
   | { kind: "add"; noteIds: string[] }
+  | { kind: "move"; moved: NoteMove }
   | { kind: "remove"; noteIds: string[] }
   | { kind: "link"; noteId: string; recordId: string }
   | { kind: "change"; before: NoteChange[]; after: NoteChange[] }
@@ -28,6 +29,8 @@ export type Step =
 
 /** Takes a step back (`undo`) or does it again. */
 async function apply(step: Step, undo: boolean) {
+  if (step.kind === "move")
+    return void (await whiteboardApi.setMove(step.moved, undo));
   if (step.kind === "tag")
     return void (await tagNotes(
       step.noteIds,

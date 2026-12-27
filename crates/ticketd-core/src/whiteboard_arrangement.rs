@@ -135,33 +135,43 @@ impl Workspace {
                 }
                 same_board(tx, &[from.to_owned(), to.to_owned()])?;
             }
-            // The stored set also holds connectors that nothing shows now.
-            let stored: String =
-                tx.query_row("SELECT connects FROM notes WHERE id = ?1", [from], |row| {
-                    row.get(0)
-                })?;
-            let mut targets: Vec<String> = serde_json::from_str(&stored)
-                .map_err(|error| Error::SyncFile(error.to_string()))?;
-            targets.retain(|id| id != to);
-            if connected {
-                targets.push(to.to_owned());
-                targets.sort();
-            }
-            let targets = serde_json::to_string(&targets)
-                .map_err(|error| Error::SyncFile(error.to_string()))?;
-            tx.execute(
-                "UPDATE notes SET connects = ?2,
-                        changed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-                 WHERE id = ?1",
-                params![from, targets],
-            )?;
-            Ok(())
+            set_connector(tx, from, to, connected)
         })
     }
 }
 
+/// Add a note's connector to another, or take it off, in what is stored.
+pub(crate) fn set_connector(
+    tx: &Connection,
+    from: &str,
+    to: &str,
+    connected: bool,
+) -> Result<(), Error> {
+    // The stored set also holds connectors that nothing shows now.
+    let stored: String =
+        tx.query_row("SELECT connects FROM notes WHERE id = ?1", [from], |row| {
+            row.get(0)
+        })?;
+    let mut targets: Vec<String> =
+        serde_json::from_str(&stored).map_err(|error| Error::SyncFile(error.to_string()))?;
+    targets.retain(|id| id != to);
+    if connected {
+        targets.push(to.to_owned());
+        targets.sort();
+    }
+    let targets =
+        serde_json::to_string(&targets).map_err(|error| Error::SyncFile(error.to_string()))?;
+    tx.execute(
+        "UPDATE notes SET connects = ?2,
+                changed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE id = ?1",
+        params![from, targets],
+    )?;
+    Ok(())
+}
+
 /// The named notes, which must share a board.
-fn same_board(c: &Connection, ids: &[String]) -> Result<Vec<Note>, Error> {
+pub(crate) fn same_board(c: &Connection, ids: &[String]) -> Result<Vec<Note>, Error> {
     let notes = ids
         .iter()
         .map(|id| read_note(c, id))

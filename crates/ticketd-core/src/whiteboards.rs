@@ -126,6 +126,17 @@ pub(crate) const STORAGE: Storage = Storage {
             },
             tables: &[],
         },
+        // A board a move made, taken back with that move.
+        Migration {
+            id: "whiteboards.withdraw-board",
+            requires: &["whiteboards.create"],
+            apply: |transaction| {
+                Ok(transaction.execute_batch(
+                    "ALTER TABLE boards ADD COLUMN withdrawn INTEGER NOT NULL DEFAULT 0;",
+                )?)
+            },
+            tables: &[],
+        },
         // Who wrote a note that a person did not: its Harness, which syncs. The Chat
         // it came from stays on this device, as Chats do.
         Migration {
@@ -313,11 +324,11 @@ fn excerpt(body: &str) -> (Option<String>, String) {
 /// A named board's next free place in reading order, never on top of a note.
 fn spot(
     taken: &[Bounds],
-    height: i64,
+    (width, height): (i64, i64),
     near: Option<(i64, i64)>,
     view_width: Option<i64>,
 ) -> (i64, i64) {
-    let free = |x: i64, y: i64| !taken.iter().any(|b| b.covers(x, y, height));
+    let free = |x: i64, y: i64| !taken.iter().any(|b| b.covers(x, y, width, height));
     // The first column always counts; the others only when they are in view.
     let columns = BOARD_COLUMNS
         .into_iter()
@@ -466,10 +477,10 @@ impl Bounds {
         }
     }
 
-    /// Whether a new note of `height` at (x, y) would come within the gap of this one.
-    fn covers(&self, x: i64, y: i64, height: i64) -> bool {
+    /// Whether a note of this size at (x, y) would come within the gap of this one.
+    fn covers(&self, x: i64, y: i64, width: i64, height: i64) -> bool {
         x < self.x + self.width + GAP
-            && x + NOTE_WIDTH + GAP > self.x
+            && x + width + GAP > self.x
             && y < self.y + self.height + GAP
             && y + height + GAP > self.y
     }
@@ -552,7 +563,7 @@ fn on_top(taken: &[Bounds], height: i64) -> (i64, i64) {
     let Some(top) = taken.iter().filter(in_columns).map(|b| b.y).min() else {
         return (COLUMNS[0], TOP);
     };
-    let free = |x: i64| !taken.iter().any(|b| b.covers(x, top, height));
+    let free = |x: i64| !taken.iter().any(|b| b.covers(x, top, NOTE_WIDTH, height));
     match COLUMNS.into_iter().find(|x| free(*x)) {
         Some(x) => (x, top),
         // Rounded up to the 8px grid.
@@ -564,8 +575,11 @@ impl Workspace {
     /// Every board, Scratchpad first, then by age.
     pub fn boards(&self) -> Result<Vec<Board>, Error> {
         let mut statement = self.connection.prepare(
-            "SELECT id, name, created_at FROM boards WHERE NOT trashed
-                 ORDER BY id != ?1, created_at, id",
+            // A board taken back shows again if a note reached it meanwhile.
+            "SELECT id, name, created_at FROM boards
+             WHERE NOT trashed AND (NOT withdrawn OR EXISTS(
+                 SELECT 1 FROM notes n WHERE n.board_id = boards.id AND NOT n.withdrawn))
+             ORDER BY id != ?1, created_at, id",
         )?;
         Ok(statement
             .query_map([SCRATCHPAD_BOARD_ID], |row| {
@@ -675,19 +689,7 @@ impl Workspace {
                 Place::At { x, y } => (*x, *y),
                 Place::Free { after, view_width } => {
                     let notes = read_notes(tx, board_id)?;
-                    let linked = crate::note_links::linked_notes(tx, board_id)?;
-                    let mut taken: Vec<Bounds> = notes
-                        .iter()
-                        .map(|note| {
-                            let mut bounds = Bounds::of(note);
-                            // Chips and links share one row.
-                            if linked.contains(&note.id) && note.tags.is_empty() {
-                                bounds.height += LINKS_HEIGHT;
-                            }
-                            bounds
-                        })
-                        .collect();
-                    taken.extend(wells(&notes));
+                    let taken = taken_on(tx, board_id, &notes)?;
                     let height = estimated_height(body, NOTE_WIDTH) + tags_height(&note.tags);
                     if board_id == SCRATCHPAD_BOARD_ID {
                         on_top(&taken, height)
@@ -696,7 +698,7 @@ impl Workspace {
                             .as_ref()
                             .and_then(|id| notes.iter().find(|note| note.id == *id))
                             .map(|note| (note.x, note.y));
-                        spot(&taken, height, near, *view_width)
+                        spot(&taken, (NOTE_WIDTH, height), near, *view_width)
                     }
                 }
             };
@@ -823,21 +825,69 @@ impl Workspace {
         if name.is_empty() {
             return Err(Error::EmptyTitle);
         }
-        write_scope::run(&self.connection, |tx| {
-            let id = Uuid::new_v4().to_string();
-            let created_at: String = tx.query_row(
-                "INSERT INTO boards (id, name, created_at)
-                 VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ','now')) RETURNING created_at",
-                params![id, name],
-                |row| row.get(0),
-            )?;
-            Ok(Board {
-                id,
-                name: name.to_owned(),
-                created_at,
-            })
-        })
+        write_scope::run(&self.connection, |tx| insert_board(tx, name))
     }
+}
+
+pub(crate) fn insert_board(tx: &Connection, name: &str) -> Result<Board, Error> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(Error::EmptyTitle);
+    }
+    let id = Uuid::new_v4().to_string();
+    let created_at: String = tx.query_row(
+        "INSERT INTO boards (id, name, created_at)
+         VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ','now')) RETURNING created_at",
+        params![id, name],
+        |row| row.get(0),
+    )?;
+    Ok(Board {
+        id,
+        name: name.to_owned(),
+        created_at,
+    })
+}
+
+/// What already lies on a board: its notes, with the row naming what was made
+/// from one, and its groups' boxes.
+fn taken_on(c: &Connection, board_id: &str, notes: &[Note]) -> Result<Vec<Bounds>, Error> {
+    let linked = crate::note_links::linked_notes(c, board_id)?;
+    let mut taken: Vec<Bounds> = notes
+        .iter()
+        .map(|note| {
+            let mut bounds = Bounds::of(note);
+            // Chips and links share one row.
+            if linked.contains(&note.id) && note.tags.is_empty() {
+                bounds.height += LINKS_HEIGHT;
+            }
+            bounds
+        })
+        .collect();
+    taken.extend(wells(notes));
+    Ok(taken)
+}
+
+/// Where notes arriving from another board go, one after another: the next free
+/// place in reading order. Read before they move, while their links are theirs.
+pub(crate) fn free_spots(
+    c: &Connection,
+    board_id: &str,
+    arriving: &[Note],
+) -> Result<Vec<(i64, i64)>, Error> {
+    let mut taken = taken_on(c, board_id, &read_notes(c, board_id)?)?;
+    let mut spots = Vec::new();
+    for note in arriving {
+        let mut bounds = Bounds::of(note);
+        if note.tags.is_empty()
+            && crate::note_links::linked_notes(c, &note.board_id)?.contains(&note.id)
+        {
+            bounds.height += LINKS_HEIGHT;
+        }
+        let (x, y) = spot(&taken, (note.width, bounds.height), None, None);
+        taken.push(Bounds { x, y, ..bounds });
+        spots.push((x, y));
+    }
+    Ok(spots)
 }
 
 /// A note's text as it is stored: it needs something in it.
