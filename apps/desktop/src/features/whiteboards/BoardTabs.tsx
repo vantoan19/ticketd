@@ -103,9 +103,10 @@ export function useBoardTabs({
     let chatId = current?.chatId;
     if (current) openChat(current.chatId, current.title);
     else {
-      startChatTab(client, store);
+      // Only the New Chat actions bring a closed draft back.
+      const key = startChatTab(client, store, { empty: true });
       layout.openPanel();
-      const started = store.snapshot().open.find((tab) => tab.kind === "chat");
+      const started = store.snapshot().open.find((tab) => tab.key === key);
       chatId = started?.kind === "chat" ? started.chatId : undefined;
     }
     if (chatId && !draftOf(client, chatId).addNotes([...ids]))

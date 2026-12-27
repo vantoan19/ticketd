@@ -13,7 +13,7 @@ import {
   type RecordTabFields,
   type TerminalTabTarget,
 } from "./tab-targets";
-import { rememberClosedChats } from "./closed-chats";
+import { isNewChat, rememberClosedChats } from "./closed-chats";
 import {
   MIN_TABS_PANEL_WIDTH,
   mainObjectKey,
@@ -418,6 +418,12 @@ function createOwnerTabs(
   }
   const messageFilesByKey = new Map<string, readonly TabTarget[]>();
   const listeners = new Set<() => void>();
+  // New Chats closed in these Tabs, latest last: their drafts are still held.
+  let closedNew: string[] = [];
+  const newChats = (tabs: readonly OwnerTab[]) =>
+    tabs.flatMap((tab) =>
+      tab.kind === "chat" && isNewChat(tab.chatId) ? [tab.chatId] : [],
+    );
 
   function persist(next: OwnerTabsSnapshot) {
     writeMainObjectTabs(
@@ -455,6 +461,10 @@ function createOwnerTabs(
     if (owner.kind === "board") {
       rememberClosedChats(owner.id, state.open, next.open, storage);
     }
+    const open = newChats(next.open);
+    closedNew = [...closedNew, ...newChats(state.open)].filter(
+      (id) => !open.includes(id),
+    );
     state = next;
     persist(next);
     notify();
@@ -489,6 +499,7 @@ function createOwnerTabs(
   return {
     owner,
     snapshot: () => state,
+    closedNewChats: (): readonly string[] => closedNew,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => {
