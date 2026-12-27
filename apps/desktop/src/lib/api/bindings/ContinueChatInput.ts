@@ -18,4 +18,8 @@ links: Array<LinkRef>, attachments: Array<AttachmentInput>,
 /**
  * Context sections the message leaves out.
  */
-excluded: Array<string>, };
+excluded: Array<string>,
+/**
+ * The Whiteboard notes that go with the message.
+ */
+notes?: Array<string>, };

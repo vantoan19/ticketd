@@ -376,6 +376,10 @@ pub struct BranchChatInput {
     #[serde(default)]
     #[cfg_attr(test, ts(optional = nullable))]
     pub attachments: Vec<AttachmentInput>,
+    /// The Whiteboard notes that go with the message.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub notes: Vec<String>,
     #[serde(default)]
     #[cfg_attr(test, ts(optional = nullable))]
     pub model: Option<String>,
@@ -3107,6 +3111,16 @@ impl Chats {
                 .await
                 .map_err(ChatFailure::from)?;
         }
+        if !input.notes.is_empty() {
+            // A note the edited message shared stays as it was then.
+            self.workspace()?.prepare_edited_input_notes(
+                &first,
+                &chat.id,
+                &input.notes,
+                &source.id,
+                std::slice::from_ref(&input.message_id),
+            )?;
+        }
         let note = ticketd_core::ChatMessageNote {
             kind: ticketd_core::ChatMessageNoteKind::BranchedFilesChanged,
             sub_agents: Vec::new(),
@@ -4112,7 +4126,17 @@ impl Chats {
             }
             let command_id = queue_edit_save_id(&edit.command_id)?;
             if prepared {
-                self.prepare_input(&command_id, chat_id, recipient, excluded, notes)?;
+                self.prepare_input(&command_id, chat_id, recipient, excluded, &[])?;
+            }
+            if !notes.is_empty() {
+                // A note the queued message shared stays as it was queued.
+                self.workspace()?.prepare_edited_input_notes(
+                    &command_id,
+                    chat_id,
+                    notes,
+                    chat_id,
+                    &edit.message_ids,
+                )?;
             }
             let edit = ChatQueueEdit {
                 replaces: edit.message_ids,

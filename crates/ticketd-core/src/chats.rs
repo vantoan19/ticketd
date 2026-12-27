@@ -147,20 +147,20 @@ pub(crate) const STORAGE: Storage = Storage {
         Unchanged,
     ).legacy_export_order(60),
     CHATS_BASELINE_TABLE,
-        ],
+    ],
     migrations: &[
         Migration {
-        id: "chats.cover-chat-tools-chat-index",
-        requires: &[],
-        apply: |transaction| {
-            transaction.execute_batch(
-                "DROP INDEX IF EXISTS chat_tools_chat;
-                 CREATE INDEX chat_tools_chat
-                     ON chat_tools(chat_id, position, id, sub_agent_id, state);",
-            )?;
-            Ok(())
-        },
-        tables: &[],
+            id: "chats.cover-chat-tools-chat-index",
+            requires: &[],
+            apply: |transaction| {
+                transaction.execute_batch(
+                    "DROP INDEX IF EXISTS chat_tools_chat;
+                     CREATE INDEX chat_tools_chat
+                         ON chat_tools(chat_id, position, id, sub_agent_id, state);",
+                )?;
+                Ok(())
+            },
+            tables: &[],
         },
         Migration {
             id: "chats.continue-after-usage-limit",
