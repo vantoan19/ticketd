@@ -1031,6 +1031,7 @@ struct Found {
     conversation_of: Option<ExternalIdentity>,
     provider: String,
     failure: SourceFailure,
+    lifecycle: Option<ExtensionLifecycleFailure>,
 }
 
 struct DiscoveryMembership {
@@ -1055,7 +1056,7 @@ struct RefreshTransfers {
 struct DiscoveryRead {
     gathered: Gathered,
     scoped: Option<Engine>,
-    blocked: Option<SourceFailure>,
+    blocked: Option<(SourceFailure, Option<ExtensionLifecycleFailure>)>,
     discovery_failed: Option<SourceFailure>,
     skipped: Vec<String>,
     read_partitions: Vec<String>,
@@ -1105,16 +1106,20 @@ fn refresh_failure(
     error: &SourceError,
     retry_limit: &mut Option<freshness::RateLimitHold>,
     received_at: &dyn Fn() -> Option<String>,
-) -> SourceFailure {
+) -> (SourceFailure, Option<ExtensionLifecycleFailure>) {
     let SourceError::RateLimited { retry_after_secs } = error else {
-        return failure_of(error);
+        let lifecycle = match error {
+            SourceError::ExtensionLifecycle { failure, .. } => Some(*failure),
+            _ => None,
+        };
+        return (failure_of(error), lifecycle);
     };
     let hold = freshness::RateLimitHold::new(received_at().as_deref(), *retry_after_secs);
     let failure = failure_of(&SourceError::RateLimited {
         retry_after_secs: retry_after_secs.map(|_| hold.seconds),
     });
     *retry_limit = Some(hold);
-    failure
+    (failure, None)
 }
 
 pub(super) struct RefreshRun {
@@ -1222,6 +1227,7 @@ impl Workspace {
             seq,
             started_at: &started,
             explicit_clock,
+            reporting,
         };
         let tracked = tracked(&self.connection, options.ticket.as_deref())?;
         configured_storage::reconcile_selected(self, engine, selected)?;
@@ -1471,16 +1477,6 @@ impl Workspace {
                 record_attempt_seq(&workspace.connection, &ticket_id, attempt.seq)?;
             }
             engine.check_refresh_canceled()?;
-            if !matches!(reporting, RefreshReporting::Workspace) {
-                // Partition codes belong to the provider. Reserve lifecycle guidance for the host.
-                for failure in &mut report.failures {
-                    if failure.scope == FailureScope::Partition
-                        && ExtensionLifecycleFailure::is_desktop_code(&failure.code)
-                    {
-                        failure.code = FailureCode::Unavailable.as_str().to_owned();
-                    }
-                }
-            }
             Ok(RefreshRun {
                 report,
                 connections,
@@ -1541,7 +1537,7 @@ fn gather_discovery(
     let mut seen = HashSet::new();
     // Set when the source as a whole cannot be read, so asking for more
     // tickets would only repeat the failure.
-    let mut blocked: Option<SourceFailure> = None;
+    let mut blocked = None;
     let mut discovery_failed: Option<SourceFailure> = None;
     let mut skipped: Vec<String> = Vec::new();
     let mut read_partitions: Vec<String> = Vec::new();
@@ -1554,15 +1550,17 @@ fn gather_discovery(
                 Some(checked)
             }
             Err(error) => {
-                let failure = refresh_failure(&error, &mut gathered.retry_limit, received_at);
+                let (failure, lifecycle) =
+                    refresh_failure(&error, &mut gathered.retry_limit, received_at);
                 gathered.failures.push(Found {
                     scope: FailureScope::Source,
                     reference: None,
                     conversation_of: None,
                     provider: provider.clone(),
                     failure: failure.clone(),
+                    lifecycle,
                 });
-                blocked = Some(failure);
+                blocked = Some((failure, lifecycle));
                 None
             }
         };
@@ -1652,21 +1650,24 @@ fn gather_discovery(
                             code: part.code,
                             message: part.message,
                         },
+                        lifecycle: None,
                     });
                 }
             }
             Err(error) => {
-                let failure = refresh_failure(&error, &mut gathered.retry_limit, received_at);
+                let (failure, lifecycle) =
+                    refresh_failure(&error, &mut gathered.retry_limit, received_at);
                 gathered.failures.push(Found {
                     scope: FailureScope::Source,
                     reference: None,
                     conversation_of: None,
                     provider: provider.clone(),
                     failure: failure.clone(),
+                    lifecycle,
                 });
                 discovery_failed = Some(failure.clone());
                 if error.failure_code().interrupts_source() {
-                    blocked = Some(failure);
+                    blocked = Some((failure, lifecycle));
                 }
             }
         }
@@ -1733,7 +1734,7 @@ fn gather_tracked(
             continue;
         }
         let reference = Some(ticket.reference.clone());
-        if let Some(cause) = &blocked {
+        if let Some((cause, lifecycle)) = &blocked {
             if let Some(possible_transfers) = possible_transfers {
                 gathered
                     .held_transfers
@@ -1757,6 +1758,7 @@ fn gather_tracked(
                         cause.message
                     ),
                 },
+                lifecycle: *lifecycle,
             });
             continue;
         }
@@ -1775,6 +1777,7 @@ fn gather_tracked(
                     code: FailureCode::NotConfigured.as_str().into(),
                     message: format!("{provider} is not connected on this desktop for this ticket; connect it in Settings › Ticket sources"),
                 },
+                lifecycle: None,
             });
             continue;
         };
@@ -1813,9 +1816,10 @@ fn gather_tracked(
                 }
             }
             Err(error) => {
-                let failure = refresh_failure(&error, &mut gathered.retry_limit, received_at);
+                let (failure, lifecycle) =
+                    refresh_failure(&error, &mut gathered.retry_limit, received_at);
                 if error.failure_code().interrupts_source() {
-                    blocked = Some(failure.clone());
+                    blocked = Some((failure.clone(), lifecycle));
                 }
                 if let Some(possible_transfers) = possible_transfers {
                     gathered
@@ -1840,6 +1844,7 @@ fn gather_tracked(
                     conversation_of: None,
                     provider: provider.clone(),
                     failure,
+                    lifecycle,
                 });
             }
         }
@@ -1861,7 +1866,7 @@ fn gather_tracked(
         gathered.runs.push(ProviderRun {
             provider: provider.clone(),
             connection_id: configured.saved.id.clone(),
-            failure: discovery_failed.or(blocked),
+            failure: discovery_failed.or_else(|| blocked.map(|(failure, _)| failure)),
             skipped,
             read_partitions,
             skipped_partitions,
@@ -2003,7 +2008,8 @@ fn gather_conversations(
             }
             Ok(None) => break,
             Err(error) => {
-                let failure = refresh_failure(&error, &mut gathered.retry_limit, received_at);
+                let (failure, lifecycle) =
+                    refresh_failure(&error, &mut gathered.retry_limit, received_at);
                 let known = tracked
                     .iter()
                     .find(|t| t.provider == identity.provider && t.external_id == identity.id)
@@ -2026,6 +2032,7 @@ fn gather_conversations(
                             issue.display, failure.message
                         ),
                     },
+                    lifecycle,
                 });
                 if error.failure_code().interrupts_source() {
                     break;
@@ -2466,11 +2473,24 @@ impl Workspace {
                         FailureScope::Partition => {}
                     }
                 }
+                let code = match (attempt.reporting, found.lifecycle) {
+                    (RefreshReporting::Workspace, _) => found.failure.code.as_str(),
+                    (_, Some(lifecycle)) => lifecycle.desktop_code(),
+                    (_, None)
+                        if found.scope == FailureScope::Partition
+                            && ExtensionLifecycleFailure::is_desktop_code(&found.failure.code) =>
+                    {
+                        // The provider can choose the partition code, but only the host
+                        // can report a lifecycle outcome.
+                        FailureCode::Unavailable.as_str()
+                    }
+                    (_, None) => found.failure.code.as_str(),
+                };
                 failures.push(RefreshFailure {
                     provider: found.provider.clone(),
                     connection_id: source_id.map(str::to_owned),
                     reference: found.reference.clone(),
-                    code: found.failure.code.clone(),
+                    code: code.to_owned(),
                     message: found.failure.message.clone(),
                     retry_after_secs: (found.failure.code == FailureCode::RateLimited.as_str())
                         .then(|| gathered.retry_limit.as_ref().map(|hold| hold.seconds))
@@ -2510,6 +2530,7 @@ pub(super) struct RefreshAttempt<'a> {
     pub(super) seq: i64,
     pub(super) started_at: &'a str,
     pub(super) explicit_clock: bool,
+    reporting: RefreshReporting,
 }
 
 fn reserve_refresh_attempt(
