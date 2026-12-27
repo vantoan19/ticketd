@@ -1670,6 +1670,41 @@ test.each([
   expect(screen.getByText(raw)).toBeTruthy();
 });
 
+test.each([
+  ["behind the save bar", 540, 440, true],
+  ["already visible", 400, 300, false],
+  ["after scrolling away", 680, 580, false],
+] as const)(
+  "Sync now reports a failure %s",
+  async (_, top, actionTop, reveal) => {
+    vi.mocked(sourcesClient.refresh).mockRejectedValueOnce({
+      code: "extension_approval_retired",
+      message: "Source removed",
+    });
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+    render(<SourceCard entry={savedRepositories} />);
+    const sync = within(screen.getByRole("region", { name: "Sync" }));
+    const footer = screen.getByRole("region", { name: "Save changes" });
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: Element) {
+        const y =
+          this === footer
+            ? 550
+            : this.getAttribute("role") === "alert"
+              ? top
+              : actionTop;
+        return new DOMRect(0, y, 240, 36);
+      },
+    );
+    fireEvent.click(sync.getByRole("button", { name: "Sync now" }));
+    const alert = await sync.findByRole("alert");
+    expect(alert.textContent).toContain(
+      "Changes from the old program were discarded",
+    );
+    expect(scroll.mock.instances.includes(alert)).toBe(reveal);
+  },
+);
+
 test("LinkRepositoryProjectDialog waits 300 ms before showing Loading projects", async () => {
   vi.useFakeTimers();
   try {

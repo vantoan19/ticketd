@@ -3,6 +3,7 @@ import {
   type ReactNode,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -473,6 +474,27 @@ export function SourceCard({
   const syncFailure = outcome?.error
     ? describeSourceRefreshFailure(outcome.error, "sync this connection")
     : null;
+  const syncRequestedHere = useRef(false);
+  const syncAction = useRef<HTMLButtonElement>(null);
+  const syncAlert = useRef<HTMLSpanElement>(null);
+  const saveBarRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // The popup shares these outcomes. Only reveal a result requested on this
+    // page, while the person is still looking at the Sync action.
+    if (hidden) syncRequestedHere.current = false;
+    if (!syncRequestedHere.current || activeSync) return;
+    syncRequestedHere.current = false;
+    const alert = syncAlert.current;
+    if (!alert || !syncAction.current || !saveBarRef.current) return;
+    const action = syncAction.current.getBoundingClientRect();
+    const bottom = saveBarRef.current.getBoundingClientRect().top;
+    if (
+      action.bottom > 0 &&
+      action.top < bottom &&
+      alert.getBoundingClientRect().bottom > bottom
+    )
+      alert.scrollIntoView({ block: "center" });
+  }, [hidden, activeSync, outcome, refreshes.active]);
   const retry = isExtensionLatched(outcome?.error?.code ?? health?.error?.code);
   const progress =
     runningSync === undefined ? activeSync?.progress : runningSync;
@@ -580,7 +602,12 @@ export function SourceCard({
   };
 
   const saveBar = (
-    <div className="source-save-bar" role="region" aria-label="Save changes">
+    <div
+      ref={saveBarRef}
+      className="source-save-bar"
+      role="region"
+      aria-label="Save changes"
+    >
       {barFailure ? (
         <div className="source-save-message" role="alert">
           <StatusLabel tone="attention" size="caption">
@@ -931,14 +958,15 @@ export function SourceCard({
             </Button>
           ) : (
             <Button
+              ref={syncAction}
               variant="ghost"
               size="sm"
               disabled={refreshing || saved === null}
-              onClick={() =>
-                void (connectionId
-                  ? refreshes.start(connectionId, retry)
-                  : schedule.refreshAll())
-              }
+              onClick={() => {
+                if (!connectionId) return void schedule.refreshAll();
+                syncRequestedHere.current = true;
+                void refreshes.start(connectionId, retry);
+              }}
             >
               <RefreshCw aria-hidden="true" />
               {retry ? "Retry" : "Sync now"}
@@ -974,7 +1002,7 @@ export function SourceCard({
           {(syncFailure || outcome?.cancelError) && (
             <SettingsRow
               description={
-                <span role="alert">
+                <span ref={syncAlert} role="alert">
                   {outcome?.cancelError
                     ? describeFailure(outcome.cancelError, "cancel this sync")
                         .sentence
