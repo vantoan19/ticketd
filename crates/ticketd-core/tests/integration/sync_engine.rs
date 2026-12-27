@@ -4393,3 +4393,214 @@ fn a_topic_role_collision_publishes_the_demotion_and_keeps_both_documents() {
         }
     }
 }
+
+/// A project status, an Agent and field ids that no desktop knows.
+const STATUS_ID: &str = "b7c1a2d3-0000-4000-8000-000000000001";
+const OTHER_STATUS_ID: &str = "b7c1a2d3-0000-4000-8000-000000000002";
+const ENTRIES: &str = r#"project_status: "b7c1a2d3-0000-4000-8000-000000000001"
+assigned_agent: "4e2a0000-0000-4000-8000-000000000001"
+fields:
+  "10000000-0000-4000-8000-000000000001": "Ship it: \"now\""
+  "20000000-0000-4000-8000-000000000002": 12.5
+  "30000000-0000-4000-8000-000000000003": "2026-12-04"
+  "40000000-0000-4000-8000-000000000004": true
+  "50000000-0000-4000-8000-000000000005": "0f3a0000-0000-4000-8000-000000000001"
+  "60000000-0000-4000-8000-000000000006":
+    - "0f3a0000-0000-4000-8000-000000000002"
+    - "0f3a0000-0000-4000-8000-000000000003"
+"#;
+
+/// Add header entries to the ticket's file in the storage, as a ticketd that
+/// stores them would have written it.
+fn give_entries(devices: &Devices, id: &str, entries: &str) {
+    let (_, text) = devices.remote_text(RemoteKind::Ticket, id);
+    let text = text.replace("\nformat: 1\n", "\nformat: 20\n").replace(
+        "\nstatus: \"Todo\"\n",
+        &format!("\nstatus: \"In progress\"\n{entries}"),
+    );
+    devices.hand_edit(RemoteKind::Ticket, id, &text);
+}
+
+#[test]
+fn a_desktop_that_knows_no_status_field_or_agent_keeps_their_entries_through_its_own_changes() {
+    let mut devices = devices();
+    let reference = devices.shared_ticket("Film the reel");
+    let id = devices.workspaces[0].show_ticket(&reference).unwrap().id;
+    give_entries(&devices, &id, &ENTRIES.replace(": 12.5\n", ": 12.50\n"));
+    devices.settle([0, 1, 2]);
+
+    devices.workspaces[1]
+        .change_ticket(&reference, title("Film it"))
+        .unwrap();
+    devices.settle([1, 2, 0]);
+    devices.workspaces[2]
+        .add_activity(&reference, "Booked the light", None)
+        .unwrap();
+    // Naming the kind the ticket already has changes neither status line.
+    devices.workspaces[2]
+        .change_ticket(
+            &reference,
+            TicketPatch {
+                status: Some(Status::InProgress),
+                body: Some("Morning light.".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    devices.settle([2, 0, 1]);
+
+    let (_, written) = devices.remote_text(RemoteKind::Ticket, &id);
+    assert!(written.contains("\nformat: 20\n"), "{written}");
+    for line in ENTRIES.lines() {
+        assert!(
+            written.contains(&format!("\n{line}\n")),
+            "{line}\n{written}"
+        );
+    }
+    assert!(written.contains("title: \"Film it\"\n"));
+    assert!(written.contains("Booked the light"));
+    devices.assert_converged();
+
+    // A new kind drops the Project's status with it; the rest stays.
+    devices.workspaces[0]
+        .change_ticket(
+            &reference,
+            TicketPatch {
+                status: Some(Status::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    devices.settle([0, 1, 2]);
+    let (_, written) = devices.remote_text(RemoteKind::Ticket, &id);
+    assert!(written.contains("status: \"Done\"\n"), "{written}");
+    assert!(!written.contains("project_status"), "{written}");
+    assert!(written.contains("assigned_agent: "), "{written}");
+    assert!(written.contains(": 12.5\n"), "{written}");
+
+    // The ticket stops using them and returns to format 1.
+    let fields_at = written.find("assigned_agent: ").unwrap();
+    let fields_end = written[fields_at..]
+        .find("    - \"0f3a0000-0000-4000-8000-000000000003\"\n")
+        .unwrap()
+        + "    - \"0f3a0000-0000-4000-8000-000000000003\"\n".len();
+    let mut plain = written.clone();
+    plain.replace_range(fields_at..fields_at + fields_end, "");
+    devices.hand_edit(RemoteKind::Ticket, &id, &plain);
+    devices.settle([0, 1, 2]);
+    devices.workspaces[1]
+        .change_ticket(&reference, title("Film the reel"))
+        .unwrap();
+    devices.settle([1, 2, 0]);
+    let (_, written) = devices.remote_text(RemoteKind::Ticket, &id);
+    assert!(written.contains("\nformat: 1\n"), "{written}");
+    assert!(!written.contains("assigned_agent"), "{written}");
+}
+
+#[test]
+fn the_two_status_lines_go_to_review_together() {
+    for keep_theirs in [true, false] {
+        let mut devices = devices();
+        let reference = devices.shared_ticket("Film the reel");
+        let id = devices.workspaces[0].show_ticket(&reference).unwrap().id;
+        give_entries(&devices, &id, &format!("project_status: \"{STATUS_ID}\"\n"));
+        devices.settle([0, 1, 2]);
+
+        // Another desktop moves it within the kind while this one finishes it.
+        let (_, text) = devices.remote_text(RemoteKind::Ticket, &id);
+        devices.hand_edit(
+            RemoteKind::Ticket,
+            &id,
+            &text.replace(STATUS_ID, OTHER_STATUS_ID),
+        );
+        let here = &mut devices.workspaces[0];
+        here.change_ticket(
+            &reference,
+            TicketPatch {
+                status: Some(Status::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(devices.sync(0).conflicts, 1);
+
+        let here = &mut devices.workspaces[0];
+        let conflict = here.sync_conflict(SyncKind::Ticket, &id).unwrap();
+        assert_eq!(conflict.fields.len(), 1, "{:?}", conflict.fields);
+        assert_eq!(conflict.fields[0].field, "status");
+        assert_eq!(
+            conflict.fields[0].local,
+            Some(SyncValue::Text("Done".into()))
+        );
+        assert_eq!(
+            conflict.fields[0].remote,
+            Some(SyncValue::Set(
+                [
+                    "Status In progress".to_owned(),
+                    format!("Project status {OTHER_STATUS_ID}"),
+                ]
+                .into()
+            ))
+        );
+        let choice = if keep_theirs {
+            SyncChoice::Remote
+        } else {
+            SyncChoice::Local
+        };
+        let resolution = choose(here, SyncKind::Ticket, &id, "status", choice);
+        here.resolve_sync_conflict(SyncKind::Ticket, &id, &[resolution])
+            .unwrap();
+        devices.settle([0, 1, 2]);
+
+        let status = devices.workspaces[0]
+            .show_ticket(&reference)
+            .unwrap()
+            .status;
+        let (_, written) = devices.remote_text(RemoteKind::Ticket, &id);
+        if keep_theirs {
+            assert_eq!(status, Status::InProgress);
+            assert!(written.contains(&format!("project_status: \"{OTHER_STATUS_ID}\"\n")));
+        } else {
+            assert_eq!(status, Status::Done);
+            assert!(!written.contains("project_status"), "{written}");
+        }
+        devices.assert_converged();
+    }
+}
+
+#[test]
+fn a_ticket_split_into_pages_says_format_20_when_it_has_entries() {
+    let mut devices = Devices::new(&["Writer", "Reader"]);
+    let writer = &mut devices.workspaces[0];
+    let ticket = writer.create_ticket("Large verification report").unwrap();
+    let input = |value: &str| EvidenceInput {
+        kind: EvidenceKind::Verification,
+        name: "Verification".into(),
+        value: value.repeat(4_300_000),
+        editing_agent: None,
+    };
+    let evidence = writer.add_evidence(&ticket.reference, input("A")).unwrap();
+    devices.sync(0);
+    give_entries(
+        &devices,
+        &ticket.id,
+        &format!("project_status: \"{STATUS_ID}\"\n"),
+    );
+    devices.sync(0);
+    devices.workspaces[0]
+        .edit_evidence(&ticket.reference, &evidence.id, input("B"))
+        .unwrap();
+    devices.sync(0);
+
+    let (_, root) = devices.remote_text(RemoteKind::Ticket, &ticket.id);
+    // An older ticketd reads pages under format 13 only; this one it leaves alone.
+    assert!(root.starts_with("---\nkind: ticket\nformat: 20\n---\n"));
+    assert!(root.len() < 10_000);
+    assert_eq!(devices.sync(1).skipped, 0);
+    devices.workspaces[1]
+        .change_ticket(&ticket.reference, title("Read through its pages"))
+        .unwrap();
+    devices.sync(1);
+    let (_, root) = devices.remote_text(RemoteKind::Ticket, &ticket.id);
+    assert!(root.starts_with("---\nkind: ticket\nformat: 20\n---\n"));
+}

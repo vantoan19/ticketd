@@ -41,8 +41,9 @@ use crate::{
     DocumentRole, Error, InstructionMode, SyncKind, SyncPartKind, SyncRecord, SyncValue,
     TicketTagColor, Workspace,
     sync_files::{
-        EVIDENCE_CONTENT_FIELDS, GUIDE_FIELD, GuideSelection, MAX_FILE_BYTES, PROJECT_GUIDE_FIELD,
-        archive_displaced_evidence, find_record, from_newer_version, is_guid, merge_evidence_part,
+        DUPLICATE_RESTORE_PROJECT_STATUS, EVIDENCE_CONTENT_FIELDS, GUIDE_FIELD, GuideSelection,
+        MAX_FILE_BYTES, PROJECT_GUIDE_FIELD, PROJECT_STATUS, archive_displaced_evidence,
+        copy_ticket_entries, find_record, from_newer_version, is_guid, merge_evidence_part,
         resolve_ticket_references, workflow_guide_trashed, write_source,
     },
 };
@@ -68,6 +69,11 @@ const COMMANDS_OFF: &str = "Command execution off";
 const COMMANDS_ANY: &str = "Any command when enabled";
 const COMMANDS_LISTED: &str = "Only listed commands when enabled";
 const LISTED_COMMAND: &str = "Listed command ";
+/// The kind and the Project's status of a ticket are one value.
+const STATUS_PAIR: [&str; 2] = ["status", PROJECT_STATUS];
+const RESTORE_PAIR: [&str; 2] = ["duplicate_restore", DUPLICATE_RESTORE_PROJECT_STATUS];
+const STATUS_CHOICE: &str = "Status ";
+const PROJECT_STATUS_CHOICE: &str = "Project status ";
 
 fn field_is_on(fields: &Fields, field: &str) -> bool {
     matches!(fields.get(field), Some(SyncValue::Flag(true)))
@@ -688,9 +694,14 @@ fn duplicate_without_source(record: &mut SyncRecord, canonical: &str) {
     if fields.get("status") == Some(&duplicate) {
         return;
     }
+    let project_status = fields.remove(PROJECT_STATUS);
     if let Some(status) = fields.insert("status".into(), duplicate) {
         fields.insert("duplicate_restore".into(), status);
     }
+    match project_status {
+        Some(id) => fields.insert(DUPLICATE_RESTORE_PROJECT_STATUS.into(), id),
+        None => fields.remove(DUPLICATE_RESTORE_PROJECT_STATUS),
+    };
     fields.insert("duplicate_of".into(), SyncValue::Text(canonical.into()));
 }
 
@@ -1078,7 +1089,10 @@ fn settle_source(
             );
         let source_field = |name: &str| {
             name.starts_with("source_")
-                || (keep_status && matches!(name, "status" | "duplicate_of" | "duplicate_restore"))
+                || (keep_status
+                    && (name == "duplicate_of"
+                        || STATUS_PAIR.contains(&name)
+                        || RESTORE_PAIR.contains(&name)))
         };
         merged.fields.retain(|name, _| !source_field(name));
         merged.fields.extend(
@@ -1144,6 +1158,131 @@ fn merge_agent_command_policy(base: &Fields, local: &Fields, remote: &Fields, me
 
 fn command_policy_field(field: &str) -> bool {
     COMMAND_MODE.contains(&field) || field == COMMAND_LIST
+}
+
+/// A status as one value to review: the kind alone, as before Projects had
+/// statuses of their own, or the kind with the Project's status.
+fn status_value(fields: &Fields) -> Option<SyncValue> {
+    let Some(SyncValue::Text(project_status)) = fields.get(PROJECT_STATUS) else {
+        return fields.get("status").cloned();
+    };
+    let Some(SyncValue::Text(status)) = fields.get("status") else {
+        return None;
+    };
+    Some(SyncValue::Set(BTreeSet::from([
+        format!("{STATUS_CHOICE}{status}"),
+        format!("{PROJECT_STATUS_CHOICE}{project_status}"),
+    ])))
+}
+
+/// Put a reviewed status on the record, as the kind alone or with its Project's status.
+fn apply_status(fields: &mut Fields, value: Option<&SyncValue>) -> Result<(), Error> {
+    let (status, project_status) = match value {
+        Some(SyncValue::Text(status)) => (status.as_str(), None),
+        Some(SyncValue::Set(values)) => (
+            values
+                .iter()
+                .find_map(|value| value.strip_prefix(STATUS_CHOICE))
+                .ok_or(Error::SyncReviewChanged)?,
+            values
+                .iter()
+                .find_map(|value| value.strip_prefix(PROJECT_STATUS_CHOICE)),
+        ),
+        _ => return Err(Error::SyncReviewChanged),
+    };
+    fields.insert("status".into(), SyncValue::Text(status.into()));
+    match project_status {
+        Some(id) => fields.insert(PROJECT_STATUS.into(), SyncValue::Text(id.into())),
+        None => fields.remove(PROJECT_STATUS),
+    };
+    Ok(())
+}
+
+/// Two fields that are one value: both come from the same side. `None` when each
+/// side gave them a different value, or when neither has the second field and the
+/// plain merge of the first is already right.
+fn pair_side<'a>(
+    base: Option<&'a Fields>,
+    local: &'a Fields,
+    remote: &'a Fields,
+    names: [&str; 2],
+) -> Option<Option<&'a Fields>> {
+    let sides = [base, Some(local), Some(remote)];
+    if sides
+        .into_iter()
+        .flatten()
+        .all(|fields| !fields.contains_key(names[1]))
+    {
+        return None;
+    }
+    let pair = |fields: &'a Fields| names.map(|name| fields.get(name));
+    let (ours, theirs, before) = (pair(local), pair(remote), base.map(pair));
+    // Without a last-synced copy, the side that names more of the same kind has it.
+    let unsynced = base.is_none() && ours[0] == theirs[0];
+    Some(
+        if ours == theirs || before == Some(theirs) || (unsynced && theirs[1].is_none()) {
+            Some(local)
+        } else if before == Some(ours) || (unsynced && ours[1].is_none()) {
+            Some(remote)
+        } else {
+            None
+        },
+    )
+}
+
+fn take_pair(merged: &mut Merged, side: &Fields, names: [&str; 2]) {
+    for name in names {
+        match side.get(name) {
+            Some(value) => merged.fields.insert(name.to_owned(), value.clone()),
+            None => merged.fields.remove(name),
+        };
+    }
+    merged
+        .conflicts
+        .retain(|conflict| !names.contains(&conflict.field.as_str()));
+}
+
+fn merge_status_pairs(base: Option<&Fields>, local: &Fields, remote: &Fields, merged: &mut Merged) {
+    if let Some(side) = pair_side(base, local, remote, STATUS_PAIR) {
+        take_pair(merged, side.unwrap_or(local), STATUS_PAIR);
+        if side.is_none() {
+            merged.conflicts.push(Conflict {
+                field: "status".into(),
+                base: base.and_then(status_value),
+                local: status_value(local),
+                remote: status_value(remote),
+            });
+            merged.conflicts.sort_by(|a, b| a.field.cmp(&b.field));
+        }
+    }
+    if let Some(side) = pair_side(base, local, remote, RESTORE_PAIR) {
+        let restores = |fields: &Fields| fields.contains_key(RESTORE_PAIR[0]);
+        match side {
+            Some(side) => take_pair(merged, side, RESTORE_PAIR),
+            // As for the kind alone: bookkeeping, so every desktop keeps the same one.
+            None if restores(local) && restores(remote) => {
+                let pair = |fields: &Fields| RESTORE_PAIR.map(|name| fields.get(name).cloned());
+                let side = if pair(remote) > pair(local) {
+                    remote
+                } else {
+                    local
+                };
+                take_pair(merged, side, RESTORE_PAIR);
+            }
+            // Removed on one side and changed on the other: the value is in review.
+            None => match local.get(RESTORE_PAIR[1]) {
+                Some(value) => {
+                    merged.fields.insert(RESTORE_PAIR[1].into(), value.clone());
+                }
+                None => {
+                    merged.fields.remove(RESTORE_PAIR[1]);
+                }
+            },
+        }
+        merged
+            .conflicts
+            .retain(|conflict| conflict.field != RESTORE_PAIR[1]);
+    }
 }
 
 fn topic_role(fields: &Fields) -> bool {
@@ -1235,6 +1374,14 @@ fn merge_records(
     }
     if local.kind == SyncKind::Discussion {
         settle_discussion(&mut top);
+    }
+    if local.kind == SyncKind::Ticket {
+        merge_status_pairs(
+            base.map(|base| &base.fields),
+            &local.fields,
+            &remote.fields,
+            &mut top,
+        );
     }
     settle_source(base, local, remote, &mut top);
     // The status a Duplicate returns to is bookkeeping, not a decision. Two
@@ -1432,6 +1579,9 @@ pub(crate) fn cancel_waiting_project_guide(
 fn conflict_value<'a>(record: &'a SyncRecord, field: &str) -> Option<Cow<'a, SyncValue>> {
     if record.kind == SyncKind::AutomationAgent && field == COMMAND_POLICY {
         return command_policy_value(&record.fields).map(Cow::Owned);
+    }
+    if record.kind == SyncKind::Ticket && field == "status" {
+        return status_value(&record.fields).map(Cow::Owned);
     }
     match field.split_once(':') {
         Some((part, field)) => record
@@ -2867,7 +3017,8 @@ impl Workspace {
             )
             .len() as u64
                 <= MAX_FILE_BYTES
-            && let Some(root) = record_pages::write(remote, folder, kind, &text)?
+            && let Some(root) =
+                record_pages::write(remote, folder, kind, local.has_ticket_entries(), &text)?
         {
             text = root;
         }
@@ -3038,7 +3189,18 @@ impl Workspace {
 
     /// One record's conflicting fields with both values, for the comparison.
     pub fn sync_conflict(&self, kind: SyncKind, id: &str) -> Result<SyncConflict, Error> {
-        let record = self.export_sync_record(kind, id)?;
+        let mut record = self.export_sync_record(kind, id)?;
+        // What this desktop means to hold includes the entries it cannot store yet.
+        if kind == SyncKind::Ticket
+            && let Some(view) = local_view(
+                &self.connection,
+                kind,
+                id,
+                &stored(&self.connection, kind, id)?,
+            )?
+        {
+            copy_ticket_entries(&view, &mut record);
+        }
         let mut statement = self.connection.prepare(concat!(
             "SELECT field, base, remote, remote_device, detected_at, read, remote_changed_at FROM sync_conflicts WHERE kind = ?1 AND id = ?2 AND ",
             ticket_tags::applicable_conflict!(),
@@ -3185,6 +3347,9 @@ impl Workspace {
                     apply_command_policy(&mut record.fields, field.remote.as_ref())?;
                     remote_grant = unrestricted_harness(&record.fields).map(str::to_owned);
                 }
+                SyncChoice::Remote if kind == SyncKind::Ticket && field.field == "status" => {
+                    apply_status(&mut record.fields, field.remote.as_ref())?;
+                }
                 SyncChoice::Remote => {
                     set_at(&mut record, &field.field, field.remote.clone());
                 }
@@ -3204,6 +3369,14 @@ impl Workspace {
                         ) =>
                 {
                     return Err(Error::SyncReviewChanged);
+                }
+                // A kind typed in place of both names no Project status.
+                SyncChoice::Edited(value)
+                    if kind == SyncKind::Ticket
+                        && field.field == "status"
+                        && record.fields.get("status") != Some(&SyncValue::Text(value.clone())) =>
+                {
+                    apply_status(&mut record.fields, Some(&SyncValue::Text(value.clone())))?;
                 }
                 SyncChoice::Edited(value) => {
                     set_at(
@@ -3316,5 +3489,95 @@ impl Workspace {
             )?;
         }
         touch(&self.connection)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)] // A record that fails to parse must fail the test.
+
+    use super::*;
+
+    const ID: &str = "0f3a7c2e-1b0d-4c5e-8f21-6a9b4d2c7e10";
+    const TEXT: &str = "field_10000000-0000-4000-8000-000000000001";
+    const CHOICES: &str = "field_60000000-0000-4000-8000-000000000006";
+
+    fn ticket(values: &[(&str, SyncValue)]) -> SyncRecord {
+        SyncRecord {
+            kind: SyncKind::Ticket,
+            id: ID.into(),
+            fields: values
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), value.clone()))
+                .collect(),
+            parts: Vec::new(),
+        }
+    }
+
+    // Nothing stores field values yet, so no desktop can edit one: two sides
+    // that both differ from the last-synced copy are only made here.
+    #[test]
+    fn each_entry_merges_on_its_own_and_several_choices_combine() {
+        let text = |value: &str| SyncValue::Text(value.into());
+        let set = |values: &[&str]| SyncValue::Set(values.iter().map(|v| (*v).into()).collect());
+        let number = |value: &str| SyncValue::Number(value.into());
+        let base = ticket(&[
+            (TEXT, text("Draft")),
+            (CHOICES, set(&["a"])),
+            ("assigned_agent", text("one")),
+        ]);
+        let local = ticket(&[
+            (TEXT, text("Mine")),
+            (CHOICES, set(&["a", "b"])),
+            ("assigned_agent", text("one")),
+        ]);
+        let remote = ticket(&[
+            (TEXT, text("Theirs")),
+            (CHOICES, set(&["a", "c"])),
+            ("assigned_agent", text("two")),
+            ("field_20000000-0000-4000-8000-000000000002", number("12.5")),
+        ]);
+
+        let (merged, conflicts) = merge_records(Some(&base), &local, &remote).unwrap();
+
+        assert_eq!(merged.fields[TEXT], text("Mine"));
+        assert_eq!(merged.fields[CHOICES], set(&["a", "b", "c"]));
+        assert_eq!(merged.fields["assigned_agent"], text("two"));
+        assert_eq!(
+            merged.fields["field_20000000-0000-4000-8000-000000000002"],
+            number("12.5")
+        );
+        assert_eq!(
+            conflicts
+                .iter()
+                .map(|conflict| conflict.field.as_str())
+                .collect::<Vec<_>>(),
+            [TEXT]
+        );
+    }
+
+    #[test]
+    fn the_status_a_duplicate_returns_to_keeps_its_project_status() {
+        let text = |value: &str| SyncValue::Text(value.into());
+        let restoring = |status: &str, project_status: Option<&str>| {
+            let mut record = ticket(&[
+                ("status", text("Duplicate")),
+                ("duplicate_restore", text(status)),
+            ]);
+            if let Some(id) = project_status {
+                record
+                    .fields
+                    .insert(DUPLICATE_RESTORE_PROJECT_STATUS.into(), text(id));
+            }
+            record
+        };
+        let (local, remote) = (restoring("Todo", Some("z")), restoring("In review", None));
+
+        // Every desktop keeps the same one of the two, without review.
+        for (ours, theirs) in [(&local, &remote), (&remote, &local)] {
+            let (merged, conflicts) = merge_records(None, ours, theirs).unwrap();
+            assert_eq!(merged.fields, local.fields);
+            assert_eq!(conflicts, []);
+        }
     }
 }
