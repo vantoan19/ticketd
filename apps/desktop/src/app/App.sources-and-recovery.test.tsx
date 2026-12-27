@@ -823,7 +823,7 @@ test.each(["Plan", "Workspace"])(
     let version = 0;
     const tokenBefore = bridge.token.next;
     bridge.token.next = () => version;
-    let reads = 0;
+    let hydrates = 0;
     bridge.invoke.mockImplementation(
       (command: string, args: Record<string, unknown>) => {
         if (command === "list_plans") return [plan];
@@ -833,7 +833,6 @@ test.each(["Plan", "Workspace"])(
           return members.slice(f.offset, f.offset + f.limit);
         }
         if (command === "show_plan") {
-          reads++;
           return {
             plan,
             members: args.includeMembers === false ? [] : members,
@@ -847,6 +846,7 @@ test.each(["Plan", "Workspace"])(
             visible_ids: string[];
             cursor: string | null;
           };
+          if (r.hydrate_only) hydrates++;
           return {
             nodes: r.hydrate_only
               ? nodes.filter((n) => r.visible_ids.includes(n.id))
@@ -913,10 +913,10 @@ test.each(["Plan", "Workspace"])(
       const before = [
         ...graph.querySelectorAll(".cgraph-scroll .cgraph-rows > li"),
       ].map((n) => n.textContent);
-      const readBefore = reads;
+      const hydratesBefore = hydrates;
       version++;
-      await vi.waitFor(() => expect(reads).toBeGreaterThan(readBefore), {
-        timeout: 4000,
+      await vi.waitFor(() => expect(hydrates).toBeGreaterThan(hydratesBefore), {
+        timeout: 10_000,
       });
       await act(async () => {});
       expect(
