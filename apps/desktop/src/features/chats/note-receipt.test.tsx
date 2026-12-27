@@ -88,7 +88,7 @@ it("puts the earlier text and its writer back, as a step to undo", async () => {
     { once: true },
   );
   show();
-  await userEvent.click(screen.getByRole("button", { name: "Restore" }));
+  await userEvent.click(screen.getByRole("button", { name: "Restore 1 note" }));
   await waitFor(() => expect(step).toHaveBeenCalled());
   expect(written()[0]![1]).toMatchObject({
     changes: [
@@ -117,7 +117,35 @@ it("offers Restore for a rewrite folded under N more", () => {
     />,
   );
   expect(screen.getByRole("button", { name: "1 more" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Restore" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Restore 1 note" })).toBeTruthy();
+});
+
+it("says what each Restore puts back when it is not plain from the row", async () => {
+  mockIPC((command) =>
+    command === "list_boards"
+      ? [
+          { id: "spring", name: "Spring", created_at: "" },
+          { id: "autumn", name: "Autumn", created_at: "" },
+        ]
+      : null,
+  );
+  const rewrote = changes[1] as Extract<
+    RecordChange,
+    { kind: "notes_rewritten" }
+  >;
+  renderWithReads(
+    <ReceiptRow
+      changes={[rewrote, { ...rewrote, board_id: "autumn" }]}
+      onMore={() => {}}
+    />,
+  );
+  await screen.findByRole("button", { name: "Restore 1 note on Spring" });
+  screen.getByRole("button", { name: "Restore 1 note on Autumn" });
+});
+
+it("keeps a plain Restore for the one rewrite that leads the row", () => {
+  renderWithReads(<ReceiptRow changes={[changes[1]!]} onMore={() => {}} />);
+  screen.getByRole("button", { name: "Restore" });
 });
 
 it("says when the Undo of a Restore fails", async () => {
@@ -131,7 +159,7 @@ it("says when the Undo of a Restore fails", async () => {
     return null;
   });
   show();
-  await userEvent.click(screen.getByRole("button", { name: "Restore" }));
+  await userEvent.click(screen.getByRole("button", { name: "Restore 1 note" }));
   await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
   expect((await screen.findByText(/undo that/)).textContent).toBeTruthy();
 });
@@ -145,7 +173,7 @@ it("leaves newer text and says so", async () => {
     return null;
   });
   show();
-  await userEvent.click(screen.getByRole("button", { name: "Restore" }));
+  await userEvent.click(screen.getByRole("button", { name: "Restore 1 note" }));
   expect(
     await screen.findByText(
       "The note changed since the rewrite and was left as it is",

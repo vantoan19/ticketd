@@ -2,11 +2,15 @@ import { useContext } from "react";
 import { Button } from "@/components/ui/button";
 import { RecordLink } from "@/components/ui/record-link";
 import { useStatusLine } from "@/components/ui/use-status-line";
-import { whiteboardApi, type NoteChange } from "@/features/whiteboards/api";
+import {
+  boardsRead,
+  whiteboardApi,
+  type NoteChange,
+} from "@/features/whiteboards/api";
 import { WhiteboardNavigation } from "@/features/documents/navigation";
 import { toFailure } from "@/lib/api/bridge-failure";
 import { failureText } from "@/lib/api/describe-failure";
-import { useWrote } from "@/lib/workspace-reads";
+import { useRead, useWrote } from "@/lib/workspace-reads";
 import { RESTORED_NOTES, type RestoredNotes } from "./board-chat";
 import type { RecordChange } from "./client";
 import { noteWords } from "./model";
@@ -40,9 +44,18 @@ const many = (count: number) => (count === 1 ? "the note" : `${count} notes`);
  */
 export function RestoreNotes({
   change,
+  named = false,
+  onBoard = false,
 }: {
   change: Extract<NotesChange, { kind: "notes_rewritten" }>;
+  /** Say how many notes, where the row does not make that plain. */
+  named?: boolean;
+  /** And on which board, where the turn rewrote on several. */
+  onBoard?: boolean;
 }) {
+  const boardName = useRead(boardsRead, null).value?.find(
+    (board) => board.id === change.board_id,
+  )?.name;
   const statusLine = useStatusLine();
   const wrote = useWrote();
   const failed = (error: unknown, action: string) =>
@@ -126,7 +139,9 @@ export function RestoreNotes({
   };
   return (
     <Button variant="ghost" size="compact" onClick={() => void restore()}>
-      Restore
+      {named
+        ? `Restore ${noteWords(change).count}${onBoard && boardName ? ` on ${boardName}` : ""}`
+        : "Restore"}
     </Button>
   );
 }
