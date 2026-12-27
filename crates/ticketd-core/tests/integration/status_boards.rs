@@ -1,0 +1,228 @@
+//! What a Board reads of a Project's own statuses: its columns, their counts and their pages.
+
+#![allow(clippy::unwrap_used)] // Setup that fails must fail the test.
+
+use ticketd_core::{
+    Status, TicketFilter, TicketPatch, TicketTagColor, Workspace, WriteRequest, WriteResult,
+};
+
+struct World {
+    _dir: tempfile::TempDir,
+    workspace: Workspace,
+    project: String,
+}
+
+/// Todo, Drafting and Scheduled (In progress, Drafting its default), In review, Done.
+fn world() -> World {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("w.sqlite3")).unwrap();
+    let project = workspace
+        .create_project("Press kit", dir.path().to_str().unwrap())
+        .unwrap()
+        .id;
+    World {
+        _dir: dir,
+        workspace,
+        project,
+    }
+}
+
+impl World {
+    fn add(&mut self, name: &str, kind: Status) -> String {
+        self.workspace
+            .add_project_status(&self.project, name, kind, TicketTagColor::Teal, None)
+            .unwrap()
+            .statuses
+            .into_iter()
+            .find(|status| status.name == name)
+            .unwrap()
+            .id
+            .unwrap()
+    }
+
+    fn create(&mut self, title: &str, project: bool) -> String {
+        let project = project.then_some(self.project.as_str());
+        self.workspace
+            .create_ticket_in_project(title, project)
+            .unwrap()
+            .reference
+    }
+
+    fn set(&mut self, reference: &str, patch: TicketPatch) {
+        self.workspace.change_ticket(reference, patch).unwrap();
+    }
+
+    fn page(&self, status: Option<Status>, ids: &[&str]) -> Vec<String> {
+        self.workspace
+            .find_ticket_rows(&TicketFilter {
+                status,
+                project_statuses: ids.iter().map(ToString::to_string).collect(),
+                ..Default::default()
+            })
+            .unwrap()
+            .into_iter()
+            .map(|row| row.title)
+            .collect()
+    }
+}
+
+fn kind(status: Status) -> TicketPatch {
+    TicketPatch {
+        status: Some(status),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_column_pages_and_counts_the_tickets_that_show_its_status() {
+    let mut world = world();
+    // In progress already, before the Project has statuses: it names only its kind.
+    let early = world.create("Early", true);
+    world.set(&early, kind(Status::InProgress));
+    let local = world.create("Outside", false);
+    world.set(&local, kind(Status::InProgress));
+    let drafting = world.add("Drafting", Status::InProgress);
+    let scheduled = world.add("Scheduled", Status::InProgress);
+    // Drafting came after the built-in-named first status, which stays the default.
+    let columns = world.workspace.project_status_columns().unwrap();
+    let columns = &columns[&world.project];
+    let names: Vec<_> = columns
+        .iter()
+        .map(|c| (c.name.as_str(), c.default))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("Todo", true),
+            ("In progress", true),
+            ("In review", true),
+            ("Done", true),
+            ("Drafting", false),
+            ("Scheduled", false)
+        ]
+    );
+    let progress = columns[1].id.clone();
+    let later = world.create("Later", true);
+    world.set(
+        &later,
+        TicketPatch {
+            project_status: Some("Scheduled".into()),
+            ..Default::default()
+        },
+    );
+
+    assert_eq!(world.page(None, &[&progress]), ["Early"]);
+    assert_eq!(world.page(None, &[&scheduled]), ["Later"]);
+    assert_eq!(world.page(None, &[&drafting]), [""; 0]);
+    // Either list lets a ticket in.
+    assert_eq!(
+        world.page(Some(Status::InProgress), &[&drafting]),
+        ["Later", "Outside", "Early"]
+    );
+    // A status that was deleted meanwhile shows nothing, not everything.
+    assert_eq!(world.page(None, &["gone"]), [""; 0]);
+
+    let board = TicketFilter {
+        project: Some(world.project.clone()),
+        ..Default::default()
+    };
+    let (counts, by_status) = world.workspace.count_board(&board).unwrap();
+    assert_eq!(counts.in_progress, 2);
+    assert_eq!(by_status.get(&progress), Some(&1));
+    assert_eq!(by_status.get(&scheduled), Some(&1));
+    assert_eq!(by_status.get(&drafting), None);
+    // Without one chosen Project there are no columns of its own to count.
+    let all = world
+        .workspace
+        .count_board(&TicketFilter::default())
+        .unwrap();
+    assert!(all.1.is_empty());
+}
+
+#[test]
+fn renaming_or_moving_a_status_moves_the_change_token_the_desktop_watches() {
+    let mut world = world();
+    let scheduled = world.add("Scheduled", Status::InProgress);
+    let before = world.workspace.change_token().unwrap();
+    world
+        .workspace
+        .move_project_status(
+            &world.project,
+            &scheduled,
+            ticketd_core::StatusPlace::Before("Todo"),
+        )
+        .unwrap();
+    assert_ne!(world.workspace.change_token().unwrap(), before);
+    let columns = world.workspace.project_status_columns().unwrap();
+    assert_eq!(columns[&world.project][0].name, "Scheduled");
+}
+
+#[test]
+fn a_status_name_finds_its_tickets_in_one_project_or_all_and_a_kind_covers_all() {
+    let mut world = world();
+    let scheduled = world.add("Scheduled", Status::InProgress);
+    let ticket = world.create("Later", true);
+    world.set(
+        &ticket,
+        TicketPatch {
+            project_status: Some(scheduled),
+            ..Default::default()
+        },
+    );
+    let outside = world.create("Outside", false);
+    world.set(&outside, kind(Status::InProgress));
+
+    let find = |world: &World, project: Option<&str>, text: &str| {
+        let mut filter = TicketFilter {
+            project: project.map(str::to_owned),
+            ..Default::default()
+        };
+        world.workspace.filter_status(&mut filter, text)?;
+        Ok::<_, ticketd_core::Error>(
+            world
+                .workspace
+                .find_ticket_rows(&filter)?
+                .into_iter()
+                .map(|row| row.title)
+                .collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(find(&world, None, "scheduled").unwrap(), ["Later"]);
+    assert_eq!(
+        find(&world, Some(&world.project), "Scheduled").unwrap(),
+        ["Later"]
+    );
+    assert_eq!(
+        find(&world, None, "in-progress").unwrap(),
+        ["Outside", "Later"]
+    );
+    let error = find(&world, None, "Shipped").unwrap_err().to_string();
+    assert!(
+        error.contains("Scheduled") && error.contains("Canceled"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_new_ticket_can_start_in_a_status_and_an_unchanged_request_reads_as_before() {
+    let mut world = world();
+    let scheduled = world.add("Scheduled", Status::InProgress);
+    let request = |project_status: Option<String>| WriteRequest::CreateTicketWithContent {
+        title: "Plan the sale".into(),
+        body: String::new(),
+        status: Status::InProgress,
+        project_id: Some(world.project.clone()),
+        plan_id: None,
+        tags: Vec::new(),
+        follow: false,
+        blockers: Vec::new(),
+        project_status,
+    };
+    let unchanged = serde_json::to_string(&request(None)).unwrap();
+    assert!(!unchanged.contains("project_status"), "{unchanged}");
+    let request = request(Some(scheduled));
+    let WriteResult::Ticket(ticket) = world.workspace.write(None, request).unwrap() else {
+        panic!("a new ticket was expected");
+    };
+    assert_eq!(ticket.project_status.unwrap().name, "Scheduled");
+}

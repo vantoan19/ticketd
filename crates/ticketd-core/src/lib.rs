@@ -187,6 +187,8 @@ mod project_remote;
 mod projects;
 mod relationships;
 pub use relationships::RelationshipKind;
+mod status_columns;
+pub use status_columns::ProjectStatusColumn;
 mod statuses;
 pub use statuses::{
     ProjectStatus, ProjectStatusEdit, ProjectStatusRef, ProjectStatuses, StatusPlace,

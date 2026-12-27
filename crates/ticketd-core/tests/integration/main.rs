@@ -130,6 +130,7 @@ mod source_freshness;
 mod source_sync;
 mod source_takeover;
 mod sources;
+mod status_boards;
 mod sync_capture;
 mod sync_devices;
 mod sync_engine;

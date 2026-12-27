@@ -1643,8 +1643,10 @@ struct FindArgs {
     /// Only tickets in this Plan ID
     #[arg(long)]
     plan: Option<String>,
-    #[arg(long, value_parser = parse_status)]
-    status: Option<Status>,
+    /// A status of a project, or Todo, In progress, In review, Done, Canceled or Duplicate,
+    /// which covers every status of that kind
+    #[arg(long)]
+    status: Option<String>,
     #[command(flatten)]
     tag_filter: TagFilterArgs,
     #[arg(long, value_enum)]
@@ -1686,12 +1688,12 @@ impl FindArgs {
         let tag_groups = self
             .tag_filter
             .tag_group_filters(workspace, TagCollection::Tickets)?;
-        Ok(TicketFilter {
+        let status = self.status;
+        let mut filter = TicketFilter {
             query,
             project: self.project,
             unlinked: self.unlinked,
             plan: self.plan,
-            status: self.status,
             tags: self.tag_filter.tag,
             tag_groups,
             availability: self.availability.map(|a| match a {
@@ -1709,7 +1711,11 @@ impl FindArgs {
             limit: self.limit,
             offset: self.offset,
             ..TicketFilter::default()
-        })
+        };
+        if let Some(status) = status {
+            workspace.filter_status(&mut filter, &status)?;
+        }
+        Ok(filter)
     }
 }
 

@@ -256,4 +256,20 @@ fn a_project_status_is_managed_and_taken_by_name_from_the_command_line() {
         "{}",
         stderr(&output)
     );
+
+    // Lists and search take the name too, and a kind covers it.
+    for args in [
+        ["list", "--status", "drafting"].as_slice(),
+        &["list", "--status", "in-progress", "--project", p],
+        &["search", "reel", "--status", "Drafting", "--project", p],
+    ] {
+        assert_eq!(json(args)[0]["reference"], reference.as_str(), "{args:?}");
+    }
+    let output = run(&workspace, &["list", "--status", "nope"], "");
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("choose one of: Drafting, Todo"),
+        "{}",
+        stderr(&output)
+    );
 }
