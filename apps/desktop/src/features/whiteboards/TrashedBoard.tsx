@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader, ReturnCrumb } from "@/components/ui/list-header";
 import { useRead } from "@/lib/workspace-reads";
+import { linksByNote, noteLinksRead } from "./note-links";
 import { boardNotesRead, type Board } from "./api";
 import { ZoomBar } from "./BoardChrome";
 import { chordKeys } from "./chord";
@@ -33,6 +34,8 @@ export function TrashedBoard({
 }) {
   const notes = useRead(boardNotesRead, board.id);
   const list = notes.value ?? [];
+  const links = useRead(noteLinksRead, board.id).value;
+  const byNote = useMemo(() => linksByNote(links), [links]);
   const [ref, size] = useElementSize<HTMLDivElement>();
   const [view, setView] = useState(UNDER);
   const [heights, setHeights] = useState<ReadonlyMap<string, number>>(
@@ -83,6 +86,9 @@ export function TrashedBoard({
                 fresh={null}
                 writer={null}
                 heights={heights}
+                links={byNote}
+                // Read-only: what a note made is named, not opened.
+                onOpenLink={undefined}
                 onHeights={(measured) =>
                   setHeights((now) => new Map([...now, ...measured]))
                 }

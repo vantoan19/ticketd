@@ -64,3 +64,11 @@ export function fromNote(markdown: string) {
       .trimEnd(),
   };
 }
+
+/** Each note's links, to show under its text. */
+export function linksByNote(links: readonly NoteLink[] | undefined) {
+  const map = new Map<string, NoteLink[]>();
+  for (const link of links ?? [])
+    map.set(link.note_id, [...(map.get(link.note_id) ?? []), link]);
+  return map;
+}
