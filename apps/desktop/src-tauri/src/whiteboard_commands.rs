@@ -1,7 +1,7 @@
 use crate::{BridgeFailure, open_workspace};
 use ticketd_core::{
-    Board, BoardPreview, ChatSharedNotes, Group, NewNote, Note, NoteChange, NoteLink, WriteRequest,
-    WriteResult,
+    Board, BoardPreview, ChatSharedNotes, Group, NewNote, Note, NoteChange, NoteLink, Trashed,
+    WriteRequest, WriteResult,
 };
 
 #[tauri::command]
@@ -130,10 +130,29 @@ fn duplicate_notes(ids: Vec<String>, request_id: String) -> Result<Vec<Note>, Br
 }
 
 #[tauri::command]
+fn whiteboard_trash() -> Result<Vec<Trashed>, BridgeFailure> {
+    Ok(open_workspace()?.whiteboard_trash()?)
+}
+
+#[tauri::command]
 fn board_groups(board_id: String) -> Result<Vec<Group>, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.board_groups(&board_id))
         .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn set_notes_trashed(
+    ids: Vec<String>,
+    trashed: bool,
+    request_id: String,
+) -> Result<(), BridgeFailure> {
+    write(&request_id, WriteRequest::SetNotesTrashed { ids, trashed }).map(drop)
+}
+
+#[tauri::command]
+fn set_board_trashed(id: String, trashed: bool, request_id: String) -> Result<(), BridgeFailure> {
+    write(&request_id, WriteRequest::SetBoardTrashed { id, trashed }).map(drop)
 }
 
 #[tauri::command]
@@ -177,6 +196,9 @@ fn connect_notes(
 }
 
 command_family![
+    whiteboard_trash: blocking,
+    set_notes_trashed: blocking,
+    set_board_trashed: blocking,
     list_boards: blocking,
     board_notes: blocking,
     show_note: blocking,

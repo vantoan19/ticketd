@@ -12,6 +12,8 @@ export type Step =
   | { kind: "remove"; noteIds: string[] }
   | { kind: "link"; noteId: string; recordId: string }
   | { kind: "change"; before: NoteChange[]; after: NoteChange[] }
+  | { kind: "trash"; noteIds: string[]; trashed: boolean }
+  | { kind: "trash-board"; boardId: string; trashed: boolean }
   | { kind: "connect"; from: string; to: string; connected: boolean }
   | {
       kind: "rename-group";
@@ -25,6 +27,10 @@ export type Step =
 async function apply(step: Step, undo: boolean) {
   if (step.kind === "change")
     return void (await whiteboardApi.change(undo ? step.before : step.after));
+  if (step.kind === "trash")
+    return whiteboardApi.setNotesTrashed(step.noteIds, step.trashed !== undo);
+  if (step.kind === "trash-board")
+    return whiteboardApi.setBoardTrashed(step.boardId, step.trashed !== undo);
   if (step.kind === "connect")
     return void (await whiteboardApi.connect(
       step.from,
@@ -70,16 +76,21 @@ export function useUndo(
     }));
   };
   const busy = useRef(false);
-  const move = async (from: "undo" | "redo") => {
-    const stacks = of(boardId);
-    const step = stacks[from].at(-1);
-    if (!step || busy.current) return;
+  /** Takes the top step of a board's stack, or the one named, if still there. */
+  const move = async (
+    from: "undo" | "redo",
+    id = boardId,
+    step = of(id)[from].at(-1),
+  ) => {
+    const stacks = of(id);
+    if (!step || !stacks[from].includes(step) || busy.current) return;
+    const drop = () => stacks[from].splice(stacks[from].indexOf(step), 1);
     busy.current = true;
     try {
       await apply(step, from === "undo");
-      stacks[from].pop();
+      drop();
       stacks[from === "undo" ? "redo" : "undo"].push(step);
-      changed(boardId);
+      changed(id);
       done();
     } catch (error) {
       failed(error);
@@ -87,8 +98,8 @@ export function useUndo(
       // front of the steps under it.
       const { kind } = toFailure(error);
       if (kind === "conflict" || kind === "not_found") {
-        stacks[from].pop();
-        changed(boardId);
+        drop();
+        changed(id);
         done();
       }
     } finally {
@@ -106,5 +117,7 @@ export function useUndo(
     },
     undo: () => move("undo"),
     redo: () => move("redo"),
+    /** What a message offers: the step it announced, whatever came after. */
+    takeBack: (step: Step, id: string) => move("undo", id, step),
   };
 }

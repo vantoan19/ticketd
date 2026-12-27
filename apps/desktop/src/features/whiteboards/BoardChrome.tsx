@@ -261,7 +261,7 @@ function ToolRail({
   );
 }
 
-function ZoomBar({
+export function ZoomBar({
   zoom,
   slim,
   onZoom,

@@ -170,6 +170,8 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Note link**: The connection from a note to a ticket or Document made from it. The note keeps its text; the link stays through moves, Trash, sync and backup.
 
+**Trash** (Whiteboards): Notes and named boards set aside to be restored, apart from the Trash for tickets. A board takes its notes with it. A note taken back by Undo is **withdrawn**, not in Trash.
+
 **Group** (Whiteboards): Notes of one board held together under a name. They move as one; a note is in one group at most.
 
 **Connector**: A line with an arrowhead from one note to another on the same board. It means nothing to ticketd beyond the two notes it joins.

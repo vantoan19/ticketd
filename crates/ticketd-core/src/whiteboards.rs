@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 use crate::whiteboard_arrangement as arranged;
+use crate::whiteboard_trash::writable;
 use crate::{Error, Workspace, embedded_attachments, write_scope};
 
 /// The permanent board every Workspace has. The ID is the same everywhere, so two
@@ -110,6 +111,7 @@ pub(crate) const STORAGE: Storage = Storage {
             },
             tables: &[],
         },
+        crate::whiteboard_trash::MIGRATION,
         // Sets and names are JSON arrays on the rows sync, backup and the change
         // token already carry (`whiteboard_arrangement`).
         Migration {
@@ -326,7 +328,7 @@ fn spot(
 }
 
 /// A note's row; [`arranged::COLUMNS`] follow these.
-const NOTE_COLUMNS: &str = "id, board_id, body, x, y, width, color, created_at, author,
+pub(crate) const NOTE_COLUMNS: &str = "id, board_id, body, x, y, width, color, created_at, author,
     (SELECT chat_id FROM note_chat_origins o WHERE o.note_id = notes.id)";
 
 fn note_select(filter: &str) -> String {
@@ -350,7 +352,7 @@ fn connects(row: &Row<'_>, index: usize) -> rusqlite::Result<Vec<String>> {
     Ok(ids)
 }
 
-fn note_from_row(row: &Row<'_>) -> rusqlite::Result<Note> {
+pub(crate) fn note_from_row(row: &Row<'_>) -> rusqlite::Result<Note> {
     Ok(Note {
         id: row.get(0)?,
         board_id: row.get(1)?,
@@ -369,7 +371,7 @@ fn note_from_row(row: &Row<'_>) -> rusqlite::Result<Note> {
 
 pub(crate) fn read_note(c: &Connection, id: &str) -> Result<Note, Error> {
     c.query_row(
-        &note_select("WHERE id = ?1 AND NOT withdrawn"),
+        &note_select("WHERE id = ?1 AND NOT withdrawn AND trashed_at IS NULL"),
         [id],
         note_from_row,
     )
@@ -379,7 +381,7 @@ pub(crate) fn read_note(c: &Connection, id: &str) -> Result<Note, Error> {
 
 fn read_notes(c: &Connection, board_id: &str) -> Result<Vec<Note>, Error> {
     let mut statement = c.prepare(&note_select(
-        "WHERE board_id = ?1 AND NOT withdrawn ORDER BY created_at, rowid",
+        "WHERE board_id = ?1 AND NOT withdrawn AND trashed_at IS NULL ORDER BY created_at, rowid",
     ))?;
     Ok(statement
         .query_map([board_id], note_from_row)?
@@ -564,11 +566,6 @@ impl Workspace {
         self.change_board(id, "name", name)
     }
 
-    /// Move a named board to Trash, or bring it back. Scratchpad cannot be trashed.
-    pub fn set_board_trashed(&mut self, id: &str, trashed: bool) -> Result<(), Error> {
-        self.change_board(id, "trashed", trashed)
-    }
-
     fn change_board(
         &mut self,
         id: &str,
@@ -692,6 +689,7 @@ impl Workspace {
             ids.iter()
                 .map(|id| {
                     let note = read_note(tx, id)?;
+                    writable(tx, &note.board_id)?;
                     insert(
                         tx,
                         &note.board_id,
@@ -713,13 +711,13 @@ impl Workspace {
         let mut totals = self.connection.prepare(
             "SELECT COUNT(*), COALESCE(MIN(x), 0), COALESCE(MIN(y), 0),
                     COALESCE(MAX(x + width), 0), MAX(COALESCE(changed_at, created_at))
-             FROM notes WHERE board_id = ?1 AND NOT withdrawn",
+             FROM notes WHERE board_id = ?1 AND NOT withdrawn AND trashed_at IS NULL",
         )?;
         let mut shown = self.connection.prepare(
             // Text enough for the card even after a picture's line.
             &format!(
                 "SELECT id, x, y, width, color, substr(body, 1, 1000), {} FROM notes
-                 WHERE board_id = ?1 AND NOT withdrawn AND x < ?2 AND y < ?3
+                 WHERE board_id = ?1 AND NOT withdrawn AND trashed_at IS NULL AND x < ?2 AND y < ?3
                  ORDER BY created_at, rowid",
                 arranged::COLUMNS
             ),
@@ -819,6 +817,7 @@ fn insert(
 
 fn apply(tx: &Connection, change: &NoteChange) -> Result<Note, Error> {
     let note = read_note(tx, &change.id)?;
+    writable(tx, &note.board_id)?;
     if change.was.as_ref().is_some_and(|was| *was != note.body) {
         return Err(Error::NoteChanged);
     }
