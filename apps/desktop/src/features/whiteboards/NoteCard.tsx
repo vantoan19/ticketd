@@ -6,6 +6,8 @@ import remarkGfm from "remark-gfm";
 import { boldOnly } from "@/features/markdown/bold-only";
 import { htmlAsText } from "@/features/markdown/html-as-text";
 import { useInlineImage } from "@/features/markdown/use-inline-image";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { HarnessMark } from "@/features/chats/HarnessMark";
 import type { Note } from "./api";
 import type { NoteLink } from "./note-links";
 import { NoteRefs } from "./NoteRefs";
@@ -103,6 +105,11 @@ export function NotePictures({ markdown }: { markdown: string }) {
   );
 }
 
+const AUTHORS: Record<string, string> = {
+  codex: "Codex",
+  "claude-code": "Claude Code",
+};
+
 /** A note on the desk or a board; `writer` takes its place while it is written. */
 export function NoteCard({
   note,
@@ -110,12 +117,18 @@ export function NoteCard({
   writer,
   links,
   onOpenLink,
+  going = false,
+  onOrigin,
 }: {
   note: Note;
   selected: boolean;
   writer?: React.ReactNode;
   links?: readonly NoteLink[] | undefined;
   onOpenLink?: ((link: NoteLink) => void) | undefined;
+  /** Goes with the next message of the Chat beside the board. */
+  going?: boolean;
+  /** Opens the Chat the note came from, when it is on this computer. */
+  onOrigin?: ((chatId: string) => void) | undefined;
 }) {
   return (
     <article
@@ -137,10 +150,43 @@ export function NoteCard({
           </ReactMarkdown>
         )}
       </div>
-      {links && (
+      {Boolean(links?.length || note.author) && (
         <footer className="wb-note-foot">
-          <NoteRefs links={links} onOpen={onOpenLink} />
+          {links && <NoteRefs links={links} onOpen={onOpenLink} />}
+          {note.author &&
+            (note.chat_id && onOrigin ? (
+              <button
+                type="button"
+                className="wb-by nodrag nopan"
+                onClick={() => onOrigin(note.chat_id!)}
+              >
+                <HarnessMark
+                  harness={note.author}
+                  name={AUTHORS[note.author] ?? note.author}
+                  decorative
+                />
+                {AUTHORS[note.author] ?? note.author}
+              </button>
+            ) : (
+              <span className="wb-by">
+                <HarnessMark
+                  harness={note.author}
+                  name={AUTHORS[note.author] ?? note.author}
+                  decorative
+                />
+                {AUTHORS[note.author] ?? note.author}
+              </span>
+            ))}
         </footer>
+      )}
+      {going && (
+        <i
+          className="wb-going"
+          role="img"
+          aria-label="Goes with your next message"
+        >
+          <DesktopIcon name="MessageSquare" size={12} />
+        </i>
       )}
     </article>
   );

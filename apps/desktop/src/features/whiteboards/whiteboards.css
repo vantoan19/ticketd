@@ -1181,6 +1181,44 @@ span.wb-shot {
   }
 }
 
+.wb-by {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  white-space: nowrap;
+}
+
+button.wb-by:hover {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.wb-by svg {
+  width: 12px;
+  height: 12px;
+}
+
+.wb-going {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  z-index: 1;
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  border-radius: var(--radius-pill);
+  background: var(--primary);
+  box-shadow: 0 0 0 2px var(--background);
+  color: var(--primary-foreground);
+}
+
 /*
  * The design opens a menu at the pointer; the shared menu opens 2px beside it.
  * Only the menus of boards and notes carry the mark.

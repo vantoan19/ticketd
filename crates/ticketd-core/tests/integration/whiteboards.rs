@@ -2,8 +2,8 @@
 #![allow(clippy::unwrap_used)] // Setup that fails must fail the test.
 
 use ticketd_core::{
-    Error, NewNote, NoteChange, Place, SCRATCHPAD_BOARD_ID, SyncKind, SyncValue, Workspace,
-    WriteRequest, WriteResult,
+    Error, NewChat, NewNote, NoteChange, NoteSource, Place, SCRATCHPAD_BOARD_ID, SyncKind,
+    SyncValue, Workspace, WriteRequest, WriteResult,
 };
 
 use crate::support::sync_desks::Devices;
@@ -274,6 +274,106 @@ fn scratchpad_cannot_be_renamed_or_trashed() {
     ));
 }
 
+fn chat(workspace: &mut Workspace) -> String {
+    workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: "/work/app".into(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap()
+        .id
+}
+
+/// Saves a message with these notes, as the Chat host does when it is queued or sent.
+fn say(workspace: &mut Workspace, chat_id: &str, request: &str, notes: &[&str]) -> String {
+    let notes: Vec<String> = notes.iter().map(|id| (*id).to_owned()).collect();
+    workspace
+        .prepare_chat_input_notes(request, chat_id, &notes)
+        .unwrap();
+    workspace
+        .save_chat_input(Some(request), chat_id, "What do you make of these?")
+        .unwrap()
+        .id
+}
+
+#[test]
+fn a_message_keeps_its_notes_as_they_were_and_says_when_one_is_gone() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = workspace(&directory);
+    let file = workspace
+        .import_attachment_bytes(
+            "image",
+            "tide.png",
+            b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDRnot really",
+            |_, _| true,
+        )
+        .unwrap();
+    let picture = format!(
+        "![tide.png]({})",
+        workspace.attachment_uri(&file.id).unwrap()
+    );
+    let first = workspace.create_note("Sample pack").unwrap();
+    let second = workspace.create_note(&picture).unwrap();
+    let chat_id = chat(&mut workspace);
+    let message = say(&mut workspace, &chat_id, "send-1", &[&first.id, &second.id]);
+
+    let (text, pictures) = workspace
+        .chat_input_note_context(&chat_id, &message)
+        .unwrap()
+        .unwrap();
+    for part in ["Scratchpad", SCRATCHPAD_BOARD_ID, &first.id, "Sample pack"] {
+        assert!(text.contains(part), "{part} is missing from {text}");
+    }
+    assert_eq!(pictures.len(), 1);
+    assert_eq!(pictures[0].media_type(), "image/png");
+
+    workspace.set_note_withdrawn(&second.id, true).unwrap();
+    let shared = workspace.chat_shared_notes(&chat_id).unwrap();
+    assert_eq!(shared[0].message_id, message);
+    let kept: Vec<_> = shared[0]
+        .notes
+        .iter()
+        .map(|note| (note.body.as_str(), note.changed, note.gone))
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            ("Sample pack", false, false),
+            (picture.as_str(), false, true)
+        ]
+    );
+    // The snapshot alone keeps the picture in use.
+    assert!(
+        workspace
+            .attachment_usage(&file.id)
+            .unwrap()
+            .protections
+            .iter()
+            .any(|protection| protection.kind == "chat_note")
+    );
+}
+
+#[test]
+fn a_message_without_notes_tells_the_harness_nothing_more() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = workspace(&directory);
+    let chat_id = chat(&mut workspace);
+    let message = say(&mut workspace, &chat_id, "send-1", &[]);
+    assert!(
+        workspace
+            .chat_input_note_context(&chat_id, &message)
+            .unwrap()
+            .is_none()
+    );
+    assert!(workspace.chat_shared_notes(&chat_id).unwrap().is_empty());
+}
+
 fn add(workspace: &mut Workspace, board: &str, body: &str, place: Place) -> ticketd_core::Note {
     workspace
         .add_note(
@@ -281,6 +381,7 @@ fn add(workspace: &mut Workspace, board: &str, body: &str, place: Place) -> tick
             NewNote {
                 body: body.into(),
                 place,
+                from: None,
             },
         )
         .unwrap()
@@ -344,7 +445,8 @@ fn a_named_board_fills_in_reading_order_and_moves_nothing() {
             "missing",
             NewNote {
                 body: "x".into(),
-                place: next(None)
+                place: next(None),
+                from: None,
             }
         ),
         Err(Error::BoardNotFound(_))
@@ -447,12 +549,11 @@ fn board_previews_carry_no_more_text_than_a_card_shows() {
     }
 
     let previews = workspace.board_previews().unwrap();
-    assert_eq!(
-        previews.iter().map(|p| &p.board.id).collect::<Vec<_>>(),
-        [&empty.id, &full.id]
-    );
-    assert_eq!(previews[0].count, 0);
-    let card = &previews[1];
+    // Boards made in the same millisecond come in either order.
+    let preview = |id: &str| previews.iter().find(|p| p.board.id == id).unwrap();
+    assert_eq!(previews.len(), 2);
+    assert_eq!(preview(&empty.id).count, 0);
+    let card = preview(&full.id);
     assert_eq!(
         (card.count, card.left, card.top, card.width),
         (500, 84, 50, 256)
@@ -506,4 +607,44 @@ fn a_named_board_and_its_arranged_notes_reach_the_other_desktop_and_a_backup() {
     let restored = Workspace::open(&path).unwrap();
     assert_eq!(restored.boards().unwrap(), other.boards().unwrap());
     assert_eq!(restored.board_notes(&board.id).unwrap(), [arrived]);
+}
+
+#[test]
+fn a_note_kept_from_an_answer_names_its_writer_everywhere_and_its_chat_only_here() {
+    let mut devices = Devices::new(&["Desk A", "Desk B"]);
+    let chat_id = chat(&mut devices.workspaces[0]);
+    let kept = devices.workspaces[0]
+        .add_note(
+            SCRATCHPAD_BOARD_ID,
+            NewNote {
+                body: "Three papers".into(),
+                place: next(None),
+                from: Some(NoteSource {
+                    author: "codex".into(),
+                    chat_id: chat_id.clone(),
+                }),
+            },
+        )
+        .unwrap();
+    assert_eq!(kept.author.as_deref(), Some("codex"));
+    assert_eq!(kept.chat_id.as_deref(), Some(chat_id.as_str()));
+    // The Chats it was shared with join the one it came from.
+    let other = chat(&mut devices.workspaces[0]);
+    say(&mut devices.workspaces[0], &other, "send-1", &[&kept.id]);
+    assert_eq!(
+        devices.workspaces[0].note_chats(&kept.id).unwrap(),
+        [chat_id, other]
+    );
+
+    settle(&mut devices);
+
+    let arrived = devices.workspaces[1].show_note(&kept.id).unwrap();
+    assert_eq!(arrived.author.as_deref(), Some("codex"));
+    assert_eq!(arrived.chat_id, None);
+    assert!(
+        devices.workspaces[1]
+            .note_chats(&kept.id)
+            .unwrap()
+            .is_empty()
+    );
 }

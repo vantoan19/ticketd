@@ -23,6 +23,10 @@ folder: string | null, new_worktree?: NewManagedWorktree | null,
  */
 worktree_id?: string | null, links: Array<LinkRef>, message: string, attachments?: Array<AttachmentInput>,
 /**
+ * The Whiteboard notes that go with the first message.
+ */
+notes?: Array<string>,
+/**
  * New Chat's picks: option ids the harness listed. Unset keeps its own setting.
  */
 model?: string | null, effort?: string | null, permission?: string | null, };

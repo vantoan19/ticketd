@@ -112,14 +112,16 @@ pub use participation::{
 };
 mod documents;
 mod note_links;
+mod whiteboard_chat;
 mod whiteboards;
 pub use documents::{
     Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,
     DocumentSummary, DocumentTicketContext,
 };
 pub use note_links::{NoteLink, NoteLinkKind};
+pub use whiteboard_chat::{ChatSharedNotes, SharedNote};
 pub use whiteboards::{
-    Board, BoardPreview, NOTE_WIDTH, NewNote, Note, NoteChange, Place, PreviewNote,
+    Board, BoardPreview, NOTE_WIDTH, NewNote, Note, NoteChange, NoteSource, Place, PreviewNote,
     SCRATCHPAD_BOARD_ID,
 };
 mod duplicates;
