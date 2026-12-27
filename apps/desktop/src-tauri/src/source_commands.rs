@@ -443,8 +443,9 @@ async fn save_source(
         let mut workspace = open_workspace()?;
         let engine = registry.engine()?;
         match connection {
-            Some(id) => Ok(workspace.update_source_connection(&engine, &id, &config)?),
-            None => Ok(workspace.save_source(&engine, &provider, &config)?),
+            Some(id) => Ok(workspace
+                .update_source_connection_for_provider(&engine, &provider, &id, &config)?),
+            None => Ok(workspace.add_source_connection(&engine, &provider, None, None, &config)?),
         }
     })
     .await

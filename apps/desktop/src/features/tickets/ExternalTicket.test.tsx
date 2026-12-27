@@ -15,7 +15,7 @@ import {
   type Ticket,
   type TicketSource,
 } from "@/lib/api/client";
-import type { RefreshReport } from "@/lib/api/sources";
+import type { RefreshReport, SourceEntry } from "@/lib/api/sources";
 import { SourceFilter } from "./SourceFilter";
 import { SourceDescription } from "./ReadOnlySource";
 import { TicketDetails } from "./TicketDetails";
@@ -472,6 +472,88 @@ test("the Source popup keeps Discovery settings available during a ticket refres
   });
   await waitFor(() => expect(refreshButton).toHaveProperty("disabled", false));
 });
+
+test.each([
+  {
+    name: "saved connection with colliding provider id",
+    desk2Saved: {
+      id: "desk-2-1",
+      provider: "desk-2",
+      config: {},
+      account: "ops",
+      saved_at: "2026-02-01T00:00:00Z",
+    },
+    expected: "desk-2-1",
+  },
+  {
+    name: "unsaved provider colliding with another connection id",
+    desk2Saved: null,
+    expected: "source-provider:desk-2",
+  },
+])(
+  "Discovery settings routes a $name to its own target",
+  async ({ desk2Saved, expected }) => {
+    const entries: SourceEntry[] = [
+      {
+        connector: {
+          provider: "desk",
+          name: "Desk Studio",
+          contract_version: 1,
+          capabilities: [],
+          schema: { fields: [] },
+        },
+        saved: {
+          id: "desk-2",
+          provider: "desk",
+          config: {},
+          account: "studio",
+          saved_at: "2026-02-01T00:00:00Z",
+        },
+      },
+      {
+        connector: {
+          provider: "desk-2",
+          name: "Desk Two",
+          contract_version: 1,
+          capabilities: [],
+          schema: { fields: [] },
+        },
+        saved: desk2Saved,
+      },
+    ];
+    const openSettings = vi.fn();
+    render(
+      <SourceActivityContext.Provider
+        value={{
+          refreshing: false,
+          sources: [],
+          entries,
+          intervalSecs: null,
+          openSettings,
+          refreshAll: async () => {},
+        }}
+      >
+        <DetailsFixture
+          value={ticket({
+            source: source({
+              provider: "desk-2",
+              provider_name: "Desk Two",
+              url: "https://desk-2.example/issues/98",
+            }),
+          })}
+        />
+      </SourceActivityContext.Provider>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Explain read-only description" }),
+    );
+    const popup = within(
+      await screen.findByRole("dialog", { name: "Read-only description" }),
+    );
+    fireEvent.click(popup.getByRole("button", { name: "Discovery settings" }));
+    expect(openSettings).toHaveBeenCalledWith(expected);
+  },
+);
 
 test.each([3, 4])(
   "a GitHub conversation with %i comments keeps its source order when read",

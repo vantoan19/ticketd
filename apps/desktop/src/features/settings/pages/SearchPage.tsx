@@ -31,6 +31,7 @@ import {
   type SettingsEntry,
 } from "@/features/settings/settings-search";
 import { useSources } from "@/features/settings/sources/use-sources";
+import { sourcePageId } from "@/features/settings/sources/source-rows";
 import { useSettingsState } from "@/features/settings/use-settings-state";
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
@@ -98,14 +99,17 @@ export function SettingsSearchResults() {
       pages.set(section.id, section);
       entries.push(...sourceEntries("github", "GitHub"));
     }
-    for (const { connector, saved } of sources) {
+    for (const entry of sources) {
+      const { connector, saved } = entry;
       if (connector.provider === "github") continue;
+      const pageId = sourcePageId(entry);
       const id = saved?.id ?? connector.provider;
       const label = saved?.name ?? connector.name;
       const section = sourceSection(
         id,
         label,
         connector.presentation?.icon_svg,
+        pageId,
       );
       pages.set(section.id, section);
       entries.push(
@@ -114,6 +118,7 @@ export function SettingsSearchResults() {
           connector.name,
           connector.schema.fields.map(({ label }) => label),
           label,
+          pageId,
         ),
       );
     }

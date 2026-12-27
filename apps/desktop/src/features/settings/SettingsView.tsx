@@ -10,6 +10,7 @@ import {
   type SettingsPageId,
 } from "@/features/settings/settings-sections";
 import { useSources } from "@/features/settings/sources/use-sources";
+import { sourcePageId } from "@/features/settings/sources/source-rows";
 import { TagsPage } from "@/features/settings/pages/TagsPage";
 import type { SourceEntry } from "@/lib/api/sources";
 import type { SyncProvider } from "@/lib/sync-api";
@@ -266,7 +267,7 @@ export function SettingsView({
       />
       {selected === "ticket-sources" && (
         <SourcesPage
-          onOpen={(id) => onSelect?.(`source-${id}`)}
+          onOpen={(pageId) => onSelect?.(pageId)}
           onChanged={onSourcesChanged}
           {...(projectSourceSetup &&
             projectSourceSetup.provider !== "github" &&
@@ -310,22 +311,22 @@ export function SettingsView({
       />
       {sources
         .filter(({ connector }) => connector.provider !== "github")
-        .map((entry) => (
-          <SourcePage
-            key={`${restores}:${entry.saved?.id ?? entry.connector.provider}`}
-            entry={entry}
-            active={
-              selected ===
-              `source-${entry.saved?.id ?? entry.connector.provider}`
-            }
-            onBack={() => onSelect?.("ticket-sources")}
-            {...(onSourcesChanged && {
-              onChanged: (added?: SourceEntry) => onSourcesChanged(added),
-            })}
-            onOpen={(id) => onSelect?.(`source-${id}`)}
-            {...(onProjectLinked && { onProjectLinked })}
-          />
-        ))}
+        .map((entry) => {
+          const pageId = sourcePageId(entry);
+          return (
+            <SourcePage
+              key={`${restores}:${pageId}`}
+              entry={entry}
+              active={selected === pageId}
+              onBack={() => onSelect?.("ticket-sources")}
+              {...(onSourcesChanged && {
+                onChanged: (added?: SourceEntry) => onSourcesChanged(added),
+              })}
+              onOpen={(nextPageId) => onSelect?.(nextPageId)}
+              {...(onProjectLinked && { onProjectLinked })}
+            />
+          );
+        })}
     </div>
   );
 }
