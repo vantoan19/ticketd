@@ -1707,9 +1707,11 @@ test.each([
     expect(alert.textContent).toContain(
       "Changes from the old program were discarded",
     );
-    expect(scroll.mock.instances.some((target) => target.contains(alert))).toBe(
-      reveal,
-    );
+    expect(
+      scroll.mock.instances.some(
+        (target) => target instanceof Element && target.contains(alert),
+      ),
+    ).toBe(reveal);
   },
 );
 
