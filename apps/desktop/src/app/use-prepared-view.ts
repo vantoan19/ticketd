@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { PreloadableView } from "./lazy-view";
 
 function isSettled(view: PreloadableView): boolean {
-  return view.isLoaded() || Boolean(view.hasFailed?.());
+  return view.isLoaded() || view.hasFailed();
 }
 
 /**
@@ -28,14 +28,11 @@ export function usePreparedView<T>(
   }
 
   const latest = useRef({ destinationKey, snapshotKey, value: target });
-  const syncLatest = useEffectEvent(() => {
-    latest.current = { destinationKey, snapshotKey, value: target };
-  });
   const startPreload = useEffectEvent(() => viewsFor(target));
   const requestRef = useRef(0);
 
   useEffect(() => {
-    syncLatest();
+    latest.current = { destinationKey, snapshotKey, value: target };
   });
 
   useEffect(() => {

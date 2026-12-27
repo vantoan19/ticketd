@@ -303,10 +303,13 @@ function viewsForDestination(
 function usePrefetch() {
   useEffect(() => {
     const prefetch = () => {
-      for (const view of PREFETCHED) void view.preload().catch(() => {});
+      for (const view of PREFETCHED)
+        void view.preload({ speculative: true }).catch(() => {});
       // CodeMirror follows the editor: source mode is its less common path.
       void import("@/features/markdown/MarkdownEditor")
-        .then((editor) => editor.LazySourceEditor.preload())
+        .then((editor) =>
+          editor.LazySourceEditor.preload({ speculative: true }),
+        )
         .catch(() => {});
     };
     if ("requestIdleCallback" in window) {
@@ -433,23 +436,27 @@ function AppContent() {
   const nav = useNavigation({ onArrive: (place) => arrive.current?.(place) });
   const { view, graphOrigin } = nav.place;
   const destinationKey = `${view}:${graphOrigin ?? ""}`;
-  const placeSnapshotKey = `${destinationKey}:${nav.place.key ?? ""}:${nav.place.record ?? ""}`;
-  const preparedPlace = usePreparedView(
-    nav.place,
+  const placeSnapshotKey = `${destinationKey}:${nav.place.key ?? ""}:${nav.place.record ?? ""}:${nav.graph.local ?? ""}:${nav.graph.localDependencies ? "1" : "0"}:${nav.graph.workspaceOpen ? "1" : "0"}:${nav.graph.workspaceMounted ? "1" : "0"}:${nav.graph.workspacePlan ?? ""}`;
+  const prepared = usePreparedView(
+    { place: nav.place, graph: nav.graph },
     destinationKey,
     (destination) =>
-      viewsForDestination(destination.view, destination.graphOrigin),
+      viewsForDestination(
+        destination.place.view,
+        destination.place.graphOrigin,
+      ),
     placeSnapshotKey,
   );
+  const preparedPlace = prepared.place;
   const shownView = preparedPlace.view;
   const shownGraphOrigin = preparedPlace.graphOrigin;
   const {
-    local: localGraphOrigin,
-    localDependencies: graphDependencies,
-    workspaceOpen: workspaceGraphOpen,
-    workspaceMounted: workspaceGraphMounted,
-    workspacePlan: workspaceGraphPlan,
-  } = nav.graph;
+    local: shownLocalGraphOrigin,
+    localDependencies: shownGraphDependencies,
+    workspaceOpen: shownWorkspaceGraphOpen,
+    workspaceMounted: shownWorkspaceGraphMounted,
+    workspacePlan: shownWorkspaceGraphPlan,
+  } = prepared.graph;
   useEffect(() => setReportedRoute(shownView), [shownView]);
   const chat = useChatRequests();
   const mainObjectTabs = useMainObjectTabs();
@@ -651,8 +658,8 @@ function AppContent() {
   const [initialRecoveryGen] = useState(() => recoveryGeneration);
   const coldStartTicketSkeleton =
     coldStartPending &&
-    view === "tickets" &&
-    graphOrigin === null &&
+    shownView === "tickets" &&
+    shownGraphOrigin === null &&
     launches === 0 &&
     recoveryGeneration === initialRecoveryGen;
   if (coldStartPending && !coldStartTicketSkeleton) {
@@ -1386,8 +1393,8 @@ function AppContent() {
     if (target.recordKind === "ticket") {
       openExternal(target.reference);
       if (
-        view === "chats" ||
-        (view === "tickets" && Boolean(navigation.plan))
+        shownView === "chats" ||
+        (shownView === "tickets" && Boolean(navigation.plan))
       ) {
         setFullWidthTicketRequest((count) => count + 1);
       }
@@ -1395,7 +1402,7 @@ function AppContent() {
         key: ticketsKey,
         record: target.reference,
         from:
-          view === "tickets" && workspace.selected
+          shownView === "tickets" && workspace.selected
             ? workspace.selected
             : placeName,
         promote: true,
@@ -1412,7 +1419,7 @@ function AppContent() {
       key: planKey,
       record: null,
       from:
-        view === "tickets" && workspace.selected
+        shownView === "tickets" && workspace.selected
           ? workspace.selected
           : placeName,
       promote: true,
@@ -1476,7 +1483,7 @@ function AppContent() {
             }}
             settings={(page, target) => {
               const evidence =
-                view !== "settings" && page === "source-control" && target
+                shownView !== "settings" && page === "source-control" && target
                   ? [
                       ...document.querySelectorAll<HTMLElement>(
                         "#ticket-evidence-heading",
@@ -1504,7 +1511,7 @@ function AppContent() {
                   return;
                 }
                 openExternal(reference);
-                if (view === "chats")
+                if (shownView === "chats")
                   setFullWidthTicketRequest((count) => count + 1);
                 nav.openRecord("tickets", {
                   key: ticketsKey,
@@ -1953,23 +1960,23 @@ function AppContent() {
                                           )
                                         }
                                         crumb={
-                                          (workspaceGraphOpen ||
-                                            localGraphOrigin) &&
+                                          (shownWorkspaceGraphOpen ||
+                                            shownLocalGraphOrigin) &&
                                           shownGraphOrigin === null ? (
                                             <ReturnCrumb
                                               origin={
-                                                localGraphOrigin
+                                                shownLocalGraphOrigin
                                                   ? "Graph"
                                                   : "Workspace graph"
                                               }
                                               label={
-                                                localGraphOrigin
+                                                shownLocalGraphOrigin
                                                   ? "Back to graph"
                                                   : "Back to workspace graph"
                                               }
                                               onReturn={() =>
                                                 nav.showGraph(
-                                                  localGraphOrigin ??
+                                                  shownLocalGraphOrigin ??
                                                     WORKSPACE_GRAPH,
                                                 )
                                               }
@@ -2406,10 +2413,7 @@ function AppContent() {
                                               </Kept>
                                             </div>
                                           )}
-                                          {workspaceGraphMounted &&
-                                            (shownGraphOrigin ===
-                                              WORKSPACE_GRAPH ||
-                                              WorkspaceGraph.isLoaded()) && (
+                                          {shownWorkspaceGraphMounted && (
                                             <div
                                               className="context-view-wrapper"
                                               hidden={
@@ -2425,7 +2429,9 @@ function AppContent() {
                                               >
                                                 <WorkspaceGraph
                                                   projects={projects}
-                                                  planId={workspaceGraphPlan}
+                                                  planId={
+                                                    shownWorkspaceGraphPlan
+                                                  }
                                                   active={
                                                     shownGraphOrigin ===
                                                     WORKSPACE_GRAPH
@@ -2445,43 +2451,40 @@ function AppContent() {
                                               </Kept>
                                             </div>
                                           )}
-                                          {localGraphOrigin &&
-                                            (shownGraphOrigin ===
-                                              localGraphOrigin ||
-                                              ContextGraph.isLoaded()) && (
+                                          {shownLocalGraphOrigin && (
                                             <div
                                               className="context-view-wrapper"
                                               hidden={
                                                 shownGraphOrigin !==
-                                                localGraphOrigin
+                                                shownLocalGraphOrigin
                                               }
                                             >
                                               <Kept
-                                                key={`${localGraphOrigin}:${graphDependencies}`}
+                                                key={`${shownLocalGraphOrigin}:${shownGraphDependencies}`}
                                                 shown={
                                                   shownGraphOrigin ===
-                                                  localGraphOrigin
+                                                  shownLocalGraphOrigin
                                                 }
                                               >
                                                 <ContextGraph
                                                   active={
                                                     shownGraphOrigin ===
-                                                    localGraphOrigin
+                                                    shownLocalGraphOrigin
                                                   }
-                                                  origin={localGraphOrigin}
+                                                  origin={shownLocalGraphOrigin}
                                                   dependencies={
-                                                    graphDependencies
+                                                    shownGraphDependencies
                                                   }
                                                   revision={revision}
                                                   projects={projects}
                                                   plans={plans}
-                                                  {...(workspaceGraphOpen && {
+                                                  {...(shownWorkspaceGraphOpen && {
                                                     originLabel:
                                                       "Workspace graph",
                                                   })}
                                                   onBack={(origin) => {
                                                     nav.closeGraph("local");
-                                                    if (workspaceGraphOpen)
+                                                    if (shownWorkspaceGraphOpen)
                                                       nav.showGraph(
                                                         WORKSPACE_GRAPH,
                                                       );

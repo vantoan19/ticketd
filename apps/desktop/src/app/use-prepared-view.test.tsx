@@ -166,3 +166,88 @@ test("keeps the outgoing view visible while an incoming lazy view chunk loads, n
   );
   expect(brokenLoad).toHaveBeenCalledTimes(1);
 });
+
+test("a failed speculative idle prefetch does not poison the first real visit", async () => {
+  let attempt = 0;
+  const retryChunk = deferred<() => ReactElement>();
+  const Flaky = lazyView(() => {
+    attempt += 1;
+    if (attempt === 1)
+      return Promise.reject(new Error("transient network error"));
+    return retryChunk.promise;
+  });
+
+  await expect(Flaky.preload({ speculative: true })).rejects.toThrow(
+    "transient network error",
+  );
+  expect(Flaky.hasFailed()).toBe(false);
+  expect(Flaky.isLoaded()).toBe(false);
+
+  function Shell({ dest }: { dest: "tickets" | "flaky" }) {
+    const shown = usePreparedView(dest, dest, (d) =>
+      d === "flaky" ? [Flaky] : [],
+    );
+    return <main>{shown === "tickets" ? <p>Tickets pane</p> : <Flaky />}</main>;
+  }
+
+  const { rerender } = render(
+    <StrictMode>
+      <Shell dest="tickets" />
+    </StrictMode>,
+  );
+  rerender(
+    <StrictMode>
+      <Shell dest="flaky" />
+    </StrictMode>,
+  );
+  // Outgoing pane stays visible while real visit retries loading.
+  expect(screen.getByText("Tickets pane")).toBeTruthy();
+
+  await act(async () => {
+    retryChunk.resolve(() => <p>Flaky recovered</p>);
+    await Promise.resolve();
+  });
+  expect(await screen.findByText("Flaky recovered")).toBeTruthy();
+  expect(attempt).toBe(2);
+});
+
+test("real navigation joining an in-flight speculative prefetch latches failure without retrying", async () => {
+  const chunk = deferred<() => ReactElement>();
+  const load = vi.fn(() => chunk.promise);
+  const View = lazyView(load);
+
+  // Start speculative idle prefetch (still in flight).
+  const specPromise = View.preload({ speculative: true }).catch(() => {});
+
+  function Shell({ dest }: { dest: "tickets" | "view" }) {
+    const shown = usePreparedView(dest, dest, (d) =>
+      d === "view" ? [View] : [],
+    );
+    return <main>{shown === "tickets" ? <p>Tickets pane</p> : <View />}</main>;
+  }
+
+  const { rerender } = render(
+    <StrictMode>
+      <Shell dest="tickets" />
+    </StrictMode>,
+  );
+  // User navigates while speculative prefetch is in flight.
+  rerender(
+    <StrictMode>
+      <Shell dest="view" />
+    </StrictMode>,
+  );
+  expect(screen.getByText("Tickets pane")).toBeTruthy();
+
+  await act(async () => {
+    chunk.reject(new Error("network down"));
+    await specPromise;
+    await Promise.resolve();
+  });
+
+  expect(View.hasFailed()).toBe(true);
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Couldn't load this view",
+  );
+  expect(load).toHaveBeenCalledTimes(1);
+});

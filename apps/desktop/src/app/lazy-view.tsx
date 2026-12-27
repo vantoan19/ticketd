@@ -22,9 +22,9 @@ export async function preloadAllLazyViews(): Promise<void> {
 }
 
 export type PreloadableView = {
-  preload: () => Promise<void>;
+  preload: (options?: { speculative?: boolean }) => Promise<void>;
   isLoaded: () => boolean;
-  hasFailed?: () => boolean;
+  hasFailed: () => boolean;
 };
 
 /**
@@ -39,36 +39,55 @@ export function lazyView<P extends object>(
   let loaded: ComponentType<P> | undefined;
   let failed: { error: unknown } | undefined;
   let inFlight: Promise<void> | undefined;
-  const preload = () => {
+  let inFlightSpeculative = false;
+  const preload = (options?: { speculative?: boolean }) => {
+    const speculative = Boolean(options?.speculative);
     if (loaded) return Promise.resolve();
+    if (speculative && failed) return Promise.resolve();
     if (!inFlight) {
-      failed = undefined;
+      if (!speculative) failed = undefined;
+      inFlightSpeculative = speculative;
       inFlight = load()
         .then((view) => {
           loaded = view;
           failed = undefined;
-        })
-        .catch((error) => {
-          failed = { error };
           inFlight = undefined;
+          inFlightSpeculative = false;
+        })
+        .catch((error: unknown) => {
+          const wasSpeculative = inFlightSpeculative;
+          inFlight = undefined;
+          inFlightSpeculative = false;
+          if (!wasSpeculative) {
+            failed = {
+              error:
+                error === undefined ? new Error("Failed to load view") : error,
+            };
+          }
           throw error;
         });
+    } else if (!speculative) {
+      inFlightSpeculative = false;
     }
     return inFlight;
   };
-  registeredPreloads.push(preload);
+  registeredPreloads.push(() => preload());
   const Pending = lazy(async () => {
     await preload();
     return { default: loaded as ComponentType<P> };
   });
-  function FailedView(): never {
-    throw failed?.error;
-  }
   function LazyView(props: P) {
     // Chosen once: changing the component type later would reset the view.
-    const [View] = useState<ComponentType<P>>(
-      () => loaded ?? (failed ? FailedView : Pending),
-    );
+    const [View] = useState<ComponentType<P>>(() => {
+      if (loaded) return loaded;
+      if (failed) {
+        const failureError = failed.error;
+        return function FailedView(): never {
+          throw failureError;
+        };
+      }
+      return Pending;
+    });
     return (
       <LoadFailure>
         <Suspense fallback={Fallback ? <Fallback {...props} /> : null}>
