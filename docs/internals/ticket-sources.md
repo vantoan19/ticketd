@@ -14,6 +14,15 @@ From the inside out under `crates/ticketd-core/src/source/`:
 - **Configured storage (`configured_storage.rs`):** Refresh and publication resolve their connection, public ID, refresh observations, and recovery bindings here. Saved connections and the repository integration retain their existing tables and credentials.
 - **Workflows (`tracking.rs`, `publication.rs`, `takeover.rs`, `conversation.rs`, `freshness.rs`, `connect_source.rs`):** `Workspace` methods that always finish network I/O through the engine first, then apply results in one short write transaction that re-reads ownership and connection rules under the write lock.
 
+Registration changes take effect when the device registry atomically replaces
+or removes the approved record. The host keys sessions by connection and
+approval, so an older Engine cannot start the previous program or interrupt
+its replacement. Hosts check approval before admitting calls and poll for
+changes while they own running children. Registration changes wait for local
+exit confirmation outside the approval lock. Local result acceptance can use
+the same approval under a shared registry lock acquired before the Workspace
+write lock. Installation probes and shutdown waits use neither the approval lock nor the Workspace write lock.
+
 ## Identity, authority, and provenance
 
 - **Three separate tables per imported ticket:** `external_identities` (provider + stable opaque ID + last-observed repository provenance; Enterprise sites qualify IDs with web host and nondefault port), `external_ownership` (`external` = read-only title/body/closure vs `local` = ticketd-owned), and `source_sync` (last observed state category, timestamps, failure streak).

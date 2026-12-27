@@ -2,8 +2,10 @@
 
 use std::{
     io::Read,
-    net::{Ipv4Addr, TcpListener},
-    path::Path,
+    net::{Ipv4Addr, TcpListener, TcpStream},
+    ops::ControlFlow,
+    path::{Path, PathBuf},
+    process::Command,
     thread,
     time::{Duration, Instant},
 };
@@ -14,7 +16,10 @@ use crate::source::conformance::{
     self, ClosureProbes, CommentProbe, Driver, Fixture, PublishFailure,
 };
 
-use super::{host::Limits, *};
+use super::{
+    host::{Close, Limits},
+    *,
+};
 
 #[test]
 fn the_published_schema_matches_the_source_contract() {
@@ -37,6 +42,7 @@ fn fixture_connector(host: Arc<Host>, connection: &str) -> ProcessConnector {
     ProcessConnector {
         description: hello.description.clone().unwrap(),
         definition: Definition {
+            approval: None,
             launch,
             cached: Some(Arc::new(hello)),
         },
@@ -345,7 +351,7 @@ async fn a_deadline_before_writing_is_a_definite_no_send() {
     let mut command = Command::new("node");
     command.args(["--eval", "process.stdin.resume()"]);
     let mut child = Process::spawn(command, Default::default(), None).unwrap();
-    let (_closing, mut closed) = watch::channel(false);
+    let (_closing, mut closed) = watch::channel(Close::Open);
     let result = child
         .exchange(
             1,
@@ -756,6 +762,7 @@ fn three_handshake_timeouts_latch_off_the_extension_until_retry() {
         let connector = ProcessConnector {
             description: hello.description.clone().unwrap(),
             definition: Definition {
+                approval: None,
                 launch: launch.clone(),
                 cached: Some(hello.clone()),
             },
@@ -853,6 +860,249 @@ fn an_exited_leader_is_unavailable_and_its_descendant_is_stopped() {
         }
         Err(error) => panic!("the descendant's socket did not close: {error}"),
     }
+}
+
+fn fixture_listener() -> TcpListener {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    listener
+}
+
+fn fixture_socket(listener: &TcpListener, timeout: Duration) -> TcpStream {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                stream.set_nonblocking(false).unwrap();
+                stream.set_read_timeout(Some(timeout)).unwrap();
+                let mut ready = [0; 5];
+                stream.read_exact(&mut ready).unwrap();
+                assert_eq!(&ready, b"ready");
+                return stream;
+            }
+            Err(error)
+                if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+            {
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => panic!("the source fixture did not connect: {error}"),
+        }
+    }
+}
+
+fn package_for(folder: &Path, provider: &str) {
+    std::fs::create_dir(folder).unwrap();
+    for name in ["driver.mjs", "ticketd-source.json"] {
+        let file = std::fs::read_to_string(fixture_folder().join(name)).unwrap();
+        std::fs::write(folder.join(name), file.replace("scripted", provider)).unwrap();
+    }
+}
+
+fn install_fixture(registry: &ExtensionRegistry, package: &Path) {
+    registry
+        .add(registry.prepare_add(package).unwrap())
+        .unwrap();
+}
+
+#[test]
+fn removing_an_extension_closes_both_saved_connections_and_keeps_the_other_provider_warm() {
+    let scratch = tempfile::tempdir().unwrap();
+    let registry = ExtensionRegistry::new(scratch.path().join("extensions"));
+    let first_package = scratch.path().join("a");
+    let other_package = scratch.path().join("z");
+    package_for(&first_package, "retiring");
+    package_for(&other_package, "neighbor");
+    install_fixture(&registry, &first_package);
+    install_fixture(&registry, &other_package);
+
+    let engine = registry.engine().unwrap();
+    let database = scratch.path().join("workspace.sqlite3");
+    let mut workspace = crate::Workspace::open(&database).unwrap();
+    let config = configuration("session");
+    for provider in ["retiring", "retiring", "neighbor"] {
+        workspace
+            .add_source_connection(&engine, provider, None, None, &config)
+            .unwrap();
+    }
+    let saved = workspace.saved_sources().unwrap();
+    let mut streams = Vec::new();
+    let account = |provider: &str, id: &str, raw: &ConfigValues| {
+        engine
+            .for_connection(provider, id, raw)
+            .check_connection(provider, raw)
+    };
+    let mut neighbor = None;
+    for connection in &saved {
+        if connection.provider == "neighbor" {
+            neighbor = Some((
+                connection.id.clone(),
+                account("neighbor", &connection.id, &config)
+                    .unwrap()
+                    .account,
+            ));
+        } else {
+            let listener = fixture_listener();
+            let mut lifetime = configuration("lifetime");
+            lifetime.insert(
+                "port".into(),
+                listener.local_addr().unwrap().port().to_string().into(),
+            );
+            account("retiring", &connection.id, &lifetime).unwrap();
+            streams.push(fixture_socket(&listener, Duration::from_secs(2)));
+        }
+    }
+
+    registry.remove("retiring").unwrap();
+
+    assert_eq!(streams.len(), 2);
+    for mut stream in streams {
+        assert_eq!(
+            stream.read(&mut [0]).unwrap(),
+            0,
+            "removed child still owns its socket"
+        );
+    }
+    let (id, original) = neighbor.unwrap();
+    assert_eq!(account("neighbor", &id, &config).unwrap().account, original);
+    assert!(
+        account("retiring", "retiring", &config)
+            .unwrap_err()
+            .to_string()
+            .contains("removed or replaced")
+    );
+    drop(workspace);
+    let reopened = crate::Workspace::open(&database)
+        .unwrap()
+        .saved_sources()
+        .unwrap();
+    assert_eq!(
+        reopened.iter().map(|s| &s.id).collect::<Vec<_>>(),
+        saved.iter().map(|s| &s.id).collect::<Vec<_>>(),
+    );
+}
+
+#[test]
+fn removal_reports_unconfirmed_exit_if_the_shutdown_deadline_elapses() {
+    let scratch = tempfile::tempdir().unwrap();
+    let registry = ExtensionRegistry::new(scratch.path().join("extensions"));
+    install_fixture(&registry, &fixture_folder());
+    let listener = fixture_listener();
+    let mut config = configuration("lifetime");
+    config.insert(
+        "port".into(),
+        listener.local_addr().unwrap().port().to_string().into(),
+    );
+    let engine = registry
+        .engine()
+        .unwrap()
+        .for_connection("scripted", "scripted", &config);
+    engine.check_connection("scripted", &config).unwrap();
+    let mut child = fixture_socket(&listener, Duration::from_secs(2));
+    registry.set_host_limits(Limits {
+        retire: Duration::ZERO,
+        ..Limits::default()
+    });
+
+    let error = registry.remove("scripted").unwrap_err();
+
+    assert!(error.to_string().contains("could not confirm"), "{error}");
+    assert!(registry.list().unwrap().is_empty());
+    assert!(engine.check_connection("scripted", &config).is_err());
+    assert_eq!(child.read(&mut [0]).unwrap(), 0);
+}
+
+// Invoked explicitly with disposable paths by the replacement test.
+#[test]
+#[ignore = "subprocess entry point for the registry replacement test"]
+fn replace_extension_in_another_process() {
+    let Some(registry) = std::env::var_os("TICKETD_TEST_RETIRE_REGISTRY") else {
+        return;
+    };
+    let package = std::env::var_os("TICKETD_TEST_RETIRE_PACKAGE").unwrap();
+    install_fixture(
+        &ExtensionRegistry::new(PathBuf::from(registry)),
+        Path::new(&package),
+    );
+}
+
+#[test]
+fn replacement_in_another_process_retires_running_calls_without_displacing_the_new_program() {
+    let scratch = tempfile::tempdir().unwrap();
+    let folder = scratch.path().join("extensions");
+    let registry = ExtensionRegistry::new(folder.clone());
+    let old_package = scratch.path().join("old");
+    let new_package = scratch.path().join("new");
+    package_for(&old_package, "scripted");
+    package_for(&new_package, "scripted");
+    install_fixture(&registry, &old_package);
+
+    let engine = registry.engine().unwrap();
+    let listener = fixture_listener();
+    thread::scope(|scope| {
+        let tasks: Vec<_> = ["retire_cooperative", "retire_ignore"]
+            .into_iter()
+            .map(|mode| {
+                let mut config = configuration(mode);
+                config.insert(
+                    "port".into(),
+                    listener.local_addr().unwrap().port().to_string().into(),
+                );
+                let old = engine.for_connection("scripted", mode, &config);
+                scope.spawn(move || {
+                    old.discover("scripted", &config, |_| ControlFlow::Continue(()))
+                        .unwrap_err()
+                })
+            })
+            .collect();
+        let first = fixture_socket(&listener, Duration::from_secs(6));
+        let second = fixture_socket(&listener, Duration::from_secs(6));
+        let command = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "source::extension::tests::replace_extension_in_another_process",
+            ])
+            .env("TICKETD_TEST_RETIRE_REGISTRY", &folder)
+            .env("TICKETD_TEST_RETIRE_PACKAGE", &new_package)
+            .output()
+            .unwrap();
+        assert!(
+            command.status.success(),
+            "{}",
+            String::from_utf8_lossy(&command.stdout)
+        );
+
+        // Observe the old workers through their pipes before reloading the registry.
+        let mut observed = Vec::new();
+        for mut socket in [first, second] {
+            let mut signal = String::new();
+            if let Err(error) = socket.read_to_string(&mut signal) {
+                assert!(
+                    cfg!(windows) && error.kind() == std::io::ErrorKind::ConnectionReset,
+                    "the old child did not close its socket: {error}"
+                );
+            }
+            observed.push(signal);
+        }
+        observed.sort();
+        assert_eq!(observed, ["cancel ignored\n", "cancel received\n"]);
+        for task in tasks {
+            let error = task.join().unwrap();
+            assert!(error.to_string().contains("removed or replaced"), "{error}");
+        }
+    });
+
+    let config = configuration("session");
+    let account = |engine: &crate::source::Engine| {
+        engine
+            .for_connection("scripted", "retire_cooperative", &config)
+            .check_connection("scripted", &config)
+    };
+    let current = registry.engine().unwrap();
+    let new_child = account(&current).unwrap().account;
+    let error = account(&engine).unwrap_err();
+    assert!(error.to_string().contains("removed or replaced"), "{error}");
+    assert_eq!(account(&current).unwrap().account, new_child);
 }
 
 #[test]
