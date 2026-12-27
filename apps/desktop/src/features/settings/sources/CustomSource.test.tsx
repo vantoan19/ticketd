@@ -409,9 +409,17 @@ test("an unconfirmed shutdown after replacement refreshes the catalog without of
   );
 
   const warning = await screen.findByRole("alert");
+  expect(warning.textContent).toContain("Source replaced.");
+  expect(warning.textContent).toContain("Connections and Tickets kept.");
+  expect(warning.textContent).toContain(
+    "The old program may still be running.",
+  );
   expect(warning.textContent).toContain("Quit and restart ticketd");
   expect(readCatalog).toHaveBeenCalled();
   expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText("shutdown deadline elapsed")).toBeNull();
+  fireEvent.click(within(warning).getByRole("button", { name: "Details" }));
+  expect(screen.getByText("shutdown deadline elapsed")).toBeTruthy();
   expect(sourcesClient.addExtension).toHaveBeenCalledOnce();
 });
 
@@ -460,10 +468,18 @@ test("an unconfirmed shutdown after removal refreshes the catalog and directs th
   );
 
   const warning = await screen.findByRole("alert");
+  expect(warning.textContent).toContain("Source removed.");
+  expect(warning.textContent).toContain("Connections and Tickets kept.");
+  expect(warning.textContent).toContain(
+    "The old program may still be running.",
+  );
   expect(warning.textContent).toContain("Quit and restart ticketd");
   expect(readCatalog).toHaveBeenCalled();
   await waitFor(() => expect(onBack).toHaveBeenCalled());
   expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText("shutdown deadline elapsed")).toBeNull();
+  fireEvent.click(within(warning).getByRole("button", { name: "Details" }));
+  expect(screen.getByText("shutdown deadline elapsed")).toBeTruthy();
   expect(sourcesClient.removeExtension).toHaveBeenCalledOnce();
   expect(warning.textContent).not.toContain("shutdown deadline elapsed");
 });

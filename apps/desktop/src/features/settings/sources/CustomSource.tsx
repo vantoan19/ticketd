@@ -21,7 +21,7 @@ import {
   withArticle,
 } from "@/features/settings/sources/source-rows";
 import { useSourceActivity } from "@/features/tickets/source-activity";
-import { describeFailure } from "@/lib/api/describe-failure";
+import { recoverRegistrationChange } from "./registration-recovery";
 import {
   sourcesClient,
   type SavedSource,
@@ -64,12 +64,11 @@ export function ProgramSection({
     try {
       await sourcesClient.removeExtension(id);
     } catch (reason) {
-      const failure = describeFailure(reason, "remove this source");
-      if (failure.code !== "extension_registration_changed") {
-        setRemoved(failure.sentence);
+      const error = recoverRegistrationChange(reason, "remove", statusLine);
+      if (error) {
+        setRemoved(error);
         return;
       }
-      statusLine.show({ tone: "error", message: failure.sentence });
     }
     readCatalog?.();
     setRemoving(false);

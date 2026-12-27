@@ -73,3 +73,35 @@ export const Undo: Story = {
   ],
 };
 export const Retry: Story = { args: { fail: true } };
+
+function RecoveryReport() {
+  const line = useStatusLine();
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      onClick={() =>
+        line.show({
+          tone: "error",
+          wrap: true,
+          message:
+            "Source replaced. Connections and Tickets kept. Quit and restart ticketd. The old program may still be running.",
+          details: "Synthetic shutdown deadline elapsed",
+        })
+      }
+    >
+      Show recovery
+    </Button>
+  );
+}
+
+export const Recovery: Story = {
+  render: () => (
+    <div className="relative min-h-40 w-xs max-w-full">
+      <StatusLineRegion inside>
+        <RecoveryReport />
+      </StatusLineRegion>
+    </div>
+  ),
+  tags: ["canonical", "manifest", "intent-recovery", "intent-details"],
+};

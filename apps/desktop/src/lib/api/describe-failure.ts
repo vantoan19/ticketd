@@ -252,3 +252,18 @@ export function failureText(reason: unknown, action: string): string {
   const { title, sentence } = describeFailure(reason, action);
   return `${title}. ${sentence}`;
 }
+
+/** Report a retired refresh without offering to replay it under the old approval. */
+export function describeSourceRefreshFailure(
+  reason: unknown,
+  action: string,
+): FailureDescription {
+  const failure = describeFailure(reason, action);
+  if (failure.code !== "extension_approval_retired") return failure;
+  return {
+    ...failure,
+    sentence:
+      "This source was removed or replaced. Changes from the old program were discarded. Use the current program or add the source again.",
+    action: null,
+  };
+}

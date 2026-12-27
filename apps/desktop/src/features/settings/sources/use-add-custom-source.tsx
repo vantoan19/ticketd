@@ -12,6 +12,7 @@ import {
   type ExtensionConsent,
 } from "@/lib/api/sources";
 import { workspaceClient } from "@/lib/api/workspace";
+import { recoverRegistrationChange } from "./registration-recovery";
 
 /** The refusals the core words itself, because they say what to fix in the folder. */
 const REFUSALS: readonly string[] = [
@@ -92,12 +93,11 @@ export function useAddCustomSource({
     try {
       id = (await sourcesClient.addExtension(current.token)).id;
     } catch (reason) {
-      const failure = describeFailure(reason, "add this source");
-      if (failure.code !== "extension_registration_changed") {
-        setFailure(failure.sentence);
+      const error = recoverRegistrationChange(reason, "add", statusLine);
+      if (error) {
+        setFailure(error);
         return;
       }
-      statusLine.show({ tone: "error", message: failure.sentence });
       id = current.extension.id;
     } finally {
       setAdding(false);

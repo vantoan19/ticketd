@@ -12,6 +12,7 @@ import { useSourceActivity } from "@/features/tickets/source-activity";
 import { ago } from "@/features/tickets/ticket-source";
 import {
   describeFailure,
+  describeSourceRefreshFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { workspaceClient } from "@/lib/api/workspace";
@@ -101,8 +102,12 @@ export function useSourceSyncRows(): SyncStatusRow[] {
     const verifiedSinceFailure = !!verified && authFailure;
     const error = verifiedSinceFailure ? null : lastError;
     const signedOut = authFailure && !verifiedSinceFailure;
+    const lifecycleFailure =
+      error?.code === "extension_approval_retired" ||
+      error?.code === "extension_shutdown_unconfirmed";
     const offline =
-      !online || error?.code === "network" || error?.code === "offline";
+      !lifecycleFailure &&
+      (!online || error?.code === "network" || error?.code === "offline");
     const openSettings = () => activity.openSettings(id);
     const canRefresh =
       !signedOut && !unavailable && !!activity.connectionRefreshes;
@@ -201,7 +206,7 @@ export function useSourceSyncRows(): SyncStatusRow[] {
     const refreshFailure =
       state && !signedOut
         ? error
-          ? describeFailure(
+          ? describeSourceRefreshFailure(
               { ...error, ...(offline && { code: "offline" }) },
               `refresh ${name}`,
             )
