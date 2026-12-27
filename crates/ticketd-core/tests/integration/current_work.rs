@@ -383,6 +383,69 @@ fn update_details_and_trash_follow_the_browsing_rules() {
 }
 
 #[test]
+fn keeping_a_plan_update_detail_preserves_its_group_and_finished_pages() {
+    let (dir, mut workspace) = open_workspace();
+    let plan = workspace.create_plan("Checkout").unwrap();
+    let spec = document(&mut workspace, "Spec");
+    workspace.set_plan_spec(&plan.id, Some(&spec)).unwrap();
+    tick();
+    let detail = workspace
+        .add_plan_update(&plan.id, "Investigation", None, Some("Details"), None)
+        .unwrap()
+        .supporting_document_id
+        .unwrap();
+    workspace
+        .set_plan_document(&plan.id, &detail, true)
+        .unwrap();
+
+    let group_headings = |workspace: &Workspace, include_support| {
+        let work = workspace.current_work(include_support).unwrap();
+        let group = group(&work, "Checkout");
+        assert_eq!(group.plan.as_ref().unwrap().id, plan.id);
+        headings(group)
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(group_headings(&workspace, false), ["Spec"]);
+    assert_eq!(group_headings(&workspace, true), ["Spec", "Investigation"]);
+    assert_eq!(
+        workspace.documents_by_title_page(1, 0, false).unwrap()[0].id,
+        spec
+    );
+    assert_eq!(
+        workspace.documents_by_title_page(1, 0, true).unwrap()[0].id,
+        detail
+    );
+    workspace.keep_document(&detail).unwrap();
+    assert_eq!(group_headings(&workspace, false), ["Spec", "Investigation"]);
+    workspace.change_plan(&plan.id, None, Some(true)).unwrap();
+
+    let finished = |workspace: &Workspace, count| {
+        let work = workspace.current_work(false).unwrap();
+        assert!(work.groups.is_empty());
+        assert_eq!(
+            (work.finished, work.unlinked, work.trashed),
+            (count, 0, 2 - count)
+        );
+        let pages = (0..=count)
+            .flat_map(|offset| workspace.finished_documents_page(1, offset, false).unwrap())
+            .map(|row| row.id)
+            .collect::<Vec<_>>();
+        assert_eq!(pages.len(), count as usize);
+        pages
+    };
+    assert_eq!(finished(&workspace, 2), [detail.as_str(), spec.as_str()]);
+    workspace.set_document_trashed(&detail, true).unwrap();
+    drop(workspace);
+
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    assert_eq!(finished(&workspace, 1), [spec.as_str()]);
+    workspace.set_document_trashed(&detail, false).unwrap();
+    assert_eq!(finished(&workspace, 2), [detail.as_str(), spec.as_str()]);
+}
+
+#[test]
 fn recent_can_be_sorted_by_title() {
     let (_dir, mut workspace) = open_workspace();
     document(&mut workspace, "banana");

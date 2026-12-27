@@ -281,8 +281,11 @@ macro_rules! document_visibility {
     (@origin) => {
         "COALESCE(d.originating_activity_id, d.originating_plan_update_id)"
     };
+    (@kept_for_visibility) => {
+        "d.kept"
+    };
     (ordinary_detail) => {
-        "d.kept = 1"
+        concat!($crate::documents::document_visibility!(@kept_for_visibility), " = 1")
     };
     (ordinary) => {
         concat!(
@@ -294,7 +297,13 @@ macro_rules! document_visibility {
         )
     };
     (hidden) => {
-        concat!("(", $crate::documents::document_visibility!(@origin), " IS NOT NULL AND NOT d.kept)")
+        concat!(
+            "(",
+            $crate::documents::document_visibility!(has_origin),
+            " AND NOT ",
+            $crate::documents::document_visibility!(@kept_for_visibility),
+            ")"
+        )
     };
     (has_origin) => {
         concat!($crate::documents::document_visibility!(@origin), " IS NOT NULL")
