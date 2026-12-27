@@ -274,10 +274,7 @@ fn turn(host: &mut Workspace, chat: &Chat, id: &str, during: impl FnOnce()) {
 }
 
 fn run(workspace: &mut Workspace, json: serde_json::Value) -> Vec<BoardOperationResult> {
-    match workspace
-        .write_from_cli(None, request(json, None))
-        .unwrap()
-    {
+    match workspace.write_from_cli(None, request(json, None)).unwrap() {
         WriteResult::BoardBatch(results) => results,
         other => panic!("not a board batch: {other:?}"),
     }
@@ -305,7 +302,10 @@ fn a_rewrite_of_a_note_that_changed_goes_beside_it_once() {
     let [mine, theirs] = notes.as_slice() else {
         panic!("not two notes: {notes:?}")
     };
-    assert_eq!((mine.body.as_str(), &mine.author), ("Ask for 300 sheets", &None));
+    assert_eq!(
+        (mine.body.as_str(), &mine.author),
+        ("Ask for 300 sheets", &None)
+    );
     assert_eq!(mine.connects, std::slice::from_ref(&theirs.id));
     assert_eq!(
         (theirs.body.as_str(), theirs.author.as_deref()),
@@ -314,7 +314,10 @@ fn a_rewrite_of_a_note_that_changed_goes_beside_it_once() {
     assert_eq!(theirs.tags, ["paper"]);
     assert_eq!(results[0].notes[0].id, theirs.id);
     let notice = results[0].notice.as_deref().unwrap();
-    assert!(notice.contains(&note.id) && notice.contains("beside"), "{notice}");
+    assert!(
+        notice.contains(&note.id) && notice.contains("beside"),
+        "{notice}"
+    );
 }
 
 #[test]
@@ -340,7 +343,10 @@ fn an_agent_says_what_it_rewrote_and_a_persons_edit_takes_its_name_off() {
     let two = command
         .change_notes(vec![change("Blunter", Some("Draft"))])
         .unwrap();
-    assert_eq!((two[0].body.as_str(), two[1].body.as_str()), ("Sharper", "Blunter"));
+    assert_eq!(
+        (two[0].body.as_str(), two[1].body.as_str()),
+        ("Sharper", "Blunter")
+    );
 
     // Moving it keeps the name; the person's words do not.
     let moved = host
@@ -353,7 +359,10 @@ fn an_agent_says_what_it_rewrote_and_a_persons_edit_takes_its_name_off() {
     assert_eq!(moved[0].author.as_deref(), Some("codex"));
     let mine = host.change_notes(vec![change("My words", None)]).unwrap();
     assert_eq!(mine[0].author, None);
-    assert_eq!(host.note_chats(&note.id).unwrap(), std::slice::from_ref(&chat.id));
+    assert_eq!(
+        host.note_chats(&note.id).unwrap(),
+        std::slice::from_ref(&chat.id)
+    );
     // Undo gives the text back with its name.
     let back = host
         .change_notes(vec![NoteChange {
@@ -373,9 +382,13 @@ fn an_agents_rewrite_under_the_persons_editor_leaves_their_text_in_place() {
     let mut host = workspace(&directory);
     let note = host.create_note("Draft").unwrap();
     let mut agent = workspace(&directory);
-    run_as(&mut agent, "codex", serde_json::json!([
-        {"operation": "change", "note": note.id, "body": "Sharper", "was": "Draft"},
-    ]));
+    run_as(
+        &mut agent,
+        "codex",
+        serde_json::json!([
+            {"operation": "change", "note": note.id, "body": "Sharper", "was": "Draft"},
+        ]),
+    );
     let saved = host
         .change_notes(vec![NoteChange {
             id: note.id.clone(),
@@ -408,23 +421,35 @@ fn a_turn_says_what_it_added_and_rewrote_on_each_board_after_a_restart() {
     let (chat, mut command) = chat(&directory, &mut host);
     let mut ids = Vec::new();
     turn(&mut host, &chat, "one", || {
-        let added = run(&mut command, serde_json::json!([
-            {"operation": "add", "board": SCRATCHPAD_BOARD_ID, "body": "A"},
-            {"operation": "add", "board": SCRATCHPAD_BOARD_ID, "body": "B"},
-        ]));
+        let added = run(
+            &mut command,
+            serde_json::json!([
+                {"operation": "add", "board": SCRATCHPAD_BOARD_ID, "body": "A"},
+                {"operation": "add", "board": SCRATCHPAD_BOARD_ID, "body": "B"},
+            ]),
+        );
         ids.extend(added.iter().map(|result| result.notes[0].id.clone()));
         // Rewritten in the turn that added it: only added.
-        run(&mut command, serde_json::json!([
-            {"operation": "change", "note": ids[0], "body": "A again", "was": "A"},
-        ]));
+        run(
+            &mut command,
+            serde_json::json!([
+                {"operation": "change", "note": ids[0], "body": "A again", "was": "A"},
+            ]),
+        );
         for (body, was) in [("Short", "Long words"), ("Shorter", "Short")] {
-            run(&mut command, serde_json::json!([
-                {"operation": "change", "note": note.id, "body": body, "was": was},
-            ]));
+            run(
+                &mut command,
+                serde_json::json!([
+                    {"operation": "change", "note": note.id, "body": body, "was": was},
+                ]),
+            );
         }
-        let kept = run(&mut command, serde_json::json!([
-            {"operation": "change", "note": edited.id, "body": "Mine", "was": "Before"},
-        ]));
+        let kept = run(
+            &mut command,
+            serde_json::json!([
+                {"operation": "change", "note": edited.id, "body": "Mine", "was": "Before"},
+            ]),
+        );
         ids.push(kept[0].notes[0].id.clone());
     });
     turn(&mut host, &chat, "two", || {});
@@ -452,16 +477,23 @@ fn a_turn_says_what_it_added_and_rewrote_on_each_board_after_a_restart() {
             },
         ]
     );
-    assert_eq!(reopened.chat_turn_agent_changes(&chat.id, "two").unwrap(), []);
+    assert_eq!(
+        reopened.chat_turn_agent_changes(&chat.id, "two").unwrap(),
+        []
+    );
 }
 
 #[test]
 fn a_notes_name_reaches_the_other_desktop_and_leaves_it_when_the_person_writes() {
     let mut devices = Devices::new(&["Desk A", "Desk B"]);
     let note = devices.workspaces[0].create_note("Draft").unwrap();
-    run_as(&mut devices.workspaces[0], "codex", serde_json::json!([
-        {"operation": "change", "note": note.id, "body": "Sharper", "was": "Draft"},
-    ]));
+    run_as(
+        &mut devices.workspaces[0],
+        "codex",
+        serde_json::json!([
+            {"operation": "change", "note": note.id, "body": "Sharper", "was": "Draft"},
+        ]),
+    );
     let both = |devices: &mut Devices| {
         for device in [0, 1, 0, 1] {
             devices.sync(device);

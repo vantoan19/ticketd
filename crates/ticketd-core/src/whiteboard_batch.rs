@@ -313,8 +313,8 @@ impl Workspace {
                     group,
                     ..Default::default()
                 };
-                let changed = apply(&self.connection, &change, writer).map_err(|error| {
-                    match error {
+                let changed =
+                    apply(&self.connection, &change, writer).map_err(|error| match error {
                         Error::NoteChanged => Error::BatchNamed {
                             message: format!(
                                 "this note changed since the text the edit was based on. Read it \
@@ -324,8 +324,7 @@ impl Workspace {
                             source: Box::new(Error::NoteChanged),
                         },
                         other => other,
-                    }
-                })?;
+                    })?;
                 match changed.beside {
                     Some(beside) => BoardOperationResult {
                         notice: Some(format!(

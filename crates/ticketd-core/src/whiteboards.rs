@@ -510,7 +510,12 @@ fn put_beside(
         None,
         (&note.tags, Some(&note.id)),
     )?;
-    set_mark(tx, &made.id, mark.author.as_deref(), mark.chat_id.as_deref())?;
+    set_mark(
+        tx,
+        &made.id,
+        mark.author.as_deref(),
+        mark.chat_id.as_deref(),
+    )?;
     crate::whiteboard_arrangement::set_connector(tx, &note.id, &made.id, true)?;
     if let Some(chat_id) = chat_id {
         crate::chats::record_note_write(
@@ -1112,7 +1117,13 @@ pub(crate) fn apply(
                         author: Some(writer.harness.clone()),
                         chat_id: writer.chat_id.clone(),
                     };
-                    beside = Some(put_beside(tx, &note, new, &mark, writer.chat_id.as_deref())?);
+                    beside = Some(put_beside(
+                        tx,
+                        &note,
+                        new,
+                        &mark,
+                        writer.chat_id.as_deref(),
+                    )?);
                 }
                 body = None;
             }
@@ -1167,7 +1178,12 @@ pub(crate) fn apply(
             }
         }
         (None, Some(_)) => match &change.mark {
-            Some(mark) => set_mark(tx, &note.id, mark.author.as_deref(), mark.chat_id.as_deref())?,
+            Some(mark) => set_mark(
+                tx,
+                &note.id,
+                mark.author.as_deref(),
+                mark.chat_id.as_deref(),
+            )?,
             None => {
                 tx.execute("UPDATE notes SET author = NULL WHERE id = ?1", [&note.id])?;
             }

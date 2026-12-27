@@ -231,7 +231,9 @@ fn an_agents_stale_rewrite_goes_beside_the_note_and_says_so() {
         &["board", "add", SCRATCHPAD_BOARD_ID, "--body", "Mine now"],
     );
     let note = added["notes"][0]["id"].as_str().unwrap();
-    let change = ["board", "change", note, "--body", "Theirs", "--agent", "codex"];
+    let change = [
+        "board", "change", note, "--body", "Theirs", "--agent", "codex",
+    ];
     let blind = command(&path, &change).output().unwrap();
     assert_eq!(blind.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&blind.stderr).contains("--was-file"));
@@ -240,6 +242,9 @@ fn an_agents_stale_rewrite_goes_beside_the_note_and_says_so() {
     stale.extend(["--was", "Mine then"]);
     let said = run(&path, &stale);
     assert_ne!(said["notes"][0]["id"], note);
-    assert!(said["notice"].as_str().unwrap().contains("beside"), "{said}");
+    assert!(
+        said["notice"].as_str().unwrap().contains("beside"),
+        "{said}"
+    );
     assert_eq!(run(&path, &["board", "note", note])["body"], "Mine now");
 }

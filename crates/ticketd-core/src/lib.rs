@@ -133,8 +133,8 @@ pub use whiteboard_find::{
 };
 pub use whiteboard_trash::Trashed;
 pub use whiteboards::{
-    Board, BoardPreview, NOTE_WIDTH, NewNote, Note, NoteChange, NoteMark, NoteSource, Place, PreviewNote,
-    SCRATCHPAD_BOARD_ID,
+    Board, BoardPreview, NOTE_WIDTH, NewNote, Note, NoteChange, NoteMark, NoteSource, Place,
+    PreviewNote, SCRATCHPAD_BOARD_ID,
 };
 mod duplicates;
 pub use duplicates::{
@@ -380,7 +380,7 @@ pub use chats::{
     AGENT_CHANGES_RECORD_NAME, AppliedChatObservations, BACKGROUND_TASK_OUTPUT_LIMIT,
     BACKGROUND_TASK_TEXT_LIMIT, BackgroundTaskKind, BackgroundTaskState, BackgroundTaskStopper,
     CHAT_AGENT_CHANGES_LIMIT, CHAT_CHANGE_TAIL, CHAT_EFFECTIVE_SETTINGS_LIMIT, CHAT_ID_VARIABLE,
-    CHAT_NOTICE_LIMIT, CHAT_RESET_TIME_MAX, CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAgentChange, RewrittenNote,
+    CHAT_NOTICE_LIMIT, CHAT_RESET_TIME_MAX, CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAgentChange,
     ChatAttachment, ChatAttachmentContent, ChatAttachmentPreview, ChatBackgroundTask,
     ChatBackgroundTaskRuns, ChatBranchTarget, ChatCatchUp, ChatChange, ChatContextRecord,
     ChatCreationReplay, ChatDelivery, ChatDeliveryDecision, ChatDiffHunk, ChatDiffLine,
@@ -397,7 +397,7 @@ pub use chats::{
     ChatTurnStarter, ChatTurnState, ChatWorkflowGuide, ChatWorkflowGuideStatus,
     ChatWorkflowGuideView, ChatWriteCredit, CliChatLinkResult, CliChatLinksResult, CodexAccount,
     FolderChat, NewBranchChat, NewChat, PreparedChatInput, ReviewHandoff, ReviewHandoffUnavailable,
-    SelectedChatFile, SubAgentLinkedTicket, TicketLinkedSubAgent, TicketWorkAction,
+    RewrittenNote, SelectedChatFile, SubAgentLinkedTicket, TicketLinkedSubAgent, TicketWorkAction,
     TicketWorkAttempt, TicketWorkReceipt, TicketWorkState, TicketWorkWorker, TicketWriteCredits,
     TicketWritingAgent, sub_agent_title,
 };
