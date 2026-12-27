@@ -603,23 +603,33 @@ export const sourcesClient = {
     provider: string,
     config: SourceConfig,
     connection?: string,
+    approvalRevision?: string,
   ) {
     return connectionSchema.parse(
       await structured(
         invoke("source_check_connection", {
           provider,
+          approvalRevision,
           config,
           ...(connection && { connection }),
         }),
       ),
     );
   },
-  async configurationSummary(provider: string, config: SourceConfig) {
+  async configurationSummary(
+    provider: string,
+    config: SourceConfig,
+    approvalRevision?: string,
+  ) {
     return z
       .array(summaryPartSchema)
       .parse(
         await structured(
-          invoke("source_configuration_summary", { provider, config }),
+          invoke("source_configuration_summary", {
+            provider,
+            approvalRevision,
+            config,
+          }),
         ),
       );
   },
@@ -629,11 +639,13 @@ export const sourcesClient = {
     query: string,
     config: SourceConfig,
     connection?: string,
+    approvalRevision?: string,
   ) {
     return z.array(choiceOptionSchema).parse(
       await structured(
         invoke("source_options", {
           provider,
+          approvalRevision,
           field,
           query,
           config,
@@ -679,11 +691,17 @@ export const sourcesClient = {
     );
   },
   /** Lists what discovery would match. Imports and saves nothing. */
-  async preview(provider: string, config: SourceConfig, connection?: string) {
+  async preview(
+    provider: string,
+    config: SourceConfig,
+    connection?: string,
+    approvalRevision?: string,
+  ) {
     return previewSchema.parse(
       await structured(
         invoke("source_preview", {
           provider,
+          approvalRevision,
           config,
           ...(connection && { connection }),
         }),
@@ -691,11 +709,17 @@ export const sourcesClient = {
     );
   },
   /** Validates, previews, and saves the discovery configuration. Imports nothing. */
-  async save(provider: string, config: SourceConfig, connection?: string) {
+  async save(
+    provider: string,
+    config: SourceConfig,
+    connection?: string,
+    approvalRevision?: string,
+  ) {
     return saveOutcomeSchema.parse(
       await structured(
         invoke("save_source", {
           provider,
+          approvalRevision,
           config,
           ...(connection && { connection }),
         }),
@@ -707,11 +731,13 @@ export const sourcesClient = {
     connection: string,
     name: string,
     config: SourceConfig,
+    approvalRevision?: string,
   ) {
     return saveOutcomeSchema.parse(
       await structured(
         invoke("add_source_connection", {
           provider,
+          approvalRevision,
           connection,
           name,
           config,

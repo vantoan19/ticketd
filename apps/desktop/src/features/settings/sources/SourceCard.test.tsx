@@ -517,6 +517,7 @@ test("preview lists matches, then Save turns discovery on without importing at o
     "github",
     { repositories: ["o/r"] },
     undefined,
+    undefined,
   );
 
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -524,6 +525,7 @@ test("preview lists matches, then Save turns discovery on without importing at o
   expect(sourcesClient.save).toHaveBeenCalledWith(
     "github",
     { repositories: ["o/r"] },
+    undefined,
     undefined,
   );
   expect(panelStatus()).toBe("Saved configuration");
@@ -703,6 +705,7 @@ test("conditional settings, advanced fields and setup links use the source schem
     "github",
     { repositories: ["o/r"] },
     undefined,
+    undefined,
   );
 });
 
@@ -746,6 +749,7 @@ test("dynamic suggestions come from the connector and can be picked", async () =
     "repositories",
     "",
     {},
+    undefined,
     undefined,
   );
   fireEvent.click(screen.getByRole("button", { name: "Add o/alpha" }));
@@ -1368,6 +1372,7 @@ test("the connector's readback follows draft changes and preserves emphasis", as
   expect(sourcesClient.configurationSummary).toHaveBeenLastCalledWith(
     "github",
     { repositories: ["o/r"] },
+    undefined,
   );
   await addLabel("bug");
   expect(
@@ -1376,6 +1381,7 @@ test("the connector's readback follows draft changes and preserves emphasis", as
   expect(sourcesClient.configurationSummary).toHaveBeenLastCalledWith(
     "github",
     { repositories: ["o/r"], labels: ["bug"] },
+    undefined,
   );
 });
 
@@ -2035,6 +2041,7 @@ test.each(["linked", "installed"] as const)(
       "desk-2",
       { board: "Inbox" },
       kind === "installed" ? "desk-2-2" : undefined,
+      "desk-approval",
     );
     fireEvent.click(
       screen.getByRole("button", {
@@ -2047,6 +2054,7 @@ test.each(["linked", "installed"] as const)(
         "desk-2-2",
         "Desk Next",
         { board: "Inbox" },
+        "desk-approval",
       ),
     );
     expect(sourcesClient.save).not.toHaveBeenCalled();
@@ -2101,6 +2109,7 @@ test.each(["linked", "installed"] as const)(
         "desk",
         { board: "Updated" },
         "desk-2",
+        undefined,
       ),
     );
 
@@ -2134,6 +2143,7 @@ test.each(["linked", "installed"] as const)(
         "desk-3",
         "Desk Third",
         { board: "Third" },
+        undefined,
       ),
     );
     expect(

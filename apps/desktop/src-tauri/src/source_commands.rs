@@ -356,12 +356,13 @@ fn create_source_repository_project(
 #[tauri::command]
 async fn source_check_connection(
     provider: String,
+    approval_revision: Option<String>,
     config: ticketd_core::source::ConfigValues,
     connection: Option<String>,
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<ticketd_core::source::ConnectionInfo, SourceFailure> {
     source_task(sources, move |registry| {
-        let engine = registry.engine()?;
+        let engine = registry.engine_for_approval(&provider, approval_revision.as_deref())?;
         let mut workspace = open_workspace()?;
         Ok(
             workspace.check_source_connection(
@@ -378,6 +379,7 @@ async fn source_check_connection(
 #[tauri::command]
 async fn source_options(
     provider: String,
+    approval_revision: Option<String>,
     field: String,
     query: String,
     config: ticketd_core::source::ConfigValues,
@@ -385,7 +387,7 @@ async fn source_options(
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<Vec<ticketd_core::source::ChoiceOption>, SourceFailure> {
     source_task(sources, move |registry| {
-        let engine = registry.engine()?;
+        let engine = registry.engine_for_approval(&provider, approval_revision.as_deref())?;
         let workspace = open_workspace()?;
         Ok(workspace.source_options(
             &engine,
@@ -402,23 +404,25 @@ async fn source_options(
 #[tauri::command]
 fn source_configuration_summary(
     provider: String,
+    approval_revision: Option<String>,
     config: ticketd_core::source::ConfigValues,
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<Vec<ticketd_core::source::SummaryPart>, SourceFailure> {
     Ok(sources
-        .engine()?
+        .engine_for_approval(&provider, approval_revision.as_deref())?
         .configuration_summary(&provider, &config)?)
 }
 
 #[tauri::command]
 async fn source_preview(
     provider: String,
+    approval_revision: Option<String>,
     config: ticketd_core::source::ConfigValues,
     connection: Option<String>,
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<ticketd_core::source::DiscoveryPreview, SourceFailure> {
     source_task(sources, move |registry| {
-        let engine = registry.engine()?;
+        let engine = registry.engine_for_approval(&provider, approval_revision.as_deref())?;
         let workspace = open_workspace()?;
         Ok(workspace.preview_source(&engine, &provider, connection.as_deref(), &config)?)
     })
@@ -428,6 +432,7 @@ async fn source_preview(
 #[tauri::command]
 async fn save_source(
     provider: String,
+    approval_revision: Option<String>,
     config: ticketd_core::source::ConfigValues,
     connection: Option<String>,
     sources: tauri::State<'_, SourceRegistry>,
@@ -444,7 +449,7 @@ async fn save_source(
     }
     source_task(sources, move |registry| {
         let mut workspace = open_workspace()?;
-        let engine = registry.engine()?;
+        let engine = registry.engine_for_approval(&provider, approval_revision.as_deref())?;
         match connection {
             Some(id) => Ok(workspace
                 .update_source_connection_for_provider(&engine, &provider, &id, &config)?),
@@ -457,6 +462,7 @@ async fn save_source(
 #[tauri::command]
 async fn add_source_connection(
     provider: String,
+    approval_revision: Option<String>,
     connection: String,
     name: String,
     config: ticketd_core::source::ConfigValues,
@@ -474,7 +480,7 @@ async fn add_source_connection(
     }
     source_task(sources, move |registry| {
         Ok(open_workspace()?.add_source_connection(
-            &registry.engine()?,
+            &registry.engine_for_approval(&provider, approval_revision.as_deref())?,
             &provider,
             Some(&connection),
             Some(&name),
