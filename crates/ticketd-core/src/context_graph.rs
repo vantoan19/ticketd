@@ -97,7 +97,7 @@ const GROUPS: [(&str, &str); 24] = [
     ),
 ];
 
-use crate::{Error, Workspace};
+use crate::{Error, Workspace, documents::document_visibility};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -328,7 +328,10 @@ impl Workspace {
                 let candidate_ids: Vec<_> = candidate_ids.into_iter().collect();
                 for chunk in candidate_ids.chunks(100) {
                     let placeholders = vec!["?"; chunk.len()].join(",");
-                    let mut statement = tx.prepare(&format!("SELECT id FROM documents WHERE id IN ({placeholders}) AND COALESCE(originating_activity_id, originating_plan_update_id) IS NOT NULL AND NOT kept"))?;
+                    let mut statement = tx.prepare(&format!(
+                        "SELECT d.id FROM documents d WHERE d.id IN ({placeholders}) AND {hidden}",
+                        hidden = document_visibility!(hidden)
+                    ))?;
                     hidden.extend(
                         statement
                             .query_map(rusqlite::params_from_iter(chunk), |r| {
@@ -464,8 +467,9 @@ fn graph_nodes(
     for chunk in ids.chunks(100) {
         let placeholders = vec!["?"; chunk.len()].join(",");
         let sql = format!(
-            "SELECT id, 'ticket', reference || ' · ' || substr(title, 1, 200), status, trashed, 0, reference FROM tickets WHERE id IN ({placeholders}) UNION ALL SELECT d.id, 'document', {}, NULL, d.trashed, COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL AND NOT d.kept, NULL FROM documents d WHERE d.id IN ({placeholders}) UNION ALL SELECT id, 'plan', substr(name, 1, 200), CASE WHEN archived THEN 'Archived' ELSE 'Active' END, 0, 0, NULL FROM plans WHERE id IN ({placeholders})",
-            crate::documents::HEADING
+            "SELECT id, 'ticket', reference || ' · ' || substr(title, 1, 200), status, trashed, 0, reference FROM tickets WHERE id IN ({placeholders}) UNION ALL SELECT d.id, 'document', {}, NULL, d.trashed, {hidden}, NULL FROM documents d WHERE d.id IN ({placeholders}) UNION ALL SELECT id, 'plan', substr(name, 1, 200), CASE WHEN archived THEN 'Archived' ELSE 'Active' END, 0, 0, NULL FROM plans WHERE id IN ({placeholders})",
+            crate::documents::HEADING,
+            hidden = document_visibility!(hidden),
         );
         let mut statement = tx.prepare(&sql)?;
         let parameters = (0..3).flat_map(|_| chunk.iter());
@@ -607,7 +611,11 @@ impl Workspace {
                 args.push(kind.to_owned().into());
             }
             if !request.include_details {
-                filter.push_str(" AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.id = e.id AND COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL AND NOT d.kept)");
+                filter.push_str(concat!(
+                    " AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.id = e.id AND ",
+                    document_visibility!(hidden),
+                    ")"
+                ));
             }
             if let Some(search) = request.search.as_deref().filter(|s| !s.trim().is_empty()) {
                 // Same rule as Document search: every word is a prefix term, so partial words
@@ -927,11 +935,11 @@ impl<'a> GraphAnchors<'a> {
         let visible = if include_details {
             ""
         } else {
-            " AND NOT EXISTS (
-                SELECT 1 FROM documents d WHERE d.id IN (edges.source, edges.target)
-                AND COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL
-                AND NOT d.kept
-            )"
+            concat!(
+                " AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.id IN (edges.source, edges.target) AND ",
+                document_visibility!(hidden),
+                ")"
+            )
         };
         for (sql, _) in GROUPS {
             // Each direction counts up to 1,000 rows per node before excluding
