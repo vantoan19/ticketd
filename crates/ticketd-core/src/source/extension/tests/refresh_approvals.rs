@@ -2,7 +2,7 @@ use std::{fs, net::Shutdown};
 
 use crate::{
     Workspace,
-    source::{Clock, RefreshCoordinator, RefreshOptions, RefreshPolicy, Run},
+    source::{Clock, RefreshCoordinator, RefreshOptions, RefreshPolicy, Run, Skip},
 };
 
 use super::*;
@@ -112,10 +112,9 @@ fn refresh_with_changed_approval(scheduled: bool, change: impl FnOnce(&Extension
     drop(workspace);
 
     fs::write(root.join("refresh"), "").unwrap();
+    let coordinator = RefreshCoordinator::new(Arc::new(RefreshClock), RefreshPolicy::default());
     let report = thread::scope(|scope| {
         let run = scope.spawn(|| {
-            let coordinator =
-                RefreshCoordinator::new(Arc::new(RefreshClock), RefreshPolicy::default());
             let open = || Workspace::open(&database);
             if scheduled {
                 let Run::Ran(report) = coordinator.tick(&engine, &open).unwrap() else {
@@ -142,7 +141,29 @@ fn refresh_with_changed_approval(scheduled: bool, change: impl FnOnce(&Extension
         std::slice::from_ref(&other_ticket.reference)
     );
     assert!(report.imported.is_empty());
-    assert!(report.failures.is_empty(), "{:?}", report.failures);
+    if scheduled {
+        let [failure] = report.failures.as_slice() else {
+            panic!(
+                "expected the approval read failure, got {:?}",
+                report.failures
+            );
+        };
+        assert_eq!(failure.provider, "fixture");
+        assert_eq!(failure.connection_id.as_deref(), Some("fixture"));
+        assert!(
+            failure
+                .message
+                .contains("confirm the source extension’s approval")
+        );
+        assert_eq!(
+            coordinator
+                .tick(&engine, &|| Workspace::open(&database))
+                .unwrap(),
+            Run::Skipped(Skip::NotDue { in_secs: 300 })
+        );
+    } else {
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+    }
     assert_eq!(reopened.list_tickets().unwrap().len(), 2);
     let current = reopened.show_ticket(&first_ticket.reference).unwrap();
     assert_eq!(current.title, "A fixture");
