@@ -1683,9 +1683,10 @@ test("palette keeps stale Plan progress and offers one keyboard Retry until reco
   expect(batches).toBe(5);
 });
 
-test("a Plan progress failure leaves search complete once a failed lookup recovers", async ({
+test("palette cycles lookup errors and keeps Plan progress visible after search recovers", async ({
   onTestFinished,
 }) => {
+  const user = userEvent.setup();
   const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
   onTestFinished(() => token.mockRestore());
   let failSearch = true;
@@ -1704,23 +1705,34 @@ test("a Plan progress failure leaves search complete once a failed lookup recove
     name: "Search tickets and destinations",
   });
   fireEvent.change(input, { target: { value: "unmatched title" } });
-  const failed = await screen.findByText(/Couldn't search Documents/);
-  expect(screen.getAllByRole("alert")).toHaveLength(2);
+  const next = await screen.findByRole("button", {
+    name: "Next error, 1 of 2",
+  });
+  const alert = within(screen.getByRole("alert"));
+  expect(alert.getByText(/Couldn't load Plan progress/)).toBeTruthy();
   expect(screen.getByText("Some results couldn't be loaded.")).toBeTruthy();
+  next.focus();
+  await user.keyboard("{Enter}");
+  expect(document.activeElement).toBe(next);
+  expect(alert.getByText(/Couldn't search Documents/)).toBeTruthy();
+  await user.click(alert.getByRole("button", { name: "Details" }));
+  expect(await screen.findByText("private search cause")).toBeTruthy();
+  await user.keyboard("{Escape}");
   failSearch = false;
-  fireEvent.click(
-    within(failed.closest<HTMLElement>('[role="alert"]')!).getByRole("button", {
-      name: "Retry",
-    }),
-  );
-  await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(1));
-  expect(screen.getByText("No tickets or destinations found.")).toBeTruthy();
-  expect(screen.getByText(/Couldn't load Plan progress/)).toBeTruthy();
+  await user.click(alert.getByRole("button", { name: "Retry" }));
+  expect(
+    await screen.findByText("No tickets or destinations found."),
+  ).toBeTruthy();
+  expect(alert.queryByRole("button", { name: /Next error/ })).toBeNull();
+  expect(alert.getByText(/Couldn't load Plan progress/)).toBeTruthy();
   expect(document.activeElement).toBe(input);
 
   expect(screen.queryByText(/private Plan cause/)).toBeNull();
-  const user = userEvent.setup();
-  const alert = within(screen.getByRole("alert"));
+  expect(
+    alert.getByText(
+      "Nothing was changed. Try again, or open Details to see why.",
+    ),
+  ).toBeTruthy();
   await user.tab();
   expect(document.activeElement).toBe(
     screen.getByRole("button", { name: "Clear search" }),
@@ -1737,10 +1749,17 @@ test("a Plan progress failure leaves search complete once a failed lookup recove
   const details = await screen.findByRole("dialog", {
     name: "Failure details",
   });
-  expect(details.textContent).toContain(
-    "Nothing was changed. Try again, or open Details to see why.",
+  await user.click(
+    within(details).getByRole("button", { name: "Copy details" }),
   );
-  expect(details.textContent).toContain("private Plan cause");
+  expect(await navigator.clipboard.readText()).toBe("private Plan cause");
+  await user.keyboard("{Escape}");
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      alert.getByRole("button", { name: "Details" }),
+    ),
+  );
+  expect(input).toHaveProperty("value", "unmatched title");
 });
 
 test("footer destinations share their registered go-to sequences", async () => {
