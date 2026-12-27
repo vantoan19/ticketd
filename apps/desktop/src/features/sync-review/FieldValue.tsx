@@ -1,6 +1,6 @@
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { diffLines, diffWords, foldLines } from "./text-diff";
-import { Fragment, useMemo } from "react";
+import { Fragment, memo, useMemo } from "react";
 import { plural } from "@/lib/format";
 
 /**
@@ -11,13 +11,13 @@ import { plural } from "@/lib/format";
 /** A longer text shows only the lines that changed. */
 const foldFrom = 8;
 
-export function FieldValue({
+export const FieldValue = memo(function FieldValue({
   field,
   value,
   against,
   imagePng,
   mark = "ins",
-  comparing,
+  comparison,
 }: {
   field: string;
   value: string;
@@ -28,13 +28,13 @@ export function FieldValue({
    * The two-computer comparison: it folds only runs of three or more equal
    * lines, and `full` opens them.
    */
-  comparing?: { full: boolean };
+  comparison?: "folded" | "full";
 }) {
   // A long text that is read, not compared, shows its changed lines. The
   // comparison is quadratic, so it runs once for a pair of texts.
   const byLine =
     field === "body" &&
-    !comparing &&
+    !comparison &&
     against !== undefined &&
     value.split("\n").length > foldFrom;
   const lines = useMemo(
@@ -67,7 +67,7 @@ export function FieldValue({
     );
   const Mark = mark;
   const folded =
-    against !== undefined && comparing && !comparing.full
+    against !== undefined && comparison === "folded"
       ? foldLines(value, against)
       : null;
   if (folded) {
@@ -144,4 +144,4 @@ export function FieldValue({
       )}
     </span>
   );
-}
+});

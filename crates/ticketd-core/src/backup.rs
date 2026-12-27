@@ -273,13 +273,16 @@ impl Workspace {
             "{}{PRE_MIGRATION_MARKER}stage-",
             workspace.file_name().unwrap_or_default().to_string_lossy()
         );
-        let snapshot_result = save_snapshot_packed(
+        // The upload lock still protects this inventory. Undo moves are reconciled
+        // under the snapshot's writer barrier just as for an ordinary backup.
+        let snapshot_result = save_snapshot_with_inventory(
             connection,
             &root,
             &path,
             false,
             &Packing::Linked(&stage),
             Some(&meter),
+            Some(inventory),
         );
         match snapshot_result {
             Ok(()) => {
@@ -396,13 +399,26 @@ pub(crate) fn save_snapshot_packed(
     packing: &Packing<'_>,
     meter: Option<&Meter<'_>>,
 ) -> Result<(), Error> {
+    save_snapshot_with_inventory(source, root, path, check_schema, packing, meter, None)
+}
+
+fn save_snapshot_with_inventory(
+    source: &Connection,
+    root: &Path,
+    path: &Path,
+    check_schema: bool,
+    packing: &Packing<'_>,
+    meter: Option<&Meter<'_>>,
+    inventory: Option<Vec<(String, PathBuf)>>,
+) -> Result<(), Error> {
     let started = Instant::now();
     let packing_kind = match packing {
         Packing::Embedded => "embedded",
         Packing::Shared(_) => "shared",
         Packing::Linked(_) => "linked",
     };
-    let stats = save_snapshot_packed_inner(source, root, path, check_schema, packing, meter);
+    let stats =
+        save_snapshot_packed_inner(source, root, path, check_schema, packing, meter, inventory);
     match &stats {
         Ok(stats) => tracing::info!(
             packing = packing_kind,
@@ -439,6 +455,7 @@ fn save_snapshot_packed_inner(
     check_schema: bool,
     packing: &Packing<'_>,
     meter: Option<&Meter<'_>>,
+    inventory: Option<Vec<(String, PathBuf)>>,
 ) -> Result<SnapshotStats, Error> {
     if path.exists() {
         return Err(Error::FileExists(path.to_path_buf()));
@@ -465,7 +482,10 @@ fn save_snapshot_packed_inner(
     .map_err(|e| crate::path_error("destination folder", parent, e))?;
     let mut destination = Connection::open(staged.path())?;
     // Walking thousands of folders takes seconds, so it comes before writers are held.
-    let mut files = crate::backup_archive::retained_file_inventory(root)?;
+    let mut files = match inventory {
+        Some(files) => files,
+        None => crate::backup_archive::retained_file_inventory(root)?,
+    };
     #[cfg(test)]
     tests::after_inventory();
     // Byte-restoring reference writes take only the SQLite writer lock. Freeze them
@@ -858,6 +878,35 @@ mod tests {
         assert!(exists(".tmpfoo.files") && exists(".tmpfoo"));
         assert!(exists(&format!("{kept}.files")) && exists("notes.files"));
         assert!(exists(&format!("{lookalike}.files")) && exists(&lookalike));
+    }
+
+    #[test]
+    fn a_migration_backup_inventories_retained_files_once() {
+        use crate::backup_archive::{INVENTORY_WALKS, attachment_root};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let workspace = Workspace::open(&path).unwrap();
+        let root = attachment_root(&path);
+        std::fs::create_dir_all(root.join("orphan/bytes")).unwrap();
+        std::fs::write(root.join("orphan/bytes/file.bin"), b"retained").unwrap();
+
+        INVENTORY_WALKS.set(0);
+        let backup = Workspace::migration_backup(
+            &workspace.connection,
+            &path,
+            crate::UPLOAD_LOCK_WAIT,
+            &|_| {},
+        )
+        .unwrap();
+
+        assert_eq!(INVENTORY_WALKS.get(), 1);
+        let restored = dir.path().join("restored.sqlite3");
+        Workspace::restore(&restored, &backup).unwrap();
+        assert_eq!(
+            std::fs::read(attachment_root(&restored).join("orphan/bytes/file.bin")).unwrap(),
+            b"retained"
+        );
     }
 
     #[test]

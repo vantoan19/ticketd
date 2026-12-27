@@ -272,7 +272,8 @@ impl Workspace {
                              JOIN notes ON notes.id = assignment.note_id
                              JOIN boards ON boards.id = notes.board_id
                              WHERE assignment.tag_name = definition.tag_name
-                               AND NOT notes.withdrawn AND NOT boards.trashed)
+                               AND NOT notes.withdrawn AND notes.trashed_at IS NULL
+                               AND NOT boards.trashed)
                      FROM ticket_tag_definitions AS definition ORDER BY tag_name",
                 )?
                 .query_map([], tag_from_row)?

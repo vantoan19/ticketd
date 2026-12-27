@@ -111,3 +111,14 @@ export function cutHash(text: string, caret: number, query: string) {
   const rest = right ? left + right : left.replace(/[ \t]+$/, "");
   return { text: rest, caret: Math.min(start, rest.length) };
 }
+
+/** The notes a tag filter leaves out: those without every chosen tag. */
+export const leftOut = (
+  notes: readonly { id: string; tags?: string[] | undefined }[],
+  chosen: readonly string[],
+): ReadonlySet<string> =>
+  new Set(
+    notes
+      .filter((note) => !chosen.every((tag) => note.tags?.includes(tag)))
+      .map((note) => note.id),
+  );

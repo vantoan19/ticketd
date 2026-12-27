@@ -115,7 +115,7 @@ describe("QuickCaptureApp", () => {
     await screen.findByRole("option", { name: "paper" });
     await user.keyboard("{Enter}");
     expect(body.value).toBe("Kraft");
-    await user.keyboard("{Enter}");
+    await user.keyboard("{Meta>}{Enter}{/Meta}");
     await waitFor(() =>
       expect(client.submit).toHaveBeenCalledWith(
         expect.objectContaining({ tags: ["paper"] }),

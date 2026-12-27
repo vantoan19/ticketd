@@ -264,7 +264,7 @@ impl Workspace {
                         continue;
                     }
                     let offset = page.map_or(0, |(_, offset)| offset);
-                    let sql = format!("{sql} OFFSET ?3");
+                    let sql = format!("{} OFFSET ?3", group_with_bound_limit(sql));
                     let mut statement = tx.prepare(&sql)?;
                     let rows = statement
                         .query_map(
@@ -379,34 +379,12 @@ impl Workspace {
             }
             // Check edges between selected neighbors under an independent, bounded
             // per-anchor quota. Each subquery can stop on its adjacency index.
-            let anchors: Vec<_> = ids.iter().filter(|id| *id != &center).cloned().collect();
+            let anchors = GraphAnchors::new(ids.iter().filter(|id| *id != &center))?;
             const INDUCED_QUOTA: usize = 2;
             let mut over_quota = Vec::new();
             for (sql, kind) in groups {
-                if anchors.is_empty() {
-                    break;
-                }
-                let term = format!(
-                    "SELECT ? AS anchor, * FROM ({})",
-                    sql.replace("?1", "?").replace("?2", "3")
-                );
-                let query = vec![term; anchors.len()].join(" UNION ALL ");
-                let mut statement = tx.prepare(&query)?;
-                let parameters = anchors.iter().flat_map(|anchor| [anchor, anchor]);
-                let rows = statement
-                    .query_map(rusqlite::params_from_iter(parameters), |r| {
-                        Ok((
-                            r.get::<_, String>(0)?,
-                            r.get::<_, String>(1)?,
-                            r.get::<_, String>(2)?,
-                            r.get::<_, Option<String>>(3)?,
-                        ))
-                    })?
-                    .collect::<Result<Vec<_>, _>>()?;
-                let mut counts = BTreeMap::<String, usize>::new();
-                for (anchor, source, target, explanation) in rows {
-                    let count = counts.entry(anchor).or_default();
-                    *count += 1;
+                let rows = anchors.adjacency_rows(tx, sql, INDUCED_QUOTA)?;
+                for (index, (source, target, explanation)) in rows {
                     let kind = if kind == "document" && explanation.is_some() {
                         "spec"
                     } else {
@@ -418,7 +396,7 @@ impl Workspace {
                         kind.to_owned(),
                         explanation.clone(),
                     );
-                    if *count > INDUCED_QUOTA {
+                    if index >= INDUCED_QUOTA {
                         over_quota.push(key);
                         continue;
                     }
@@ -476,6 +454,7 @@ impl Workspace {
         })
     }
 }
+
 fn graph_nodes(
     tx: &rusqlite::Connection,
     ids: &BTreeSet<String>,
@@ -750,15 +729,14 @@ impl Workspace {
                     && request.kind.as_deref().is_none_or(|kind| kind == node.kind)
             });
             ids = nodes.iter().map(|node| node.id.clone()).collect();
-            let anchors: Vec<_> = ids.iter().cloned().collect();
             let mut node_tags = BTreeMap::new();
-            if !anchors.is_empty() {
-                let placeholders = vec!["?"; anchors.len()].join(",");
+            if !ids.is_empty() {
+                let placeholders = vec!["?"; ids.len()].join(",");
                 let sql = format!(
                     "SELECT e.id, coalesce((SELECT group_concat(tag_name, ', ') FROM (SELECT tag_name FROM ticket_tags WHERE ticket_id=e.id ORDER BY tag_name)), (SELECT group_concat(tag_name, ', ') FROM (SELECT tag_name FROM document_tags WHERE document_id=e.id ORDER BY tag_name))) FROM entities e WHERE e.id IN ({placeholders})"
                 );
                 let mut stmt = tx.prepare(&sql)?;
-                for row in stmt.query_map(rusqlite::params_from_iter(&anchors), |r| {
+                for row in stmt.query_map(rusqlite::params_from_iter(&ids), |r| {
                     Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
                 })? {
                     let (id, tag) = row?;
@@ -778,37 +756,17 @@ impl Workspace {
             let mut omitted_groups = BTreeSet::new();
             let adjacency_limit = request.adjacency_limit.clamp(3, 12);
             let mut over_limit = Vec::new();
+            let mut anchors = GraphAnchors::new(ids.iter())?;
             for (sql, kind) in GROUPS {
                 if request
                     .relationship
                     .as_deref()
                     .is_some_and(|filter| filter != kind)
-                    || anchors.is_empty()
                 {
                     continue;
                 }
-                let term = format!(
-                    "SELECT ? AS anchor, * FROM ({})",
-                    sql.replace("?1", "?")
-                        .replace("?2", &(adjacency_limit + 1).to_string())
-                );
-                let query = vec![term; anchors.len()].join(" UNION ALL ");
-                let mut stmt = tx.prepare(&query)?;
-                let parameters = anchors.iter().flat_map(|anchor| [anchor, anchor]);
-                let rows = stmt
-                    .query_map(rusqlite::params_from_iter(parameters), |r| {
-                        Ok((
-                            r.get::<_, String>(0)?,
-                            r.get::<_, String>(1)?,
-                            r.get::<_, String>(2)?,
-                            r.get::<_, Option<String>>(3)?,
-                        ))
-                    })?
-                    .collect::<Result<Vec<_>, _>>()?;
-                let mut counts = BTreeMap::<String, usize>::new();
-                for (anchor, source, target, explanation) in rows {
-                    let count = counts.entry(anchor).or_default();
-                    *count += 1;
+                let rows = anchors.adjacency_rows(tx, sql, adjacency_limit)?;
+                for (index, (source, target, explanation)) in rows {
                     let edge_kind = if kind == "document" && explanation.is_some() {
                         "spec"
                     } else {
@@ -820,7 +778,7 @@ impl Workspace {
                         edge_kind.to_owned(),
                         explanation.clone(),
                     );
-                    if *count > adjacency_limit {
+                    if index >= adjacency_limit {
                         over_limit.push(key);
                         continue;
                     }
@@ -856,10 +814,10 @@ impl Workspace {
                     .flat_map(|edge| [&edge.source, &edge.target])
                     .collect();
                 nodes.retain(|node| connected.contains(&node.id));
+                anchors = GraphAnchors::new(nodes.iter().map(|node| &node.id))?;
             }
             // List the shown items newest first, like paging does.
             let mut recency = BTreeMap::new();
-            let mut connection_counts = BTreeMap::new();
             for chunk in nodes.chunks(100) {
                 let placeholders = vec!["?"; chunk.len()].join(",");
                 let mut stmt = tx.prepare(&format!(
@@ -872,32 +830,8 @@ impl Workspace {
                     let (id, key) = row?;
                     recency.insert(id, key);
                 }
-                // The total is exact up to a bound, so a hub reads as "many".
-                for (sql, _) in GROUPS {
-                    // Edges to update details count only when details are included, so the
-                    // count matches the connections the graph can draw.
-                    let visible = if request.include_details {
-                        ""
-                    } else {
-                        " AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.id IN (g.a, g.b) AND COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL AND NOT d.kept)"
-                    };
-                    let term = format!(
-                        "SELECT ? AS anchor, COUNT(*) FROM (WITH g(a, b, c) AS ({}) SELECT * FROM g WHERE b <> ''{visible})",
-                        sql.replace("?1", "?").replace("?2", "1000")
-                    );
-                    let query = vec![term; chunk.len()].join(" UNION ALL ");
-                    let mut stmt = tx.prepare(&query)?;
-                    let parameters = chunk.iter().flat_map(|node| [&node.id, &node.id]);
-                    for row in stmt.query_map(rusqlite::params_from_iter(parameters), |r| {
-                        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-                    })? {
-                        let (id, count) = row?;
-                        if count > 0 {
-                            *connection_counts.entry(id).or_default() += count as usize;
-                        }
-                    }
-                }
             }
+            let connection_counts = anchors.connection_counts(tx, request.include_details)?;
             nodes.sort_by(|a, b| {
                 recency
                     .get(&b.id)
@@ -915,5 +849,170 @@ impl Workspace {
                 omitted_groups: omitted_groups.into_iter().collect(),
             })
         })
+    }
+}
+
+type EdgeFields = (String, String, Option<String>);
+
+fn group_with_bound_limit(sql: &str) -> String {
+    // A bare LIMIT parameter makes SQLite recompile the statement on bind.
+    sql.replace("?2", "CAST(?2 AS INTEGER)")
+}
+
+// Bind one ID directly. For larger sets, JSON gives SQLite a table of anchors
+// so it only compiles each indexed lookup once per direction.
+enum GraphAnchors<'a> {
+    Empty,
+    One(&'a str),
+    Batch(String),
+}
+
+impl<'a> GraphAnchors<'a> {
+    fn new(ids: impl Iterator<Item = &'a String>) -> Result<Self, Error> {
+        let ids = ids.collect::<Vec<_>>();
+        Ok(match ids.as_slice() {
+            [] => Self::Empty,
+            [id] => Self::One(id),
+            _ => Self::Batch(serde_json::to_string(&ids)?),
+        })
+    }
+
+    // Return each anchor's ordered neighbors and one extra row to detect omissions.
+    // The index starts at zero again for every anchor.
+    fn adjacency_rows(
+        &self,
+        tx: &rusqlite::Connection,
+        sql: &str,
+        quota: usize,
+    ) -> Result<Vec<(usize, EdgeFields)>, Error> {
+        let mut rows = Vec::new();
+        let ids = match self {
+            Self::Empty => return Ok(rows),
+            Self::One(id) => {
+                let mut stmt = tx.prepare(&group_with_bound_limit(sql))?;
+                let mut neighbors = stmt.query(params![id, quota + 1])?;
+                while let Some(row) = neighbors.next()? {
+                    rows.push((rows.len(), (row.get(0)?, row.get(1)?, row.get(2)?)));
+                }
+                return Ok(rows);
+            }
+            Self::Batch(ids) => ids,
+        };
+        let group = group_with_bound_limit(sql).replace("?1", "anchor.value");
+        let mut stmt = tx.prepare(&format!(
+            "SELECT (
+                WITH edges(source, target, explanation) AS ({group})
+                SELECT json_group_array(json_array(source, target, explanation)) FROM edges
+             ) FROM json_each(?1) AS anchor ORDER BY anchor.key"
+        ))?;
+        let batches = stmt.query_map(params![ids, quota + 1], |row| row.get::<_, String>(0))?;
+        for batch in batches {
+            let neighbors: Vec<EdgeFields> = serde_json::from_str(&batch?)?;
+            rows.extend(neighbors.into_iter().enumerate());
+        }
+        Ok(rows)
+    }
+
+    fn connection_counts(
+        &self,
+        tx: &rusqlite::Connection,
+        include_details: bool,
+    ) -> Result<BTreeMap<String, usize>, Error> {
+        let mut counts = BTreeMap::new();
+        let (anchor, from, ids) = match self {
+            Self::Empty => return Ok(counts),
+            Self::One(id) => ("?1", "", *id),
+            Self::Batch(ids) => ("anchor.value", "FROM json_each(?1) AS anchor", ids.as_str()),
+        };
+        let visible = if include_details {
+            ""
+        } else {
+            " AND NOT EXISTS (
+                SELECT 1 FROM documents d WHERE d.id IN (edges.source, edges.target)
+                AND COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL
+                AND NOT d.kept
+            )"
+        };
+        for (sql, _) in GROUPS {
+            // Each direction counts up to 1,000 rows per node before excluding
+            // unresolved mentions and hidden update details.
+            let group = sql.replace("?1", anchor).replace("?2", "1000");
+            let mut stmt = tx.prepare(&format!(
+                "SELECT {anchor} AS anchor, (
+                    WITH edges(source, target, explanation) AS ({group})
+                    SELECT COUNT(*) FROM edges WHERE target <> ''{visible}
+                 ) {from}"
+            ))?;
+            let mut rows = stmt.query([ids])?;
+            while let Some(row) = rows.next()? {
+                let count: usize = row.get(1)?;
+                if count > 0 {
+                    *counts.entry(row.get::<_, String>(0)?).or_default() += count;
+                }
+            }
+        }
+        Ok(counts)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Workspace, WorkspaceGraphRequest};
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    #[test]
+    fn graph_reads_compile_bounded_sql_as_the_visible_set_grows() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let plan = workspace.create_plan("Hub").unwrap();
+        let mut visible_ids = vec![plan.id.clone()];
+
+        // SQLite authorizes column reads when compiling SQL. Counting them catches
+        // repeated per-anchor subqueries even when they run as one statement.
+        let reads = Arc::new(AtomicUsize::new(0));
+        let counter = reads.clone();
+        workspace
+            .connection
+            .authorizer(Some(move |context: AuthContext<'_>| {
+                if matches!(context.action, AuthAction::Read { .. }) {
+                    counter.fetch_add(1, Ordering::Relaxed);
+                }
+                Authorization::Allow
+            }));
+        let mut measure = |members: usize| {
+            while visible_ids.len() <= members {
+                let ticket = workspace
+                    .create_ticket_in_context("Member", None, Some(&plan.id))
+                    .unwrap();
+                visible_ids.push(ticket.id);
+            }
+            reads.store(0, Ordering::Relaxed);
+            let map = workspace
+                .workspace_graph(&WorkspaceGraphRequest {
+                    visible_ids: visible_ids.clone(),
+                    hydrate_only: true,
+                    ..Default::default()
+                })
+                .unwrap();
+            let map_reads = reads.swap(0, Ordering::Relaxed);
+            assert_eq!(map.connection_counts[&plan.id], members);
+            assert_eq!(map.edges.len(), members);
+
+            let graph = workspace.context_graph(&plan.id, false).unwrap();
+            assert_eq!(graph.edges.len(), members);
+            (map_reads, reads.load(Ordering::Relaxed))
+        };
+
+        let (small_map, small_graph) = measure(2);
+        let (large_map, large_graph) = measure(16);
+        assert!(small_map > 0 && small_graph > 0);
+        assert!(
+            large_map <= small_map * 2 && large_graph <= small_graph * 2,
+            "column reads during preparation grew from {small_map} to {large_map} for the workspace graph, and from {small_graph} to {large_graph} for the plan"
+        );
     }
 }

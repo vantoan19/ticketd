@@ -1927,6 +1927,48 @@ fn plan_file_listing_is_the_first_read_to_recover_and_never_links_the_file() {
 }
 
 #[test]
+fn discovery_uses_the_published_folder_name_verbatim_and_retries_after_repair() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let saved = workspace
+        .import_attachment_bytes("saved", "first.txt", b"first", |_, _| true)
+        .unwrap();
+    let pending = publish_interrupted_upload(&mut workspace, &path, "pending", "next.txt", b"next");
+    let root = attachments_root(&path);
+    let simple = uuid::Uuid::parse_str(&pending)
+        .unwrap()
+        .simple()
+        .to_string();
+    std::fs::rename(root.join(&pending), root.join(&simple)).unwrap();
+
+    // The UUID parses, but the manifest names the original hyphenated folder.
+    let error = workspace.attachment_browse_counts(false).unwrap_err();
+    assert!(matches!(error, ticketd_core::Error::DamagedUpload { id, .. } if id == simple));
+    assert_eq!(
+        observe_registration(&path, &pending, "pending"),
+        NOT_REGISTERED
+    );
+    assert_eq!(
+        std::fs::read(root.join(&simple).join("bytes/next.txt")).unwrap(),
+        b"next"
+    );
+    assert_eq!(workspace.attachment(&saved.id).unwrap(), saved);
+
+    std::fs::rename(root.join(&simple), root.join(&pending)).unwrap();
+    assert_eq!(workspace.attachment_browse_counts(false).unwrap().all, 2);
+    assert_eq!(
+        observe_registration(&path, &pending, "pending"),
+        REGISTERED_UNLINKED
+    );
+    let replay = workspace
+        .import_attachment_bytes("pending", "next.txt", b"next", |_, _| true)
+        .unwrap();
+    assert_eq!(replay.id, pending);
+    assert_eq!(workspace.attachment_browse_counts(false).unwrap().all, 2);
+}
+
+#[test]
 fn discovery_keeps_bytes_on_invalid_manifest_and_never_registers_inside_a_read_snapshot() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");

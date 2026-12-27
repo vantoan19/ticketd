@@ -131,6 +131,13 @@ export const SHORTCUTS = [
     label: "Make the selected notes narrower or wider",
   },
   {
+    id: "whiteboard-trash",
+    keys: [["Backspace"], ["Delete"]],
+    shown: [["Backspace"]],
+    scope: "Whiteboards",
+    label: "Move the selected notes to Trash",
+  },
+  {
     id: "whiteboard-fit",
     keys: [["0"]],
     scope: "Whiteboards",

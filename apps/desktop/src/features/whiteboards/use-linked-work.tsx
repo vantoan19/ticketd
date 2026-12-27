@@ -5,6 +5,7 @@ import { requestNewTicket } from "@/features/tickets/new-ticket-request";
 import { useRead, useWrote } from "@/lib/workspace-reads";
 import type { Note } from "./api";
 import {
+  linksByNote,
   fromNote,
   noteLinksRead,
   setNoteLink,
@@ -12,7 +13,6 @@ import {
 } from "./note-links";
 
 type Made = Pick<NoteLink, "kind" | "record_id" | "label" | "title">;
-const NONE: readonly NoteLink[] = [];
 
 /**
  * A board's linked work: what each note made, and making a ticket or Document
@@ -34,12 +34,7 @@ export function useLinkedWork({
   const statusLine = useStatusLine();
   const wrote = useWrote();
   const links = useRead(noteLinksRead, boardId).value;
-  const byNote = useMemo(() => {
-    const map = new Map<string, NoteLink[]>();
-    for (const link of links ?? NONE)
-      map.set(link.note_id, [...(map.get(link.note_id) ?? []), link]);
-    return map;
-  }, [links]);
+  const byNote = useMemo(() => linksByNote(links), [links]);
 
   const said = (message: string, record: Made) =>
     statusLine.show({

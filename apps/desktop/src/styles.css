@@ -6164,7 +6164,33 @@ kbd,
   white-space: normal;
 }
 .ui-palette-failure {
+  flex: none;
   padding: 8px 16px;
+}
+@media (max-width: 440px) {
+  .ui-palette-failure,
+  .ui-palette-failure .ui-notice {
+    padding: 4px;
+  }
+  .ui-palette-failure .ui-notice {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .ui-palette-failure .ui-notice-description {
+    flex-basis: 100%;
+    font-size: var(--text-caption);
+    line-height: var(--text-caption-line);
+  }
+}
+@media (max-width: 340px) {
+  .ui-palette-failure + .ui-palette-footer > span:nth-child(3) {
+    display: none;
+  }
+}
+@media (max-height: 360px) {
+  [data-variant="palette"]:has(.ui-palette-failure) [cmdk-group-heading] {
+    position: static;
+  }
 }
 
 @media (pointer: coarse) {

@@ -4,6 +4,7 @@ use rusqlite::{Connection, params};
 use serde::Serialize;
 
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
+use crate::whiteboard_trash::writable;
 use crate::whiteboards::{note_columns, note_from_row, read_note, touch};
 use crate::{Error, Note, TicketTagColor, TicketTagIcon, Workspace, tags, write_scope};
 
@@ -105,6 +106,7 @@ impl Workspace {
                     definition.group_id IS NOT NULL,
                     EXISTS(SELECT 1 FROM note_tags JOIN notes ON notes.id = note_tags.note_id
                            WHERE note_tags.tag_name = tags.name AND NOT notes.withdrawn
+                             AND notes.trashed_at IS NULL
                              AND notes.board_id IN (SELECT id FROM boards WHERE NOT trashed))
              FROM tags
              JOIN ticket_tag_definitions AS definition ON definition.tag_name = tags.name
@@ -132,7 +134,7 @@ impl Workspace {
             "SELECT {}, (SELECT name FROM boards WHERE boards.id = board_id),
                     COALESCE(changed_at, created_at) AS changed
              FROM notes
-             WHERE NOT withdrawn
+             WHERE NOT withdrawn AND trashed_at IS NULL
                AND board_id IN (SELECT id FROM boards WHERE NOT trashed)
                AND NOT EXISTS (SELECT 1 FROM json_each(?1) AS wanted WHERE NOT EXISTS
                    (SELECT 1 FROM note_tags WHERE note_id = notes.id AND tag_name = wanted.value))
@@ -179,7 +181,7 @@ impl Workspace {
         write_scope::run(&self.connection, |tx| {
             let mut changed = Vec::new();
             for id in ids {
-                read_note(tx, id)?;
+                writable(tx, &read_note(tx, id)?.board_id)?;
                 let wrote = if present {
                     add(tx, id, &name, kept)?
                 } else {

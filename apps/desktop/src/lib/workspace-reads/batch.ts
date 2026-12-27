@@ -31,9 +31,13 @@ export function createBatchReads() {
           const group = ids.slice(offset, offset + spec.limit);
           void spec.call(group).then(
             (found) => {
-              for (const id of group)
-                for (const reader of readers.get(id) ?? [])
-                  reader.resolve(found.get(id) ?? null);
+              for (const id of group) {
+                const outcome = found.get(id);
+                for (const reader of readers.get(id) ?? []) {
+                  if (outcome instanceof Error) reader.reject(outcome);
+                  else reader.resolve(outcome ?? null);
+                }
+              }
             },
             (reason: unknown) => {
               for (const id of group)

@@ -12,10 +12,12 @@ export function CardMenuRows({
   onOpen,
   onRename,
   onCopy,
+  onTrash,
 }: {
   onOpen: () => void;
   onRename?: (() => void) | undefined;
   onCopy: () => void;
+  onTrash?: (() => void) | undefined;
 }) {
   const { Item, Separator } = useMenuParts();
   return (
@@ -36,6 +38,30 @@ export function CardMenuRows({
         <DesktopIcon name="Link2" size={14} />
         Copy link
       </Item>
+      {onTrash && <TrashRows onTrash={onTrash} />}
+    </>
+  );
+}
+
+/** The last row of a menu on something that can go to Trash. */
+function TrashRows({
+  onTrash,
+  label = "Move to Trash",
+  shortcut,
+}: {
+  onTrash: () => void;
+  label?: string;
+  shortcut?: string;
+}) {
+  const { Item, Separator, Shortcut } = useMenuParts();
+  return (
+    <>
+      <Separator />
+      <Item variant="destructive" onSelect={onTrash}>
+        <DesktopIcon name="Trash2" size={14} />
+        {label}
+        {shortcut && <Shortcut>{shortcut}</Shortcut>}
+      </Item>
     </>
   );
 }
@@ -45,10 +71,12 @@ export function BoardMenuRows({
   onRename,
   onSelectAll,
   onCopy,
+  onTrash,
 }: {
   onRename?: (() => void) | undefined;
   onSelectAll: () => void;
   onCopy: () => void;
+  onTrash?: (() => void) | undefined;
 }) {
   const { Item, Shortcut } = useMenuParts();
   return (
@@ -69,11 +97,15 @@ export function BoardMenuRows({
         <DesktopIcon name="Link2" size={14} />
         Copy link
       </Item>
+      {onTrash && <TrashRows onTrash={onTrash} />}
     </>
   );
 }
 
 export type NoteActions = {
+  /** How many notes the menu acts on. */
+  count: number;
+  trash: () => void;
   edit: () => void;
   color: () => void;
   tags: () => void;
@@ -197,6 +229,11 @@ export function NoteMenuRows({
           </Item>
         </>
       )}
+      <TrashRows
+        onTrash={actions.trash}
+        shortcut="⌫"
+        {...(!one && { label: `Move ${actions.count} notes to Trash` })}
+      />
     </>
   );
 }

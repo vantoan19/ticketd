@@ -43,6 +43,7 @@ import {
   boardPreviewsRead,
   boardsRead,
   SCRATCHPAD_BOARD_ID,
+  TRASH,
   whiteboardApi,
   type Note,
   type NoteChange,
@@ -74,14 +75,16 @@ import { wells, wholeGroup } from "./arrange";
 import { UNSAVED, useNoteEdit } from "./use-note-edit";
 import { NoteTagPicker } from "./NoteTags";
 import { TagFilterButton, TagFilterLine, TaggedRows } from "./TagFilter";
-import { useUndo } from "./use-undo";
+import { leftOut } from "./note-tags";
+import { GalleryMore } from "./GalleryMore";
+import { WhiteboardRoutes, type PageProps } from "./WhiteboardRoutes";
 import "./whiteboards.css";
 
 /** A note to bring into view; the key changes each time it is asked for. */
 export type NoteTarget = { noteId: string; key: number; error?: string };
 
-type Props = {
-  /** The open board, or the gallery. */
+export type Props = {
+  /** The open board, Trash, or the gallery. */
   board: string | null;
   onBoard: (board: string | null) => void;
   /** Whether the page is on screen: its keys work only then. */
@@ -107,13 +110,21 @@ export function Whiteboards(props: Props) {
       data-view={props.board ? "board" : "gallery"}
     >
       <StatusLineRegion>
-        <Page {...props} />
+        <WhiteboardRoutes {...props} page={Page} />
       </StatusLineRegion>
     </section>
   );
 }
 
-function Page({ board, onBoard, active, target }: Props) {
+function Page({
+  board,
+  onBoard,
+  active,
+  target,
+  undo,
+  trash,
+  kept,
+}: PageProps) {
   const open = board !== null;
   const boardId = board ?? SCRATCHPAD_BOARD_ID;
   const scratchpad = boardId === SCRATCHPAD_BOARD_ID;
@@ -125,11 +136,6 @@ function Page({ board, onBoard, active, target }: Props) {
   const wrote = useWrote();
   const statusLine = useStatusLine();
   const fail = (message: string) => statusLine.show({ message, tone: "error" });
-  const undo = useUndo(
-    boardId,
-    () => void wrote(),
-    (error) => fail(failureText(error, "undo that")),
-  );
   const changes = useBoardNotes({ notes: saved, undo, wrote, fail });
   const edit = useNoteEdit(board, changes, notes.value);
   const list = changes.list;
@@ -156,8 +162,9 @@ function Page({ board, onBoard, active, target }: Props) {
   const slim = size === "slim";
   const going = useMemo(() => new Set(tabs.going), [tabs.going]);
   const cardSeat = useMemo(() => padSeat(list, size), [list, size]);
-  // A named board opens at its origin; Scratchpad where its card shows it.
-  const seat = scratchpad ? cardSeat : ORIGIN;
+  // A named board opens at its origin, or where it was restored; Scratchpad
+  // where its card shows it.
+  const seat = scratchpad ? cardSeat : (kept ?? ORIGIN);
 
   const [view, setView] = useState<View | null>(null);
   const shown = (open && view) || seat;
@@ -587,19 +594,12 @@ function Page({ board, onBoard, active, target }: Props) {
     const copies = await changes.duplicate([...ids]);
     if (copies.length) setSelection(new Set(copies.map((note) => note.id)));
   };
-  const matches = useMemo(
-    () =>
-      list.filter((note) => boardTags.every((tag) => note.tags?.includes(tag))),
-    [list, boardTags],
-  );
   // What a board's filter leaves out.
-  const faded = useMemo(() => {
-    if (!open || !boardTags.length) return NONE;
-    const kept = new Set(matches);
-    return new Set(
-      list.filter((note) => !kept.has(note)).map((note) => note.id),
-    );
-  }, [open, boardTags, list, matches]);
+  const faded = useMemo(
+    () => (open ? leftOut(list, boardTags) : NONE),
+    [open, boardTags, list],
+  );
+  const matches = list.filter((note) => !faded.has(note.id));
   // The line of filters takes its height off the canvas; notes stay put.
   const filterBoard = (next: string[]) => {
     const line = Number(next.length > 0) - Number(boardTags.length > 0);
@@ -608,9 +608,16 @@ function Page({ board, onBoard, active, target }: Props) {
   };
   const tagSelected = (name: string, present: boolean) =>
     void changes.tag(boardId, [...selection], name, present);
+  const trashNotes = (ids: readonly string[]) => {
+    setSelection(NONE);
+    setFocused(null);
+    void trash.notes(ids, boardId);
+  };
   const noteActions = (ids: readonly string[]) => {
     const one = list.find((note) => note.id === ids[0]);
     return {
+      count: ids.length,
+      trash: () => trashNotes(ids),
       edit: () => one && beginEdit(one.id),
       color: () => {
         setSelected(new Set(ids));
@@ -777,6 +784,13 @@ function Page({ board, onBoard, active, target }: Props) {
     } else if (key === "t" && ids.length) {
       done();
       setPicking(true);
+    } else if (
+      (key === "backspace" || key === "delete") &&
+      onCanvas &&
+      ids.length
+    ) {
+      done();
+      trashNotes(ids);
     } else if (key === "l") {
       done();
       arrangement.toggle();
@@ -988,6 +1002,11 @@ function Page({ board, onBoard, active, target }: Props) {
                 }
               >
                 <BoardMenuRows
+                  onTrash={
+                    scratchpad
+                      ? undefined
+                      : () => void trash.board(boardId, name ?? "")
+                  }
                   onRename={
                     scratchpad
                       ? undefined
@@ -1013,9 +1032,7 @@ function Page({ board, onBoard, active, target }: Props) {
                   <DesktopIcon name="Search" />
                 </IconButton>
                 <TagFilterButton on={galleryTags} onChange={setGalleryTags} />
-                <IconButton label="More">
-                  <DesktopIcon name="MoreHorizontal" />
-                </IconButton>
+                <GalleryMore onTrash={() => onBoard(TRASH)} />
                 <span className="wb-new">
                   <Button
                     variant="default"
@@ -1226,6 +1243,7 @@ function Page({ board, onBoard, active, target }: Props) {
                         size={size}
                         onOpen={openNamed}
                         onRename={renameBoard}
+                        onTrash={(id, title) => void trash.board(id, title)}
                         onCopy={copyBoardLink}
                       />
                     )}
