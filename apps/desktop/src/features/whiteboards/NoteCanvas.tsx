@@ -11,6 +11,7 @@ import "@xyflow/react/dist/base.css";
 import type { Note, NoteChange } from "./api";
 import { estimatedHeight, snapped, ZOOM, type View } from "./board-view";
 import { NoteCard } from "./NoteCard";
+import type { NoteLink } from "./note-links";
 import { NoteWriter } from "./NoteWriter";
 
 /** How a note that was just added comes in. */
@@ -33,6 +34,10 @@ type NoteData = {
   grip: boolean;
   fresh: Fresh | null;
   writer: Writer | null;
+  links: readonly NoteLink[] | undefined;
+  onOpenLink: ((link: NoteLink) => void) | undefined;
+  going: boolean;
+  onOrigin: ((chatId: string) => void) | undefined;
   onResize: (note: Note, event: React.PointerEvent) => void;
 };
 type NoteNode = Node<NoteData, "note">;
@@ -60,6 +65,10 @@ const Card = memo(function Card({ data }: NodeProps<NoteNode>) {
         note={{ ...note, x: 0, y: 0 }}
         selected={selected}
         writer={writer && <NoteWriter {...writer} />}
+        links={data.links}
+        onOpenLink={data.onOpenLink}
+        going={data.going}
+        onOrigin={data.onOrigin}
       />
       {grip && (
         <i
@@ -88,13 +97,20 @@ export function NoteCanvas({
   aimed,
   fresh,
   writer,
+  links,
+  onOpenLink,
   heights,
   onHeights,
   onOpen,
   onPlace,
   onShow,
   onMoved,
+  going,
+  onOrigin,
 }: {
+  /** The notes that go with the next message of the Chat beside the board. */
+  going?: ReadonlySet<string> | undefined;
+  onOrigin?: ((chatId: string) => void) | undefined;
   notes: readonly Note[];
   view: View;
   onView: (view: View) => void;
@@ -107,6 +123,9 @@ export function NoteCanvas({
   aimed: ReadonlySet<string>;
   fresh: Fresh | null;
   writer: Writer | null;
+  /** What was made from each note, and opening it (not on the card). */
+  links: ReadonlyMap<string, readonly NoteLink[]>;
+  onOpenLink: (link: NoteLink) => void;
   /** Each drawn note's height, for framing and for the bar over a selection. */
   heights: ReadonlyMap<string, number>;
   onHeights: (measured: [string, number][]) => void;
@@ -166,6 +185,10 @@ export function NoteCanvas({
             grip: selected && single && !written && mode === "select",
             fresh: fresh?.id === note.id ? fresh : null,
             writer: written,
+            links: links.get(note.id),
+            onOpenLink: mode === "card" ? undefined : onOpenLink,
+            going: Boolean(going?.has(note.id)),
+            onOrigin,
             onResize: resize,
           },
           selected,
@@ -191,8 +214,10 @@ export function NoteCanvas({
       fresh,
       mode,
       writer,
+      links,
       heights,
       zoom,
+      going,
     ],
   );
 

@@ -10,8 +10,11 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { Spinner } from "@/components/ui/spinner";
+import { useRef } from "react";
 import { useStatusLine } from "@/components/ui/use-status-line";
+import { BoardChatContext } from "@/features/chats/board-chat";
 import { chatLink, startChatTab } from "@/features/chats/chat-tab";
+import { useBoardChat } from "@/features/chats/use-board-chat";
 import { ChatDetail, type ChatTabBarInfo } from "@/features/chats/ChatDetail";
 import { useChatClient } from "@/features/chats/client";
 import { draftOf } from "@/features/chats/drafts";
@@ -120,7 +123,10 @@ export function ChatTabStage({
   tab,
   store,
   boardName,
+  boardId,
 }: {
+  /** The board the Tabs belong to. */
+  boardId?: string;
   tab: ChatTab;
   store: OwnerTabs;
   /** Where the Chat sits, for the way back out of its own views. */
@@ -130,6 +136,8 @@ export function ChatTabStage({
   const { requestChat } = useChatRequests();
   const close = () => store.close(tab.key);
   const fresh = isNewChat(tab.chatId);
+  const stage = useRef<HTMLDivElement>(null);
+  const board = useBoardChat(boardId, tab.chatId, stage);
   const openNew = () => {
     // A New Chat's words go with it, unless the Chats screen holds its own.
     const from = draftOf(client, tab.chatId).snapshot();
@@ -162,64 +170,70 @@ export function ChatTabStage({
             });
           }}
         >
-          <div className="record-tab-stage chat-tab-stage">
-            {fresh ? (
-              <>
-                <ChatTabBar
-                  title={tab.title}
-                  onOpen={openNew}
-                  onClose={close}
-                />
-                <div className="chat-layout">
-                  <NewChat
-                    inTab
-                    draftId={tab.chatId}
-                    expanded={false}
-                    single
-                    onExpand={nothing}
-                    onReturn={nothing}
-                    onClose={close}
-                    onCreated={(chatId) =>
-                      store.replace(tab.key, {
-                        kind: "chat",
-                        chatId,
-                        title: tab.title,
-                      })
-                    }
-                  />
-                </div>
-              </>
-            ) : (
-              <ChatDetail
-                key={tab.chatId}
-                id={tab.chatId}
-                title={tab.title}
-                expanded={false}
-                single
-                returnLabel={boardName}
-                onExpand={nothing}
-                onReturn={nothing}
-                onClose={close}
-                onNewChat={() => startChatTab(client, store)}
-                tabBar={({ chat, working, retention }) => (
+          <BoardChatContext.Provider value={board}>
+            <div
+              ref={stage}
+              className="record-tab-stage chat-tab-stage"
+              data-board-chat={board && !fresh ? tab.chatId : undefined}
+            >
+              {fresh ? (
+                <>
                   <ChatTabBar
-                    title={chat?.title ?? tab.title}
-                    link={chatLink(tab.chatId, chat?.title ?? tab.title)}
-                    working={working}
-                    retention={retention}
-                    onOpen={() =>
-                      requestChat({
-                        kind: "open",
-                        chatId: tab.chatId,
-                        retention: chat?.retention ?? "active",
-                      })
-                    }
+                    title={tab.title}
+                    onOpen={openNew}
                     onClose={close}
                   />
-                )}
-              />
-            )}
-          </div>
+                  <div className="chat-layout">
+                    <NewChat
+                      inTab
+                      draftId={tab.chatId}
+                      expanded={false}
+                      single
+                      onExpand={nothing}
+                      onReturn={nothing}
+                      onClose={close}
+                      onCreated={(chatId) =>
+                        store.replace(tab.key, {
+                          kind: "chat",
+                          chatId,
+                          title: tab.title,
+                        })
+                      }
+                    />
+                  </div>
+                </>
+              ) : (
+                <ChatDetail
+                  key={tab.chatId}
+                  id={tab.chatId}
+                  title={tab.title}
+                  expanded={false}
+                  single
+                  returnLabel={boardName}
+                  onExpand={nothing}
+                  onReturn={nothing}
+                  onClose={close}
+                  onNewChat={() => startChatTab(client, store)}
+                  tabBar={({ chat, working, retention }) => (
+                    <ChatTabBar
+                      title={chat?.title ?? tab.title}
+                      link={chatLink(tab.chatId, chat?.title ?? tab.title)}
+                      working={working}
+                      retention={retention}
+                      onOpen={() =>
+                        requestChat({
+                          kind: "open",
+                          chatId: tab.chatId,
+                          retention: chat?.retention ?? "active",
+                        })
+                      }
+                      onClose={close}
+                    />
+                  )}
+                />
+              )}
+            </div>
+          </BoardChatContext.Provider>
         </PlanNavigation.Provider>
       </TicketNavigation.Provider>
     </BesideTicket.Provider>

@@ -47,7 +47,8 @@ pub fn bare(result: WriteResult) -> Result<String, Failure> {
         | WriteResult::InboxRead(value)
         | WriteResult::NoteWithdrawn(value)
         | WriteResult::NotesTrashed(value)
-        | WriteResult::BoardTrashed(value) => serde_json::to_string(&value)?,
+        | WriteResult::BoardTrashed(value)
+        | WriteResult::NoteLinked(value) => serde_json::to_string(&value)?,
         WriteResult::WorkflowGuideChosen(value) => serde_json::to_string(&value)?,
         WriteResult::ProjectWorkflowGuideChosen(value) => serde_json::to_string(&value)?,
         WriteResult::WorkflowGuideTrashed { was_active, .. } => serde_json::to_string(&was_active)?,

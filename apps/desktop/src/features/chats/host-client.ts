@@ -20,6 +20,7 @@ import {
   chatImageSource,
   chatSnapshotSchema,
   chatSummarySchema,
+  sharedNotesSchema,
   createdChatSchema,
   codexAccountSchema,
   codexSignInOutcomeSchema,
@@ -493,7 +494,16 @@ export function createHostChatClient(
         close(feed);
       };
     },
-    send: (id, text, links = [], attachments, queueEdit, recipient, excluded) =>
+    send: (
+      id,
+      text,
+      links = [],
+      attachments,
+      queueEdit,
+      recipient,
+      excluded,
+      notes,
+    ) =>
       run("chat_send", {
         chatId: id,
         text,
@@ -503,6 +513,7 @@ export function createHostChatClient(
         ...(queueEdit && { queueEdit }),
         ...(recipient && { recipient }),
         ...(excluded?.length && { excluded }),
+        ...(notes?.length && { notes }),
       }),
     agents: async (chatId) =>
       chatAgentsSchema.parse(await call("chat_agents", { chatId })),
@@ -591,6 +602,7 @@ export function createHostChatClient(
       queueEdit,
       recipient,
       excluded,
+      notes,
     ) =>
       run("chat_send", {
         chatId: id,
@@ -601,7 +613,12 @@ export function createHostChatClient(
         ...(queueEdit && { queueEdit }),
         ...(recipient && { recipient }),
         ...(excluded?.length && { excluded }),
+        ...(notes?.length && { notes }),
       }),
+    sharedNotes: async (chatId) =>
+      z
+        .array(sharedNotesSchema)
+        .parse(await call("chat_shared_notes", { chatId })),
     linkedTo: async (link) =>
       z.array(chatSummarySchema).parse(await call("chat_linked_to", { link })),
     ticketAgents: async (ticketId) =>

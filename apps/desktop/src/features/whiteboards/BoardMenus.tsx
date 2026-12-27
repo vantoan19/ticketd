@@ -1,6 +1,9 @@
+import { noteChatsRead } from "./api";
 import { chord } from "./chord";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useMenuParts } from "@/components/ui/menu-parts";
+import { useChatList } from "@/features/chats/use-chats";
+import { skip, useRead } from "@/lib/workspace-reads";
 
 /* The rows of the menus on boards and notes, for a ⋯ or a right-click menu. */
 
@@ -108,6 +111,10 @@ export type NoteActions = {
   duplicate: () => void;
   copyLink: () => void;
   copyMarkdown: () => void;
+  share: () => void;
+  openChat: (chatId: string, title: string) => void;
+  createTicket: () => void;
+  createDocument: () => void;
 };
 
 /**
@@ -115,15 +122,21 @@ export type NoteActions = {
  * offers (`full` is the right-click menu).
  */
 export function NoteMenuRows({
-  one,
+  ids,
   full,
   actions,
 }: {
-  one: boolean;
+  ids: readonly string[];
   full: boolean;
   actions: NoteActions;
 }) {
   const { Item, Separator, Shortcut } = useMenuParts();
+  const one = ids.length === 1;
+  const linked = useRead(noteChatsRead, one ? ids[0]! : skip);
+  const chats = useChatList("active", Boolean(linked.value?.length))?.chats;
+  const mine = (linked.value ?? [])
+    .flatMap((id) => chats?.filter((chat) => chat.id === id) ?? [])
+    .slice(0, 3);
   return (
     <>
       <span hidden data-wb-menu />
@@ -134,6 +147,15 @@ export function NoteMenuRows({
             Edit
             <Shortcut>↵</Shortcut>
           </Item>
+          {mine.map((chat) => (
+            <Item
+              key={chat.id}
+              onSelect={() => actions.openChat(chat.id, chat.title)}
+            >
+              <DesktopIcon name="MessageCircle" size={14} />
+              Open “{chat.title}”
+            </Item>
+          ))}
           <Separator />
         </>
       )}
@@ -144,6 +166,24 @@ export function NoteMenuRows({
             Color…
           </Item>
           <Separator />
+          <Item onSelect={actions.share}>
+            <DesktopIcon name="MessageSquarePlus" size={14} />
+            {one ? "Add to chat" : `Add ${ids.length} notes to chat`}
+            <Shortcut>{chord("L")}</Shortcut>
+          </Item>
+        </>
+      )}
+      {/* One note at a time makes linked work. */}
+      {one && (
+        <>
+          <Item onSelect={actions.createTicket}>
+            <DesktopIcon name="SquarePen" size={14} />
+            Create ticket…
+          </Item>
+          <Item onSelect={actions.createDocument}>
+            <DesktopIcon name="FilePlus2" size={14} />
+            Create Document…
+          </Item>
         </>
       )}
       <Item onSelect={actions.duplicate}>

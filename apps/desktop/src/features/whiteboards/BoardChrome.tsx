@@ -101,6 +101,7 @@ export function BoardChrome({
       </div>
       {tool === "select" && !quiet && selected.length > 0 && (
         <SelectionBar
+          ids={selected.map((note) => note.id)}
           count={selected.length}
           color={
             selected.every((note) => note.color === selected[0]!.color)
@@ -271,6 +272,7 @@ export function ZoomBar({
 
 /** The bar over selected notes. */
 function SelectionBar({
+  ids,
   count,
   color,
   coloring,
@@ -281,6 +283,7 @@ function SelectionBar({
   y,
   width,
 }: {
+  ids: readonly string[];
   count: number;
   color: string | null;
   coloring: boolean;
@@ -321,7 +324,7 @@ function SelectionBar({
         ))
       ) : (
         <>
-          <Button variant="ghost" size="compact">
+          <Button variant="ghost" size="compact" onClick={actions.share}>
             <DesktopIcon name="MessageSquarePlus" size={14} />
             {count === 1 ? "Add to chat" : `Add ${count} to chat`}
             <kbd>{chord("L")}</kbd>
@@ -350,7 +353,7 @@ function SelectionBar({
               </IconButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-64">
-              <NoteMenuRows one={count === 1} full={false} actions={actions} />
+              <NoteMenuRows ids={ids} full={false} actions={actions} />
             </DropdownMenuContent>
           </DropdownMenu>
         </>
