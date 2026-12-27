@@ -217,15 +217,11 @@ fn unregistering_a_folder_that_is_not_registered_is_an_error() {
 }
 
 #[test]
+#[allow(clippy::unwrap_used)]
 fn removing_a_checkout_from_an_archived_project_preserves_its_checkouts() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = dir.path().join("repo");
-    std::fs::create_dir(&repo).unwrap();
-    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
-    let project = workspace
-        .create_project("P", repo.to_str().unwrap())
-        .unwrap();
-    let checkout = project.path.clone();
+    let (dir, mut workspace) = open();
+    let checkout = folder(&dir, "repo");
+    let project = workspace.create_project("P", &checkout).unwrap();
 
     workspace.set_project_archived(&project.id, true).unwrap();
     assert!(matches!(
