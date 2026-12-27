@@ -7,12 +7,6 @@
   color: inherit;
   text-align: left;
 }
-.custom-source-add:enabled {
-  cursor: pointer;
-}
-.custom-source-add:disabled {
-  color: var(--disabled-foreground);
-}
 .settings-list-row:has(.custom-source-add) {
   position: relative;
 }

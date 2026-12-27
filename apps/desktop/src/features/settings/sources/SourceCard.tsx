@@ -225,7 +225,7 @@ export function SourceCard({
   initialRepository,
   onBack,
   onCreated,
-  onCheckMissingProgram,
+  missingProgramRecovery,
   onProjectLinked,
   manage,
   tag,
@@ -239,8 +239,8 @@ export function SourceCard({
   onBack?: () => void;
   /** Called after an unsaved entry creates its first connection via explicit add. */
   onCreated?: (source: SavedSource) => void;
-  /** Rechecks the local catalog while the program behind this draft is missing. */
-  onCheckMissingProgram?: () => void;
+  /** Recovery controls shown while the program behind this draft is missing. */
+  missingProgramRecovery?: ReactNode;
   adding?: {
     id: string;
     onAdded: (source: SavedSource) => void;
@@ -255,7 +255,7 @@ export function SourceCard({
   const now = useNow();
   const { connector } = entry;
   const { presentation, provider } = connector;
-  const programMissing = onCheckMissingProgram !== undefined;
+  const programMissing = missingProgramRecovery !== undefined;
   const approvalRevision = entry.extension?.approval_revision;
   const [saved, setSaved] = useState<SavedSource | null>(entry.saved);
   const [name, setName] = useState(connector.name);
@@ -633,7 +633,7 @@ export function SourceCard({
             : "The program changed. Preview matches again before saving."
           : null;
   const barText = programMissing
-    ? "The program is missing. Add it again and check for it to use this draft."
+    ? "The program is missing. This draft is still available."
     : notice
       ? notice
       : ready
@@ -811,21 +811,26 @@ export function SourceCard({
       <SettingsSection
         title="Connection"
         actions={
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={!programMissing && account?.status === "checking"}
-            onClick={onCheckMissingProgram ?? (() => void checkAccount())}
-          >
-            {programMissing
-              ? "Check for source"
-              : account?.status === "checking"
+          !programMissing && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={account?.status === "checking"}
+              onClick={() => void checkAccount()}
+            >
+              {account?.status === "checking"
                 ? "Checking…"
                 : "Check connection"}
-          </Button>
+            </Button>
+          )
         }
       >
         <SettingsList>
+          {programMissing && (
+            <SettingsRow variant="stacked">
+              {missingProgramRecovery}
+            </SettingsRow>
+          )}
           {adding && (
             <SettingsRow variant="stacked">
               <Field>
