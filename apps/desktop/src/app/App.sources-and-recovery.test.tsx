@@ -5,10 +5,12 @@ vi.mock(
   "@/lib/feature-availability",
   async () => (await import("./app-test-mocks")).graphAvailability,
 );
-vi.mock(
-  "@tauri-apps/api/core",
-  async () => (await import("./app-test-mocks")).tauriCoreMock,
-);
+vi.mock("@tauri-apps/api/core", async () => ({
+  ...(await import("./app-test-mocks")).tauriCoreMock,
+  Channel: class {
+    onmessage: (payload: unknown) => void = () => {};
+  },
+}));
 vi.mock("@/lib/sync-api", async (original) => ({
   ...(await original<typeof import("@/lib/sync-api")>()),
   onSyncStatus: (await import("./app-test-mocks")).onSyncStatusMock,
@@ -40,6 +42,8 @@ import {
 import { expect, test } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/app/App";
+import type { RefreshReport } from "@/lib/api/sources";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { planFlowFixture } from "@/test/plan-work-fixture";
 import {
@@ -201,6 +205,66 @@ test("Settings renders the registered providers' display data as text and an iso
     `data:image/svg+xml,${encodeURIComponent(beaconIcon)}`,
   );
   expect(icon?.querySelector("script")).toBeNull();
+});
+
+test("returning to Ticket sources shows a saved connection as unavailable after its program is removed", async ({
+  onTestFinished,
+}) => {
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  onTestFinished(() => token.mockRestore());
+  const connection = {
+    ...beaconSource,
+    saved: { ...beaconSource.saved!, id: "beacon" },
+  };
+  let removed = false;
+  const refresh = deferred<RefreshReport>();
+  await renderReviewApp({
+    list_sources: () => [
+      githubSource,
+      removed ? { ...connection, unavailable: true } : connection,
+    ],
+    source_check_connection: { account: "demo" },
+    refresh_sources: () => refresh.promise,
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Ticket sources" }),
+  );
+  const before = await screen.findByRole("row", { name: /^Beacon Tracker/ });
+  expect(within(before).getByText("Connected")).toBeTruthy();
+  fireEvent.click(
+    within(before).getByRole("button", { name: /^Beacon Tracker/ }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Sync now" }));
+  await screen.findByText("Syncing Beacon Tracker…");
+
+  // The CLI changes the registry independently of the Workspace token.
+  removed = true;
+  refresh.resolve({
+    imported: [],
+    updated: [],
+    unchanged: 0,
+    failures: [
+      {
+        provider: "beacon",
+        reference: null,
+        scope: "source",
+        code: "extension_approval_retired",
+        message: "Beacon was removed while the sync ran",
+      },
+    ],
+    refreshed_at: "2026-02-02T00:00:00Z",
+  });
+  await screen.findByText(/Changes from the old program were discarded/);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Back to Ticket sources" }),
+  );
+  const after = await screen.findByRole("row", { name: /^Beacon Tracker/ });
+  expect(
+    await within(after).findByText("Unavailable", {}, { timeout: 1_000 }),
+  ).toBeTruthy();
+  expect(screen.getByRole("row", { name: /^GitHub/ })).toBeTruthy();
 });
 
 test("a new connection can be configured while the shared source list is refreshing", async () => {

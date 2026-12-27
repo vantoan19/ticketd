@@ -1587,6 +1587,7 @@ export function useTicketWorkspace(
     githubCatalogFailure: githubCatalog.failure,
     githubReadinessFailure,
     sourceCatalogLoading: sourceCatalog.status === "loading",
+    retrySourceCatalog: retryCatalog,
     readSourceEntries,
     refreshGithubReadiness,
     checkGithubReadiness,
