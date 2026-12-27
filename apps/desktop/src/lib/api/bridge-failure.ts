@@ -153,7 +153,7 @@ const failureSchema = lazySchema(() => {
     code: reportedCode,
     index: z.number().nullish(),
     cause: reportedCode.nullish().catch(null),
-    safety_backup: z.string().nullish(),
+    safety_backup: z.string().optional(),
     message: z.string(),
     fields: z
       .array(z.object({ field: z.string().nullish(), message: z.string() }))

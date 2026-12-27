@@ -1427,7 +1427,7 @@ pub fn sync_reconnect() -> Outcome<SyncStatus> {
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
-/// The status after a download, and where the replaced Workspace was kept.
+/// The status after a download, and where any replaced Workspace was kept.
 #[derive(Debug, Serialize)]
 pub struct Downloaded {
     #[serde(flatten)]

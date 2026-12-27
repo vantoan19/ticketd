@@ -10,9 +10,9 @@ import type { SyncRecovery } from "./SyncRecovery";
 import type { SyncState } from "./SyncState";
 
 /**
- * The status after a download, and where the replaced Workspace was kept.
+ * The status after a download, and where any replaced Workspace was kept.
  */
-export type Downloaded = { safety_backup: string, sync_warning?: string, connection: SyncConnection,
+export type Downloaded = { safety_backup?: string, sync_warning?: string, connection: SyncConnection,
 /**
  * What the desktop stored at sign-in: its storage connection and the account shown.
  */
