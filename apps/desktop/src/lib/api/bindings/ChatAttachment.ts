@@ -3,4 +3,4 @@
 /**
  * History lists metadata. Snapshot bytes are read separately, within the owning Chat.
  */
-export type ChatAttachment = { id: string, name: string, media_type: string, };
+export type ChatAttachment = { id: string; name: string; media_type: string };

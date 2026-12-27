@@ -4,17 +4,22 @@
  * What a workspace holds, for comparing it with a backup before a restore.
  */
 export type WorkspaceSummary = {
-/**
- * Latest recorded activity (ticket history, Activity, Document or evidence edit), as an
- * RFC 3339 timestamp, or `None` when there is none yet. Edits that carry no
- * timestamp, such as title, tags, follows and reminders, are not counted.
- */
-last_change: string | null,
-/**
- * Tickets outside Trash.
- */
-tickets: number, activities: number,
-/**
- * All Documents, including supporting details and Trash.
- */
-documents: number, evidence: number, projects: number, plans: number, };
+  /**
+   * Latest recorded activity (ticket history, Activity, Document or evidence edit), as an
+   * RFC 3339 timestamp, or `None` when there is none yet. Edits that carry no
+   * timestamp, such as title, tags, follows and reminders, are not counted.
+   */
+  last_change: string | null;
+  /**
+   * Tickets outside Trash.
+   */
+  tickets: number;
+  activities: number;
+  /**
+   * All Documents, including supporting details and Trash.
+   */
+  documents: number;
+  evidence: number;
+  projects: number;
+  plans: number;
+};

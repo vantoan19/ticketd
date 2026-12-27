@@ -3,4 +3,4 @@
 /**
  * A linked ticket as a list row's context item names it.
  */
-export type TicketRef = { reference: string, status: string, };
+export type TicketRef = { reference: string; status: string };

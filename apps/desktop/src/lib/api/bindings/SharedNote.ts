@@ -3,12 +3,17 @@
 /**
  * A note as one message shared it.
  */
-export type SharedNote = { note_id: string, board_id: string, body: string, color: string | null,
-/**
- * The note says something else now.
- */
-changed: boolean,
-/**
- * The note is no longer on a board.
- */
-gone: boolean, };
+export type SharedNote = {
+  note_id: string;
+  board_id: string;
+  body: string;
+  color: string | null;
+  /**
+   * The note says something else now.
+   */
+  changed: boolean;
+  /**
+   * The note is no longer on a board.
+   */
+  gone: boolean;
+};

@@ -3,4 +3,10 @@
 /**
  * Where the passage is in the source as it reads now.
  */
-export type AnchorState = { "state": "whole" } | { "state": "attached", occurrence: number, } | { "state": "ambiguous" } | { "state": "missing" } | { "state": "changed" } | { "state": "unavailable" };
+export type AnchorState =
+  | { state: "whole" }
+  | { state: "attached"; occurrence: number }
+  | { state: "ambiguous" }
+  | { state: "missing" }
+  | { state: "changed" }
+  | { state: "unavailable" };

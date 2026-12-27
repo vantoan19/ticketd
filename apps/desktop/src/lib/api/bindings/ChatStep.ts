@@ -9,71 +9,79 @@ import type { StepTarget } from "./StepTarget";
  * built, so older records read the same way and nothing new is stored.
  */
 export type ChatStep = {
-/**
- * `read`, `search`, `edit`, `create`, `delete`, `run`, `web` or `other`.
- */
-kind: string,
-/**
- * `list` (a read that lists folders), `fetch` (a web page) or `script` (a
- * command that runs a script given on its input).
- */
-variant: string | null,
-/**
- * Readable text for a step without targets: the command, the tool, or what
- * ticketd did.
- */
-target: string, targets: Array<StepTarget>, omitted_files?: OmittedFilesView,
-/**
- * The command without its shell wrappers, for a command step.
- */
-command: string | null,
-/**
- * The harness's own one-line account of a command, when it gave one. Absent from
- * the record, so a view that predates it reads the same row.
- */
-description?: string, exit_code: number | null,
-/**
- * Where the command ran, when that is not the Chat's folder.
- */
-folder: string | null, timed_out: boolean, duration_ms: number | null,
-/**
- * A search that finished and found nothing.
- */
-no_matches: boolean,
-/**
- * `running`, `done`, `failed`, `declined`, `not_finished` (the turn ended first)
- * or `unknown` (contact was lost): a step not `done` is not told as done.
- */
-state: string, result: string | null,
-/**
- * The output's last lines: what a view shows until the row opens.
- */
-output: string | null,
-/**
- * Set when `output` holds only the last lines: where to read all of it.
- */
-full_output: FullOutput | null,
-/**
- * When the host recorded the call, for a running step's clock. Absent from calls
- * recorded before ticketd kept it.
- */
-started_at: string | null,
-/**
- * Lines the step added and removed, when the harness said: the diffstat.
- */
-added_lines: number | null, removed_lines: number | null,
-/**
- * What the person decided when the harness asked to take this step ("You declined
- * this"): the approval folds into the step it was asked for.
- */
-decision: string | null,
-/**
- * A command that only calls ticketd, as sentences ("Set T-MP4 to In progress").
- * `command` keeps exactly what runs.
- */
-ticketd: Array<Call> | null,
-/**
- * The harness waits for the person to approve this step: the request card says it,
- * so the step has no row of its own until it is decided.
- */
-awaiting: boolean, };
+  /**
+   * `read`, `search`, `edit`, `create`, `delete`, `run`, `web` or `other`.
+   */
+  kind: string;
+  /**
+   * `list` (a read that lists folders), `fetch` (a web page) or `script` (a
+   * command that runs a script given on its input).
+   */
+  variant: string | null;
+  /**
+   * Readable text for a step without targets: the command, the tool, or what
+   * ticketd did.
+   */
+  target: string;
+  targets: Array<StepTarget>;
+  omitted_files?: OmittedFilesView;
+  /**
+   * The command without its shell wrappers, for a command step.
+   */
+  command: string | null;
+  /**
+   * The harness's own one-line account of a command, when it gave one. Absent from
+   * the record, so a view that predates it reads the same row.
+   */
+  description?: string;
+  exit_code: number | null;
+  /**
+   * Where the command ran, when that is not the Chat's folder.
+   */
+  folder: string | null;
+  timed_out: boolean;
+  duration_ms: number | null;
+  /**
+   * A search that finished and found nothing.
+   */
+  no_matches: boolean;
+  /**
+   * `running`, `done`, `failed`, `declined`, `not_finished` (the turn ended first)
+   * or `unknown` (contact was lost): a step not `done` is not told as done.
+   */
+  state: string;
+  result: string | null;
+  /**
+   * The output's last lines: what a view shows until the row opens.
+   */
+  output: string | null;
+  /**
+   * Set when `output` holds only the last lines: where to read all of it.
+   */
+  full_output: FullOutput | null;
+  /**
+   * When the host recorded the call, for a running step's clock. Absent from calls
+   * recorded before ticketd kept it.
+   */
+  started_at: string | null;
+  /**
+   * Lines the step added and removed, when the harness said: the diffstat.
+   */
+  added_lines: number | null;
+  removed_lines: number | null;
+  /**
+   * What the person decided when the harness asked to take this step ("You declined
+   * this"): the approval folds into the step it was asked for.
+   */
+  decision: string | null;
+  /**
+   * A command that only calls ticketd, as sentences ("Set T-MP4 to In progress").
+   * `command` keeps exactly what runs.
+   */
+  ticketd: Array<Call> | null;
+  /**
+   * The harness waits for the person to approve this step: the request card says it,
+   * so the step has no row of its own until it is decided.
+   */
+  awaiting: boolean;
+};

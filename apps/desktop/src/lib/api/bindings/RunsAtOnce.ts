@@ -4,4 +4,4 @@
  * How many runs execute at once on this device, with what the setting starts at
  * and the most it takes.
  */
-export type RunsAtOnce = { runs: number, default: number, most: number, };
+export type RunsAtOnce = { runs: number; default: number; most: number };

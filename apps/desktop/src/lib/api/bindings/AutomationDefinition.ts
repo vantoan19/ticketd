@@ -6,16 +6,18 @@ import type { Trigger } from "./Trigger";
 /**
  * Everything a person sets on an Automation. It is the synchronized part.
  */
-export type AutomationDefinition = { name: string,
-/**
- * `None` until the person chooses what starts it.
- */
-trigger: Trigger | null,
-/**
- * Narrow the trigger; every one must match.
- */
-conditions: Array<Condition>,
-/**
- * The steps in the order they run.
- */
-steps: Array<Step>, };
+export type AutomationDefinition = {
+  name: string;
+  /**
+   * `None` until the person chooses what starts it.
+   */
+  trigger: Trigger | null;
+  /**
+   * Narrow the trigger; every one must match.
+   */
+  conditions: Array<Condition>;
+  /**
+   * The steps in the order they run.
+   */
+  steps: Array<Step>;
+};

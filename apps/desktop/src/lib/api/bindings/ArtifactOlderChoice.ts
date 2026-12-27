@@ -6,12 +6,16 @@ import type { ArtifactType } from "./ArtifactType";
 /**
  * A group as the person left it.
  */
-export type ArtifactOlderChoice = { proposal: ArtifactProposal, title: string, artifact_type: ArtifactType,
-/**
- * The chosen Files, oldest first. The last one makes the current version.
- */
-steps: Array<ArtifactOlderStep>,
-/**
- * The uncertain Files the person added, as they were reviewed.
- */
-added: Array<ArtifactProposal>, };
+export type ArtifactOlderChoice = {
+  proposal: ArtifactProposal;
+  title: string;
+  artifact_type: ArtifactType;
+  /**
+   * The chosen Files, oldest first. The last one makes the current version.
+   */
+  steps: Array<ArtifactOlderStep>;
+  /**
+   * The uncertain Files the person added, as they were reviewed.
+   */
+  added: Array<ArtifactProposal>;
+};

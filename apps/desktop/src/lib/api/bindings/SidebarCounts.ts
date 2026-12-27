@@ -3,9 +3,14 @@
 /**
  * Counts shown beside the workspace sidebar views.
  */
-export type SidebarCounts = { unread_inbox: number, total: number, ready: number, in_progress: number,
-/**
- * Automation runs that ended as Needs attention and the person has not yet run
- * again, taken over or dismissed.
- */
-runs_needing_you: number, };
+export type SidebarCounts = {
+  unread_inbox: number;
+  total: number;
+  ready: number;
+  in_progress: number;
+  /**
+   * Automation runs that ended as Needs attention and the person has not yet run
+   * again, taken over or dismissed.
+   */
+  runs_needing_you: number;
+};

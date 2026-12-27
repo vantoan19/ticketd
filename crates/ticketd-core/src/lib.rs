@@ -112,6 +112,7 @@ pub use participation::{
 };
 mod documents;
 mod note_links;
+mod whiteboard_arrangement;
 mod whiteboard_chat;
 mod whiteboard_trash;
 mod whiteboards;
@@ -120,6 +121,7 @@ pub use documents::{
     DocumentSummary, DocumentTicketContext,
 };
 pub use note_links::{NoteLink, NoteLinkKind};
+pub use whiteboard_arrangement::Group;
 pub use whiteboard_chat::{ChatSharedNotes, SharedNote};
 pub use whiteboard_trash::Trashed;
 pub use whiteboards::{
@@ -800,6 +802,8 @@ pub enum Error {
     NoteChanged,
     #[error("{0} is not a note color")]
     UnknownNoteColor(String),
+    #[error("choose notes of one board")]
+    NotesNotOnOneBoard,
     #[error("note not found: {0}")]
     NoteNotFound(String),
     #[error("board not found: {0}")]

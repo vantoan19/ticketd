@@ -2,4 +2,7 @@
 import type { ArtifactOlderStep } from "./ArtifactOlderStep";
 import type { ArtifactProposal } from "./ArtifactProposal";
 
-export type ArtifactOlderExtra = { proposal: ArtifactProposal, steps: Array<ArtifactOlderStep>, };
+export type ArtifactOlderExtra = {
+  proposal: ArtifactProposal;
+  steps: Array<ArtifactOlderStep>;
+};

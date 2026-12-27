@@ -3,11 +3,14 @@ import type { DeckFill } from "./DeckFill";
 import type { DeckShape } from "./DeckShape";
 
 export type DeckSlide = {
-/**
- * The deck's own ID of the slide, which stays when slides are reordered.
- */
-id: number, background: DeckFill | null, shapes: Array<DeckShape>,
-/**
- * What this slide holds that is not drawn, such as `a chart`.
- */
-missing: Array<string>, };
+  /**
+   * The deck's own ID of the slide, which stays when slides are reordered.
+   */
+  id: number;
+  background: DeckFill | null;
+  shapes: Array<DeckShape>;
+  /**
+   * What this slide holds that is not drawn, such as `a chart`.
+   */
+  missing: Array<string>;
+};

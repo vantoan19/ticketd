@@ -5,7 +5,10 @@ import type { ArtifactCard } from "./ArtifactCard";
  * A version a Chat saved.
  */
 export type ChatArtifact = {
-/**
- * The turn whose Agent saved it; absent when the person saved it from the Chat.
- */
-turn_id: string | null, saved_at: string, card: ArtifactCard, };
+  /**
+   * The turn whose Agent saved it; absent when the person saved it from the Chat.
+   */
+  turn_id: string | null;
+  saved_at: string;
+  card: ArtifactCard;
+};

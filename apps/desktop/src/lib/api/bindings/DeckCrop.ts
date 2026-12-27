@@ -3,4 +3,9 @@
 /**
  * The parts of a picture cut away on each side, as fractions of it.
  */
-export type DeckCrop = { left: number, top: number, right: number, bottom: number, };
+export type DeckCrop = {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+};

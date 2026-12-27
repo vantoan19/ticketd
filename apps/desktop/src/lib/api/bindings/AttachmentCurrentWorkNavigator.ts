@@ -5,4 +5,10 @@ import type { AttachmentNavigatorGroup } from "./AttachmentNavigatorGroup";
  * Current work for the navigator. A folded stack carries its three stills
  * in `files` and enough metadata to keep its count, order and unread state.
  */
-export type AttachmentCurrentWorkNavigator = { groups: Array<AttachmentNavigatorGroup>, current: number, finished: number, unused: number, unused_size_bytes: number, };
+export type AttachmentCurrentWorkNavigator = {
+  groups: Array<AttachmentNavigatorGroup>;
+  current: number;
+  finished: number;
+  unused: number;
+  unused_size_bytes: number;
+};

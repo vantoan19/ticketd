@@ -13,7 +13,15 @@ export type Step =
   | { kind: "link"; noteId: string; recordId: string }
   | { kind: "change"; before: NoteChange[]; after: NoteChange[] }
   | { kind: "trash"; noteIds: string[]; trashed: boolean }
-  | { kind: "trash-board"; boardId: string; trashed: boolean };
+  | { kind: "trash-board"; boardId: string; trashed: boolean }
+  | { kind: "connect"; from: string; to: string; connected: boolean }
+  | {
+      kind: "rename-group";
+      boardId: string;
+      id: string;
+      before: string;
+      after: string;
+    };
 
 /** Takes a step back (`undo`) or does it again. */
 async function apply(step: Step, undo: boolean) {
@@ -23,6 +31,18 @@ async function apply(step: Step, undo: boolean) {
     return whiteboardApi.setNotesTrashed(step.noteIds, step.trashed !== undo);
   if (step.kind === "trash-board")
     return whiteboardApi.setBoardTrashed(step.boardId, step.trashed !== undo);
+  if (step.kind === "connect")
+    return void (await whiteboardApi.connect(
+      step.from,
+      step.to,
+      step.connected !== undo,
+    ));
+  if (step.kind === "rename-group")
+    return void (await whiteboardApi.renameGroup(
+      step.boardId,
+      step.id,
+      undo ? step.before : step.after,
+    ));
   // The ticket or Document stays; only the note's link to it goes or returns.
   if (step.kind === "link")
     return void (await setNoteLink(step.noteId, step.recordId, !undo));

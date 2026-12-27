@@ -6,8 +6,12 @@ import type { ArtifactType } from "./ArtifactType";
 /**
  * A new Artifact of one File.
  */
-export type ArtifactSaveInput = { title: string, artifact_type: ArtifactType, source: ArtifactSourceInput,
-/**
- * A record to link the new Artifact to.
- */
-link: ArtifactOwnerInput | null, };
+export type ArtifactSaveInput = {
+  title: string;
+  artifact_type: ArtifactType;
+  source: ArtifactSourceInput;
+  /**
+   * A record to link the new Artifact to.
+   */
+  link: ArtifactOwnerInput | null;
+};

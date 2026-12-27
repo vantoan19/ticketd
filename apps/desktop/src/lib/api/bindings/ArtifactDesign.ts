@@ -3,4 +3,8 @@ import type { DesignFlow } from "./DesignFlow";
 import type { DesignScreen } from "./DesignScreen";
 import type { DesignState } from "./DesignState";
 
-export type ArtifactDesign = { screens: Array<DesignScreen>, states: Array<DesignState>, flows: Array<DesignFlow>, };
+export type ArtifactDesign = {
+  screens: Array<DesignScreen>;
+  states: Array<DesignState>;
+  flows: Array<DesignFlow>;
+};

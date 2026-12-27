@@ -185,6 +185,25 @@ write_requests! {
     DuplicateNotes {
         ids: Vec<String>,
     } => WriteResult::Notes(workspace.duplicate_notes(&ids)?),
+    GroupNotes {
+        ids: Vec<String>,
+    } => WriteResult::Group(workspace.group_notes(&ids)?),
+    RenameGroup {
+        board_id: String,
+        id: String,
+        name: String,
+    } => {
+        workspace.rename_group(&board_id, &id, &name)?;
+        WriteResult::GroupRenamed
+    },
+    ConnectNotes {
+        from: String,
+        to: String,
+        connected: bool,
+    } => {
+        workspace.connect_notes(&from, &to, connected)?;
+        WriteResult::NotesConnected(connected)
+    },
     CreateDocument {
         title: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -877,6 +896,9 @@ pub enum WriteResult {
     BoardRenamed,
     NotesTrashed(bool),
     BoardTrashed(bool),
+    Group(crate::Group),
+    GroupRenamed,
+    NotesConnected(bool),
     WorkflowGuideChosen(Option<String>),
     ProjectWorkflowGuideChosen(ProjectWorkflowGuideChoice),
     WorkflowGuideStopped,

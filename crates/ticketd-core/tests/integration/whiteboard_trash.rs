@@ -125,6 +125,40 @@ fn a_board_takes_its_notes_to_trash_and_restoring_moves_nothing() {
 }
 
 #[test]
+fn a_trashed_note_leaves_no_connector_or_group_and_gets_them_back() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = workspace(&directory);
+    let first = add(&mut workspace, SCRATCHPAD_BOARD_ID, "First");
+    let second = add(&mut workspace, SCRATCHPAD_BOARD_ID, "Second");
+    workspace
+        .connect_notes(&first.id, &second.id, true)
+        .unwrap();
+    let group = workspace
+        .group_notes(std::slice::from_ref(&second.id))
+        .unwrap();
+    let ids = std::slice::from_ref(&second.id);
+
+    workspace.set_notes_trashed(ids, true).unwrap();
+    assert!(workspace.show_note(&first.id).unwrap().connects.is_empty());
+    assert!(
+        workspace
+            .board_groups(SCRATCHPAD_BOARD_ID)
+            .unwrap()
+            .is_empty()
+    );
+
+    workspace.set_notes_trashed(ids, false).unwrap();
+    assert_eq!(
+        workspace.show_note(&first.id).unwrap().connects,
+        [second.id.as_str()]
+    );
+    assert_eq!(
+        workspace.board_groups(SCRATCHPAD_BOARD_ID).unwrap(),
+        [group]
+    );
+}
+
+#[test]
 fn taking_a_note_back_is_not_trash() {
     let directory = tempfile::tempdir().unwrap();
     let mut workspace = workspace(&directory);

@@ -3,4 +3,4 @@
 /**
  * The Chat a note's words came from, and who wrote them there.
  */
-export type NoteSource = { author: string, chat_id: string, };
+export type NoteSource = { author: string; chat_id: string };

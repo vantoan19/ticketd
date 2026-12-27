@@ -1177,7 +1177,7 @@ fn reconcile_document_scope(fields: &mut Fields) {
 /// changed them, the greater value wins, so both desktops pick the same one. A
 /// place is one value: its board and position move together.
 fn settle_note_layout(local: &Fields, remote: &Fields, merged: &mut Merged) {
-    let groups: [&[&str]; 3] = [&["board", "y", "x"], &["width"], &["color"]];
+    let groups: [&[&str]; 4] = [&["board", "y", "x"], &["width"], &["color"], &["group"]];
     for group in groups {
         let clashed = merged
             .conflicts
@@ -2746,7 +2746,8 @@ impl Workspace {
                 }
                 continue;
             }
-            // Every desktop creates its own Scratchpad, so it has nothing to send.
+            // Every desktop creates its own Scratchpad, so it has nothing to send
+            // until it has groups to name.
             // There is no portable change to send from a Workspace that has
             // never chosen a guide and has never seen the setting file.
             let changed = match kind {
@@ -2754,7 +2755,11 @@ impl Workspace {
                     "AND (active_guide_id IS NOT NULL OR trashed_guide_id IS NOT NULL)"
                 }
                 SyncKind::Board => {
-                    concat!("AND id != '", "6b0b1d5e-93a4-4b5f-9a0e-2f4f3f0c7a11", "'")
+                    concat!(
+                        "AND (id != '",
+                        "6b0b1d5e-93a4-4b5f-9a0e-2f4f3f0c7a11",
+                        "' OR groups != '[]')"
+                    )
                 }
                 _ => "",
             };

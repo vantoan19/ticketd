@@ -4,12 +4,14 @@
  * The File whose picture stands for an Artifact: its primary member, else its first
  * picture, else the primary video itself.
  */
-export type ArtifactThumbnail = { attachment_id: string,
-/**
- * `file~revision`: the preview target showing exactly these bytes.
- */
-target: string | null,
-/**
- * The exact stored bytes, inside the Files folder.
- */
-locator: string, };
+export type ArtifactThumbnail = {
+  attachment_id: string;
+  /**
+   * `file~revision`: the preview target showing exactly these bytes.
+   */
+  target: string | null;
+  /**
+   * The exact stored bytes, inside the Files folder.
+   */
+  locator: string;
+};

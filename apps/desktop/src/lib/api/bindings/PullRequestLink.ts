@@ -3,4 +3,4 @@
 /**
  * How to recognize an evidence link with the path /owner/project/segment/number.
  */
-export type PullRequestLink = { host: string, segment: string, };
+export type PullRequestLink = { host: string; segment: string };

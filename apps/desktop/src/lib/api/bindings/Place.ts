@@ -3,4 +3,6 @@
 /**
  * Where a new note goes.
  */
-export type Place = { "kind": "at", x: number, y: number, } | { "kind": "free", after: string | null, view_width: number | null, };
+export type Place =
+  | { kind: "at"; x: number; y: number }
+  | { kind: "free"; after: string | null; view_width: number | null };

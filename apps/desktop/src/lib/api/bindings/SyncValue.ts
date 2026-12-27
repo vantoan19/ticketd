@@ -3,4 +3,5 @@
 /**
  * One field of a sync file. An absent field, an empty set and a false flag mean the same.
  */
-export type SyncValue = { "text": string } | { "flag": boolean } | { "set": Array<string> };
+export type SyncValue =
+  { text: string } | { flag: boolean } | { set: Array<string> };

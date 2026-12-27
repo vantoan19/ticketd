@@ -5,11 +5,14 @@ import type { ContextSectionKind } from "./ContextSectionKind";
  * One labelled part supplied to a Harness with an input.
  */
 export type ContextSection = {
-/**
- * Stable across messages, such as `agent:<id>:defaults` or `memory:<id>`.
- */
-id: string,
-/**
- * Changes whenever the content does.
- */
-version: string, kind: ContextSectionKind, body: string, };
+  /**
+   * Stable across messages, such as `agent:<id>:defaults` or `memory:<id>`.
+   */
+  id: string;
+  /**
+   * Changes whenever the content does.
+   */
+  version: string;
+  kind: ContextSectionKind;
+  body: string;
+};

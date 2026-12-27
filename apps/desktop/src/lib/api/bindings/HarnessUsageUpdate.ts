@@ -4,8 +4,13 @@ import type { HarnessUsage } from "./HarnessUsage";
 /**
  * A settled usage reading published by the host monitor.
  */
-export type HarnessUsageUpdate = { harness_id: string, account_id?: string, generation: number, usage: HarnessUsage,
-/**
- * Last successful reading if the latest failure confirmed the same identity.
- */
-previous?: HarnessUsage, };
+export type HarnessUsageUpdate = {
+  harness_id: string;
+  account_id?: string;
+  generation: number;
+  usage: HarnessUsage;
+  /**
+   * Last successful reading if the latest failure confirmed the same identity.
+   */
+  previous?: HarnessUsage;
+};

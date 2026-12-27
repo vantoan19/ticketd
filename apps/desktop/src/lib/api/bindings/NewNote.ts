@@ -5,4 +5,4 @@ import type { Place } from "./Place";
 /**
  * A note to put on a board.
  */
-export type NewNote = { body: string, place: Place, from: NoteSource | null, };
+export type NewNote = { body: string; place: Place; from: NoteSource | null };

@@ -4,4 +4,8 @@ import type { ArtifactResolution } from "./ArtifactResolution";
 /**
  * Where a `ticketd://artifact/` link leads.
  */
-export type ArtifactLinkTarget = { title: string | null, current_version_id: string | null, resolution: ArtifactResolution, };
+export type ArtifactLinkTarget = {
+  title: string | null;
+  current_version_id: string | null;
+  resolution: ArtifactResolution;
+};

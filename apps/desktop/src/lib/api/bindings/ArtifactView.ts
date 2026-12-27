@@ -8,24 +8,39 @@ import type { ArtifactViewLink } from "./ArtifactViewLink";
 /**
  * An Artifact opened at its current or at one exact version.
  */
-export type ArtifactView = { id: string, title: string, summary: string | null, artifact_type: ArtifactType, tags: Array<string>,
-/**
- * Who created the Artifact; absent for the person.
- */
-created_by: string | null,
-/**
- * When the current version was saved.
- */
-updated_at: string, current_version_id: string, current_number: number,
-/**
- * The number the next saved version gets; attempts hold theirs.
- */
-next_number: number, version_id: string, number: number, approved: ArtifactViewApproval | null,
-/**
- * Offline saves compete for current.
- */
-unresolved: boolean, favorite: boolean, archived: boolean, files: Array<ArtifactViewFile>, links: Array<ArtifactViewLink>,
-/**
- * The Chat on this computer the shown version came from.
- */
-chat: ArtifactOriginChat | null, };
+export type ArtifactView = {
+  id: string;
+  title: string;
+  summary: string | null;
+  artifact_type: ArtifactType;
+  tags: Array<string>;
+  /**
+   * Who created the Artifact; absent for the person.
+   */
+  created_by: string | null;
+  /**
+   * When the current version was saved.
+   */
+  updated_at: string;
+  current_version_id: string;
+  current_number: number;
+  /**
+   * The number the next saved version gets; attempts hold theirs.
+   */
+  next_number: number;
+  version_id: string;
+  number: number;
+  approved: ArtifactViewApproval | null;
+  /**
+   * Offline saves compete for current.
+   */
+  unresolved: boolean;
+  favorite: boolean;
+  archived: boolean;
+  files: Array<ArtifactViewFile>;
+  links: Array<ArtifactViewLink>;
+  /**
+   * The Chat on this computer the shown version came from.
+   */
+  chat: ArtifactOriginChat | null;
+};

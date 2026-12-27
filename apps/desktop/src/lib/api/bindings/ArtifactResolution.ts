@@ -2,12 +2,15 @@
 import type { ArtifactPlace } from "./ArtifactPlace";
 import type { ArtifactTarget } from "./ArtifactTarget";
 
-export type ArtifactResolution = { artifact_id: string,
-/**
- * The version the link pins; absent when it follows current.
- */
-pinned_version_id: string | null, target: ArtifactTarget,
-/**
- * The place inside the pinned version the link names.
- */
-place: ArtifactPlace | null, };
+export type ArtifactResolution = {
+  artifact_id: string;
+  /**
+   * The version the link pins; absent when it follows current.
+   */
+  pinned_version_id: string | null;
+  target: ArtifactTarget;
+  /**
+   * The place inside the pinned version the link names.
+   */
+  place: ArtifactPlace | null;
+};

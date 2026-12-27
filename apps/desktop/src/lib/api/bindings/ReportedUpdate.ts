@@ -3,4 +3,8 @@
 /**
  * A note's reporting time and attribution for list and rail summaries.
  */
-export type ReportedUpdate = { activity_id: string, reported_at: string, editing_agent: string | null, };
+export type ReportedUpdate = {
+  activity_id: string;
+  reported_at: string;
+  editing_agent: string | null;
+};

@@ -3,8 +3,10 @@
 /**
  * One File as it was when the proposal was made.
  */
-export type ArtifactProposalInput = { file_id: string,
-/**
- * Fingerprint of its revisions and links.
- */
-snapshot: string, };
+export type ArtifactProposalInput = {
+  file_id: string;
+  /**
+   * Fingerprint of its revisions and links.
+   */
+  snapshot: string;
+};

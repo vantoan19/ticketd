@@ -3,4 +3,4 @@
 /**
  * How many blockers a ticket has, and how many of them still have to be Done.
  */
-export type PrerequisiteCounts = { total: number, unresolved: number, };
+export type PrerequisiteCounts = { total: number; unresolved: number };

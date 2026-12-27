@@ -3,8 +3,12 @@
 /**
  * A ticket whose Documents include this one, as a list row names it.
  */
-export type DocumentTicketContext = { reference: string, title: string, status: string,
-/**
- * The ticket is open: Todo, In progress or In review.
- */
-open: boolean, };
+export type DocumentTicketContext = {
+  reference: string;
+  title: string;
+  status: string;
+  /**
+   * The ticket is open: Todo, In progress or In review.
+   */
+  open: boolean;
+};

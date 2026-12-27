@@ -3,12 +3,31 @@ import type { FieldPattern } from "./FieldPattern";
 import type { OptionSource } from "./OptionSource";
 import type { ValueFormat } from "./ValueFormat";
 
-export type SchemaField = { key: string, label: string, help?: string, required: boolean, placeholder?: string, pattern?: FieldPattern, advanced?: boolean,
-/**
- * An input key that must have a value for this setting to apply.
- */
-show_if?: string, } & ({ "type": "text", format?: ValueFormat, } | { "type": "multi_select", options: OptionSource,
-/**
- * Whether a value that is not among the offered options is accepted.
- */
-allow_custom: boolean, min_items: number, max_items: number, format?: ValueFormat, } | { "type": "link", url: string, } | { "type": "secret" });
+export type SchemaField = {
+  key: string;
+  label: string;
+  help?: string;
+  required: boolean;
+  placeholder?: string;
+  pattern?: FieldPattern;
+  advanced?: boolean;
+  /**
+   * An input key that must have a value for this setting to apply.
+   */
+  show_if?: string;
+} & (
+  | { type: "text"; format?: ValueFormat }
+  | {
+      type: "multi_select";
+      options: OptionSource;
+      /**
+       * Whether a value that is not among the offered options is accepted.
+       */
+      allow_custom: boolean;
+      min_items: number;
+      max_items: number;
+      format?: ValueFormat;
+    }
+  | { type: "link"; url: string }
+  | { type: "secret" }
+);

@@ -3,4 +3,5 @@
 /**
  * A private file of a Chat the person chose to save.
  */
-export type ChatArtifactFile = { "kind": "sent", id: string, } | { "kind": "path", path: string, };
+export type ChatArtifactFile =
+  { kind: "sent"; id: string } | { kind: "path"; path: string };

@@ -2,4 +2,10 @@
 import type { AgentChanges } from "./AgentChanges";
 import type { AutomationDefinition } from "./AutomationDefinition";
 
-export type ProposedChange = { "kind": "agent", agent_id: string | null, changes: AgentChanges, } | { "kind": "automation", automation_id: string | null, definition: AutomationDefinition, };
+export type ProposedChange =
+  | { kind: "agent"; agent_id: string | null; changes: AgentChanges }
+  | {
+      kind: "automation";
+      automation_id: string | null;
+      definition: AutomationDefinition;
+    };

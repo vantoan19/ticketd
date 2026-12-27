@@ -9,15 +9,21 @@ import type { ArtifactType } from "./ArtifactType";
  * members and the order of the versions before confirming it.
  */
 export type ArtifactProposal = {
-/**
- * Stable for the same owner and Files.
- */
-id: string, title: string, type: ArtifactType, primary: string,
-/**
- * Why these Files were put together, or why they are uncertain.
- */
-reason: string, owner?: ArtifactProposalOwner | null, inputs: Array<ArtifactProposalInput>,
-/**
- * Oldest first. The last one becomes current.
- */
-versions: Array<ArtifactProposalVersion>, };
+  /**
+   * Stable for the same owner and Files.
+   */
+  id: string;
+  title: string;
+  type: ArtifactType;
+  primary: string;
+  /**
+   * Why these Files were put together, or why they are uncertain.
+   */
+  reason: string;
+  owner?: ArtifactProposalOwner | null;
+  inputs: Array<ArtifactProposalInput>;
+  /**
+   * Oldest first. The last one becomes current.
+   */
+  versions: Array<ArtifactProposalVersion>;
+};

@@ -6,15 +6,18 @@ import type { FileLocator } from "./FileLocator";
  * One reviewed state of a File and the location in it.
  */
 export type FileRevisionRef = {
-/**
- * None for a provider reference, which keeps no bytes to tell revisions apart.
- */
-revision_id: string | null,
-/**
- * The immutable bytes that were on screen. A revision can move to other bytes.
- */
-payload_id: string | null, filename: string, locator: FileLocator,
-/**
- * Set for a discussion on an Artifact: the exact version and member reviewed.
- */
-artifact?: ArtifactSpot | null, };
+  /**
+   * None for a provider reference, which keeps no bytes to tell revisions apart.
+   */
+  revision_id: string | null;
+  /**
+   * The immutable bytes that were on screen. A revision can move to other bytes.
+   */
+  payload_id: string | null;
+  filename: string;
+  locator: FileLocator;
+  /**
+   * Set for a discussion on an Artifact: the exact version and member reviewed.
+   */
+  artifact?: ArtifactSpot | null;
+};

@@ -3,4 +3,8 @@
 /**
  * Each deadline represents one distinct PR that needs attention for the reason.
  */
-export type GithubPullRequestAttention = { reference: string, checks_failed_until: Array<string>, changes_requested_until: Array<string>, };
+export type GithubPullRequestAttention = {
+  reference: string;
+  checks_failed_until: Array<string>;
+  changes_requested_until: Array<string>;
+};

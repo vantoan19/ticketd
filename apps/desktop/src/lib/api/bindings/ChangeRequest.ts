@@ -3,4 +3,8 @@ import type { AgentRequest } from "./AgentRequest";
 import type { ChangeCheck } from "./ChangeCheck";
 import type { ChangeTarget } from "./ChangeTarget";
 
-export type ChangeRequest = { request: AgentRequest, target: ChangeTarget, check: ChangeCheck, };
+export type ChangeRequest = {
+  request: AgentRequest;
+  target: ChangeTarget;
+  check: ChangeCheck;
+};

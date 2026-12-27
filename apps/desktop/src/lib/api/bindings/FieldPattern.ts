@@ -3,4 +3,4 @@
 /**
  * A regular expression and instructions for correcting a mismatched value.
  */
-export type FieldPattern = { regex: string, message: string, };
+export type FieldPattern = { regex: string; message: string };

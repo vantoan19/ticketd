@@ -84,6 +84,7 @@ function BoardCard({
 }: CardActions & { preview: BoardPreview; width: number }) {
   const { board, count } = preview;
   const { heights, measure } = useHeights(preview.notes);
+  const drawing = previewLayout(preview, heights, width);
   const open = () => onOpen(board.id);
   const rows = () => (
     <CardMenuRows
@@ -104,7 +105,19 @@ function BoardCard({
           onClick={open}
         >
           <span className="wb-preview">
-            {previewLayout(preview, heights, width).map(({ note, ...box }) => (
+            {drawing.groups.map((box) => (
+              <i
+                key={`${box.x} ${box.y}`}
+                className="wb-pg"
+                style={{
+                  left: box.x,
+                  top: box.y,
+                  width: box.w,
+                  height: box.h,
+                }}
+              />
+            ))}
+            {drawing.notes.map(({ note, ...box }) => (
               <span
                 key={note.id}
                 className="wb-pn"
@@ -126,6 +139,11 @@ function BoardCard({
                 )}
               </span>
             ))}
+            {drawing.d && (
+              <svg width="1" height="1" aria-hidden="true">
+                <path d={drawing.d} />
+              </svg>
+            )}
           </span>
           <span className="wb-cap">
             <b>{board.name}</b>

@@ -4,8 +4,12 @@ import type { RequestOption } from "./RequestOption";
 /**
  * One part of a question that has several, or that allows several answers.
  */
-export type RequestPart = { id: string, prompt: string,
-/**
- * Empty when the answer is written.
- */
-options: Array<RequestOption>, multi_select: boolean, };
+export type RequestPart = {
+  id: string;
+  prompt: string;
+  /**
+   * Empty when the answer is written.
+   */
+  options: Array<RequestOption>;
+  multi_select: boolean;
+};

@@ -6,8 +6,17 @@ import type { PullRequestLink } from "./PullRequestLink";
 import type { SignInGuidance } from "./SignInGuidance";
 import type { TargetPresentation } from "./TargetPresentation";
 
-export type SourcePresentation = { icon_svg: string | null, issue_name: IssueName, sign_in: SignInGuidance, fields: { [key in string]: FieldPresentation }, target: TargetPresentation | null, discovery_note: string | null, pull_request_link: PullRequestLink | null,
-/**
- * Website link offered from a saved connection's sync status.
- */
-connection_link: ConnectionLink | null, hosts: Array<string>, };
+export type SourcePresentation = {
+  icon_svg: string | null;
+  issue_name: IssueName;
+  sign_in: SignInGuidance;
+  fields: { [key in string]: FieldPresentation };
+  target: TargetPresentation | null;
+  discovery_note: string | null;
+  pull_request_link: PullRequestLink | null;
+  /**
+   * Website link offered from a saved connection's sync status.
+   */
+  connection_link: ConnectionLink | null;
+  hosts: Array<string>;
+};

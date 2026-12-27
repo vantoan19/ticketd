@@ -4,4 +4,8 @@ import type { AttachmentProtection } from "./AttachmentProtection";
 /**
  * Protection and advisory cleanup eligibility without measuring retained bytes.
  */
-export type AttachmentProtectionSummary = { eligible: boolean, legacy_drafts_pending: boolean, protections: Array<AttachmentProtection>, };
+export type AttachmentProtectionSummary = {
+  eligible: boolean;
+  legacy_drafts_pending: boolean;
+  protections: Array<AttachmentProtection>;
+};

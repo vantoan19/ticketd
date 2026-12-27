@@ -3,4 +3,5 @@
 /**
  * The kinds of record a conclusion can become.
  */
-export type DiscussionOutcomeKind = "ticket" | "document" | "implementation" | "artifact";
+export type DiscussionOutcomeKind =
+  "ticket" | "document" | "implementation" | "artifact";

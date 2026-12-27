@@ -2,11 +2,14 @@
 import type { DeckParagraph } from "./DeckParagraph";
 
 export type DeckText = {
-/**
- * Where the text sits in its box.
- */
-anchor: "top" | "middle" | "bottom",
-/**
- * Left, top, right and bottom.
- */
-inset: [number, number, number, number], wrap: boolean, paragraphs: Array<DeckParagraph>, };
+  /**
+   * Where the text sits in its box.
+   */
+  anchor: "top" | "middle" | "bottom";
+  /**
+   * Left, top, right and bottom.
+   */
+  inset: [number, number, number, number];
+  wrap: boolean;
+  paragraphs: Array<DeckParagraph>;
+};

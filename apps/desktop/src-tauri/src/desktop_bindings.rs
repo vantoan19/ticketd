@@ -56,6 +56,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::NoteSource,
         core::NoteChange,
         core::BoardPreview,
+        core::Group,
         core::NoteLink,
         core::NoteLinkKind,
         core::StatusCounts,

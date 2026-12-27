@@ -4,4 +4,16 @@
  * A bounded page of workspace candidates. The cursor advances through the
  * underlying identities even when filters reject every candidate in a page.
  */
-export type WorkspaceGraphRequest = { cursor: string | null, search: string | null, kind: string | null, tag: string | null, relationship: string | null, include_details: boolean, adjacency_limit: number, visible_ids: Array<string>, hydrate_only: boolean, node_limit: number | null, edge_limit: number | null, };
+export type WorkspaceGraphRequest = {
+  cursor: string | null;
+  search: string | null;
+  kind: string | null;
+  tag: string | null;
+  relationship: string | null;
+  include_details: boolean;
+  adjacency_limit: number;
+  visible_ids: Array<string>;
+  hydrate_only: boolean;
+  node_limit: number | null;
+  edge_limit: number | null;
+};

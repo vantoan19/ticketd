@@ -6,4 +6,13 @@ import type { LatestUpdate } from "./LatestUpdate";
 /**
  * Everything the Plan Record column needs except the feed, read in one snapshot.
  */
-export type PlanRecord = { plan_id: string, latest_update: LatestUpdate | null, update_count: number, event_count: number, seen_through: string | null, unread: boolean, evidence: EvidenceViewPage, files: Array<Attachment>, };
+export type PlanRecord = {
+  plan_id: string;
+  latest_update: LatestUpdate | null;
+  update_count: number;
+  event_count: number;
+  seen_through: string | null;
+  unread: boolean;
+  evidence: EvidenceViewPage;
+  files: Array<Attachment>;
+};

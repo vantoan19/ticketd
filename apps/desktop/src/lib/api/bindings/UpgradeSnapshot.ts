@@ -5,4 +5,13 @@ import type { BridgeFailure } from "./BridgeFailure";
  * A state with its place in the order of changes, so a page that gets an event and the
  * command's answer in either order keeps the later one.
  */
-export type UpgradeSnapshot = { revision: number, } & ({ "state": "idle" } | { "state": "needs_upgrade" } | { "state": "preparing_backup" } | { "state": "backing_up", percent: number, } | { "state": "upgrading" } | { "state": "waiting" } | { "state": "done" } | { "state": "failed", failure: BridgeFailure, backup_path: string | null, });
+export type UpgradeSnapshot = { revision: number } & (
+  | { state: "idle" }
+  | { state: "needs_upgrade" }
+  | { state: "preparing_backup" }
+  | { state: "backing_up"; percent: number }
+  | { state: "upgrading" }
+  | { state: "waiting" }
+  | { state: "done" }
+  | { state: "failed"; failure: BridgeFailure; backup_path: string | null }
+);

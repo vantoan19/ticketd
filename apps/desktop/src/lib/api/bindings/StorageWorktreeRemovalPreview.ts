@@ -2,4 +2,15 @@
 import type { WorktreeRemovalBlocker } from "./WorktreeRemovalBlocker";
 import type { WorktreeRunningTerminal } from "./WorktreeRunningTerminal";
 
-export type StorageWorktreeRemovalPreview = { running_terminals: Array<WorktreeRunningTerminal>, path: string, branch: string | null, commit: string | null, size_bytes: number | null, clean: boolean | null, ignored_paths: Array<string>, related_chats: Array<string>, blocker: WorktreeRemovalBlocker | null, review: string | null, };
+export type StorageWorktreeRemovalPreview = {
+  running_terminals: Array<WorktreeRunningTerminal>;
+  path: string;
+  branch: string | null;
+  commit: string | null;
+  size_bytes: number | null;
+  clean: boolean | null;
+  ignored_paths: Array<string>;
+  related_chats: Array<string>;
+  blocker: WorktreeRemovalBlocker | null;
+  review: string | null;
+};

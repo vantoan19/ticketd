@@ -3,4 +3,7 @@
 /**
  * A record an Artifact is linked from.
  */
-export type ArtifactOwnerInput = { "kind": "ticket", "record": string } | { "kind": "plan", "record": string } | { "kind": "document", "record": string };
+export type ArtifactOwnerInput =
+  | { kind: "ticket"; record: string }
+  | { kind: "plan"; record: string }
+  | { kind: "document"; record: string };

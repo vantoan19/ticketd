@@ -3,4 +3,4 @@
 /**
  * The runs going now and the Chats their agents work in: what quitting would stop.
  */
-export type RunningAutomationRuns = { runs: number, chat_ids: Array<string>, };
+export type RunningAutomationRuns = { runs: number; chat_ids: Array<string> };

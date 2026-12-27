@@ -6,12 +6,15 @@ import type { WorkspaceSummary } from "./WorkspaceSummary";
 /**
  * A backup file inspected without changing anything.
  */
-export type BackupInspection = { path: string, check: BackupCheck,
-/**
- * The workspace a restore would replace.
- */
-current: WorkspaceSummary,
-/**
- * Present only after all database and attachment bytes pass verification.
- */
-attachment_content?: AttachmentBackupContent, };
+export type BackupInspection = {
+  path: string;
+  check: BackupCheck;
+  /**
+   * The workspace a restore would replace.
+   */
+  current: WorkspaceSummary;
+  /**
+   * Present only after all database and attachment bytes pass verification.
+   */
+  attachment_content?: AttachmentBackupContent;
+};

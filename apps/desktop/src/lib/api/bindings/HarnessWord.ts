@@ -3,8 +3,10 @@
 /**
  * A harness that is not ready, as one word beside its name.
  */
-export type HarnessWord = { word: string,
-/**
- * It needs the person (a sign-in, an update, a check); a word without one is a fact.
- */
-dot: boolean, };
+export type HarnessWord = {
+  word: string;
+  /**
+   * It needs the person (a sign-in, an update, a check); a word without one is a fact.
+   */
+  dot: boolean;
+};

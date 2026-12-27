@@ -3,8 +3,12 @@
 /**
  * A Plan a Document is attached to, as a list row names it.
  */
-export type DocumentPlanContext = { id: string, name: string, archived: boolean,
-/**
- * The Document is this Plan's spec.
- */
-spec: boolean, };
+export type DocumentPlanContext = {
+  id: string;
+  name: string;
+  archived: boolean;
+  /**
+   * The Document is this Plan's spec.
+   */
+  spec: boolean;
+};

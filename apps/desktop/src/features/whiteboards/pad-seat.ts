@@ -12,6 +12,12 @@ export type PadSize = "wide" | "mid" | "slim";
 export const padSize = (width: number): PadSize =>
   width === 0 || width >= 1076 ? "wide" : width >= 907 ? "mid" : "slim";
 
+/** The topmost row: a group's name stands 44px above its notes. */
+const topRow = (notes: readonly Note[]) =>
+  notes.length
+    ? Math.min(...notes.map((note) => note.y - (note.group ? 44 : 0)))
+    : TOP;
+
 /**
  * Where Scratchpad's notes lie on its card: the three columns beside the
  * sheet's place, scrolled so the topmost row shows. Notes dragged away from the
@@ -25,7 +31,7 @@ export function padSeat(
   const lane = notes.filter(
     (note) => note.x < COLUMNS_END && note.x + note.width > COLUMNS[0] - GAP,
   );
-  const top = lane.length ? Math.min(...lane.map((note) => note.y)) : TOP;
+  const top = topRow(lane);
   // A narrow pane has room for two columns: the last two when the newest note
   // is in the third. `notes` arrive oldest first.
   const from =
@@ -44,7 +50,7 @@ export function padSeat(
  * note's column beside the tools.
  */
 export function padOpenSeat(notes: readonly Note[]) {
-  const top = notes.length ? Math.min(...notes.map((note) => note.y)) : TOP;
+  const top = topRow(notes);
   return {
     x: 84 - (notes.at(-1)?.x ?? COLUMNS[0]),
     y: TOP - top,

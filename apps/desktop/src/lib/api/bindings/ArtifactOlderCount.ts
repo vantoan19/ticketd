@@ -4,11 +4,12 @@
  * The counts beside "Review older files".
  */
 export type ArtifactOlderCount = {
-/**
- * Files that the proposals would group.
- */
-files: number,
-/**
- * Grouped Artifacts that have not been undone.
- */
-grouped: number, };
+  /**
+   * Files that the proposals would group.
+   */
+  files: number;
+  /**
+   * Grouped Artifacts that have not been undone.
+   */
+  grouped: number;
+};

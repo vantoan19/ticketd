@@ -78,6 +78,18 @@ export const SHORTCUTS = [
     label: "Place a note on the canvas",
   },
   {
+    id: "whiteboard-connect",
+    keys: [["L"]],
+    scope: "Whiteboards",
+    label: "Connect two notes",
+  },
+  {
+    id: "whiteboard-group",
+    keys: [["Mod", "G"]],
+    scope: "Whiteboards",
+    label: "Group the selected notes",
+  },
+  {
     id: "whiteboard-notes",
     keys: [["Tab"], ["Shift", "Tab"]],
     scope: "Whiteboards",

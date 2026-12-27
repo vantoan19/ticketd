@@ -4,16 +4,19 @@ import type { ArtifactType } from "./ArtifactType";
 /**
  * An Artifact that a record lists.
  */
-export type ArtifactLinked = { id: string,
-/**
- * Absent when this Workspace does not have the Artifact.
- */
-title: string | null, artifact_type: ArtifactType | null,
-/**
- * The number the link pins; absent when it follows current.
- */
-pinned: number | null,
-/**
- * What following the row opens.
- */
-uri: string, };
+export type ArtifactLinked = {
+  id: string;
+  /**
+   * Absent when this Workspace does not have the Artifact.
+   */
+  title: string | null;
+  artifact_type: ArtifactType | null;
+  /**
+   * The number the link pins; absent when it follows current.
+   */
+  pinned: number | null;
+  /**
+   * What following the row opens.
+   */
+  uri: string;
+};

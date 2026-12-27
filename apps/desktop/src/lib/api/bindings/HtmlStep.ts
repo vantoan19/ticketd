@@ -3,4 +3,4 @@
 /**
  * One thing done on a previewed page: a control used, or the value a field was given.
  */
-export type HtmlStep = { selector: string, value?: string, checked?: boolean, };
+export type HtmlStep = { selector: string; value?: string; checked?: boolean };

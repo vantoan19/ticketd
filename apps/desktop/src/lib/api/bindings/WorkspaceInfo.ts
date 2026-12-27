@@ -5,23 +5,26 @@
  * Settings page and any other surface that describes the workspace.
  */
 export type WorkspaceInfo = {
-/**
- * Full path of the workspace file.
- */
-path: string,
-/**
- * Tickets outside Trash.
- */
-tickets: number,
-/**
- * All Documents, including supporting details and Trash.
- */
-documents: number, projects: number,
-/**
- * Plans that are not archived.
- */
-active_plans: number, size_bytes: number,
-/**
- * The workspace format (schema) version.
- */
-format_version: number, };
+  /**
+   * Full path of the workspace file.
+   */
+  path: string;
+  /**
+   * Tickets outside Trash.
+   */
+  tickets: number;
+  /**
+   * All Documents, including supporting details and Trash.
+   */
+  documents: number;
+  projects: number;
+  /**
+   * Plans that are not archived.
+   */
+  active_plans: number;
+  size_bytes: number;
+  /**
+   * The workspace format (schema) version.
+   */
+  format_version: number;
+};

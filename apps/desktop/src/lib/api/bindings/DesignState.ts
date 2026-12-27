@@ -4,4 +4,9 @@ import type { DesignDestination } from "./DesignDestination";
 /**
  * One condition of a screen, such as a declined card. It has its screen's size.
  */
-export type DesignState = { id: string, title: string, screen: string, destination: DesignDestination, };
+export type DesignState = {
+  id: string;
+  title: string;
+  screen: string;
+  destination: DesignDestination;
+};

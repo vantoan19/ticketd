@@ -6,4 +6,9 @@ import type { ExternalIdentity } from "./ExternalIdentity";
  * succeeded attempt and on an unresolved one whose issue was seen but could not
  * be recorded.
  */
-export type PublishedIssue = { identity: ExternalIdentity, locator: string, display: string, url: string, };
+export type PublishedIssue = {
+  identity: ExternalIdentity;
+  locator: string;
+  display: string;
+  url: string;
+};

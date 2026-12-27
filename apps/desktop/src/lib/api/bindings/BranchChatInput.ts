@@ -2,8 +2,19 @@
 import type { AttachmentInput } from "./AttachmentInput";
 import type { LinkRef } from "./LinkRef";
 
-export type BranchChatInput = { command_id: string, source_chat_id: string, message_id: string, message: string, links?: Array<LinkRef>, source_attachment_ids?: Array<string>, attachments?: Array<AttachmentInput>,
-/**
- * The Whiteboard notes that go with the message.
- */
-notes?: Array<string>, model?: string | null, effort?: string | null, permission?: string | null, };
+export type BranchChatInput = {
+  command_id: string;
+  source_chat_id: string;
+  message_id: string;
+  message: string;
+  links?: Array<LinkRef>;
+  source_attachment_ids?: Array<string>;
+  attachments?: Array<AttachmentInput>;
+  /**
+   * The Whiteboard notes that go with the message.
+   */
+  notes?: Array<string>;
+  model?: string | null;
+  effort?: string | null;
+  permission?: string | null;
+};

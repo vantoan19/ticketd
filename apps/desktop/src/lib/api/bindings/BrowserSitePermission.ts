@@ -3,4 +3,5 @@
 /**
  * A permission a Browser tab asks the person about.
  */
-export type BrowserSitePermission = "camera" | "microphone" | "location" | "clipboard-read";
+export type BrowserSitePermission =
+  "camera" | "microphone" | "location" | "clipboard-read";

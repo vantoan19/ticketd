@@ -4,12 +4,14 @@ import type { SyncPartKind } from "./SyncPartKind";
 /**
  * The Activity or Implementation evidence a conflicting field belongs to.
  */
-export type Section = { kind: SyncPartKind,
-/**
- * When an Activity was reported.
- */
-reported_at: string | null,
-/**
- * What Implementation evidence is named.
- */
-name: string | null, };
+export type Section = {
+  kind: SyncPartKind;
+  /**
+   * When an Activity was reported.
+   */
+  reported_at: string | null;
+  /**
+   * What Implementation evidence is named.
+   */
+  name: string | null;
+};

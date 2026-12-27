@@ -3,4 +3,9 @@ import type { GithubPullRequestCheck } from "./GithubPullRequestCheck";
 import type { GithubPullRequestCheckStatus } from "./GithubPullRequestCheckStatus";
 import type { GithubPullRequestRevision } from "./GithubPullRequestRevision";
 
-export type GithubPullRequestChecks = { status: GithubPullRequestCheckStatus, head_sha: string, revision: GithubPullRequestRevision | null, items: Array<GithubPullRequestCheck>, };
+export type GithubPullRequestChecks = {
+  status: GithubPullRequestCheckStatus;
+  head_sha: string;
+  revision: GithubPullRequestRevision | null;
+  items: Array<GithubPullRequestCheck>;
+};

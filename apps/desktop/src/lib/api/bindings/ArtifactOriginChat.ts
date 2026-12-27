@@ -3,4 +3,4 @@
 /**
  * The Chat a version came from.
  */
-export type ArtifactOriginChat = { chat_id: string, title: string | null, };
+export type ArtifactOriginChat = { chat_id: string; title: string | null };

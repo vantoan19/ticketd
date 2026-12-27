@@ -4,4 +4,8 @@ import type { Status } from "./Status";
 /**
  * What a Change ticket step does to the ticket.
  */
-export type StepChange = { "action": "add_tag", tag: string, } | { "action": "remove_tag", tag: string, } | { "action": "set_status", status: Status, } | { "action": "post_update", text: string, };
+export type StepChange =
+  | { action: "add_tag"; tag: string }
+  | { action: "remove_tag"; tag: string }
+  | { action: "set_status"; status: Status }
+  | { action: "post_update"; text: string };

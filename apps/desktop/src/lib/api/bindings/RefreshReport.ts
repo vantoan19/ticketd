@@ -2,19 +2,21 @@
 import type { RefreshFailure } from "./RefreshFailure";
 
 export type RefreshReport = {
-/**
- * References of tickets created by this refresh.
- */
-imported: Array<string>,
-/**
- * References whose content, state or status changed.
- */
-updated: Array<string>,
-/**
- * Tracked tickets confirmed with nothing to change.
- */
-unchanged: number, failures: Array<RefreshFailure>,
-/**
- * The time recorded as the last refresh of every confirmed ticket.
- */
-refreshed_at: string, };
+  /**
+   * References of tickets created by this refresh.
+   */
+  imported: Array<string>;
+  /**
+   * References whose content, state or status changed.
+   */
+  updated: Array<string>;
+  /**
+   * Tracked tickets confirmed with nothing to change.
+   */
+  unchanged: number;
+  failures: Array<RefreshFailure>;
+  /**
+   * The time recorded as the last refresh of every confirmed ticket.
+   */
+  refreshed_at: string;
+};

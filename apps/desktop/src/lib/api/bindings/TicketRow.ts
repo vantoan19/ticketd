@@ -11,20 +11,36 @@ import type { Status } from "./Status";
  * A ticket as a list or board row shows it: its own values without the body, and
  * what the row says about its relationships. The detail pane reads the whole Ticket.
  */
-export type TicketRow = { id: string, local_number: number, reference: string, title: string, status: Status, trashed: boolean, project_id: string | null, plan_id: string | null, availability: string | null, updated_at: string | null, tags: Array<string>,
-/**
- * The latest progress Activity, with a bounded brief.
- */
-latest_update: LatestUpdate | null,
-/**
- * Source labels, ownership and available actions, including retained provenance.
- */
-source: SourcePill | null, parent: RelatedTicket | null, duplicate_of: string | null, prerequisites: PrerequisiteCounts, first_unresolved: Prerequisite | null,
-/**
- * An open publication attempt needs to be resolved before another can start.
- */
-publication_pending: boolean,
-/**
- * First local raster image attachment and total attached raster image count.
- */
-cover_image?: BoardCardImage, };
+export type TicketRow = {
+  id: string;
+  local_number: number;
+  reference: string;
+  title: string;
+  status: Status;
+  trashed: boolean;
+  project_id: string | null;
+  plan_id: string | null;
+  availability: string | null;
+  updated_at: string | null;
+  tags: Array<string>;
+  /**
+   * The latest progress Activity, with a bounded brief.
+   */
+  latest_update: LatestUpdate | null;
+  /**
+   * Source labels, ownership and available actions, including retained provenance.
+   */
+  source: SourcePill | null;
+  parent: RelatedTicket | null;
+  duplicate_of: string | null;
+  prerequisites: PrerequisiteCounts;
+  first_unresolved: Prerequisite | null;
+  /**
+   * An open publication attempt needs to be resolved before another can start.
+   */
+  publication_pending: boolean;
+  /**
+   * First local raster image attachment and total attached raster image count.
+   */
+  cover_image?: BoardCardImage;
+};

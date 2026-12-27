@@ -2,16 +2,21 @@
 import type { SettingChangeView } from "./SettingChangeView";
 import type { SettingOptionView } from "./SettingOptionView";
 
-export type SettingView = { current: string | null, options: Array<SettingOptionView>, changeable: boolean,
-/**
- * Why it cannot be changed, when it cannot.
- */
-reason: string | null,
-/**
- * `next_turn` or `next_request`.
- */
-applies_from: string, answered_by: string | null,
-/**
- * The latest change the person asked for.
- */
-change: SettingChangeView | null, };
+export type SettingView = {
+  current: string | null;
+  options: Array<SettingOptionView>;
+  changeable: boolean;
+  /**
+   * Why it cannot be changed, when it cannot.
+   */
+  reason: string | null;
+  /**
+   * `next_turn` or `next_request`.
+   */
+  applies_from: string;
+  answered_by: string | null;
+  /**
+   * The latest change the person asked for.
+   */
+  change: SettingChangeView | null;
+};

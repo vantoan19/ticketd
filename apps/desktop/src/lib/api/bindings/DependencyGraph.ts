@@ -2,21 +2,29 @@
 import type { GraphEdge } from "./GraphEdge";
 import type { GraphNode } from "./GraphNode";
 
-export type DependencyGraph = { nodes: Array<GraphNode>, edges: Array<GraphEdge>, max_nodes: number, max_depth: number, max_edges: number, max_work: number,
-/**
- * Some neighbors were omitted, or the work budget prevented checking them.
- */
-omitted_neighbors: boolean,
-/**
- * Some edges between displayed nodes were omitted or could not be checked.
- */
-omitted_edges: boolean, truncated: boolean,
-/**
- * For a Plan graph, every non-trashed member, shown or not.
- */
-total_members: number | null,
-/**
- * For a Plan graph, every distinct ticket outside the Plan that is linked to a member
- * (within the work budget), drawn or not.
- */
-outside_total: number | null, };
+export type DependencyGraph = {
+  nodes: Array<GraphNode>;
+  edges: Array<GraphEdge>;
+  max_nodes: number;
+  max_depth: number;
+  max_edges: number;
+  max_work: number;
+  /**
+   * Some neighbors were omitted, or the work budget prevented checking them.
+   */
+  omitted_neighbors: boolean;
+  /**
+   * Some edges between displayed nodes were omitted or could not be checked.
+   */
+  omitted_edges: boolean;
+  truncated: boolean;
+  /**
+   * For a Plan graph, every non-trashed member, shown or not.
+   */
+  total_members: number | null;
+  /**
+   * For a Plan graph, every distinct ticket outside the Plan that is linked to a member
+   * (within the work budget), drawn or not.
+   */
+  outside_total: number | null;
+};

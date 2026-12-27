@@ -4,4 +4,4 @@
  * Where a preview goes to show a screen or a state. `file` is a page of the version,
  * `query` and `hash` are written without their leading `?` and `#`.
  */
-export type DesignDestination = { file: string, query: string, hash: string, };
+export type DesignDestination = { file: string; query: string; hash: string };

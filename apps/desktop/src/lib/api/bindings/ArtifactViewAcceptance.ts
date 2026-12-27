@@ -4,7 +4,9 @@
  * Who approved exactly one version, and when.
  */
 export type ArtifactViewAcceptance = {
-/**
- * Absent for the person.
- */
-by: string | null, at: string, };
+  /**
+   * Absent for the person.
+   */
+  by: string | null;
+  at: string;
+};

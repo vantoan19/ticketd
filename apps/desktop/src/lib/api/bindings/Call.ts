@@ -5,8 +5,10 @@ import type { Word } from "./Word";
  * One ticketd call: a verb the view puts in the step's tense, and what follows it.
  */
 export type Call = {
-/**
- * `read`, `list`, `search`, `create`, `change`, `set`, `post`, `add`, `move`,
- * `restore`, `tag`, `untag`, or `run` for a call whose meaning is not plain.
- */
-verb: string, words: Array<Word>, };
+  /**
+   * `read`, `list`, `search`, `create`, `change`, `set`, `post`, `add`, `move`,
+   * `restore`, `tag`, `untag`, or `run` for a call whose meaning is not plain.
+   */
+  verb: string;
+  words: Array<Word>;
+};

@@ -2,4 +2,12 @@
 import type { PermissionChoice } from "./PermissionChoice";
 import type { UnattendedCapabilities } from "./UnattendedCapabilities";
 
-export type HarnessInfo = { id: string, name: string, mark_id: string, supports_profiles: boolean, editing_agent_aliases: Array<string>, unattended: UnattendedCapabilities | null, permissions: Array<PermissionChoice>, };
+export type HarnessInfo = {
+  id: string;
+  name: string;
+  mark_id: string;
+  supports_profiles: boolean;
+  editing_agent_aliases: Array<string>;
+  unattended: UnattendedCapabilities | null;
+  permissions: Array<PermissionChoice>;
+};

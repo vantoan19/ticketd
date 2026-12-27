@@ -2,4 +2,10 @@
 import type { CommandControl } from "./CommandControl";
 import type { ReadControl } from "./ReadControl";
 
-export type UnattendedCapabilities = { commands: CommandControl, reads: ReadControl, edits_in_step_folder_only: boolean, tool_note: string | null, native_turn_limit: boolean, };
+export type UnattendedCapabilities = {
+  commands: CommandControl;
+  reads: ReadControl;
+  edits_in_step_folder_only: boolean;
+  tool_note: string | null;
+  native_turn_limit: boolean;
+};

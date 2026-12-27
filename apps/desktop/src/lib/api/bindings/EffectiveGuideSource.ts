@@ -3,4 +3,7 @@
 /**
  * Where an effective Workflow guide decision came from.
  */
-export type EffectiveGuideSource = { "kind": "workspace" } | { "kind": "project", project_id: string, project_name: string, } | { "kind": "project_none", project_id: string, project_name: string, };
+export type EffectiveGuideSource =
+  | { kind: "workspace" }
+  | { kind: "project"; project_id: string; project_name: string }
+  | { kind: "project_none"; project_id: string; project_name: string };

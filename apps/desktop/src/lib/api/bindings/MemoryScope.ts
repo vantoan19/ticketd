@@ -3,4 +3,5 @@
 /**
  * Where a memory applies. A Project scope never widens, even while its Project is missing.
  */
-export type MemoryScope = { "kind": "all_projects" } | { "kind": "project", project_id: string, };
+export type MemoryScope =
+  { kind: "all_projects" } | { kind: "project"; project_id: string };

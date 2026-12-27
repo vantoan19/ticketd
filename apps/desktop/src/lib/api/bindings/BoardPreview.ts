@@ -5,20 +5,24 @@ import type { PreviewNote } from "./PreviewNote";
 /**
  * A named board as its card in the gallery shows it.
  */
-export type BoardPreview = { board: Board,
-/**
- * Every note on the board.
- */
-count: number,
-/**
- * The last time a note was written or arranged here, or the board was made.
- */
-changed_at: string,
-/**
- * The top left corner of everything on the board, and its width.
- */
-left: number, top: number, width: number,
-/**
- * The notes the card has room for.
- */
-notes: Array<PreviewNote>, };
+export type BoardPreview = {
+  board: Board;
+  /**
+   * Every note on the board.
+   */
+  count: number;
+  /**
+   * The last time a note was written or arranged here, or the board was made.
+   */
+  changed_at: string;
+  /**
+   * The top left corner of everything on the board, and its width.
+   */
+  left: number;
+  top: number;
+  width: number;
+  /**
+   * The notes the card has room for.
+   */
+  notes: Array<PreviewNote>;
+};

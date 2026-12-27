@@ -3,8 +3,11 @@
 /**
  * A record offered as the place to link a newly saved Artifact.
  */
-export type ArtifactSaveLink = { kind: "ticket" | "plan",
-/**
- * The ticket reference or Plan ID.
- */
-record: string, label: string, };
+export type ArtifactSaveLink = {
+  kind: "ticket" | "plan";
+  /**
+   * The ticket reference or Plan ID.
+   */
+  record: string;
+  label: string;
+};

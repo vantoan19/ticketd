@@ -2,12 +2,18 @@
 import type { Attachment } from "./Attachment";
 import type { AttachmentProtectionSummary } from "./AttachmentProtectionSummary";
 
-export type AttachmentSearchRow = { owner_label?: string, attachment: Attachment, tags: Array<string>, usage: AttachmentProtectionSummary, related: boolean,
-/**
- * The last visit recorded on this computer.
- */
-last_opened_at: string | null,
-/**
- * A kept local file whose stored copy is gone or cut short on this computer.
- */
-missing: boolean, };
+export type AttachmentSearchRow = {
+  owner_label?: string;
+  attachment: Attachment;
+  tags: Array<string>;
+  usage: AttachmentProtectionSummary;
+  related: boolean;
+  /**
+   * The last visit recorded on this computer.
+   */
+  last_opened_at: string | null;
+  /**
+   * A kept local file whose stored copy is gone or cut short on this computer.
+   */
+  missing: boolean;
+};

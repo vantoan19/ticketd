@@ -4,8 +4,11 @@
  * The last occurrence of the separator ends the place. The separator is
  * included in the displayed number when it is part of the issue's name.
  */
-export type IssueName = { separator: string, separator_in_number: boolean,
-/**
- * A place separator to surround with spaces in the human-readable label.
- */
-place_separator: string | null, };
+export type IssueName = {
+  separator: string;
+  separator_in_number: boolean;
+  /**
+   * A place separator to surround with spaces in the human-readable label.
+   */
+  place_separator: string | null;
+};

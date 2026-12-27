@@ -4,4 +4,8 @@ import type { MessageReference } from "./MessageReference";
 /**
  * What one message supplied to the Agent it was for.
  */
-export type MessageReferences = { message_id: string, agent_id: string, items: Array<MessageReference>, };
+export type MessageReferences = {
+  message_id: string;
+  agent_id: string;
+  items: Array<MessageReference>;
+};

@@ -6,4 +6,8 @@ import type { DiscussionEntry } from "./DiscussionEntry";
  * A discussion with one page of its entries, oldest first: a reply never precedes what it
  * answers, and replies to the same entry keep this order on every device.
  */
-export type DiscussionThread = { discussion: Discussion, entries: Array<DiscussionEntry>, next_offset: number | null, };
+export type DiscussionThread = {
+  discussion: Discussion;
+  entries: Array<DiscussionEntry>;
+  next_offset: number | null;
+};

@@ -3,4 +3,4 @@
 /**
  * The one Artifact version a place is in, and the member there.
  */
-export type ArtifactSpot = { version_id: string, member: string, };
+export type ArtifactSpot = { version_id: string; member: string };

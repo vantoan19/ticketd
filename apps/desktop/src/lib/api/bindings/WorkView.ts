@@ -2,4 +2,10 @@
 import type { RecordOrigin } from "./RecordOrigin";
 import type { TicketWorkState } from "./TicketWorkState";
 
-export type WorkView = { id: string, task: string, state: TicketWorkState, unidentified_sub_agent: boolean, origin?: RecordOrigin, };
+export type WorkView = {
+  id: string;
+  task: string;
+  state: TicketWorkState;
+  unidentified_sub_agent: boolean;
+  origin?: RecordOrigin;
+};

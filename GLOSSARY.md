@@ -172,6 +172,10 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Trash** (Whiteboards): Notes and named boards set aside to be restored, apart from the Trash for tickets. A board takes its notes with it. A note taken back by Undo is **withdrawn**, not in Trash.
 
+**Group** (Whiteboards): Notes of one board held together under a name. They move as one; a note is in one group at most.
+
+**Connector**: A line with an arrowhead from one note to another on the same board. It means nothing to ticketd beyond the two notes it joins.
+
 ### Ticket sources
 
 **Ticket source**: The system owning a ticket's authoritative record — `ticketd` (**Locally owned ticket**) or an external tracker (**Externally owned ticket**).

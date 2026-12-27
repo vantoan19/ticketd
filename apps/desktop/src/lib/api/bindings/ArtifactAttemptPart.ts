@@ -4,8 +4,11 @@ import type { DesignScreen } from "./DesignScreen";
 /**
  * One planned or delivered part of a Design attempt.
  */
-export type ArtifactAttemptPart = { screen: DesignScreen, delivered: boolean,
-/**
- * The names of its Files.
- */
-files: Array<string>, };
+export type ArtifactAttemptPart = {
+  screen: DesignScreen;
+  delivered: boolean;
+  /**
+   * The names of its Files.
+   */
+  files: Array<string>;
+};

@@ -2,4 +2,13 @@
 import type { ConflictField } from "./ConflictField";
 import type { SyncKind } from "./SyncKind";
 
-export type Conflict = { kind: SyncKind, id: string, reference: string | null, title: string, detected_at: string, read: boolean, local_device: string, fields: Array<ConflictField>, };
+export type Conflict = {
+  kind: SyncKind;
+  id: string;
+  reference: string | null;
+  title: string;
+  detected_at: string;
+  read: boolean;
+  local_device: string;
+  fields: Array<ConflictField>;
+};

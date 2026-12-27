@@ -3,4 +3,5 @@
 /**
  * Why an attempt is unfinished.
  */
-export type ArtifactAttemptReason = "stopped" | "chat_ended" | "save_failed" | "quiet" | "restored";
+export type ArtifactAttemptReason =
+  "stopped" | "chat_ended" | "save_failed" | "quiet" | "restored";

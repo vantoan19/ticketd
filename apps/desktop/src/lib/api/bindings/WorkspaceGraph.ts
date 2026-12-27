@@ -2,12 +2,19 @@
 import type { ContextGraphEdge } from "./ContextGraphEdge";
 import type { ContextGraphNode } from "./ContextGraphNode";
 
-export type WorkspaceGraph = { node_tags: { [key in string]: string },
-/**
- * How many connections each shown item has in the whole workspace, shown or not.
- */
-connection_counts: { [key in string]: number }, nodes: Array<ContextGraphNode>,
-/**
- * Items matching the search, type and tag filters across the workspace.
- */
-total: number, edges: Array<ContextGraphEdge>, next_cursor: string | null, omitted: boolean, omitted_groups: Array<string>, };
+export type WorkspaceGraph = {
+  node_tags: { [key in string]: string };
+  /**
+   * How many connections each shown item has in the whole workspace, shown or not.
+   */
+  connection_counts: { [key in string]: number };
+  nodes: Array<ContextGraphNode>;
+  /**
+   * Items matching the search, type and tag filters across the workspace.
+   */
+  total: number;
+  edges: Array<ContextGraphEdge>;
+  next_cursor: string | null;
+  omitted: boolean;
+  omitted_groups: Array<string>;
+};

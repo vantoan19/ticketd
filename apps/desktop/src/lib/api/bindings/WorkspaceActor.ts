@@ -3,4 +3,5 @@
 /**
  * Who made a logged change.
  */
-export type WorkspaceActor = "person" | "automation" | "sync" | "workspace_sync";
+export type WorkspaceActor =
+  "person" | "automation" | "sync" | "workspace_sync";

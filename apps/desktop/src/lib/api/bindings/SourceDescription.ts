@@ -6,13 +6,18 @@ import type { SourcePresentation } from "./SourcePresentation";
 /**
  * The schema and presentation for a source registered with the engine.
  */
-export type SourceDescription = { presentation: SourcePresentation,
-/**
- * Stable provider id, such as `github`. It is part of every external identity.
- */
-provider: string, name: string, contract_version: number,
-/**
- * Known names describe the supported operations. A host ignores names for
- * future optional capabilities that it does not yet recognize.
- */
-capabilities: Array<Capability>, schema: ConfigSchema, };
+export type SourceDescription = {
+  presentation: SourcePresentation;
+  /**
+   * Stable provider id, such as `github`. It is part of every external identity.
+   */
+  provider: string;
+  name: string;
+  contract_version: number;
+  /**
+   * Known names describe the supported operations. A host ignores names for
+   * future optional capabilities that it does not yet recognize.
+   */
+  capabilities: Array<Capability>;
+  schema: ConfigSchema;
+};

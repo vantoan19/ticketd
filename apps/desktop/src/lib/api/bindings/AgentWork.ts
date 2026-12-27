@@ -5,16 +5,21 @@ import type { DiscussionSource } from "./DiscussionSource";
 /**
  * A person's question to a saved Agent, with the place it was asked from.
  */
-export type AgentWork = { request: AgentRequest, question: string, asked_at: string, source: DiscussionSource,
-/**
- * The record's name now; `None` once the record is gone.
- */
-title: string | null,
-/**
- * Set when the source is on a Ticket, which opens by reference.
- */
-ticket_reference: string | null,
-/**
- * The words asked about; `None` for a whole record or a place in a File.
- */
-passage: string | null, };
+export type AgentWork = {
+  request: AgentRequest;
+  question: string;
+  asked_at: string;
+  source: DiscussionSource;
+  /**
+   * The record's name now; `None` once the record is gone.
+   */
+  title: string | null;
+  /**
+   * Set when the source is on a Ticket, which opens by reference.
+   */
+  ticket_reference: string | null;
+  /**
+   * The words asked about; `None` for a whole record or a place in a File.
+   */
+  passage: string | null;
+};

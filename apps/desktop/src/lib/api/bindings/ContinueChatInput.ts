@@ -7,19 +7,24 @@ import type { LinkRef } from "./LinkRef";
  * Agent runs with another Chat app. It starts a Chat that continues this one.
  */
 export type ContinueChatInput = {
-/**
- * A UUID made once per send and repeated on a retry.
- */
-command_id: string, chat_id: string, agent_id: string, message: string,
-/**
- * Records the message mentions, linked besides those of the earlier Chat.
- */
-links: Array<LinkRef>, attachments: Array<AttachmentInput>,
-/**
- * Context sections the message leaves out.
- */
-excluded: Array<string>,
-/**
- * The Whiteboard notes that go with the message.
- */
-notes?: Array<string>, };
+  /**
+   * A UUID made once per send and repeated on a retry.
+   */
+  command_id: string;
+  chat_id: string;
+  agent_id: string;
+  message: string;
+  /**
+   * Records the message mentions, linked besides those of the earlier Chat.
+   */
+  links: Array<LinkRef>;
+  attachments: Array<AttachmentInput>;
+  /**
+   * Context sections the message leaves out.
+   */
+  excluded: Array<string>;
+  /**
+   * The Whiteboard notes that go with the message.
+   */
+  notes?: Array<string>;
+};

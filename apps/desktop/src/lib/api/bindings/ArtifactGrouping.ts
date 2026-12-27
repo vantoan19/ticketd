@@ -5,4 +5,8 @@ import type { RecordOrigin } from "./RecordOrigin";
 /**
  * One confirmed batch.
  */
-export type ArtifactGrouping = { id: string, origin: RecordOrigin, artifacts: Array<GroupedArtifact>, };
+export type ArtifactGrouping = {
+  id: string;
+  origin: RecordOrigin;
+  artifacts: Array<GroupedArtifact>;
+};

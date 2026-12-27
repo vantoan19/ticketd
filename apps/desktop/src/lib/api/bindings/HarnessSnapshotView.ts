@@ -3,4 +3,14 @@ import type { HarnessStatus } from "./HarnessStatus";
 import type { TargetCatalogView } from "./TargetCatalogView";
 import type { TargetUsageView } from "./TargetUsageView";
 
-export type HarnessSnapshotView = { seq: number, target_seq: number, harness_id: string, account_id?: string, status: HarnessStatus | null, usage: TargetUsageView | null, catalog: TargetCatalogView, paused: boolean, removed: boolean, };
+export type HarnessSnapshotView = {
+  seq: number;
+  target_seq: number;
+  harness_id: string;
+  account_id?: string;
+  status: HarnessStatus | null;
+  usage: TargetUsageView | null;
+  catalog: TargetCatalogView;
+  paused: boolean;
+  removed: boolean;
+};

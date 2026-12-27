@@ -4,4 +4,5 @@ import type { Deck } from "./Deck";
 /**
  * What a Presentation member holds.
  */
-export type PresentationContent = { "kind": "deck", deck: Deck, } | { "kind": "unreadable", reason: string, };
+export type PresentationContent =
+  { kind: "deck"; deck: Deck } | { kind: "unreadable"; reason: string };

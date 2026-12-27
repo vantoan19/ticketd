@@ -3,4 +3,8 @@
 /**
  * Match any chosen tag in this group, optionally including tickets with no value.
  */
-export type TicketTagGroupFilter = { group_id: string, tag_ids: Array<string>, include_empty: boolean, };
+export type TicketTagGroupFilter = {
+  group_id: string;
+  tag_ids: Array<string>;
+  include_empty: boolean;
+};

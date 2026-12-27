@@ -4,8 +4,12 @@
  * The Chats a saved Agent takes part in on this computer: its Homes and the Chats it
  * was addressed in. A Chat with several participants is listed once for each.
  */
-export type AgentChats = { agent_id: string, name: string,
-/**
- * The Chat app the Agent runs with, such as `codex`.
- */
-harness: string, chat_ids: Array<string>, };
+export type AgentChats = {
+  agent_id: string;
+  name: string;
+  /**
+   * The Chat app the Agent runs with, such as `codex`.
+   */
+  harness: string;
+  chat_ids: Array<string>;
+};

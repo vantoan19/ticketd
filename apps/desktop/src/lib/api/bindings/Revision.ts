@@ -2,12 +2,15 @@
 import type { ProposedChange } from "./ProposedChange";
 import type { RevisionCause } from "./RevisionCause";
 
-export type Revision = { id: string,
-/**
- * What it was, as the change that would set it again.
- */
-configuration: ProposedChange,
-/**
- * What replaced it, and when.
- */
-cause: RevisionCause, replaced_at: string, };
+export type Revision = {
+  id: string;
+  /**
+   * What it was, as the change that would set it again.
+   */
+  configuration: ProposedChange;
+  /**
+   * What replaced it, and when.
+   */
+  cause: RevisionCause;
+  replaced_at: string;
+};

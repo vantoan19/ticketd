@@ -3,4 +3,15 @@ import type { ContextGraphContinuation } from "./ContextGraphContinuation";
 import type { ContextGraphEdge } from "./ContextGraphEdge";
 import type { ContextGraphNode } from "./ContextGraphNode";
 
-export type ContextGraph = { center: string, nodes: Array<ContextGraphNode>, edges: Array<ContextGraphEdge>, omitted: boolean, omitted_groups: Array<string>, continuations: Array<ContextGraphContinuation>, hidden_details: boolean, max_nodes: number, max_edges: number, max_work: number, };
+export type ContextGraph = {
+  center: string;
+  nodes: Array<ContextGraphNode>;
+  edges: Array<ContextGraphEdge>;
+  omitted: boolean;
+  omitted_groups: Array<string>;
+  continuations: Array<ContextGraphContinuation>;
+  hidden_details: boolean;
+  max_nodes: number;
+  max_edges: number;
+  max_work: number;
+};

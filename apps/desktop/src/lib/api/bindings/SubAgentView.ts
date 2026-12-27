@@ -10,39 +10,55 @@ import type { SubAgentUsage } from "./SubAgentUsage";
  * what the harness said, each time the view is built.
  */
 export type SubAgentView = {
-/**
- * The harness's own ID for it, which is also what `owner` and `parent` name.
- */
-id: string, native_id: string,
-/**
- * The sub-agent that started it; absent when the main agent did.
- */
-parent?: string, title: string, type?: string, model?: string,
-/**
- * Where its latest run stands: `running`, `completed`, `failed`, `stopped` or `lost`.
- */
-status: string, stopped_by?: string, stop_reason?: string,
-/**
- * Why its latest run failed, when `status` is `failed` and the harness reported a reason.
- */
-detail?: string,
-/**
- * The finished sub-agent's last complete answer, when reported.
- */
-result?: string, started_at: string, ended_at?: string, runs: number, current_step?: string,
-/**
- * Both absent while Steps it ran before the history shown are still being counted.
- */
-steps_count?: number, files_changed?: number,
-/**
- * Working folder reported by the sub-agent's steps, only when it differs from the Chat's folder.
- */
-folder?: string,
-/**
- * Files changed by this sub-agent, derived from its file records and completed edit steps.
- */
-files?: Array<FileView>, usage?: SubAgentUsage, brief?: BriefView,
-/**
- * Whether it runs in the background (so the main agent can keep working beside it).
- */
-background: boolean, capabilities: SubAgentCapabilities, linked_tickets: Array<SubAgentLinkedTicket>, };
+  /**
+   * The harness's own ID for it, which is also what `owner` and `parent` name.
+   */
+  id: string;
+  native_id: string;
+  /**
+   * The sub-agent that started it; absent when the main agent did.
+   */
+  parent?: string;
+  title: string;
+  type?: string;
+  model?: string;
+  /**
+   * Where its latest run stands: `running`, `completed`, `failed`, `stopped` or `lost`.
+   */
+  status: string;
+  stopped_by?: string;
+  stop_reason?: string;
+  /**
+   * Why its latest run failed, when `status` is `failed` and the harness reported a reason.
+   */
+  detail?: string;
+  /**
+   * The finished sub-agent's last complete answer, when reported.
+   */
+  result?: string;
+  started_at: string;
+  ended_at?: string;
+  runs: number;
+  current_step?: string;
+  /**
+   * Both absent while Steps it ran before the history shown are still being counted.
+   */
+  steps_count?: number;
+  files_changed?: number;
+  /**
+   * Working folder reported by the sub-agent's steps, only when it differs from the Chat's folder.
+   */
+  folder?: string;
+  /**
+   * Files changed by this sub-agent, derived from its file records and completed edit steps.
+   */
+  files?: Array<FileView>;
+  usage?: SubAgentUsage;
+  brief?: BriefView;
+  /**
+   * Whether it runs in the background (so the main agent can keep working beside it).
+   */
+  background: boolean;
+  capabilities: SubAgentCapabilities;
+  linked_tickets: Array<SubAgentLinkedTicket>;
+};

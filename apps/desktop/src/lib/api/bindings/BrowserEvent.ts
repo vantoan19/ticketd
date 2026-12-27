@@ -4,4 +4,88 @@ import type { BrowserPermissionKind } from "./BrowserPermissionKind";
 import type { BrowserSitePermission } from "./BrowserSitePermission";
 import type { DownloadNoticeStatus } from "./DownloadNoticeStatus";
 
-export type BrowserEvent = { "kind": "navigation-state", tabId: string, owner: BrowserOwner, url: string, loading: boolean, canGoBack: boolean, canGoForward: boolean, } | { "kind": "title-changed", tabId: string, owner: BrowserOwner, title: string, } | { "kind": "load-failed", tabId: string, owner: BrowserOwner, url: string, message: string, } | { "kind": "popup-tab-requested", sourceTabId: string, owner: BrowserOwner, url: string, } | { "kind": "popup-blocked", tabId: string, owner: BrowserOwner, url: string, } | { "kind": "sign-in-window-opened", windowLabel: string, sourceTabId: string, owner: BrowserOwner, url: string, } | { "kind": "sign-in-window-closed", windowLabel: string, sourceTabId: string, owner: BrowserOwner, } | { "kind": "download-notice", tabId: string, owner: BrowserOwner, filename: string, path: string, status: DownloadNoticeStatus, } | { "kind": "permission-denied", tabId: string, owner: BrowserOwner, permission: BrowserPermissionKind, offerExternal: boolean, url: string, } | { "kind": "permission-requested", tabId: string, owner: BrowserOwner, requestId: string, origin: string, permissions: Array<BrowserSitePermission>, } | { "kind": "permission-request-ended", tabId: string, owner: BrowserOwner, requestId: string, } | { "kind": "external-app-requested", tabId: string, owner: BrowserOwner, requestId: string, origin: string, scheme: string, url: string, } | { "kind": "external-app-request-ended", tabId: string, owner: BrowserOwner, requestId: string, } | { "kind": "notices-cleared", tabId: string, owner: BrowserOwner, } | { "kind": "browsing-data-cleared" };
+export type BrowserEvent =
+  | {
+      kind: "navigation-state";
+      tabId: string;
+      owner: BrowserOwner;
+      url: string;
+      loading: boolean;
+      canGoBack: boolean;
+      canGoForward: boolean;
+    }
+  | { kind: "title-changed"; tabId: string; owner: BrowserOwner; title: string }
+  | {
+      kind: "load-failed";
+      tabId: string;
+      owner: BrowserOwner;
+      url: string;
+      message: string;
+    }
+  | {
+      kind: "popup-tab-requested";
+      sourceTabId: string;
+      owner: BrowserOwner;
+      url: string;
+    }
+  | { kind: "popup-blocked"; tabId: string; owner: BrowserOwner; url: string }
+  | {
+      kind: "sign-in-window-opened";
+      windowLabel: string;
+      sourceTabId: string;
+      owner: BrowserOwner;
+      url: string;
+    }
+  | {
+      kind: "sign-in-window-closed";
+      windowLabel: string;
+      sourceTabId: string;
+      owner: BrowserOwner;
+    }
+  | {
+      kind: "download-notice";
+      tabId: string;
+      owner: BrowserOwner;
+      filename: string;
+      path: string;
+      status: DownloadNoticeStatus;
+    }
+  | {
+      kind: "permission-denied";
+      tabId: string;
+      owner: BrowserOwner;
+      permission: BrowserPermissionKind;
+      offerExternal: boolean;
+      url: string;
+    }
+  | {
+      kind: "permission-requested";
+      tabId: string;
+      owner: BrowserOwner;
+      requestId: string;
+      origin: string;
+      permissions: Array<BrowserSitePermission>;
+    }
+  | {
+      kind: "permission-request-ended";
+      tabId: string;
+      owner: BrowserOwner;
+      requestId: string;
+    }
+  | {
+      kind: "external-app-requested";
+      tabId: string;
+      owner: BrowserOwner;
+      requestId: string;
+      origin: string;
+      scheme: string;
+      url: string;
+    }
+  | {
+      kind: "external-app-request-ended";
+      tabId: string;
+      owner: BrowserOwner;
+      requestId: string;
+    }
+  | { kind: "notices-cleared"; tabId: string; owner: BrowserOwner }
+  | { kind: "browsing-data-cleared" };

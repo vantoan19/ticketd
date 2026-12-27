@@ -5,12 +5,15 @@ import type { DiscussionOutcome } from "./DiscussionOutcome";
 /**
  * A discussion a ticket came from.
  */
-export type TicketDiscussionOrigin = { outcome: DiscussionOutcome, discussion: Discussion,
-/**
- * The heading of the record the discussion is on.
- */
-source_title: string,
-/**
- * Set when the discussion is on a Ticket, which opens by reference.
- */
-source_ticket_reference: string | null, };
+export type TicketDiscussionOrigin = {
+  outcome: DiscussionOutcome;
+  discussion: Discussion;
+  /**
+   * The heading of the record the discussion is on.
+   */
+  source_title: string;
+  /**
+   * Set when the discussion is on a Ticket, which opens by reference.
+   */
+  source_ticket_reference: string | null;
+};

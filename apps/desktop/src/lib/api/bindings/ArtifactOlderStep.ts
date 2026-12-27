@@ -4,8 +4,10 @@ import type { ArtifactGroupingMember } from "./ArtifactGroupingMember";
 /**
  * One saved File of a proposal: what it adds or replaces in the version it makes.
  */
-export type ArtifactOlderStep = { member: ArtifactGroupingMember,
-/**
- * The name the File had then.
- */
-filename: string, };
+export type ArtifactOlderStep = {
+  member: ArtifactGroupingMember;
+  /**
+   * The name the File had then.
+   */
+  filename: string;
+};

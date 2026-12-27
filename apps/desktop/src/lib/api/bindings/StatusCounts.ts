@@ -3,4 +3,11 @@
 /**
  * Tickets of one filtered result set, by status.
  */
-export type StatusCounts = { todo: number, in_progress: number, in_review: number, done: number, canceled: number, duplicate: number, };
+export type StatusCounts = {
+  todo: number;
+  in_progress: number;
+  in_review: number;
+  done: number;
+  canceled: number;
+  duplicate: number;
+};

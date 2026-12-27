@@ -3,4 +3,12 @@
 /**
  * What the installation and sign-in probe found for a harness.
  */
-export type HarnessState = "ready" | "not_installed" | "incompatible" | "unavailable" | "not_signed_in" | "not_subscription" | "sign_in_unknown" | "unknown";
+export type HarnessState =
+  | "ready"
+  | "not_installed"
+  | "incompatible"
+  | "unavailable"
+  | "not_signed_in"
+  | "not_subscription"
+  | "sign_in_unknown"
+  | "unknown";

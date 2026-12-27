@@ -6,35 +6,53 @@ import type { ReportedUpdate } from "./ReportedUpdate";
 import type { Status } from "./Status";
 import type { TicketSource } from "./TicketSource";
 
-export type UndoSendBackResponse = { notified_chat_id: string | null, delivery_unconfirmed: boolean, id: string,
-/**
- * Device-local insertion order, highest first in newest lists; absent in older payloads.
- */
-local_number: number | null, trashed: boolean, reference: string, title: string, status: Status,
-/**
- * Device-local identity of the latest status change.
- */
-status_history_number?: number, body: string,
-/**
- * Last content or organization change; unknown for legacy tickets with no dated records.
- */
-updated_at: string | null,
-/**
- * Latest authored note, selected by the core independently of ticket history.
- */
-latest_update: ReportedUpdate | null, tags: Array<string>, plan_id: string | null, project_id: string | null, availability: string | null, prerequisites: Array<Prerequisite>, duplicate_of: string | null, duplicates: Array<string>,
-/**
- * Set when this duplicate's canonical ticket has itself become a Duplicate
- * (its source closed it as one): the ticket that is now the original, so the
- * designation can be moved there. Never changed automatically.
- */
-duplicate_redirect: string | null,
-/**
- * The external issue this ticket is or was, with current ownership and freshness.
- */
-source: TicketSource | null,
-/**
- * The publication attempt that is running or whose outcome is unknown. While
- * it is set the ticket cannot be published again.
- */
-publication: PublicationAttempt | null, parent: RelatedTicket | null, children: Array<RelatedTicket>, };
+export type UndoSendBackResponse = {
+  notified_chat_id: string | null;
+  delivery_unconfirmed: boolean;
+  id: string;
+  /**
+   * Device-local insertion order, highest first in newest lists; absent in older payloads.
+   */
+  local_number: number | null;
+  trashed: boolean;
+  reference: string;
+  title: string;
+  status: Status;
+  /**
+   * Device-local identity of the latest status change.
+   */
+  status_history_number?: number;
+  body: string;
+  /**
+   * Last content or organization change; unknown for legacy tickets with no dated records.
+   */
+  updated_at: string | null;
+  /**
+   * Latest authored note, selected by the core independently of ticket history.
+   */
+  latest_update: ReportedUpdate | null;
+  tags: Array<string>;
+  plan_id: string | null;
+  project_id: string | null;
+  availability: string | null;
+  prerequisites: Array<Prerequisite>;
+  duplicate_of: string | null;
+  duplicates: Array<string>;
+  /**
+   * Set when this duplicate's canonical ticket has itself become a Duplicate
+   * (its source closed it as one): the ticket that is now the original, so the
+   * designation can be moved there. Never changed automatically.
+   */
+  duplicate_redirect: string | null;
+  /**
+   * The external issue this ticket is or was, with current ownership and freshness.
+   */
+  source: TicketSource | null;
+  /**
+   * The publication attempt that is running or whose outcome is unknown. While
+   * it is set the ticket cannot be published again.
+   */
+  publication: PublicationAttempt | null;
+  parent: RelatedTicket | null;
+  children: Array<RelatedTicket>;
+};

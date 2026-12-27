@@ -3,4 +3,12 @@
 /**
  * Why a version cannot be released. The codes are a stable part of the CLI output.
  */
-export type ArtifactProtectionCode = "current" | "contender" | "shared_base" | "accepted" | "pinned" | "discussed" | "draft" | "released";
+export type ArtifactProtectionCode =
+  | "current"
+  | "contender"
+  | "shared_base"
+  | "accepted"
+  | "pinned"
+  | "discussed"
+  | "draft"
+  | "released";

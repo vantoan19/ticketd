@@ -5,8 +5,11 @@ import type { PreparedWorktree } from "./PreparedWorktree";
  * A Chat command failure. `stale` names a request, turn or runtime that is no
  * longer current. `contact_lost` means an answer's delivery is unknown.
  */
-export type ChatFailure = { code: string, message: string,
-/**
- * The saved checkout when preparing or sending the first turn failed.
- */
-prepared_worktree?: PreparedWorktree, };
+export type ChatFailure = {
+  code: string;
+  message: string;
+  /**
+   * The saved checkout when preparing or sending the first turn failed.
+   */
+  prepared_worktree?: PreparedWorktree;
+};

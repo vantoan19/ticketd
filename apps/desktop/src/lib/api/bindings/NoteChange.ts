@@ -3,16 +3,25 @@
 /**
  * What changes on one note; an absent field stays.
  */
-export type NoteChange = { id: string, body?: string | null,
-/**
- * The text the change was made from. If the note no longer says it, nothing changes.
- */
-was?: string | null, x?: number | null, y?: number | null,
-/**
- * Kept between 160 and 560.
- */
-width?: number | null,
-/**
- * A tag tint's name; empty takes the color off.
- */
-color?: string | null, };
+export type NoteChange = {
+  id: string;
+  body?: string | null;
+  /**
+   * The text the change was made from. If the note no longer says it, nothing changes.
+   */
+  was?: string | null;
+  x?: number | null;
+  y?: number | null;
+  /**
+   * Kept between 160 and 560.
+   */
+  width?: number | null;
+  /**
+   * A tag tint's name; empty takes the color off.
+   */
+  color?: string | null;
+  /**
+   * A group of its board to be in; empty takes it out.
+   */
+  group?: string | null;
+};

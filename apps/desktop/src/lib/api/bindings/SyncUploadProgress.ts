@@ -5,4 +5,4 @@
  * upload. A processed record may have been written, already match the remote,
  * or need another pass. Attachment and download phases are indeterminate.
  */
-export type SyncUploadProgress = { done: number, total: number, };
+export type SyncUploadProgress = { done: number; total: number };

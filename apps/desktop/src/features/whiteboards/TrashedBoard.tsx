@@ -6,7 +6,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader, ReturnCrumb } from "@/components/ui/list-header";
 import { useRead } from "@/lib/workspace-reads";
 import { linksByNote, noteLinksRead } from "./note-links";
-import { boardNotesRead, type Board } from "./api";
+import { boardGroupsRead, boardNotesRead, type Board } from "./api";
 import { ZoomBar } from "./BoardChrome";
 import { chordKeys } from "./chord";
 import { NoteCanvas } from "./NoteCanvas";
@@ -35,6 +35,7 @@ export function TrashedBoard({
   const notes = useRead(boardNotesRead, board.id);
   const list = notes.value ?? [];
   const links = useRead(noteLinksRead, board.id).value;
+  const groups = useRead(boardGroupsRead, board.id).value;
   const byNote = useMemo(() => linksByNote(links), [links]);
   const [ref, size] = useElementSize<HTMLDivElement>();
   const [view, setView] = useState(UNDER);
@@ -96,6 +97,11 @@ export function TrashedBoard({
                 onPlace={nothing}
                 onShow={nothing}
                 onMoved={nothing}
+                groups={groups ?? []}
+                naming={null}
+                onNamed={nothing}
+                onConnect={nothing}
+                onDrawn={nothing}
               />
             </div>
           </section>

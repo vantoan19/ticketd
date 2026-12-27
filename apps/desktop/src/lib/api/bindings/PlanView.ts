@@ -7,24 +7,29 @@ import type { PlanWork } from "./PlanWork";
 import type { PlanWorkSummary } from "./PlanWorkSummary";
 import type { Ticket } from "./Ticket";
 
-export type PlanView = { plan: Plan, members: Array<Ticket>, counts: PlanCounts, documents: Array<PlanDocument>,
-/**
- * Latest updates for the Overview's In progress and In review rows, by reference.
- */
-latest_updates?: { [key in string]: LatestUpdate },
-/**
- * When the Overview's members entered their current status, by reference.
- */
-status_since?: { [key in string]: string },
-/**
- * URL from the newest pull request evidence on the Plan's members.
- */
-pull_request?: string,
-/**
- * Complete Plan work for the Overview.
- */
-work?: PlanWork,
-/**
- * Aggregate work for the Plans index, read without hydrating any tickets.
- */
-work_summary?: PlanWorkSummary, };
+export type PlanView = {
+  plan: Plan;
+  members: Array<Ticket>;
+  counts: PlanCounts;
+  documents: Array<PlanDocument>;
+  /**
+   * Latest updates for the Overview's In progress and In review rows, by reference.
+   */
+  latest_updates?: { [key in string]: LatestUpdate };
+  /**
+   * When the Overview's members entered their current status, by reference.
+   */
+  status_since?: { [key in string]: string };
+  /**
+   * URL from the newest pull request evidence on the Plan's members.
+   */
+  pull_request?: string;
+  /**
+   * Complete Plan work for the Overview.
+   */
+  work?: PlanWork;
+  /**
+   * Aggregate work for the Plans index, read without hydrating any tickets.
+   */
+  work_summary?: PlanWorkSummary;
+};

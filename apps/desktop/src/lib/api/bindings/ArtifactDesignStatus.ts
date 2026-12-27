@@ -4,4 +4,7 @@ import type { ArtifactDesign } from "./ArtifactDesign";
 /**
  * Whether a version has a usable list of destinations.
  */
-export type ArtifactDesignStatus = { "status": "none" } | { "status": "invalid", problem: string, } | { "status": "ready", design: ArtifactDesign, };
+export type ArtifactDesignStatus =
+  | { status: "none" }
+  | { status: "invalid"; problem: string }
+  | { status: "ready"; design: ArtifactDesign };

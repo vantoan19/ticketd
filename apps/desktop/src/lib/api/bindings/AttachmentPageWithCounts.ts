@@ -3,4 +3,8 @@ import type { AttachmentBrowseCounts } from "./AttachmentBrowseCounts";
 import type { AttachmentBrowseRow } from "./AttachmentBrowseRow";
 import type { BridgeFailure } from "./BridgeFailure";
 
-export type AttachmentPageWithCounts = { counts?: { Ok : AttachmentBrowseCounts } | { Err : BridgeFailure }, rows: Array<AttachmentBrowseRow>, next_offset: number | null, };
+export type AttachmentPageWithCounts = {
+  counts?: { Ok: AttachmentBrowseCounts } | { Err: BridgeFailure };
+  rows: Array<AttachmentBrowseRow>;
+  next_offset: number | null;
+};
