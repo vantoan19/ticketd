@@ -413,7 +413,7 @@ fn note_changes(
 
 /// One line per board for what was added, and one for what was rewritten. A note
 /// added and then rewritten is only added; one rewritten twice goes back to how it
-/// was before the first.
+/// was before the first, or to what a person wrote since.
 fn net_notes(writes: Vec<NoteWrite>) -> Vec<ChatAgentChange> {
     let mut added: Vec<(String, String, bool)> = Vec::new();
     let mut rewritten: Vec<(String, RewrittenNote)> = Vec::new();
@@ -435,6 +435,15 @@ fn net_notes(writes: Vec<NoteWrite>) -> Vec<ChatAgentChange> {
                     continue;
                 }
                 match rewritten.iter_mut().find(|(_, note)| note.id == id) {
+                    // The person wrote it in between: their text is what Restore owes them.
+                    Some((_, note)) if note.after != before => {
+                        *note = RewrittenNote {
+                            id,
+                            before,
+                            after,
+                            mark,
+                        };
+                    }
                     Some((_, note)) => note.after = after,
                     None => rewritten.push((
                         board_id,

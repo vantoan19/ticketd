@@ -453,6 +453,26 @@ fn a_turn_says_what_it_added_and_rewrote_on_each_board_after_a_restart() {
         ids.push(kept[0].notes[0].id.clone());
     });
     turn(&mut host, &chat, "two", || {});
+    // The person writes between two rewrites of one turn.
+    turn(&mut host, &chat, "three", || {
+        let mut rewrite = |body: &str, was: &str| {
+            run(
+                &mut command,
+                serde_json::json!([
+                    {"operation": "change", "note": note.id, "body": body, "was": was},
+                ]),
+            )
+        };
+        rewrite("Tight", "Shorter");
+        workspace(&directory)
+            .change_notes(vec![NoteChange {
+                id: note.id.clone(),
+                body: Some("My own words".into()),
+                ..Default::default()
+            }])
+            .unwrap();
+        rewrite("Own words", "My own words");
+    });
     drop((host, command));
 
     let reopened = workspace(&directory);
@@ -480,6 +500,18 @@ fn a_turn_says_what_it_added_and_rewrote_on_each_board_after_a_restart() {
     assert_eq!(
         reopened.chat_turn_agent_changes(&chat.id, "two").unwrap(),
         []
+    );
+    assert_eq!(
+        reopened.chat_turn_agent_changes(&chat.id, "three").unwrap(),
+        [ChatAgentChange::NotesRewritten {
+            board_id: SCRATCHPAD_BOARD_ID.into(),
+            notes: vec![RewrittenNote {
+                id: note.id.clone(),
+                before: "My own words".into(),
+                after: "Own words".into(),
+                mark: NoteMark::default(),
+            }],
+        }]
     );
 }
 
