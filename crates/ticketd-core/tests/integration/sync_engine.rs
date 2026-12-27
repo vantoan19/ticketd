@@ -1296,19 +1296,21 @@ fn only_the_record_waits_whose_replaced_change_the_storage_refuses_to_show() {
         devices.remote.fail(RemoteOp::Revisions, 1, error.clone());
         let report = devices.sync(0);
         assert_eq!((report.uploaded, report.pending), (1, 1));
-        // The person is told about a refusal, not about a lost connection.
         let notices = devices.workspaces[0].sync_notices().unwrap();
         let told = notices.iter().any(|notice| {
-            matches!(&notice.notice, SyncNoticeKind::UnreadableFile { reason, .. } if reason == "refused")
+            matches!(&notice.notice, SyncNoticeKind::UnreadableFile { reason, .. } if *reason == error.to_string())
         });
-        assert_eq!(told, error != RemoteError::Offline, "{notices:?}");
+        assert!(told, "{error}: {notices:?}");
 
         devices.settle([0, 1, 2]);
         devices.assert_converged();
-        let ticket = devices.workspaces[2].show_ticket(&reference).unwrap();
-        assert_eq!(ticket.title, "Sign in");
-        assert_eq!(ticket.tags.len(), usize::from(replaced));
-        assert_eq!(devices.workspaces[0].sync_notices().unwrap(), []);
+        for workspace in &devices.workspaces {
+            let ticket = workspace.show_ticket(&reference).unwrap();
+            assert_eq!(ticket.title, "Sign in");
+            assert_eq!(ticket.tags.len(), usize::from(replaced));
+            assert_eq!(workspace.sync_conflicts().unwrap(), []);
+            assert_eq!(workspace.sync_notices().unwrap(), []);
+        }
     }
 }
 

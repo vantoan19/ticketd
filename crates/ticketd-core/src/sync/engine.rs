@@ -1843,8 +1843,9 @@ struct DisplacedTagAssignments {
 // Device-local sync state. Rebinding the device clears it with the merge bases.
 const DISPLACED_RECORD: &str = "displaced-paged-record";
 
-/// An upload that is stored, while the file it displaced still has to be found
-/// or merged. The record keeps its old merge base and waits until then.
+/// An upload that is stored. It is kept as a receipt while the file it displaced
+/// still has to be found or merged: until then the record keeps its old merge
+/// base and waits.
 #[derive(Serialize, Deserialize)]
 struct DisplacedRecord {
     /// The displaced file. `None` while the storage has not said whether there
@@ -2006,19 +2007,19 @@ impl Workspace {
             };
             match found.and_then(|()| self.merge_displaced(remote, folder, &record)) {
                 Ok(true) => {}
-                // Its pages have not arrived yet, or this request failed. Without a
-                // connection the run ends at its next one.
-                Err(Error::Remote(RemoteError::NotFound | RemoteError::Offline)) => {
+                // Its pages have not arrived yet.
+                Err(Error::Remote(RemoteError::NotFound)) => {
                     held.insert(key);
                 }
-                // Refused for this file alone: the person is told, and the run goes on.
-                Err(Error::Remote(RemoteError::Other(reason))) => {
+                // The storage fails or refuses for this file: the person is told, and the
+                // run goes on. Without a connection it ends at its next request.
+                Err(Error::Remote(error @ (RemoteError::Offline | RemoteError::Other(_)))) => {
                     notify(
                         &self.connection,
                         &unreadable_cause(kind, &record.published),
                         &SyncNoticeKind::UnreadableFile {
                             path: format!("{}/{}", kind.table(), record.published.name),
-                            reason,
+                            reason: error.to_string(),
                         },
                     )?;
                     held.insert(key);
