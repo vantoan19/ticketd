@@ -192,18 +192,11 @@ test("the sidebar names a Plan's review count and completion alongside its scope
   bridge.invoke.mockImplementation(
     (command: string, args: Record<string, unknown>) => {
       if (command === "list_plans") return [review, working];
-      if (command === "show_plan") {
-        const plan = args.id === review.id ? review : working;
+      if (command === "active_plan_counts")
         return {
-          plan,
-          counts: counted({
-            done: 2,
-            in_review: plan === review ? 1 : 0,
-            in_progress: plan === working ? 1 : 0,
-          }),
-          members: [],
+          [review.id]: counted({ done: 2, in_review: 1 }),
+          [working.id]: counted({ done: 2, in_progress: 1 }),
         };
-      }
       return bridgeDefault(command, args);
     },
   );
@@ -221,6 +214,39 @@ test("the sidebar names a Plan's review count and completion alongside its scope
       description: "2/3 completed",
     }),
   ).toBeTruthy();
+});
+
+test("folded Plans keep the last good progress until a Workspace change succeeds", async () => {
+  vi.useFakeTimers();
+  const plans = Array.from({ length: 7 }, (_, index) => ({
+    id: `p${index}`,
+    name: `Plan ${index}`,
+    archived: false,
+  }));
+  let progress = counted({ done: 2, in_review: 1 });
+  bridge.invoke.mockImplementation((command: string, args) => {
+    if (command === "list_plans") return plans;
+    if (command === "active_plan_counts") return { p6: progress };
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await act(async () => vi.advanceTimersByTimeAsync(10));
+  const scopes = within(
+    screen.getByRole("navigation", { name: "Plan scopes" }),
+  );
+  fireEvent.click(
+    scopes.getByRole("button", { name: /1 with work to review/ }),
+  );
+  const last = (description: string) =>
+    scopes.getByRole("button", { name: "Plan 6", description });
+  expect(last("1 in review · 2/3 completed")).toBeTruthy();
+
+  progress = counted({ done: -1 });
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  expect(last("1 in review · 2/3 completed")).toBeTruthy();
+  progress = counted({ done: 3 });
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  expect(last("3/3 completed")).toBeTruthy();
 });
 
 test("New Plan is reachable from the palette and its registered page key", async () => {
@@ -631,6 +657,7 @@ test.each(["Ticket", "Document", "New ticket", "Capture"])(
     });
     render(<App />);
     if (kind === "New ticket") {
+      await screen.findByRole("button", { name: "New ticket" });
       await user.click(sidebarNewTicket());
       await screen.findByRole("dialog", { name: "New ticket" });
       fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
@@ -1787,26 +1814,29 @@ test("Workspace graph pages a large Plan without losing membership when connecti
     within(graph).getByText(/Some Plan tickets or Documents are not loaded/),
   ).toBeTruthy();
   await user.click(within(graph).getByRole("button", { name: "Load more" }));
-  await within(graph).findByText("11 tickets, 0 Documents");
+  await within(graph).findByText("130 tickets, 0 Documents");
   expect(within(graph).queryByText(/Not in a Plan/)).toBeNull();
+  expect(
+    within(graph).queryByText(/Some Plan tickets or Documents are not loaded/),
+  ).toBeNull();
   await user.click(within(graph).getByRole("radio", { name: "List" }));
   expect(
     within(graph).getByRole("button", { name: "T-KQ130 · Window member 130" }),
   ).toBeTruthy();
   expect(
-    within(graph).queryByRole("button", { name: "T-KQ1 · Window member 1" }),
-  ).toBeNull();
+    within(graph).getByRole("button", { name: "T-KQ1 · Window member 1" }),
+  ).toBeTruthy();
   await user.click(
     within(graph).getByRole("button", { name: "Show more connections" }),
   );
-  await within(graph).findByText(/Showing 12 of 131 items/);
+  await within(graph).findByText(/Showing 131 of 131 items/);
   expect(
     within(graph).getByRole("button", { name: "T-KQ130 · Window member 130" }),
   ).toBeTruthy();
   expect(
-    within(graph).queryByRole("button", { name: "T-KQ1 · Window member 1" }),
-  ).toBeNull();
-  expect(within(graph).getByText(/Showing 12 of 131 items/)).toBeTruthy();
+    within(graph).getByRole("button", { name: "T-KQ1 · Window member 1" }),
+  ).toBeTruthy();
+  expect(within(graph).getByText(/Showing 131 of 131 items/)).toBeTruthy();
 });
 
 test("Workspace graph retries an incomplete island and preserves members and mandatory links across hydration batches", async () => {
@@ -2418,11 +2448,9 @@ test("palette orders Go to before Create and joins fuzzy Tickets, Documents and 
         { id: "plan-old", name: "Board retired", archived: true },
       ];
     if (command === "recent_documents") return [doc];
-    if (command === "show_plan")
+    if (command === "active_plan_counts")
       return {
-        plan: { id: "plan-board", name: "Board polish", archived: false },
-        members: [],
-        counts: {
+        "plan-board": {
           todo: 2,
           in_progress: 1,
           in_review: 0,

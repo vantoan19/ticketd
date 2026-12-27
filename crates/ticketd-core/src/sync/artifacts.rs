@@ -742,6 +742,11 @@ pub(crate) fn stored_payloads(
     Ok(stored)
 }
 
+/// Names the notice that a version's stored contents could not be fetched.
+fn skipped_cause(payload_id: &str) -> String {
+    format!("artifact-download:{payload_id}")
+}
+
 /// Every member of every version of an Artifact that is still kept.
 fn members(
     connection: &Connection,
@@ -835,7 +840,8 @@ pub(crate) fn upload_payloads(
 }
 
 impl Workspace {
-    /// Stop waiting for the contents that are stored here now. From then on a backup needs them.
+    /// Stop waiting for the contents that are stored here now, and take back the notices
+    /// that they were skipped. From then on a backup needs them.
     pub(super) fn settle_awaited_payloads(&self) -> Result<(), Error> {
         let root = self.attachment_directory()?;
         let mut statement = self
@@ -859,6 +865,30 @@ impl Workspace {
                     "DELETE FROM artifact_awaited_payloads WHERE payload_id = ?1",
                     [payload_id],
                 )?;
+            }
+        }
+        let reported = self
+            .connection
+            .prepare("SELECT cause FROM sync_notices WHERE cause LIKE 'artifact-download:%'")?
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<HashSet<String>, _>>()?;
+        if reported.is_empty() {
+            return Ok(());
+        }
+        for member in members(&self.connection, None)? {
+            let cause = skipped_cause(&member.payload_id);
+            if reported.contains(&cause)
+                && root
+                    .join(artifacts::locator(
+                        &member.file_id,
+                        &member.payload_id,
+                        &member.filename,
+                    ))
+                    .is_file()
+            {
+                self.connection
+                    .execute("DELETE FROM sync_notices WHERE cause = ?1", [cause])?;
+                touch(&self.connection)?;
             }
         }
         Ok(())
@@ -947,7 +977,7 @@ impl Workspace {
             if !fetched {
                 notify(
                     &self.connection,
-                    &format!("artifact-download:{payload_id}"),
+                    &skipped_cause(&payload_id),
                     &SyncNoticeKind::UnreadableFile {
                         path: format!("artifacts/{}", member.filename),
                         reason: "the version's stored contents could not be fetched".into(),

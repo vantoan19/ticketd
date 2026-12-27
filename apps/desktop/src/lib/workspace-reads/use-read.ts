@@ -50,7 +50,7 @@ export function useRead<A, V>(
   const query = useQuery(
     {
       queryKey,
-      queryFn: () => spec.call(args as A),
+      queryFn: () => reads.gate(() => spec.call(args as A)),
       enabled: (entry) => enabled && reads.mayRead(entry),
       // Do not notify hidden views of shared cache updates; keep discardWhenUnused entries from gcTime: 0 eviction.
       subscribed: visible || discardWhenUnused,

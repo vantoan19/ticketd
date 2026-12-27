@@ -454,8 +454,17 @@ impl Workspace {
     }
 
     fn recover_uploads_locked(&self, root: &Path) -> Result<(), Error> {
+        const BATCH_SIZE: usize = 512;
+        let mut names = Vec::new();
         for entry in fs::read_dir(root)? {
-            let entry = entry?;
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    // Earlier uploads must still register or report their own error first.
+                    self.recover_upload_batch_locked(root, &names)?;
+                    return Err(error.into());
+                }
+            };
             // Incomplete staging directories have no published identity.
             let name = entry.file_name().to_string_lossy().into_owned();
             if Uuid::parse_str(&name).is_err() {
@@ -467,6 +476,36 @@ impl Workspace {
                 sample.registrations += 1;
                 work.set(sample);
             });
+            names.push(name);
+            if names.len() == BATCH_SIZE {
+                self.recover_upload_batch_locked(root, &names)?;
+                names.clear();
+            }
+        }
+        self.recover_upload_batch_locked(root, &names)
+    }
+
+    fn recover_upload_batch_locked(&self, root: &Path, names: &[String]) -> Result<(), Error> {
+        match names {
+            [] => return Ok(()),
+            [name] => return self.recover_upload_locked(root, name),
+            _ => {}
+        }
+
+        // Finish the read in directory order before any filesystem work or writes.
+        // Recheck each candidate under the upload lock before handling its bytes.
+        let unregistered = self
+            .connection
+            .prepare_cached(
+                "SELECT folder.value FROM json_each(?1) AS folder
+                 WHERE NOT EXISTS (SELECT 1 FROM attachments a WHERE a.id = folder.value)
+                 ORDER BY folder.key",
+            )?
+            .query_map([serde_json::to_string(names)?], |row| {
+                row.get::<_, String>(0)
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        for name in unregistered {
             self.recover_upload_locked(root, &name)?;
         }
         Ok(())
@@ -504,7 +543,6 @@ impl Workspace {
     }
 
     pub(crate) fn attachment_registered(&self, id: &str) -> Result<bool, Error> {
-        // Asked once for every folder of local Files, so SQLite prepares it once.
         Ok(self
             .connection
             .prepare_cached("SELECT EXISTS(SELECT 1 FROM attachments WHERE id=?1)")?
@@ -1179,6 +1217,51 @@ mod discovery_tests {
     use crate::{
         AttachmentBrowseSort, AttachmentBrowseType, AttachmentStackScope, Error, LibraryTagFilter,
     };
+
+    #[test]
+    fn discovery_checks_thousands_of_registered_folders_in_few_statements() {
+        use rusqlite::trace::TraceEventCodes;
+        use std::{cell::Cell, fs};
+
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let root = workspace.attachment_directory().unwrap();
+        fs::create_dir_all(root.join("not-an-upload")).unwrap();
+        assert_eq!(workspace.attachment_browse_counts(false).unwrap().all, 0);
+
+        // Span multiple batches with a partial tail. Registered folders need no manifest.
+        let ids = (1..=2_049)
+            .map(|i| uuid::Uuid::from_u128(i).to_string())
+            .collect::<Vec<_>>();
+        for id in &ids {
+            fs::create_dir(root.join(id)).unwrap();
+        }
+        workspace
+            .connection
+            .execute(
+                "INSERT INTO attachments (id, display_name, original_filename, size_bytes, kind, locator)
+                 SELECT value, 'a.txt', 'a.txt', 1, 'local_snapshot', value || '/bytes/a.txt'
+                 FROM json_each(?1)",
+                [serde_json::to_string(&ids).unwrap()],
+            )
+            .unwrap();
+
+        thread_local! {
+            static STATEMENTS: Cell<usize> = const { Cell::new(0) };
+        }
+        STATEMENTS.set(0);
+        workspace.connection.trace_v2(
+            TraceEventCodes::SQLITE_TRACE_STMT,
+            Some(|_| STATEMENTS.set(STATEMENTS.get() + 1)),
+        );
+        let counts = workspace.attachment_browse_counts(false).unwrap();
+        workspace
+            .connection
+            .trace_v2(TraceEventCodes::empty(), None);
+        assert_eq!(counts.all, 2_049);
+        let statements = STATEMENTS.get();
+        assert!((1..=16).contains(&statements), "{statements} statements");
+    }
 
     #[test]
     fn related_file_navigator_reads_share_one_recovery_pass() {

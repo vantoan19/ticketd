@@ -223,7 +223,8 @@ pub use ticket_tag_moves::{
 mod write_scope;
 pub use plans::{
     Plan, PlanContext, PlanContextDependency, PlanContextDocument, PlanContextFile,
-    PlanContextHeader, PlanContextTicket, PlanContextUpdate, PlanCounts, PlanView,
+    PlanContextHeader, PlanContextTicket, PlanContextUpdate, PlanCountOutcome, PlanCounts,
+    PlanView,
 };
 
 use std::{
@@ -360,23 +361,24 @@ pub use chats::{
     CHAT_AGENT_CHANGES_LIMIT, CHAT_CHANGE_TAIL, CHAT_EFFECTIVE_SETTINGS_LIMIT, CHAT_ID_VARIABLE,
     CHAT_NOTICE_LIMIT, CHAT_RESET_TIME_MAX, CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAgentChange,
     ChatAttachment, ChatAttachmentContent, ChatAttachmentPreview, ChatBackgroundTask,
-    ChatBackgroundTaskRuns, ChatCatchUp, ChatChange, ChatContextRecord, ChatCreationReplay,
-    ChatDelivery, ChatDeliveryDecision, ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff,
-    ChatFileDiffKind, ChatFilePatch, ChatGuidePreview, ChatHistoryPage, ChatInputChange,
-    ChatInputReceipt, ChatInputStanding, ChatInstructionProject, ChatInteraction,
-    ChatInteractionKind, ChatInteractionState, ChatItem, ChatLink, ChatLinkKind, ChatLinkScope,
-    ChatLinkTarget, ChatLinkedRecord, ChatListFilter, ChatMessage, ChatMessageNote,
-    ChatMessageNoteKind, ChatNotice, ChatObservation, ChatObservationBatch, ChatOwner, ChatPatch,
-    ChatPlannedWrite, ChatPlannedWriteKind, ChatProjectMatch, ChatQueueEdit, ChatReceiptReader,
-    ChatRecord, ChatRole, ChatRuntimeLoss, ChatSession, ChatSessionOrigin, ChatSnapshot,
-    ChatStartPicks, ChatSubAgent, ChatSubAgentInputOutcome, ChatSubAgentRun, ChatSubAgentState,
-    ChatSubAgentStopper, ChatSubmissionAttempt, ChatSubmissionIntent, ChatSummary, ChatTool,
-    ChatToolState, ChatTurn, ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter, ChatTurnState,
-    ChatWorkflowGuide, ChatWorkflowGuideStatus, ChatWorkflowGuideView, ChatWriteCredit,
-    CliChatLinkResult, CliChatLinksResult, CodexAccount, FolderChat, NewChat, PreparedChatInput,
-    ReviewHandoff, ReviewHandoffUnavailable, SelectedChatFile, SubAgentLinkedTicket,
-    TicketLinkedSubAgent, TicketWorkAction, TicketWorkAttempt, TicketWorkReceipt, TicketWorkState,
-    TicketWorkWorker, TicketWriteCredits, TicketWritingAgent, sub_agent_title,
+    ChatBackgroundTaskRuns, ChatBranchTarget, ChatCatchUp, ChatChange, ChatContextRecord,
+    ChatCreationReplay, ChatDelivery, ChatDeliveryDecision, ChatDiffHunk, ChatDiffLine,
+    ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind, ChatFilePatch, ChatGuidePreview,
+    ChatHistoryPage, ChatInputChange, ChatInputReceipt, ChatInputStanding, ChatInstructionProject,
+    ChatInteraction, ChatInteractionKind, ChatInteractionState, ChatItem, ChatLink, ChatLinkKind,
+    ChatLinkScope, ChatLinkTarget, ChatLinkedRecord, ChatListFilter, ChatListTicket, ChatMessage,
+    ChatMessageNote, ChatMessageNoteKind, ChatNotice, ChatObservation, ChatObservationBatch,
+    ChatOwner, ChatPatch, ChatPlannedWrite, ChatPlannedWriteKind, ChatProjectMatch, ChatQueueEdit,
+    ChatReceiptReader, ChatRecord, ChatRole, ChatRuntimeLoss, ChatSession, ChatSessionOrigin,
+    ChatSnapshot, ChatStartPicks, ChatSubAgent, ChatSubAgentInputOutcome, ChatSubAgentRun,
+    ChatSubAgentState, ChatSubAgentStopper, ChatSubmissionAttempt, ChatSubmissionIntent,
+    ChatSummary, ChatTool, ChatToolState, ChatTurn, ChatTurnOrigin, ChatTurnReceipt,
+    ChatTurnStarter, ChatTurnState, ChatWorkflowGuide, ChatWorkflowGuideStatus,
+    ChatWorkflowGuideView, ChatWriteCredit, CliChatLinkResult, CliChatLinksResult, CodexAccount,
+    FolderChat, NewBranchChat, NewChat, PreparedChatInput, ReviewHandoff, ReviewHandoffUnavailable,
+    SelectedChatFile, SubAgentLinkedTicket, TicketLinkedSubAgent, TicketWorkAction,
+    TicketWorkAttempt, TicketWorkReceipt, TicketWorkState, TicketWorkWorker, TicketWriteCredits,
+    TicketWritingAgent, sub_agent_title,
 };
 pub use events::{AUTOMATION_RUN_ID_VARIABLE, WorkspaceActor, WorkspaceEvent, WorkspaceEventType};
 pub use history::{HistoryEntry, Status};

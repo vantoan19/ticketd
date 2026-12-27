@@ -21,12 +21,18 @@ export function PathText({ path, max }: { path: string; max?: number }) {
 }
 
 /** A folder or file a step named, in mono, with its full path in the tooltip. */
-export function PathCode({ path }: { path: string }) {
+export function PathCode({
+  path,
+  nameOnly = false,
+}: {
+  path: string;
+  nameOnly?: boolean;
+}) {
   const { folder, name } = splitStepPath(path);
   return (
     <Tooltip content={path}>
       <code className="chat-path">
-        {folder && <span className="chat-path-dir">{folder}</span>}
+        {!nameOnly && folder && <span className="chat-path-dir">{folder}</span>}
         {name}
       </code>
     </Tooltip>
@@ -34,10 +40,10 @@ export function PathCode({ path }: { path: string }) {
 }
 
 /**
- * A file a step named, in mono. The name is the button: it opens the file in the
- * system's default app. Its folder, cut from the start, is muted before it. Short of
- * room the folder gives way first, then the name truncates in the middle and keeps
- * its end, so the extension stays. A file that is gone is plain text.
+ * A file a step named, in mono. Shows the file name only while the full path
+ * lives in the tooltip and accessible name. Short of room the name truncates in
+ * the middle and keeps its end, so the extension stays. A file that is gone is
+ * plain text.
  */
 export function FileName({
   path,
@@ -54,13 +60,12 @@ export function FileName({
   const { open, preview } = useContext(ChatFilesContext);
   const openDiff = diff ? preview : undefined;
   const [gone, setGone] = useState(false);
-  const { folder, name } = splitStepPath(path);
+  const { name } = splitStepPath(path);
   // A name of twelve characters or fewer is never cut; a longer one gives way
   // down to "…" and its tail.
   const split = name.length > 12 ? name.length - tailLength(name) : 0;
   const text = (
     <>
-      {folder && <span className="chat-path-dir">{folder}</span>}
       <span className="chat-file-head">{name.slice(0, split)}</span>
       <span className="chat-file-tail">{name.slice(split)}</span>
     </>

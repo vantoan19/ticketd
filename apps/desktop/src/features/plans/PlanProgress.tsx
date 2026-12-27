@@ -4,7 +4,7 @@ import "./plan-progress.css";
 
 type Props = {
   name: string;
-  /** Counts from show_plan, never from the current filtered page. */
+  /** Counts from the full Plan, never from the current filtered page. */
   counts: PlanCounts;
   className?: string;
   decorative?: boolean;
