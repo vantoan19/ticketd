@@ -170,12 +170,9 @@ const FILE_FORMAT_WITH_ARTIFACTS: i64 = 17;
 /// A discussion on an Artifact, or with an Artifact as an outcome. A ticketd that reads
 /// other discussions must leave these alone.
 const FILE_FORMAT_WITH_ARTIFACT_DISCUSSIONS: i64 = 18;
-/// A board file with groups, or a note file in a group or with connectors. A desktop
-/// that reads notes without these must leave such a file alone, not rewrite it.
-const FILE_FORMAT_WITH_NOTE_ARRANGEMENT: i64 = 19;
 /// The highest format this version reads. A file that says a higher number
 /// is left alone until this desktop runs a ticketd that reads it.
-const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_NOTE_ARRANGEMENT;
+const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_ARTIFACT_DISCUSSIONS;
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The records kept as sections of their ticket's file.
@@ -574,6 +571,8 @@ const BOARD: &[Field] = &[
     ("name", Type::Name, true),
     ("created_at", Type::Time, true),
     ("trashed", Type::Flag, false),
+    // Each `<id> <name>`.
+    ("groups", Type::Texts, false),
 ];
 /// The text after the header is the note's Markdown. `board`, `x` and `y` place it.
 const NOTE: &[Field] = &[
@@ -592,11 +591,10 @@ const NOTE: &[Field] = &[
     // The tickets and Documents made from the note.
     ("tickets", Type::Ids, false),
     ("documents", Type::Ids, false),
+    // The group the note is in, and the notes it points at.
+    ("group", Type::Id, false),
+    ("connects", Type::Ids, false),
 ];
-/// A board's groups, each `<id> <name>`.
-const BOARD_ARRANGEMENT: &[Field] = &[("groups", Type::Texts, false)];
-/// The group a note is in, and the notes it points at.
-const NOTE_ARRANGEMENT: &[Field] = &[("group", Type::Id, false), ("connects", Type::Ids, false)];
 const PROJECT_ARCHIVE: &[Field] = &[("archived", Type::Flag, false)];
 const PROJECT_INSTRUCTIONS: &[Field] = &[(PROJECT_GUIDE_FIELD, Type::ProjectGuide, false)];
 /// The text after the header is what the Agent remembers; a forgotten memory has none.
@@ -866,19 +864,9 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         }
         _ => &[],
     };
-    let arrangement: &[Field] = match block {
-        Block::Record(SyncKind::Board) if format >= FILE_FORMAT_WITH_NOTE_ARRANGEMENT => {
-            BOARD_ARRANGEMENT
-        }
-        Block::Record(SyncKind::Note) if format >= FILE_FORMAT_WITH_NOTE_ARRANGEMENT => {
-            NOTE_ARRANGEMENT
-        }
-        _ => &[],
-    };
     (
         fields
             .iter()
-            .chain(arrangement)
             .chain(agent_profile)
             .chain(agent_advisers)
             .chain(versioned_fields)
@@ -1282,14 +1270,6 @@ fn write_block(
             .keys()
             .any(|field| ticket_tags::group_id(field).is_some());
     let format = match block {
-        Block::Record(SyncKind::Board) if fields.contains_key("groups") => {
-            FILE_FORMAT_WITH_NOTE_ARRANGEMENT
-        }
-        Block::Record(SyncKind::Note)
-            if fields.contains_key("group") || fields.contains_key("connects") =>
-        {
-            FILE_FORMAT_WITH_NOTE_ARRANGEMENT
-        }
         Block::Record(SyncKind::Project) if fields.contains_key(PROJECT_GUIDE_FIELD) => {
             FILE_FORMAT_WITH_PROJECT_INSTRUCTIONS
         }
@@ -4039,8 +4019,8 @@ ticket_tag_appearance: name color description icon
 attachment_tags: tags group_values
 project: name
 document: title created_at tags origin_activity trashed kept pinned
-board: name created_at trashed
-note: board x y width color created_at withdrawn author tickets documents
+board: name created_at trashed groups
+note: board x y width color created_at withdrawn author tickets documents group connects
 plan: name archived spec documents
 ticket: ref title status project plan parent blocked_by blocked_since blocked_by_removed parent_removed related discovered duplicate_of duplicate_restore tags documents attachments trashed following reminder source_provider source_external_id source_locator source_display source_url source_origin source_linked_at source_authority source_authority_changed_at source_state source_closure_reason source_updated_at
 automation_agent: name harness model turn_limit time_limit_minutes read_files edit_files run_commands any_command allowed_commands use_web trashed
@@ -4090,8 +4070,8 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             "document: title summary created_at",
         );
         let format_6 = format_5.replace(
-            "document: title summary created_at tags origin_activity trashed kept pinned\nboard: name created_at trashed\nnote: board x y width color created_at withdrawn author tickets documents\n",
-            "document: title summary created_at tags origin_activity trashed kept pinned role\nboard: name created_at trashed\nnote: board x y width color created_at withdrawn author tickets documents\nworkspace_instructions: guide\n",
+            "document: title summary created_at tags origin_activity trashed kept pinned\nboard: name created_at trashed groups\nnote: board x y width color created_at withdrawn author tickets documents group connects\n",
+            "document: title summary created_at tags origin_activity trashed kept pinned role\nboard: name created_at trashed groups\nnote: board x y width color created_at withdrawn author tickets documents group connects\nworkspace_instructions: guide\n",
         );
         let format_7 = format_6.replace(
             "source_provider_name source_provider_icon_svg\n",
@@ -4158,17 +4138,7 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
              <!-- ticketd:artifact_release -->: version created_at origin\n";
         // Format 18 adds an Artifact as a discussion's source and outcome, not a field.
         let format_18 = format_17.clone();
-        // Format 19 adds groups to a board file, and group and connectors to a note file.
-        let format_19 = format_18
-            .replace(
-                "board: name created_at trashed\n",
-                "board: name created_at trashed groups\n",
-            )
-            .replace(
-                "withdrawn author tickets documents\n",
-                "withdrawn author tickets documents group connects\n",
-            );
-        assert_eq!(LATEST_FILE_FORMAT, 19);
+        assert_eq!(LATEST_FILE_FORMAT, 18);
         for (format, expected) in [
             (1, FORMAT_1),
             (2, FORMAT_1),
@@ -4188,7 +4158,6 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             (16, format_16.as_str()),
             (17, format_17.as_str()),
             (18, format_18.as_str()),
-            (19, format_19.as_str()),
         ] {
             let parts = [
                 SyncPartKind::Activity,

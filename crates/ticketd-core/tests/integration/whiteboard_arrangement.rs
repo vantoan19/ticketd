@@ -243,17 +243,13 @@ fn a_scratchpad_group_made_before_sync_reaches_the_other_desktop() {
     assert_eq!(other.board_groups(SCRATCHPAD_BOARD_ID).unwrap(), [group]);
 }
 
-/// A desktop that does not know the fields holds these files and never replaces
-/// them, and a board without them is written as before.
 #[test]
-fn arranged_files_say_a_newer_format_and_a_backup_keeps_them() {
+fn arranged_files_round_trip_and_a_backup_keeps_them() {
     let directory = tempfile::tempdir().unwrap();
     let mut workspace = workspace(&directory);
     let board = workspace.create_board("Spring").unwrap().id;
     let a = add(&mut workspace, &board, "A", 0, 0).id;
     let b = add(&mut workspace, &board, "B", 300, 0).id;
-    assert!(!file(&workspace, SyncKind::Note, &a).contains("format: 19"));
-
     workspace.connect_notes(&a, &b, true).unwrap();
     let group = workspace.group_notes(std::slice::from_ref(&b)).unwrap();
     for (kind, id) in [
@@ -262,7 +258,6 @@ fn arranged_files_say_a_newer_format_and_a_backup_keeps_them() {
         (SyncKind::Board, &board),
     ] {
         let text = file(&workspace, kind, id);
-        assert!(text.contains("\nformat: 19\n"), "{text}");
         assert_eq!(SyncRecord::parse(&text).unwrap().to_markdown(), text);
     }
 

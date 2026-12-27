@@ -41,9 +41,8 @@ moved, resized and recolored often, on more than one desktop.
   are on the board and neither is taken back, and a group only while it has such
   a note. So Undo and Restore bring both back, and no write has to clean up after
   another.
-- A board or note file that carries these fields is format 19. An older ticketd
-  holds it as written by a newer version and does not replace it; an unknown
-  field in a format it knows would be overwritten as a hand mistake.
+- The fields need no new file format. No released ticketd reads board or note
+  files, so there is no older version to protect them from.
 
 A separate record for each connector and group was rejected: it needs its own
 files, Trash rules and cleanup, for nothing a set on the note cannot say.
