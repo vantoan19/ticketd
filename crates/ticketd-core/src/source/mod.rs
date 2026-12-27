@@ -1241,7 +1241,7 @@ impl Workspace {
         // Retirement and the first commit share a cutoff, even after the last
         // discovery reply has returned. Acquire approval before the Workspace lock.
         let approvals = if new_name.is_some() {
-            let approvals = engine.lock_extension_approvals()?;
+            let approvals = engine.lock_extension_approvals_for([provider])?;
             approvals.check(provider)?;
             Some(approvals)
         } else {

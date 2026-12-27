@@ -223,6 +223,24 @@ impl Engine {
         ExtensionApprovals::lock(self.extension_approvals.as_deref())
     }
 
+    pub(super) fn lock_extension_approvals_for<'a>(
+        &self,
+        providers: impl IntoIterator<Item = &'a str>,
+    ) -> Result<ExtensionApprovals<'_>, SourceError> {
+        let approvals = self.extension_approvals.as_deref().filter(|approvals| {
+            providers
+                .into_iter()
+                .any(|provider| approvals.contains(provider))
+        });
+        ExtensionApprovals::lock(approvals)
+    }
+
+    pub(super) fn requires_extension_approval(&self, provider: &str) -> bool {
+        self.extension_approvals
+            .as_deref()
+            .is_some_and(|approvals| approvals.contains(provider))
+    }
+
     /// Adds a connector, refusing one that speaks another contract version or
     /// reuses a provider id.
     pub fn register(&mut self, connector: Box<dyn Connector>) -> Result<(), SourceError> {
