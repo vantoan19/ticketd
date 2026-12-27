@@ -29,6 +29,8 @@ function useWriting(
 ) {
   const picker = useRef<HTMLInputElement>(null);
   const [attaching, setAttaching] = useState(false);
+  // Writing goes on after every button beside it.
+  const focus = () => input.current?.focus({ preventScroll: true });
   // field-sizing is not in every webview yet.
   useLayoutEffect(() => {
     const element = input.current;
@@ -47,6 +49,7 @@ function useWriting(
       change({
         picture: { uri: await attachments.uri(attached.id), name: file.name },
       });
+      focus();
     } catch (error) {
       onError(`Could not add the picture: ${String(error)}`);
     } finally {
@@ -60,13 +63,25 @@ function useWriting(
     tags: draft.tags,
     change,
   });
-  const removeTag = (tag: string) =>
+  const removeTag = (tag: string) => {
     change({ tags: draft.tags.filter((each) => each !== tag) });
+    focus();
+  };
+  const removePicture = () => {
+    change({ picture: null });
+    focus();
+  };
+  const add = () => {
+    onAdd();
+    focus();
+  };
   // An add while the picture is on its way would leave the picture behind.
   const blocked = empty || attaching;
   return {
     blocked,
+    add,
     removeTag,
+    removePicture,
     tagList: hash.list,
     textarea: {
       ref: input,
@@ -175,10 +190,15 @@ export function Sheet({
   input,
   ...writing
 }: Writing & { input: React.RefObject<HTMLTextAreaElement | null> }) {
-  const { blocked, textarea, paperclip, tagList, removeTag } = useWriting(
-    writing,
-    input,
-  );
+  const {
+    blocked,
+    add,
+    textarea,
+    paperclip,
+    tagList,
+    removeTag,
+    removePicture,
+  } = useWriting(writing, input);
   const { picture } = writing.draft;
   return (
     // The whole sheet is paper to click on.
@@ -194,7 +214,7 @@ export function Sheet({
           {...picture}
           remove="Remove picture"
           alt="Picture to add"
-          onRemove={() => writing.change({ picture: null })}
+          onRemove={removePicture}
         />
       )}
       <textarea
@@ -207,7 +227,7 @@ export function Sheet({
       <TagChips tags={writing.draft.tags} onRemove={removeTag} />
       <div className="wb-foot">
         {paperclip}
-        <AddButton blocked={blocked} onAdd={writing.onAdd} />
+        <AddButton blocked={blocked} onAdd={add} />
       </div>
     </div>
   );
@@ -218,10 +238,15 @@ export function BoardField({
   input,
   ...writing
 }: Writing & { input: React.RefObject<HTMLTextAreaElement | null> }) {
-  const { blocked, textarea, paperclip, tagList, removeTag } = useWriting(
-    writing,
-    input,
-  );
+  const {
+    blocked,
+    add,
+    textarea,
+    paperclip,
+    tagList,
+    removeTag,
+    removePicture,
+  } = useWriting(writing, input);
   const { picture } = writing.draft;
   return (
     <div className="wb-field">
@@ -231,7 +256,7 @@ export function BoardField({
           {...picture}
           remove="Remove image"
           alt="Image to add"
-          onRemove={() => writing.change({ picture: null })}
+          onRemove={removePicture}
         />
       )}
       {writing.draft.tags.map((tag) => (
@@ -245,7 +270,7 @@ export function BoardField({
       />
       {tagList}
       {paperclip}
-      <AddButton blocked={blocked} onAdd={writing.onAdd} />
+      <AddButton blocked={blocked} onAdd={add} />
     </div>
   );
 }

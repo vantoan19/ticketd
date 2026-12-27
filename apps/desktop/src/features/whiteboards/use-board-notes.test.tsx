@@ -58,7 +58,7 @@ it("takes back and redoes text, additions, moves, width and color", async () => 
   change.mockClear();
   for (let step = 0; step < 5; step++)
     await act(() => result.current.undo.undo());
-  expect(withdrawn.mock.calls).toEqual([["n2", true]]);
+  expect(withdrawn.mock.calls).toEqual([["n2", true, expect.any(String)]]);
   expect(change.mock.calls.map(([changes]) => changes)).toEqual([
     [{ id: "n1", color: "" }],
     [{ id: "n1", width: 240 }],
@@ -80,7 +80,7 @@ it("takes back and redoes text, additions, moves, width and color", async () => 
   expect(change.mock.calls.map(([changes]) => changes)).toEqual(
     edits.map((patch) => [{ id: "n1", ...patch }]),
   );
-  expect(withdrawn.mock.calls.at(-1)).toEqual(["n2", false]);
+  expect(withdrawn.mock.calls.at(-1)).toEqual(["n2", false, undefined]);
   expect(result.current.undo.canRedo).toBe(false);
   expect(fail).not.toHaveBeenCalled();
 });

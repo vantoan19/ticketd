@@ -3,6 +3,7 @@ import { useState } from "react";
 import {
   act,
   cleanup,
+  createEvent,
   fireEvent,
   render,
   screen,
@@ -19,6 +20,8 @@ import { TestReads } from "@/lib/workspace-reads/testing";
 import { SCRATCHPAD_BOARD_ID, type Note } from "./api";
 import { DraftRecoveryContext } from "@/lib/draft-recovery-context";
 import { Whiteboards, type NoteTarget } from "./Whiteboards";
+import { NOTE_CAPTURED } from "./api";
+import { RESTORED_NOTES } from "@/features/chats/board-chat";
 
 const note = (id: string, body: string, x: number): Note => ({
   id,
@@ -165,7 +168,8 @@ it("puts what is written on the sheet on the desk with Enter", async () => {
   await user.keyboard("{Meta>}z{/Meta}");
   await waitFor(() =>
     expect(written("set_note_withdrawn")).toMatchObject([
-      { id: "n3", withdrawn: true },
+      // Only while it still says what was written here.
+      { id: "n3", withdrawn: true, was: "Shelf tags\nby Friday" },
     ]),
   );
 });
@@ -786,11 +790,11 @@ it("shows a command line's changes without moving the canvas or the note being w
   notes = [
     { ...notes[0]!, body: "Wrap the cups" },
     notes[1]!,
-    { ...note("a1", "From the agent", 612), author: "claude-code" },
+    // Far outside the view: the canvas must not go after it.
+    { ...note("a1", "From the agent", 5000), author: "claude-code" },
   ];
   await act(async () => signal.change());
 
-  await card("From the agent");
   await card("Wrap the cups");
   expect(viewport()).toBe(before);
   expect(writer.textContent).toContain("Half a thought");
@@ -820,4 +824,125 @@ it("undoes only the person's own steps: an agent's notes stay", async () => {
   expect(written("set_note_withdrawn")).toHaveLength(1);
   expect(written("set_notes_trashed")).toEqual([]);
   expect(written("change_notes")).toEqual([]);
+});
+
+const viewportOf = () =>
+  document.querySelector<HTMLElement>(".react-flow__viewport")!.style.transform;
+
+it("brings the person's own Quick Capture into view on Scratchpad", async () => {
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
+      <TooltipProvider>
+        <Whiteboards board={SCRATCHPAD_BOARD_ID} onBoard={() => {}} active />
+      </TooltipProvider>
+    </TestReads>,
+  );
+  await card("Wrap the bowls");
+  const before = viewportOf();
+  act(() => {
+    window.dispatchEvent(new CustomEvent(NOTE_CAPTURED, { detail: "q1" }));
+  });
+  notes = [...notes, note("q1", "Captured outside", 5000)];
+  await act(async () => signal.change());
+
+  await card("Captured outside");
+  expect(viewportOf()).not.toBe(before);
+});
+
+it("keeps the writer's focus after every button beside it", async () => {
+  vi.spyOn(attachments, "upload").mockImplementation(
+    async () => ({ id: "a1" }) as never,
+  );
+  vi.spyOn(attachments, "uri").mockResolvedValue("ticketd://attachment/a1");
+  const user = userEvent.setup();
+  const { container } = renderWithReads(<Page />);
+  await card("Wrap the bowls");
+  const sheet = screen.getByRole("textbox", { name: "Write a note" });
+  const focused = () => expect(document.activeElement).toBe(sheet);
+
+  await user.type(sheet, "Shelf tags");
+  await user.click(screen.getByRole("button", { name: /^Add/ }));
+  focused();
+  await user.upload(
+    container.querySelector<HTMLInputElement>('input[type="file"]')!,
+    new File(["x"], "tide.png", { type: "image/png" }),
+  );
+  await screen.findByRole("button", { name: "Remove picture" });
+  await waitFor(focused);
+  await user.click(screen.getByRole("button", { name: "Remove picture" }));
+  focused();
+  await user.type(sheet, "#pap");
+  await user.keyboard("{Enter}");
+  await user.click(screen.getByRole("button", { name: "Remove tag paper" }));
+  focused();
+});
+
+it("keeps a placed note selected and focused once it is written", async () => {
+  await import("@/features/markdown/MarkdownEditor");
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
+      <Page />
+    </TestReads>,
+  );
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", { name: "Spring collection, 2 notes" }),
+  );
+  await card("Wrap the bowls");
+  await user.keyboard("n");
+  fireEvent.click(document.querySelector(".react-flow__pane")!, {
+    clientX: 300,
+    clientY: 200,
+  });
+  const writer = await screen.findByRole(
+    "textbox",
+    { name: /Note text in Markdown/ },
+    { timeout: 20_000 },
+  );
+  // jsdom has no contenteditable support, so the editor sees neither typing
+  // nor a caret: give it both, then paste.
+  Object.defineProperty(HTMLElement.prototype, "isContentEditable", {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.closest('[contenteditable="true"]') !== null;
+    },
+  });
+  writer.focus();
+  window.getSelection()!.collapse(writer.querySelector("[data-slate-node]"), 0);
+  fireEvent(document, new Event("selectionchange"));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+  const paste = createEvent.paste(writer);
+  Object.defineProperty(paste, "clipboardData", {
+    value: { getData: () => "Placed", files: [], types: ["text/plain"] },
+  });
+  fireEvent(writer, paste);
+  await user.keyboard("{Escape}");
+  await act(async () => signal.change());
+
+  const made = await card("Placed");
+  await waitFor(() => expect(made.ariaCurrent).toBe("true"));
+  await waitFor(() =>
+    expect(document.activeElement?.getAttribute("data-note")).toBe("n3"),
+  );
+}, 120_000);
+
+it("does nothing while another page is on screen", async () => {
+  renderWithReads(
+    <TooltipProvider>
+      <Whiteboards board="spring" onBoard={() => {}} active={false} />
+    </TooltipProvider>,
+  );
+  await card("Wrap the bowls");
+  const restore = new CustomEvent(RESTORED_NOTES, {
+    cancelable: true,
+    detail: { boardId: "spring", step: null, message: "Restored the note" },
+  });
+  act(() => {
+    window.dispatchEvent(restore);
+  });
+  // The Chat that asked says so itself.
+  expect(restore.defaultPrevented).toBe(false);
+  expect(screen.queryByText("Restored the note")).toBeNull();
 });

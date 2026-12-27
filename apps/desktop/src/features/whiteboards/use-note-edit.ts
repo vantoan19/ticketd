@@ -112,20 +112,18 @@ export function useNoteEdit(
     if (boardId && ready && idle) resume(boardId);
   }, [boardId, ready, idle, failures]);
 
-  /** Whether `body` is now on the board. */
+  /** Whether `body` is now on the board, or the new note that holds it. */
   const save = async (id: string, edit: NoteEdit, body: string) => {
     // A rewrite that lands beside its note keeps that note's tags.
     const tags = board.list.find((item) => item.id === edit.id)?.tags;
-    const beside = async (by: number) =>
-      Boolean(
-        await board.add(
-          id,
-          body,
-          { kind: "at", x: edit.x + by, y: edit.y + by },
-          edit.request,
-          tags ?? edit.tags,
-          edit.id ?? undefined,
-        ),
+    const beside = (by: number) =>
+      board.add(
+        id,
+        body,
+        { kind: "at", x: edit.x + by, y: edit.y + by },
+        edit.request,
+        tags ?? edit.tags,
+        edit.id ?? undefined,
       );
     if (!edit.id) return beside(0);
     // What was written is never lost: if the note changed or went meanwhile,
@@ -141,6 +139,7 @@ export function useNoteEdit(
     return saved || (conflict && beside(20));
   };
 
+  /** A note being saved comes back once it is on the board. */
   const finish = () => {
     const current = latest.current;
     if (!current) return;
@@ -158,12 +157,16 @@ export function useNoteEdit(
     }
     saving.current.add(edit.request);
     keep(id, { open: null, unsaved: [...rest, edit] });
-    void save(id, edit, body).then((saved) => {
+    return save(id, edit, body).then((saved) => {
       saving.current.delete(edit.request);
       // Opened again meanwhile, it is kept as what is open.
-      if (!saved) return setFailures((count) => count + 1);
+      if (!saved) {
+        setFailures((count) => count + 1);
+        return null;
+      }
       const now = of(id);
       keep(id, { ...now, unsaved: without(now.unsaved, edit) });
+      return saved === true ? null : saved;
     });
   };
 

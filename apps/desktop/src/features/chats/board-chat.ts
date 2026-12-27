@@ -25,5 +25,5 @@ export type RestoredNotes = {
   step: { kind: "change"; before: NoteChange[]; after: NoteChange[] } | null;
   message: string;
 };
-/** Asks a board to bring a note into view; `detail` is `{ boardId, noteId, kept }` (`kept`: just saved from the Chat). */
+/** Asks a board to bring a note into view; `detail` is `{ boardId, noteId, kept }` (`kept`: the note just saved from the Chat). */
 export const SHOW_NOTE = "ticketd:show-note";

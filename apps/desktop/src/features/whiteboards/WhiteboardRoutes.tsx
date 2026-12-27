@@ -7,12 +7,27 @@ import type { View } from "./board-view";
 import { TrashedBoard } from "./TrashedBoard";
 import { TrashPage } from "./TrashPage";
 import { useTrash } from "./use-trash";
-import { useUndo } from "./use-undo";
+import { useUndo, type Step } from "./use-undo";
 import type { Props } from "./Whiteboards";
+
+/** The notes a step brought back, as opposed to taking away or changing. */
+function putBack(step: Step, from: "undo" | "redo") {
+  const undone = from === "undo";
+  if (step.kind === "move")
+    return (undone ? step.moved.before : step.moved.after).map(
+      (place) => place.id,
+    );
+  if (step.kind === "trash" && step.trashed === undone) return step.noteIds;
+  if (step.kind === "remove" && undone) return step.noteIds;
+  if (step.kind === "add" && !undone) return step.notes.map((note) => note.id);
+  return undefined;
+}
 
 export type PageProps = Props & {
   undo: ReturnType<typeof useUndo>;
   trash: ReturnType<typeof useTrash>;
+  /** Notes the last undo or redo put back on a board. */
+  returned?: readonly string[] | undefined;
   /** Where the open board was looking when it was restored. */
   kept?: View | undefined;
 };
@@ -33,10 +48,14 @@ export function WhiteboardRoutes({
   useEffect(() => {
     shown.current = board;
   }, [board]);
+  const [returned, setReturned] = useState<readonly string[]>();
   const undo = useUndo(
     board ?? SCRATCHPAD_BOARD_ID,
-    (step, from) => {
+    (step, from, ok) => {
       void wrote();
+      if (!ok) return;
+      const back = putBack(step, from);
+      if (back) setReturned(back);
       // Undoing a move that made its board takes that board away.
       if (
         step.kind === "move" &&
@@ -96,6 +115,7 @@ export function WhiteboardRoutes({
           target={target?.key === spent ? undefined : target}
           undo={undo}
           trash={trash}
+          returned={returned}
           kept={restored?.view}
         />
       )}

@@ -70,6 +70,8 @@ enum OpenRecordDestination {
     Note { id: String },
 }
 
+/// Tells the main window which note was captured, so an open Scratchpad shows it.
+const NOTE_CAPTURED_EVENT: &str = "ticketd://note-captured";
 /// The key a saved note's notification carries its id under.
 const NOTE_NOTIFICATION: &str = "note";
 
@@ -826,6 +828,7 @@ pub async fn quick_capture_submit(
             open_note(&app, id.clone());
         } else {
             notify_note_saved(&app, id, &input.body);
+            let _ = app.emit_to("main", NOTE_CAPTURED_EVENT, id);
         }
     } else if input.open_after {
         crate::tray::show_main_window(&app);

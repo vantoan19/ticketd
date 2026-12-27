@@ -169,12 +169,18 @@ it("undoes a note that a Chat beside the board saved", async () => {
     () =>
       void window.dispatchEvent(
         new CustomEvent(SHOW_NOTE, {
-          detail: { boardId: "spring", noteId: "n2", kept: true },
+          detail: {
+            boardId: "spring",
+            noteId: "n2",
+            kept: note("n2", "Gift box", 348),
+          },
         }),
       ),
   );
   await user.keyboard("{Meta>}z{/Meta}");
   await waitFor(() =>
-    expect(withdrawn).toMatchObject([{ id: "n2", withdrawn: true }]),
+    expect(withdrawn).toMatchObject([
+      { id: "n2", withdrawn: true, was: "Gift box" },
+    ]),
   );
 });
