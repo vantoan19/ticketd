@@ -44,7 +44,6 @@ pub struct AttachmentBrowseRow {
     #[serde(default)]
     pub tags: Vec<String>,
     pub family: AttachmentFamily,
-    pub missing: bool,
     pub pdf_pages: Option<u32>,
     pub home: Option<AttachmentHome>,
     pub used_in: u32,
@@ -235,12 +234,7 @@ impl Workspace {
         file_type: AttachmentBrowseType,
         filter: &LibraryTagFilter,
     ) -> Result<AttachmentCurrentWork, Error> {
-        self.read_current_work(
-            file_type,
-            filter,
-            Self::browse_row,
-            &mut CurrentWorkFolds::default(),
-        )
+        self.read_current_work(file_type, filter, &mut CurrentWorkFolds::default())
     }
 
     /// Send ordinary rows and stack stills in the same order as Current work.
@@ -275,12 +269,7 @@ impl Workspace {
             },
             ..Default::default()
         };
-        let read_row = if include_stack_members {
-            Self::browse_row
-        } else {
-            Self::browse_row_metadata
-        };
-        let work = self.read_current_work(file_type, filter, read_row, &mut folds)?;
+        let work = self.read_current_work(file_type, filter, &mut folds)?;
         let mut groups: Vec<_> = work
             .groups
             .into_iter()
@@ -293,7 +282,7 @@ impl Workspace {
                         folded_count: None,
                     }
                 } else {
-                    self.compact_work_group(group)
+                    Self::compact_work_group(group)
                 }
             })
             .collect();
@@ -307,7 +296,7 @@ impl Workspace {
         })
     }
 
-    fn compact_work_group(&self, group: AttachmentWorkGroup) -> AttachmentNavigatorGroup {
+    fn compact_work_group(group: AttachmentWorkGroup) -> AttachmentNavigatorGroup {
         let mut files = Vec::new();
         let mut stacks = Vec::new();
         for home in group.files.chunk_by(|left, right| left.home == right.home) {
@@ -343,10 +332,6 @@ impl Workspace {
                 files.extend(home.iter().cloned());
             }
         }
-        // The metadata read skipped filesystem checks for all hidden members.
-        for row in &mut files {
-            row.missing = self.snapshot_missing(&row.attachment);
-        }
         AttachmentNavigatorGroup {
             plan: group.plan,
             files,
@@ -359,7 +344,6 @@ impl Workspace {
         &self,
         file_type: AttachmentBrowseType,
         filter: &LibraryTagFilter,
-        read_row: fn(&Self, &Row<'_>) -> rusqlite::Result<AttachmentBrowseRow>,
         folds: &mut CurrentWorkFolds<'_>,
     ) -> Result<AttachmentCurrentWork, Error> {
         self.prepare_discovery()?;
@@ -413,7 +397,7 @@ impl Workspace {
                 continue;
             }
             current.push(OrderedFile::read(
-                read_row(self, row)?,
+                Self::browse_row(row)?,
                 row,
                 &mut source_positions,
             )?);
@@ -542,10 +526,10 @@ impl Workspace {
             results.names_count = row.get("names_count")?;
             results.work_count = row.get("work_count")?;
             match row.get("name_match")? {
-                Some(true) => results.names.push(self.browse_row(row)?),
+                Some(true) => results.names.push(Self::browse_row(row)?),
                 Some(false) => {
                     let rank = row.get("entry_rank")?;
-                    let file = OrderedFile::read(self.browse_row(row)?, row, &mut positions)?;
+                    let file = OrderedFile::read(Self::browse_row(row)?, row, &mut positions)?;
                     if let Some((last, _, files)) = stacks.last_mut()
                         && *last == rank
                     {
@@ -593,10 +577,17 @@ impl Workspace {
     }
 
     /// The complete set in the file's live home, in the order that home shows.
-    /// An unused file has no set. This is a metadata read and works independently
-    /// of the list's view, filters, and paging.
+    /// An unused or quarantined file has no set. This is a metadata read and works
+    /// independently of the list's view, filters, and paging.
     pub fn attachment_home_set(&self, id: &str) -> Result<Vec<AttachmentBrowseRow>, Error> {
-        self.ordered_attachment_set(AttachmentSet::LiveHome(id), None)
+        let home = match self.attachment_home(id)? {
+            Some(AttachmentHome::Ticket { id, .. }) => AttachmentContactSheetSource::Ticket(id),
+            Some(AttachmentHome::Document { id, .. }) => AttachmentContactSheetSource::Document(id),
+            None => return Ok(Vec::new()),
+        };
+        let files = self.ordered_attachment_set(&home, None)?;
+        let listed = files.iter().any(|file| file.attachment.id == id);
+        Ok(if listed { files } else { Vec::new() })
     }
 
     /// The complete set of files in the selected home or Plan, ignoring navigator filters.
@@ -605,7 +596,7 @@ impl Workspace {
         &self,
         source: &AttachmentContactSheetSource,
     ) -> Result<Vec<AttachmentBrowseRow>, Error> {
-        self.ordered_attachment_set(AttachmentSet::ContactSheet(source), None)
+        self.ordered_attachment_set(source, None)
     }
 
     /// Use the same home ordering for a navigator stack's matching members.
@@ -614,37 +605,42 @@ impl Workspace {
         source: &AttachmentContactSheetSource,
         members: &[String],
     ) -> Result<Vec<AttachmentBrowseRow>, Error> {
-        self.ordered_attachment_set(AttachmentSet::ContactSheet(source), Some(members))
+        self.ordered_attachment_set(source, Some(members))
     }
 
     fn ordered_attachment_set(
         &self,
-        set: AttachmentSet<'_>,
+        source: &AttachmentContactSheetSource,
         members: Option<&[String]>,
     ) -> Result<Vec<AttachmentBrowseRow>, Error> {
         self.recover_uploads()?;
-        let (id, filter) = match set {
-            AttachmentSet::LiveHome(id) => (
+        // Only a file that a Ticket or Document refers to can have its home there, so for
+        // those the candidates are few. Finding every file's home takes far longer.
+        let (id, filter, candidates) = match source {
+            AttachmentContactSheetSource::Ticket(id) => (
                 id,
-                "WHERE EXISTS (
-                     SELECT 1 FROM attachment_homes h
-                     WHERE h.attachment_id = ?1
-                       AND w.ticket_id IS h.ticket_id AND w.document_id IS h.document_id
-                 )",
+                "WHERE w.ticket_id = ?1",
+                "SELECT attachment_id AS id FROM ticket_attachments WHERE ticket_id = ?1
+                 UNION SELECT attachment_id FROM embedded_attachments WHERE source_id = ?1
+                 UNION SELECT e.attachment_id FROM activities n
+                 JOIN embedded_attachments e ON e.source_id IN (n.id, n.supporting_document_id)
+                 WHERE n.ticket_id = ?1",
             ),
-            AttachmentSet::ContactSheet(source) => match source {
-                AttachmentContactSheetSource::Ticket(id) => (id.as_str(), "WHERE w.ticket_id = ?1"),
-                AttachmentContactSheetSource::Document(id) => {
-                    (id.as_str(), "WHERE w.document_id = ?1")
-                }
-                AttachmentContactSheetSource::Plan(id) => (id.as_str(), "WHERE w.plan_id = ?1"),
-            },
+            AttachmentContactSheetSource::Document(id) => (
+                id,
+                "WHERE w.document_id = ?1",
+                "SELECT DISTINCT attachment_id AS id FROM embedded_attachments WHERE source_id = ?1",
+            ),
+            AttachmentContactSheetSource::Plan(id) => {
+                (id, "WHERE w.plan_id = ?1", "SELECT id FROM attachments")
+            }
         };
         let homes = home_ctes();
         let usage = usage();
         let mut statement = self.connection.prepare(&format!(
             "WITH attachment_ids AS (
-                SELECT id FROM attachments WHERE quarantined = 0 AND purge_state = 'retained'
+                SELECT a.id FROM ({candidates}) c CROSS JOIN attachments a ON a.id = c.id
+                WHERE a.quarantined = 0 AND a.purge_state = 'retained'
              ), {homes}, shown AS (
                 SELECT w.*,
                        row_number() OVER (PARTITION BY w.priority, w.source_id ORDER BY w.attachment_id) AS source_row
@@ -667,15 +663,12 @@ impl Workspace {
         let mut positions = HashMap::new();
         while let Some(row) = rows.next()? {
             files.push(OrderedFile::read(
-                self.browse_row(row)?,
+                Self::browse_row(row)?,
                 row,
                 &mut positions,
             )?);
         }
-        if matches!(
-            set,
-            AttachmentSet::ContactSheet(AttachmentContactSheetSource::Plan(_))
-        ) {
+        if matches!(source, AttachmentContactSheetSource::Plan(_)) {
             Ok(group_work(files, &positions)
                 .into_iter()
                 .flat_map(|group| group.files)
@@ -774,14 +767,9 @@ impl Workspace {
              ORDER BY a.added_at DESC, a.rowid DESC"
         ))?;
         Ok(statement
-            .query_map(params_from_iter(values), |row| self.browse_row(row))?
+            .query_map(params_from_iter(values), Self::browse_row)?
             .collect::<Result<_, _>>()?)
     }
-}
-
-enum AttachmentSet<'a> {
-    LiveHome(&'a str),
-    ContactSheet(&'a AttachmentContactSheetSource),
 }
 
 // Include a Markdown source once even when it contains dozens of files.
@@ -839,20 +827,15 @@ pub(crate) fn usage() -> String {
 }
 
 impl Workspace {
-    pub(crate) fn browse_row(&self, row: &Row<'_>) -> rusqlite::Result<AttachmentBrowseRow> {
-        let mut file = self.browse_row_metadata(row)?;
-        file.missing = self.snapshot_missing(&file.attachment);
-        Ok(file)
-    }
-
-    fn browse_row_metadata(&self, row: &Row<'_>) -> rusqlite::Result<AttachmentBrowseRow> {
+    /// A list row from its metadata alone. Whether the stored copy is still on disk is asked
+    /// apart, for the rows in view (`missing_attachments`).
+    pub(crate) fn browse_row(row: &Row<'_>) -> rusqlite::Result<AttachmentBrowseRow> {
         let has_home = row.get::<_, Option<String>>("ticket_id")?.is_some()
             || row.get::<_, Option<String>>("document_id")?.is_some();
         let attachment = attachment_row(row)?;
         let last_opened_at: Option<String> = row.get("last_opened_at")?;
         Ok(AttachmentBrowseRow {
             family: attachment.family(),
-            missing: false,
             pdf_pages: row.get("pdf_pages")?,
             attachment,
             tags: attachment_tags_from_row(row)?,
@@ -1102,14 +1085,44 @@ mod tests {
         assert_attachment_work_plan("attachment_stack_page(Finished)", &finished_plan);
     }
 
+    #[test]
+    fn a_files_home_set_starts_from_what_that_home_refers_to() {
+        let mut fixture = seed_query_plan_fixture();
+        let ticket = fixture.workspace.create_ticket("Review the board").unwrap();
+        let mut attached = |name: &str| {
+            let file = fixture
+                .workspace
+                .import_attachment_bytes(name, name, name.as_bytes(), |_, _| true)
+                .unwrap();
+            fixture
+                .workspace
+                .set_ticket_attachment(&ticket.reference, &file.id, true)
+                .unwrap();
+            file.id
+        };
+        let (first, second) = (attached("one.png"), attached("two.png"));
+
+        let (set, plan) =
+            inspect_query_plans(&fixture.workspace, |ws| ws.attachment_home_set(&second)).unwrap();
+
+        let ids: Vec<_> = set.iter().map(|file| &file.attachment.id).collect();
+        assert_eq!(ids, [&first, &second]);
+        plan.assert_matching_statements(
+            "attachment_home_set",
+            |sql| sql.contains("AS source_row"),
+            &[],
+            &["SCAN attachments", "tickets_recent"],
+            &[],
+        );
+    }
+
     fn assert_attachment_work_plan(label: &str, report: &QueryPlanReport) {
-        // Pre-existing non-document-link CTEs in `attachment_home::home_ctes()` (`home_candidates`
-        // using `tickets_recent` before ANALYZE) and `attachment_retention::protection_cte()`
-        // (`attachment_protections` using `SCAN t` after ANALYZE when `ticket_attachments` is
-        // empty) share this statement, so whole-statement `"tickets_recent"` and `SCAN t` checks
-        // would fail on those unrelated CTEs. Verify the materialized deduplicated Document-home
-        // lookup in `document_home_open_tickets` directly via `assert_target_first_subquery_join`,
-        // indexed target-equality searches, and forbidden `numeric_mentions` / scan checks.
+        // `attachment_retention::protection_cte()` (`attachment_protections` using `SCAN t` after
+        // ANALYZE when `ticket_attachments` is empty) shares this statement, so a whole-statement
+        // `SCAN t` check would fail on that unrelated CTE. Verify the materialized deduplicated
+        // Document-home lookup in `document_home_open_tickets` directly via
+        // `assert_target_first_subquery_join`, indexed target-equality searches, and forbidden
+        // `numeric_mentions` / scan checks.
         report.assert_matching_statements(
             label,
             |sql| sql.contains("classified_work"),

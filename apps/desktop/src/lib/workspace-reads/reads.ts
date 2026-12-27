@@ -35,6 +35,13 @@ export const ticketTagVocabularyRead = read<null, TicketTagVocabulary>({
   failure: "load workspace tags",
 });
 
+/** Which Workspace the page's Files belong to. Only a replaced Workspace changes it. */
+export const attachmentWorkspaceRead = read<null, string>({
+  key: "attachment-workspace",
+  call: () => attachments.workspaceId(),
+  failure: "load the preview",
+});
+
 /** An absent File link is a successful answer. A failed read keeps its last File. */
 export const attachmentLinkRead = read({
   key: "attachment-link",

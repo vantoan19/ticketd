@@ -74,13 +74,17 @@ function Media({
     [onPlayer],
   );
   const visible = useVisible();
+  // A film's size comes with its first data; until then the browser draws a small box.
+  const [sized, setSized] = useState(false);
   useEffect(() => {
     if (!visible) media.current?.pause();
   }, [visible]);
   useEffect(() => {
     const element = media.current;
-    // Strict Mode rehearses cleanup/setup; restore the source on each setup too.
-    element?.setAttribute("src", url);
+    // Strict Mode rehearses cleanup/setup; restore the source it removed. Setting a
+    // source that is already there would load the file again.
+    if (element && element.getAttribute("src") !== url)
+      element.setAttribute("src", url);
     return () => {
       if (!element) return;
       element.pause();
@@ -99,7 +103,12 @@ function Media({
   const element = audio ? (
     <audio {...props} ref={attach} />
   ) : (
-    <video {...props} ref={attach} />
+    <video
+      {...props}
+      ref={attach}
+      data-unsized={sized ? undefined : ""}
+      onLoadedMetadata={() => setSized(true)}
+    />
   );
   return placing?.frame ? placing.frame(element, player, audio) : element;
 }
@@ -178,6 +187,7 @@ export function PreviewStage({
           html_bundle_pending: false,
         }
       : facts;
+  const drawable = info ? info.status === "available" && info : preview.known;
   const { apply, status: syncStatus } = useSyncStatus();
   const scroller = useRef<HTMLDivElement | null>(null);
   const stageKeys: StageKeys = useRef(null);
@@ -435,20 +445,21 @@ export function PreviewStage({
         action={<RetryActions onRetry={preview.retry} />}
       />
     );
-  else if (info?.status === "available" && file && info.media_type) {
+  else if (drawable && file && drawable.media_type) {
     const mediaKey = `${preview.workspace}/${file.id}/${preview.attempt}`;
     const mediaUrl = attachments.mediaUrl(
       preview.workspace,
       file.id,
       file.locator,
     );
-    if (info.media_type.startsWith("image/")) {
+    if (drawable.media_type.startsWith("image/")) {
       pictureShown = true;
       body = (
         <ImageStage
           key={mediaKey}
           file={file}
           url={mediaUrl}
+          size={drawable.picture}
           onError={preview.mediaFailed}
           onNaturalSize={preview.setPictureSize}
           controls={imageControls}
@@ -463,7 +474,7 @@ export function PreviewStage({
         <Media
           key={mediaKey}
           file={file}
-          mime={info.media_type}
+          mime={drawable.media_type}
           url={mediaUrl}
           onError={preview.mediaFailed}
           placing={mediaPlacing}

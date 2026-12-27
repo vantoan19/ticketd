@@ -1,4 +1,4 @@
-use ticketd_core::{AttachmentHome, PreviewStatus, Status, Workspace};
+use ticketd_core::{AttachmentHome, PictureSize, PreviewStatus, Status, Workspace};
 
 const PNG: &[u8] =
     b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89";
@@ -186,6 +186,13 @@ fn preview_uses_stored_content_and_workspace_identity_without_trusting_the_filen
     assert_eq!(preview.attachment, file);
     assert_eq!(preview.status, PreviewStatus::Available);
     assert_eq!(preview.media_type.as_deref(), Some("image/png"));
+    assert_eq!(
+        preview.picture,
+        Some(PictureSize {
+            width: 1,
+            height: 1
+        })
+    );
     let mut media = workspace.attachment_media(&identity, &file.id).unwrap();
     assert_eq!(media.read(0, PNG.len() as u64).unwrap(), PNG);
     assert!(
@@ -363,6 +370,11 @@ fn media_allowlist_rejects_active_content_and_bounds_preview_resources() {
             .unwrap();
         let preview = workspace.attachment_preview(&identity, &file.id).unwrap();
         assert_eq!(preview.media_type.as_deref(), expected, "{request}");
+        assert_eq!(
+            preview.picture.is_some(),
+            expected.is_some_and(|media_type| media_type.starts_with("image/")),
+            "{request}"
+        );
         assert_eq!(
             workspace.attachment_media(&identity, &file.id).is_ok(),
             expected.is_some(),

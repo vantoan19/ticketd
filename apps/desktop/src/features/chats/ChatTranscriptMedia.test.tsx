@@ -10,6 +10,9 @@ const { getDocument } = vi.hoisted(() => ({ getDocument: vi.fn() }));
 vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
   GlobalWorkerOptions: {},
   VerbosityLevel: { ERRORS: 0 },
+  PDFWorker: class {
+    destroy() {}
+  },
   getDocument,
 }));
 

@@ -1,9 +1,34 @@
 import { useEffect, useState } from "react";
-import { useVisible } from "@/lib/workspace-reads";
+import {
+  type BatchedRead,
+  useReadMany,
+  useVisible,
+} from "@/lib/workspace-reads";
 import { useWorkspaceScope } from "@/lib/workspace-change";
-import type { Attachment } from "@/lib/api/attachments";
+import { attachments, type Attachment } from "@/lib/api/attachments";
 import { purged } from "./file-words";
 import { cardWorkspace, readCardPreview } from "./card-preview";
+
+const missingRead: BatchedRead<true> = {
+  kind: "read",
+  key: "missing-files",
+  limit: 100,
+  call: async (ids) =>
+    new Map((await attachments.missing(ids)).map((id) => [id, true])),
+  failure: "check whether the file is on this computer",
+};
+
+const keepsCopy = (file: Attachment) =>
+  file.kind === "local_snapshot" && !file.quarantined && !purged(file);
+
+/**
+ * Whether a list row's stored copy is gone from this computer. The check reads the disk
+ * for each file, so only rows in view ask, all in one call.
+ */
+export function useRowMissing(file: Attachment, shouldRead: boolean): boolean {
+  const ids = shouldRead && keepsCopy(file) ? [file.id] : [];
+  return useReadMany(missingRead, ids).value(file.id) === true;
+}
 
 /**
  * Whether a kept local file's stored copy is gone from this computer, for the
@@ -17,8 +42,7 @@ export function useMissing(
 ): boolean {
   const scope = useWorkspaceScope();
   const visible = useVisible();
-  const asks =
-    file.kind === "local_snapshot" && !file.quarantined && !purged(file);
+  const asks = keepsCopy(file);
   const { id, locator } = file;
   const [found, setFound] = useState<{
     scope: symbol;
