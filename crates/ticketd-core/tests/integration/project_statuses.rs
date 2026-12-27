@@ -1,4 +1,5 @@
 //! A Project's own statuses: the kind rules read, and the status a ticket shows.
+#![allow(clippy::unwrap_used)] // Setup that fails must fail the test.
 
 use serde_json::json;
 use ticketd_core::{
