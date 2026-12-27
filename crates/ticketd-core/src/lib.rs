@@ -191,7 +191,8 @@ mod status_columns;
 pub use status_columns::ProjectStatusColumn;
 mod statuses;
 pub use statuses::{
-    ProjectStatus, ProjectStatusEdit, ProjectStatusRef, ProjectStatuses, StatusPlace,
+    ProjectStatus, ProjectStatusEdit, ProjectStatusRef, ProjectStatusRemovalPreview,
+    ProjectStatuses, RemovedProjectStatus, RemovedStatusTicket, StatusPlace,
 };
 mod search;
 pub use search::{

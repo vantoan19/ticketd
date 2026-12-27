@@ -1,15 +1,39 @@
 use crate::format::{ChangeToken::Moves, Storage, Table};
 
-pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
-    "duplicate_tickets",
-    "source_id, canonical_id, restore_status",
-    Moves,
-)
-.legacy_export_order(42)]);
+pub(crate) const STORAGE: Storage = Storage {
+    baseline: &[Table::exported(
+        "duplicate_tickets",
+        "source_id, canonical_id, restore_status",
+        Moves,
+    )
+    .legacy_export_order(42)],
+    migrations: &[Migration {
+        id: "duplicates.restore-project-status",
+        requires: &[],
+        apply: add_restore_project_status,
+        tables: &[Table::exported(
+            "duplicate_tickets",
+            "source_id, canonical_id, restore_status, restore_project_status_id",
+            Moves,
+        )
+        .legacy_export_order(42)],
+    }],
+};
 
+/// The Project status a duplicate left, which removing the duplicate brings back.
+fn add_restore_project_status(connection: &Transaction<'_>) -> Result<(), Error> {
+    crate::format::add_column_if_missing(
+        connection,
+        "duplicate_tickets",
+        "restore_project_status_id",
+        "TEXT",
+    )
+}
+
+use crate::format::named::Migration;
 use crate::readiness::{self, Readiness, unresolved_blockers};
 use crate::{Error, Status, Ticket, Workspace, history, relationships, statuses};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -316,7 +340,8 @@ impl Workspace {
                 for (id, _) in children {
                     history::record(tx, &id, "relationship:duplicate", source, &target, agent)?;
                 }
-                tx.execute("INSERT INTO duplicate_tickets (source_id, canonical_id, restore_status) VALUES (?1, ?2, ?3) ON CONFLICT(source_id) DO UPDATE SET canonical_id = excluded.canonical_id", params![source_id, destination, status])?;
+                let (_, shown) = statuses::of_ticket(tx, &source_id)?;
+                tx.execute("INSERT INTO duplicate_tickets (source_id, canonical_id, restore_status, restore_project_status_id) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(source_id) DO UPDATE SET canonical_id = excluded.canonical_id", params![source_id, destination, status, shown])?;
                 history::record(
                     tx,
                     &source_id,
@@ -342,10 +367,17 @@ impl Workspace {
             crate::source::guard_duplicate(tx, &id, source)?;
             let existing: Option<(Option<String>, String, String)> = tx.query_row("SELECT d.restore_status, c.reference, s.status FROM duplicate_tickets d JOIN tickets c ON c.id = d.canonical_id JOIN tickets s ON s.id = d.source_id WHERE d.source_id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
             if let Some((restore, canonical, status)) = existing {
+                let (own, project): (Option<String>, Option<String>) = tx.query_row("SELECT d.restore_project_status_id, t.project_id FROM duplicate_tickets d JOIN tickets t ON t.id = d.source_id WHERE d.source_id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?)))?;
                 tx.execute("DELETE FROM duplicate_tickets WHERE source_id = ?1", [&id])?;
                 history::record(tx, &id, "relationship:duplicate", &canonical, "", agent)?;
                 if let Some(restore) = restore.filter(|r| r != &status) {
-                    statuses::write_kind(tx, &id, restore.parse()?)?;
+                    let kind: Status = restore.parse()?;
+                    let project = project.as_deref();
+                    let back = match own {
+                        Some(own) => statuses::carried(tx, Some(&own), project, kind)?,
+                        None => statuses::default_of(tx, project, kind)?,
+                    };
+                    statuses::write(tx, &id, kind, back.as_deref(), None, None)?;
                     history::record(tx, &id, "status", &status, &restore, agent)?;
                     let (_, after) = statuses::of_ticket(tx, &id)?;
                     history::set_status_ids(tx, &id, None, after.as_deref())?;

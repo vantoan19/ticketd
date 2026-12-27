@@ -121,6 +121,7 @@ ticketd project statuses PROJECT_ID
 ticketd project status add PROJECT_ID Drafting --kind "In progress" --color teal
 ticketd project status edit PROJECT_ID Drafting --name Writing --default
 ticketd project status move PROJECT_ID Writing --before "In review"
+ticketd project status delete PROJECT_ID Writing --to "In progress"
 ticketd change T-KQ1 --status Writing
 ```
 
@@ -131,6 +132,11 @@ default Todo status. Changing a status's kind moves its tickets with it. These
 statuses stay on this computer for now. `list --status` and `search --status` take a
 name too: a kind covers all its statuses, and any other name finds the tickets that
 show it, in the `--project` or in every project.
+
+Deleting a status that has tickets needs `--to`. They all move in one step,
+those in Trash too, and the command prints which. A Project keeps at least one
+Todo and one Done status. A ticket that changes Project keeps a status with the
+same name and kind, else it takes the kind's default.
 
 ## Projects and trash
 
