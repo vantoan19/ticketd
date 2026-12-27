@@ -353,15 +353,15 @@ pub(crate) fn edit(
     let (mut stored, before) = statuses::of_ticket(scope, &ticket.id)?;
     let mut after = before.clone();
     let mut status = ticket.status;
-    if let Some(asked) = asked {
-        if asked.id.is_some() || asked.kind != ticket.status {
-            stored = match asked.id {
-                Some(id) => Some(id),
-                None => statuses::default_of(scope, project.as_deref(), asked.kind)?,
-            };
-            after = stored.clone();
-            status = asked.kind;
-        }
+    if let Some(asked) = asked
+        && (asked.id.is_some() || asked.kind != ticket.status)
+    {
+        stored = match asked.id {
+            Some(id) => Some(id),
+            None => statuses::default_of(scope, project.as_deref(), asked.kind)?,
+        };
+        after = stored.clone();
+        status = asked.kind;
     }
     let moved = status != ticket.status || after != before;
     let delta = PatchAutoLinkDelta {
