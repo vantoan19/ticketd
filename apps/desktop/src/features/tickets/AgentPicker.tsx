@@ -23,6 +23,7 @@ import { failureText } from "@/lib/api/describe-failure";
 import { useRead } from "@/lib/workspace-reads";
 import {
   askForNewAgent,
+  returnFocus,
   stopPickingAgent,
   useAgentPicking,
   useNewAgentWanted,
@@ -217,6 +218,7 @@ export function AgentPicker({
         data-choices=""
         data-agent-picker=""
         aria-label="Agent"
+        onCloseAutoFocus={returnFocus}
         // The Add property menu hands focus back to its button as it closes.
         onFocusOutside={(event) => event.preventDefault()}
       >
@@ -252,7 +254,12 @@ export function AgentPickerHost({
     let active = true;
     void client
       .showTicket(here.reference)
-      .then((ticket) => active && setRead({ for: here, ticket }))
+      .then((ticket) => {
+        if (!active) return;
+        // A request that can't be shown must not wait for the ticket's return.
+        if (ticket.trashed) stopPickingAgent();
+        else setRead({ for: here, ticket });
+      })
       .catch((reason: unknown) => {
         if (!active) return;
         line.show({
@@ -266,7 +273,7 @@ export function AgentPickerHost({
     };
   }, [here, line]);
   const ticket = read && read.for === here ? read.ticket : undefined;
-  const open = !!ticket && !ticket.trashed;
+  const open = !!ticket;
   return (
     <Popover
       open={open}
@@ -281,14 +288,9 @@ export function AgentPickerHost({
         data-choices=""
         data-agent-picker=""
         aria-label="Agent"
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          anchor.current
-            ?.querySelector<HTMLElement>("button")
-            ?.focus({ preventScroll: true });
-        }}
+        onCloseAutoFocus={returnFocus}
       >
-        {ticket && !ticket.trashed && (
+        {ticket && (
           <Choices ticket={ticket} refresh={refresh} close={stopPickingAgent} />
         )}
       </PopoverContent>

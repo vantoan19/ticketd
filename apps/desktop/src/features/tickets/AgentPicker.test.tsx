@@ -4,6 +4,7 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   within,
 } from "@testing-library/react";
@@ -12,7 +13,11 @@ import { StatusLineRegion } from "@/components/ui/status-line";
 import type { Ticket } from "@/lib/api/client";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { bridgeDefault } from "@/test/bridge-defaults";
-import { openAgentPicker, stopPickingAgent } from "./agent-picking";
+import {
+  openAgentPicker,
+  stopPickingAgent,
+  useAgentPicking,
+} from "./agent-picking";
 import { AgentPicker, AgentPickerHost } from "./AgentPicker";
 
 window.ResizeObserver ??= class {
@@ -26,6 +31,7 @@ const bridge = vi.hoisted(() => ({
   calls: [] as [string, Record<string, unknown>][],
   agents: [] as object[],
   assigned: undefined as Ticket["assigned_agent"],
+  trashed: false,
 }));
 
 const agent = (id: string, name: string) => ({
@@ -50,7 +56,7 @@ vi.mock("@tauri-apps/api/core", () => ({
       title: "Film the reel",
       body: "",
       status: "Todo",
-      trashed: false,
+      trashed: bridge.trashed,
       tags: [],
       project_id: "p1",
       plan_id: null,
@@ -77,6 +83,7 @@ beforeEach(() => {
   bridge.calls = [];
   bridge.agents = [agent("designer", "Designer"), agent("folio", "Folio")];
   bridge.assigned = undefined;
+  bridge.trashed = false;
   stopPickingAgent();
 });
 afterEach(cleanup);
@@ -188,4 +195,21 @@ test("New Agent… in a ticket's own picker reaches the host", async () => {
   );
   fireEvent.click(await screen.findByRole("button", { name: "New Agent…" }));
   expect(newAgent).toHaveBeenCalledOnce();
+});
+
+test("a ticket in Trash does not keep the request for its return", async () => {
+  bridge.trashed = true;
+  const asked = renderHook(() => useAgentPicking());
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <AgentPickerHost newAgent={() => {}} refresh={async () => {}} />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  await act(async () => {
+    openAgentPicker("T-KQ1", document.body);
+  });
+  expect(asked.result.current).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Agent" })).toBeNull();
 });

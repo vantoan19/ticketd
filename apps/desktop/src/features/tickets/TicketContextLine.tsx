@@ -847,7 +847,7 @@ export function TicketContextLine({
     <div
       ref={rootRef}
       className={rail ? "ticket-rail-properties" : "ticket-context-line"}
-      data-agent-properties={ticket.reference}
+      data-agent-properties={readOnly ? undefined : ticket.reference}
       data-agent-root={propertiesId}
       role="group"
       aria-label="Ticket properties"

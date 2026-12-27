@@ -16,7 +16,14 @@ function set(next: AgentPicking | null) {
   for (const listener of listeners) listener();
 }
 
+/** What had the focus when the picker was last asked for. */
+let origin: HTMLElement | null = null;
+
 export function openAgentPicker(reference: string, anchor: HTMLElement) {
+  origin =
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
   set({ reference, anchor });
 }
 
@@ -30,6 +37,18 @@ let wantsNewAgent = false;
 export function askForNewAgent(wanted = true) {
   wantsNewAgent = wanted;
   for (const listener of listeners) listener();
+}
+
+/** Give the focus back to where the picker was asked from, unless it moved on. */
+export function returnFocus(event: Event) {
+  const now = document.activeElement;
+  const moved =
+    now &&
+    now !== document.body &&
+    !(event.target as Element | null)?.contains(now);
+  if (moved || !origin?.isConnected || origin === document.body) return;
+  event.preventDefault();
+  origin.focus({ preventScroll: true });
 }
 
 /** The visible Properties group of a ticket, when one is on screen. */
