@@ -17,8 +17,8 @@ export type StatusLineAction = {
  */
 export type StatusLineMessage = {
   message: string;
-  /** Show distinct background warnings in order after the current action clears. */
-  whenIdle?: boolean;
+  /** Queue after the current action. A key shows that warning once in this region. */
+  whenIdle?: boolean | { key: string };
   /** Keep longer recovery instructions readable in narrow panes. */
   wrap?: boolean;
   /** Raw diagnostics shown only in the anchored Details popover. */

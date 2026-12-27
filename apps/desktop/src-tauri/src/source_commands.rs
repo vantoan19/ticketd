@@ -828,9 +828,15 @@ pub(super) fn publish_source_shutdown_notices(app: tauri::AppHandle, sources: So
     });
 }
 
+#[derive(serde::Serialize)]
+struct SourceShutdownNotice {
+    id: usize,
+    message: String,
+}
+
 struct SourceShutdownNotices<R: tauri::Runtime> {
     app: tauri::AppHandle<R>,
-    messages: Vec<String>,
+    notices: Vec<SourceShutdownNotice>,
     listening: bool,
 }
 
@@ -838,7 +844,7 @@ impl<R: tauri::Runtime> SourceShutdownNotices<R> {
     fn new(app: tauri::AppHandle<R>) -> Self {
         Self {
             app,
-            messages: Vec::new(),
+            notices: Vec::new(),
             listening: false,
         }
     }
@@ -846,11 +852,14 @@ impl<R: tauri::Runtime> SourceShutdownNotices<R> {
     fn record(&mut self, notice: SourceError) {
         use tauri::Emitter;
 
-        let message = notice.message_for(ticketd_core::source::Surface::Desktop);
+        let notice = SourceShutdownNotice {
+            id: self.notices.len() + 1,
+            message: notice.message_for(ticketd_core::source::Surface::Desktop),
+        };
         if self.listening {
-            let _ = self.app.emit(SOURCE_SHUTDOWN_EVENT, &message);
+            let _ = self.app.emit(SOURCE_SHUTDOWN_EVENT, &notice);
         }
-        self.messages.push(message);
+        self.notices.push(notice);
     }
 
     fn replay(&mut self) {
@@ -859,8 +868,8 @@ impl<R: tauri::Runtime> SourceShutdownNotices<R> {
         // The Host reports each approval once. Keep its notices for the first
         // listener and any later WebView subscription within this app session.
         self.listening = true;
-        for message in &self.messages {
-            let _ = self.app.emit(SOURCE_SHUTDOWN_EVENT, message);
+        for notice in &self.notices {
+            let _ = self.app.emit(SOURCE_SHUTDOWN_EVENT, notice);
         }
     }
 }
@@ -1004,29 +1013,31 @@ mod tests {
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .expect("mock app");
         let mut publisher = SourceShutdownNotices::new(app.handle().clone());
-        let notice = |message: &str| SourceError::ExtensionLifecycle {
+        let message = "host could not confirm shutdown";
+        let notice = || SourceError::ExtensionLifecycle {
             failure: ExtensionLifecycleFailure::ShutdownUnconfirmed,
             message: message.into(),
             source: None,
         };
-        publisher.record(notice("host could not confirm the first shutdown"));
+        publisher.record(notice());
 
         let (sent, received) = std::sync::mpsc::channel();
         app.listen(SOURCE_SHUTDOWN_EVENT, move |event| {
-            sent.send(event.payload().to_owned())
-                .expect("listener is active");
+            let notice = serde_json::from_str::<serde_json::Value>(event.payload())
+                .expect("shutdown notice payload");
+            sent.send(notice).expect("listener is active");
         });
+        let early = serde_json::json!({ "id": 1, "message": message });
+        let live = serde_json::json!({ "id": 2, "message": message });
         publisher.replay();
-        assert_eq!(
-            received.try_recv().expect("early shutdown event"),
-            r#""host could not confirm the first shutdown""#,
-        );
+        assert_eq!(received.try_recv().expect("early shutdown event"), early);
 
-        publisher.record(notice("host could not confirm the second shutdown"));
-        assert_eq!(
-            received.try_recv().expect("live shutdown event"),
-            r#""host could not confirm the second shutdown""#,
-        );
+        publisher.record(notice());
+        assert_eq!(received.try_recv().expect("live shutdown event"), live);
+
+        publisher.replay();
+        assert_eq!(received.try_recv().expect("replayed early notice"), early);
+        assert_eq!(received.try_recv().expect("replayed live notice"), live);
         assert_eq!(
             received.try_recv(),
             Err(std::sync::mpsc::TryRecvError::Empty)

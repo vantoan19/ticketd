@@ -31,7 +31,7 @@ function UndoExample() {
   );
 }
 
-test("a background warning waits for Undo and leaves open Details in place", async () => {
+test("distinct notices with identical diagnostics wait for Undo and leave open Details in place", async () => {
   mockIPC(() => {}, { shouldMockEvents: true });
   await act(async () => {
     render(
@@ -42,10 +42,13 @@ test("a background warning waits for Undo and leaves open Details in place", asy
     );
   });
   const event = "source-extension-shutdown-unconfirmed";
+  const message = "host could not confirm exit";
+  const first = { id: 1, message };
+  const second = { id: 2, message };
   fireEvent.click(screen.getByRole("button", { name: "Archive" }));
   const undo = screen.getByRole("button", { name: "Undo" });
   act(() => undo.focus());
-  await act(() => emit(event, "host could not confirm exit"));
+  await act(() => emit(event, first));
   expect(document.activeElement).toBe(undo);
   expect(screen.queryByRole("alert")).toBeNull();
   fireEvent.keyDown(undo, { key: "Escape" });
@@ -53,20 +56,28 @@ test("a background warning waits for Undo and leaves open Details in place", asy
   fireEvent.click(within(warning).getByRole("button", { name: "Details" }));
   const copy = await screen.findByRole("button", { name: "Copy details" });
   act(() => copy.focus());
-  await act(() => emit(event, "second unresolved exit"));
+  await act(async () => {
+    await emit(event, second);
+    await emit(event, first);
+    await emit(event, second);
+  });
   expect(document.activeElement).toBe(copy);
-  expect(screen.getByText("host could not confirm exit")).toBeTruthy();
-  await act(() => emit(event, "second unresolved exit"));
+  expect(screen.getByText(message)).toBeTruthy();
   fireEvent.keyDown(copy, { key: "Escape" });
   fireEvent.click(within(warning).getByRole("button", { name: "Dismiss" }));
   const next = await screen.findByRole("alert");
   fireEvent.click(within(next).getByRole("button", { name: "Details" }));
-  expect(await screen.findByText("second unresolved exit")).toBeTruthy();
+  expect(await screen.findByText(message)).toBeTruthy();
   fireEvent.keyDown(screen.getByRole("button", { name: "Copy details" }), {
     key: "Escape",
   });
   fireEvent.click(within(next).getByRole("button", { name: "Dismiss" }));
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  await act(async () => {
+    await emit(event, first);
+    await emit(event, second);
+  });
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("a shutdown warning advises restarting and keeps the diagnostic behind Details", async () => {
@@ -84,7 +95,7 @@ test("a shutdown warning advises restarting and keeps the diagnostic behind Deta
   expect(screen.queryByRole("alert")).toBeNull();
 
   const raw = "RAW-SCHEDULED-SHUTDOWN";
-  await act(() => emit(event, raw));
+  await act(() => emit(event, { id: 1, message: raw }));
   const warning = screen.getByRole("alert");
   expect(warning.textContent).not.toContain("update");
   expect(warning.textContent).toContain(

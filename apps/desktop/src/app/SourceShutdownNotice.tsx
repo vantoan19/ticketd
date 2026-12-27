@@ -9,7 +9,7 @@ export function SourceShutdownNotice() {
   useEffect(() => {
     let current = true;
     let unlisten: (() => void) | undefined;
-    void onSourceExtensionShutdownUnconfirmed((message) => {
+    void onSourceExtensionShutdownUnconfirmed(({ id, message }) => {
       if (!current) return;
       const failure = describeFailure(
         {
@@ -20,7 +20,7 @@ export function SourceShutdownNotice() {
       );
       line.show({
         tone: "error",
-        whenIdle: true,
+        whenIdle: { key: `source-shutdown-${id}` },
         wrap: true,
         message: failure.sentence,
         details: failure.details,

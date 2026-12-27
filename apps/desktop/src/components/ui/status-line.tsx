@@ -30,6 +30,10 @@ import "./patterns.css";
 type Shown = StatusLineMessage & { id: number; failedAction?: string };
 type Lines = { foreground: Shown | null; background: Shown[] };
 
+function visibleLine(lines: Lines) {
+  return lines.foreground ?? lines.background[0] ?? null;
+}
+
 /** Shares the prompt's position with the panes in this window. */
 export function StatusLineBoundary({ children }: { children: ReactNode }) {
   const [prompt, setPrompt] = useState<HTMLElement | null>(null);
@@ -64,16 +68,17 @@ export function StatusLineRegion({
     foreground: null,
     background: [],
   });
-  const shown = lines.foreground ?? lines.background[0] ?? null;
+  const shown = visibleLine(lines);
   const [inset, setInset] = useState(0);
   const [clear, setClear] = useState<HTMLElement | null>(null);
   const counter = useRef(0);
+  const seenBackgroundKeys = useRef(new Set<string>());
   const anchor = useRef<HTMLSpanElement>(null);
   // A line closes only itself: an action that posts its own outcome (Retry
   // that succeeds with "… · Undo") must not be closed by the line it replaced.
   const dismissLine = useCallback((id?: number) => {
     setLines((current) => {
-      const target = id ?? (current.foreground ?? current.background[0])?.id;
+      const target = id ?? visibleLine(current)?.id;
       if (target === undefined) return current;
       if (current.foreground?.id === target)
         return { ...current, foreground: null };
@@ -88,6 +93,11 @@ export function StatusLineRegion({
   const dismiss = useCallback(() => dismissLine(), [dismissLine]);
   const show = useCallback(
     (message: StatusLineMessage, retry?: { id: number; action: string }) => {
+      if (typeof message.whenIdle === "object") {
+        const { key } = message.whenIdle;
+        if (seenBackgroundKeys.current.has(key)) return;
+        seenBackgroundKeys.current.add(key);
+      }
       const id = ++counter.current;
       const next: Shown = {
         ...message,
@@ -95,22 +105,9 @@ export function StatusLineRegion({
         ...(retry && { failedAction: retry.action }),
       };
       setLines((current) => {
-        if (
-          retry &&
-          (current.foreground ?? current.background[0])?.id !== retry.id
-        )
-          return current;
-        // Preserve the open Details and keep distinct failures available in order.
-        if (message.whenIdle) {
-          if (
-            current.background.some(
-              (line) =>
-                line.message === next.message && line.details === next.details,
-            )
-          )
-            return current;
+        if (retry && visibleLine(current)?.id !== retry.id) return current;
+        if (message.whenIdle)
           return { ...current, background: [...current.background, next] };
-        }
         return { ...current, foreground: next };
       });
       return () => dismissLine(id);
