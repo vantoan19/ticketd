@@ -146,7 +146,7 @@ function renderInstructions(...initial: TopicDocument[]) {
   return { openDocument };
 }
 
-test("shows six topics with their first line, reading timing, or Restore", async () => {
+test("shows seven topics with their first line, reading timing, or Restore", async () => {
   renderInstructions(ticketInstructions, updateInstructions);
   const section = within(
     screen.getByRole("region", { name: "For specific work" }),

@@ -412,12 +412,14 @@ pub(crate) fn attribute(
         "UPDATE notes SET author = ?2 WHERE id = ?1",
         params![id, author],
     )?;
-    if let Some(chat_id) = chat_id {
-        c.execute(
+    // The Chat named is the one that wrote this text: without one, none did.
+    match chat_id {
+        Some(chat_id) => c.execute(
             "INSERT OR REPLACE INTO note_chat_origins (note_id, chat_id) VALUES (?1, ?2)",
             params![id, chat_id],
-        )?;
-    }
+        )?,
+        None => c.execute("DELETE FROM note_chat_origins WHERE note_id = ?1", [id])?,
+    };
     Ok(())
 }
 
@@ -837,6 +839,18 @@ impl Workspace {
                 })
             })
             .collect()
+    }
+
+    /// How many notes a board has, and when one was last written or arranged
+    /// here, or else when the board was made.
+    pub fn board_activity(&self, board: &Board) -> Result<(i64, String), Error> {
+        let (count, changed): (i64, Option<String>) = self.connection.query_row(
+            "SELECT COUNT(*), MAX(COALESCE(changed_at, created_at)) FROM notes
+             WHERE board_id = ?1 AND NOT withdrawn AND trashed_at IS NULL",
+            [&board.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok((count, changed.unwrap_or_else(|| board.created_at.clone())))
     }
 
     /// Start a named board.

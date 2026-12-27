@@ -292,6 +292,11 @@ fn all_seven_topics_have_fixed_titles_and_starters_and_outlive_guide_choices() {
             "Instructions for Plans",
             "One Plan per feature, with its spec as a Document.",
         ),
+        (
+            InstructionTopic::Whiteboards,
+            "Instructions for Whiteboards",
+            "One thought per note, in a few lines.",
+        ),
     ];
     for (topic, title, first_line) in cases {
         let request = || WriteRequest::CreateTopicInstructions { topic };

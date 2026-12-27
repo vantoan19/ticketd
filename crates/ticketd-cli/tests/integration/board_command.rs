@@ -144,13 +144,27 @@ fn search_is_paged_and_a_note_moves_to_another_board() {
         .unwrap()
         .to_owned();
     for body in ["Kraft paper", "Cotton paper"] {
-        run(&path, &["board", "add", SCRATCHPAD_BOARD_ID, "--body", body, "--tag", "stock"]);
+        run(
+            &path,
+            &[
+                "board",
+                "add",
+                SCRATCHPAD_BOARD_ID,
+                "--body",
+                body,
+                "--tag",
+                "stock",
+            ],
+        );
     }
     let first = run(&path, &["board", "search", "paper", "--limit", "1"]);
     assert_eq!(first["total_notes"], 2);
     assert_eq!(first["total_boards"], 1);
     assert_eq!(first["truncated"], true);
-    assert_eq!(first["fetch"][0], "ticketd board search \"paper\" --offset 1 --limit 1");
+    assert_eq!(
+        first["fetch"][0],
+        "ticketd board search \"paper\" --offset 1 --limit 1"
+    );
     let tagged = run(&path, &["board", "search", "--tag", "stock"]);
     assert_eq!(tagged["total_notes"], 2);
     let id = tagged["notes"][0]["id"].as_str().unwrap();

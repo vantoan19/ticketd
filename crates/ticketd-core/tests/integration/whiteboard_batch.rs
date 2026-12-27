@@ -104,6 +104,14 @@ fn trash_restore_and_the_rules_of_a_board_hold() {
     let mut workspace = workspace(&directory);
     let note = workspace.create_note("Keep me").unwrap();
     let id = note.id.clone();
+    // As if a Chat had written it first.
+    rusqlite::Connection::open(directory.path().join("workspace.sqlite"))
+        .unwrap()
+        .execute(
+            "INSERT INTO note_chat_origins (note_id, chat_id) VALUES (?1, 'chat-x')",
+            [&id],
+        )
+        .unwrap();
     let mut run = |json: serde_json::Value| {
         workspace
             .write_from_cli(None, request(json, Some("codex")))
@@ -124,6 +132,8 @@ fn trash_restore_and_the_rules_of_a_board_hold() {
     )
     .unwrap();
     assert_eq!(rewritten[0].author.as_deref(), Some("codex"));
+    // Written outside a Chat, so no Chat wrote it, whatever wrote it before.
+    assert_eq!(rewritten[0].chat_id, None);
     for refused in [
         serde_json::json!([]),
         serde_json::json!([{"operation": "add", "board": SCRATCHPAD_BOARD_ID, "body": "x", "x": 1}]),

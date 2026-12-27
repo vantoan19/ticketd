@@ -320,31 +320,19 @@ fn page<T>(items: Vec<T>, page: &Page) -> Vec<T> {
 
 fn list(workspace: &Workspace, shown: &Page) -> Result<String, Error> {
     let rows = workspace.read(|workspace| {
-        let scratchpad = workspace.boards()?.into_iter().next();
-        let mut rows = Vec::new();
-        if let Some(board) = scratchpad {
-            let notes = workspace.board_notes(&board.id)?;
-            rows.push(BoardRow {
-                notes: i64::try_from(notes.len()).unwrap_or(i64::MAX),
-                changed_at: notes
-                    .last()
-                    .map_or_else(|| board.created_at.clone(), |note| note.created_at.clone()),
-                id: board.id,
-                name: board.name,
-            });
-        }
-        rows.extend(
-            workspace
-                .board_previews()?
-                .into_iter()
-                .map(|preview| BoardRow {
-                    id: preview.board.id,
-                    name: preview.board.name,
-                    notes: preview.count,
-                    changed_at: preview.changed_at,
-                }),
-        );
-        Ok(rows)
+        workspace
+            .boards()?
+            .into_iter()
+            .map(|board| {
+                let (notes, changed_at) = workspace.board_activity(&board)?;
+                Ok(BoardRow {
+                    id: board.id,
+                    name: board.name,
+                    notes,
+                    changed_at,
+                })
+            })
+            .collect::<Result<Vec<_>, Error>>()
     })?;
     Ok(serde_json::to_string(&page(rows, shown))?)
 }
