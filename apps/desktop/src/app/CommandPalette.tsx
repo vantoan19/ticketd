@@ -156,6 +156,67 @@ const PlanDestination = memo(function PlanDestination({
   );
 });
 
+function PaletteFailure({
+  failures,
+  input,
+}: {
+  failures: { key: string; failure: FailureDescription; retry: () => void }[];
+  input: RefObject<HTMLInputElement | null>;
+}) {
+  // Keep the same source selected as the other lookups settle.
+  const [source, setSource] = useState(failures[0]!.key);
+  const index = Math.max(
+    0,
+    failures.findIndex(({ key }) => key === source),
+  );
+  const { key, failure, retry } = failures[index]!;
+  return (
+    <div className="ui-palette-failure">
+      <Alert
+        tone="error"
+        size="compact"
+        onKeyDown={(event) => event.stopPropagation()}
+      >
+        <AlertDescription>
+          <strong>{failure.title}.</strong> <span>{failure.sentence}</span>
+        </AlertDescription>
+        {failures.length > 1 && (
+          <Button
+            variant="ghost"
+            size="quiet"
+            aria-label={`Next error, ${index + 1} of ${failures.length}`}
+            onClick={() =>
+              setSource(failures[(index + 1) % failures.length]!.key)
+            }
+          >
+            {index + 1}/{failures.length}
+            <DesktopIcon name="ArrowRight" size={14} />
+          </Button>
+        )}
+        {failure.action === "retry" && (
+          <Button
+            variant="ghost"
+            size="quiet"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              retry();
+              input.current?.focus({ preventScroll: true });
+            }}
+          >
+            Retry
+          </Button>
+        )}
+        <FailureDetails
+          key={key}
+          details={failure.details}
+          variant="popover"
+          small
+        />
+      </Alert>
+    </div>
+  );
+}
+
 export function CommandPalette({
   pageZoom = null,
   workspaceNotice = null,
@@ -1487,41 +1548,7 @@ export function CommandPalette({
               </CommandEmpty>
             </CommandList>
             {lookupFailures.length > 0 && (
-              <div className="ui-palette-failure q-scroll">
-                {lookupFailures.map(({ key, failure, retry }) => (
-                  <Alert
-                    key={key}
-                    tone="error"
-                    size="compact"
-                    onKeyDown={(event) => event.stopPropagation()}
-                  >
-                    <AlertDescription className="min-w-0 flex-1">
-                      <strong>{failure.title}.</strong>{" "}
-                      <span className="max-[440px]:sr-only">
-                        {failure.sentence}
-                      </span>
-                    </AlertDescription>
-                    {failure.action === "retry" && (
-                      <Button
-                        variant="ghost"
-                        size="compact"
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={() => {
-                          retry();
-                          input.current?.focus({ preventScroll: true });
-                        }}
-                      >
-                        Retry
-                      </Button>
-                    )}
-                    <FailureDetails
-                      details={`${failure.sentence}\n\n${failure.details}`}
-                      variant="popover"
-                      small
-                    />
-                  </Alert>
-                ))}
-              </div>
+              <PaletteFailure failures={lookupFailures} input={input} />
             )}
             <div className="ui-palette-footer">
               {actions.error ? (
