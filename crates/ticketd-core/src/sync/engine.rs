@@ -3374,8 +3374,7 @@ impl Workspace {
                 SyncChoice::Edited(value)
                     if kind == SyncKind::Ticket
                         && field.field == "status"
-                        && record.fields.get("status")
-                            != Some(&SyncValue::Text(value.clone())) =>
+                        && record.fields.get("status") != Some(&SyncValue::Text(value.clone())) =>
                 {
                     apply_status(&mut record.fields, Some(&SyncValue::Text(value.clone())))?;
                 }
@@ -3536,10 +3535,7 @@ mod tests {
             (TEXT, text("Theirs")),
             (CHOICES, set(&["a", "c"])),
             ("assigned_agent", text("two")),
-            (
-                "field_20000000-0000-4000-8000-000000000002",
-                number("12.5"),
-            ),
+            ("field_20000000-0000-4000-8000-000000000002", number("12.5")),
         ]);
 
         let (merged, conflicts) = merge_records(Some(&base), &local, &remote).unwrap();

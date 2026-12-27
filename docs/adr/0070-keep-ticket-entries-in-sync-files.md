@@ -1,4 +1,4 @@
-# Keep a ticket's status, fields and Agent in its sync file before storing them
+# Keep ticket entries in the sync file before storing them
 
 Project statuses, fields and assigned Agents are released one at a time. A desktop that predates one of them must not drop it when it writes the ticket for another reason.
 

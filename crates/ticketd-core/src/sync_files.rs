@@ -4112,12 +4112,22 @@ mod tests {
             ("0.000001", "0.000001"),
             ("123456789012345", "123456789012345"),
         ] {
-            assert_eq!(read(written).unwrap(), Some(SyncValue::Number(kept.into())), "{written}");
+            assert_eq!(
+                read(written).unwrap(),
+                Some(SyncValue::Number(kept.into())),
+                "{written}"
+            );
         }
         for empty in ["false", "[]", "null"] {
             assert_eq!(read(empty).unwrap(), None, "{empty}");
         }
-        for wrong in ["1234567890123456", ".nan", "{a: 1}", "[1]", "[\"Newsletter\"]"] {
+        for wrong in [
+            "1234567890123456",
+            ".nan",
+            "{a: 1}",
+            "[1]",
+            "[\"Newsletter\"]",
+        ] {
             assert!(read(wrong).is_err(), "{wrong}");
         }
     }

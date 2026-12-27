@@ -148,34 +148,34 @@ Older desktops ignore the `attachment_tags/` folder. The managed manifest and by
 
 ### Ticket
 
-| Field                | Value                                                                         |
-| -------------------- | ----------------------------------------------------------------------------- |
-| `ref`                | Required. The Ticket reference; it never changes.                             |
-| `title`              | Required, not blank.                                                          |
-| `status`             | Required: Todo, In progress, In review, Done, Canceled or Duplicate.          |
-| `project_status`     | Format 20. GUID of the Project's own status. See below.                       |
-| `assigned_agent`     | Format 20. GUID of the saved Agent the ticket is assigned to.                 |
-| `fields`             | Format 20. Field values by field GUID. See below.                             |
-| `project`, `plan`    | GUID of the project and of the Plan.                                          |
-| `parent`             | GUID of the parent ticket.                                                    |
-| `blocked_by`         | GUIDs of the tickets that block this one.                                     |
-| `blocked_since`      | One `<GUID> <time>` item per blocking ticket: when it began to block.         |
-| `blocked_by_removed` | Dependencies sync removed to break a loop; see Relationships.                 |
-| `parent_removed`     | A parent sync removed to break a loop; see Relationships.                     |
-| `related`            | GUIDs of related tickets whose id sorts after this ticket's.                  |
-| `discovered`         | GUIDs of tickets discovered while working on this one.                        |
-| `duplicate_of`       | GUID of the canonical ticket.                                                 |
-| `duplicate_restore`  | The status the ticket returns to when it stops being a duplicate.             |
-| `duplicate_restore_project_status` | Format 20. The Project status that goes with `duplicate_restore`. |
-| `scoped_tags`        | Format 20 only. `true` where an earlier format would have been 8 or later.    |
-| `group_values`       | Formats 7 and 8. At most one `<group GUID> <stored tag name>` item per group. |
-| `tags`               | Lowercase tag names.                                                          |
-| `documents`          | GUIDs of linked Documents.                                                    |
-| `attachments`        | GUIDs of attached files.                                                      |
-| `trashed`            | Whether the ticket is in Trash.                                               |
-| `following`          | Whether the person follows the ticket.                                        |
-| `reminder`           | When the Ticket reminder is due.                                              |
-| `source_*`           | External-source provenance; see below.                                        |
+| Field                              | Value                                                                         |
+| ---------------------------------- | ----------------------------------------------------------------------------- |
+| `ref`                              | Required. The Ticket reference; it never changes.                             |
+| `title`                            | Required, not blank.                                                          |
+| `status`                           | Required: Todo, In progress, In review, Done, Canceled or Duplicate.          |
+| `project_status`                   | Format 20. GUID of the Project's own status. See below.                       |
+| `assigned_agent`                   | Format 20. GUID of the saved Agent the ticket is assigned to.                 |
+| `fields`                           | Format 20. Field values by field GUID. See below.                             |
+| `project`, `plan`                  | GUID of the project and of the Plan.                                          |
+| `parent`                           | GUID of the parent ticket.                                                    |
+| `blocked_by`                       | GUIDs of the tickets that block this one.                                     |
+| `blocked_since`                    | One `<GUID> <time>` item per blocking ticket: when it began to block.         |
+| `blocked_by_removed`               | Dependencies sync removed to break a loop; see Relationships.                 |
+| `parent_removed`                   | A parent sync removed to break a loop; see Relationships.                     |
+| `related`                          | GUIDs of related tickets whose id sorts after this ticket's.                  |
+| `discovered`                       | GUIDs of tickets discovered while working on this one.                        |
+| `duplicate_of`                     | GUID of the canonical ticket.                                                 |
+| `duplicate_restore`                | The status the ticket returns to when it stops being a duplicate.             |
+| `duplicate_restore_project_status` | Format 20. The Project status that goes with `duplicate_restore`.             |
+| `scoped_tags`                      | Format 20 only. `true` where an earlier format would have been 8 or later.    |
+| `group_values`                     | Formats 7 and 8. At most one `<group GUID> <stored tag name>` item per group. |
+| `tags`                             | Lowercase tag names.                                                          |
+| `documents`                        | GUIDs of linked Documents.                                                    |
+| `attachments`                      | GUIDs of attached files.                                                      |
+| `trashed`                          | Whether the ticket is in Trash.                                               |
+| `following`                        | Whether the person follows the ticket.                                        |
+| `reminder`                         | When the Ticket reminder is due.                                              |
+| `source_*`                         | External-source provenance; see below.                                        |
 
 The text after the header is the description. Activities and Implementation evidence follow as sections, oldest first.
 
@@ -189,14 +189,14 @@ fields:
 
 A value under `fields` takes one of these forms. The type is checked only by a desktop that knows the field.
 
-| Field type      | Value                                                           |
-| --------------- | --------------------------------------------------------------- |
-| Text, link      | Text in quotes                                                  |
+| Field type      | Value                                                             |
+| --------------- | ----------------------------------------------------------------- |
+| Text, link      | Text in quotes                                                    |
 | Number          | A bare number of at most 15 significant digits; `12.50` is `12.5` |
-| Date            | Text in quotes such as `"2026-12-04"`                           |
-| Checkbox        | `true`; an unticked box has no line                             |
-| Single choice   | The option's GUID, in quotes                                    |
-| Multiple choice | A list of option GUIDs                                          |
+| Date            | Text in quotes such as `"2026-12-04"`                             |
+| Checkbox        | `true`; an unticked box has no line                               |
+| Single choice   | The option's GUID, in quotes                                      |
+| Multiple choice | A list of option GUIDs                                            |
 
 Each field merges on its own. Lists combine both desktops' changes. Any other value changed on two desktops goes to Needs review. `status` and `project_status` are one value: both come from the same desktop, or they go to Needs review together.
 

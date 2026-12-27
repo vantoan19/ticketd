@@ -4414,9 +4414,10 @@ fields:
 /// stores them would have written it.
 fn give_entries(devices: &Devices, id: &str, entries: &str) {
     let (_, text) = devices.remote_text(RemoteKind::Ticket, id);
-    let text = text
-        .replace("\nformat: 1\n", "\nformat: 20\n")
-        .replace("\nstatus: \"Todo\"\n", &format!("\nstatus: \"In progress\"\n{entries}"));
+    let text = text.replace("\nformat: 1\n", "\nformat: 20\n").replace(
+        "\nstatus: \"Todo\"\n",
+        &format!("\nstatus: \"In progress\"\n{entries}"),
+    );
     devices.hand_edit(RemoteKind::Ticket, id, &text);
 }
 
@@ -4425,11 +4426,7 @@ fn a_desktop_that_knows_no_status_field_or_agent_keeps_their_entries_through_its
     let mut devices = devices();
     let reference = devices.shared_ticket("Film the reel");
     let id = devices.workspaces[0].show_ticket(&reference).unwrap().id;
-    give_entries(
-        &devices,
-        &id,
-        &ENTRIES.replace(": 12.5\n", ": 12.50\n"),
-    );
+    give_entries(&devices, &id, &ENTRIES.replace(": 12.5\n", ": 12.50\n"));
     devices.settle([0, 1, 2]);
 
     devices.workspaces[1]
@@ -4455,7 +4452,10 @@ fn a_desktop_that_knows_no_status_field_or_agent_keeps_their_entries_through_its
     let (_, written) = devices.remote_text(RemoteKind::Ticket, &id);
     assert!(written.contains("\nformat: 20\n"), "{written}");
     for line in ENTRIES.lines() {
-        assert!(written.contains(&format!("\n{line}\n")), "{line}\n{written}");
+        assert!(
+            written.contains(&format!("\n{line}\n")),
+            "{line}\n{written}"
+        );
     }
     assert!(written.contains("title: \"Film it\"\n"));
     assert!(written.contains("Booked the light"));
@@ -4480,7 +4480,9 @@ fn a_desktop_that_knows_no_status_field_or_agent_keeps_their_entries_through_its
 
     // The ticket stops using them and returns to format 1.
     let fields_at = written.find("assigned_agent: ").unwrap();
-    let fields_end = written[fields_at..].find("    - \"0f3a0000-0000-4000-8000-000000000003\"\n").unwrap()
+    let fields_end = written[fields_at..]
+        .find("    - \"0f3a0000-0000-4000-8000-000000000003\"\n")
+        .unwrap()
         + "    - \"0f3a0000-0000-4000-8000-000000000003\"\n".len();
     let mut plain = written.clone();
     plain.replace_range(fields_at..fields_at + fields_end, "");
@@ -4526,7 +4528,10 @@ fn the_two_status_lines_go_to_review_together() {
         let conflict = here.sync_conflict(SyncKind::Ticket, &id).unwrap();
         assert_eq!(conflict.fields.len(), 1, "{:?}", conflict.fields);
         assert_eq!(conflict.fields[0].field, "status");
-        assert_eq!(conflict.fields[0].local, Some(SyncValue::Text("Done".into())));
+        assert_eq!(
+            conflict.fields[0].local,
+            Some(SyncValue::Text("Done".into()))
+        );
         assert_eq!(
             conflict.fields[0].remote,
             Some(SyncValue::Set(
@@ -4547,7 +4552,10 @@ fn the_two_status_lines_go_to_review_together() {
             .unwrap();
         devices.settle([0, 1, 2]);
 
-        let status = devices.workspaces[0].show_ticket(&reference).unwrap().status;
+        let status = devices.workspaces[0]
+            .show_ticket(&reference)
+            .unwrap()
+            .status;
         let (_, written) = devices.remote_text(RemoteKind::Ticket, &id);
         if keep_theirs {
             assert_eq!(status, Status::InProgress);
