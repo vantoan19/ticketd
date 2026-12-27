@@ -8,7 +8,7 @@
 //! in. The adapters (`GoogleDrive` and friends for Attachments, `DriveRemote`
 //! for Workspace sync) only translate its answers into their own errors.
 use std::io::{Read, Write};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, NaiveDateTime, Utc};
@@ -23,9 +23,13 @@ use super::{
 const API: &str = "https://www.googleapis.com/drive/v3";
 /// Range size of downloads; the transport refuses response bodies above 1 MiB.
 const DOWNLOAD_CHUNK: u64 = 256 * 1024;
-/// Chunk size of resumable uploads; Drive accepts multiples of 256 KiB and larger
-/// chunks cut round trips on large files.
-const UPLOAD_CHUNK: u64 = 2 * 1024 * 1024;
+/// The first chunk of a resumable upload; Drive accepts multiples of 256 KiB.
+const UPLOAD_CHUNK: u64 = 256 * 1024;
+/// Larger chunks save requests on a large file.
+const LARGEST_UPLOAD_CHUNK: u64 = 2 * 1024 * 1024;
+/// After a chunk that took less, one twice its size still arrives well within
+/// the 30 seconds the transport gives a request.
+const QUICK_CHUNK: Duration = Duration::from_secs(5);
 const MAX_RETRIES: u32 = 4;
 /// The longest `Retry-After` a call waits out itself.
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
@@ -282,8 +286,10 @@ pub(crate) struct DriveClient<'a> {
     vault: &'a dyn CredentialStore,
     transport: &'a dyn DriveTransport,
     access_token: Mutex<Option<String>>,
+    /// The limit counts for the whole account, so no thread sends before then.
     rate_limit_until: Mutex<Option<Instant>>,
     pause: Box<dyn Fn(Duration) + Send + Sync + 'a>,
+    now: Box<dyn Fn() -> Instant + Send + Sync + 'a>,
 }
 
 impl<'a> DriveClient<'a> {
@@ -299,12 +305,22 @@ impl<'a> DriveClient<'a> {
             access_token: Mutex::new(None),
             rate_limit_until: Mutex::new(None),
             pause: Box::new(std::thread::sleep),
+            now: Box::new(Instant::now),
         }
     }
 
-    /// Replace the wait between retries, so tests control time.
+    /// Replace the wait between retries, so tests control time: once `pause`
+    /// returns, the time it was given has passed.
     pub(crate) fn with_pause(mut self, pause: impl Fn(Duration) + Send + Sync + 'a) -> Self {
-        self.pause = Box::new(pause);
+        let skipped = Arc::new(Mutex::new(Duration::ZERO));
+        let clock = Arc::clone(&skipped);
+        self.pause = Box::new(move |wait| {
+            pause(wait);
+            *skipped.lock().unwrap_or_else(PoisonError::into_inner) += wait;
+        });
+        self.now = Box::new(move || {
+            Instant::now() + *clock.lock().unwrap_or_else(PoisonError::into_inner)
+        });
         self
     }
 
@@ -331,15 +347,20 @@ impl<'a> DriveClient<'a> {
         }
     }
 
-    fn clear_seen_rate_limit(&self, last_seen: Option<Instant>) {
-        if let Some(seen) = last_seen {
-            let mut guard = self
+    /// Waits until every rate limit that Drive told any thread of has passed.
+    fn wait_out_rate_limit(&self) {
+        loop {
+            let until = *self
                 .rate_limit_until
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            if *guard == Some(seen) {
-                *guard = None;
+            let left = until.map_or(Duration::ZERO, |until| {
+                until.saturating_duration_since((self.now)())
+            });
+            if left.is_zero() {
+                return;
             }
+            (self.pause)(left);
         }
     }
 
@@ -379,27 +400,8 @@ impl<'a> DriveClient<'a> {
     ) -> Result<DriveResponse, DriveError> {
         let mut renewed = false;
         let mut attempt = 0;
-        let mut last_seen_until: Option<Instant> = None;
         loop {
-            loop {
-                let shared_wait = {
-                    let until = *self
-                        .rate_limit_until
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner);
-                    match until {
-                        Some(until) if Some(until) != last_seen_until => {
-                            last_seen_until = Some(until);
-                            until.saturating_duration_since(Instant::now())
-                        }
-                        _ => Duration::ZERO,
-                    }
-                };
-                if shared_wait.is_zero() {
-                    break;
-                }
-                (self.pause)(shared_wait);
-            }
+            self.wait_out_rate_limit();
             let token = self.access_token()?;
             let mut all = headers.to_vec();
             all.push(("Authorization".into(), format!("Bearer {token}")));
@@ -410,7 +412,6 @@ impl<'a> DriveClient<'a> {
                 body: body.to_vec(),
             })?;
             if response.status < 400 {
-                self.clear_seen_rate_limit(last_seen_until);
                 return Ok(response);
             }
             if response.status == 401 && !renewed {
@@ -419,35 +420,27 @@ impl<'a> DriveClient<'a> {
                 continue;
             }
             if retry == Retry::Never {
-                self.clear_seen_rate_limit(last_seen_until);
                 return Ok(response);
             }
             let (is_rate_limit, retry_after) = match Failure::of(&response) {
                 Failure::RateLimited { retry_after } => (true, retry_after),
                 Failure::Unavailable => (false, None),
-                _ => {
-                    self.clear_seen_rate_limit(last_seen_until);
-                    return Ok(response);
-                }
+                _ => return Ok(response),
             };
             // A server may ask for any wait; a long one is the caller's to schedule.
             if attempt == MAX_RETRIES || retry_after.is_some_and(|wait| wait > MAX_RETRY_AFTER) {
-                self.clear_seen_rate_limit(last_seen_until);
                 return Ok(response);
             }
             let wait = backoff(attempt, retry_after);
             let pause = if is_rate_limit {
-                let now = Instant::now();
-                let target = now + wait;
-                let mut guard = self
+                let now = (self.now)();
+                let mut until = self
                     .rate_limit_until
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner);
-                let effective = guard.map_or(target, |existing| existing.max(target));
-                *guard = Some(effective);
-                drop(guard);
-                last_seen_until = Some(effective);
-                effective.saturating_duration_since(now)
+                let longest = until.map_or(now + wait, |until| until.max(now + wait));
+                *until = Some(longest);
+                longest.saturating_duration_since(now)
             } else {
                 wait
             };
@@ -559,8 +552,8 @@ impl<'a> DriveClient<'a> {
             .ok_or(ClientError::Unreadable)
     }
 
-    /// Sends `total` bytes of `input` to `session` in 2 MiB chunks and
-    /// returns the completing response. `proceed` may stop the upload before
+    /// Sends `total` bytes of `input` to `session` in chunks and returns the
+    /// completing response. `proceed` may stop the upload before
     /// each chunk, given the bytes sent so far.
     pub(crate) fn upload_chunks(
         &self,
@@ -574,6 +567,7 @@ impl<'a> DriveClient<'a> {
         let response = send_chunks(
             total,
             input,
+            &self.now,
             &mut |range, bytes| {
                 let response = self.send(
                     "PUT",
@@ -651,33 +645,54 @@ fn backoff(attempt: u32, retry_after: Option<Duration>) -> Duration {
     Duration::from_millis(ceiling / 2 + jitter as u64).max(retry_after.unwrap_or_default())
 }
 
-/// Sends `total` bytes of `input` to a resumable upload session in 2 MiB
-/// chunks. `put` sends one chunk with its `Content-Range`; `proceed` may stop
-/// the upload before each chunk. Returns the completing response, or the first
+/// The size of the chunk after one of `size` bytes. A slow connection keeps the
+/// smallest, because a chunk that misses the transport's time limit fails the
+/// whole upload.
+fn next_chunk(size: u64, took: Duration) -> u64 {
+    if took < QUICK_CHUNK {
+        (size * 2).min(LARGEST_UPLOAD_CHUNK)
+    } else {
+        (size / 2).max(UPLOAD_CHUNK)
+    }
+}
+
+/// Sends `total` bytes of `input` to a resumable upload session in chunks
+/// sized by [`next_chunk`], each from where Drive says the last one ended.
+/// `put` sends one chunk with its `Content-Range`; `proceed` may stop the
+/// upload before each chunk. Returns the completing response, or the first
 /// response that neither completes nor continues the upload.
 fn send_chunks<E: From<DriveError>>(
     total: u64,
     input: &mut dyn Read,
+    now: &dyn Fn() -> Instant,
     put: &mut dyn FnMut(String, Vec<u8>) -> Result<DriveResponse, E>,
     proceed: &mut dyn FnMut(u64) -> Result<(), E>,
 ) -> Result<DriveResponse, E> {
     let mut sent = 0;
+    let mut chunk = UPLOAD_CHUNK;
+    // Read, but not confirmed by Drive.
+    let mut waiting = Vec::new();
     loop {
         proceed(sent)?;
-        let count = (total - sent).min(UPLOAD_CHUNK) as usize;
-        let mut bytes = vec![0; count];
-        input
-            .read_exact(&mut bytes)
-            .map_err(|_| invalid_response())?;
+        let count = (total - sent).min(chunk);
+        let read = waiting.len();
+        if read < count as usize {
+            waiting.resize(count as usize, 0);
+            input
+                .read_exact(&mut waiting[read..])
+                .map_err(|_| invalid_response())?;
+        }
+        let end = sent + count;
         let range = if total == 0 {
             "bytes */0".into()
         } else {
-            format!("bytes {}-{}/{total}", sent, sent + count as u64 - 1)
+            format!("bytes {sent}-{}/{total}", end - 1)
         };
-        let response = put(range, bytes)?;
-        sent += count as u64;
+        let started = now();
+        let response = put(range, waiting[..count as usize].to_vec())?;
+        chunk = next_chunk(chunk, now().saturating_duration_since(started));
         if matches!(response.status, 200 | 201) {
-            if sent != total {
+            if end != total {
                 return Err(invalid_response().into());
             }
             return Ok(response);
@@ -685,20 +700,20 @@ fn send_chunks<E: From<DriveError>>(
         if response.status != 308 {
             return Ok(response);
         }
-        let expected = format!("bytes=0-{}", sent.saturating_sub(1));
-        if sent == 0
-            || sent >= total
-            || !response
-                .headers
-                .iter()
-                .any(|(k, v)| k.eq_ignore_ascii_case("range") && v == &expected)
-        {
+        // Drive may have kept only part of a chunk.
+        let kept = header(&response, "range")
+            .and_then(|range| range.strip_prefix("bytes=0-")?.parse::<u64>().ok())
+            .and_then(|last| last.checked_add(1))
+            .filter(|kept| *kept > sent && *kept <= end && *kept < total);
+        let Some(kept) = kept else {
             return Err(DriveError::new(
                 DriveErrorKind::Uncertain,
                 "Drive upload progress is uncertain; check status before retrying",
             )
             .into());
-        }
+        };
+        waiting.drain(..(kept - sent) as usize);
+        sent = kept;
     }
 }
 
@@ -710,6 +725,53 @@ mod tests {
         DateTime::parse_from_rfc3339(rfc3339)
             .map(|date| date.with_timezone(&Utc))
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn chunks_grow_while_the_connection_is_quick_and_shrink_when_it_is_not() {
+        const KIB: u64 = 1024;
+        for (size, seconds, next) in [
+            (256, 1, 512),
+            (1024, 4, 2048),
+            (2048, 1, 2048),
+            (2048, 5, 1024),
+            (256, 20, 256),
+        ] {
+            let took = Duration::from_secs(seconds);
+            assert_eq!(
+                next_chunk(size * KIB, took),
+                next * KIB,
+                "{size} KiB in {seconds} s"
+            );
+        }
+    }
+
+    #[test]
+    fn a_chunk_that_drive_kept_only_in_part_goes_on_from_there() {
+        let content: Vec<u8> = (0..1_500_000_u32).map(|byte| (byte % 251) as u8).collect();
+        let mut kept = Vec::new();
+        let done = send_chunks::<DriveError>(
+            content.len() as u64,
+            &mut content.as_slice(),
+            &Instant::now,
+            &mut |range, bytes| {
+                assert!(
+                    range.starts_with(&format!("bytes {}-", kept.len())),
+                    "{range}"
+                );
+                kept.extend(bytes.into_iter().take(UPLOAD_CHUNK as usize));
+                let complete = kept.len() == content.len();
+                Ok(DriveResponse {
+                    status: if complete { 200 } else { 308 },
+                    headers: vec![("Range".into(), format!("bytes=0-{}", kept.len() - 1))],
+                    body: Vec::new(),
+                })
+            },
+            &mut |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(done.status, 200);
+        assert!(kept == content);
     }
 
     #[test]
