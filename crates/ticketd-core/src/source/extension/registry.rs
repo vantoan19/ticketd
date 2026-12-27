@@ -68,6 +68,12 @@ pub(in crate::source) struct RegistryApprovals {
     entries: BTreeMap<String, Approval>,
 }
 
+impl RegistryApprovals {
+    pub(in crate::source) fn contains(&self, provider: &str) -> bool {
+        self.entries.contains_key(provider)
+    }
+}
+
 /// Keep this alive through a local commit. Acquire before starting the SQLite
 /// write, and never call a connector while this guard is held.
 pub(in crate::source) struct ExtensionApprovals<'a> {
