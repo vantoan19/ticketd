@@ -319,6 +319,7 @@ async function dispatch({ id, method, params }, signal) {
       if (
         holding &&
         !replacement &&
+        (process.argv[2] !== "hold-discovery" || existsSync(process.argv[3])) &&
         (mode === "retire_cooperative" || mode === "retire_ignore")
       ) {
         const socket = await fixtureConnection(port);

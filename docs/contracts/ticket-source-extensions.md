@@ -218,8 +218,9 @@ keeps saved Source connections and previously committed Ticket data. Other
 extensions keep running. A host that sees an approval revoked cancels any
 active request, then closes stdin and stops the affected process tree. A
 separate ticketd process notices the change on a subsequent registry check.
-Request handoff requires a current approval. A publication already handed off
-may have created an issue and can still need reconciliation.
+Request handoff requires a current approval. If an approval is retired after
+publication is sent, ticketd keeps any confirmed receipt for reconciliation
+without automatically attaching the issue.
 The operation that changed the registration waits a bounded time for the
 children it owns. The owning host reports when it cannot confirm exit. If it
 reports an unconfirmed shutdown, quit and restart ticketd before retrying.

@@ -1374,15 +1374,11 @@ impl Workspace {
         gathered.retain(|(source, batch)| {
             let connection_id = source.map(|source| source.saved.id.as_str());
             let accepted = batch.configurations.keys().all(|provider| {
-                let rejection = match approvals.accept(provider) {
+                let rejection = match approvals.accept(provider, connection_id) {
                     Ok(()) => return true,
                     Err(rejection) => rejection,
                 };
-                let error = match &rejection {
-                    ApprovalRejection::Retired(error)
-                    | ApprovalRejection::Unreadable(error) => error,
-                    ApprovalRejection::LockFailed(error) => error,
-                };
+                let error = rejection.error();
                 let retired = matches!(rejection, ApprovalRejection::Retired(_));
                 if retired {
                     tracing::info!(

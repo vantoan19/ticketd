@@ -56,6 +56,72 @@ fn scheduled_refresh_discards_unreadable_approval_results_and_keeps_other_result
     refresh_with_changed_approval(RefreshCase::Unreadable);
 }
 
+#[test]
+fn manual_refresh_preserves_the_owning_hosts_shutdown_guidance() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    let folder = root.join("extensions");
+    let registry = ExtensionRegistry::new(folder.clone());
+    let original = root.join("A");
+    let replacement = root.join("B");
+    let pause_discovery = root.join("pause-discovery");
+    for package in [&original, &replacement] {
+        package_for(package, "scripted");
+    }
+    fixture_arguments(
+        &original,
+        json!(["driver.mjs", "hold-discovery", pause_discovery]),
+    );
+    install_fixture(&registry, &original);
+    let listener = fixture_listener();
+    let mut config = configuration("retire_cooperative");
+    config.insert(
+        "port".into(),
+        listener.local_addr().unwrap().port().to_string().into(),
+    );
+    let engine = registry.engine().unwrap();
+    let database = root.join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&database).unwrap();
+    workspace
+        .add_source_connection(&engine, "scripted", None, None, &config)
+        .unwrap();
+    let before = workspace.source_statuses().unwrap();
+    fs::write(pause_discovery, "").unwrap();
+
+    let report = thread::scope(|scope| {
+        let refresh = scope.spawn(|| {
+            workspace.refresh_connection(&engine, "scripted", &RefreshOptions::default())
+        });
+        let _page = fixture_socket(&listener, Duration::from_secs(10));
+        registry.set_host_limits(Limits {
+            retire: Duration::ZERO,
+            ..Limits::default()
+        });
+        replace_extension_process(&folder, &replacement);
+        refresh.join().unwrap().unwrap()
+    });
+
+    let [failure] = report.failures.as_slice() else {
+        panic!("expected one transient failure, got {:?}", report.failures);
+    };
+    assert!(
+        failure.message.contains("was removed or replaced"),
+        "{failure:?}"
+    );
+    assert!(
+        failure.message.contains("Quit and restart ticketd"),
+        "{failure:?}"
+    );
+    assert!(report.imported.is_empty());
+    assert_eq!(
+        Workspace::open(&database)
+            .unwrap()
+            .source_statuses()
+            .unwrap(),
+        before
+    );
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RefreshCase {
     Manual,

@@ -84,6 +84,7 @@ impl Approval {
 
 pub(in crate::source) struct RegistryApprovals {
     folder: Arc<Path>,
+    host: Arc<Host>,
     entries: BTreeMap<String, Approval>,
 }
 
@@ -91,6 +92,15 @@ pub(in crate::source) enum ApprovalRejection<'a> {
     Retired(SourceError),
     Unreadable(SourceError),
     LockFailed(&'a SourceError),
+}
+
+impl ApprovalRejection<'_> {
+    pub(in crate::source) fn error(&self) -> &SourceError {
+        match self {
+            Self::Retired(error) | Self::Unreadable(error) => error,
+            Self::LockFailed(error) => error,
+        }
+    }
 }
 
 /// Keep this alive through a local commit. Acquire before starting the SQLite
@@ -130,19 +140,27 @@ impl<'a> ExtensionApprovals<'a> {
         })
     }
 
-    pub(in crate::source) fn accept(&self, provider: &str) -> Result<(), ApprovalRejection<'_>> {
-        let Some(approval) = self.approval(provider) else {
+    pub(in crate::source) fn accept(
+        &self,
+        provider: &str,
+        source_id: Option<&str>,
+    ) -> Result<(), ApprovalRejection<'_>> {
+        let Some(registry) = self.approvals else {
+            return Ok(());
+        };
+        let Some(approval) = registry.entries.get(provider) else {
             return Ok(());
         };
         self.lock.as_ref().map_err(ApprovalRejection::LockFailed)?;
         match approval.status().map_err(ApprovalRejection::Unreadable)? {
             ApprovalStatus::Current => Ok(()),
-            ApprovalStatus::Retired => Err(ApprovalRejection::Retired(approval.retired_error())),
+            ApprovalStatus::Retired => Err(ApprovalRejection::Retired(
+                registry
+                    .host
+                    .recorded_shutdown_error(approval, source_id)
+                    .unwrap_or_else(|| approval.retired_error()),
+            )),
         }
-    }
-
-    fn approval(&self, provider: &str) -> Option<&Approval> {
-        self.approvals.and_then(|a| a.entries.get(provider))
     }
 }
 
@@ -594,6 +612,7 @@ impl ExtensionRegistry {
             if !approvals.is_empty() {
                 engine.set_extension_approvals(RegistryApprovals {
                     folder: self.folder.clone(),
+                    host: self.host.clone(),
                     entries: approvals,
                 });
             }

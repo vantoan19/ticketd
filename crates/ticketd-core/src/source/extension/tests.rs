@@ -951,14 +951,29 @@ fn a_publication_canceled_during_the_cold_handshake_was_never_sent() {
 
 #[test]
 fn replacement_during_a_warm_publication_keeps_the_attempt_unresolved() {
+    publication_during_replacement(false);
+}
+
+#[test]
+fn a_confirmed_receipt_from_a_retired_approval_is_kept_for_reconciliation() {
+    publication_during_replacement(true);
+}
+
+fn publication_during_replacement(confirmed_receipt: bool) {
     use crate::{
         Error, Workspace,
-        source::{PublicationError, PublishOptions},
+        source::{AttemptState, PublicationError, PublishOptions},
     };
 
     let scratch = tempfile::tempdir().unwrap();
     let folder = scratch.path().join("extensions");
     let registry = ExtensionRegistry::new(folder.clone());
+    if confirmed_receipt {
+        registry.set_host_limits(Limits {
+            observe_approvals: false,
+            ..Limits::default()
+        });
+    }
     let replacement = scratch.path().join("replacement");
     package_for(&replacement, "scripted");
     install_fixture(&registry, &fixture_folder());
@@ -982,8 +997,11 @@ fn replacement_during_a_warm_publication_keeps_the_attempt_unresolved() {
     };
     thread::scope(|scope| {
         let publish = scope.spawn(|| workspace.publish_ticket(&engine, &ticket, &options));
-        let _request = fixture_socket(&listener, Duration::from_secs(10));
+        let request = fixture_socket(&listener, Duration::from_secs(10));
         replace_extension_process(&folder, &replacement);
+        if confirmed_receipt {
+            request.shutdown(std::net::Shutdown::Write).unwrap();
+        }
         let outcome = publish.join().unwrap();
         assert!(
             matches!(
@@ -996,7 +1014,30 @@ fn replacement_during_a_warm_publication_keeps_the_attempt_unresolved() {
     drop(workspace);
 
     let mut reopened = Workspace::open(&database).unwrap();
-    assert_eq!(reopened.publication_attempts(&ticket).unwrap().len(), 1);
+    assert!(reopened.show_ticket(&ticket).unwrap().source.is_none());
+    let attempts = reopened.publication_attempts(&ticket).unwrap();
+    let [attempt] = attempts.as_slice() else {
+        panic!("expected one publication attempt, got {attempts:?}");
+    };
+    assert_eq!(attempt.state, AttemptState::Unresolved);
+    assert_eq!(
+        attempt
+            .issue
+            .as_ref()
+            .map(|issue| issue.identity.id.as_str()),
+        confirmed_receipt.then_some("33")
+    );
+    if confirmed_receipt {
+        assert!(
+            attempt
+                .failure
+                .as_ref()
+                .unwrap()
+                .message
+                .contains("removed or replaced"),
+            "{attempt:?}"
+        );
+    }
     let retry = reopened.publish_ticket(&registry.engine().unwrap(), &ticket, &options);
     assert!(
         matches!(
@@ -1005,6 +1046,7 @@ fn replacement_during_a_warm_publication_keeps_the_attempt_unresolved() {
         ),
         "{retry:?}"
     );
+    assert_eq!(reopened.publication_attempts(&ticket).unwrap(), attempts);
 }
 
 #[test]
