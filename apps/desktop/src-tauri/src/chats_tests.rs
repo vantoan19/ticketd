@@ -11159,7 +11159,10 @@ async fn branch_from_message_copies_setup_links_and_attachments_without_copying_
         })
         .await
         .unwrap();
-    settle().await;
+    wait_until("the edited message leaves the queue", || {
+        f.core().chat_queue(&branched.chat_id).unwrap().is_empty()
+    })
+    .await;
     let branch_open = f
         .fake
         .opens()
