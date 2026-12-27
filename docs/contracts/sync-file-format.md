@@ -383,6 +383,8 @@ A board file has no Markdown body. Every desktop creates its own Scratchpad, so 
 | `withdrawn`  | `true` once Undo has taken the note off its board; Redo sets it back         |
 | `group`      | The GUID of the note's group; omitted for none                               |
 | `connects`   | A set of the GUIDs of the notes its connectors reach; omitted when empty     |
+| `tickets`    | GUIDs of the tickets made from the note                                      |
+| `documents`  | GUIDs of the Documents made from the note                                    |
 
 The body is the note's Markdown. When two desktops change `board`, `x`, `y`, `width` or `color` differently, the greater value wins on both and nothing goes to Needs review. `board`, `y` and `x` are taken together, from one side. Two values of `group` settle the same way; `connects` and `groups` merge as sets. A board or note file with `groups`, `group` or `connects` is format 19, which an older ticketd holds and never replaces.
 

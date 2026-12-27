@@ -18,6 +18,8 @@ pub const NOTE_WIDTH: i64 = 240;
 const COLUMNS: [i64; 3] = [84, 348, 612];
 const COLUMNS_END: i64 = 868;
 const GAP: i64 = 16;
+/// The row under a note's text that names what was made from it.
+const LINKS_HEIGHT: i64 = 28;
 const TOP: i64 = 64;
 /// A row is at least this tall, so short and long thoughts still line up.
 const ROW: i64 = 112;
@@ -72,6 +74,32 @@ pub(crate) const STORAGE: Storage = Storage {
             },
             tables: &[],
         },
+        // A ticket or Document made from a note; the link is the note's to sync.
+        Migration {
+            id: "whiteboards.links",
+            requires: &["whiteboards.create"],
+            apply: |transaction| {
+                transaction.execute_batch(
+                    "CREATE TABLE note_links (
+                         note_id TEXT NOT NULL,
+                         kind TEXT NOT NULL,
+                         record_id TEXT NOT NULL,
+                         PRIMARY KEY (note_id, kind, record_id)
+                     );",
+                )?;
+                crate::sync::capture::capture_table(
+                    transaction,
+                    "note_links",
+                    crate::sync::RecordKind::Note,
+                    "note_id",
+                )
+            },
+            tables: &[Table::omitted(
+                "note_links",
+                "export of Whiteboards comes later",
+                Moves,
+            )],
+        },
         // When a person last wrote or arranged a note, for its board's card. It is
         // this device's own, as a Document's is, so sync never compares it.
         Migration {
@@ -95,6 +123,23 @@ pub(crate) const STORAGE: Storage = Storage {
                 )?)
             },
             tables: &[],
+        },
+        // Who wrote a note that a person did not: its Harness, which syncs. The Chat
+        // it came from stays on this device, as Chats do.
+        Migration {
+            id: "whiteboards.author",
+            requires: &["whiteboards.create"],
+            apply: |transaction| {
+                Ok(transaction.execute_batch(
+                    "ALTER TABLE notes ADD COLUMN author TEXT;
+                 CREATE TABLE note_chat_origins (note_id TEXT PRIMARY KEY NOT NULL, chat_id TEXT NOT NULL);",
+                )?)
+            },
+            tables: &[Table::omitted(
+                "note_chat_origins",
+                "device-local Chat each note came from",
+                Moves,
+            )],
         },
     ],
 };
@@ -128,6 +173,20 @@ pub struct Note {
     /// The notes on its board it points at.
     #[serde(default)]
     pub connects: Vec<String>,
+    /// The Harness that wrote it, for a note taken from a Chat.
+    #[serde(default)]
+    pub author: Option<String>,
+    /// The Chat it came from, when that Chat is on this device.
+    #[serde(default)]
+    pub chat_id: Option<String>,
+}
+
+/// The Chat a note's words came from, and who wrote them there.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NoteSource {
+    pub author: String,
+    pub chat_id: String,
 }
 
 /// Where a new note goes.
@@ -152,6 +211,8 @@ pub enum Place {
 pub struct NewNote {
     pub body: String,
     pub place: Place,
+    #[serde(default)]
+    pub from: Option<NoteSource>,
 }
 
 /// What changes on one note; an absent field stays.
@@ -265,7 +326,8 @@ fn spot(
 }
 
 /// A note's row; [`arranged::COLUMNS`] follow these.
-const NOTE_COLUMNS: &str = "id, board_id, body, x, y, width, color, created_at";
+const NOTE_COLUMNS: &str = "id, board_id, body, x, y, width, color, created_at, author,
+    (SELECT chat_id FROM note_chat_origins o WHERE o.note_id = notes.id)";
 
 fn note_select(filter: &str) -> String {
     format!(
@@ -298,8 +360,10 @@ fn note_from_row(row: &Row<'_>) -> rusqlite::Result<Note> {
         width: row.get(5)?,
         color: row.get(6)?,
         created_at: row.get(7)?,
-        group: row.get(8)?,
-        connects: connects(row, 9)?,
+        author: row.get(8)?,
+        chat_id: row.get(9)?,
+        group: row.get(10)?,
+        connects: connects(row, 11)?,
     })
 }
 
@@ -551,6 +615,7 @@ impl Workspace {
                     after: None,
                     view_width: None,
                 },
+                from: None,
             },
         )
     }
@@ -571,7 +636,17 @@ impl Workspace {
                 Place::At { x, y } => (*x, *y),
                 Place::Free { after, view_width } => {
                     let notes = read_notes(tx, board_id)?;
-                    let mut taken: Vec<Bounds> = notes.iter().map(Bounds::of).collect();
+                    let linked = crate::note_links::linked_notes(tx, board_id)?;
+                    let mut taken: Vec<Bounds> = notes
+                        .iter()
+                        .map(|note| {
+                            let mut bounds = Bounds::of(note);
+                            if linked.contains(&note.id) {
+                                bounds.height += LINKS_HEIGHT;
+                            }
+                            bounds
+                        })
+                        .collect();
                     taken.extend(wells(&notes));
                     let height = estimated_height(body, NOTE_WIDTH);
                     if board_id == SCRATCHPAD_BOARD_ID {
@@ -585,7 +660,19 @@ impl Workspace {
                     }
                 }
             };
-            insert(tx, board_id, body, (x, y, NOTE_WIDTH), None)
+            let added = insert(tx, board_id, body, (x, y, NOTE_WIDTH), None)?;
+            let Some(from) = &note.from else {
+                return Ok(added);
+            };
+            tx.execute(
+                "UPDATE notes SET author = ?2 WHERE id = ?1",
+                params![added.id, from.author],
+            )?;
+            tx.execute(
+                "INSERT INTO note_chat_origins (note_id, chat_id) VALUES (?1, ?2)",
+                params![added.id, from.chat_id],
+            )?;
+            read_note(tx, &added.id)
         })
     }
 

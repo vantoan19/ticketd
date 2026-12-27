@@ -21,6 +21,8 @@ const noteSchema = lazySchema(() =>
     group: z.string().nullish(),
     /** The notes on its board it points at. */
     connects: z.array(z.string()).optional(),
+    author: z.string().nullish(),
+    chat_id: z.string().nullish(),
   }),
 );
 const groupSchema = lazySchema(() =>
@@ -116,11 +118,12 @@ export const whiteboardApi = {
     body: string,
     place: Place,
     requestId: string = crypto.randomUUID(),
+    from?: { author: string; chat_id: string },
   ) =>
     noteSchema.parse(
       await invoke("add_note", {
         boardId,
-        note: { body, place },
+        note: { body, place, ...(from && { from }) },
         requestId,
       }),
     ),
@@ -128,6 +131,9 @@ export const whiteboardApi = {
     z.array(noteSchema).parse(await write("change_notes", { changes })),
   duplicate: async (ids: string[]) =>
     z.array(noteSchema).parse(await write("duplicate_notes", { ids })),
+  /** The Chats on this computer a note went to or came from. */
+  chats: async (noteId: string) =>
+    z.array(z.string()).parse(await invoke("note_chats", { noteId })),
   /** Takes a note back off its board, or returns it: Undo and Redo. */
   setWithdrawn: async (id: string, withdrawn: boolean) =>
     void (await write("set_note_withdrawn", { id, withdrawn })),
@@ -143,3 +149,15 @@ export const whiteboardApi = {
   connect: async (from: string, to: string, connected: boolean) =>
     void (await write("connect_notes", { from, to, connected })),
 };
+
+export const noteRead = read({
+  key: "note",
+  call: (id: string) => whiteboardApi.note(id),
+  failure: "load the note",
+});
+
+export const noteChatsRead = read({
+  key: "note-chats",
+  call: (id: string) => whiteboardApi.chats(id),
+  failure: "load the note's Chats",
+});

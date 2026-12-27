@@ -51,6 +51,8 @@ import {
 import { BoardField, Sheet, type Writing } from "./NoteEditors";
 import { BoardChrome, type Tool } from "./BoardChrome";
 import { useBoardTabs } from "./BoardTabs";
+import { SHOW_NOTE } from "@/features/chats/board-chat";
+import { useLinkedWork } from "./use-linked-work";
 import {
   estimatedHeight,
   fitView,
@@ -141,8 +143,16 @@ function Page({ board, onBoard, active, target }: Props) {
     width: frame.w,
     mainRef: main,
   });
+  const work = useLinkedWork({
+    boardId,
+    boardName: name ?? "Scratchpad",
+    open: tabs.openRecord,
+    onMade: (noteId, recordId, id) =>
+      undo.did({ kind: "link", noteId, recordId }, id),
+  });
   const size = padSize(frame.w || body.w);
   const slim = size === "slim";
+  const going = useMemo(() => new Set(tabs.going), [tabs.going]);
   const cardSeat = useMemo(() => padSeat(list, size), [list, size]);
   // A named board opens at its origin; Scratchpad where its card shows it.
   const seat = scratchpad ? cardSeat : ORIGIN;
@@ -231,6 +241,15 @@ function Page({ board, onBoard, active, target }: Props) {
 
   /* A note asked for, by the card, Quick Capture or a link. */
   const [pending, setPending] = useState<string | null>(null);
+  useEffect(() => {
+    const show = (event: Event) => {
+      const asked = (event as CustomEvent<{ boardId: string; noteId: string }>)
+        .detail;
+      if (asked.boardId === board) setPending(asked.noteId);
+    };
+    window.addEventListener(SHOW_NOTE, show);
+    return () => window.removeEventListener(SHOW_NOTE, show);
+  }, [board]);
   const [asked, setAsked] = useState<number>();
   if (target && asked !== target.key) {
     setAsked(target.key);
@@ -563,6 +582,18 @@ function Page({ board, onBoard, active, target }: Props) {
         one && copy(noteLink(one.id, one.body), "Copied the link", "the link"),
       copyMarkdown: () =>
         one && copy(one.body, "Copied Markdown", "the Markdown"),
+      share: () => tabs.share(ids),
+      openChat: tabs.openChat,
+      createTicket: () => {
+        if (!one) return;
+        setSelection(new Set([one.id]));
+        work.createTicket(one);
+      },
+      createDocument: () => {
+        if (!one) return;
+        setSelection(new Set([one.id]));
+        work.createDocument(one);
+      },
     };
   };
   /* Everything on the board, groups included. */
@@ -600,9 +631,23 @@ function Page({ board, onBoard, active, target }: Props) {
     const from = event.target as HTMLElement;
     // The Tabs keep their own keys.
     if (from.closest?.(`${overlays}, [data-tabs-panel]`)) return;
-    if (event.defaultPrevented) return;
     const mod = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
+    // Selected words in the Chat keep ⌘L; otherwise it takes the selected notes.
+    if (
+      open &&
+      mod &&
+      key === "l" &&
+      !event.shiftKey &&
+      !event.altKey &&
+      selection.size &&
+      !window.getSelection()?.toString()
+    ) {
+      event.preventDefault();
+      tabs.share([...selection]);
+      return;
+    }
+    if (event.defaultPrevented) return;
     const inField = Boolean(from.closest?.(typing));
     if (mod && key === "z" && !event.altKey) {
       // An empty sheet or field has no typing of its own to take back.
@@ -776,7 +821,7 @@ function Page({ board, onBoard, active, target }: Props) {
   const canvasMenu = () =>
     aimed.ids.length ? (
       <NoteMenuRows
-        one={aimed.ids.length === 1}
+        ids={aimed.ids}
         full
         actions={noteActions(aimed.ids)}
         group={groupRows(aimed.ids)}
@@ -819,6 +864,8 @@ function Page({ board, onBoard, active, target }: Props) {
     <div
       ref={frameRef}
       className="main-object-workspace"
+      // ⌘L takes the selected notes, not a hint about selecting text.
+      data-takes-add-to-chat={open && selection.size ? "" : undefined}
       data-tabs-expanded={tabs.expanded ? "" : undefined}
       onFocus={tabs.rememberFocus}
     >
@@ -1001,12 +1048,19 @@ function Page({ board, onBoard, active, target }: Props) {
                             : NONE
                         }
                         writer={writer}
+                        links={work.byNote}
+                        onOpenLink={tabs.openRecord}
                         onPlace={(event) => {
                           const at = point(event);
                           placeAt(at.x - 120, at.y - 22);
                         }}
                         onShow={changes.show}
                         onMoved={changes.commit}
+                        {...(open && {
+                          going,
+                          onOrigin: (chatId: string) =>
+                            tabs.openChat(chatId, "Chat"),
+                        })}
                         selection={selection}
                         onSelection={setSelection}
                         focused={focused}
@@ -1110,7 +1164,7 @@ function Page({ board, onBoard, active, target }: Props) {
               arrangement={arrangement}
               ringed={ringed}
               group={groupRows([...selection])}
-              quiet={Boolean(editing)}
+              quiet={Boolean(editing) || Boolean(work.editor)}
               boxes={boxes}
               view={shown}
               size={body}
@@ -1120,6 +1174,7 @@ function Page({ board, onBoard, active, target }: Props) {
         </div>
       </div>
       {tabs.panel}
+      {work.editor}
     </div>
   );
 }

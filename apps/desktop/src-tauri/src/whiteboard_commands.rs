@@ -1,6 +1,7 @@
 use crate::{BridgeFailure, open_workspace};
 use ticketd_core::{
-    Board, BoardPreview, Group, NewNote, Note, NoteChange, WriteRequest, WriteResult,
+    Board, BoardPreview, ChatSharedNotes, Group, NewNote, Note, NoteChange, NoteLink, WriteRequest,
+    WriteResult,
 };
 
 #[tauri::command]
@@ -25,6 +26,20 @@ fn show_note(id: String) -> Result<Note, BridgeFailure> {
 }
 
 #[tauri::command]
+fn note_chats(note_id: String) -> Result<Vec<String>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.note_chats(&note_id))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn chat_shared_notes(chat_id: String) -> Result<Vec<ChatSharedNotes>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.chat_shared_notes(&chat_id))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
 fn set_note_withdrawn(
     id: String,
     withdrawn: bool,
@@ -39,6 +54,28 @@ fn set_note_withdrawn(
         })
         .map(drop)
         .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn board_note_links(board_id: String) -> Result<Vec<NoteLink>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.board_note_links(&board_id))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn set_note_link(
+    note_id: String,
+    record: String,
+    linked: bool,
+    request_id: String,
+) -> Result<(), BridgeFailure> {
+    let request = WriteRequest::SetNoteLink {
+        note_id,
+        record,
+        linked,
+    };
+    write(&request_id, request).map(drop)
 }
 
 #[tauri::command]
@@ -143,6 +180,10 @@ command_family![
     list_boards: blocking,
     board_notes: blocking,
     show_note: blocking,
+    chat_shared_notes: blocking,
+    note_chats: blocking,
+    board_note_links: blocking,
+    set_note_link: blocking,
     set_note_withdrawn: blocking,
     list_board_previews: blocking,
     create_board: blocking,

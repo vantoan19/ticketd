@@ -19,6 +19,9 @@ moved, resized and recolored often, on more than one desktop.
   Board, position, width and color never raise a review. Board and position
   settle together, width and color each on its own, and the greater value wins,
   so both desktops converge.
+- A ticket or Document made from a note is a link the note owns (`note_links`,
+  the note file's `tickets` and `documents`), so it follows the note wherever
+  it goes and neither record changes.
 - A picture is an ordinary Attachment embedded in the note's Markdown, so
   embedding, sync and protection apply unchanged.
 - Coordinates are canvas pixels. A note's height follows its text and is never

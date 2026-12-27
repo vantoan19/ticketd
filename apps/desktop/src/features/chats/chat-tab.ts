@@ -19,6 +19,7 @@ function newChatUsed(client: ChatClient, chatId: string) {
   return (
     draft.text.trim() !== "" ||
     draft.items.length > 0 ||
+    draft.notes.length > 0 ||
     Boolean(draft.pendingCreate) ||
     quoteDraft(chatId).length > 0
   );

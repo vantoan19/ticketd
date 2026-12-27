@@ -1181,10 +1181,88 @@ span.wb-shot {
   }
 }
 
+.wb-by {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  white-space: nowrap;
+}
+
+button.wb-by:hover {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.wb-by svg {
+  width: 12px;
+  height: 12px;
+}
+
+.wb-going {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  z-index: 1;
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  border-radius: var(--radius-pill);
+  background: var(--primary);
+  box-shadow: 0 0 0 2px var(--background);
+  color: var(--primary-foreground);
+}
+
 /*
  * The design opens a menu at the pointer; the shared menu opens 2px beside it.
  * Only the menus of boards and notes carry the mark.
  */
 [data-slot="context-menu-content"][data-side="right"]:has([data-wb-menu]) {
   translate: -2px 0;
+}
+
+/* What was made from a note, under its text. */
+.wb-note-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+.wb-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 20px;
+  border-radius: var(--tag-radius);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  white-space: nowrap;
+}
+.wb-ref span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wb-ref svg {
+  color: var(--icon-foreground);
+  flex: none;
+}
+button.wb-ref:hover {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+/* New ticket, opened from a note, covers the bar over that note. */
+body:has(.create-form) .wb-selection {
+  visibility: hidden;
 }

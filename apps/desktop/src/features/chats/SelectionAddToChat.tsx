@@ -9,6 +9,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Tooltip } from "@/components/ui/tooltip";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { KEEP_NOTE } from "@/features/chats/board-chat";
+import "./shared-notes.css";
 import { useChatClient, type ChatSummary } from "@/features/chats/client";
 import { ChatStatus } from "@/features/chats/ChatStatus";
 import { HarnessMark } from "@/features/chats/HarnessMark";
@@ -72,6 +75,17 @@ export function SelectionAddToChat() {
     const addToChat = (given: Selected | null = null) => {
       const now = readSelection() ?? given;
       if (!now) return;
+      const beside = now.element.closest<HTMLElement>("[data-board-chat]");
+      if (beside) {
+        addQuote(beside.dataset["boardChat"]!, {
+          source: now.source,
+          text: now.text,
+          record: now.record,
+        });
+        window.getSelection()?.removeAllRanges();
+        setSelected(null);
+        return;
+      }
       setHint(false);
       setSelected(now);
       menuOpen.current = true;
@@ -89,7 +103,12 @@ export function SelectionAddToChat() {
         return;
       if (!readSelection()) {
         // Only where there is text that could be added; elsewhere ⌘L is not ours.
-        if (!document.querySelector("[data-chat-source]")) return;
+        // A board with notes selected takes ⌘L for them.
+        if (
+          !document.querySelector("[data-chat-source]") ||
+          document.querySelector("[data-takes-add-to-chat]")
+        )
+          return;
         event.preventDefault();
         setHint(true);
         return;
@@ -144,6 +163,8 @@ export function SelectionAddToChat() {
         </div>
       </>
     );
+  // Beside a board the words go straight to its Chat, or onto the board.
+  const stage = selected.element.closest<HTMLElement>("[data-board-chat]");
   const quote = (chatId: string) => {
     addQuote(chatId, {
       source: selected.source,
@@ -159,103 +180,136 @@ export function SelectionAddToChat() {
         className="add-to-chat-bar"
         // While its menu is open the menu takes the bar's place (P3).
         data-open={open || undefined}
+        data-beside={stage ? "" : undefined}
         style={{ left: selected.left, top: selected.top }}
         // Keeps the selection: the bar never takes focus from the text.
         onMouseDown={(event) => event.preventDefault()}
       >
-        <DropdownMenu
-          open={open}
-          onOpenChange={(next) => {
-            menuOpen.current = next;
-            setOpen(next);
-          }}
-        >
-          <Tooltip
-            content="Add to chat"
-            shortcut={shortcutLabel("add-to-chat")}
-          >
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="compact"
-                tabIndex={-1}
-                aria-keyshortcuts={ariaKeyShortcuts("add-to-chat")}
-              >
-                <MessageSquarePlus aria-hidden="true" />
-                Add to chat
-                <ButtonKeyHint>{shortcutLabel("add-to-chat")}</ButtonKeyHint>
-              </Button>
-            </DropdownMenuTrigger>
-          </Tooltip>
-          <DropdownMenuContent
-            // Grows away from the selection from where the bar was, covering
-            // the bar instead of stacking a second layer under it.
-            side={selected.side}
-            sideOffset={-BAR_HEIGHT}
-            align="start"
-            collisionPadding={8}
-            onCloseAutoFocus={(event) => {
-              // Escape returns to the text the quote came from.
-              event.preventDefault();
-              selected.element.focus?.();
-            }}
-          >
-            {chats.map(({ chat, linked }) => {
-              const reason = linked ? blocked(chat) : null;
-              return (
-                <DropdownMenuItem
-                  key={chat.id}
-                  disabled={Boolean(reason)}
-                  onSelect={() => {
-                    quote(chat.id);
-                    requestChat({
-                      kind: "open",
-                      chatId: chat.id,
-                      retention: chat.retention,
-                    });
-                  }}
-                >
-                  <HarnessMark
-                    harness={chat.harness_id}
-                    name={chat.harness_name}
-                    className="linked-chats-mark"
-                    decorative
-                  />
-                  <span className="linked-chats-item">
-                    <span className="linked-chats-item-title">
-                      {chat.title}
-                    </span>
-                    {reason ? (
-                      <span className="chat-status">
-                        <span className="chat-status-word">{reason}</span>
-                      </span>
-                    ) : (
-                      <ChatStatus
-                        status={{
-                          ...chat.status,
-                          word: statusLabel(chat.status),
-                          detail: null,
-                        }}
-                        activity={chat.activity}
-                        spinner
-                      />
-                    )}
-                  </span>
-                </DropdownMenuItem>
-              );
-            })}
-            {chats.length > 0 && <DropdownMenuSeparator />}
-            <DropdownMenuItem
-              onSelect={() => {
-                quote(NEW_CHAT);
-                requestChat({ kind: "new" });
+        {stage ? (
+          <>
+            <Button
+              variant="ghost"
+              size="compact"
+              tabIndex={-1}
+              aria-keyshortcuts={ariaKeyShortcuts("add-to-chat")}
+              onClick={() => quote(stage.dataset["boardChat"]!)}
+            >
+              <MessageSquarePlus aria-hidden="true" />
+              Add to chat
+              <ButtonKeyHint>{shortcutLabel("add-to-chat")}</ButtonKeyHint>
+            </Button>
+            <hr />
+            <Button
+              variant="ghost"
+              size="compact"
+              tabIndex={-1}
+              onClick={() => {
+                stage.dispatchEvent(
+                  new CustomEvent(KEEP_NOTE, { detail: selected.text }),
+                );
+                window.getSelection()?.removeAllRanges();
+                setSelected(null);
               }}
             >
-              <SquarePen aria-hidden />
-              New Chat
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+              <DesktopIcon name="Note" size={14} />
+              Save as note
+            </Button>
+          </>
+        ) : (
+          <DropdownMenu
+            open={open}
+            onOpenChange={(next) => {
+              menuOpen.current = next;
+              setOpen(next);
+            }}
+          >
+            <Tooltip
+              content="Add to chat"
+              shortcut={shortcutLabel("add-to-chat")}
+            >
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  tabIndex={-1}
+                  aria-keyshortcuts={ariaKeyShortcuts("add-to-chat")}
+                >
+                  <MessageSquarePlus aria-hidden="true" />
+                  Add to chat
+                  <ButtonKeyHint>{shortcutLabel("add-to-chat")}</ButtonKeyHint>
+                </Button>
+              </DropdownMenuTrigger>
+            </Tooltip>
+            <DropdownMenuContent
+              // Grows away from the selection from where the bar was, covering
+              // the bar instead of stacking a second layer under it.
+              side={selected.side}
+              sideOffset={-BAR_HEIGHT}
+              align="start"
+              collisionPadding={8}
+              onCloseAutoFocus={(event) => {
+                // Escape returns to the text the quote came from.
+                event.preventDefault();
+                selected.element.focus?.();
+              }}
+            >
+              {chats.map(({ chat, linked }) => {
+                const reason = linked ? blocked(chat) : null;
+                return (
+                  <DropdownMenuItem
+                    key={chat.id}
+                    disabled={Boolean(reason)}
+                    onSelect={() => {
+                      quote(chat.id);
+                      requestChat({
+                        kind: "open",
+                        chatId: chat.id,
+                        retention: chat.retention,
+                      });
+                    }}
+                  >
+                    <HarnessMark
+                      harness={chat.harness_id}
+                      name={chat.harness_name}
+                      className="linked-chats-mark"
+                      decorative
+                    />
+                    <span className="linked-chats-item">
+                      <span className="linked-chats-item-title">
+                        {chat.title}
+                      </span>
+                      {reason ? (
+                        <span className="chat-status">
+                          <span className="chat-status-word">{reason}</span>
+                        </span>
+                      ) : (
+                        <ChatStatus
+                          status={{
+                            ...chat.status,
+                            word: statusLabel(chat.status),
+                            detail: null,
+                          }}
+                          activity={chat.activity}
+                          spinner
+                        />
+                      )}
+                    </span>
+                  </DropdownMenuItem>
+                );
+              })}
+              {chats.length > 0 && <DropdownMenuSeparator />}
+              <DropdownMenuItem
+                onSelect={() => {
+                  quote(NEW_CHAT);
+                  requestChat({ kind: "new" });
+                }}
+              >
+                <SquarePen aria-hidden />
+                New Chat
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
       </div>
       <div className="sr-only" aria-live="polite">
         {announce}

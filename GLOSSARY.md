@@ -164,7 +164,11 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Board**: A canvas that holds notes, under a name a person can change. **Scratchpad** is the one board every Workspace always has; it cannot be renamed or moved to Trash, and there is no second one.
 
-**Note** (Whiteboards): A short piece of Markdown, with text or a picture, that lies on exactly one board. Not a Document or an Activity.
+**Note** (Whiteboards): A short piece of Markdown, with text or a picture, that lies on exactly one board. Not a Document or an Activity. A note taken from an answer keeps the Agent's name.
+
+**Shared notes**: The notes a person put with a Chat message, kept as they were when it was saved. They stay on the device that holds the Chat. Selecting or filtering notes shares nothing.
+
+**Note link**: The connection from a note to a ticket or Document made from it. The note keeps its text; the link stays through moves, Trash, sync and backup.
 
 **Group** (Whiteboards): Notes of one board held together under a name. They move as one; a note is in one group at most.
 

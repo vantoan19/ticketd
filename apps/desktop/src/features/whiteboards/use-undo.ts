@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { toFailure } from "@/lib/api/bridge-failure";
 import { whiteboardApi, type NoteChange } from "./api";
+import { setNoteLink } from "./note-links";
 
 /**
  * One of the person's own steps on a board. A later change adds its kind here
@@ -9,6 +10,7 @@ import { whiteboardApi, type NoteChange } from "./api";
 export type Step =
   | { kind: "add"; noteIds: string[] }
   | { kind: "remove"; noteIds: string[] }
+  | { kind: "link"; noteId: string; recordId: string }
   | { kind: "change"; before: NoteChange[]; after: NoteChange[] }
   | { kind: "connect"; from: string; to: string; connected: boolean }
   | {
@@ -35,6 +37,9 @@ async function apply(step: Step, undo: boolean) {
       step.id,
       undo ? step.before : step.after,
     ));
+  // The ticket or Document stays; only the note's link to it goes or returns.
+  if (step.kind === "link")
+    return void (await setNoteLink(step.noteId, step.recordId, !undo));
   for (const id of step.noteIds)
     await whiteboardApi.setWithdrawn(id, (step.kind === "add") === undo);
 }

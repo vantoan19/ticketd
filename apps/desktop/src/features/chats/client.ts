@@ -1623,6 +1623,21 @@ export type CodexSignInOutcome = z.infer<typeof codexSignInOutcomeSchema>;
 export const codexSignInProgressSchema = z.enum(["started", "browser_opened"]);
 type CodexSignInProgress = z.infer<typeof codexSignInProgressSchema>;
 
+export const sharedNotesSchema = z.object({
+  message_id: z.string(),
+  notes: z.array(
+    z.object({
+      note_id: z.string(),
+      board_id: z.string(),
+      body: z.string(),
+      color: z.string().nullable(),
+      changed: z.boolean(),
+      gone: z.boolean(),
+    }),
+  ),
+});
+export type ChatSharedNotes = z.infer<typeof sharedNotesSchema>;
+
 export interface ChatClient {
   overview(): Promise<ChatOverview>;
   /** Fires when any Chat's summary changes; never tied to the workspace poll. */
@@ -1706,6 +1721,8 @@ export interface ChatClient {
     links: LinkRef[];
     message: string;
     attachments?: ChatAttachmentInput[];
+    /** Whiteboard notes that go with the first message. */
+    notes?: string[];
     /** New Chat's picks: option ids the harness offered. Unset keeps its own setting. */
     model?: string;
     effort?: string;
@@ -1758,7 +1775,11 @@ export interface ChatClient {
     recipient?: string,
     /** Context sections this one message leaves out. */
     excluded?: string[],
+    /** Whiteboard notes that go with it, as they are now. */
+    notes?: string[],
   ): Promise<void>;
+  /** The notes each message shared. Refetch on `revision`. */
+  sharedNotes?(id: string): Promise<ChatSharedNotes[]>;
   /** Who this Chat can address and which of its inputs were addressed. */
   agents?(id: string): Promise<ChatAgents>;
   /** Exactly what a message typed now would be given, in order. Reads only. */
@@ -1782,6 +1803,7 @@ export interface ChatClient {
     queueEdit?: QueueEditSave,
     recipient?: string,
     excluded?: string[],
+    notes?: string[],
   ): Promise<void>;
   /** The Chats outside the trash linked to one record. Refetch on `revision`. */
   linkedTo(link: LinkRef): Promise<ChatSummary[]>;
