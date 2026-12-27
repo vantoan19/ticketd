@@ -339,18 +339,27 @@ export function SourceCard({
   useEffect(() => {
     if (hidden || programMissing) return;
     let current = true;
-    void sourcesClient.configurationSummary(provider, publicConfig).then(
-      (parts) => {
-        if (current) setReadback({ key: publicKey, parts });
-      },
-      () => {
-        if (current) setReadback(null);
-      },
-    );
+    void sourcesClient
+      .configurationSummary(provider, publicConfig, approvalRevision)
+      .then(
+        (parts) => {
+          if (current) setReadback({ key: publicKey, parts });
+        },
+        () => {
+          if (current) setReadback(null);
+        },
+      );
     return () => {
       current = false;
     };
-  }, [publicConfig, hidden, programMissing, publicKey, provider]);
+  }, [
+    publicConfig,
+    hidden,
+    programMissing,
+    publicKey,
+    provider,
+    approvalRevision,
+  ]);
   const dirty =
     saved === null
       ? Object.keys(config).length > 0
@@ -404,6 +413,7 @@ export function SourceCard({
           query,
           config,
           connectionId,
+          approvalRevision,
         );
 
   function edit(fieldKey: string, value: string | string[]) {
@@ -426,8 +436,13 @@ export function SourceCard({
       if (request === latest.current) done(value);
     } catch (reason) {
       if (request === latest.current) {
+        const problem = toSourceFailure(reason);
         setFailedStep(kind);
-        setFailure(toSourceFailure(reason));
+        setFailure(problem);
+        if (problem.code === "extension_approval_retired" && approvalRevision) {
+          setPreviewed(null);
+          schedule.readCatalog?.();
+        }
       }
     } finally {
       if (request === latest.current) setBusy(null);
@@ -444,6 +459,7 @@ export function SourceCard({
         connector.provider,
         config,
         connectionId,
+        approvalRevision,
       );
       next = { status: "signed_in", account: info.account };
     } catch (reason) {
@@ -532,7 +548,13 @@ export function SourceCard({
     if (!canPreview) return;
     void run(
       "previewing",
-      () => sourcesClient.preview(connector.provider, config, connectionId),
+      () =>
+        sourcesClient.preview(
+          connector.provider,
+          config,
+          connectionId,
+          approvalRevision,
+        ),
       (result) => {
         setPreviewed({ key, approvalRevision, preview: result });
         // The preview ran as this account: that answers the check too.
@@ -547,15 +569,27 @@ export function SourceCard({
       "saving",
       () =>
         adding
-          ? sourcesClient.add(connector.provider, adding.id, name, config)
+          ? sourcesClient.add(
+              connector.provider,
+              adding.id,
+              name,
+              config,
+              approvalRevision,
+            )
           : firstConnectionId
             ? sourcesClient.add(
                 connector.provider,
                 firstConnectionId,
                 connector.name,
                 config,
+                approvalRevision,
               )
-            : sourcesClient.save(connector.provider, config, connectionId),
+            : sourcesClient.save(
+                connector.provider,
+                config,
+                connectionId,
+                approvalRevision,
+              ),
       (outcome) => {
         setSaved(outcome.source);
         if (adding) adding.onAdded(outcome.source);

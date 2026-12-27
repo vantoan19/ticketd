@@ -357,7 +357,7 @@ test("a retired first save explains how to retry and preserves the connection dr
       },
       preview,
     });
-  const { onOpen } = showSource(jira);
+  const { onOpen, readCatalog, update } = showSource(jira);
   fireEvent.click(screen.getByRole("button", { name: "Add a connection" }));
   fireEvent.change(screen.getByLabelText(/^API token/), {
     target: { value: "fixture-token" },
@@ -371,11 +371,53 @@ test("a retired first save explains how to retry and preserves the connection dr
   expect(warning.textContent).toContain("This source was removed or replaced");
   expect(warning.textContent).toContain("Try again with the current program");
   expect(onOpen).not.toHaveBeenCalled();
+  expect(sourcesClient.preview).toHaveBeenCalledWith(
+    "jira",
+    { token: "fixture-token" },
+    "jira",
+    "jira-approval-a",
+  );
+  expect(sourcesClient.add).toHaveBeenNthCalledWith(
+    1,
+    "jira",
+    "jira",
+    "Jira",
+    { token: "fixture-token" },
+    "jira-approval-a",
+  );
+  expect(readCatalog).toHaveBeenCalled();
+  expect(bar.getByRole("button", { name: "Add connection" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  update({
+    ...jira,
+    extension: { ...extension, approval_revision: "jira-approval-b" },
+  });
+  expect(bar.getByRole("button", { name: "Add connection" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Preview matches" }));
+  await screen.findByRole("region", { name: "Preview" });
+  expect(sourcesClient.preview).toHaveBeenLastCalledWith(
+    "jira",
+    { token: "fixture-token" },
+    "jira",
+    "jira-approval-b",
+  );
   fireEvent.click(bar.getByRole("button", { name: "Add connection" }));
   await waitFor(() => expect(onOpen).toHaveBeenCalledWith("source-jira"));
-  expect(sourcesClient.add).toHaveBeenNthCalledWith(2, "jira", "jira", "Jira", {
-    token: "fixture-token",
-  });
+  expect(sourcesClient.add).toHaveBeenNthCalledWith(
+    2,
+    "jira",
+    "jira",
+    "Jira",
+    {
+      token: "fixture-token",
+    },
+    "jira-approval-b",
+  );
 });
 
 test("a source whose files changed shows it stopped and adds again with the consent", async () => {
