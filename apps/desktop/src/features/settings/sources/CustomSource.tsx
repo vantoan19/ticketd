@@ -58,27 +58,32 @@ export function ProgramSection({
     onAdded: () => void readCatalog?.(),
   });
   // A catalog update can replace the program while its confirmation is open.
-  const [removing, setRemoving] = useState<{
+  const [confirmation, setConfirmation] = useState<{
     id: string;
     name: string;
     revision: string;
   } | null>(null);
-  const [removed, setRemoved] = useState<"busy" | string | null>(null);
+  const [removalResult, setRemovalResult] = useState<"busy" | string | null>(
+    null,
+  );
   async function remove() {
-    if (!removing) return;
-    setRemoved("busy");
+    if (!confirmation) return;
+    setRemovalResult("busy");
     try {
-      await sourcesClient.removeExtension(removing.id, removing.revision);
+      await sourcesClient.removeExtension(
+        confirmation.id,
+        confirmation.revision,
+      );
     } catch (reason) {
       const error = recoverRegistrationChange(reason, "remove", statusLine);
       if (error) {
-        setRemoved(error);
+        setRemovalResult(error);
         return;
       }
     }
     readCatalog?.();
-    setRemoving(null);
-    setRemoved(null);
+    setConfirmation(null);
+    setRemovalResult(null);
     onRemoved();
   }
   return (
@@ -106,8 +111,8 @@ export function ProgramSection({
                 disabled={!extension}
                 onClick={() => {
                   if (!extension) return;
-                  setRemoved(null);
-                  setRemoving({
+                  setRemovalResult(null);
+                  setConfirmation({
                     id,
                     name,
                     revision: extension.approval_revision,
@@ -132,25 +137,31 @@ export function ProgramSection({
         </SettingsListFooter>
       </SettingsList>
       {again.dialog}
-      {removing && (
+      {confirmation && (
         <DialogShell
           open
           size="sm"
           onOpenChange={(open) => {
-            if (!open && removed !== "busy") setRemoving(null);
+            if (!open && removalResult !== "busy") setConfirmation(null);
           }}
-          title={`Remove ${removing.name}?`}
+          title={`Remove ${confirmation.name}?`}
           description="ticketd stops running it. Its connections stay saved and can’t sync until you add it again."
-          primaryLabel={removed === "busy" ? "Removing…" : "Remove source"}
+          primaryLabel={
+            removalResult === "busy" ? "Removing…" : "Remove source"
+          }
           primaryIcon={<Trash2 />}
           primaryVariant="destructive"
-          blockedReason={removed === "busy" ? "Removing…" : null}
-          busy={removed === "busy"}
-          error={removed !== null && removed !== "busy" ? removed : null}
+          blockedReason={removalResult === "busy" ? "Removing…" : null}
+          busy={removalResult === "busy"}
+          error={
+            removalResult !== null && removalResult !== "busy"
+              ? removalResult
+              : null
+          }
           onSubmit={() => void remove()}
         >
           <p className="text-sm text-muted-foreground">
-            The copy ticketd keeps of {removing.name} is deleted. Tickets it
+            The copy ticketd keeps of {confirmation.name} is deleted. Tickets it
             brought in stay.
           </p>
         </DialogShell>
