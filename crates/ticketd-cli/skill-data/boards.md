@@ -46,9 +46,13 @@ text.
 - Leave out `--x` and `--y` and the note takes free space. Do this unless the
   person asks for a place; it never lands on another note.
 - To rewrite a note, read it first and send the body you read as `--was` or
-  `--was-file`. If the person changed it meanwhile, nothing is written: read it
-  again and redo your edit on the new text, or add your version as a new note
-  beside theirs and say so.
+  `--was-file`; a rewrite without it is refused. If the note changed meanwhile,
+  it is left as it is and your text becomes a new note beside it, joined by a
+  line. The output then names the new note and has a `notice`: tell the person,
+  and do not rewrite their note again unless they ask. A repeat makes no second
+  note. In a Chat, "Added 1 note beside yours" shows under your reply.
+- In a Chat, the reply also shows what you added or rewrote. The person can open
+  the notes from it, and put a rewritten note back with Restore.
 - Keep what the person wrote. Do not move, rewrite or trash their notes unless
   they ask.
 - Trash is the only removal, and `restore` undoes it. A board in Trash is

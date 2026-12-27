@@ -877,12 +877,16 @@ fn with_gone(workspace: &Workspace, item: Item) -> Item {
         changes
             .iter()
             .map(|change| {
-                let trashed = match change {
+                let reference = match change {
                     ChatAgentChange::Status { reference, .. }
-                    | ChatAgentChange::Update { reference, .. } => workspace
-                        .show_ticket(reference)
-                        .map(|ticket| ticket.trashed),
+                    | ChatAgentChange::Update { reference, .. } => reference,
+                    // A note says where it went when it is asked for.
+                    ChatAgentChange::NotesAdded { .. }
+                    | ChatAgentChange::NotesRewritten { .. } => return None,
                 };
+                let trashed = workspace
+                    .show_ticket(reference)
+                    .map(|ticket| ticket.trashed);
                 match trashed {
                     Ok(true) => Some("trashed"),
                     Ok(false) => None,

@@ -6,13 +6,18 @@ use rusqlite::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{CHAT_AGENT_CHANGES_LIMIT, CHAT_AGENT_EXCERPT_LIMIT, ChatAgentChange, NOW, invalid};
+use super::{
+    CHAT_AGENT_CHANGES_LIMIT, CHAT_AGENT_EXCERPT_LIMIT, ChatAgentChange, NOW, RewrittenNote,
+    invalid,
+};
 use crate::Error;
+use crate::whiteboards::NoteWrite;
 
 const SUBMISSION_KEY: &str = "submission:";
 const START_KEY: &str = "turn-start:";
 const END_KEY: &str = "turn-end:";
 const CONTEXT_SILENT_LINK_KEY: &str = "context-silent-link:";
+const NOTE_WRITE_KEY: &str = "note-write:";
 pub(super) const FEED_HEADS: &str = "json_object(
     'history', COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'ticket_history'), 0),
     'activities', COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'activities'), 0),
@@ -344,6 +349,146 @@ pub(super) fn prepare_writer(
     Ok(())
 }
 
+/// Keep what the Chat's agent wrote on a board. Boards have no feed to read it
+/// back from, so it is kept as the boundaries are: a BLOB key and a JSON payload,
+/// in the order it happened.
+pub(crate) fn record_note_write(
+    connection: &Connection,
+    chat_id: &str,
+    write: &NoteWrite,
+) -> Result<(), Error> {
+    connection.execute(
+        "INSERT INTO chat_record_writes (chat_id, activity_id, history_number) VALUES (?1, ?2, ?3)",
+        params![
+            chat_id,
+            format!("{NOTE_WRITE_KEY}{}", uuid::Uuid::new_v4()).into_bytes(),
+            serde_json::to_string(write)?,
+        ],
+    )?;
+    Ok(())
+}
+
+/// What the Chat's agent did to notes during one Turn: after the Turn was asked
+/// for (or else after the one before it ended) and before it ended.
+fn note_changes(
+    connection: &Connection,
+    chat_id: &str,
+    turn_id: &str,
+) -> Result<Vec<ChatAgentChange>, Error> {
+    let mut statement = connection.prepare(
+        "WITH turn(upper) AS (
+             SELECT COALESCE(min(rowid), 9223372036854775807) FROM chat_record_writes
+             WHERE chat_id = ?1
+               AND activity_id IN (CAST('turn-end:' || ?2 AS BLOB),
+                                   CAST('turn-end-unavailable:' || ?2 AS BLOB))
+         ), since(lower) AS (
+             SELECT COALESCE(
+                 (SELECT min(w.rowid) FROM chat_submission_attempts a
+                  JOIN chat_record_writes w
+                    ON w.activity_id = CAST(?3 || a.id AS BLOB) AND w.chat_id = a.chat_id
+                  WHERE a.chat_id = ?1 AND a.turn_id = ?2 AND a.intent <> 'steer'),
+                 (SELECT max(rowid) FROM chat_record_writes, turn
+                  WHERE chat_id = ?1 AND rowid < upper
+                    AND CAST(activity_id AS TEXT) GLOB 'turn-end*'),
+                 0)
+         )
+         SELECT history_number FROM chat_record_writes, turn, since
+         WHERE chat_id = ?1 AND rowid > lower AND rowid <= upper
+           AND typeof(activity_id) = 'blob' AND CAST(activity_id AS TEXT) GLOB ?4 || '*'
+         ORDER BY rowid",
+    )?;
+    let writes = statement
+        .query_map(
+            params![chat_id, turn_id, SUBMISSION_KEY, NOTE_WRITE_KEY],
+            |row| row.get::<_, String>(0),
+        )?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(net_notes(
+        writes
+            .iter()
+            .map(|write| serde_json::from_str(write))
+            .collect::<Result<_, _>>()?,
+    ))
+}
+
+/// One line per board for what was added, and one for what was rewritten. A note
+/// added and then rewritten is only added; one rewritten twice goes back to how it
+/// was before the first.
+fn net_notes(writes: Vec<NoteWrite>) -> Vec<ChatAgentChange> {
+    let mut added: Vec<(String, String, bool)> = Vec::new();
+    let mut rewritten: Vec<(String, RewrittenNote)> = Vec::new();
+    for write in writes {
+        match write {
+            NoteWrite::Added {
+                board_id,
+                id,
+                beside,
+            } => added.push((board_id, id, beside)),
+            NoteWrite::Rewrote {
+                board_id,
+                id,
+                before,
+                after,
+                mark,
+            } => {
+                if added.iter().any(|(_, new, _)| *new == id) {
+                    continue;
+                }
+                match rewritten.iter_mut().find(|(_, note)| note.id == id) {
+                    Some((_, note)) => note.after = after,
+                    None => rewritten.push((
+                        board_id,
+                        RewrittenNote {
+                            id,
+                            before,
+                            after,
+                            mark,
+                        },
+                    )),
+                }
+            }
+        }
+    }
+    let mut changes: Vec<ChatAgentChange> = Vec::new();
+    for (board, id, is_beside) in added {
+        let line = changes.iter_mut().find_map(|change| match change {
+            ChatAgentChange::NotesAdded {
+                board_id,
+                note_ids,
+                beside,
+            } if *board_id == board && *beside == is_beside => Some(note_ids),
+            _ => None,
+        });
+        match line {
+            Some(ids) => ids.push(id),
+            None => changes.push(ChatAgentChange::NotesAdded {
+                board_id: board,
+                note_ids: vec![id],
+                beside: is_beside,
+            }),
+        }
+    }
+    for (board, note) in rewritten {
+        if note.before == note.after {
+            continue;
+        }
+        let line = changes.iter_mut().find_map(|change| match change {
+            ChatAgentChange::NotesRewritten { board_id, notes } if *board_id == board => {
+                Some(notes)
+            }
+            _ => None,
+        });
+        match line {
+            Some(notes) => notes.push(note),
+            None => changes.push(ChatAgentChange::NotesRewritten {
+                board_id: board,
+                notes: vec![note],
+            }),
+        }
+    }
+    changes
+}
+
 /// The invoking Chat and tool key on this connection, when prepared by the CLI.
 pub(super) fn writer(connection: &Connection) -> Result<Option<(String, Option<String>)>, Error> {
     let prepared: bool = connection.query_row(
@@ -554,7 +699,10 @@ pub(super) fn read_changes(
                 })
             },
         )?
-        .collect::<Result<_, _>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut changes = changes;
+    changes.extend(note_changes(connection, chat_id, turn_id)?);
+    changes.truncate(CHAT_AGENT_CHANGES_LIMIT);
     Ok(changes)
 }
 

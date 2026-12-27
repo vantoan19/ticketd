@@ -1,9 +1,11 @@
 //! Batched Whiteboard writes, as the CLI makes them.
-#![allow(clippy::unwrap_used)] // Setup that fails must fail the test.
+#![allow(clippy::unwrap_used, clippy::panic)] // Setup that fails must fail the test.
 
 use ticketd_core::{
-    BoardOperation, Error, InstructionMode, InstructionTopic, SCRATCHPAD_BOARD_ID, SyncKind,
-    Workspace, WriteRequest, WriteResult,
+    BoardOperation, BoardOperationResult, Chat, ChatAgentChange, ChatObservation,
+    ChatSubmissionIntent, ChatTurnState, Error, InstructionMode, InstructionTopic, NewChat,
+    NoteChange, NoteMark, RewrittenNote, SCRATCHPAD_BOARD_ID, SyncKind, Workspace, WriteRequest,
+    WriteResult,
 };
 
 use crate::support::sync_desks::Devices;
@@ -215,4 +217,271 @@ fn whiteboard_instructions_reach_the_other_desktop_in_a_format_of_their_own() {
         second.topic_instructions(topic).unwrap().unwrap().id,
         shared.id
     );
+}
+
+/// A Chat with a connection the command line writes for.
+fn chat(directory: &tempfile::TempDir, host: &mut Workspace) -> (Chat, Workspace) {
+    let chat = host
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: directory.path().display().to_string(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    let mut command = workspace(directory);
+    command.act_for_chat(&chat.id).unwrap();
+    (chat, command)
+}
+
+fn turn(host: &mut Workspace, chat: &Chat, id: &str, during: impl FnOnce()) {
+    let input = host.save_chat_input(None, &chat.id, id).unwrap();
+    let attempt = format!("attempt-{id}");
+    host.record_chat_submission(&chat.id, &input.id, &attempt, ChatSubmissionIntent::NewTurn)
+        .unwrap();
+    host.record_chat_observations(
+        &chat.id,
+        vec![
+            ChatObservation::TurnStarted {
+                turn_id: id.into(),
+                native_turn_id: None,
+                origin: None,
+            },
+            ChatObservation::SubmissionProcessing {
+                attempt_id: attempt,
+                turn_id: id.into(),
+            },
+        ],
+    )
+    .unwrap();
+    during();
+    host.record_chat_observations(
+        &chat.id,
+        vec![ChatObservation::TurnEnded {
+            turn_id: id.into(),
+            state: ChatTurnState::Completed,
+            detail: None,
+            problem: None,
+            problem_resets_at: None,
+            ending: None,
+        }],
+    )
+    .unwrap();
+}
+
+fn run(workspace: &mut Workspace, json: serde_json::Value) -> Vec<BoardOperationResult> {
+    match workspace
+        .write_from_cli(None, request(json, None))
+        .unwrap()
+    {
+        WriteResult::BoardBatch(results) => results,
+        other => panic!("not a board batch: {other:?}"),
+    }
+}
+
+#[test]
+fn a_rewrite_of_a_note_that_changed_goes_beside_it_once() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut person = workspace(&directory);
+    let note = person
+        .create_note_tagged("Ask for 300 sheets", vec!["paper".into()])
+        .unwrap();
+    let batch = serde_json::json!([
+        {"operation": "change", "note": note.id, "body": "Get a price", "was": "Ask for 200 sheets"},
+    ]);
+    let mut agent = workspace(&directory);
+    let request = || request(batch.clone(), Some("codex"));
+    let WriteResult::BoardBatch(results) = agent.write_from_cli(None, request()).unwrap() else {
+        panic!("not a board batch")
+    };
+    // Again, without a request ID: the note beside is found, not made twice.
+    agent.write_from_cli(None, request()).unwrap();
+
+    let notes = person.board_notes(SCRATCHPAD_BOARD_ID).unwrap();
+    let [mine, theirs] = notes.as_slice() else {
+        panic!("not two notes: {notes:?}")
+    };
+    assert_eq!((mine.body.as_str(), &mine.author), ("Ask for 300 sheets", &None));
+    assert_eq!(mine.connects, std::slice::from_ref(&theirs.id));
+    assert_eq!(
+        (theirs.body.as_str(), theirs.author.as_deref()),
+        ("Get a price", Some("codex"))
+    );
+    assert_eq!(theirs.tags, ["paper"]);
+    assert_eq!(results[0].notes[0].id, theirs.id);
+    let notice = results[0].notice.as_deref().unwrap();
+    assert!(notice.contains(&note.id) && notice.contains("beside"), "{notice}");
+}
+
+#[test]
+fn an_agent_says_what_it_rewrote_and_a_persons_edit_takes_its_name_off() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = workspace(&directory);
+    let note = host.create_note("Draft").unwrap();
+    let (chat, mut command) = chat(&directory, &mut host);
+    let change = |body: &str, was: Option<&str>| NoteChange {
+        id: note.id.clone(),
+        body: Some(body.into()),
+        was: was.map(str::to_owned),
+        ..Default::default()
+    };
+    // Every agent path: a command in a Chat cannot overwrite unread text.
+    assert!(command.change_notes(vec![change("Blind", None)]).is_err());
+    let written = command
+        .change_notes(vec![change("Sharper", Some("Draft"))])
+        .unwrap();
+    assert_eq!(written[0].author.as_deref(), Some("codex"));
+    assert_eq!(written[0].chat_id.as_deref(), Some(chat.id.as_str()));
+    // Stale through the same path goes beside.
+    let two = command
+        .change_notes(vec![change("Blunter", Some("Draft"))])
+        .unwrap();
+    assert_eq!((two[0].body.as_str(), two[1].body.as_str()), ("Sharper", "Blunter"));
+
+    // Moving it keeps the name; the person's words do not.
+    let moved = host
+        .change_notes(vec![NoteChange {
+            id: note.id.clone(),
+            x: Some(500),
+            ..Default::default()
+        }])
+        .unwrap();
+    assert_eq!(moved[0].author.as_deref(), Some("codex"));
+    let mine = host.change_notes(vec![change("My words", None)]).unwrap();
+    assert_eq!(mine[0].author, None);
+    assert_eq!(host.note_chats(&note.id).unwrap(), std::slice::from_ref(&chat.id));
+    // Undo gives the text back with its name.
+    let back = host
+        .change_notes(vec![NoteChange {
+            mark: Some(NoteMark {
+                author: Some("codex".into()),
+                chat_id: Some(chat.id.clone()),
+            }),
+            ..change("Sharper", Some("My words"))
+        }])
+        .unwrap();
+    assert_eq!(back[0].author.as_deref(), Some("codex"));
+}
+
+#[test]
+fn an_agents_rewrite_under_the_persons_editor_leaves_their_text_in_place() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = workspace(&directory);
+    let note = host.create_note("Draft").unwrap();
+    let mut agent = workspace(&directory);
+    run_as(&mut agent, "codex", serde_json::json!([
+        {"operation": "change", "note": note.id, "body": "Sharper", "was": "Draft"},
+    ]));
+    let saved = host
+        .change_notes(vec![NoteChange {
+            id: note.id.clone(),
+            body: Some("Mine".into()),
+            was: Some("Draft".into()),
+            keep_mine: true,
+            ..Default::default()
+        }])
+        .unwrap();
+    assert_eq!((saved[0].body.as_str(), &saved[0].author), ("Mine", &None));
+    assert_eq!(
+        (saved[1].body.as_str(), saved[1].author.as_deref()),
+        ("Sharper", Some("codex"))
+    );
+    assert_eq!(saved[0].connects, [saved[1].id.clone()]);
+}
+
+fn run_as(workspace: &mut Workspace, agent: &str, json: serde_json::Value) {
+    workspace
+        .write_from_cli(None, request(json, Some(agent)))
+        .unwrap();
+}
+
+#[test]
+fn a_turn_says_what_it_added_and_rewrote_on_each_board_after_a_restart() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = workspace(&directory);
+    let note = host.create_note("Long words").unwrap();
+    let edited = host.create_note("Moved on").unwrap();
+    let (chat, mut command) = chat(&directory, &mut host);
+    let mut ids = Vec::new();
+    turn(&mut host, &chat, "one", || {
+        let added = run(&mut command, serde_json::json!([
+            {"operation": "add", "board": SCRATCHPAD_BOARD_ID, "body": "A"},
+            {"operation": "add", "board": SCRATCHPAD_BOARD_ID, "body": "B"},
+        ]));
+        ids.extend(added.iter().map(|result| result.notes[0].id.clone()));
+        // Rewritten in the turn that added it: only added.
+        run(&mut command, serde_json::json!([
+            {"operation": "change", "note": ids[0], "body": "A again", "was": "A"},
+        ]));
+        for (body, was) in [("Short", "Long words"), ("Shorter", "Short")] {
+            run(&mut command, serde_json::json!([
+                {"operation": "change", "note": note.id, "body": body, "was": was},
+            ]));
+        }
+        let kept = run(&mut command, serde_json::json!([
+            {"operation": "change", "note": edited.id, "body": "Mine", "was": "Before"},
+        ]));
+        ids.push(kept[0].notes[0].id.clone());
+    });
+    turn(&mut host, &chat, "two", || {});
+    drop((host, command));
+
+    let reopened = workspace(&directory);
+    let added = |note_ids: &[String], beside| ChatAgentChange::NotesAdded {
+        board_id: SCRATCHPAD_BOARD_ID.into(),
+        note_ids: note_ids.to_vec(),
+        beside,
+    };
+    assert_eq!(
+        reopened.chat_turn_agent_changes(&chat.id, "one").unwrap(),
+        [
+            added(&ids[..2], false),
+            added(&ids[2..], true),
+            ChatAgentChange::NotesRewritten {
+                board_id: SCRATCHPAD_BOARD_ID.into(),
+                notes: vec![RewrittenNote {
+                    id: note.id.clone(),
+                    before: "Long words".into(),
+                    after: "Shorter".into(),
+                    mark: NoteMark::default(),
+                }],
+            },
+        ]
+    );
+    assert_eq!(reopened.chat_turn_agent_changes(&chat.id, "two").unwrap(), []);
+}
+
+#[test]
+fn a_notes_name_reaches_the_other_desktop_and_leaves_it_when_the_person_writes() {
+    let mut devices = Devices::new(&["Desk A", "Desk B"]);
+    let note = devices.workspaces[0].create_note("Draft").unwrap();
+    run_as(&mut devices.workspaces[0], "codex", serde_json::json!([
+        {"operation": "change", "note": note.id, "body": "Sharper", "was": "Draft"},
+    ]));
+    let both = |devices: &mut Devices| {
+        for device in [0, 1, 0, 1] {
+            devices.sync(device);
+        }
+        devices.workspaces[1].note(&note.id).unwrap().author
+    };
+    assert_eq!(both(&mut devices).as_deref(), Some("codex"));
+    let directory = tempfile::tempdir().unwrap();
+    let backup = directory.path().join("backup.ticketd");
+    devices.workspaces[1].backup(&backup).unwrap();
+    let restored = directory.path().join("restored.sqlite");
+    Workspace::restore(&restored, &backup).unwrap();
+    let kept = Workspace::open(&restored).unwrap().note(&note.id).unwrap();
+    assert_eq!(kept.author.as_deref(), Some("codex"));
+    devices.workspaces[0]
+        .change_notes(vec![NoteChange {
+            id: note.id.clone(),
+            body: Some("Mine".into()),
+            ..Default::default()
+        }])
+        .unwrap();
+    assert_eq!(both(&mut devices), None);
 }

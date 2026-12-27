@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::whiteboard_trash::writable;
-use crate::whiteboards::{attribute, read_note};
+use crate::whiteboards::{Writer, apply, attribute, read_note};
 use crate::{Error, MoveTarget, NewNote, Note, NoteChange, Place, Workspace};
 
 /// One change. Where an operation takes a board, note or group ID, `$name`
@@ -119,6 +119,9 @@ pub struct BoardOperationResult {
     pub group: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<WrittenNote>,
+    /// Something the agent should pass on: its rewrite went beside the note.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
 }
 
 impl From<Vec<Note>> for BoardOperationResult {
@@ -172,13 +175,6 @@ impl Names {
     }
 }
 
-/// Who a write is for when it is not the person: the agent named, else the
-/// Harness of the Chat the command line runs in.
-struct Author {
-    name: Option<String>,
-    chat_id: Option<String>,
-}
-
 impl Workspace {
     /// Apply up to 100 operations, all or none.
     pub fn apply_board_operations(
@@ -194,13 +190,14 @@ impl Workspace {
                 "supply 1 to 100 operations totaling at most 1 MiB".into(),
             ));
         }
-        let author = Author {
-            name: match crate::history::clean_agent(agent) {
-                Some(name) => Some(name.to_owned()),
-                None => crate::chats::origin_chat(&self.connection)?.map(|chat| chat.0),
-            },
-            chat_id: crate::chats::writer_chat(&self.connection)?,
+        // Who the write is for when it is not the person: the agent named, else the
+        // Harness of the Chat the command line runs in.
+        let harness = match crate::history::clean_agent(agent) {
+            Some(name) => Some(name.to_owned()),
+            None => crate::chats::origin_chat(&self.connection)?.map(|chat| chat.0),
         };
+        let chat_id = crate::chats::writer_chat(&self.connection)?;
+        let writer = harness.map(|harness| Writer { harness, chat_id });
         self.in_write_scope(|workspace| {
             let mut names = Names::default();
             operations
@@ -208,7 +205,7 @@ impl Workspace {
                 .enumerate()
                 .map(|(index, operation)| {
                     workspace
-                        .apply_board_operation(operation, &author, &mut names)
+                        .apply_board_operation(operation, writer.as_ref(), &mut names)
                         .map_err(|source| Error::BatchOperation {
                             index,
                             source: Box::new(source),
@@ -221,7 +218,7 @@ impl Workspace {
     fn apply_board_operation(
         &mut self,
         operation: BoardOperation,
-        author: &Author,
+        writer: Option<&Writer>,
         names: &mut Names,
     ) -> Result<BoardOperationResult, Error> {
         Ok(match operation {
@@ -282,8 +279,9 @@ impl Workspace {
                         ..Default::default()
                     }])?;
                 }
-                if let Some(agent) = &author.name {
-                    attribute(&self.connection, &note.id, agent, author.chat_id.as_deref())?;
+                if let Some(writer) = writer {
+                    let chat = writer.chat_id.as_deref();
+                    attribute(&self.connection, &note.id, &writer.harness, chat)?;
                 }
                 names.keep(name, &note.id)?;
                 vec![note].into()
@@ -304,20 +302,19 @@ impl Workspace {
                 if let Some(group) = group.as_deref().filter(|group| !group.is_empty()) {
                     known_group(&self.connection, &before.board_id, group)?;
                 }
-                // A file ends with a newline a stored note does not have.
-                let was = was.map(|was| was.trim_end().to_owned());
-                let changed = self
-                    .change_notes(vec![NoteChange {
-                        id: id.clone(),
-                        body,
-                        was,
-                        x,
-                        y,
-                        width,
-                        color,
-                        group,
-                    }])
-                    .map_err(|error| match error {
+                let change = NoteChange {
+                    id: id.clone(),
+                    body,
+                    was,
+                    x,
+                    y,
+                    width,
+                    color,
+                    group,
+                    ..Default::default()
+                };
+                let changed = apply(&self.connection, &change, writer).map_err(|error| {
+                    match error {
                         Error::NoteChanged => Error::BatchNamed {
                             message: format!(
                                 "this note changed since the text the edit was based on. Read it \
@@ -327,14 +324,19 @@ impl Workspace {
                             source: Box::new(Error::NoteChanged),
                         },
                         other => other,
-                    })?;
-                // The name says who wrote the text, so only a rewrite takes it.
-                if let Some(agent) = &author.name
-                    && changed.iter().any(|note| note.body != before.body)
-                {
-                    attribute(&self.connection, &id, agent, author.chat_id.as_deref())?;
+                    }
+                })?;
+                match changed.beside {
+                    Some(beside) => BoardOperationResult {
+                        notice: Some(format!(
+                            "Note {id} changed since the text you read, so it was left as it is. \
+                             Your version is the new note beside it, joined by a line. Tell the \
+                             person."
+                        )),
+                        ..vec![beside].into()
+                    },
+                    None => vec![changed.note].into(),
                 }
-                changed.into()
             }
             BoardOperation::Tag { notes, add, remove } => {
                 let ids = names.all(&notes)?;

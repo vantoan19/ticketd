@@ -143,7 +143,8 @@ pub enum BoardCommand {
         /// Replace the Markdown with a file's contents (- reads stdin)
         #[arg(long)]
         body_file: Option<String>,
-        /// The text the edit was based on: refused if the note says otherwise now
+        /// The text the edit was based on; required from an agent. If the note says
+        /// otherwise now, an agent's text goes beside it and a person's is refused
         #[arg(long, conflicts_with = "was_file", allow_hyphen_values = true)]
         was: Option<String>,
         /// Read --was from a file
@@ -556,6 +557,7 @@ fn single(
     for result in results {
         all.board = result.board.or(all.board);
         all.group = result.group.or(all.group);
+        all.notice = result.notice.or(all.notice);
         all.notes.extend(result.notes);
     }
     Ok(serde_json::to_string(&all)?)

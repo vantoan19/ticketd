@@ -261,6 +261,39 @@ pub struct NoteChange {
     /// A group of its board to be in; empty takes it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    /// Who the text is by, as it was: Undo and Restore give an earlier text back
+    /// with its name. A person's new text otherwise takes the name off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<NoteMark>,
+    /// For the person's own editor: if an agent rewrote the note meanwhile, this
+    /// text takes its place and the agent's goes beside it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_mine: bool,
+}
+
+/// Who wrote a note's text: nobody named means the person.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteMark {
+    pub author: Option<String>,
+    pub chat_id: Option<String>,
+}
+
+/// An agent making a write, with the Chat it runs in when there is one.
+pub(crate) struct Writer {
+    pub harness: String,
+    pub chat_id: Option<String>,
+}
+
+/// The agent behind a write on this connection: a command run in a Chat.
+pub(crate) fn chat_writer(c: &Connection) -> Result<Option<Writer>, Error> {
+    let Some((harness, ..)) = crate::chats::origin_chat(c)? else {
+        return Ok(None);
+    };
+    Ok(Some(Writer {
+        harness,
+        chat_id: crate::chats::writer_chat(c)?,
+    }))
 }
 
 /// A named board as its card in the gallery shows it.
@@ -408,6 +441,15 @@ pub(crate) fn attribute(
     author: &str,
     chat_id: Option<&str>,
 ) -> Result<(), Error> {
+    set_mark(c, id, Some(author), chat_id)
+}
+
+fn set_mark(
+    c: &Connection,
+    id: &str,
+    author: Option<&str>,
+    chat_id: Option<&str>,
+) -> Result<(), Error> {
     c.execute(
         "UPDATE notes SET author = ?2 WHERE id = ?1",
         params![id, author],
@@ -421,6 +463,67 @@ pub(crate) fn attribute(
         None => c.execute("DELETE FROM note_chat_origins WHERE note_id = ?1", [id])?,
     };
     Ok(())
+}
+
+/// What an agent did to a note, kept for its Chat's receipt.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) enum NoteWrite {
+    Added {
+        board_id: String,
+        id: String,
+        beside: bool,
+    },
+    Rewrote {
+        board_id: String,
+        id: String,
+        before: String,
+        after: String,
+        mark: NoteMark,
+    },
+}
+
+/// `body` as a new note next to `note`, joined to it by a line. A retry finds the
+/// one it made. `chat_id` is the Chat whose receipt says so.
+fn put_beside(
+    tx: &Connection,
+    note: &Note,
+    body: &str,
+    mark: &NoteMark,
+    chat_id: Option<&str>,
+) -> Result<Note, Error> {
+    for id in &note.connects {
+        match read_note(tx, id) {
+            Ok(made) if made.body == body && made.author == mark.author => return Ok(made),
+            Ok(_) | Err(Error::NoteNotFound(_)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    let notes = read_notes(tx, &note.board_id)?;
+    let taken = taken_on(tx, &note.board_id, &notes)?;
+    let height = estimated_height(body, NOTE_WIDTH) + tags_height(&note.tags);
+    let (x, y) = spot(&taken, (NOTE_WIDTH, height), Some((note.x, note.y)), None);
+    let made = insert(
+        tx,
+        &note.board_id,
+        body,
+        (x, y, NOTE_WIDTH),
+        None,
+        (&note.tags, Some(&note.id)),
+    )?;
+    set_mark(tx, &made.id, mark.author.as_deref(), mark.chat_id.as_deref())?;
+    crate::whiteboard_arrangement::set_connector(tx, &note.id, &made.id, true)?;
+    if let Some(chat_id) = chat_id {
+        crate::chats::record_note_write(
+            tx,
+            chat_id,
+            &NoteWrite::Added {
+                board_id: note.board_id.clone(),
+                id: made.id.clone(),
+                beside: true,
+            },
+        )?;
+    }
+    read_note(tx, &made.id)
 }
 
 /// Note when a person last wrote or arranged a note.
@@ -736,24 +839,39 @@ impl Workspace {
                 Some(from) => attribute(tx, &added.id, &from.author, Some(&from.chat_id))?,
                 // A command run in a Chat is its agent's, whatever it says.
                 None => {
-                    let Some((harness, ..)) = crate::chats::origin_chat(tx)? else {
+                    let Some(writer) = chat_writer(tx)? else {
                         return Ok(added);
                     };
-                    let chat = crate::chats::writer_chat(tx)?;
-                    attribute(tx, &added.id, &harness, chat.as_deref())?;
+                    attribute(tx, &added.id, &writer.harness, writer.chat_id.as_deref())?;
+                    if let Some(chat_id) = &writer.chat_id {
+                        crate::chats::record_note_write(
+                            tx,
+                            chat_id,
+                            &NoteWrite::Added {
+                                board_id: added.board_id.clone(),
+                                id: added.id.clone(),
+                                beside: false,
+                            },
+                        )?;
+                    }
                 }
             }
             read_note(tx, &added.id)
         })
     }
 
-    /// Change the text, place, width or color of notes, all or none.
+    /// Change the text, place, width or color of notes, all or none. A note put
+    /// beside another follows it in what comes back.
     pub fn change_notes(&mut self, changes: Vec<NoteChange>) -> Result<Vec<Note>, Error> {
         write_scope::run(&self.connection, |tx| {
-            changes
-                .iter()
-                .map(|change| apply(tx, change))
-                .collect::<Result<_, _>>()
+            let writer = chat_writer(tx)?;
+            let mut notes = Vec::new();
+            for change in &changes {
+                let changed = apply(tx, change, writer.as_ref())?;
+                notes.push(changed.note);
+                notes.extend(changed.beside);
+            }
+            Ok(notes)
         })
     }
 
@@ -958,13 +1076,58 @@ fn insert(
     read_note(tx, &id)
 }
 
-fn apply(tx: &Connection, change: &NoteChange) -> Result<Note, Error> {
+/// A change as it was made.
+pub(crate) struct Changed {
+    pub note: Note,
+    /// The text that did not replace the note's, as a new note next to it.
+    pub beside: Option<Note>,
+}
+
+/// One change of a note. An agent says which text it rewrote (`was`), and when
+/// the note says something else by now, its words go beside it.
+pub(crate) fn apply(
+    tx: &Connection,
+    change: &NoteChange,
+    writer: Option<&Writer>,
+) -> Result<Changed, Error> {
     let note = read_note(tx, &change.id)?;
     writable(tx, &note.board_id)?;
-    if change.was.as_ref().is_some_and(|was| *was != note.body) {
-        return Err(Error::NoteChanged);
+    let mut body = change.body.as_deref().map(written).transpose()?;
+    if writer.is_some() && body.is_some() && change.was.is_none() {
+        return Err(Error::InvalidBatch(format!(
+            "read note {} first and send the body you read as `was` (--was-file)",
+            note.id
+        )));
     }
-    let body = change.body.as_deref().map(written).transpose()?;
+    let stale = change
+        .was
+        .as_deref()
+        .is_some_and(|was| was.trim_end() != note.body);
+    let mut beside = None;
+    if stale {
+        match (writer, body) {
+            (Some(writer), Some(new)) => {
+                if new != note.body {
+                    let mark = NoteMark {
+                        author: Some(writer.harness.clone()),
+                        chat_id: writer.chat_id.clone(),
+                    };
+                    beside = Some(put_beside(tx, &note, new, &mark, writer.chat_id.as_deref())?);
+                }
+                body = None;
+            }
+            // The person's editor: their words stay here, the agent's go beside.
+            (None, Some(_)) if change.keep_mine && note.author.is_some() => {
+                let theirs = NoteMark {
+                    author: note.author.clone(),
+                    chat_id: note.chat_id.clone(),
+                };
+                beside = Some(put_beside(tx, &note, &note.body, &theirs, None)?);
+            }
+            _ => return Err(Error::NoteChanged),
+        }
+    }
+    let rewrite = body.filter(|body| *body != note.body);
     let color = match change.color.as_deref() {
         None => note.color.as_deref(),
         Some("") => None,
@@ -980,6 +1143,36 @@ fn apply(tx: &Connection, change: &NoteChange) -> Result<Note, Error> {
             "UPDATE notes SET group_id = NULLIF(?2, '') WHERE id = ?1",
             params![note.id, group],
         )?;
+    }
+    // The name says who wrote the text, so only new text changes it. The person's
+    // edit takes it off; the Chat it came from stays in the note's menu.
+    match (writer, rewrite) {
+        (Some(writer), Some(after)) => {
+            attribute(tx, &note.id, &writer.harness, writer.chat_id.as_deref())?;
+            if let Some(chat_id) = &writer.chat_id {
+                crate::chats::record_note_write(
+                    tx,
+                    chat_id,
+                    &NoteWrite::Rewrote {
+                        board_id: note.board_id.clone(),
+                        id: note.id.clone(),
+                        before: note.body.clone(),
+                        after: after.to_owned(),
+                        mark: NoteMark {
+                            author: note.author.clone(),
+                            chat_id: note.chat_id.clone(),
+                        },
+                    },
+                )?;
+            }
+        }
+        (None, Some(_)) => match &change.mark {
+            Some(mark) => set_mark(tx, &note.id, mark.author.as_deref(), mark.chat_id.as_deref())?,
+            None => {
+                tx.execute("UPDATE notes SET author = NULL WHERE id = ?1", [&note.id])?;
+            }
+        },
+        _ => {}
     }
     tx.execute(
         "UPDATE notes SET body = ?2, x = ?3, y = ?4, width = ?5, color = ?6,
@@ -997,7 +1190,10 @@ fn apply(tx: &Connection, change: &NoteChange) -> Result<Note, Error> {
     if let Some(body) = body {
         embedded_attachments::index(tx, &note.id, body)?;
     }
-    read_note(tx, &note.id)
+    Ok(Changed {
+        note: read_note(tx, &note.id)?,
+        beside,
+    })
 }
 
 #[cfg(test)]

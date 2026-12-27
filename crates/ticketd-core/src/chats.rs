@@ -211,7 +211,7 @@ pub use files::{
     ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind, ChatFilePatch,
     ChatPatch,
 };
-pub(crate) use receipt::register_receipt_timestamp;
+pub(crate) use receipt::{record_note_write, register_receipt_timestamp};
 
 /// The harness and actual folder of the Chat writing through this connection.
 /// The Chat this connection writes for, when the CLI prepared one.
@@ -1276,6 +1276,28 @@ pub enum ChatAgentChange {
     },
     /// An Activity posted on a ticket.
     Update { reference: String, excerpt: String },
+    /// Notes added to one board; `beside`: next to notes the person had changed.
+    NotesAdded {
+        board_id: String,
+        note_ids: Vec<String>,
+        beside: bool,
+    },
+    /// Notes of one board rewritten in place, each with the text it had.
+    NotesRewritten {
+        board_id: String,
+        notes: Vec<RewrittenNote>,
+    },
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+/// A note's text before and after the agent's rewrite, for Restore.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RewrittenNote {
+    pub id: String,
+    pub before: String,
+    pub after: String,
+    /// Who the earlier text was by.
+    pub mark: crate::NoteMark,
 }
 
 /// Something the host observed that belongs to no other record: a harness warning, a

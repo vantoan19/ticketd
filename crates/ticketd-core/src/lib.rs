@@ -133,7 +133,7 @@ pub use whiteboard_find::{
 };
 pub use whiteboard_trash::Trashed;
 pub use whiteboards::{
-    Board, BoardPreview, NOTE_WIDTH, NewNote, Note, NoteChange, NoteSource, Place, PreviewNote,
+    Board, BoardPreview, NOTE_WIDTH, NewNote, Note, NoteChange, NoteMark, NoteSource, Place, PreviewNote,
     SCRATCHPAD_BOARD_ID,
 };
 mod duplicates;
@@ -380,7 +380,7 @@ pub use chats::{
     AGENT_CHANGES_RECORD_NAME, AppliedChatObservations, BACKGROUND_TASK_OUTPUT_LIMIT,
     BACKGROUND_TASK_TEXT_LIMIT, BackgroundTaskKind, BackgroundTaskState, BackgroundTaskStopper,
     CHAT_AGENT_CHANGES_LIMIT, CHAT_CHANGE_TAIL, CHAT_EFFECTIVE_SETTINGS_LIMIT, CHAT_ID_VARIABLE,
-    CHAT_NOTICE_LIMIT, CHAT_RESET_TIME_MAX, CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAgentChange,
+    CHAT_NOTICE_LIMIT, CHAT_RESET_TIME_MAX, CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAgentChange, RewrittenNote,
     ChatAttachment, ChatAttachmentContent, ChatAttachmentPreview, ChatBackgroundTask,
     ChatBackgroundTaskRuns, ChatBranchTarget, ChatCatchUp, ChatChange, ChatContextRecord,
     ChatCreationReplay, ChatDelivery, ChatDeliveryDecision, ChatDiffHunk, ChatDiffLine,
