@@ -17,11 +17,14 @@ const recordKindSchema = z.enum([
   "plan",
   "project",
   "automation_agent",
+  "agent_memory",
   "automation",
   "ticket_tag_layout",
   "ticket_tag_appearance",
   "attachment_tags",
+  "artifact",
   "record_origin",
+  "discussion",
 ]);
 export type RecordKind = z.infer<typeof recordKindSchema>;
 export type VersionedKind = "ticket" | "document";
@@ -61,7 +64,18 @@ const conflictSchema = conflictSummarySchema.extend({
       /** The Activity or Implementation evidence the field is inside, if any. */
       section: z
         .object({
-          kind: z.enum(["activity", "evidence", "plan_event"]),
+          kind: z.enum([
+            "activity",
+            "evidence",
+            "plan_event",
+            "artifact_version",
+            "artifact_choice",
+            "artifact_acceptance",
+            "artifact_grouping",
+            "artifact_release",
+            "comment",
+            "outcome",
+          ]),
           /** When the Activity was reported. */
           reported_at: z.string().nullable(),
           /** What the Implementation evidence is named. */
@@ -248,10 +262,9 @@ export const syncReview = {
   },
   /** Availability of the named managed Attachments; ids it does not know are left out. */
   async availability(ids: string[]): Promise<Availability[]> {
-    return known(
-      availabilitySchema,
-      await structured(invoke("attachment_availability", { ids })),
-    );
+    return z
+      .array(availabilitySchema)
+      .parse(await structured(invoke("attachment_availability", { ids })));
   },
   /** Starts downloading the file's bytes; progress shows through `availability`. */
   async download(id: string): Promise<void> {

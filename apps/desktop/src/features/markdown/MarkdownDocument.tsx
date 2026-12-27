@@ -26,16 +26,33 @@ import ReactMarkdown, {
 import remarkGfm from "remark-gfm";
 import type { Position } from "unist";
 import type { Pluggable } from "unified";
-import { blockRanges, type MarkdownBlockRange } from "./block-ranges";
 import {
+  blockRanges,
+  changedMarks,
+  type MarkdownBlockRange,
+} from "./block-ranges";
+import {
+  ArtifactNavigation,
   DocumentNavigation,
   PlanNavigation,
 } from "@/features/documents/navigation";
 import { documents } from "@/features/documents/api";
-import { workspaceClient } from "@/lib/api/workspace";
+import {
+  isHttpWebUrl,
+  useWebLinkNavigation,
+} from "@/features/tabs/web-link-routing";
+import {
+  isPromoteClick,
+  type RecordClickOptions,
+} from "@/features/tabs/record-tab-navigation";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { writeClipboard } from "@/lib/clipboard";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { RecordLink } from "@/components/ui/record-link";
+import {
+  ExternalLinkMenu,
+  RecordChipMenu,
+} from "@/components/ui/record-link-menu";
 import { SyntaxCode } from "./SyntaxCode";
 import { codeLanguageLabel } from "./code-language";
 import { boldOnly } from "./bold-only";
@@ -48,16 +65,11 @@ import { attachmentOrder, type PlaceMentions } from "./attachment-order";
 import { AttachmentPlace } from "@/features/attachments/attachment-place";
 import { CopyButton } from "@/components/ui/copy-button";
 import {
-  AlertCircle,
-  AlertTriangle,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Info,
-  Lightbulb,
-  type LucideIcon,
-} from "lucide-react";
+  DesktopIcon,
+  type DesktopIconName,
+} from "@/components/ui/desktop-icon";
 import { AttachmentImage as InlineAttachmentImage } from "./InlineImage";
+import { InlineImageLink } from "./inline-image-link";
 import { BlockHeader } from "./BlockHeader";
 import { FileIcon } from "@/features/attachments/AttachmentThumbnail";
 import { extensionLabel, fileType } from "@/features/attachments/file-words";
@@ -191,12 +203,15 @@ const TitledCallouts = createContext(false);
 
 type CalloutKind = "note" | "tip" | "important" | "warning" | "caution";
 
-const CALLOUT_META: Record<CalloutKind, { label: string; icon: LucideIcon }> = {
-  note: { label: "Note", icon: Info },
-  tip: { label: "Tip", icon: Lightbulb },
-  important: { label: "Important", icon: AlertCircle },
-  warning: { label: "Warning", icon: AlertTriangle },
-  caution: { label: "Caution", icon: AlertCircle },
+const CALLOUT_META: Record<
+  CalloutKind,
+  { label: string; icon: DesktopIconName }
+> = {
+  note: { label: "Note", icon: "Info" },
+  tip: { label: "Tip", icon: "Lightbulb" },
+  important: { label: "Important", icon: "AlertCircle" },
+  warning: { label: "Warning", icon: "TriangleAlert" },
+  caution: { label: "Caution", icon: "AlertCircle" },
 };
 
 function parseCalloutChildren(
@@ -362,6 +377,8 @@ type RenderTicketCard = (
 const TicketCardOptions = createContext<{
   enabled: boolean;
   render?: RenderTicketCard | undefined;
+  /** A `ticketd://artifact/` link standing alone; `link` draws where no card can. */
+  artifact?: ((uri: string, link: ReactNode) => ReactNode) | undefined;
 }>({ enabled: false });
 
 const VisualActions = createContext<{
@@ -522,9 +539,11 @@ function groupProofBlocks() {
 }
 
 const TICKET_LINK_PREFIX = "ticketd://ticket/";
+const ARTIFACT_LINK_PREFIX = "ticketd://artifact/";
 
 function extractStandaloneTicketLinks(
   node: ExtraProps["node"],
+  prefix: string = TICKET_LINK_PREFIX,
 ): Array<{ reference: string; label: string | undefined }> | null {
   if (!node) return null;
   const links: Array<{ reference: string; label: string | undefined }> = [];
@@ -538,11 +557,11 @@ function extractStandaloneTicketLinks(
     if (
       child.type !== "element" ||
       typeof href !== "string" ||
-      !href.startsWith(TICKET_LINK_PREFIX)
+      !href.startsWith(prefix)
     ) {
       return null;
     }
-    const reference = href.slice(TICKET_LINK_PREFIX.length);
+    const reference = href.slice(prefix.length);
     if (!reference) return null;
     const label = hastText(child as unknown as HastNode).trim();
     links.push({
@@ -679,7 +698,8 @@ function BlockRange({ node, children }: ExtraProps & { children?: ReactNode }) {
     : children;
 }
 const TicketNavigation = createContext<{
-  select: ((reference: string) => void) | undefined;
+  select:
+    ((reference: string, options?: RecordClickOptions) => void) | undefined;
   revision: number | undefined;
 }>({ select: undefined, revision: undefined });
 
@@ -709,17 +729,45 @@ function TrashedMark({
   return trashed ? <> (Trash)</> : null;
 }
 
-function DocumentLink({
-  href,
-  children,
-  node,
-}: {
+function hasLinkedAttachmentImage(node: ExtraProps["node"]): boolean {
+  if (!node) return false;
+  if (node.tagName === "img") {
+    const source = node.properties.src;
+    return (
+      typeof source === "string" && source.startsWith("ticketd://attachment/")
+    );
+  }
+  return node.children.some(
+    (child) => child.type === "element" && hasLinkedAttachmentImage(child),
+  );
+}
+
+type DocumentLinkProps = {
   href?: string | undefined;
   children?: React.ReactNode;
-} & ExtraProps) {
+} & ExtraProps;
+
+function DocumentLink(props: DocumentLinkProps) {
+  const [notices, setNotices] = useState<HTMLSpanElement | null>(null);
+  if (!props.href || !hasLinkedAttachmentImage(props.node)) {
+    return <MarkdownLink {...props} />;
+  }
+  return (
+    <>
+      <InlineImageLink value={notices}>
+        <MarkdownLink {...props} />
+      </InlineImageLink>
+      <span ref={setNotices} />
+    </>
+  );
+}
+
+function MarkdownLink({ href, children, node }: DocumentLinkProps) {
   const { select, revision } = useContext(TicketNavigation);
   const openDocument = useContext(DocumentNavigation);
   const openPlan = useContext(PlanNavigation);
+  const openArtifact = useContext(ArtifactNavigation);
+  const { requestChat } = useChatRequests();
   const replacement = useContext(AttachmentReplacement);
   const glyph = useContext(AttachmentCards);
   if (href?.startsWith("ticketd://attachment/"))
@@ -732,10 +780,42 @@ function DocumentLink({
         {children}
       </AttachmentLink>
     );
+  if (href?.startsWith("ticketd://chat/")) {
+    const id = href.slice("ticketd://chat/".length);
+    return (
+      <RecordLink
+        onClick={() =>
+          requestChat({ kind: "open", chatId: id, retention: "active" })
+        }
+      >
+        {children}
+      </RecordLink>
+    );
+  }
   if (href?.startsWith("ticketd://plan/")) {
     const id = href.slice("ticketd://plan/".length);
+    const label = nodeText(children).trim();
     return openPlan ? (
-      <RecordLink onClick={() => openPlan(id)}>{children}</RecordLink>
+      <RecordChipMenu
+        label="Plan link actions"
+        markdown={`[${label}](${href})`}
+        onOpen={() => openPlan(id)}
+      >
+        <RecordLink
+          onClick={(event) => {
+            if (isPromoteClick(event)) {
+              openPlan(id, {
+                promote: true,
+                ...(label && { title: label }),
+              });
+            } else {
+              openPlan(id);
+            }
+          }}
+        >
+          {children}
+        </RecordLink>
+      </RecordChipMenu>
     ) : (
       <>{children}</>
     );
@@ -743,14 +823,32 @@ function DocumentLink({
   if (href?.startsWith("ticketd://document/")) {
     const id = href.slice("ticketd://document/".length);
     return openDocument ? (
-      <RecordLink onClick={() => openDocument(id)}>
-        {children}
-        <TrashedMark id={id} revision={revision} />
-      </RecordLink>
+      <RecordChipMenu
+        label="Document link actions"
+        markdown={`[${nodeText(children)}](${href})`}
+        onOpen={() => openDocument(id)}
+      >
+        <RecordLink onClick={() => openDocument(id)}>
+          {children}
+          <TrashedMark id={id} revision={revision} />
+        </RecordLink>
+      </RecordChipMenu>
     ) : (
       <>{children}</>
     );
   }
+  if (href?.startsWith("ticketd://artifact/"))
+    return openArtifact ? (
+      <RecordChipMenu
+        label="Artifact link actions"
+        markdown={`[${nodeText(children)}](${href})`}
+        onOpen={() => openArtifact(href)}
+      >
+        <RecordLink onClick={() => openArtifact(href)}>{children}</RecordLink>
+      </RecordChipMenu>
+    ) : (
+      <>{children}</>
+    );
   if (href?.startsWith("ticketd://ticket/"))
     return select ? (
       <TicketReference
@@ -773,6 +871,15 @@ function DocumentLink({
   );
 }
 
+/** The plain text of rendered link children, for a Markdown link copied from them. */
+function nodeText(node: ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(nodeText).join("");
+  if (isValidElement<{ children?: ReactNode }>(node))
+    return nodeText(node.props.children);
+  return "";
+}
+
 /** The host a link points at, for "Couldn't open example.com". */
 function linkHost(href: string): string {
   try {
@@ -784,8 +891,9 @@ function linkHost(href: string): string {
 
 /**
  * A link in Markdown, including text written at a source such as GitHub. The app
- * window never navigates: an https link opens in the default browser, and any
- * other address does nothing, so a link in someone else's text cannot replace the app.
+ * window never navigates: http/https links route through the web link policy
+ * (in-app Browser tab, system browser, or link-choice popover), and any other
+ * address does nothing, so a link in someone else's text cannot replace the app.
  */
 function ExternalLink({
   href,
@@ -797,30 +905,55 @@ function ExternalLink({
   // A failure is an outcome, not part of the text: it goes to the pane's
   // status line instead of being inserted after the link (detA MK, P8).
   const statusLine = useStatusLine();
-  return (
+  const webLink = useWebLinkNavigation();
+  const isWeb = isHttpWebUrl(href);
+  const reportFailure = () => {
+    statusLine.show({
+      tone: "error",
+      message: `Couldn't open ${linkHost(href)}`,
+      action: {
+        label: "Copy link",
+        run: async () => {
+          const failure = await writeClipboard(href);
+          if (failure !== null) throw new Error(failure);
+        },
+      },
+    });
+  };
+  const link = (
     <a
       href={href}
       rel="noreferrer"
       onClick={(event) => {
+        if (event.defaultPrevented) return;
         event.preventDefault();
-        if (!href.startsWith("https://")) return;
-        workspaceClient.openLink(href).catch(() =>
-          statusLine.show({
-            tone: "error",
-            message: `Couldn't open ${linkHost(href)}`,
-            action: {
-              label: "Copy link",
-              run: async () => {
-                const failure = await writeClipboard(href);
-                if (failure !== null) throw new Error(failure);
-              },
-            },
-          }),
-        );
+        if (!isWeb) return;
+        webLink.openWebLink(href, { event, onError: reportFailure });
       }}
     >
       {children}
     </a>
+  );
+  // A link that cannot open (not http/https) has no menu either.
+  if (!isWeb) return link;
+  if (webLink.canOpenInApp && webLink.browserSupported) {
+    return (
+      <ExternalLinkMenu
+        href={href}
+        onOpenInApp={() => webLink.openInApp(href, reportFailure)}
+        onOpenExternal={() => webLink.openExternal(href, reportFailure)}
+      >
+        {link}
+      </ExternalLinkMenu>
+    );
+  }
+  return (
+    <ExternalLinkMenu
+      href={href}
+      onOpen={() => webLink.openExternal(href, reportFailure)}
+    >
+      {link}
+    </ExternalLinkMenu>
   );
 }
 
@@ -1049,9 +1182,9 @@ function mentionBlock(tag: string) {
           onClick={() => folding.toggle(outlined.id)}
         >
           {isFolded && !showsSubsections ? (
-            <ChevronRight aria-hidden="true" />
+            <DesktopIcon name="ChevronRight" size={14} />
           ) : (
-            <ChevronDown aria-hidden="true" />
+            <DesktopIcon name="ChevronDown" size={14} />
           )}
         </button>,
         <span id={labelId} className="fold-title">
@@ -1067,6 +1200,10 @@ function mentionBlock(tag: string) {
     const standaloneTickets =
       !alone && tag === "p" && (ticketCards.enabled || ticketCards.render)
         ? extractStandaloneTicketLinks(node)
+        : null;
+    const loneArtifacts =
+      !alone && tag === "p" && ticketCards.artifact
+        ? extractStandaloneTicketLinks(node, ARTIFACT_LINK_PREFIX)
         : null;
     const blockAttributes = {
       ...attributes,
@@ -1094,6 +1231,25 @@ function mentionBlock(tag: string) {
               />
             ),
           )}
+        </div>
+      );
+    }
+    if (loneArtifacts) {
+      return (
+        <div {...blockAttributes}>
+          {loneArtifacts.map((item, index) => {
+            const uri = `${ARTIFACT_LINK_PREFIX}${item.reference}`;
+            return (
+              <Fragment key={`${uri}-${index}`}>
+                {ticketCards.artifact!(
+                  uri,
+                  <p>
+                    <MarkdownLink href={uri}>{item.label ?? uri}</MarkdownLink>
+                  </p>,
+                )}
+              </Fragment>
+            );
+          })}
         </div>
       );
     }
@@ -1127,7 +1283,7 @@ function mentionBlock(tag: string) {
             aria-label={callout.title ? `${label}: ${callout.title}` : label}
           >
             <div className="md-callout-head">
-              <CalloutIcon size={14} aria-hidden="true" />
+              <DesktopIcon name={CalloutIcon} size={14} />
               <span>
                 {callout.title && openFileLine
                   ? decorateFileLineNodes(callout.title)
@@ -1203,8 +1359,9 @@ const components: Components = {
   input: CheckGlyph,
   td: tableCell("td"),
   th: tableCell("th"),
-  table: ({ children }) => (
+  table: ({ children, node }) => (
     <div
+      data-changed={node?.properties.dataChanged === "" ? "" : undefined}
       className="markdown-table-scroll"
       tabIndex={0}
       role="region"
@@ -1264,7 +1421,7 @@ function CheckGlyph({
           control.toggle();
         }}
       >
-        <Check aria-hidden="true" />
+        <DesktopIcon name="Check" size={12} />
       </button>
     );
 
@@ -1275,7 +1432,7 @@ function CheckGlyph({
       role="img"
       aria-label={checked ? "Done" : "Not done"}
     >
-      <Check aria-hidden="true" />
+      <DesktopIcon name="Check" size={12} />
     </span>
   );
 }
@@ -1385,6 +1542,7 @@ export function MarkdownDocument({
   richMedia = false,
   renderUnattachedImage,
   renderTicketCard,
+  renderArtifactCard,
   renderProofGroup,
   onSendToChat,
   onOpenVisualPreview,
@@ -1393,9 +1551,11 @@ export function MarkdownDocument({
   ranges,
   renderRange,
   onOpenFileLine,
+  changed,
 }: {
   source: string;
-  select?: ((reference: string) => void) | undefined;
+  select?:
+    ((reference: string, options?: RecordClickOptions) => void) | undefined;
   revision?: number | undefined;
   /** A passage to mark: highlighted, focusable and described. */
   mention?: MentionMark | undefined;
@@ -1415,6 +1575,9 @@ export function MarkdownDocument({
   renderUnattachedImage?: RenderImage | undefined;
   /** Custom renderer for standalone `ticketd://ticket/...` entity cards. */
   renderTicketCard?: RenderTicketCard | undefined;
+  /** Draws a standalone `ticketd://artifact/` link as a card. */
+  renderArtifactCard?:
+    ((uri: string, link: ReactNode) => ReactNode) | undefined;
   /** Custom renderer for 2-up proof groups in transcripts. */
   renderProofGroup?:
     ((proofs: readonly MarkdownProofItem[]) => ReactNode) | undefined;
@@ -1426,6 +1589,8 @@ export function MarkdownDocument({
   headings?: readonly OutlineHeading[] | undefined;
   /** Folds hide the sections named here and give each foldable heading its chevron. */
   folding?: SectionFolding | undefined;
+  /** Mark the blocks holding these source offsets as changed since last read. */
+  changed?: readonly number[] | undefined;
   /** Group top-level blocks at these source offsets. */
   ranges?: readonly MarkdownBlockRange[] | undefined;
   renderRange?: RenderBlockRange | undefined;
@@ -1516,6 +1681,7 @@ export function MarkdownDocument({
           [attachmentOrder, mentions],
           ...(groupProofs ? [groupProofBlocks] : []),
           ...(attachmentCards ? [cardGaps] : []),
+          ...(changed ? [[changedMarks, changed] satisfies Pluggable] : []),
           ...(ranges ? [[blockRanges, ranges] satisfies Pluggable] : []),
         ]}
         urlTransform={scopedImages ? scopedImageUrl : urlTransform}
@@ -1531,6 +1697,7 @@ export function MarkdownDocument({
       groupProofs,
       attachmentCards,
       ranges,
+      changed,
       scopedImages,
     ],
   );
@@ -1564,6 +1731,7 @@ export function MarkdownDocument({
                               value={{
                                 enabled: entityCards,
                                 render: renderTicketCard,
+                                artifact: renderArtifactCard,
                               }}
                             >
                               <VisualActions.Provider

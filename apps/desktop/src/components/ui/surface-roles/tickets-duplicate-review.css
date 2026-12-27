@@ -1,7 +1,11 @@
 /* Shared visual roles. Loaded with the owning layout to preserve lazy CSS order. */
 .duplicate-review {
   font-size: var(--text-ui);
-  line-height: 20px;
+  line-height: var(--text-ui-line);
+}
+.duplicate-field-label,
+.dependency-edges > span {
+  font-weight: 500;
 }
 .dependency-edge-label {
   color: var(--muted-foreground);
@@ -10,13 +14,11 @@
 }
 .duplicate-canonical {
   border-radius: var(--radius);
-  box-shadow: inset var(--shadow-border-base);
+  background: var(--recessed);
 }
 .duplicate-canonical-reference,
 .dependency-ref {
-  font-family: var(--font-mono);
-  font-size: var(--text-code);
-  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 .duplicate-canonical-reference {
   color: var(--muted-foreground);
@@ -37,17 +39,17 @@
   line-height: var(--text-ui-line);
 }
 .duplicate-change {
-  font-size: var(--text-code);
+  font-size: var(--text-ui);
   color: var(--muted-foreground);
 }
 .dependencies h3 {
   font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 500;
-  letter-spacing: -0.28px;
+  letter-spacing: normal;
 }
 .dependencies-count {
   color: var(--muted-foreground);
-  font-size: 12px;
   font-weight: 400;
   letter-spacing: 0;
 }
@@ -60,8 +62,8 @@
 .dependency-reason,
 .dependency-consequence {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: 16px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .duplicate-stale,
 .duplicate-error {

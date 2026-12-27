@@ -1,13 +1,18 @@
 import * as React from "react";
 import { cn } from "cn";
-import { XIcon } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Dialog as DialogPrimitive } from "radix-ui";
 
 import { Button } from "@/components/ui/button";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
 import { useClosingOverlayRef } from "@/components/ui/use-closing-overlay-ref";
 import { useFocusReturn } from "@/components/ui/use-focus-return";
+import {
+  focusableRecordTarget,
+  openRecordTarget,
+} from "@/lib/context-menu-policy";
 import { spring } from "@/lib/motion-tokens";
+import "./dialog.css";
 
 // The opener, which focus returns to when the dialog closes.
 const DialogInvocation = React.createContext<HTMLElement | null>(null);
@@ -18,11 +23,15 @@ function captureInvocation(): HTMLElement | null {
       ? document.activeElement
       : null;
   const menu = element?.closest("[role=menu]");
-  if (menu?.id) {
-    element =
-      [...document.querySelectorAll<HTMLElement>("[aria-controls]")].find(
-        (trigger) => trigger.getAttribute("aria-controls") === menu.id,
-      ) ?? element;
+  if (menu) {
+    const trigger = menu.id
+      ? [...document.querySelectorAll<HTMLElement>("[aria-controls]")].find(
+          (candidate) =>
+            candidate.getAttribute("aria-controls") === menu.id &&
+            !candidate.closest("[role=menu]"),
+        )
+      : undefined;
+    element = trigger ?? focusableRecordTarget(openRecordTarget()) ?? element;
   }
   return element;
 }
@@ -121,7 +130,7 @@ function DialogContent({
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   overlay?: boolean;
-  surface?: "default" | "create" | "capture" | "modal-capture";
+  surface?: "default" | "centered" | "create" | "capture" | "modal-capture";
   expanded?: boolean;
   showCloseButton?: boolean;
   /**
@@ -183,7 +192,7 @@ function DialogContent({
               size="icon-sm"
               className="absolute right-3 top-3"
             >
-              <XIcon />
+              <DesktopIcon name="X" />
               <span className="sr-only">Close</span>
             </Button>
           </DialogPrimitive.Close>
@@ -216,7 +225,7 @@ function DialogHeader({
             size="icon-sm"
             className="ui-dialog-header-close absolute -right-3 -top-3"
           >
-            <XIcon />
+            <DesktopIcon name="X" />
             <span className="sr-only">Close</span>
           </Button>
         </DialogPrimitive.Close>

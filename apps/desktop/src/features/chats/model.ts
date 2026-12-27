@@ -1,4 +1,7 @@
+import type { TurnSaves } from "@/features/artifacts/chat/TurnArtifactCards";
 import type {
+  LinkedRecord,
+  ChatSummary,
   ChatChange,
   Gone,
   ChatSnapshot,
@@ -22,7 +25,11 @@ import {
   stretchesOf,
   type TurnBlock,
 } from "@/features/chats/stretch";
-import { formatTime } from "@/lib/format";
+import { formatTime, plural } from "@/lib/format";
+import { firstSentence } from "@/lib/plain-text";
+import { keepUnchanged } from "@/lib/workspace-reads";
+
+export { keepUnchanged };
 
 /**
  * Applies one change-log entry to the snapshot it follows. Returns "resync"
@@ -37,7 +44,26 @@ export function applyChange(
   if (change.kind === "resync" || change.seq !== snapshot.cursor + 1)
     return "resync";
   const cursor = change.seq;
-  if (change.kind === "chat") return { ...snapshot, chat: change.chat, cursor };
+  if (change.kind === "chat")
+    // Parts that did not change keep their objects, so what draws them does not draw again.
+    return {
+      ...snapshot,
+      chat: keepUnchanged(snapshot.chat, change.chat),
+      cursor,
+    };
+  if (change.kind === "history") {
+    const earlierIds = new Set(change.items.map((item) => item.id));
+    return {
+      ...snapshot,
+      cursor,
+      history_start: change.history_start,
+      earlier: change.earlier,
+      items: [
+        ...change.items,
+        ...snapshot.items.filter((item) => !earlierIds.has(item.id)),
+      ],
+    };
+  }
   if (change.kind === "text")
     return {
       ...snapshot,
@@ -58,6 +84,30 @@ export function applyChange(
         )
       : [...snapshot.items, change.item],
   };
+}
+
+/**
+ * What a reopened Chat shows. It is sent before the steps older than its history are
+ * counted; until those counts arrive, its sub-agents keep the ones on show.
+ */
+export function reopened(
+  shown: ChatSnapshot,
+  opened: ChatSnapshot,
+): ChatSnapshot {
+  const before = new Map(
+    shown.chat.sub_agents.map((agent) => [agent.id, agent]),
+  );
+  const sub_agents = opened.chat.sub_agents.map((agent) => {
+    const { steps_count, files_changed } = before.get(agent.id) ?? agent;
+    return agent.steps_count !== undefined || steps_count === undefined
+      ? agent
+      : {
+          ...agent,
+          steps_count,
+          ...(files_changed !== undefined && { files_changed }),
+        };
+  });
+  return { ...opened, chat: { ...opened.chat, sub_agents } };
 }
 
 /** Running, succeeded, and any other outcome; then what three or more count as. */
@@ -199,9 +249,14 @@ export type ViewStep = Step & {
   toolId?: string;
 };
 
+/** A line count, with a comma from 1,000 up. */
+export const lineCount = (lines: number) => lines.toLocaleString("en-US");
+
 /** "+57", or "+19 −1" once something was removed: a count of nothing is not said. */
 export const diffstat = (added: number, removed: number) =>
-  removed > 0 ? `+${added} −${removed}` : `+${added}`;
+  removed > 0
+    ? `+${lineCount(added)} −${lineCount(removed)}`
+    : `+${lineCount(added)}`;
 
 export type StepWords = {
   /**
@@ -567,8 +622,8 @@ export type TurnRow =
       items: ItemOf<"marker">[];
       kept?: false;
     }
-  /** One run of a direct sub-agent, kept visible under a folded turn like a receipt. */
-  | { kind: "sub_agent"; key: string; item: ItemOf<"sub_agent">; kept: true }
+  /** One run of a direct sub-agent; folds when finished, stays visible while running or waiting. */
+  | { kind: "sub_agent"; key: string; item: ItemOf<"sub_agent">; kept?: false }
   /** #367: a reasoning row, and a plan that finished every step. */
   | { kind: "reasoning"; key: string; item: ItemOf<"reasoning">; kept?: false }
   | { kind: "plan"; key: string; item: ItemOf<"plan">; kept?: false };
@@ -590,6 +645,10 @@ export type Turn = {
   unconfirmed: boolean;
   /** "Worked for 2m 13s · 1 failed". */
   label: string;
+  /** Duration/outcome phrase without failed-step count (main Chat counts failed sub-agents separately). */
+  summaryLabel?: string;
+  /** Elapsed phrase alone (used in Summary detail mode). */
+  summarySpan?: string;
   rows: TurnRow[];
   /**
    * What the turn changed in ticketd as its records row says it: the host's netted
@@ -601,6 +660,8 @@ export type Turn = {
    * stretches between the notes. The last stretch of a running turn is ongoing.
    */
   blocks: TurnBlock[];
+  /** Which Artifact saves belong here. */
+  saves?: TurnSaves;
   /** The turn's last response, when no step follows it. */
   final?: ViewResponse;
   /** Why the turn stopped: stopped, quit or failed. */
@@ -626,7 +687,7 @@ export type TranscriptPart =
   | {
       kind: "started";
       key: string;
-      by: "harness" | "ticketd";
+      by: "harness" | "ticketd" | "ticketd_continue";
       subAgent: string | undefined;
     };
 
@@ -821,7 +882,7 @@ function rowsOf(
     // The host told the decision on the step it was asked for.
     if (item.kind === "request" && item.folded) continue;
     if (item.kind === "sub_agent")
-      rows.push({ kind: "sub_agent", key: item.id, item, kept: true });
+      rows.push({ kind: "sub_agent", key: item.id, item });
     else if (item.kind === "response") {
       const previous = rows.at(-1);
       if (previous?.kind === "response")
@@ -971,7 +1032,7 @@ export function turns(
   const live =
     (chat.activity === "working" || chat.activity === "waiting") &&
     chat.turn_running !== false;
-  return parts.flatMap((part): TranscriptPart[] => {
+  const built = parts.flatMap((part): TranscriptPart[] => {
     if ("kind" in part) return [part];
     const first = part.members[0];
     const timing = part.turnId ? timings.get(part.turnId) : undefined;
@@ -1090,6 +1151,7 @@ export function turns(
       const n = steps.filter((step) => step.state === state).length;
       return n ? [`${n} ${word}`] : [];
     });
+    const summaryCounts = counts.filter((text) => !text.endsWith(" failed"));
     const timed =
       started !== undefined && ended !== undefined && ended >= started;
     // Time the turn waited on the person is not time it worked.
@@ -1110,11 +1172,20 @@ export function turns(
       live: ongoing && !unconfirmed,
       unconfirmed,
       label: [span, ...waitWords, ...counts].join(" · "),
+      summaryLabel: [span, ...waitWords, ...summaryCounts].join(" · "),
+      summarySpan: span,
       rows: turnRows,
       changes:
         net ??
         turnRows.flatMap((row) => (row.kind === "record" ? [row.change] : [])),
       blocks: stretchesOf(turnRows, ongoing && !unconfirmed),
+      ...(part.turnId && {
+        saves: {
+          turnId: part.turnId,
+          ...(part.steer && part.started && { after: part.started }),
+          ...(part.until && { until: part.until }),
+        },
+      }),
       ...(final && { final }),
       ...(marker && { marker }),
       ...(plan && planUnfinished(plan) && { plan }),
@@ -1124,6 +1195,63 @@ export function turns(
     builtTurns.set(first, { inputs, turn });
     return [...startedBy, { kind: "turn", turn }];
   });
+  if (!agent) sayHowItEnded(built, chat);
+  return built;
+}
+
+/** What the Chat knows about how its last turn ended, beyond the marker's reason. */
+export type TurnMarker = ItemOf<"marker"> & {
+  ending?: "usage_limit" | "go_on";
+};
+
+/** The same ended Turn is re-worded to the same Turn. */
+const reworded = new WeakMap<Turn, Turn>();
+
+/**
+ * Only the last ending can say more: a usage limit is a stop, not a failure, and
+ * a quit says what to do next while the Chat takes messages.
+ */
+function sayHowItEnded(
+  parts: TranscriptPart[],
+  chat: Pick<ChatState, "activity" | "problem"> &
+    Partial<Pick<ChatState, "has_composer">>,
+) {
+  let at = parts.length - 1;
+  while (at >= 0 && parts[at]?.kind !== "turn") at -= 1;
+  const last = parts[at];
+  if (last?.kind !== "turn") return;
+  const { marker } = last.turn;
+  const limit =
+    marker?.reason === "failed" &&
+    chat.problem?.kind === "usage_limit" &&
+    (!marker.message ||
+      marker.message === chat.problem.message ||
+      marker.usage_limit);
+  const goOn =
+    marker?.reason === "quit" &&
+    chat.has_composer !== false &&
+    chat.activity !== "working" &&
+    chat.activity !== "waiting";
+  if (!marker || !(limit || goOn)) return;
+  let turn = reworded.get(last.turn);
+  if (!turn) {
+    const ending = limit ? "usage_limit" : "go_on";
+    turn = {
+      ...last.turn,
+      ...(limit && {
+        label: last.turn.label.replace(/^Failed/, "Stopped"),
+        ...(last.turn.summaryLabel !== undefined && {
+          summaryLabel: last.turn.summaryLabel.replace(/^Failed/, "Stopped"),
+        }),
+        ...(last.turn.summarySpan !== undefined && {
+          summarySpan: last.turn.summarySpan.replace(/^Failed/, "Stopped"),
+        }),
+      }),
+      marker: { ...marker, ending } as TurnMarker,
+    };
+    reworded.set(last.turn, turn);
+  }
+  parts[at] = { kind: "turn", turn };
 }
 
 /** What a segment's Turn is built from; the same inputs build the same Turn. */
@@ -1172,7 +1300,7 @@ export function turnStatus(
   // Work goes on after the reply: said once, never each sub-agent's start or end.
   if (isLive(chat) && chat.turn_running === false && chat.sub_agents) {
     const n = runningAgents({ sub_agents: chat.sub_agents });
-    if (n > 0) return `${n} ${n === 1 ? "sub-agent" : "sub-agents"} running`;
+    if (n > 0) return `${n} ${n === 1 ? "sub-agent" : "sub-agents"} working`;
   }
   if (chat.activity === "working") return "Working";
   if (chat.activity === "waiting") return "Waiting for you";
@@ -1264,10 +1392,11 @@ export function contextLabel(chat: ChatState) {
     .join(", ");
 }
 
-/** Waits for the person: approval, question, or a failure not yet seen. */
+/** Waits for the person: approval, question, a block, or a failure not yet seen. */
 export const needsYou = (status: ChatStatus) =>
   status.rank === "approval" ||
   status.rank === "question" ||
+  status.rank === "blocked" ||
   status.rank === "failed";
 
 /** The row's one emphasis (title weight 500): it waits, or holds something unseen. */
@@ -1349,12 +1478,26 @@ export function asStarting(
 }
 
 /**
+ * The Chat both Main Chat composers decide from: the reported Chat with a
+ * sending message of the Main Chat counted as a starting Turn. A sub-agent's
+ * message never does. One helper so the inline and maximized composers agree.
+ */
+export function effectiveChat(
+  chat: ChatState,
+  items: TranscriptItem[],
+): ChatState {
+  return asStarting(chat, mainItems(items));
+}
+
+/**
  * New Chat uses `start`. In a conversation the turn determines the primary
  * action: `send` when idle or answering a question, `queue` during a turn.
  * Steering is an explicit action, available when `steers` is true.
  */
 export type ComposerControls = {
   send: "start" | "send" | "queue";
+  /** Optional explicit button label override (e.g. "Send in new Chat"). */
+  label?: string;
   /** Enter, or a click, does what the word says. */
   enabled: boolean;
   /** The message can queue. Only while a turn runs. */
@@ -1368,9 +1511,26 @@ export type ComposerControls = {
   effect?: string;
 };
 
-export function canSteer(chat: ChatState, hasImages = false) {
+export function canSteer(chat: Pick<ChatState, "steering">, hasImages = false) {
   return (
     chat.steering.available && !(hasImages && chat.steering.images_refused)
+  );
+}
+
+/** Whether one queued message can be sent now: a running turn has to take a steer. */
+export function canSendQueued(
+  chat: Pick<ChatState, "activity" | "steering">,
+  queued: ChatState["queue"][number],
+) {
+  return (
+    !queued.editing &&
+    (!isLive(chat) ||
+      canSteer(
+        chat,
+        queued.attachments?.some((file) =>
+          file.media_type.startsWith("image/"),
+        ),
+      ))
   );
 }
 
@@ -1450,6 +1610,21 @@ export function isDenyOption(
   );
 }
 
+/**
+ * An approval a few buttons can answer. A question, a ticketd change, a sub-agent's
+ * request and choices that carry a note or a warning need the Chat's own view of them.
+ */
+export function isPlainApproval(request: PendingRequest) {
+  return (
+    request.request === "approval" &&
+    !request.ticketd?.length &&
+    !request.owner &&
+    request.options.length > 0 &&
+    request.options.length <= 3 &&
+    !request.options.some((option) => option.warning || option.description)
+  );
+}
+
 /** A named request takes the tray's first spot while it is still pending. */
 export function prioritizeRequest(requests: PendingRequest[], id?: string) {
   if (!id || requests[0]?.id === id) return requests;
@@ -1457,6 +1632,39 @@ export function prioritizeRequest(requests: PendingRequest[], id?: string) {
   return selected
     ? [selected, ...requests.filter((request) => request.id !== id)]
     : requests;
+}
+
+/** What a waiting sub-agent's row says it waits for. */
+export const REQUEST_WAIT = {
+  approval: "Approval needed",
+  question: "Needs reply",
+} as const;
+
+/** The card the person paged to, and the notification target already shown. */
+export type RequestSelection = {
+  selectedId: string | null;
+  targetKey: string | null;
+};
+
+export const requestTargetKey = (
+  target: { id: string; n?: number | undefined } | null,
+) => (target ? `${target.id}:${target.n ?? ""}` : null);
+
+/** The request whose card shows: a new target, else the one paged to, else the first. */
+export function shownRequestIndex(
+  requests: readonly PendingRequest[],
+  selection: RequestSelection,
+  target: { id: string; n?: number | undefined } | null,
+) {
+  const fresh =
+    target &&
+    selection.targetKey !== requestTargetKey(target) &&
+    requests.some((request) => request.id === target.id);
+  const id = fresh ? target.id : selection.selectedId;
+  return Math.max(
+    0,
+    requests.findIndex((request) => request.id === id),
+  );
 }
 
 /**
@@ -1470,7 +1678,9 @@ export function requestLabel(
   /** The sub-agent that asks: an approval's title begins with its name. */
   asker?: string,
 ) {
-  if (request.request === "question") return request.subject || request.title;
+  // Several parts carry their own words; the subject only runs them together.
+  if (request.request === "question")
+    return (!request.parts && request.subject) || request.title;
   const heading = approvalTitleParts(request.title, asker)
     .filter(Boolean)
     .join(" ");
@@ -1522,8 +1732,9 @@ export function composerPlaceholder(
   answering: boolean,
   afterDeny = false,
   hasImages = false,
+  /** Who will read it: a saved Agent's name in its Chat, else the harness. */
+  harness = chat.harness.name,
 ) {
-  const harness = chat.harness.name;
   if (!turnRuns(chat) || chat.stopping) return `Message ${harness}`;
   if (answering) return "Answer, or pick above";
   if (afterDeny && canSteer(chat, hasImages))
@@ -1533,13 +1744,15 @@ export function composerPlaceholder(
 
 export type NoticeAction =
   | "check"
+  | "continue"
   | "copy-command"
   | "help"
   | "resend"
   | "discard"
   | "pick-folder"
   | "start-fresh"
-  | "resume";
+  | "resume"
+  | "stop";
 
 export type Notice = {
   /**
@@ -1642,8 +1855,9 @@ export function problemNotice(problem: Problem, harness: string): Notice {
         actions: ["check"],
       };
     case "usage_limit":
+      // A limit ends by itself: nothing for the person to do, so no amber dot.
       return {
-        tone: "attention",
+        tone: "neutral",
         title: problem.title,
         // The fact, then what is safe: two short sentences (CH-36).
         body: [
@@ -1657,7 +1871,7 @@ export function problemNotice(problem: Problem, harness: string): Notice {
         ]
           .filter(Boolean)
           .join(" "),
-        actions: past ? [] : ["check"],
+        actions: ["check"],
       };
     case "sandbox_unavailable":
       return {
@@ -1716,12 +1930,12 @@ export function problemNotice(problem: Problem, harness: string): Notice {
         actions: ["check"],
       };
     case "stop_unconfirmed":
-      // A retry, when available, is the composer's Stop.
+      // Nothing to decide, so no amber dot; Stop again shows while it can work.
       return {
-        tone: "attention",
+        tone: "neutral",
         title: problem.title,
-        body: `${harness} may still be running.`,
-        actions: [],
+        body: `ticketd asked ${harness} to stop and got no answer. It may still be running and changing files. Nothing new is sent until it stops.`,
+        actions: ["stop"],
       };
     case "failed":
       return {
@@ -1742,11 +1956,48 @@ const shortDay = (date: Date) =>
  * computer's own format, as every clock time in the app reads (CH-34), from
  * seconds since the epoch; "" when there is none.
  */
-function resetTime(seconds: number | null | undefined): string {
+export function resetTime(seconds: number | null | undefined): string {
   if (seconds == null) return "";
   const at = new Date(seconds * 1000);
   if (Number.isNaN(at.getTime())) return "";
   return `on ${shortDay(at)} at ${formatTime(at)}`;
+}
+
+/** True when a usage limit carries a valid reset time that is still in the future. */
+export function canScheduleContinue(
+  problem: Problem | null | undefined,
+  now = Date.now(),
+): problem is Problem & { resets_at: number } {
+  return (
+    problem?.kind === "usage_limit" &&
+    problem.resets_at != null &&
+    Number.isFinite(problem.resets_at) &&
+    problem.resets_at * 1000 > now
+  );
+}
+
+/** "at 7:31 PM" for today, or "on Dec 26 at 7:31 PM" for another local calendar day. */
+export function limitWhenLabel(seconds: number, now = Date.now()): string {
+  const at = new Date(seconds * 1000);
+  if (Number.isNaN(at.getTime())) return "";
+  const clock = formatTime(at);
+  return at.toDateString() === new Date(now).toDateString()
+    ? `at ${clock}`
+    : `on ${shortDay(at)} at ${clock}`;
+}
+
+export function continueButtonLabel(seconds: number, now = Date.now()): string {
+  return `Continue ${limitWhenLabel(seconds, now)}`;
+}
+
+export function scheduledContinueText(
+  continueAtIso: string,
+  now = Date.now(),
+): string {
+  const ms = Date.parse(continueAtIso);
+  if (Number.isNaN(ms))
+    return "Continues when the usage limit resets. If ticketd is closed then, it continues when ticketd next starts.";
+  return `Continues ${limitWhenLabel(ms / 1000, now)}. If ticketd is closed then, it continues when ticketd next starts.`;
 }
 
 /**
@@ -1847,6 +2098,66 @@ const ANSI = new RegExp(
 /** A step's output as plain text: ANSI colour is stripped. */
 export const plainOutput = (output: string) => output.replace(ANSI, "");
 
+/**
+ * A Chats row's status. While a usage limit holds it says when it ends; a running
+ * or stopping Chat adds the step it is on.
+ */
+export function rowStatus(
+  chat: Pick<ChatSummary, "status" | "current_step" | "limit_resets_at">,
+  now = Date.now(),
+): ChatStatus {
+  const { status, current_step: step, limit_resets_at: resets } = chat;
+  if (
+    resets != null &&
+    resets * 1000 > now &&
+    (status.rank === "failed" || status.rank === "idle")
+  ) {
+    const at = new Date(resets * 1000);
+    const day =
+      at.toDateString() === new Date(now).toDateString()
+        ? ""
+        : `${shortDay(at)}, `;
+    return {
+      ...status,
+      word: `Limit until ${day}${formatTime(at)}`,
+      detail: null,
+    };
+  }
+  if (!step || (status.word !== "Working" && status.word !== "Stopping"))
+    return status;
+  return {
+    ...status,
+    detail: [status.detail, step].filter(Boolean).join(" \u00b7 "),
+  };
+}
+
+/** Where a linked ticket sits by its status; a status not named is not started. */
+const LINK_STATUS_ORDER: Record<string, number> = {
+  "In progress": 0,
+  "In review": 1,
+  Done: 3,
+};
+const LINK_KIND_ORDER = { ticket: 0, document: 1, plan: 2, project: 3 };
+
+/**
+ * Linked records as Details and the context panel list them: the Chat's first
+ * ticket, the other tickets by status, then Documents, Plans and projects.
+ */
+export function orderedLinks(links: LinkedRecord[]): LinkedRecord[] {
+  const first = links.find((record) => record.kind === "ticket");
+  const rank = (record: LinkedRecord) =>
+    record === first
+      ? -1
+      : record.kind === "ticket"
+        ? (LINK_STATUS_ORDER[record.status] ?? 2)
+        : 3 + LINK_KIND_ORDER[record.kind];
+  return [...links].sort((a, b) => rank(a) - rank(b));
+}
+
+/** Six linked records show; a single extra one shows too, not a line about it. */
+export const firstLinks = (links: LinkedRecord[], all: boolean) =>
+  all || links.length <= 7 ? links : links.slice(0, 6);
+
 /** The word naming a Chat's rank, for one-line summaries such as a ticket's Chats line. */
 export const statusLabel = (status: ChatStatus) => status.label ?? status.word;
 
@@ -1930,18 +2241,83 @@ export function subAgentLabel(
   return `Sub-agent ${title}, ${word}${clock && !ended ? `, ${clock}` : ""}`;
 }
 
+export type SubAgentSecondLine = {
+  text: string | undefined;
+  tone?: "error" | "attention";
+};
+
+/**
+ * The single second line shown on a sub-agent's row: waiting state, current
+ * step (or "Starting…"), first sentence of its last complete answer (or steps
+ * and files fallback), failure reason in red (or "Failed"), or existing
+ * stopped/contact-lost work totals.
+ */
+export function subAgentSecondLine(
+  run: Pick<ItemOf<"sub_agent">, "status" | "run" | "detail">,
+  record:
+    | Pick<
+        SubAgent,
+        | "runs"
+        | "steps_count"
+        | "files_changed"
+        | "current_step"
+        | "result"
+        | "detail"
+      >
+    | undefined,
+  waiting: { needsApproval?: boolean; needsReply?: boolean },
+): SubAgentSecondLine {
+  const latest = record?.runs === run.run;
+  if (latest && waiting.needsApproval)
+    return { text: "Needs your approval", tone: "attention" };
+  if (latest && waiting.needsReply)
+    return { text: "Needs your answer", tone: "attention" };
+  if (run.status === "running") {
+    return { text: (latest && record?.current_step) || "Starting…" };
+  }
+  if (run.status === "failed") {
+    const reason =
+      run.detail?.trim() || (latest ? record?.detail?.trim() : undefined);
+    return { text: reason || "Failed", tone: "error" };
+  }
+  const steps = record?.steps_count;
+  const files = record?.files_changed ?? 0;
+  const stepsAndFiles =
+    record && latest && steps !== undefined
+      ? [
+          steps > 0 && plural(steps, "step"),
+          files > 0 && `${plural(files, "file")} changed`,
+          record.runs > 1 &&
+            (steps > 0 || files > 0) &&
+            `across ${plural(record.runs, "run")}`,
+        ]
+          .filter(Boolean)
+          .join(" · ") || undefined
+      : undefined;
+  if (run.status === "completed") {
+    const answer = latest && record?.result ? firstSentence(record.result) : "";
+    if (answer) return { text: answer };
+    if (record && latest && steps === undefined) return { text: "\u00a0" };
+    return { text: stepsAndFiles };
+  }
+  if (record && latest && steps === undefined) return { text: "\u00a0" };
+  return { text: stepsAndFiles };
+}
+
 /** What a marker says: why a turn stopped or failed, or a note from ticketd. */
 export function markerText(
-  item: ItemOf<"marker">,
+  item: TurnMarker,
   harness: string,
   detailShown: boolean,
 ) {
   const detail = item.message ? ` ${sentence(item.message)}` : "";
+  if (item.ending === "usage_limit")
+    return "Stopped at your usage limit. Edits already made are kept.";
   switch (item.reason) {
     case "stopped":
       return `You stopped this turn. Edits already made are kept.${detail}`;
     case "quit":
-      return `Stopped when ticketd quit. Edits already made are kept.${detail}`;
+      return `Stopped when ticketd quit. Edits already made are kept.${detail}${item.ending === "go_on" ? " Send a message to go on." : ""}`;
     case "turned_off":
       return `Stopped when Chat was turned off. Edits already made are kept.${detail}`;
     case "restore":

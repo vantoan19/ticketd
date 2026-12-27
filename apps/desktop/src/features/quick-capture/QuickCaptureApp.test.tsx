@@ -291,6 +291,8 @@ describe("QuickCaptureApp", () => {
       })),
     });
     render(<QuickCaptureApp client={client} />);
+    const notes = screen.getByRole("textbox", { name: "Notes" });
+    await user.type(notes, "Keep this note");
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Screenshot" })).toBeTruthy();
@@ -307,6 +309,48 @@ describe("QuickCaptureApp", () => {
 
     await user.click(screen.getByRole("button", { name: "Not now" }));
     expect(screen.queryByText("Screen capture needs permission")).toBeNull();
+    expect(document.activeElement).toBe(notes);
+    await user.keyboard(" and keep writing");
+    expect((notes as HTMLTextAreaElement).value).toBe(
+      "Keep this note and keep writing",
+    );
+  });
+
+  it("announces canceled screen selection and lets the user capture again without losing notes", async () => {
+    const user = userEvent.setup();
+    const client = makeClient();
+    vi.mocked(client.captureScreenshot).mockResolvedValueOnce({
+      status: "cancelled",
+    });
+    render(<QuickCaptureApp client={client} />);
+    const notes = screen.getByRole("textbox", { name: "Notes" });
+    await user.type(notes, "Keep these notes");
+    await user.click(await screen.findByRole("button", { name: "Screenshot" }));
+
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toContain("Screenshot canceled");
+    expect((notes as HTMLTextAreaElement).value).toBe("Keep these notes");
+    await user.click(screen.getByRole("button", { name: "Screenshot" }));
+    await screen.findByRole("button", { name: "Preview screenshot-1.png" });
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("returns keyboard focus to the staged image after closing its preview with Escape", async () => {
+    const user = userEvent.setup();
+    const client = makeClient();
+    render(<QuickCaptureApp client={client} />);
+    await user.click(await screen.findByRole("button", { name: "Screenshot" }));
+    const preview = await screen.findByRole("button", {
+      name: "Preview screenshot-1.png",
+    });
+    preview.focus();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("dialog");
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(preview));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(client.hide).not.toHaveBeenCalled();
   });
 
   it("allows discarding the draft explicitly", async () => {

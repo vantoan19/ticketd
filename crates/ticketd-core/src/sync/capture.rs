@@ -1,11 +1,23 @@
 //! Change capture: every write to synced content marks its owning record dirty
 //! in the writing transaction, whichever process made the write.
 
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "sync_capture",
+        "device-local Workspace sync state",
+        Unchanged,
+    ),
+    Table::omitted("sync_dirty", "device-local Workspace sync state", Unchanged),
+]);
+
 use rusqlite::{Connection, params, types::FromSql};
 use serde::{Deserialize, Serialize};
 
 use crate::{Error, Workspace};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The kinds of record that are synced as a unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -13,6 +25,7 @@ pub enum RecordKind {
     TicketTagLayout,
     TicketTagAppearance,
     AttachmentTags,
+    Artifact,
     Ticket,
     Document,
     WorkspaceInstructions,
@@ -21,16 +34,19 @@ pub enum RecordKind {
     Attachment,
     Automation,
     AutomationAgent,
+    AgentMemory,
     RecordOrigin,
+    Discussion,
 }
 
 impl RecordKind {
-    fn as_str(self) -> &'static str {
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Ticket => "ticket",
             Self::TicketTagLayout => "ticket_tag_layout",
             Self::TicketTagAppearance => "ticket_tag_appearance",
             Self::AttachmentTags => "attachment_tags",
+            Self::Artifact => "artifact",
             Self::Document => "document",
             Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plan",
@@ -38,7 +54,9 @@ impl RecordKind {
             Self::Attachment => "attachment",
             Self::Automation => "automation",
             Self::AutomationAgent => "automation_agent",
+            Self::AgentMemory => "agent_memory",
             Self::RecordOrigin => "record_origin",
+            Self::Discussion => "discussion",
         }
     }
 }
@@ -50,6 +68,7 @@ impl FromSql for RecordKind {
             "ticket_tag_layout" => Ok(Self::TicketTagLayout),
             "ticket_tag_appearance" => Ok(Self::TicketTagAppearance),
             "attachment_tags" => Ok(Self::AttachmentTags),
+            "artifact" => Ok(Self::Artifact),
             "document" => Ok(Self::Document),
             "workspace_instructions" => Ok(Self::WorkspaceInstructions),
             "plan" => Ok(Self::Plan),
@@ -57,7 +76,9 @@ impl FromSql for RecordKind {
             "attachment" => Ok(Self::Attachment),
             "automation" => Ok(Self::Automation),
             "automation_agent" => Ok(Self::AutomationAgent),
+            "agent_memory" => Ok(Self::AgentMemory),
             "record_origin" => Ok(Self::RecordOrigin),
+            "discussion" => Ok(Self::Discussion),
             _ => Err(rusqlite::types::FromSqlError::InvalidType),
         }
     }
@@ -74,7 +95,8 @@ pub struct DirtyRecord {
 }
 
 use RecordKind::{
-    Attachment, Automation, AutomationAgent, Document, Plan, Project, Ticket, WorkspaceInstructions,
+    Attachment, Automation, AutomationAgent, Discussion, Document, Plan, Project, Ticket,
+    WorkspaceInstructions,
 };
 
 /// Each table holding synced content, the record that owns a row, and the
@@ -85,7 +107,7 @@ use RecordKind::{
 /// credentials, whether an Automation is on), indexes derived from bodies, the
 /// bare `tags` vocabulary, and what a tracker refresh rewrites (`source_sync`,
 /// `source_conversation`).
-const CAPTURED: [(&str, RecordKind, &str); 28] = [
+const CAPTURED: [(&str, RecordKind, &str); 32] = [
     ("tickets", Ticket, "id"),
     ("activities", Ticket, "ticket_id"),
     ("evidence", Ticket, "ticket_id"),
@@ -114,6 +136,10 @@ const CAPTURED: [(&str, RecordKind, &str); 28] = [
     ("attachments", Attachment, "id"),
     ("automations", Automation, "id"),
     ("automation_agents", AutomationAgent, "id"),
+    ("discussions", Discussion, "id"),
+    ("discussion_entries", Discussion, "discussion_id"),
+    ("discussion_file_anchors", Discussion, "discussion_id"),
+    ("discussion_outcomes", Discussion, "discussion_id"),
 ];
 
 /// Safe to run again after a later migration rebuilds a captured table.
@@ -134,27 +160,56 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
         if !exists {
             continue;
         }
-        let kind = kind.as_str();
-        // An upsert, not INSERT OR REPLACE: a conflict clause on the statement that
-        // fired the trigger (INSERT OR IGNORE INTO ticket_tags) would override it.
-        let mark = |row: &str| mark(kind, row, owner);
-        // Delivering a due reminder is this device's inbox state, not a change to the reminder.
-        let update = if table == "ticket_reminders" {
-            "UPDATE OF due_at"
-        } else {
-            "UPDATE"
-        };
-        for (name, event, marks) in [
-            ("insert", "INSERT", mark("NEW")),
-            ("update", update, mark("OLD") + &mark("NEW")),
-            ("delete", "DELETE", mark("OLD")),
-        ] {
-            connection.execute_batch(&format!(
-                "CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_{name} AFTER {event} ON \"{table}\"
-                 WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {marks} END;"
-            ))?;
-        }
+        capture_table(connection, table, kind, owner)?;
     }
+    Ok(())
+}
+
+/// The triggers that mark the record owning a row of `table` dirty. A named migration that
+/// adds a synced table calls this for it.
+pub(crate) fn capture_table(
+    connection: &Connection,
+    table: &str,
+    kind: RecordKind,
+    owner: &str,
+) -> Result<(), Error> {
+    let kind = kind.as_str();
+    // An upsert, not INSERT OR REPLACE: a conflict clause on the statement that
+    // fired the trigger (INSERT OR IGNORE INTO ticket_tags) would override it.
+    let mark = |row: &str| mark(kind, row, owner);
+    // Delivering a due reminder is this device's inbox state, not a change to the reminder.
+    let update = if table == "ticket_reminders" {
+        "UPDATE OF due_at"
+    } else {
+        "UPDATE"
+    };
+    for (name, event, marks) in [
+        ("insert", "INSERT", mark("NEW")),
+        ("update", update, mark("OLD") + &mark("NEW")),
+        ("delete", "DELETE", mark("OLD")),
+    ] {
+        connection.execute_batch(&format!(
+            "CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_{name} AFTER {event} ON \"{table}\"
+             WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {marks} END;"
+        ))?;
+    }
+    Ok(())
+}
+
+/// Acceptances name their Artifact only through the version, and are only ever added.
+pub(crate) fn capture_artifact_acceptances(connection: &Connection) -> Result<(), Error> {
+    let kind = RecordKind::Artifact.as_str();
+    connection.execute_batch(&format!(
+        "CREATE TRIGGER sync_capture_artifact_acceptances_insert AFTER INSERT ON artifact_acceptances
+         WHEN (SELECT applying FROM sync_capture) = 0
+         BEGIN
+           UPDATE sync_capture SET marks = marks + 1;
+           INSERT INTO sync_dirty (kind, id, mark) VALUES ('{kind}',
+             (SELECT artifact_id FROM artifact_versions WHERE id = NEW.version_id),
+             (SELECT marks FROM sync_capture))
+           ON CONFLICT(kind, id) DO UPDATE SET mark = excluded.mark;
+         END;"
+    ))?;
     Ok(())
 }
 
@@ -165,6 +220,19 @@ fn mark(kind: &str, row: &str, owner: &str) -> String {
          INSERT INTO sync_dirty (kind, id, mark) VALUES ('{kind}', {row}.{owner}, (SELECT marks FROM sync_capture))
          ON CONFLICT(kind, id) DO UPDATE SET mark = excluded.mark;"
     )
+}
+
+/// Memories are never deleted: a forgotten one stays as a record without its text.
+pub(crate) fn migrate_agent_memory_capture(connection: &Connection) -> Result<(), Error> {
+    let kind = RecordKind::AgentMemory.as_str();
+    let (old, new) = (mark(kind, "OLD", "id"), mark(kind, "NEW", "id"));
+    connection.execute_batch(&format!(
+        "CREATE TRIGGER IF NOT EXISTS sync_capture_agent_memories_insert AFTER INSERT ON agent_memories
+         WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {new} END;
+         CREATE TRIGGER IF NOT EXISTS sync_capture_agent_memories_update AFTER UPDATE ON agent_memories
+         WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {old}{new} END;"
+    ))?;
+    Ok(())
 }
 
 pub(crate) fn migrate_record_origin_capture(connection: &Connection) -> Result<(), Error> {
@@ -261,41 +329,25 @@ impl Workspace {
         device: Option<&str>,
         apply: impl FnOnce(&mut Workspace) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        self.connection.execute_batch("SAVEPOINT sync_incoming")?;
-        let guard = crate::write_scope::push_savepoint_frame(&self.connection);
-        let result = (|| {
-            let before: (i64, Option<String>) = self.connection.query_row(
+        self.in_savepoint(|workspace| {
+            let before: (i64, Option<String>) = workspace.connection.query_row(
                 "SELECT applying, origin FROM sync_capture",
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )?;
-            self.connection.execute(
+            workspace.connection.execute(
                 "UPDATE sync_capture SET applying = 1, origin = ?1",
                 [device],
             )?;
-            let logged = crate::events::head(&self.connection)?;
-            let applied = apply(self)?;
-            crate::events::fold_into_creation(&self.connection, logged)?;
-            self.connection.execute(
+            let logged = crate::events::head(&workspace.connection)?;
+            let applied = apply(workspace)?;
+            crate::events::fold_into_creation(&workspace.connection, logged)?;
+            workspace.connection.execute(
                 "UPDATE sync_capture SET applying = ?1, origin = ?2",
                 params![before.0, before.1],
             )?;
-            self.connection.execute_batch("RELEASE sync_incoming")?;
             Ok(applied)
-        })();
-        match result {
-            Ok(applied) => {
-                guard.release(&self.connection)?;
-                Ok(applied)
-            }
-            Err(error) => {
-                let _ = self
-                    .connection
-                    .execute_batch("ROLLBACK TO sync_incoming; RELEASE sync_incoming");
-                guard.rollback();
-                Err(error)
-            }
-        }
+        })
     }
 }
 

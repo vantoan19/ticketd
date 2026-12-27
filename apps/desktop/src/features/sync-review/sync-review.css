@@ -6,14 +6,21 @@
 /* Conflict review: one row per conflicting field, this desktop beside the other one. */
 .sync-compare {
   display: grid;
-  grid-template-columns: 112px minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: 96px minmax(0, 1fr) minmax(0, 1fr);
   gap: 12px;
   align-items: stretch;
+  font-variant-numeric: tabular-nums;
 }
 .sync-compare-head {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  overflow-wrap: anywhere;
+}
+.sync-compare-device {
+  display: none;
+  overflow-wrap: anywhere;
+  margin-bottom: 4px;
 }
 .sync-compare-field {
   padding-top: 12px;
@@ -23,8 +30,44 @@
   grid-column: 2 / -1;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
+}
+.sync-compare-choices > [data-slot="choice-tiles"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.sync-compare [data-slot="choice-tile"] {
+  padding: 12px;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: var(--popover);
+  box-shadow: inset 0 0 0 1px var(--input);
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.sync-compare [data-slot="choice-tile"][data-state="checked"] {
+  background: var(--recessed);
+  box-shadow: inset 0 0 0 1px var(--foreground);
+}
+.sync-compare [data-slot="choice-tile"][data-state="unchecked"]:enabled:hover {
+  background: var(--recessed);
+}
+.sync-compare [data-slot="choice-tile"] > span:first-child {
+  gap: 8px;
+  max-width: 100%;
+}
+.sync-compare [data-slot="choice-tile-radio"] {
+  width: 14px;
+  height: 14px;
+}
+.sync-compare [data-state="unchecked"] [data-slot="choice-tile-radio"] {
+  box-shadow: inset 0 0 0 1px var(--control-boundary);
+}
+.sync-compare [data-state="checked"] [data-slot="choice-tile-radio"] {
+  box-shadow: inset 0 0 0 4px var(--primary);
+  background: var(--popover);
 }
 /* A value is the tile's title: long text reads at body weight. */
 .sync-value {
@@ -59,8 +102,115 @@
   gap: 8px;
 }
 .sync-result textarea {
-  min-height: 132px;
+  min-height: 88px;
   resize: vertical;
+}
+/* The comparison reads its texts in full: the dialog scrolls, both columns as one. */
+.sync-compare .sync-body {
+  max-height: none;
+  overflow: visible;
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
+.sync-compare .sync-body :is(ins, del) {
+  border-radius: var(--radius-xs);
+  padding: 0;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--control-boundary);
+}
+.sync-compare .sync-body .sync-diff {
+  display: block;
+}
+.sync-compare .sync-body .sync-same {
+  display: block;
+  margin-block: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.sync-compare .sync-body .sync-same:first-child {
+  margin-top: 0;
+}
+.sync-compare .sync-result > div {
+  display: flex;
+  gap: 4px;
+}
+.sync-compare .sync-result textarea {
+  padding: 12px;
+  border-radius: var(--radius-card);
+  box-shadow: inset 0 0 0 1px var(--border);
+  background: var(--recessed);
+  font-family: inherit;
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
+.sync-compare .sync-result .ui-button {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+/* One record of many: the position beside the close button. */
+.sync-nav {
+  position: absolute;
+  top: 14px;
+  right: 44px;
+  display: flex;
+  align-items: center;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+}
+.sync-nav .ui-button {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  color: var(--muted-foreground);
+}
+.sync-nav .ui-button:disabled {
+  opacity: 0.4;
+}
+.sync-nav-count {
+  margin-inline-end: 4px;
+}
+.ui-dialog:has(.sync-nav) [data-slot="dialog-shell-header"] {
+  padding-inline-end: 176px;
+}
+.sync-compare-head:has(.sync-use-all) {
+  position: relative;
+  padding-inline-end: 64px;
+}
+.sync-use-all {
+  position: absolute;
+  top: 0;
+  right: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.sync-use-all:hover {
+  background: var(--hover);
+}
+.sync-use-all:focus-visible {
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: 1px;
+}
+/* A save that could not be done is a warning here: nothing is lost. */
+.ui-dialog:has(.sync-compare) .dialog-shell-form .ui-notice-error {
+  background: var(--caution-surface);
+  color: var(--icon-caution);
+}
+.ui-dialog:has(.sync-compare)
+  .ui-notice-error
+  :is(.ui-notice-title-inline, .ui-notice-description) {
+  color: inherit;
 }
 
 /* History: versions on the left, the selected one compared with now on the right. */
@@ -71,18 +221,27 @@
      scroll the list and never move the footer below. */
   grid-template-rows: minmax(0, 1fr);
   height: clamp(420px, 60vh, 560px);
-  margin: 0 -24px -24px;
+  margin: 0 -16px -16px;
 }
 .sync-history-list {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 12px 8px;
+  padding: 0 8px 12px;
   overflow: auto;
 }
-.sync-history-list h3,
+.sync-history-list h3 {
+  position: sticky;
+  top: 0;
+  margin: 0 -8px;
+  padding: 8px 16px 4px;
+  background: var(--surface);
+}
 .sync-history-list p {
   margin: 8px 8px 4px;
+}
+.sync-history-list > ul:first-child {
+  padding-top: 12px;
 }
 .sync-history-list ul {
   display: flex;
@@ -112,9 +271,25 @@
   grid-template-columns: 112px minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px 12px;
 }
+.sync-changes > .sync-key {
+  padding-top: 8px;
+}
 .sync-changes > .sync-pane {
   min-width: 0;
   padding: 8px 12px;
+}
+/* Narrow, each field's name sits over its two versions. */
+@media (max-width: 720px) {
+  .sync-changes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .sync-changes > :first-child {
+    display: none;
+  }
+  .sync-changes > .sync-key {
+    grid-column: 1 / -1;
+  }
 }
 .sync-history-empty {
   grid-column: 1 / -1;
@@ -137,16 +312,119 @@
 
 /* Preserve readable comparison columns on the narrow dialog. */
 @media (max-width: 720px) {
+  .sync-compare {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sync-compare-spacer {
+    display: none;
+  }
+  .sync-compare-field,
+  .sync-compare-choices {
+    grid-column: 1 / -1;
+  }
+  .sync-compare-field {
+    padding-top: 0;
+  }
   .sync-history {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: 128px minmax(0, 1fr);
     height: 360px;
   }
+  /* Many days take the height the window can give. */
+  .sync-history:has(.sync-history-list > ul:nth-of-type(6)) {
+    grid-template-rows: minmax(128px, 28%) minmax(0, 1fr);
+    height: calc(100dvh - 240px);
+  }
+  .sync-history-detail {
+    padding-inline: 16px;
+  }
+}
+@media (max-width: 420px) {
+  .sync-compare-choices > [data-slot="choice-tiles"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sync-compare-head {
+    display: none;
+  }
+  .sync-compare-device {
+    display: block;
+  }
 }
 
-/* Attachment availability. */
-.sync-availability {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
+/* A narrow window gives a comparison and the history more of its height. */
+@media (max-width: 660px) {
+  .ui-dialog.ui-dialog:has(.sync-compare, .sync-history) {
+    --dialog-top: 16px;
+  }
+  .sync-history {
+    height: min(390px, 100dvh - 184px);
+  }
+}
+
+/* The history dialog is a little narrower than other large ones, and its note
+   reads from the left edge. */
+.ui-dialog.ui-dialog:has(.sync-history) {
+  max-width: calc(var(--spacing) * 220);
+}
+.ui-dialog:has(.sync-history) .dialog-shell-note {
+  text-align: start;
+}
+.ui-dialog:has(.sync-history) .dialog-shell-footer {
+  border-top-color: var(--header-boundary);
+}
+.sync-history .sync-body[data-lines] {
+  display: grid;
+  max-height: none;
+  gap: 4px;
+  overflow: visible;
+  white-space: normal;
+}
+.sync-body .sync-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sync-history .sync-body .sync-same {
+  margin-block: 4px;
+  padding-block: 6px;
+}
+.ui-dialog:has(.sync-compare) .dialog-shell-form .ui-notice {
+  padding: 12px;
+  border-radius: var(--radius-card);
+}
+.ui-dialog:has(.sync-compare) .dialog-shell-form .ui-notice .ui-button {
+  height: 28px;
+  min-height: 28px;
+}
+
+@media (max-width: 680px) {
+  .sync-compare {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .sync-compare-field {
+    padding-top: 8px;
+  }
+  .sync-compare-choices > [data-slot="choice-tiles"] {
+    gap: 8px;
+  }
+  .sync-compare [data-slot="choice-tile"] {
+    padding: 8px;
+  }
+}
+/* A long text starts beside its radio and runs under it. */
+@media (max-width: 520px) {
+  .sync-compare [data-slot="choice-tile"]:has(.sync-body) > span:first-child {
+    position: relative;
+    display: block;
+  }
+  .sync-compare
+    [data-slot="choice-tile"]:has(.sync-body)
+    [data-slot="choice-tile-radio"] {
+    position: absolute;
+    inset: 0 auto auto 0;
+    display: inline-block;
+  }
+  .sync-compare .sync-body {
+    text-indent: 20px;
+  }
 }

@@ -5,7 +5,6 @@ import { spring } from "@/lib/motion-tokens";
 
 type Props = {
   active: boolean;
-  hidden: boolean;
   reportId: string | undefined;
   view: "updates" | "all";
   earlierOpen: boolean;
@@ -41,6 +40,16 @@ export class ActivityScrollSection extends Component<Props> {
     return row?.dataset.updateId === id ? row : null;
   }
 
+  replyButton(id: string) {
+    const rows =
+      this.section.current?.querySelectorAll<HTMLElement>("[data-update-id]");
+    for (const row of rows ?? []) {
+      if (row.dataset.updateId === id)
+        return row.querySelector<HTMLElement>("[data-reply-trigger]");
+    }
+    return null;
+  }
+
   private changedView(previous: Props) {
     const { view, earlierOpen, targetKey } = this.props;
     return (
@@ -51,14 +60,12 @@ export class ActivityScrollSection extends Component<Props> {
   }
 
   getSnapshotBeforeUpdate(previous: Props): Snapshot | null {
-    const { active, hidden, reportId } = this.props;
+    const { active, reportId } = this.props;
     const section = this.section.current;
     if (
       !section ||
       !active ||
       !previous.active ||
-      hidden ||
-      previous.hidden ||
       previous.reportId === reportId ||
       this.changedView(previous)
     )
@@ -90,7 +97,6 @@ export class ActivityScrollSection extends Component<Props> {
     if (
       !section ||
       !this.props.active ||
-      this.props.hidden ||
       this.changedView(previous) ||
       (this.scrollHold && scrollParent(section) !== this.scrollHold.scroller)
     ) {
@@ -113,12 +119,7 @@ export class ActivityScrollSection extends Component<Props> {
 
   render() {
     return (
-      <section
-        ref={this.section}
-        className="activity"
-        aria-label="Activity"
-        hidden={this.props.hidden}
-      >
+      <section ref={this.section} className="activity" aria-label="Activity">
         {this.props.children}
       </section>
     );

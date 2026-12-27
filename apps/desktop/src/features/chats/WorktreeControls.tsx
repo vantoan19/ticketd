@@ -4,7 +4,7 @@ import {
   ChevronDown,
   GitBranch,
   GitCommitHorizontal,
-} from "lucide-react";
+} from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { ChoiceList } from "@/components/ui/choice-list";
 import { FieldLabel } from "@/components/ui/field";
@@ -101,7 +101,9 @@ export function WorktreeToggle({
   onToggle: (enabled: boolean) => void;
 }) {
   const baseName = refLabel(options.base_ref).split("/").at(-1);
-  const worktreeLabel = enabled ? options.branch.trim() || baseName : "Off";
+  // The chip leaves out the prefix ticketd gives its own branches.
+  const branch = options.branch.trim().replace(/^ticketd\//, "");
+  const worktreeLabel = enabled ? branch || baseName : "Off";
   return (
     <label className="worktree-chip" data-active={enabled ? "" : undefined}>
       <input
@@ -138,7 +140,6 @@ export function WorktreeOptions({
   const branchFrom = useRef<HTMLButtonElement>(null);
   const returning = useRef(false);
   const base = refLabel(options.base_ref);
-  const baseName = base.slice(base.lastIndexOf("/") + 1);
 
   function showOptions() {
     returning.current = true;
@@ -164,13 +165,12 @@ export function WorktreeOptions({
             type="button"
             variant="ghost"
             size="compact"
-            className="max-w-40 min-w-0 shrink"
-            aria-label={`Worktree options: From ${baseName}`}
-            aria-description={baseName === base ? undefined : base}
+            className="max-w-66 min-w-0 shrink"
+            aria-label={`Worktree options: From ${base}`}
             disabled={disabled}
           >
             <GitBranch aria-hidden />
-            <span className="truncate">From {baseName}</span>
+            <span className="truncate">From {base}</span>
             <ChevronDown aria-hidden />
           </Button>
         </PopoverTrigger>

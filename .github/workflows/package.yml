@@ -132,6 +132,14 @@ jobs:
             XDG_CONFIG_HOME="$smoke_data/html-preview/config" \
             run_native tests/native/html-preview.mjs || preview_status=$?
 
+          source_status=0
+          mkdir "$smoke_data/source-hold"
+          TICKETD_TEST_WORKSPACE="$smoke_data/source-hold/workspace.sqlite3" \
+            TICKETD_SOURCE_EXTENSIONS_DIR="$smoke_data/source-hold/extensions" \
+            XDG_DATA_HOME="$smoke_data/source-hold/data" \
+            XDG_CONFIG_HOME="$smoke_data/source-hold/config" \
+            run_native tests/native/source-hold.mjs || source_status=$?
+
           export TICKETD_MINIO_NAME="ticketd-native-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           export TICKETD_MINIO_PORT=48736
           minio_started=true
@@ -160,6 +168,7 @@ jobs:
           export TICKETD_TEST_WORKSPACE="$smoke_data/s3/workspace.sqlite3"
           XDG_DATA_HOME="$smoke_data/s3" XDG_CONFIG_HOME="$smoke_data/s3-config" run_native tests/native/sync-s3.mjs
           if [[ "$legacy_status" != 0 ]]; then exit "$legacy_status"; fi
+          if [[ "$source_status" != 0 ]]; then exit "$source_status"; fi
           exit "$preview_status"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -169,6 +178,7 @@ jobs:
           path: |
             native-failure.*
             native-legacy-failure.*
+            native-source-hold-failure.*
           if-no-files-found: ignore
           retention-days: 7
 
@@ -185,6 +195,17 @@ jobs:
         with:
           name: native-html-preview-webkitgtk
           path: native-html-preview-*.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: native-source-hold-webkitgtk
+          path: |
+            native-source-hold-light.png
+            native-source-hold-dark.png
+            native-source-hold-recovered.png
           if-no-files-found: ignore
           retention-days: 7
 

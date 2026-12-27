@@ -6,8 +6,20 @@
   gap: 12px;
   margin-top: 48px;
 }
+.detail-document > .activity,
+.detail-document > .ticket-peek-activity .activity {
+  gap: 0;
+}
 .activity > .ui-timeline[data-variant="spine"] {
   margin-block-start: 6px;
+}
+.detail-document > .activity > .ui-timeline[data-variant="spine"],
+.detail-document
+  > .ticket-peek-activity
+  .activity
+  > .ui-timeline[data-variant="spine"] {
+  gap: 24px;
+  margin-block-start: 24px;
 }
 /* Keep the visible item stationary while the surrounding timeline glides. */
 .activity [data-activity-scroll-anchor] {
@@ -70,6 +82,12 @@
 .activity-composer[data-open] {
   overflow: hidden;
 }
+.activity .ui-comment-row .activity-composer {
+  margin-block-start: 12px;
+}
+.activity-spine-reply {
+  margin-inline-start: 34px;
+}
 /* Long drafts scroll inside the frame from 40vh on. */
 .activity-composer .rich-document,
 .activity-edit .rich-document {
@@ -79,17 +97,9 @@
 .activity-composer-idle {
   display: flex;
   align-items: center;
-  height: 44px;
+  height: 38px;
   justify-content: space-between;
-  padding: 0 14px;
-}
-@media (pointer: fine) {
-  .activity-composer:has(> .ticket-activity-composer-idle) {
-    min-height: 42px;
-  }
-  .ticket-activity-composer-idle {
-    height: 42px;
-  }
+  padding: 0 12px;
 }
 .activity-composer-prompt {
   display: inline-flex;
@@ -99,6 +109,10 @@
 .activity-composer-prompt svg {
   width: 16px;
   height: 16px;
+  color: var(--icon-foreground);
+}
+.activity-composer-idle kbd {
+  border-radius: var(--tag-radius);
 }
 .activity-composer-feedback {
   min-width: 0;
@@ -177,20 +191,31 @@
 }
 
 .activity-reply-sheet {
-  gap: 0;
+  gap: 8px;
 }
 .activity-reply-sheet [data-slot="textarea"] {
-  min-height: 64px;
-  padding: 10px 12px;
+  min-height: 80px;
+  padding: 8px 12px;
 }
 .activity-reply-tray {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
-  padding: 8px 12px;
 }
-
+/* Post update sits after Cancel, where the eye ends. */
+.activity-reply-tray .ui-button {
+  gap: 8px;
+  padding-inline: 8px;
+}
+.activity-reply-tray .ui-button[type="submit"] {
+  order: 1;
+}
+.activity-reply-tray .ui-button kbd {
+  font-family: inherit;
+  font-weight: 500;
+}
 .activity-note {
   margin: 0;
 }
@@ -292,9 +317,104 @@
   flex-shrink: 0;
 }
 
+/* A long report: headings and tables at 14/20, lists a little more open. */
+.activity-note .markdown-document :is(h3, table, td, td .ui-reference) {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.activity-note .markdown-document li {
+  line-height: 22px;
+}
+
 /* In the timeline a picture stops at 240px tall; a click opens the viewer. */
 .activity-note .markdown-image img {
   max-height: 240px;
+}
+
+/* Three pictures or more in one update stand in a grid with their names, four
+   to a row. Text between them keeps the full width. */
+.activity-note + .activity-note[data-pictures] {
+  margin-top: 12px;
+}
+.activity-note[data-pictures] .markdown-document {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.activity-note[data-pictures] .markdown-document > * {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin: 0;
+}
+.activity-note[data-pictures]
+  .markdown-document
+  > p:has(> .markdown-image:only-child) {
+  grid-column: auto;
+}
+.activity-note[data-pictures="first"]
+  .markdown-document
+  > :nth-child(n + 9 of p:has(> .markdown-image:only-child)) {
+  display: none;
+}
+.activity-note[data-pictures] p > .markdown-image {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  text-align: start;
+}
+.activity-note[data-pictures] p > .markdown-image img {
+  width: 100%;
+  max-height: none;
+  aspect-ratio: 1;
+  object-fit: cover;
+  object-position: top;
+  border-radius: var(--radius-card);
+}
+.activity-note[data-pictures] p > .markdown-image[data-name]::after {
+  content: attr(data-name);
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.activity-note[data-pictures] p > .markdown-image:hover::after {
+  color: var(--foreground);
+}
+.activity-note[data-pictures] > .ui-disclosure-trigger {
+  margin-top: 12px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.ticket-detail[data-width~="max-519"]
+  .activity-note[data-pictures]
+  .markdown-document {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* Opened earlier updates: one heading for each day. It covers the timeline's
+   line while it sticks. */
+.ui-timeline[data-variant="spine"] > li.activity-day {
+  display: block;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 8px 0 12px;
+  background: var(--background);
+}
+.activity-day h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 0;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+}
+.activity-day .ui-count {
+  font-weight: 400;
 }
 
 /* A card's ring and focus outline reach 2px outside its box, and a clamped
@@ -326,7 +446,7 @@
 .ui-timeline[data-variant="spine"] .ui-spine-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-height: 24px;
 }
 .ui-timeline[data-variant="spine"] .ui-spine-node,
@@ -368,6 +488,9 @@
   padding: 0 6px;
   overflow: hidden;
 }
+.ui-timeline[data-variant="spine"] .latest-update-pointer > span {
+  color: var(--muted-foreground);
+}
 .ui-timeline[data-variant="spine"] .ui-spine-action > span {
   min-width: 0;
   overflow: hidden;
@@ -400,9 +523,12 @@
 }
 .ui-timeline[data-variant="spine"] .ui-event-group-toggle {
   flex: 0 1 auto;
-  gap: 12px;
+  gap: 10px;
   min-height: 24px;
   padding-inline-end: 6px;
+}
+.activity .ui-timeline[data-variant="spine"] .ui-comment-row {
+  gap: 10px;
 }
 .ui-timeline[data-variant="spine"] .ui-event-group-header > .ui-event-row-time,
 .ui-timeline[data-variant="spine"] .ui-spine-row > .ui-event-row-time {
@@ -425,8 +551,8 @@
 }
 .ui-timeline[data-variant="spine"] .ui-event-group-details {
   gap: 4px;
-  margin: 6px 0 0 36px;
-  padding-inline-start: 11px;
+  margin: 6px 0 0 34px;
+  padding-inline-start: 10px;
 }
 .ui-timeline[data-variant="spine"] .ui-event-group-details .ui-event-row {
   gap: 6px;
@@ -508,4 +634,37 @@
   .activity-details-strip > .ui-button {
     min-height: 44px;
   }
+}
+.activity .ui-timeline[data-variant="spine"] .ui-comment-row {
+  gap: 8px;
+  padding-block-end: 8px;
+}
+.activity .ui-timeline[data-variant="spine"] .ui-spine-row {
+  gap: 8px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.activity .ui-timeline[data-variant="spine"] .ui-spine-row-body {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.activity .ui-timeline[data-variant="spine"] .ui-event-row-time {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.activity .ui-timeline .latest-update-pointer :is(span, strong) {
+  font-weight: 400;
+}
+.activity .ui-timeline .latest-update-pointer strong {
+  color: var(--foreground);
+}
+.activity .ui-timeline[data-variant="spine"] .ui-spine-node svg {
+  width: 12px;
+  height: 12px;
+}
+.activity .ui-timeline[data-variant="spine"] .ui-event-group-toggle {
+  gap: 8px;
+}
+.activity-author [data-slot="badge"] {
+  font-weight: 400;
 }

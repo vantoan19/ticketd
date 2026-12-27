@@ -1,4 +1,8 @@
-import { attachmentBrowseFixture, bridgeDefault } from "@/test/bridge-defaults";
+import {
+  attachmentBrowseFixture,
+  bridgeDefault,
+  mockFileViewReads,
+} from "@/test/bridge-defaults";
 import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
 import {
@@ -14,6 +18,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { IDBFactory } from "fake-indexeddb";
+import { Kept } from "@/components/layout/Kept";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 import { AttachmentCleanup } from "./AttachmentCleanup";
@@ -46,7 +51,7 @@ test("opens duplicate review from the library actions without merging on Cancel"
     },
     "image",
   );
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  mockFileViewReads(async (command) => {
     if (command === "browse_attachments") return [row];
     if (command === "duplicate_attachment_groups") return [];
     return bridgeDefault(command);
@@ -72,7 +77,7 @@ test("opens duplicate review from the library actions without merging on Cancel"
 });
 
 test("discovery identifies uploaded copies without opening each preview", async () => {
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  mockFileViewReads(async (command) => {
     if (command === "browse_attachments")
       return [
         attachmentBrowseFixture(
@@ -112,7 +117,7 @@ test("explicit local cleanup reviews protections and restores quarantine", async
     locator: "stable/bytes/trace.txt",
     added_at: "2026-11-04T10:00:00Z",
   };
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     const attachment = { ...file, quarantined };
     if (command === "browse_attachments") {
       const inQuarantine = args && "quarantined" in args && args.quarantined;
@@ -238,7 +243,7 @@ test("searching from Quarantine keeps its scope and recovery actions", async () 
     size_bytes: 20,
     quarantined: true,
   };
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     if (command === "attachment_browse_counts")
       return { ...attachmentCounts, quarantined: 1 };
     if (command === "search_attachments") {
@@ -276,37 +281,40 @@ test("searching from Quarantine keeps its scope and recovery actions", async () 
   expect(screen.getByRole("menuitem", { name: "Restore" })).toBeTruthy();
 });
 
+function mockActionableTrace() {
+  const file = {
+    id: "actionable",
+    display_name: "Actionable trace",
+    original_filename: "trace.log",
+    kind: "local_snapshot",
+    locator: "actionable/bytes/trace.log",
+    size_bytes: 20,
+  };
+  mockFileViewReads(async (command) => {
+    if (command === "browse_attachments")
+      return [attachmentBrowseFixture(file, "text")];
+    if (command === "attachment_preview")
+      return {
+        attachment: file,
+        status: "available",
+        media_type: null,
+        message: null,
+        can_open: true,
+        text_excerpt: { text: "Trace", truncated: false },
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    if (command === "record_attachment_open") return "2026-11-28T12:45:00.000Z";
+    return bridgeDefault(command);
+  });
+}
+
 test.each([
   { action: "Open", role: "heading", name: "Actionable trace" },
   { action: "Rename…", role: "textbox", name: "Display name" },
 ])(
   "a Files row restores focus on Escape and gives $action focus to the preview",
   async ({ action, role, name }) => {
-    const file = {
-      id: "actionable",
-      display_name: "Actionable trace",
-      original_filename: "trace.log",
-      kind: "local_snapshot",
-      locator: "actionable/bytes/trace.log",
-      size_bytes: 20,
-    };
-    vi.mocked(invoke).mockImplementation(async (command) => {
-      if (command === "browse_attachments")
-        return [attachmentBrowseFixture(file, "text")];
-      if (command === "attachment_preview")
-        return {
-          attachment: file,
-          status: "available",
-          media_type: null,
-          message: null,
-          can_open: true,
-          text_excerpt: { text: "Trace", truncated: false },
-          usage: { total: 0, entries: [], legacy_drafts_pending: false },
-        };
-      if (command === "record_attachment_open")
-        return "2026-11-28T12:45:00.000Z";
-      return bridgeDefault(command);
-    });
+    mockActionableTrace();
 
     render(<AttachmentLibrary />, { wrapper: TestReads });
     fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
@@ -343,6 +351,46 @@ test.each([
     }
   },
 );
+
+test("Files preserves an in-progress rename draft across hide/show and does not restart a finished rename", async () => {
+  mockActionableTrace();
+  const files = (shown: boolean) => (
+    <div hidden={!shown}>
+      <Kept shown={shown} asLeft>
+        <AttachmentLibrary active={shown} />
+      </Kept>
+    </div>
+  );
+  const { rerender } = render(files(true), { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  const row = await screen.findByRole("button", { name: "Actionable trace" });
+  fireEvent.contextMenu(row);
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
+  const input = await screen.findByRole<HTMLInputElement>("textbox", {
+    name: "Display name",
+  });
+  fireEvent.change(input, { target: { value: "Draft trace name" } });
+  expect(input.value).toBe("Draft trace name");
+
+  // Leaving and returning while renaming preserves the mounted input and typed draft.
+  rerender(files(false));
+  rerender(files(true));
+  const afterReturn = await screen.findByRole<HTMLInputElement>("textbox", {
+    name: "Display name",
+  });
+  expect(afterReturn).toBe(input);
+  expect(afterReturn.value).toBe("Draft trace name");
+  expect(screen.getByRole("button", { name: "Actionable trace" })).toBe(row);
+
+  // Once the rename ends, leaving and returning does not restart it.
+  fireEvent.keyDown(afterReturn, { key: "Escape" });
+  expect(screen.queryByRole("textbox", { name: "Display name" })).toBeNull();
+  rerender(files(false));
+  rerender(files(true));
+  await screen.findByRole("heading", { name: "Actionable trace" });
+  expect(screen.queryByRole("textbox", { name: "Display name" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Actionable trace" })).toBe(row);
+});
 
 test("a rejected cleanup keeps its review and original request identity for explicit retry", async () => {
   const file = {
@@ -395,7 +443,7 @@ test("a rejected cleanup keeps its review and original request identity for expl
 });
 
 test("external references with unknown size stay external and are not fetched for thumbnails", async () => {
-  vi.mocked(invoke).mockImplementation(async (command) =>
+  mockFileViewReads(async (command) =>
     command === "browse_attachments"
       ? [
           attachmentBrowseFixture(
@@ -419,7 +467,6 @@ test("external references with unknown size stay external and are not fetched fo
   expect(screen.queryByText(/0 B/)).toBeNull();
   expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toEqual([
     "current_work_attachments",
-    "attachment_browse_counts",
     "browse_attachments",
   ]);
 });
@@ -433,7 +480,7 @@ test("library searches core metadata and Type and opens the chosen stable file",
     kind: "local_snapshot",
     locator: "stable/bytes/trace.log",
   };
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     if (command === "browse_attachments")
       return [attachmentBrowseFixture(file, "text")];
     if (command === "attachment_stack_page")
@@ -521,7 +568,7 @@ test("Recent shows each file once its upload commits, even after the Add files p
     stored.map((attachment) => attachmentBrowseFixture(attachment, "text")),
   );
   vi.mocked(open).mockResolvedValue(["/tmp/first.txt", "/tmp/last.txt"]);
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     if (command === "browse_attachments") return browse();
     if (command === "begin_attachment_upload") return { kind: "local" };
     if (command === "import_attachment") {
@@ -651,7 +698,7 @@ test("typing a search keeps the rows in place until the new answer arrives", asy
     usage: { eligible: true, legacy_drafts_pending: false, protections: [] },
   });
   let answer: (result: unknown) => void = () => {};
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     if (command === "browse_attachments")
       return [row("Trace"), row("Notes")].map(({ attachment }) =>
         attachmentBrowseFixture(attachment, "text"),
@@ -704,4 +751,24 @@ test("typing a search keeps the rows in place until the new answer arrives", asy
     expect(screen.queryByRole("button", { name: "Trace" })).toBeNull(),
   );
   expect(screen.getByRole("button", { name: "Notes" })).toBeTruthy();
+});
+
+test("a damaged upload names itself in the library instead of an unconfirmed result", async () => {
+  const id = "65a3bce1-9fda-46ba-8624-d37d2cf26ca4";
+  // The exact error the core returns for a malformed recovery record.
+  const message = `attachment: damaged upload ${id} (its recovery record is not valid: key must be a string at line 1 column 2). Its files were kept; repair or remove the folder named ${id} in the Workspace's attachments folder, then try again`;
+  mockFileViewReads(async (command) => {
+    if (command === "browse_attachments" || command === "search_attachments")
+      throw { code: "damaged_upload", message };
+    return bridgeDefault(command);
+  });
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Couldn't load Recent files");
+  expect(alert.textContent).toContain(
+    `A damaged upload (ID ${id}) stopped this. Its files were kept; repair or remove its folder in the Workspace's attachments folder, then try again.`,
+  );
+  expect(alert.textContent).not.toContain("couldn't be confirmed");
+  expect(within(alert).getByRole("button", { name: "Retry" })).toBeTruthy();
 });

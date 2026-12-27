@@ -101,7 +101,8 @@ test("a sub-agent view carries its brief, its path and what the harness does not
     "Update the refund calls",
   ]);
   expect(nested?.brief).toEqual({
-    source: "Asked by the sub-agent Update the refund calls · GPT-6.2",
+    source: "Asked by Update the refund calls",
+    fromSubAgent: true,
     text: "Codex doesn't report what a sub-agent was asked.",
     reported: false,
   });

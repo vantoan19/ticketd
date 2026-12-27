@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -8,10 +9,14 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import type { QuickCaptureClient } from "@/features/quick-capture/client";
 import { QuickCapturePage } from "./QuickCapturePage";
 
-afterEach(cleanup);
+afterEach(() => {
+  vi.useRealTimers();
+  cleanup();
+});
 
 function makeClient(
   overrides: Partial<QuickCaptureClient> = {},
@@ -179,5 +184,35 @@ describe("QuickCapturePage", () => {
         ).disabled,
       ).toBe(false);
     });
+  });
+
+  it("waits 300 ms before showing Loading for the shortcut status and never flashes Off", async () => {
+    vi.useFakeTimers();
+    const pending = deferred<{
+      trayEnabled: boolean;
+      keepInTrayOnClose: boolean;
+      shortcut: string | null;
+    }>();
+    const client = makeClient({
+      settings: vi.fn(() => pending.promise),
+    });
+    render(<QuickCapturePage client={client} />);
+
+    act(() => vi.advanceTimersByTime(299));
+    expect(screen.queryByText("Loading…")).toBeNull();
+    expect(screen.queryByText("Off")).toBeNull();
+
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.getByText("Loading…")).toBeTruthy();
+
+    await act(async () => {
+      pending.resolve({
+        trayEnabled: false,
+        keepInTrayOnClose: false,
+        shortcut: null,
+      });
+    });
+    expect(screen.queryByText("Loading…")).toBeNull();
+    expect(screen.getByText("Off")).toBeTruthy();
   });
 });

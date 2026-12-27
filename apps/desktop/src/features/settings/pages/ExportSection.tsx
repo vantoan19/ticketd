@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { Check } from "lucide-react";
+import { Check } from "@/features/settings/icons";
 import { client } from "@/lib/api/client";
 import { workspaceClient } from "@/lib/api/workspace";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -19,42 +19,69 @@ import {
   SettingsRow,
 } from "@/features/settings/layout/SettingsList";
 import "@/features/settings/pages/export-page.css";
+import "./export-failure.css";
 
 /** The JSON row, then `children` (the rows under it), then the result of the last export as the list's footer. */
 function JsonRows({ children }: { children: ReactNode }) {
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const [failure, setFailure] = useState<{
+    description: FailureDescription;
+    retry: () => void;
+  } | null>(null);
   const [savedPath, setSavedPath] = useState("");
-  const choosing = useRef(false);
+  const exporting = useRef(false);
   const lastPath = useRef("");
-  async function exportWorkspace() {
+  async function exportWorkspace(destination?: string) {
     // One save sheet at a time; Exporting… only once a path returns.
-    if (choosing.current) return;
-    choosing.current = true;
-    setFailure(null);
-    setSavedPath("");
+    if (exporting.current) return;
+    exporting.current = true;
     try {
-      const path = await workspaceClient.chooseSavePath({
-        title: "Export ticketd workspace",
-        defaultPath: lastPath.current || `ticketd-export-${localDate()}.json`,
-        filterName: "JSON",
-        extension: "json",
-      });
+      const path =
+        destination ??
+        (await workspaceClient.chooseSavePath({
+          title: "Export ticketd workspace",
+          defaultPath: lastPath.current || `ticketd-export-${localDate()}.json`,
+          filterName: "JSON",
+          extension: "json",
+        }));
       if (path === null) return;
       lastPath.current = path;
+      setFailure(null);
+      setSavedPath("");
       setBusy(true);
       try {
         await client.exportWorkspace(path);
         setSavedPath(path);
       } catch (reason) {
-        setFailure(describeFailure(reason, "save the export"));
+        setFailure({
+          description: describeFailure(reason, "save the export"),
+          retry: () => void exportWorkspace(path),
+        });
       }
     } catch (reason) {
-      setFailure(describeFailure(reason, "open the save dialog"));
+      setFailure({
+        description: describeFailure(reason, "open the save dialog"),
+        retry: () => void exportWorkspace(),
+      });
     } finally {
-      choosing.current = false;
+      exporting.current = false;
       setBusy(false);
     }
+  }
+  function reportRevealFailure(description: FailureDescription | null) {
+    if (!description) {
+      setFailure(null);
+      return;
+    }
+    setFailure({
+      description,
+      retry: () =>
+        void workspaceClient.reveal(savedPath).then(
+          () => setFailure(null),
+          (reason: unknown) =>
+            reportRevealFailure(describeFailure(reason, "show the export")),
+        ),
+    });
   }
   return (
     <>
@@ -78,7 +105,7 @@ function JsonRows({ children }: { children: ReactNode }) {
         <SettingsListFooter
           actions={
             savedPath && (
-              <RevealButton path={savedPath} onFailure={setFailure} />
+              <RevealButton path={savedPath} onFailure={reportRevealFailure} />
             )
           }
         >
@@ -93,19 +120,13 @@ function JsonRows({ children }: { children: ReactNode }) {
             </span>
           )}
           {failure && (
-            <FailureAlert
-              size="compact"
-              failure={failure}
-              onRetry={() => {
-                if (!savedPath) void exportWorkspace();
-                else
-                  void workspaceClient.reveal(savedPath).then(
-                    () => setFailure(null),
-                    (reason: unknown) =>
-                      setFailure(describeFailure(reason, "show the export")),
-                  );
-              }}
-            />
+            <div className="export-failure">
+              <FailureAlert
+                size="compact"
+                failure={failure.description}
+                onRetry={failure.retry}
+              />
+            </div>
           )}
         </SettingsListFooter>
       )}

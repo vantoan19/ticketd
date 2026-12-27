@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { Ellipsis, Layers, Pencil, Tag } from "lucide-react";
+import { Ellipsis, Layers, Pencil, Tag } from "@/features/settings/icons";
 import {
   DropdownMenu,
   DropdownMenuContent,

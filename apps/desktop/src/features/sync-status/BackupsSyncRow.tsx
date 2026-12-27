@@ -1,5 +1,5 @@
 import { useContext } from "react";
-import { Archive } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { useRestorePoints } from "@/features/backups/restore-points";
 import {
@@ -42,7 +42,7 @@ export function useBackupsSyncRow(visible: boolean): SyncStatusRow {
   return {
     id: "backups",
     name: "Backups",
-    icon: <Archive />,
+    icon: <DesktopIcon name="Archive" size="inherit" />,
     detail,
     busy,
     ...(needsAttention && !busy && { urgency: "attention", tone: "attention" }),

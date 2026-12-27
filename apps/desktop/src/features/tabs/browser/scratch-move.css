@@ -1,0 +1,57 @@
+/* "Move to Chat, ticket or Plan": a compact picker under the page's address. */
+.ui-dialog:has([data-transfer-url]) {
+  width: min(520px, calc(100vw - 32px));
+  top: min(12vh, 104px);
+
+  [data-slot="dialog-title"] {
+    font-size: var(--text-reading);
+    line-height: var(--text-reading-line);
+  }
+
+  [data-transfer-url] {
+    overflow-wrap: anywhere;
+    font-family: var(--font-mono);
+    font-size: var(--text-code);
+    line-height: var(--text-code-line);
+  }
+
+  [data-slot="command"] {
+    --choice-row-height: 30px;
+  }
+
+  [data-slot="command-input-wrapper"] {
+    padding-inline: 12px;
+
+    input {
+      padding-inline: 0;
+      font-size: var(--text-ui);
+      line-height: var(--text-ui-line);
+    }
+  }
+
+  [cmdk-group-heading] {
+    padding: 8px;
+    font-size: var(--text-ui);
+    font-weight: 400;
+    line-height: var(--text-ui-line);
+  }
+
+  [role="option"] {
+    height: auto;
+    min-height: 30px;
+    padding: 4px 8px;
+    font-size: var(--text-ui);
+    line-height: var(--text-ui-line);
+  }
+
+  [role="option"] .truncate {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-height: 560px) {
+  .ui-dialog:has([data-transfer-url]) {
+    top: 16px;
+  }
+}

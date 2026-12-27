@@ -187,7 +187,15 @@ async fn the_persons_message_goes_first_and_carries_what_finished() {
     h.send(PROMPT).await;
     h.play_to("the parent's turn ended while the sub-agent runs")
         .await;
-    h.play_to("the sub-agent finished").await;
+    assert_eq!(h.live().await.sub_agents, 1);
+    let finished = h.peer().await.play_to_mark().await.unwrap();
+    assert!(matches!(finished, super::Played::Mark(mark) if mark == "the sub-agent finished"));
+    // Observe the completion without advancing the automatic wake timer.
+    let observed_by = Instant::now() + Duration::from_secs(10);
+    while h.host.live()[h.chat_id()].sub_agents != 0 {
+        assert!(Instant::now() < observed_by, "the sub-agent did not finish");
+        tokio::task::yield_now().await;
+    }
     // The person writes before ticketd's message went out: theirs is the turn, with the
     // result in its context, and ticketd sends nothing of its own.
     h.send("What did it find?").await;

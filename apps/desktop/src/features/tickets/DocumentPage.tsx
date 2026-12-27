@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { documents } from "@/features/documents/api";
 import { plainText } from "@/lib/plain-text";
-import { useWorkspaceChange } from "@/lib/workspace-change";
+import { useLatchedWorkspaceChange } from "@/lib/workspace-change";
+import { useVisible } from "@/lib/workspace-reads";
 
 /** Lines of the first page a card's paper shows; the rest is cropped by the frame anyway. */
 const LINES = 9;
@@ -40,17 +41,22 @@ export function DocumentPage({
   id,
   title,
   wanted,
+  paper = true,
 }: {
   id: string;
   title: string;
   wanted: boolean;
+  /** False where the page follows the theme instead of staying white. */
+  paper?: boolean;
 }) {
   const [page, setPage] = useState<{ id: string; lines: string[] } | null>(
     null,
   );
-  const change = useWorkspaceChange();
+  const visible = useVisible();
+  const follow = wanted && visible;
+  const change = useLatchedWorkspaceChange(follow);
   useEffect(() => {
-    if (!wanted) return;
+    if (!follow) return;
     let current = true;
     documents
       .show(id)
@@ -70,10 +76,16 @@ export function DocumentPage({
     return () => {
       current = false;
     };
-  }, [wanted, id, title, change]);
+  }, [follow, id, title, change]);
   if (page?.id !== id) return null;
+  // Paper stays white in the dark theme.
   return (
-    <span className="file-card-page" data-paper="" aria-hidden="true">
+    <span
+      className="file-card-page"
+      data-paper=""
+      data-theme-preview={paper ? "light" : undefined}
+      aria-hidden="true"
+    >
       <strong>{title}</strong>
       {page.lines.map((line, index) => (
         <span key={index}>{line}</span>

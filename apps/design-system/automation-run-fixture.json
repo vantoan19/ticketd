@@ -1,0 +1,90 @@
+{
+  "agent": {
+    "id": "release-tester",
+    "name": "Release tester",
+    "harness": "codex",
+    "model": null,
+    "instructions": "",
+    "tools": {
+      "read_files": true,
+      "edit_files": false,
+      "run_commands": false,
+      "any_command": false,
+      "allowed_commands": [],
+      "use_web": false
+    },
+    "turn_limit": 40,
+    "time_limit_minutes": 20,
+    "used_by": []
+  },
+  "completed": {
+    "automation_id": "review-retry",
+    "automation_name": "Review payment retries with the original confirmation and settlement receipt",
+    "automation_deleted": false,
+    "status": "completed",
+    "reason": null,
+    "needs_you": false,
+    "answer": null,
+    "ticket": {
+      "id": "ticket-1",
+      "reference": "T-HL1",
+      "title": "First"
+    },
+    "created_at": "2026-11-28T14:58:00Z",
+    "started_at": "2026-11-28T14:58:00Z",
+    "ended_at": "2026-11-28T15:00:00Z",
+    "chat_save": null,
+    "id": "complete",
+    "definition": {
+      "name": "Review payment retries with the original confirmation and settlement receipt",
+      "trigger": {
+        "kind": "by_hand"
+      },
+      "conditions": [],
+      "steps": [
+        {
+          "id": "check",
+          "kind": "run_agent",
+          "agent_id": "release-tester",
+          "execution_folder": "/workspace/payments",
+          "on_failure": [
+            {
+              "id": "notify",
+              "kind": "notify",
+              "text": "Check the failed run",
+              "opens": "run"
+            }
+          ]
+        },
+        {
+          "id": "test-tag",
+          "kind": "change_ticket",
+          "change": {
+            "action": "add_tag",
+            "tag": "tested"
+          }
+        }
+      ]
+    },
+    "steps": [
+      {
+        "step_id": "check",
+        "status": "failed",
+        "reason": "The release check reached its limit before verifying the settlement receipt.",
+        "chat_id": null,
+        "chat_owned": false,
+        "started_at": "2026-11-28T14:58:00Z",
+        "ended_at": "2026-11-28T15:00:00Z"
+      },
+      {
+        "step_id": "notify",
+        "status": "completed",
+        "reason": null,
+        "chat_id": null,
+        "chat_owned": false,
+        "started_at": "2026-11-28T14:58:00Z",
+        "ended_at": "2026-11-28T15:00:00Z"
+      }
+    ]
+  }
+}

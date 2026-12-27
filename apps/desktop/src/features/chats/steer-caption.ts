@@ -1,5 +1,7 @@
 import type { TranscriptItem } from "@/features/chats/client";
 
+const NONE: ReadonlySet<string> = new Set();
+
 /**
  * The ids of steers the harness has taken but not yet acted on. A steer is
  * read after the agent's current step, and the host reports no moment for
@@ -12,8 +14,8 @@ export function steersAwaitingRead(
   items: readonly TranscriptItem[],
   working: boolean,
 ): ReadonlySet<string> {
+  if (!working) return NONE;
   const waiting = new Set<string>();
-  if (!working) return waiting;
   for (const item of items) {
     if (item.kind === "user") {
       if (item.steer && item.delivery === "delivered") waiting.add(item.id);
@@ -22,7 +24,8 @@ export function steersAwaitingRead(
       waiting.clear();
     }
   }
-  return waiting;
+  // The same empty set each time: every sent message reads it.
+  return waiting.size > 0 ? waiting : NONE;
 }
 
 /** The caption under a steer that is waiting to be read. */

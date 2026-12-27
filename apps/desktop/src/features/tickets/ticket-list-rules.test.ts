@@ -65,7 +65,7 @@ it("the check's pop leaves no fill, which would hold the box at full opacity and
 it("the reference column fits the longest reference with a gap before the title, at every width", () => {
   // The list sets --reference-chars to its longest reference; the Geist Mono
   // reference reserves that many `ch` and a gap, and the column grows to it
-  // from its 62px floor, the same for every row (#289).
+  // from its 64px floor, the same for every row (#289).
   const reference = list.find(
     (rule) => rule.selector === '.ticket-row > [data-slot="reference"]',
   );
@@ -81,5 +81,5 @@ it("the reference column fits the longest reference with a gap before the title,
     .map((rule) => /grid-template-columns:\s*([^;]+)/.exec(rule.body)?.[1]);
   expect(templates.length).toBeGreaterThan(0);
   for (const template of templates)
-    expect(template).toMatch(/^26px minmax\(62px, max-content\) /);
+    expect(template).toMatch(/^28px minmax\(64px, max-content\) /);
 });

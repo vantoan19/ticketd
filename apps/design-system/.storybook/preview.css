@@ -1,0 +1,47 @@
+@import "../../desktop/src/styles.css";
+
+/* Vite's default scan starts in this workspace. Include the desktop UI utilities. */
+@source "../../desktop/src";
+
+/* Let centered examples shrink within Storybook's padded canvas. */
+.sb-main-centered #storybook-root {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.sb-show-main,
+.sbdocs.sbdocs-wrapper,
+.sbdocs.sbdocs-preview .docs-story {
+  background: var(--surface);
+  color: var(--foreground);
+}
+
+.sbdocs.sbdocs-wrapper {
+  padding: 40px clamp(16px, 4vw, 40px);
+}
+
+.sbdocs.sbdocs-content {
+  max-width: 770px;
+}
+
+/* Keep wide controls scrollable within Docs without changing table semantics. */
+.sbdocs-content div:has(> .docblock-argstable) {
+  overflow-x: auto;
+  /* Storybook focuses a 1px input at the start of each switch. Reveal its label too. */
+  scroll-padding-inline-end: min(8rem, 50%);
+}
+
+.docblock-argstable
+  label[aria-disabled="false"]
+  > input[role="switch"]:checked
+  + span,
+.docblock-argstable
+  label[aria-disabled="false"]
+  > input[role="switch"]:not(:checked)
+  ~ span:last-child {
+  color: var(--muted-foreground);
+}
+
+.catalog-viewport {
+  max-height: 85vh;
+}

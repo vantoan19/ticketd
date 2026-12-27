@@ -359,3 +359,127 @@ fn a_verified_project_pin_resumes_equivalent_filters_without_an_active_login() {
         Some("2026-01-02T00:00:00Z")
     );
 }
+
+#[test]
+fn saved_repositories_read_returns_local_state_without_checking_hosts() {
+    use ticketd_core::source::{Engine, GithubHost, GithubReadiness};
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let web = workspace
+        .create_project_with_remote(
+            "Web",
+            directory.path().to_str().unwrap(),
+            Some("github.com/acme/web"),
+        )
+        .unwrap();
+    let api_dir = directory.path().join("api");
+    std::fs::create_dir(&api_dir).unwrap();
+    let api = workspace
+        .create_project_with_remote(
+            "API",
+            api_dir.to_str().unwrap(),
+            Some("github.example.test/acme/api"),
+        )
+        .unwrap();
+    drop(workspace);
+
+    let fixture = Connection::open(&path).unwrap();
+    fixture
+        .execute_batch(&format!(
+            "INSERT INTO github_repository_rules (repository, host, assignee, labels, revision, saved_at)
+             VALUES ('github.example.test/acme/api', 'github.example.test', NULL, '[]', 'rev-1', '2026-01-01T00:00:00Z');
+             INSERT INTO github_project_logins (project_id, host, login)
+             VALUES ('{}', 'github.example.test', 'bot');
+             INSERT INTO tickets (id, reference, title, status)
+             VALUES ('tracked-1', 'T-TR1', 'Tracked issue', 'Todo');
+             INSERT INTO external_identities (ticket_id, provider, external_id, locator, display, url, origin, partition, repository)
+             VALUES ('tracked-1', 'github', '42', 'acme/tracked#42', 'acme/tracked#42', 'https://github.com/acme/tracked/issues/42', 'imported', 'acme/tracked', 'github.com/acme/tracked');
+             INSERT INTO external_ownership (ticket_id, authority) VALUES ('tracked-1', 'external');
+             INSERT INTO github_ticket_bindings (ticket_id, repository) VALUES ('tracked-1', 'github.com/acme/tracked');",
+            api.id
+        ))
+        .unwrap();
+    drop(fixture);
+
+    let mut workspace = Workspace::open(&path).unwrap();
+    let saved = workspace.github_saved_repositories().unwrap();
+    assert_eq!(saved.id, "github");
+    assert_eq!(saved.repositories.len(), 1);
+    assert_eq!(
+        saved.repositories[0].rule.repository,
+        "github.example.test/acme/api"
+    );
+    assert_eq!(saved.repositories[0].project_login.as_deref(), Some("bot"));
+    assert_eq!(saved.project_sites_without_rules.len(), 1);
+    assert_eq!(saved.project_sites_without_rules[0].project.id, web.id);
+    assert_eq!(saved.project_sites_without_rules[0].host, "github.com");
+    assert!(saved.has_tracked_tickets);
+
+    let engine = Engine::new();
+    let mut checked = Vec::new();
+    let readiness = workspace
+        .github_readiness_with(&engine, |host| {
+            checked.push(host.to_owned());
+            Ok(GithubHost {
+                host: host.into(),
+                state: GithubReadiness::Connected,
+                login: Some("octo".into()),
+                message: None,
+            })
+        })
+        .unwrap();
+    assert_eq!(checked, ["github.com", "github.example.test"]);
+    assert_eq!(readiness.hosts.len(), 2);
+    assert!(readiness.migration_notices.is_empty());
+}
+
+#[test]
+fn github_repositories_show_their_projects_and_can_be_linked() {
+    use ticketd_core::source::Engine;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let project = workspace
+        .create_project("Site", directory.path().to_str().unwrap())
+        .unwrap();
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO github_repository_rules (repository, host, assignee, labels, revision, saved_at)
+             VALUES ('github.com/mori/studio-site', 'github.com', NULL, '[]', 'rev-1', '2026-01-01T00:00:00Z')",
+        )
+        .unwrap();
+    let engine = Engine::new();
+
+    let routes = workspace
+        .source_repository_routes(&engine, "github")
+        .unwrap();
+    assert_eq!(routes.len(), 1);
+    assert_eq!(routes[0].repository, "github.com/mori/studio-site");
+    assert!(routes[0].project.is_none());
+
+    assert!(matches!(
+        workspace.link_source_repository_project(
+            &engine,
+            "github",
+            "github.com/mori/other",
+            &project.id
+        ),
+        Err(ticketd_core::Error::SourceRepositoryNotListed(_))
+    ));
+    workspace
+        .link_source_repository_project(
+            &engine,
+            "github",
+            "github.com/mori/studio-site",
+            &project.id,
+        )
+        .unwrap();
+    let routes = workspace
+        .source_repository_routes(&engine, "github")
+        .unwrap();
+    assert_eq!(routes[0].project.as_ref().unwrap().id, project.id);
+}

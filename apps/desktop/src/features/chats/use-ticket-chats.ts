@@ -1,6 +1,6 @@
 import { rankSchema, type ChatSummary } from "@/features/chats/client";
 import type { TicketRecord } from "@/features/chats/ticket-chat";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 
 /** What the ticket side needs of a ticket to show and start its Chats. */
 export type ChatTicket = Omit<TicketRecord, "kind"> & { trashed: boolean };
@@ -31,7 +31,7 @@ export function useChatAboutTicket(
   ticket: ChatTicket | undefined,
   folder: string | null,
 ) {
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   if (!ticket || ticket.trashed) return null;
   const record: TicketRecord = {
     kind: "ticket",

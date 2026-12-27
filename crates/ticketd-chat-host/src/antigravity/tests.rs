@@ -45,7 +45,7 @@ async fn inspection_disables_auto_updates_for_its_version_probe() {
     const CHILD: &str = "TICKETD_TEST_ANTIGRAVITY_VERSION_PROBE";
     const TEST: &str = "antigravity::tests::inspection_disables_auto_updates_for_its_version_probe";
     if std::env::var_os(CHILD).is_some() {
-        let inspection = super::Antigravity.inspect().await;
+        let inspection = super::Antigravity::default().inspect().await;
         assert!(
             matches!(
                 &inspection,
@@ -62,7 +62,7 @@ async fn inspection_disables_auto_updates_for_its_version_probe() {
     fs::write(
         &executable,
         "#!/bin/sh\n[ \"$1\" = --version ] || exit 2\n\
-         [ \"$AGY_CLI_DISABLE_AUTO_UPDATE\" = 1 ] || exit 3\n\
+         [ \"$AGY_CLI_DISABLE_AUTO_UPDATE\" = true ] || exit 3\n\
          [ \"$TICKETD_TEST_ANTIGRAVITY_VERSION_PROBE\" = inherited ] || exit 4\n\
          printf 'agy 1.5.15\\n'\n",
     )
@@ -102,21 +102,16 @@ async fn inspection_rejects_oversized_version_output_on_either_stream() {
         let directory = PathBuf::from(directory);
         let stdout = directory.join("stdout");
         let stderr = directory.join("stderr");
+        // Probe oversized outputs before the valid case: failed probes are never cached
+        // by the shared Locator, whereas a valid probe would cache the unchanged script.
         let mut version = b"agy 1.5.15\n".to_vec();
-        version.resize(BUDGET, b' ');
+        version.resize(BUDGET + 1, b' ');
         fs::write(&stdout, &version).unwrap();
         fs::write(&stderr, vec![b' '; BUDGET]).unwrap();
-        assert!(matches!(
-            super::Antigravity.inspect().await,
-            Inspection::Installed { version: Some(version), .. } if version == "agy 1.5.15"
-        ));
-
-        version.push(b' ');
-        fs::write(&stdout, &version).unwrap();
-        let oversized_stdout = super::Antigravity.inspect().await;
+        let oversized_stdout = super::Antigravity::default().inspect().await;
         fs::write(&stdout, b"agy 1.5.15\n").unwrap();
         fs::write(&stderr, vec![b' '; BUDGET + 1]).unwrap();
-        let oversized_stderr = super::Antigravity.inspect().await;
+        let oversized_stderr = super::Antigravity::default().inspect().await;
         assert_eq!(
             [oversized_stdout, oversized_stderr].map(|inspection| matches!(
                 inspection,
@@ -125,6 +120,14 @@ async fn inspection_rejects_oversized_version_output_on_either_stream() {
             [true, true],
             "both streams must reject a byte beyond the budget"
         );
+
+        version.truncate(BUDGET);
+        fs::write(&stdout, &version).unwrap();
+        fs::write(&stderr, vec![b' '; BUDGET]).unwrap();
+        assert!(matches!(
+            super::Antigravity::default().inspect().await,
+            Inspection::Installed { version: Some(version), .. } if version == "agy 1.5.15"
+        ));
         return;
     }
 
@@ -174,20 +177,20 @@ async fn inspection_skips_non_executable_candidates_and_probes_first_executable(
         let first = directory.join("first/agy");
         let second = directory.join("second/agy");
         let fallback = directory.join(".local/bin/agy");
-        let inspection = super::Antigravity.inspect().await;
+        let inspection = super::Antigravity::default().inspect().await;
         assert!(
             matches!(&inspection, Inspection::Installed { executable, .. } if executable == &second),
             "{inspection:?}"
         );
         write_version(&first, "1.5.1", 0o700);
-        let inspection = super::Antigravity.inspect().await;
+        let inspection = super::Antigravity::default().inspect().await;
         assert!(
             matches!(&inspection, Inspection::Incompatible { executable, .. } if executable == &first),
             "{inspection:?}"
         );
         fs::set_permissions(&first, Permissions::from_mode(0o600)).unwrap();
         fs::remove_file(second).unwrap();
-        let inspection = super::Antigravity.inspect().await;
+        let inspection = super::Antigravity::default().inspect().await;
         assert!(
             matches!(&inspection, Inspection::Installed { executable, .. } if executable == &fallback),
             "{inspection:?}"
@@ -264,6 +267,26 @@ async fn open(fixture: &str, start: SessionStart, mode: &str) -> (Peer, OpenedRu
     let opening = tokio::spawn(runtime::open(io, request(start), mode.to_owned()));
     startup(&mut peer, fixture).await;
     (peer, opening.await.unwrap().unwrap())
+}
+
+// A cooperative provider exits when the adapter closes stdin. Leave forced termination to the
+// tests that deliberately keep a child running.
+async fn exit_on_eof(mut peer: Peer) {
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), peer.stdin_closed())
+            .await
+            .expect("the adapter closes stdin"),
+        "unexpected frame before stdin closed"
+    );
+    peer.exit(0);
+}
+
+async fn close(opened: OpenedRuntime, peer: Peer) {
+    let (outcome, ()) = tokio::join!(opened.runtime.close(), exit_on_eof(peer));
+    assert_eq!(
+        outcome,
+        crate::CloseOutcome::Confirmed { exit_code: Some(0) }
+    );
 }
 
 async fn startup(peer: &mut Peer, fixture: &str) {
@@ -461,7 +484,7 @@ async fn recorded_acp_turn_uses_a_plain_prompt_and_finishes_on_its_reply() {
             ..
         }
     )));
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -518,7 +541,7 @@ async fn a_failed_prompt_does_not_say_its_sub_agents_completed() {
             ..
         }
     )));
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -554,7 +577,7 @@ async fn recorded_acp_quota_diagnostic_ends_the_turn_with_native_wording() {
         ),
         "{events:?}"
     );
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -617,7 +640,7 @@ async fn acp_quota_diagnostic_respects_chunk_boundaries_and_explicit_outcomes() 
         let events = drain(&mut opened.events).await;
         assert_eq!(crate::outcome::read_end(&events), Some(expected), "{id}");
     }
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -706,7 +729,7 @@ async fn many_thought_chunks_keep_bounded_checkpoints_and_exact_final_reasoning(
          EventKind::TurnEnded { outcome: TurnOutcome::Completed, .. }]
             if text == &format!("{before_answer}\nFinal detail 🧩")
     ));
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -866,7 +889,7 @@ async fn large_tool_updates_keep_bounded_output_and_file_changes_until_completio
             confirmed: true,
         })
     );
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -1032,7 +1055,7 @@ async fn bounded_file_previews_preserve_the_whole_edit_through_completion() {
         }
     }
     assert_eq!(states, [ToolStatus::Running, ToolStatus::Succeeded]);
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -1140,7 +1163,7 @@ async fn create_keeps_targets_and_line_counts_when_the_diff_preview_cannot_fit()
             "tool {id}"
         );
     }
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -1215,7 +1238,7 @@ async fn forwards_a_native_permission_id_once_and_keeps_the_providers_labels() {
         EventKind::ToolUpdated { item, status: crate::ToolStatus::Declined, .. }
             if Some(item) == shown.item.as_ref()
     )));
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 fn recorded_permission() -> Value {
@@ -1542,7 +1565,7 @@ async fn compacted_command_approval(
     );
     assert_eq!(steps.len(), 1);
     assert!(detail.truncated());
-    opened.runtime.close().await;
+    close(opened, peer).await;
     (steps.remove(0), approval.clone())
 }
 
@@ -1694,7 +1717,7 @@ async fn keeps_native_warnings_with_their_choices_and_sends_the_chosen_id() {
         opened.runtime.respond(reply()).await,
         RespondOutcome::NotSent(_)
     ));
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -1777,7 +1800,7 @@ async fn native_permissions_follow_config_updates_and_require_confirmation_when_
             .await,
         SettingOutcome::ReopenSession
     );
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -1820,15 +1843,7 @@ async fn resume_refuses_to_open_if_confirming_effort_changes_the_selected_model(
         .await;
     }
     // Keep the connection alive until startup checks the final settings and closes it.
-    let exit_after_close = async {
-        assert!(
-            tokio::time::timeout(Duration::from_secs(5), peer.stdin_closed())
-                .await
-                .unwrap()
-        );
-        peer.exit(0);
-    };
-    let (result, ()) = tokio::join!(opening, exit_after_close);
+    let (result, ()) = tokio::join!(opening, exit_on_eof(peer));
     let problem = result.unwrap().unwrap_err();
     assert_eq!(problem.kind, ProblemKind::Other);
     assert_eq!(
@@ -1868,7 +1883,7 @@ async fn native_mode_changes_keep_the_own_and_full_access_policies() {
                 .await,
             SettingOutcome::ReopenSession
         );
-        opened.runtime.close().await;
+        close(opened, peer).await;
     }
 }
 
@@ -1933,7 +1948,8 @@ async fn resume_errors_distinguish_missing_history_from_other_native_failures() 
         let resume = request(SessionStart::Resume(native_session));
         let opening = tokio::spawn(runtime::open(io, resume, settings::OWN.to_owned()));
         startup(&mut peer, &fixture).await;
-        let problem = opening.await.unwrap().unwrap_err();
+        let (result, ()) = tokio::join!(opening, exit_on_eof(peer));
+        let problem = result.unwrap().unwrap_err();
         assert_eq!(problem.message, message);
         assert_eq!(problem.kind, expected, "native error: {message}");
     }
@@ -1956,7 +1972,8 @@ async fn signed_out_reports_login_required_without_attempting_authentication() {
             settings::OWN.to_owned(),
         ));
         startup(&mut peer, &fixture).await;
-        let problem = opening.await.unwrap().unwrap_err();
+        let (result, ()) = tokio::join!(opening, exit_on_eof(peer));
+        let problem = result.unwrap().unwrap_err();
         assert_eq!(problem.kind, ProblemKind::LoginRequired);
         assert_eq!(problem.message, expected_message);
     }
@@ -2250,7 +2267,7 @@ async fn a_native_question_reaches_the_person_as_an_antigravity_message() {
         DispatchOutcome::Written
     );
     assert_eq!(peer.written().await["method"], "session/prompt");
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 async fn prompt_end(events: &mut EventStream, submission: &str) -> (TurnOutcome, Vec<EventKind>) {
@@ -2588,125 +2605,12 @@ async fn stop_notifies_antigravity_and_cancels_its_unanswered_permission() {
         EventKind::InteractionResolved { request, resolution: InteractionResolution::Withdrawn }
             if request == &approval.request
     )));
-    opened.runtime.close().await;
-}
-
-#[tokio::test]
-async fn login_probe_distinguishes_signed_in_signed_out_and_unknown() {
-    use crate::LoginState;
-
-    let init_with_list = json!({
-        "protocolVersion": 1,
-        "agentCapabilities": {
-            "sessionCapabilities": { "list": {} }
-        }
-    });
-
-    // Signed in: initialize advertises session/list and session/list succeeds.
-    {
-        let (mut peer, io) = pipes();
-        let probe = runtime::probe_login(io);
-        let (login, ()) = tokio::join!(probe, async {
-            let init = peer.written().await;
-            assert_eq!(init["method"], "initialize");
-            send(
-                &mut peer,
-                &json!({"jsonrpc": "2.0", "id": init["id"], "result": init_with_list}),
-            )
-            .await;
-            let list = peer.written().await;
-            assert_eq!(list["method"], "session/list");
-            send(
-                &mut peer,
-                &json!({"jsonrpc": "2.0", "id": list["id"], "result": {"sessions": []}}),
-            )
-            .await;
-            assert!(peer.stdin_closed().await);
-            peer.exit(0);
-        });
-        assert_eq!(login, LoginState::SignedIn);
-    }
-
-    // Signed out: session/list returns ACP -32000 "Authentication required".
-    {
-        let (mut peer, io) = pipes();
-        let probe = runtime::probe_login(io);
-        let (login, ()) = tokio::join!(probe, async {
-            let init = peer.written().await;
-            send(
-                &mut peer,
-                &json!({"jsonrpc": "2.0", "id": init["id"], "result": init_with_list}),
-            )
-            .await;
-            let list = peer.written().await;
-            assert_eq!(list["method"], "session/list");
-            send(
-                &mut peer,
-                &json!({
-                    "jsonrpc": "2.0",
-                    "id": list["id"],
-                    "error": {"code": -32000, "message": "Authentication required"}
-                }),
-            )
-            .await;
-            assert!(peer.stdin_closed().await);
-            peer.exit(0);
-        });
-        assert_eq!(login, LoginState::SignedOut);
-    }
-
-    // Older ACP without session/list capability stays Unknown without sending session/list.
-    {
-        let (mut peer, io) = pipes();
-        let probe = runtime::probe_login(io);
-        let (login, ()) = tokio::join!(probe, async {
-            let init = peer.written().await;
-            send(
-                &mut peer,
-                &json!({
-                    "jsonrpc": "2.0",
-                    "id": init["id"],
-                    "result": { "protocolVersion": 1, "agentCapabilities": {} }
-                }),
-            )
-            .await;
-            assert!(peer.stdin_closed().await);
-            peer.exit(0);
-        });
-        assert_eq!(login, LoginState::Unknown);
-    }
-
-    // Non-auth RPC error stays Unknown.
-    {
-        let (mut peer, io) = pipes();
-        let probe = runtime::probe_login(io);
-        let (login, ()) = tokio::join!(probe, async {
-            let init = peer.written().await;
-            send(
-                &mut peer,
-                &json!({"jsonrpc": "2.0", "id": init["id"], "result": init_with_list}),
-            )
-            .await;
-            let list = peer.written().await;
-            send(
-                &mut peer,
-                &json!({
-                    "jsonrpc": "2.0",
-                    "id": list["id"],
-                    "error": {"code": -32603, "message": "Internal error"}
-                }),
-            )
-            .await;
-            assert!(peer.stdin_closed().await);
-            peer.exit(0);
-        });
-        assert_eq!(login, LoginState::Unknown);
-    }
+    close(opened, peer).await;
 }
 
 #[cfg(unix)]
 #[tokio::test]
-async fn inspection_probes_login_over_acp_with_auto_update_disabled_and_options_skips_it() {
+async fn inspection_probes_login_via_cli_status_with_auto_update_disabled_and_options_skips_it() {
     use std::fs::{self, Permissions};
     use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
@@ -2714,10 +2618,10 @@ async fn inspection_probes_login_over_acp_with_auto_update_disabled_and_options_
     use crate::{HarnessAdapter, Inspection, LoginState};
 
     const CHILD: &str = "TICKETD_TEST_ANTIGRAVITY_LOGIN_PROBE";
-    const TEST: &str = "antigravity::tests::inspection_probes_login_over_acp_with_auto_update_disabled_and_options_skips_it";
+    const TEST: &str = "antigravity::tests::inspection_probes_login_via_cli_status_with_auto_update_disabled_and_options_skips_it";
     if let Some(marker) = std::env::var_os(CHILD) {
         let marker = PathBuf::from(marker);
-        let inspection = super::Antigravity.inspect().await;
+        let inspection = super::Antigravity::default().inspect().await;
         assert!(
             matches!(
                 &inspection,
@@ -2725,45 +2629,48 @@ async fn inspection_probes_login_over_acp_with_auto_update_disabled_and_options_
                     version: Some(version),
                     login: LoginState::SignedIn,
                     ..
-                } if version == "1.5.20"
+                } if version == "1.5.22"
             ),
             "{inspection:?}"
         );
-        let acp_calls_before_options = fs::read_to_string(&marker).unwrap_or_default();
-        assert_eq!(acp_calls_before_options, "acp\n");
+        assert_eq!(fs::read_to_string(&marker).unwrap_or_default(), "status\n");
 
-        let options = super::Antigravity.options().await.unwrap();
+        let adapter = super::Antigravity::default();
+        let options = adapter.options().await.unwrap();
         assert_eq!(options.models.len(), 1);
-        assert_eq!(fs::read_to_string(&marker).unwrap_or_default(), "acp\n");
+        let again = adapter.options().await.unwrap();
+        assert_eq!(again.models, options.models);
+        assert_eq!(
+            fs::read_to_string(&marker).unwrap_or_default(),
+            "status\nmodels\n",
+            "options() must skip login --status, avoid acp, and cache agy models per version"
+        );
         return;
     }
 
     let directory = tempfile::tempdir().unwrap();
     let executable = directory.path().join("agy");
-    let marker = directory.path().join("acp-calls");
+    let marker = directory.path().join("calls");
     fs::write(
         &executable,
         r#"#!/bin/sh
-[ "$AGY_CLI_DISABLE_AUTO_UPDATE" = 1 ] || exit 3
+[ "$AGY_CLI_DISABLE_AUTO_UPDATE" = true ] || exit 3
 case "$1" in
   --version)
-    printf '1.5.20\n'
+    printf '1.5.22\n'
+    ;;
+  login)
+    [ "$2" = --status ] || exit 2
+    printf 'status\n' >> "$TICKETD_TEST_ANTIGRAVITY_LOGIN_PROBE"
+    printf 'Signed in as user@example.test (Google OAuth).\n'
     ;;
   models)
+    printf 'models\n' >> "$TICKETD_TEST_ANTIGRAVITY_LOGIN_PROBE"
     printf 'gemini-4-neon-high  Gemini 4 Neon (High)\n'
     ;;
   acp)
     printf 'acp\n' >> "$TICKETD_TEST_ANTIGRAVITY_LOGIN_PROBE"
-    while IFS= read -r line; do
-      case "$line" in
-        *'"method":"initialize"'*)
-          printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"list":{}}}}}\n'
-          ;;
-        *'"method":"session/list"'*)
-          printf '{"jsonrpc":"2.0","id":2,"result":{"sessions":[]}}\n'
-          ;;
-      esac
-    done
+    exit 9
     ;;
   *)
     exit 2
@@ -2788,59 +2695,6 @@ esac
         "{stdout}\n{}",
         String::from_utf8_lossy(&output.stderr),
     );
-}
-
-#[tokio::test(start_paused = true)]
-async fn cancelling_login_probe_closes_stdin_and_kills_a_hanging_child() {
-    use std::sync::Arc;
-    use tokio::io::{AsyncBufReadExt, BufReader, duplex};
-    use tokio::sync::Notify;
-
-    use crate::ADAPTER_CLOSE_TIMEOUT;
-    use crate::stdio::{ChildProcess, Io};
-
-    struct HangingChild(Arc<Notify>);
-
-    #[async_trait::async_trait]
-    impl ChildProcess for HangingChild {
-        async fn wait(&mut self) -> std::io::Result<Option<i32>> {
-            std::future::pending().await
-        }
-
-        async fn kill(&mut self) {
-            self.0.notify_one();
-        }
-    }
-
-    let killed = Arc::new(Notify::new());
-    let (stdin, from_adapter) = duplex(64 * 1024);
-    let (_keep_stdout_open, stdout) = duplex(64 * 1024);
-    let io = Io {
-        stdin: Box::new(stdin),
-        stdout: Box::new(stdout),
-        stderr: None,
-        child: Box::new(HangingChild(Arc::clone(&killed))),
-    };
-
-    let mut from_adapter = BufReader::new(from_adapter);
-    let probe = Box::pin(runtime::probe_login(io));
-    let mut line = String::new();
-    tokio::select! {
-        _ = probe => panic!("probe should wait for initialize reply"),
-        read = from_adapter.read_line(&mut line) => {
-            assert!(read.unwrap() > 0, "initialize frame was sent");
-        }
-    }
-
-    // Dropping the probe future cancels it; stdin closes and the hanging child is killed.
-    line.clear();
-    assert_eq!(from_adapter.read_line(&mut line).await.unwrap(), 0);
-    tokio::time::timeout(
-        ADAPTER_CLOSE_TIMEOUT + Duration::from_secs(1),
-        killed.notified(),
-    )
-    .await
-    .expect("hanging child should be killed after probe cancellation");
 }
 
 #[tokio::test]
@@ -2983,7 +2837,7 @@ async fn ask_question_keeps_preceding_message_together_and_emits_no_step_across_
         })
         .collect();
     assert_eq!(turn2_messages, vec!["Locked in Alpha."]);
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -3038,7 +2892,7 @@ async fn mid_turn_thought_chunks_do_not_split_the_message() {
         EventKind::ReasoningUpdated { running: false, text: Some(text), .. }
             if text == "Initial thought\nFollow-up check"
     )));
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[test]
@@ -3185,7 +3039,7 @@ async fn ordinary_tool_reusing_a_prior_ask_question_id_keeps_its_completion_upda
             "ordinary tool `{id}` reusing an ask_question ID lost its completion update: {events:?}"
         );
     }
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 async fn open_with_brain(
@@ -3456,7 +3310,7 @@ async fn full_access_brain_subagent_emits_full_fidelity_before_turn_end() {
             if sub_agent.0 == child_id
     )));
 
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -3650,7 +3504,7 @@ async fn ask_for_approval_deduplicates_acp_permissioned_child_call() {
             if sub_agent.0 == child_id
     )));
 
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -3838,7 +3692,7 @@ async fn parallel_and_recursive_grandchild_launches_preserve_attribution() {
             if sub_agent.0 == gamma_id && text == "Router helper verified."
     )));
 
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -4012,7 +3866,7 @@ async fn send_message_wakeup_opens_second_subagent_run() {
             if sub_agent.0 == child_id
     )));
 
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -4173,7 +4027,7 @@ async fn swarm_members_emit_running_completed_wakeup_and_stopped() {
     })
     .await;
 
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -4314,7 +4168,7 @@ async fn pure_acp_fallback_without_brain_files_keeps_invoke_subagent_readable() 
             if sub_agent.0 == "acp-child"
     )));
 
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -4401,7 +4255,7 @@ async fn native_acp_subagents_capability_yields_brain_observer() {
         "brain observer must stay disabled when ACP advertises subagents capability: {events:?}"
     );
 
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -4691,7 +4545,7 @@ async fn acp_first_parallel_and_grandchild_recover_parent_tool_and_brief() {
         "expected zero brain-duplicate tool events for alpha: {all_events:?}"
     );
 
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -4854,7 +4708,7 @@ async fn brain_before_acp_permissioned_tool_deduplicates_without_duplicate_step(
             if sub_agent.0 == child_id && text == "Tests passed cleanly."
     )));
 
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -5022,7 +4876,7 @@ async fn failed_turn_retires_observer_children_so_later_send_message_wakes_run_t
         } if sub_agent.0 == child_id
     )));
 
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -5149,7 +5003,7 @@ async fn acp_first_second_run_in_same_prompt_gets_distinct_run_id() {
         "second ACP-first run in the same Prompt must get a distinct run id"
     );
 
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -5270,7 +5124,7 @@ async fn oversized_final_brain_drain_delivers_all_events_before_turn_ended() {
         EventKind::MessageCompleted { text, .. } if text == "Still healthy."
     )));
 
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -5506,7 +5360,7 @@ async fn failed_acp_manage_subagents_does_not_stop_child_until_completed() {
         } if sub_agent.0 == child_id
     )));
 
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -5607,7 +5461,7 @@ async fn turn_end_drains_multi_chunk_foreground_backlog_before_turn_ended() {
         } if sub_agent.0 == child_id
     )));
 
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 // ---------------------------------------------------------------------------
@@ -5761,7 +5615,7 @@ async fn a_command_the_agent_moved_on_from_is_a_task_that_reports_after_the_prom
     assert_eq!(end.task.0, "tool-1");
     assert_eq!(end.outcome, crate::BackgroundTaskOutcome::Completed);
     assert_eq!(end.exit_code, Some(0));
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -5794,7 +5648,7 @@ async fn each_planner_advance_promotes_a_running_command() {
         reply(&mut peer, &prompt, "end_turn").await;
         let (_, events) = prompt_end(&mut opened.events, "bg").await;
         assert!(tasks(&events).is_empty(), "{advance}: {events:?}");
-        opened.runtime.close().await;
+        close(opened, peer).await;
     }
 }
 
@@ -5817,7 +5671,7 @@ async fn a_command_that_has_not_started_is_no_task_until_it_runs() {
     reply(&mut peer, &prompt, "end_turn").await;
     let (_, events) = prompt_end(&mut opened.events, "bg").await;
     assert!(tasks(&events).is_empty(), "{events:?}");
-    opened.runtime.close().await;
+    close(opened, peer).await;
 
     let (mut peer, mut opened, prompt) = prompting().await;
     send(
@@ -5834,7 +5688,7 @@ async fn a_command_that_has_not_started_is_no_task_until_it_runs() {
     reply(&mut peer, &prompt, "end_turn").await;
     let (_, events) = prompt_end(&mut opened.events, "bg").await;
     assert_eq!(tasks(&events).len(), 1, "{events:?}");
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -5880,7 +5734,7 @@ async fn output_an_update_without_output_leaves_behind_still_reaches_the_task_lo
         told(&next_tasks(&mut opened.events, 1).await[0]),
         "second\n"
     );
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -5904,7 +5758,7 @@ async fn output_reported_only_as_content_reaches_the_task_log() {
     )
     .await;
     assert_eq!(told(&next_tasks(&mut opened.events, 1).await[0]), "more\n");
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -5938,7 +5792,7 @@ async fn a_final_status_without_an_exit_code_keeps_the_last_one_reported() {
     let end = ended(&after[0]);
     assert_eq!(end.outcome, crate::BackgroundTaskOutcome::Failed);
     assert_eq!(end.exit_code, Some(3));
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -5966,7 +5820,7 @@ async fn content_only_output_after_raw_output_reaches_the_log_during_a_prompt() 
     assert_eq!(found.len(), 3, "{events:?}");
     assert_eq!(told(found[1]), "one\n");
     assert_eq!(told(found[2]), "two\n");
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -5991,7 +5845,7 @@ async fn a_command_that_finishes_before_the_agent_moves_on_is_no_task() {
     reply(&mut peer, &prompt, "end_turn").await;
     let (_, events) = prompt_end(&mut opened.events, "bg").await;
     assert!(tasks(&events).is_empty(), "{events:?}");
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -6034,7 +5888,7 @@ async fn a_command_running_when_the_prompt_completes_is_a_task_but_not_when_it_w
                 "second\n"
             );
         }
-        opened.runtime.close().await;
+        close(opened, peer).await;
     }
 }
 
@@ -6089,7 +5943,7 @@ async fn a_sub_agents_command_belongs_to_that_sub_agent() {
     let after = next_tasks(&mut opened.events, 2).await;
     assert_eq!(told(&after[0]), "ready\n");
     assert_eq!(ended(&after[1]).task.0, "child_1:call-1");
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -6114,7 +5968,7 @@ async fn a_main_agents_command_is_not_left_behind_by_a_sub_agents_call() {
     reply(&mut peer, &prompt, "end_turn").await;
     let (_, events) = prompt_end(&mut opened.events, "bg").await;
     assert!(tasks(&events).is_empty(), "{events:?}");
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -6147,7 +6001,7 @@ async fn a_failing_exit_code_fails_the_task_and_both_output_spellings_are_read()
     let end = ended(&after[1]);
     assert_eq!(end.outcome, crate::BackgroundTaskOutcome::Failed);
     assert_eq!(end.exit_code, Some(2));
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -6172,7 +6026,7 @@ async fn a_task_that_failed_without_an_exit_code_fails() {
     let end = ended(&after[0]);
     assert_eq!(end.outcome, crate::BackgroundTaskOutcome::Failed);
     assert_eq!(end.exit_code, None);
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -6207,7 +6061,7 @@ async fn stopping_one_task_is_refused_and_sends_nothing() {
         "a stop request reached agy"
     );
     assert!(!ticketd_core::harnesses::ANTIGRAVITY.background_tasks.stop);
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 fn end_turn_reply(id: &Value) -> Value {
@@ -6324,7 +6178,7 @@ async fn a_steer_runs_beside_the_prompt_it_overtook_and_the_turn_ends_once() {
     assert!(
         ends[0].2.iter().any(|id| id.0 == "first") && ends[0].2.iter().any(|id| id.0 == "steer")
     );
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -6349,7 +6203,7 @@ async fn a_steer_never_cancels_and_a_stopped_turn_refuses_one() {
         DispatchOutcome::NotSent(Refusal::TurnMismatch { active: Some(turn) })
     );
     peer.assert_nothing_written().await;
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -6429,7 +6283,7 @@ async fn a_steer_closes_the_open_message_and_thought_and_opens_a_segment_of_its_
             true
         )]
     );
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -6453,7 +6307,7 @@ async fn a_usage_update_closes_pre_steer_text_that_arrived_after_the_steer() {
         .expect("closed");
     assert!(closed < usage, "{shown:?}");
     // Without a steer outstanding a usage update closes nothing.
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -6482,7 +6336,7 @@ async fn a_steer_refused_before_processing_is_rejected_and_the_turn_runs_on() {
     send(&mut peer, &end_turn_reply(&first["id"])).await;
     let (outcome, _) = prompt_end(&mut opened.events, "first").await;
     assert_eq!(outcome, TurnOutcome::Completed);
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -6504,7 +6358,7 @@ async fn a_steer_the_harness_rejects_as_an_invalid_request_is_rejected() {
     );
     send(&mut peer, &end_turn_reply(&first["id"])).await;
     prompt_end(&mut opened.events, "first").await;
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 /// An internal error can come after the harness started the steer, so it is neither
@@ -6528,7 +6382,7 @@ async fn a_steer_that_fails_with_an_internal_error_is_left_unconfirmed() {
         )),
         "{shown:?}"
     );
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 /// The Turn's list of submissions is what the supervisor settles as delivered: a steer
@@ -6546,7 +6400,7 @@ async fn a_steer_left_unconfirmed_is_not_listed_as_processed_when_the_turn_ends(
     send(&mut peer, &end_turn_reply(&first["id"])).await;
     let ended = turn_ended_submissions(&mut opened.events).await;
     assert_eq!(ended, ["first"]);
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 #[tokio::test]
@@ -6562,7 +6416,7 @@ async fn a_refused_steer_is_not_listed_as_processed_when_the_turn_ends() {
     send(&mut peer, &end_turn_reply(&first["id"])).await;
     let ended = turn_ended_submissions(&mut opened.events).await;
     assert_eq!(ended, ["first"]);
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 /// The Prompt answered first and the last steer is refused afterwards: the Turn ends
@@ -6598,7 +6452,7 @@ async fn a_refused_last_steer_ends_the_turn_with_the_prompts_outcome() {
             .any(|k| matches!(k, EventKind::MessageCompleted { text, .. } if text == " more")),
         "the Prompt's streamed message is closed: {preceding:?}"
     );
-    opened.runtime.close().await;
+    close(opened, peer).await;
 }
 
 async fn turn_ended_submissions(events: &mut EventStream) -> Vec<String> {
@@ -6631,5 +6485,37 @@ async fn a_wire_id_reused_by_a_steer_segment_still_asks_for_approval() {
             .any(|k| matches!(k, EventKind::InteractionRequested(_))),
         "{shown:?}"
     );
-    opened.runtime.close().await;
+    close(opened, peer).await;
+}
+
+#[tokio::test]
+async fn branching_is_refused_as_unsupported() {
+    let (mut peer, io) = pipes();
+    let opening = tokio::spawn(runtime::open(
+        io,
+        request(SessionStart::Branch {
+            session: NativeSessionId::new("session-1"),
+            up_to: "msg-1".into(),
+        }),
+        settings::OWN.to_owned(),
+    ));
+    let init = peer.written().await;
+    assert_eq!(init["method"], "initialize");
+    send(
+        &mut peer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": init["id"],
+            "result": {
+                "protocolVersion": 1,
+                "agentCapabilities": {"promptCapabilities": {}, "sessionCapabilities": {}}
+            }
+        }),
+    )
+    .await;
+    let err = opening
+        .await
+        .unwrap()
+        .expect_err("antigravity refuses branch");
+    assert!(err.message.to_lowercase().contains("branch"), "{err:?}");
 }

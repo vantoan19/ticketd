@@ -23,20 +23,20 @@ function version(
   };
 }
 
-function renderHistory() {
+function renderHistory(attempt = 0) {
   const onSelect = vi.fn();
   const onKeep = vi.fn();
-  render(
+  const view = render(
     <AttachmentHistory
       id="file"
-      attempt={0}
+      attempt={attempt}
       selected={undefined}
       onSelect={onSelect}
       onDetails={() => {}}
       keep={{ onOpen: onKeep, pending: false, expanded: false }}
     />,
   );
-  return { onSelect, onKeep };
+  return { ...view, onSelect, onKeep };
 }
 
 afterEach(() => {
@@ -59,6 +59,46 @@ test("History reserves placeholder rows for a read longer than 300 ms", async ()
   });
   expect(screen.queryByRole("status", { name: "Loading versions" })).toBeNull();
   expect(screen.getByText(/Earlier versions appear here/)).toBeTruthy();
+});
+
+test("History keeps loaded versions alongside Retry when a refresh fails", async () => {
+  vi.useFakeTimers();
+  const current = version("original", new Date(), {
+    current: true,
+    label: "Baseline",
+  });
+  const historySpy = vi
+    .spyOn(attachments, "history")
+    .mockResolvedValueOnce([current]);
+  const { rerender, onSelect, onKeep } = renderHistory(0);
+
+  await act(async () => {});
+  expect(screen.getByRole("button", { name: /Baseline/ })).toBeTruthy();
+  expect(screen.getByText(/Earlier versions appear here/)).toBeTruthy();
+
+  const refresh = deferred<AttachmentRevision[]>();
+  historySpy.mockReturnValueOnce(refresh.promise);
+  rerender(
+    <AttachmentHistory
+      id="file"
+      attempt={1}
+      selected={undefined}
+      onSelect={onSelect}
+      onDetails={() => {}}
+      keep={{ onOpen: onKeep, pending: false, expanded: false }}
+    />,
+  );
+  act(() => vi.advanceTimersByTime(300));
+  expect(screen.queryByRole("status", { name: "Loading versions" })).toBeNull();
+  expect(screen.getByRole("button", { name: /Baseline/ })).toBeTruthy();
+
+  await act(async () => {
+    refresh.reject(new Error("network offline"));
+  });
+  expect(screen.getByText(/Couldn’t load versions/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Baseline/ })).toBeTruthy();
+  expect(screen.queryByText(/Earlier versions appear here/)).toBeNull();
 });
 
 test("History identifies the target’s original upload after an older file was merged", async () => {
@@ -118,7 +158,7 @@ test("a long history folds older automatic revisions and keeps named versions an
   ).toBeTruthy();
   expect(within(list).getByText("1 revision expired")).toBeTruthy();
   expect(within(list).queryByText("Older editor")).toBeNull();
-  const group = within(list).getByRole("button", { name: /14 revisions/ });
+  const group = within(list).getByRole("button", { name: /14 versions/ });
   expect(group.getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(group);
   const rows = within(list).getAllByRole("button", { name: /Older editor/ });
@@ -130,7 +170,7 @@ test("a long history folds older automatic revisions and keeps named versions an
   fireEvent.click(group);
   expect(within(list).queryByText("Older editor")).toBeNull();
 
-  expect(screen.getByText(/Revisions expire 30 days/)).toBeTruthy();
+  expect(screen.getByText(/Unmarked revisions expire 30 days/)).toBeTruthy();
   const keep = screen.getByRole("button", { name: "Keep this version…" });
   fireEvent.click(keep);
   expect(onKeep).toHaveBeenCalledWith(keep);

@@ -23,6 +23,9 @@ vi.mock("@tauri-apps/api/core", () => ({
         ids.includes(e.id) ? { ...e, read: args.read as boolean } : e,
       );
     }
+    if (command === "inbox_attention") {
+      return { entries: store, reviews: [], reminders: [] };
+    }
     if (command === "inbox") {
       const offset = args.offset as number;
       const limit = args.limit as number;

@@ -13,7 +13,7 @@ import { motionTestbed } from "@/test/motion-testbed";
 // the slot follows a box that is moving its height, and a box that is called
 // back mid-exit returns to its own height.
 
-const { advance } = motionTestbed();
+const { advance, reduceMotion } = motionTestbed();
 
 const css = readFileSync(
   join(__dirname, "../../components/ui/surface-roles/chats-chats.css"),
@@ -50,6 +50,17 @@ function resize(height: number) {
   act(() => tick());
 }
 
+test("instant account recovery lets the tray size itself without resizing the transcript twice", () => {
+  contentHeight = 0;
+  const { container } = render(<DockSlot>{null}</DockSlot>);
+  const slot = container.querySelector<HTMLElement>(".chat-dock-slot")!;
+  reduceMotion();
+  resize(120);
+  expect(slot.style.getPropertyValue("--chat-dock-height")).toBe("120px");
+  expect(slot.style.height).toBe("");
+  expect(slot.hasAttribute("data-gliding")).toBe(false);
+});
+
 test("a change nothing is animating glides on the slot's spring", () => {
   contentHeight = 100;
   const { container } = render(
@@ -58,9 +69,9 @@ test("a change nothing is animating glides on the slot's spring", () => {
     </DockSlot>,
   );
   const slot = container.querySelector<HTMLElement>(".chat-dock-slot")!;
-  expect(slot.style.height).toBe("100px");
+  expect(slot.style.getPropertyValue("--chat-dock-height")).toBe("100px");
   resize(200);
-  expect(slot.style.height).toBe("200px");
+  expect(slot.style.getPropertyValue("--chat-dock-height")).toBe("200px");
   expect(slot.hasAttribute("data-gliding")).toBe(true);
   expect(slot.hasAttribute("data-following")).toBe(false);
 });
@@ -77,7 +88,9 @@ test("a Space moving its height is followed frame by frame, then the spring is b
   for (const height of [90, 70, 40]) {
     space.style.height = `${height}px`;
     resize(height);
-    expect(slot.style.height).toBe(`${height}px`);
+    expect(slot.style.getPropertyValue("--chat-dock-height")).toBe(
+      `${height}px`,
+    );
     expect(slot.hasAttribute("data-following")).toBe(true);
   }
   // At rest a Space is `auto`: the next change glides.

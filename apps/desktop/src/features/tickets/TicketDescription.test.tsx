@@ -25,6 +25,7 @@ function detail(
   body: string,
   id = "description",
   status: Ticket["status"] = "Todo",
+  peek = false,
 ) {
   const ticket: Ticket = {
     id,
@@ -55,6 +56,7 @@ function detail(
         plans={[]}
         onMentionReady={vi.fn()}
         onClearMention={vi.fn()}
+        peek={peek}
       />
     </TestReads>,
   );
@@ -153,6 +155,27 @@ test("a headingless description counts its hidden paragraphs", () => {
   expect(
     screen.getByRole("button", { name: "4 more paragraphs" }),
   ).toBeTruthy();
+});
+
+test("Peek keeps a repeated heading and its fenced example together in the collapsed remainder", () => {
+  const body = [
+    "\uFEFF## Overview",
+    "Opening 😀",
+    "## Overview",
+    "```md\r\n## Acceptance example\r\n- [x] Sample\r\n```",
+  ].join("\r\n\r\n");
+  detail(body, "peek-description", "Todo", true);
+
+  expect(screen.getAllByRole("heading", { name: "Overview" })).toHaveLength(1);
+  const fold = screen.getByRole("button", { name: "1 more section: Overview" });
+  expect(fold.getAttribute("aria-expanded")).toBe("false");
+
+  fireEvent.click(fold);
+  expect(screen.getAllByRole("heading", { name: "Overview" })).toHaveLength(2);
+  expect(isInaccessible(screen.getByText(/Acceptance example/))).toBe(false);
+  expect(
+    screen.queryByRole("heading", { name: "Acceptance example" }),
+  ).toBeNull();
 });
 
 test("find opens every matching fold and editing shows the full description", async () => {
@@ -464,4 +487,13 @@ test("folded acceptance criteria keep unfinished descendants and their parents v
   expect(isInaccessible(screen.getByText("Second completed child"))).toBe(
     false,
   );
+});
+
+test("leaves Find to a Tabs panel beside the ticket", () => {
+  detail("Some text");
+  const panel = document.createElement("div");
+  panel.setAttribute("data-tabs-panel", "");
+  document.body.append(panel);
+  expect(fireEvent.keyDown(panel, { key: "f", metaKey: true })).toBe(true);
+  panel.remove();
 });

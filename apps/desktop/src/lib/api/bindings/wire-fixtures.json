@@ -1,0 +1,112 @@
+{
+  "ticketPatch": {
+    "omitted": {
+      "title": null,
+      "body": null,
+      "expected_status_history_number": 4294967296,
+      "status": null,
+      "editing_agent": null
+    },
+    "cleared": {
+      "title": null,
+      "body": null,
+      "expected_status_history_number": 4294967296,
+      "status": null,
+      "editing_agent": null,
+      "project_id": null
+    },
+    "set": {
+      "title": null,
+      "body": null,
+      "expected_status_history_number": 4294967296,
+      "status": null,
+      "editing_agent": null,
+      "project_id": "project-id"
+    }
+  },
+  "planEvent": {
+    "type": "automatic",
+    "event": {
+      "id": "event-id",
+      "plan_id": "plan-id",
+      "occurred_at": "2026-12-15T12:00:00Z",
+      "editing_agent": null,
+      "kind": "plan_spec_changed",
+      "from": "original-spec-id",
+      "to": null,
+      "to_heading": null
+    }
+  },
+  "newChat": {
+    "command_id": "00000000-0000-0000-0000-000000000001",
+    "harness_id": "codex",
+    "folder": null,
+    "links": [],
+    "message": "Start here"
+  },
+  "harnessSnapshot": {
+    "seq": 3,
+    "target_seq": 2,
+    "harness_id": "codex",
+    "status": null,
+    "usage": {
+      "generation": 1,
+      "usage": {
+        "state": "unavailable",
+        "identity": "opaque-id",
+        "account": null,
+        "plan": null,
+        "read_at": 1700000000,
+        "windows": []
+      },
+      "previous": {
+        "state": "reported",
+        "identity": "opaque-id",
+        "account": null,
+        "plan": null,
+        "read_at": 1699999900,
+        "windows": [
+          {
+            "label": "Session",
+            "used_percent": 25.0,
+            "resets_at": 1700003600,
+            "scope": "account"
+          }
+        ]
+      }
+    },
+    "catalog": {
+      "options": {
+        "harness_id": "codex",
+        "models": [
+          {
+            "id": "model-default",
+            "label": "Default",
+            "description": null,
+            "is_default": true,
+            "permission": null,
+            "allowed": true,
+            "efforts": [
+              {
+                "id": "medium",
+                "label": "Medium",
+                "description": null,
+                "is_default": true,
+                "permission": null,
+                "allowed": true
+              }
+            ],
+            "runs_as": null
+          }
+        ],
+        "permission": null,
+        "unavailable": null
+      },
+      "error": null,
+      "stale": true,
+      "version": "0.177.4"
+    },
+    "paused": false,
+    "removed": false
+  }
+}

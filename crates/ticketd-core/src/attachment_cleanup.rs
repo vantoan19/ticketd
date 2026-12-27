@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Attachment, AttachmentKind, AttachmentPurgeState, AttachmentUsage, Error, Workspace,
-    attachments,
+    attachment_previews::authorization, attachments,
 };
 
 #[derive(Debug, Serialize)]
@@ -184,6 +184,7 @@ impl Workspace {
                         .into(),
                 ));
                 }
+                authorization::revoke(tx, id, true)?;
                 tx.execute(
                     "UPDATE attachments SET purge_state='pending' WHERE id=?1",
                     [id],
@@ -198,10 +199,11 @@ impl Workspace {
         // No writer transaction during filesystem I/O. Committed pending state makes
         // concurrent canonical/draft restoration refuse these bytes without lock inversion.
         self.delete_purged_bytes(&file).map_err(|error| Error::Attachment(format!("Permanent purge is pending, not confirmed: {error}. Retry explicit purge for '{id}' after repairing managed storage; do not restore individual bytes.")))?;
-        crate::write_scope::run(&self.connection, |tx| {
+        let purged = crate::write_scope::run(&self.connection, |tx| {
             tx.execute("UPDATE attachments SET purge_state='purged' WHERE id=?1", [id])?;
             attachments::read_attachment(tx, id)
-        }).map_err(|error: Error| Error::Attachment(format!("Permanent purge is pending: bytes were removed but completion was not recorded: {error}. Retry explicit purge for '{id}' to confirm completion.")))
+        }).map_err(|error: Error| Error::Attachment(format!("Permanent purge is pending: bytes were removed but completion was not recorded: {error}. Retry explicit purge for '{id}' to confirm completion.")))?;
+        Ok(purged)
     }
 
     fn delete_purged_bytes(&mut self, file: &Attachment) -> Result<(), Error> {
@@ -248,7 +250,7 @@ impl Workspace {
         offset: u32,
     ) -> Result<Vec<AttachmentCleanupReview>, Error> {
         self.recover_uploads()?;
-        let tx = self.connection.unchecked_transaction()?;
+        let tx = crate::read_scope::begin_snapshot(&self.connection)?;
         let mut statement =
             tx.prepare("SELECT id FROM attachments ORDER BY rowid DESC LIMIT ?1 OFFSET ?2")?;
         let ids = statement
@@ -267,7 +269,7 @@ impl Workspace {
 
     pub fn attachment_cleanup_review(&self, id: &str) -> Result<AttachmentCleanupReview, Error> {
         self.recover_uploads()?;
-        let tx = self.connection.unchecked_transaction()?;
+        let tx = crate::read_scope::begin_snapshot(&self.connection)?;
         let result = review(&tx, id)?;
         tx.commit()?;
         Ok(result)
@@ -448,7 +450,7 @@ fn move_bytes(tx: &Connection, file: &Attachment, quarantine: bool) -> Result<()
         destination,
     }) = prepare_move_bytes(tx, file, quarantine)?
     else {
-        return Ok(());
+        return authorization::revoke(tx, &file.id, true);
     };
     let parent = destination
         .parent()
@@ -457,6 +459,9 @@ fn move_bytes(tx: &Connection, file: &Attachment, quarantine: bool) -> Result<()
     // Reject redirections created between planning and creating the directory.
     crate::attachment_previews::reject_link(parent)
         .map_err(|error| Error::Attachment(error.message))?;
+    // A later restore can put these exact bytes back at the same path. Revoke
+    // before the move, even if a subsequent sync or commit needs recovery.
+    authorization::revoke(tx, &file.id, true)?;
     fs::rename(&source, &destination)?;
     crate::backup_archive::sync_directory(parent)?;
     if let Some(parent) = source.parent() {

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -8,16 +9,19 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { SettingsView } from "@/features/settings/SettingsView";
 import { SourceActivityContext } from "@/features/tickets/source-activity";
 import { invoke } from "@tauri-apps/api/core";
 import { sourcesClient } from "@/lib/api/sources";
 import {
-  getGithubIntegration,
+  getGithubReadiness,
+  getGithubRepositories,
   removeGithubRepository,
   signInGithub,
   setGithubProjectLogin,
   type GithubIntegration,
+  type GithubReadinessSnapshot,
 } from "@/lib/api/github";
 import { githubSource } from "@/test/source-fixtures";
 import type { SettingsPageId } from "@/features/settings/settings-sections";
@@ -29,7 +33,8 @@ import { useState } from "react";
 
 vi.mock("@/lib/api/github", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/github")>()),
-  getGithubIntegration: vi.fn(),
+  getGithubRepositories: vi.fn(),
+  getGithubReadiness: vi.fn(),
   signInGithub: vi.fn(),
   setGithubProjectLogin: vi.fn(),
   removeGithubRepository: vi.fn(),
@@ -37,6 +42,7 @@ vi.mock("@/lib/api/github", async (importOriginal) => ({
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   vi.resetAllMocks();
   vi.restoreAllMocks();
@@ -51,12 +57,28 @@ const signedOut: GithubIntegration = {
   migration_notices: [],
 };
 
+function mockGithub(integration: GithubIntegration) {
+  vi.mocked(getGithubRepositories).mockResolvedValue({
+    id: integration.id,
+    repositories: integration.repositories,
+    project_sites_without_rules: integration.project_sites_without_rules,
+    has_tracked_tickets: integration.has_tracked_tickets,
+  });
+  vi.mocked(getGithubReadiness).mockResolvedValue({
+    hosts: integration.hosts,
+    migration_notices: integration.migration_notices,
+  });
+}
+
 function open(
   integration: GithubIntegration,
   page: SettingsPageId = "source-github",
   sourceControlTarget?: SourceControlTarget,
+  prepare?: () => void,
 ) {
-  vi.mocked(getGithubIntegration).mockResolvedValue(integration);
+  mockGithub(integration);
+  vi.spyOn(sourcesClient, "repositoryRoutes").mockResolvedValue([]);
+  prepare?.();
   function Harness({ selected }: { selected: SettingsPageId }) {
     const [opened, setOpened] = useState<{
       page: SettingsPageId;
@@ -99,7 +121,7 @@ test("Source Control rechecks the targeted host and focuses sign-in after stale 
     if (command !== "get_github_host_readiness") return;
     return new Promise((resolve) => {
       finishRead = () => {
-        vi.mocked(getGithubIntegration).mockResolvedValue(signedOut);
+        mockGithub(signedOut);
         resolve(signedOut.hosts[0]);
       };
     });
@@ -320,12 +342,111 @@ test("repository rows show matching Project routes and open their filters from t
   ).toBeNull();
 });
 
+test("reviewing an empty filter preview identifies the repository, Project and login without saving", async () => {
+  const rule = {
+    repository: "github.com/northwind/web",
+    assignee: null,
+    labels: ["bug"],
+  };
+  vi.mocked(invoke).mockResolvedValue({
+    provider: "github",
+    account: "work-account",
+    complete: true,
+    matched: 0,
+    issues: [],
+  });
+  open(connected);
+
+  const row = await screen.findByRole("button", { name: "northwind/web" });
+  row.focus();
+  await userEvent.keyboard("{Enter}");
+  const scope = screen.getByRole("group", { name: "Repository scope" });
+  expect(scope.textContent).toContain("github.com/northwind/web");
+  expect(scope.textContent).toContain("Website");
+  expect(scope.textContent).toContain("work-account");
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "Preview matches" }),
+  );
+  const review = await screen.findByRole("region", { name: "Preview" });
+  expect(review.textContent).toContain("No open issues match these rules");
+  expect(review.textContent).toContain("Checked as work-account");
+  expect(invoke).toHaveBeenCalledWith("preview_github_repository", { rule });
+  expect(invoke).not.toHaveBeenCalledWith(
+    "save_github_repository",
+    expect.anything(),
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(document.activeElement).toBe(row);
+  expect(screen.queryByRole("region", { name: "Preview" })).toBeNull();
+  expect(invoke).not.toHaveBeenCalledWith(
+    "save_github_repository",
+    expect.anything(),
+  );
+});
+
+test("a rate-limited repository preview keeps its draft and exposes details and retry", async () => {
+  let attempts = 0;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command !== "preview_github_repository") return;
+    if (attempts++ === 0)
+      throw { code: "rate_limited", message: "Synthetic GitHub throttle" };
+    return {
+      provider: "github",
+      account: "work-account",
+      complete: true,
+      matched: 0,
+      issues: [],
+    };
+  });
+  open(connected);
+  await userEvent.click(
+    await screen.findByRole("button", { name: "northwind/web" }),
+  );
+  await userEvent.type(
+    screen.getByRole("textbox", { name: "Assignee" }),
+    "octo",
+  );
+  await userEvent.click(
+    screen.getByRole("button", { name: "Preview matches" }),
+  );
+
+  const failure = await screen.findByRole("alert");
+  expect(failure.textContent).toContain(
+    "The service asked ticketd to slow down",
+  );
+  expect(within(failure).queryByText("Synthetic GitHub throttle")).toBeNull();
+  await userEvent.click(
+    within(failure).getByRole("button", { name: "Details" }),
+  );
+  expect(within(failure).getByText("Synthetic GitHub throttle")).toBeTruthy();
+  await userEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+
+  await screen.findByRole("region", { name: "Preview" });
+  expect(screen.getByRole("textbox", { name: "Assignee" })).toHaveProperty(
+    "value",
+    "octo",
+  );
+  expect(invoke).toHaveBeenLastCalledWith("preview_github_repository", {
+    rule: {
+      repository: "github.com/northwind/web",
+      assignee: "octo",
+      labels: ["bug"],
+    },
+  });
+  expect(invoke).not.toHaveBeenCalledWith(
+    "save_github_repository",
+    expect.anything(),
+  );
+});
+
 test("Refresh now refreshes GitHub and displays the latest successful refresh time", async () => {
   const refresh = vi
     .spyOn(sourcesClient, "refresh")
     .mockImplementation(async () => {
       const timestamp = new Date().toISOString();
-      vi.mocked(getGithubIntegration).mockResolvedValue({
+      mockGithub({
         ...connected,
         repositories: connected.repositories.map((row) => ({
           ...row,
@@ -351,7 +472,7 @@ test("Refresh now refreshes GitHub and displays the latest successful refresh ti
 
 test("Remove asks before stopping the selected repository and explains what its tickets keep", async () => {
   vi.mocked(removeGithubRepository).mockImplementation(async (repository) => {
-    vi.mocked(getGithubIntegration).mockResolvedValue({
+    mockGithub({
       ...connected,
       repositories: connected.repositories.filter(
         (entry) => entry.repository !== repository,
@@ -439,7 +560,7 @@ test("a Project can select and clear its GitHub login before adding an import ru
   const integration = { ...connected, project_sites_without_rules: [site] };
   vi.mocked(setGithubProjectLogin).mockImplementation(
     async (_project, _host, login) => {
-      vi.mocked(getGithubIntegration).mockResolvedValue({
+      mockGithub({
         ...integration,
         project_sites_without_rules: [{ ...site, login }],
       });
@@ -483,7 +604,7 @@ test("Project login recovery opens only the editor for the selected Project and 
   const integration = { ...connected, project_sites_without_rules: [site] };
   vi.mocked(setGithubProjectLogin).mockImplementation(
     async (_project, _host, login) => {
-      vi.mocked(getGithubIntegration).mockResolvedValue({
+      mockGithub({
         ...integration,
         project_sites_without_rules: [{ ...site, login }],
       });
@@ -549,4 +670,100 @@ test("a Project login draft survives switching Settings pages", async () => {
     name: "GitHub CLI login",
   });
   expect(input.value).toBe("platform-bot");
+});
+
+test("Source control waits 300 ms before announcing Checking GitHub CLI sign-in", async () => {
+  vi.useFakeTimers();
+  const readiness = deferred<GithubReadinessSnapshot>();
+  vi.mocked(getGithubRepositories).mockResolvedValue({
+    id: "github",
+    repositories: [],
+  });
+  vi.mocked(getGithubReadiness).mockReturnValue(readiness.promise);
+  render(
+    <SourceActivityContext
+      value={{
+        refreshing: false,
+        sources: [],
+        entries: [githubSource],
+        intervalSecs: 300,
+        openSettings: () => {},
+        refreshAll: async () => {},
+      }}
+    >
+      <SettingsView selected="source-control" onRestore={async () => {}} />
+    </SourceActivityContext>,
+  );
+
+  await act(async () => {
+    vi.advanceTimersByTime(299);
+  });
+  expect(screen.queryByText("Checking GitHub CLI sign-in…")).toBeNull();
+
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.getByText("Checking GitHub CLI sign-in…")).toBeTruthy();
+
+  await act(async () => {
+    readiness.resolve({
+      hosts: signedOut.hosts,
+      migration_notices: signedOut.migration_notices,
+    });
+  });
+  expect(screen.queryByText("Checking GitHub CLI sign-in…")).toBeNull();
+});
+
+test("GitHub and Source Control show saved repositories and Project logins when readiness fails, and Retry rechecks readiness", async () => {
+  const select = open(connected, "source-github", undefined, () => {
+    vi.mocked(getGithubReadiness).mockRejectedValue(
+      new Error("gh CLI timed out"),
+    );
+  });
+
+  expect(
+    await screen.findByRole("button", { name: "northwind/payments-api" }),
+  ).toBeTruthy();
+  expect(
+    await screen.findByText("Couldn't check GitHub sign-in."),
+  ).toBeTruthy();
+
+  select("source-control");
+  expect(
+    await screen.findByRole("button", {
+      name: "GitHub login for Payments API",
+    }),
+  ).toBeTruthy();
+  expect(screen.queryByText("Checking GitHub CLI sign-in…")).toBeNull();
+  expect(screen.getByText("Couldn't check GitHub sign-in.")).toBeTruthy();
+
+  vi.mocked(getGithubReadiness).mockResolvedValue({
+    hosts: connected.hosts,
+    migration_notices: [],
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Signed in as sam-lee")).toBeTruthy();
+  expect(getGithubReadiness).toHaveBeenLastCalledWith(true);
+});
+
+test("GitHub shows which Project each saved repository's tickets join", async () => {
+  open(connected, "source-github", undefined, () => {
+    vi.mocked(sourcesClient.repositoryRoutes).mockResolvedValue([
+      {
+        repository: "github.com/northwind/payments-api",
+        project_remote: "github.com/northwind/payments-api",
+        project: null,
+        archived_project_name: null,
+      },
+    ]);
+  });
+
+  const routes = await screen.findByRole("table", {
+    name: "Saved repository routes",
+  });
+  expect(sourcesClient.repositoryRoutes).toHaveBeenCalledWith("github");
+  expect(within(routes).getByText("No project")).toBeTruthy();
+  expect(
+    within(routes).getByRole("button", {
+      name: "Link to project for github.com/northwind/payments-api",
+    }),
+  ).toBeTruthy();
 });

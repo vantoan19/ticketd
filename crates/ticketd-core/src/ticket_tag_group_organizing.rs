@@ -1,3 +1,11 @@
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
+    "ticket_tag_group_removals",
+    "device-local receipts for undoing a tag group removal",
+    Unchanged,
+)]);
+
 use std::collections::BTreeSet;
 
 use rusqlite::{Connection, OptionalExtension, params};

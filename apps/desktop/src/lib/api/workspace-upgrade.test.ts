@@ -6,11 +6,17 @@ import { workspaceUpgradeClient } from "./workspace-upgrade";
 afterEach(clearMocks);
 
 test("the state command's answer is validated, and a failure becomes a BridgeFailure", async () => {
-  let answer: unknown = { revision: 3, state: "backing_up", percent: 42 };
+  let answer: unknown = { revision: 2, state: "preparing_backup" };
   mockIPC((command) => {
     if (command === "workspace_upgrade_state") return answer;
     throw new Error(`Unexpected command ${command}`);
   });
+  expect(await workspaceUpgradeClient.state()).toEqual({
+    revision: 2,
+    state: "preparing_backup",
+  });
+
+  answer = { revision: 3, state: "backing_up", percent: 42 };
   expect(await workspaceUpgradeClient.state()).toEqual({
     revision: 3,
     state: "backing_up",

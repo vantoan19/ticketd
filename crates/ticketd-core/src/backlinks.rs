@@ -1,3 +1,11 @@
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
+    "backlink_passages",
+    "an index derived from ticket descriptions and Activity briefs",
+    Unchanged,
+)]);
+
 use std::collections::HashSet;
 
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};

@@ -5,6 +5,8 @@
 import { randomUUID } from "node:crypto";
 import type {
   CanUseTool,
+  ForkSessionOptions,
+  ForkSessionResult,
   Options,
   PermissionResult,
   Query,
@@ -81,8 +83,14 @@ export type QueryFn = (params: {
   options: Options;
 }) => SdkQuery;
 
+export type ForkSessionFn = (
+  sessionId: string,
+  options?: ForkSessionOptions,
+) => Promise<ForkSessionResult>;
+
 export interface BridgeDeps {
   query: QueryFn;
+  forkSession?: ForkSessionFn;
   emit: (event: BridgeEvent) => void;
   /** Bounded diagnostics for stderr; never protocol data. */
   diagnostic: (text: string) => void;
@@ -172,7 +180,11 @@ const strings = (value: unknown) =>
 
 const resetTimestamp = z.iso.datetime({ offset: true });
 
-function usageWindow(label: string, value: unknown): UsageWindow[] {
+function usageWindow(
+  label: string,
+  value: unknown,
+  scope?: UsageWindow["scope"],
+): UsageWindow[] {
   if (!isObject(value)) return [];
   const percent = number(value.utilization);
   if (
@@ -191,6 +203,7 @@ function usageWindow(label: string, value: unknown): UsageWindow[] {
       label,
       used_percent: percent,
       resets_at: seconds >= 0 && seconds <= 253402300799 ? seconds : null,
+      ...(scope && { scope }),
     },
   ];
 }
@@ -204,15 +217,33 @@ function usageText(value: unknown, maxLength: number) {
     : null;
 }
 
-/** Normalizes plan labels across `accountInfo` ("Claude Max") and `usage` ("max"). */
+/** Normalizes plan labels across `accountInfo` ("Claude Max") and `usage` ("claude_max"). */
 function planKey(plan: string) {
   return plan
     .trim()
     .toLowerCase()
-    .replace(/^claude\s+/, "");
+    .replace(/^claude[\s_-]+/, "")
+    .replace(/[\s_-]+/g, " ");
+}
+
+function isSignedOutAccount(info: unknown): boolean {
+  if (!isObject(info)) return false;
+  const field = (name: string) => {
+    const value = text(info[name]);
+    return value !== null && value !== "" ? value : null;
+  };
+  const provider = field("apiProvider");
+  if (provider !== null && provider !== "firstParty") return false;
+  if (field("subscriptionType") !== null) return false;
+  const apiKey = field("apiKeySource");
+  if (apiKey !== null && apiKey !== "none") return false;
+  return field("tokenSource") === "none";
 }
 
 function usageReport(info: unknown, report: unknown): UsageReport {
+  if (isSignedOutAccount(info)) {
+    return { state: "signed_out", account: null, plan: null, windows: [] };
+  }
   const account = isObject(info) ? usageText(info.email, 254) : null;
   const accountPlan = isObject(info)
     ? usageText(info.subscriptionType, 100)
@@ -235,27 +266,35 @@ function usageReport(info: unknown, report: unknown): UsageReport {
   ) {
     const limits = report.rate_limits;
     windows.push(
-      ...usageWindow("Session", limits.five_hour),
-      ...usageWindow("Weekly", limits.seven_day),
+      ...usageWindow("Session", limits.five_hour, "account"),
+      ...usageWindow("Weekly", limits.seven_day, "account"),
     );
-    const models = new Map<string, UsageWindow>();
+    const anonymous = new Map<string, UsageWindow>();
+    const identified = new Map<string, UsageWindow>();
     for (const window of [
-      ...usageWindow("Opus weekly", limits.seven_day_opus),
-      ...usageWindow("Sonnet weekly", limits.seven_day_sonnet),
+      ...usageWindow("Opus weekly", limits.seven_day_opus, { model: null }),
+      ...usageWindow("Sonnet weekly", limits.seven_day_sonnet, { model: null }),
     ]) {
-      models.set(window.label.toLowerCase(), window);
+      anonymous.set(window.label.toLowerCase(), window);
     }
     if (Array.isArray(limits.model_scoped)) {
       for (const bucket of limits.model_scoped.filter(isObject)) {
         const name = usageText(bucket.display_name, 100);
         if (name) {
-          for (const window of usageWindow(`${name} weekly`, bucket)) {
-            models.set(window.label.toLowerCase(), window);
+          const model = usageText(bucket.model_id, 200);
+          for (const window of usageWindow(`${name} weekly`, bucket, {
+            model,
+          })) {
+            if (model) identified.set(model, window);
+            else anonymous.set(window.label.toLowerCase(), window);
           }
         }
       }
     }
-    windows.push(...models.values());
+    for (const window of identified.values()) {
+      anonymous.delete(window.label.toLowerCase());
+    }
+    windows.push(...anonymous.values(), ...identified.values());
   }
   return {
     state: windows.length ? "reported" : "not_reported",
@@ -416,6 +455,7 @@ const errorInfo = (error: unknown): ErrorInfo =>
 
 export function createBridge(deps: BridgeDeps) {
   let session: Session | undefined;
+  let pendingFork: { generation: number; cancelled: boolean } | undefined;
   let lastGeneration = -1;
   let requestCounter = 0;
   const probes = new Set<() => void>();
@@ -451,8 +491,18 @@ export function createBridge(deps: BridgeDeps) {
         return void listOptions(command);
       case "usage":
         return void readUsage(command);
+      case "probe":
+        return void runProbe(command);
       default: {
         const current = session;
+        if (
+          command.cmd === "close" &&
+          !current &&
+          pendingFork?.generation === command.generation
+        ) {
+          pendingFork.cancelled = true;
+          return;
+        }
         if (!current || current.generation !== command.generation) {
           return current || command.generation <= lastGeneration
             ? reject(command.id, "stale_generation", "not the open generation")
@@ -621,7 +671,10 @@ export function createBridge(deps: BridgeDeps) {
             return usageReport(info, native);
           } catch {
             // Account info comes from the same SDK session independently of limits.
-            return { ...usageReport(info, null), state: "unavailable" };
+            const fallback = usageReport(info, null);
+            return fallback.state === "signed_out"
+              ? fallback
+              : { ...fallback, state: "unavailable" };
           }
         },
       );
@@ -631,8 +684,79 @@ export function createBridge(deps: BridgeDeps) {
     emit({ event: "usage", id: command.id, ...report });
   }
 
+  async function runProbe(command: Extract<Command, { cmd: "probe" }>) {
+    const includeUsage = command.include_usage !== false;
+    let models: ModelOption[] = [];
+    let account: Extract<BridgeEventBody, { event: "probe" }>["account"] = null;
+    let usage: UsageReport | null = includeUsage
+      ? { state: "unavailable", account: null, plan: null, windows: [] }
+      : null;
+    let error: string | null = null;
+    try {
+      await probeWithoutPrompt(
+        command.claude_executable,
+        // Always silence stderr because probe reads account metadata (ADR 0017).
+        includeUsage
+          ? { settingSources: ["user"], tools: [], stderr: () => {} }
+          : { stderr: () => {} },
+        async (query) => {
+          const init = await query.initializationResult();
+          models = (init.models ?? []).filter(isObject).flatMap(modelOption);
+          const initAccount: unknown = (init as { account?: unknown }).account;
+          const accountInfo = includeUsage
+            ? await query.accountInfo?.().catch(() => null)
+            : null;
+          const rawAccount = isObject(accountInfo)
+            ? accountInfo
+            : isObject(initAccount)
+              ? initAccount
+              : includeUsage
+                ? null
+                : await query.accountInfo?.().catch(() => null);
+          if (isObject(rawAccount)) {
+            account = {
+              subscription_type: text(rawAccount.subscriptionType),
+              token_source: text(rawAccount.tokenSource),
+              api_key_source: text(rawAccount.apiKeySource),
+              api_provider: text(rawAccount.apiProvider),
+            };
+          }
+          if (includeUsage) {
+            if (isSignedOutAccount(rawAccount)) {
+              usage = {
+                state: "signed_out",
+                account: null,
+                plan: null,
+                windows: [],
+              };
+            } else {
+              try {
+                const native =
+                  await query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?.(
+                    { skipBehaviors: true },
+                  );
+                usage = usageReport(rawAccount, native);
+              } catch {
+                const fallback = usageReport(rawAccount, null);
+                usage =
+                  fallback.state === "signed_out"
+                    ? fallback
+                    : { ...fallback, state: "unavailable" };
+              }
+            }
+          }
+        },
+      );
+    } catch (cause) {
+      error = includeUsage
+        ? "Claude Code could not complete the probe"
+        : errorInfo(cause).message;
+    }
+    emit({ event: "probe", id: command.id, models, account, usage, error });
+  }
+
   function open(command: Extract<Command, { cmd: "open" }>) {
-    if (session) {
+    if (session || pendingFork) {
       return reject(
         command.id,
         "session_exists",
@@ -642,6 +766,44 @@ export function createBridge(deps: BridgeDeps) {
     if (command.generation <= lastGeneration) {
       return reject(command.id, "stale_generation", "generation already used");
     }
+    if (command.branch_from_session_id && command.up_to_message_id) {
+      if (!deps.forkSession) {
+        return reject(
+          command.id,
+          "sdk_error",
+          "branching is not supported by this bridge",
+        );
+      }
+      const fork = { generation: command.generation, cancelled: false };
+      pendingFork = fork;
+      lastGeneration = command.generation;
+      void deps
+        .forkSession(command.branch_from_session_id, {
+          dir: command.cwd,
+          upToMessageId: command.up_to_message_id,
+        })
+        .then(
+          (result) => {
+            if (pendingFork === fork) pendingFork = undefined;
+            if (fork.cancelled || session) return;
+            openWithSession(command, result.sessionId, result.sessionId);
+          },
+          (error: unknown) => {
+            if (pendingFork === fork) pendingFork = undefined;
+            if (fork.cancelled) return;
+            reject(command.id, "sdk_error", errorInfo(error).message);
+          },
+        );
+      return;
+    }
+    openWithSession(command, command.resume_session_id, undefined);
+  }
+
+  function openWithSession(
+    command: Extract<Command, { cmd: "open" }>,
+    resumeSessionId: string | undefined,
+    openedSessionId: string | undefined,
+  ) {
     const state: SessionState = {
       generation: command.generation,
       submissions: new Map(),
@@ -685,7 +847,7 @@ export function createBridge(deps: BridgeDeps) {
       canUseTool: (toolName, input, context) =>
         requestDecision(state, toolName, input, context),
       stderr: deps.diagnostic,
-      ...(command.resume_session_id && { resume: command.resume_session_id }),
+      ...(resumeSessionId && { resume: resumeSessionId }),
       ...(command.model && { model: command.model }),
       ...(command.effort && { effort: command.effort }),
       ...(command.permission_mode && {
@@ -706,6 +868,9 @@ export function createBridge(deps: BridgeDeps) {
         env: {
           ...process.env,
           CLAUDE_CODE_ARTIFACT: process.env.CLAUDE_CODE_ARTIFACT ?? "1",
+          ...(command.isolate_memory && {
+            CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+          }),
         },
       }),
       // Last, so nothing above changes how an unattended session runs.
@@ -762,6 +927,7 @@ export function createBridge(deps: BridgeDeps) {
       event: "session_opened",
       id: command.id,
       generation: command.generation,
+      ...(openedSessionId && { session_id: openedSessionId }),
     });
     void readOutput(opening);
     opening.query.initializationResult().then(
@@ -811,6 +977,7 @@ export function createBridge(deps: BridgeDeps) {
           event: "input_handed_to_sdk",
           generation: current.generation,
           submission_id: submission.submissionId,
+          uuid: message.uuid ?? null,
         });
       }
       yield message;
@@ -847,10 +1014,12 @@ export function createBridge(deps: BridgeDeps) {
       SDKUserMessage["message"],
       { role: "user" }
     >["content"] = command.text;
-    if (command.attachments?.length) {
+    if (command.context?.length || command.attachments?.length) {
       content = [];
+      for (const part of command.context ?? [])
+        content.push({ type: "text", text: part });
       if (command.text) content.push({ type: "text", text: command.text });
-      for (const attachment of command.attachments) {
+      for (const attachment of command.attachments ?? []) {
         if (attachment.type === "image") {
           content.push({
             type: "image",
@@ -1010,7 +1179,14 @@ export function createBridge(deps: BridgeDeps) {
           behavior: "allow",
           updatedInput: {
             questions: pending.input.questions,
-            answers: decision.answers,
+            // The SDK takes one string for each question; several answers are
+            // comma-separated.
+            answers: Object.fromEntries(
+              Object.entries(decision.answers).map(([question, answer]) => [
+                question,
+                Array.isArray(answer) ? answer.join(", ") : answer,
+              ]),
+            ),
           },
         });
         break;
@@ -1488,6 +1664,7 @@ export function createBridge(deps: BridgeDeps) {
             generation,
             tool_use_id: text(block.tool_use_id),
             parent_tool_use_id: parent,
+            uuid: parent === null ? text(message.uuid) : null,
             is_error: block.is_error === true,
             text: full.slice(-MAX_TOOL_RESULT_CHARS),
             truncated: full.length > MAX_TOOL_RESULT_CHARS,
@@ -1495,6 +1672,34 @@ export function createBridge(deps: BridgeDeps) {
           });
         }
         return;
+      }
+      case "rate_limit_event": {
+        const info = isObject(message.rate_limit_info)
+          ? message.rate_limit_info
+          : null;
+        if (!info) return unmapped(current, message);
+        const rawStatus = text(info.status);
+        const status =
+          rawStatus === "allowed" ||
+          rawStatus === "allowed_warning" ||
+          rawStatus === "rejected"
+            ? rawStatus
+            : null;
+        const util = number(info.utilization);
+        const resetsAt = number(info.resetsAt);
+        return emit({
+          event: "rate_limit",
+          generation,
+          status,
+          rate_limit_type: text(info.rateLimitType),
+          utilization: util !== null && Number.isFinite(util) ? util : null,
+          resets_at:
+            resetsAt !== null && Number.isFinite(resetsAt) ? resetsAt : null,
+          is_using_overage:
+            typeof info.isUsingOverage === "boolean"
+              ? info.isUsingOverage
+              : null,
+        });
       }
       case "command_lifecycle":
         return commandLifecycle(current, message);
@@ -1965,6 +2170,7 @@ export function createBridge(deps: BridgeDeps) {
     handleLine,
     /** The host closed stdin or is going away: release the SDK session. */
     shutdown() {
+      if (pendingFork) pendingFork.cancelled = true;
       if (session) endSession(session, "closed", null);
       probes.forEach((close) => close());
     },

@@ -1,3 +1,10 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage =
+    Storage::baseline(&[
+        Table::exported("attachment_tags", "attachment_id, tag_name", Moves).legacy_export_order(8),
+    ]);
+
 use std::collections::BTreeSet;
 
 use rusqlite::{Connection, OptionalExtension, params};

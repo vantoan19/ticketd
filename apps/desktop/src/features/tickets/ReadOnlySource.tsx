@@ -1,7 +1,7 @@
 import "./description.css";
 import { Card, CardHeader } from "@/components/ui/card";
 import { useState, type ReactNode } from "react";
-import { LockKeyhole } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { StatusDot } from "@/components/ui/status-dot";
 import { sourceState } from "./ticket-source";
@@ -111,7 +111,7 @@ export function SourceDescription({
           <CardHeader asChild>
             <div className="source-readonly-bar">
               <span className="source-card-summary">
-                <LockKeyhole className="size-3.5 shrink-0" aria-hidden="true" />
+                <DesktopIcon name="LockKeyhole" size={14} />
                 <span>{source.provider_name} issue</span>
                 <span className="ticket-source-state">
                   <span aria-hidden="true">·</span>
@@ -143,13 +143,16 @@ export function SourceDescription({
               <span className="source-card-actions">
                 <PopoverTrigger asChild>
                   <Button
-                    variant="ghost"
+                    variant="paper"
                     size="compact"
                     aria-label="Explain read-only description"
                   >
-                    <LockKeyhole data-icon="inline-start" aria-hidden="true" />
-                    <span>Read-only</span>
-                    <span> on {source.provider_name}</span>
+                    <DesktopIcon
+                      name="LockKeyhole"
+                      size={14}
+                      data-icon="inline-start"
+                    />
+                    <span>Read-only on {source.provider_name}</span>
                   </Button>
                 </PopoverTrigger>
                 <Button asChild variant="paper" size="compact">

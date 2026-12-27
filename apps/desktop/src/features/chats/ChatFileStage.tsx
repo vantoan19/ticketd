@@ -1,13 +1,21 @@
 import {
+  useSaveAsArtifact,
+  useSaveChatFile,
+} from "@/features/artifacts/save-as-artifact";
+import type { ChatArtifactFile } from "@/lib/api/artifacts";
+import type { Attachment } from "@/lib/api/attachments";
+import {
   useCallback,
   memo,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
   type KeyboardEventHandler,
   type ReactNode,
+  type Ref,
 } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
@@ -18,6 +26,7 @@ import { openHtmlFindShortcut } from "@/features/attachments/html-preview-keys";
 import { ImageStage } from "@/features/attachments/ImageStage";
 import { PdfStage, type StageKeys } from "@/features/attachments/PdfStage";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
+import { useHistoricalPreview } from "@/features/attachments/use-historical-preview";
 import { PreviewStage } from "@/features/attachments/PreviewStage";
 import { StaticHtmlStage } from "@/features/attachments/StaticHtmlStage";
 import { SvgStage } from "@/features/attachments/SvgStage";
@@ -37,7 +46,7 @@ import { BackgroundTaskStage } from "./BackgroundTaskStage";
 import { useChatGitCommitVersion } from "./chat-git";
 import { InlineDiffView } from "./InlineDiffView";
 import { OutputBox } from "./OutputBox";
-import type { ChatFileTab } from "./chat-file-tabs";
+import type { OwnerTab } from "@/features/tabs/owner-tabs";
 import {
   chatImageSource,
   useChatClient,
@@ -47,6 +56,11 @@ import {
 import "@/features/attachments/attachment-preview.css";
 
 type Result<T> = { value: T } | { failure: FailureDescription };
+
+export type QuickLookReadingPosition = {
+  capture: () => Promise<void> | void;
+  restore?: () => void;
+};
 
 /** Read the selected file only, and never apply a result after its tab leaves. */
 function useStageRead<T>(read: () => Promise<T>, action: string) {
@@ -80,14 +94,44 @@ function FileUnavailable({ children }: { children: ReactNode }) {
   return <div className="p-4 text-muted-foreground">{children}</div>;
 }
 
+function splitFilePath(raw: string): { dir: string; base: string } {
+  const normalized = withoutVerbatim(raw);
+  const slash = Math.max(
+    normalized.lastIndexOf("/"),
+    normalized.lastIndexOf("\\"),
+  );
+  if (slash < 0) return { dir: "", base: normalized };
+  return {
+    dir: normalized.slice(0, slash + 1),
+    base: normalized.slice(slash + 1),
+  };
+}
+
+function FilePathLabel({ path }: { path: string }) {
+  const full = withoutVerbatim(path);
+  const { dir, base } = splitFilePath(full);
+  return (
+    <Tooltip content={full}>
+      <bdo className="file-stage-path" dir="ltr" tabIndex={0}>
+        {dir && <span className="file-stage-path-dir">{dir}</span>}
+        <span className="file-stage-path-base">{base || full}</span>
+      </bdo>
+    </Tooltip>
+  );
+}
+
 function InsetStage({
   children,
+  path,
   action,
+  header,
   onKeyDown,
   onSurface = false,
 }: {
   children: ReactNode;
+  path?: string | undefined;
   action?: ReactNode;
+  header?: ReactNode;
   onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
   onSurface?: boolean;
 }) {
@@ -97,11 +141,13 @@ function InsetStage({
       data-surface={onSurface || undefined}
       onKeyDown={onKeyDown}
     >
-      {action && (
-        <div className="flex shrink-0 justify-end border-b border-(--group-hairline) bg-(--surface) px-2 py-1">
-          {action}
-        </div>
-      )}
+      {header ??
+        ((path || action) && (
+          <div className="file-stage-toolbar">
+            {path && <FilePathLabel path={path} />}
+            {action && <div className="file-stage-actions">{action}</div>}
+          </div>
+        ))}
       {children}
     </div>
   );
@@ -189,14 +235,46 @@ function FileAction({
 function WorkspaceStage({
   tab,
   active,
+  readingPosition,
 }: {
-  tab: Extract<ChatFileTab, { kind: "attachment" }>;
+  tab: Extract<OwnerTab, { kind: "attachment" }>;
   active: boolean;
+  readingPosition?: Ref<QuickLookReadingPosition> | undefined;
 }) {
-  const preview = usePreview(tab.target);
+  const current = usePreview(tab.target, undefined, active);
+  const preview = useHistoricalPreview(current, current.pinned, active);
   const { file, busy } = preview;
+  const revision = current.pinned;
   const stage = useRef<HTMLDivElement>(null);
   const htmlCommands = useRef<HtmlStageCommands>(null);
+  const dismissTextFind = useRef<() => boolean>(null);
+  useImperativeHandle(
+    readingPosition,
+    () => ({
+      capture: () => htmlCommands.current?.captureReadingPosition(),
+      restore: () => htmlCommands.current?.restoreReadingPosition(),
+    }),
+    [],
+  );
+  useLayoutEffect(() => {
+    if (!active) return;
+    const inspector = stage.current?.closest(".chat-inspector");
+    const dismissReaderLayer = (event: Event) => {
+      if (htmlCommands.current?.handleEscape() || dismissTextFind.current?.())
+        event.preventDefault();
+    };
+    inspector?.addEventListener("ticketd:inspector-escape", dismissReaderLayer);
+    return () =>
+      inspector?.removeEventListener(
+        "ticketd:inspector-escape",
+        dismissReaderLayer,
+      );
+  }, [active]);
+  const displayPath = file
+    ? file.kind === "external_reference" && file.locator
+      ? file.locator
+      : file.original_filename || file.display_name || tab.title
+    : undefined;
   return (
     <InsetStage
       onKeyDown={(event) => {
@@ -207,9 +285,22 @@ function WorkspaceStage({
         }
         openHtmlFindShortcut(event, htmlCommands.current);
       }}
+      path={displayPath}
       action={
         file && (
           <>
+            {revision && preview.downloadVersion && preview.missing && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="compact"
+                disabled={busy}
+                onClick={() => void preview.downloadVersion?.()}
+              >
+                Download version
+              </Button>
+            )}
+            <SaveWorkspaceFile file={file} />
             <Button
               type="button"
               variant="ghost"
@@ -244,6 +335,7 @@ function WorkspaceStage({
         stageTabIndex={0}
         preview={preview}
         htmlStageCommands={htmlCommands}
+        dismissTextFind={dismissTextFind}
         htmlPreviewActive={active}
         onHtmlEscape={() => {
           // A verified Escape from the focused frame follows the same Chat layers.
@@ -269,13 +361,39 @@ function SnapshotStage({
   preview,
   attempt,
   retry,
+  quickLook,
+  readingPosition,
 }: {
   title: string;
   preview: ChatAttachmentPreview;
   attempt: number;
   retry: () => void;
+  quickLook?: boolean | undefined;
+  readingPosition?: Ref<QuickLookReadingPosition> | undefined;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const capturePaneSize = useRef<() => void>(null);
+  const dismissFind = useRef<() => boolean>(null);
+  useImperativeHandle(
+    readingPosition,
+    () => ({
+      capture: () => capturePaneSize.current?.(),
+    }),
+    [],
+  );
+  useLayoutEffect(() => {
+    if (!readingPosition) return;
+    const inspector = scrollerRef.current?.closest(".chat-inspector");
+    const dismissReaderLayer = (event: Event) => {
+      if (dismissFind.current?.()) event.preventDefault();
+    };
+    inspector?.addEventListener("ticketd:inspector-escape", dismissReaderLayer);
+    return () =>
+      inspector?.removeEventListener(
+        "ticketd:inspector-escape",
+        dismissReaderLayer,
+      );
+  }, [readingPosition]);
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
     if (
@@ -307,6 +425,8 @@ function SnapshotStage({
             title={title}
             content={preview.text}
             renderUnusable={unusable}
+            quickLook={quickLook}
+            capturePaneSize={capturePaneSize}
           />
         );
       case "text": {
@@ -317,6 +437,7 @@ function SnapshotStage({
             content={preview.text}
             scope={{ total_bytes: size, shown_bytes: size, partial: false }}
             reachable={false}
+            dismissFind={dismissFind}
           />
         );
       }
@@ -344,12 +465,38 @@ function SnapshotStage({
   );
 }
 
+/** "Save as Artifact…" of a File ticketd already keeps. */
+function SaveWorkspaceFile({ file }: { file: Attachment }) {
+  const save = useSaveAsArtifact()(file);
+  if (!save) return null;
+  return (
+    <Button type="button" variant="ghost" size="compact" onClick={save}>
+      Save as Artifact…
+    </Button>
+  );
+}
+
+/** "Save as Artifact…" in a File's toolbar, where the app can save one. */
+function SaveChatFile({ file }: { file: ChatArtifactFile }) {
+  const save = useSaveChatFile()(file);
+  if (!save) return null;
+  return (
+    <Button type="button" variant="ghost" size="compact" onClick={save}>
+      Save as Artifact…
+    </Button>
+  );
+}
+
 function SentStage({
   chatId,
   tab,
+  quickLook,
+  readingPosition,
 }: {
   chatId: string;
-  tab: Extract<ChatFileTab, { kind: "sent" }>;
+  tab: Extract<OwnerTab, { kind: "sent" }>;
+  quickLook?: boolean | undefined;
+  readingPosition?: Ref<QuickLookReadingPosition> | undefined;
 }) {
   const client = useChatClient();
   const read = useCallback(
@@ -359,13 +506,17 @@ function SentStage({
   const { result, attempt, retry } = useStageRead(read, "load the preview");
   return (
     <InsetStage
+      path={tab.file.name || tab.title}
       action={
-        <FileAction
-          actionKey={`sent:${chatId}:${tab.key}`}
-          label="Export…"
-          verb={`export “${tab.file.name}”`}
-          onClick={() => client.exportAttachment(chatId, tab.file)}
-        />
+        <>
+          <SaveChatFile file={{ kind: "sent", id: tab.file.id }} />
+          <FileAction
+            actionKey={`sent:${chatId}:${tab.key}`}
+            label="Export…"
+            verb={`export “${tab.file.name}”`}
+            onClick={() => client.exportAttachment(chatId, tab.file)}
+          />
+        </>
       }
     >
       {!result ? (
@@ -378,6 +529,8 @@ function SentStage({
           preview={result.value}
           attempt={attempt}
           retry={retry}
+          quickLook={quickLook}
+          readingPosition={readingPosition}
         />
       )}
     </InsetStage>
@@ -390,7 +543,7 @@ function DiffStage({
   canReview,
 }: {
   chatId: string;
-  tab: Extract<ChatFileTab, { kind: "diff" }>;
+  tab: Extract<OwnerTab, { kind: "diff" }>;
   canReview: boolean;
 }) {
   const client = useChatClient();
@@ -413,7 +566,7 @@ function DiffStage({
   return (
     <InsetStage
       onSurface
-      action={
+      header={
         <div className="diff-stage-header">
           <Tooltip content={path}>
             <bdo className="diff-stage-path" dir="ltr" tabIndex={0}>
@@ -433,6 +586,7 @@ function DiffStage({
               </span>
             </span>
           )}
+          <SaveChatFile file={{ kind: "path", path: tab.path }} />
           <FileAction
             actionKey={`diff:${chatId}:${tab.key}`}
             label="Open externally"
@@ -465,7 +619,7 @@ function LocalImageStage({
   tab,
 }: {
   chatId: string;
-  tab: Extract<ChatFileTab, { kind: "image" }>;
+  tab: Extract<OwnerTab, { kind: "image" }>;
 }) {
   const client = useChatClient();
   const read = useCallback(
@@ -475,7 +629,9 @@ function LocalImageStage({
   );
   const { result, retry, attempt } = useStageRead(read, "load the image");
   return (
-    <InsetStage>
+    <InsetStage
+      action={<SaveChatFile file={{ kind: "path", path: tab.path }} />}
+    >
       {!result ? (
         <PreviewLoading />
       ) : "failure" in result ? (
@@ -497,7 +653,7 @@ function OutputStage({
   tab,
 }: {
   chatId: string;
-  tab: Extract<ChatFileTab, { kind: "output" }>;
+  tab: Extract<OwnerTab, { kind: "output" }>;
 }) {
   const client = useChatClient();
   const read = useCallback(async () => {
@@ -531,17 +687,36 @@ export const ChatFileStage = memo(function ChatFileStage({
   tab,
   active = true,
   canReview = true,
+  quickLook,
+  readingPosition,
 }: {
   chatId: string;
-  tab: ChatFileTab;
+  tab: OwnerTab;
   active?: boolean;
   canReview?: boolean;
+  quickLook?: boolean | undefined;
+  readingPosition?: Ref<QuickLookReadingPosition> | undefined;
 }) {
   switch (tab.kind) {
     case "attachment":
-      return <WorkspaceStage key={tab.key} tab={tab} active={active} />;
+      return (
+        <WorkspaceStage
+          key={tab.key}
+          tab={tab}
+          active={active}
+          readingPosition={readingPosition}
+        />
+      );
     case "sent":
-      return <SentStage key={tab.key} chatId={chatId} tab={tab} />;
+      return (
+        <SentStage
+          key={tab.key}
+          chatId={chatId}
+          tab={tab}
+          quickLook={quickLook}
+          readingPosition={readingPosition}
+        />
+      );
     case "diff":
       return (
         <DiffStage
@@ -575,5 +750,10 @@ export const ChatFileStage = memo(function ChatFileStage({
       ) : (
         <LocalImageStage key={tab.key} chatId={chatId} tab={tab} />
       );
+    case "document":
+    case "record":
+    case "terminal":
+    case "browser":
+      return null;
   }
 });

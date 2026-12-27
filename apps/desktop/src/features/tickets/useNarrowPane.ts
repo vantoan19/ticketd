@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { spring } from "@/lib/motion-tokens";
-import { usePreferences } from "@/lib/preferences";
+import { useSidebarFolded } from "@/lib/preferences";
 
 /** The ticket-detail container query's switch point: a 528px document column, so the text keeps about 480px, plus a 232px rail. */
 const RAIL_MIN_WIDTH = 760;
@@ -28,19 +28,19 @@ export function useNarrowPane(
   const [narrow, setNarrow] = useState(initiallyNarrow);
   // The sidebar folds or unfolds on its width spring; that is the only motion
   // of the panel's width the layout waits out.
-  const { sidebarCollapsed } = usePreferences();
+  const sidebarFolded = useSidebarFolded();
   const sweeping = useRef(false);
-  const folded = useRef(sidebarCollapsed);
+  const folded = useRef(sidebarFolded);
   useLayoutEffect(() => {
-    if (folded.current === sidebarCollapsed) return;
-    folded.current = sidebarCollapsed;
+    if (folded.current === sidebarFolded) return;
+    folded.current = sidebarFolded;
     sweeping.current = true;
     const done = setTimeout(
       () => (sweeping.current = false),
       spring("smooth").duration * 1000,
     );
     return () => clearTimeout(done);
-  }, [sidebarCollapsed]);
+  }, [sidebarFolded]);
   useLayoutEffect(() => {
     const pane = ref.current;
     if (!pane || typeof ResizeObserver === "undefined") return;

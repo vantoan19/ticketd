@@ -149,15 +149,13 @@ test.each([false, true])(
         </TestOpenTicket>
       </DocumentNavigation.Provider>,
     );
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: rail
-          ? "1 ticket · 2 Document mentions"
-          : "Mentioned in 1 ticket · 2 Document mentions",
-        expanded: false,
-      }),
-    );
-    fireEvent.click(screen.getByRole("button", { name: /Source 1/ }));
+    // The inspector shows mentions at once; in the page they start folded.
+    const disclosure = await screen.findByRole("button", {
+      name: "Mentioned in 1 ticket · 2 Document mentions",
+      expanded: rail,
+    });
+    if (!rail) fireEvent.click(disclosure);
+    fireEvent.click(await screen.findByRole("button", { name: /Source 1/ }));
     expect(select).toHaveBeenCalledWith(
       expect.objectContaining({ reference: "T-REF1" }),
     );

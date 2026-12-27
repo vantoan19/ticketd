@@ -13,7 +13,7 @@ import {
   Tag,
   Unlink,
   X,
-} from "lucide-react";
+} from "@/lib/icons";
 import { m } from "motion/react";
 import { CrossfadeText, Presence } from "@/components/ui/motion";
 import {
@@ -48,7 +48,7 @@ import {
   type BulkEdit,
 } from "@/features/tickets/useBulkEdit";
 import type { TicketWorkspace } from "@/features/tickets/useTicketWorkspace";
-import type { Ticket } from "@/lib/api/client";
+import type { BrowseTicket } from "@/lib/api/client";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { skip, ticketTagVocabularyRead, useRead } from "@/lib/workspace-reads";
 import { useStatusLine } from "@/components/ui/use-status-line";
@@ -100,7 +100,7 @@ export function BulkControls({
    * Tickets currently listed, for Select all. They stand in for the Status and
    * Plan counts until the selection's own read answers.
    */
-  visible: Ticket[];
+  visible: BrowseTicket[];
   /** Every ticket the search and filters match, listed or not. */
   total: number;
   /** Reads every matching reference, for "Select all 59 matching". */
@@ -180,17 +180,49 @@ export function BulkControls({
   // After the whole listed page, the rest of the result (list B-02).
   const canSelectMatching = !canSelectMore && total > selection.length;
   const [selecting, setSelecting] = useState(false);
+  const [trackedSelection, setTrackedSelection] = useState(selection);
+  const [trackedFailure, setTrackedFailure] = useState(failure);
+  if (trackedSelection !== selection || trackedFailure !== failure) {
+    setTrackedSelection(selection);
+    setTrackedFailure(failure);
+    if (selecting) setSelecting(false);
+  }
+  const matchingRequest = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      matchingRequest.current += 1;
+    };
+  }, []);
   async function selectMatching() {
+    const requestId = ++matchingRequest.current;
+    const stillCurrent = bulk.captureSelectionGuard();
     setSelecting(true);
     try {
-      bulk.selectAll(await matchingReferences());
+      const references = await matchingReferences();
+      if (
+        !mounted.current ||
+        matchingRequest.current !== requestId ||
+        !stillCurrent()
+      )
+        return;
+      bulk.selectAll(references);
     } catch (reason) {
+      if (
+        !mounted.current ||
+        matchingRequest.current !== requestId ||
+        !stillCurrent()
+      )
+        return;
       statusLine.show({
         tone: "error",
         message: `Couldn't select every matching ticket. ${describeFailure(reason, "select tickets").sentence}`,
       });
     } finally {
-      setSelecting(false);
+      if (mounted.current && matchingRequest.current === requestId)
+        setSelecting(false);
     }
   }
   const organize = (

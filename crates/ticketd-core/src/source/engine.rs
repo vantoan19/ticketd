@@ -19,7 +19,6 @@ use super::{
         PublicationCandidates, PublicationSearch, PublishRequest, SkippedPartition, SourceError,
         StateCategory,
     },
-    github::GithubConnector,
     schema::{ChoiceOption, ConfigValues, FieldKind, OptionSource},
 };
 
@@ -204,7 +203,7 @@ impl Engine {
         // test registers it through `register` to prove it), so it is added directly
         // rather than through a check whose failure could only be ignored.
         Self {
-            connectors: vec![std::sync::Arc::new(GithubConnector::ambient())],
+            connectors: super::builtin_connectors(),
             refresh: None,
         }
     }
@@ -440,8 +439,11 @@ impl Engine {
         let mut issues = Vec::new();
         let mut matched = 0;
         let mut already_here = 0;
-        let discovery_config =
-            super::github_integration::resolve_assignee(provider, config, &connection.account);
+        let discovery_config = super::configured_storage::discovery_configuration(
+            provider,
+            config,
+            &connection.account,
+        );
         let summary = self.discover(provider, &discovery_config, |issue| {
             matched += 1;
             let ticket = existing(&issue.reference.identity);

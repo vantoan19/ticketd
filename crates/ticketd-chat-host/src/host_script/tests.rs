@@ -203,6 +203,8 @@ async fn antigravity_answers_a_prompt_and_ends_the_turn_on_its_reply() {
     let mut h = HostScript::antigravity()
         .process([fixture!("antigravity", "host_prompt")])
         .start();
+    // Keep the Workspace open while the Turn reads its attribution boundaries.
+    let _workspace = h.core();
 
     h.send("Return the synthetic fixture word.").await;
     // The first mark ("the session is open") ends the handshake the open plays.

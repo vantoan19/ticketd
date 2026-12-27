@@ -40,6 +40,7 @@ vi.mock("./api", async (importOriginal) => ({
     tag: vi.fn(),
     open: vi.fn(),
     show: vi.fn(),
+    version: vi.fn().mockResolvedValue(["now", false]),
     setTrashed: vi.fn(),
     save: vi.fn(),
   },
@@ -217,6 +218,35 @@ it("marks the query in titles and passages", async () => {
   );
   const marks = inside.getAllByText("attachment");
   expect(marks.map((mark) => mark.tagName)).toEqual(["MARK", "MARK"]);
+});
+
+it("Escape from an open search result returns to its row and keeps the query", async () => {
+  const user = userEvent.setup();
+  vi.mocked(documents.open).mockResolvedValue({
+    id: "title-1",
+    title: "Attachment review UI design",
+    body: "Review the attachments.",
+    created_at: "now",
+    updated_at: "now",
+    trashed: false,
+  });
+  await renderSearch();
+  const result = screen.getByRole("button", {
+    name: "Attachment review UI design",
+  });
+  result.focus();
+  await user.keyboard("{Enter}");
+  await screen.findByRole("heading", { name: "Attachment review UI design" });
+  await user.keyboard("{Escape}");
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("heading", { name: "Attachment review UI design" }),
+    ).toBeNull(),
+  );
+  expect(
+    screen.getByRole("searchbox", { name: "Search Documents" }),
+  ).toHaveProperty("value", "attachment");
+  expect(document.activeElement).toBe(result);
 });
 
 it("shows the total in the search field and announces the groups", async () => {

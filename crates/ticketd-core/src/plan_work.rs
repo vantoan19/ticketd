@@ -10,6 +10,7 @@ use crate::readiness::Readiness;
 use crate::relationships::Prerequisite;
 use crate::{LatestUpdate, Status, Ticket, search::TicketMetadata};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlanWorkGroup {
     #[serde(rename = "In review")]
@@ -67,6 +68,7 @@ impl PlanWorkGroup {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlanWorkBlocker {
     #[serde(flatten)]
@@ -74,6 +76,7 @@ pub struct PlanWorkBlocker {
     pub inside_plan: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlanWorkMember {
     pub group: PlanWorkGroup,
@@ -83,6 +86,7 @@ pub struct PlanWorkMember {
     pub strip_order: Option<usize>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlanWork {
     pub members: BTreeMap<String, PlanWorkMember>,
@@ -90,6 +94,7 @@ pub struct PlanWork {
     pub wrap_up: Option<Vec<String>>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlanWorkSummary {
     pub ready: u64,
@@ -99,6 +104,7 @@ pub struct PlanWorkSummary {
     pub latest_activity_at: Option<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct PlanFlowMember {
     pub reference: String,
@@ -107,6 +113,7 @@ pub struct PlanFlowMember {
     pub availability: Option<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct PlanFlowTicket {
     pub waits_on: Vec<PlanWorkBlocker>,
@@ -114,12 +121,14 @@ pub struct PlanFlowTicket {
     pub cycle: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct PlanFlowEdge {
     pub blocker: String,
     pub dependent: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct PlanFlowWork {
     pub lanes: [Vec<String>; 3],
@@ -128,6 +137,7 @@ pub struct PlanFlowWork {
     pub tickets: BTreeMap<String, PlanFlowTicket>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct PlanFlow {
     pub members: Vec<PlanFlowMember>,

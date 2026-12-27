@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { LoaderCircle } from "lucide-react";
 import { CrossfadeText } from "@/components/ui/motion";
+import { Spinner } from "@/components/ui/spinner";
 import { StatusDot } from "@/components/ui/status-dot";
 import type { Activity, ChatStatus as Status } from "@/features/chats/client";
+import { FittedDetail } from "@/features/chats/FittedDetail";
 import { needsYou } from "@/features/chats/model";
 import { lead } from "@/lib/motion-tokens";
 
@@ -24,7 +25,7 @@ export function ChatStatus({
   const working =
     status.rank === "working" &&
     (activity === "working" || activity === "waiting") &&
-    status.word === "Working";
+    (status.word === "Working" || status.word === "Stopping");
   const monitoring = status.rank === "monitoring";
   const signal = needsYou(status) || status.unseen || working || monitoring;
   const dot = needsYou(status)
@@ -49,19 +50,14 @@ export function ChatStatus({
       data-arrived={arrived ? "" : undefined}
     >
       {dot && <StatusDot key={dot} tone={dot} size={6} />}
-      {spinner && working && (
-        <LoaderCircle size={12} className="chat-spin" aria-hidden="true" />
-      )}
+      {spinner && working && <Spinner size={12} aria-hidden="true" />}
       <span className="chat-status-word">
         <CrossfadeText delay={arrived ? lead() : 0}>
           {status.word}
         </CrossfadeText>
       </span>
       {detail && (
-        <span className="chat-status-detail">
-          {" · "}
-          {detail}
-        </span>
+        <FittedDetail detail={detail} working={working && spinner === true} />
       )}
     </span>
   );

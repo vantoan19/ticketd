@@ -7,17 +7,10 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import {
-  ArrowUpRight,
-  ChevronDown,
-  ChevronUp,
-  GitMerge,
-  GitPullRequest,
-  GitPullRequestClosed,
-  GitPullRequestDraft,
-} from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Time } from "@/components/ui/time";
@@ -26,6 +19,7 @@ import type { LinkedPullRequest } from "@/lib/api/client";
 import type { GithubPullRequestWatch } from "@/lib/api/github-pull-requests";
 import { formatDateTime } from "@/lib/format";
 import { SettingsNavigation } from "@/lib/settings-navigation";
+import { useWaitingDelay } from "@/lib/waiting";
 import { partitionPullRequests } from "./evidence-model";
 import { PullRequestChecks, PullRequestReview } from "./PullRequestOutcomes";
 import { RecordOriginLine } from "./RecordOriginLine";
@@ -42,10 +36,10 @@ function pullRequestTitleButton(anchor: HTMLElement) {
 }
 
 const states = {
-  open: { label: "Open", icon: GitPullRequest },
-  draft: { label: "Draft", icon: GitPullRequestDraft },
-  merged: { label: "Merged", icon: GitMerge },
-  closed: { label: "Closed", icon: GitPullRequestClosed },
+  open: { label: "Open", icon: "GitPullRequest" },
+  draft: { label: "Draft", icon: "GitPullRequestDraft" },
+  merged: { label: "Merged", icon: "GitMerge" },
+  closed: { label: "Closed", icon: "GitPullRequestClosed" },
 } as const;
 
 export function LinkedPullRequests({
@@ -54,6 +48,9 @@ export function LinkedPullRequests({
   state: { watches, now, checking, failed },
   openLink,
   actions,
+  rowMenu,
+  rowIndicators,
+  rowMenuDisabled = false,
   versions,
 }: {
   projectId: string | null;
@@ -61,6 +58,9 @@ export function LinkedPullRequests({
   state: ReturnType<typeof useLinkedPullRequests>;
   openLink: (url: string) => void;
   actions: (link: LinkedPullRequest, identity: string) => ReactNode;
+  rowMenu?: (link: LinkedPullRequest, identity: string) => ReactNode;
+  rowIndicators?: (link: LinkedPullRequest) => boolean;
+  rowMenuDisabled?: boolean;
   versions: (link: LinkedPullRequest) => ReactNode;
 }) {
   const listId = useId();
@@ -109,7 +109,7 @@ export function LinkedPullRequests({
     const observation = watch?.observation;
     const title = observation?.title || item.name;
     const prState = observation ? states[observation.state] : null;
-    const Icon = prState?.icon ?? GitPullRequest;
+    const icon = prState?.icon ?? "GitPullRequest";
     const problem = watch?.problem;
     const deadline = watch?.fresh_until;
     const stale = Boolean(
@@ -120,9 +120,9 @@ export function LinkedPullRequests({
       observation?.state === "open" || observation?.state === "draft";
     const githubUrl = `https://${githubHost}/${link.key.repository}/pull/${link.key.number}`;
     const stateKey = observation?.state ?? "unknown";
-    return (
+    const rowNode = (
       <li
-        key={rowId}
+        key={rowMenu ? undefined : rowId}
         ref={trackRowFocus}
         data-pull-request-id={rowId}
         className="pull-request-row"
@@ -152,7 +152,7 @@ export function LinkedPullRequests({
             data-pr-state={stateKey}
             data-stale={stale ? "" : undefined}
           >
-            <Icon aria-hidden="true" />
+            <DesktopIcon name={icon} size="inherit" />
           </span>
           <Button
             data-pull-request-title
@@ -170,10 +170,10 @@ export function LinkedPullRequests({
             >
               <span className="truncate">{title}</span>
             </Tooltip>
-            <ArrowUpRight data-icon="inline-end" />
+            <DesktopIcon name="ArrowUpRight" size={12} data-icon="inline-end" />
           </Button>
           <Tooltip content={identity} overflowOnly>
-            <span className="pull-request-identity font-mono text-xs text-muted-foreground evidence-hide-on-hover">
+            <span className="pull-request-identity text-muted-foreground evidence-hide-on-hover">
               {identity}
             </span>
           </Tooltip>
@@ -183,10 +183,7 @@ export function LinkedPullRequests({
         </div>
         <div className="pull-request-meta text-xs text-muted-foreground">
           {loading ? (
-            <>
-              <span role="status">Checking GitHub…</span>
-              <Skeleton className="h-3 w-16" aria-hidden="true" />
-            </>
+            <PullRequestCheckingMeta when={loading} />
           ) : observation && prState ? (
             <>
               <span className="pull-request-state" data-pr-state={stateKey}>
@@ -236,6 +233,19 @@ export function LinkedPullRequests({
         {versions(link)}
       </li>
     );
+    return rowMenu ? (
+      <ContextMenuTarget
+        key={rowId}
+        label={`${identity} actions`}
+        disabled={rowMenuDisabled}
+        indicators={rowIndicators?.(link) ?? false}
+        menu={() => rowMenu(link, identity)}
+      >
+        {rowNode}
+      </ContextMenuTarget>
+    ) : (
+      rowNode
+    );
   }
 
   return (
@@ -261,9 +271,9 @@ export function LinkedPullRequests({
         >
           <span className="evidence-tray-fold-label">
             {showFolded ? (
-              <ChevronUp aria-hidden="true" />
+              <DesktopIcon name="ChevronUp" />
             ) : (
-              <ChevronDown aria-hidden="true" />
+              <DesktopIcon name="ChevronDown" />
             )}
             <span>{showFolded ? hideLabel : foldLabel}</span>
           </span>
@@ -318,7 +328,8 @@ function PullRequestNotice({
           size="compact"
           onClick={onOpenGithub}
         >
-          Open on GitHub <ArrowUpRight data-icon="inline-end" />
+          Open on GitHub{" "}
+          <DesktopIcon name="ArrowUpRight" size={12} data-icon="inline-end" />
         </Button>
       )}
       {onOpenSettings &&
@@ -332,7 +343,7 @@ function PullRequestNotice({
             {recovery === "change_login"
               ? "Change login"
               : "Open Source Control"}
-            <ArrowUpRight data-icon="inline-end" />
+            <DesktopIcon name="ArrowUpRight" size={12} data-icon="inline-end" />
           </Button>
         )}
     </Alert>
@@ -389,4 +400,15 @@ function recoveryFor(
     case "rate_limited":
       return { text: "GitHub has paused requests.", recovery: null };
   }
+}
+
+function PullRequestCheckingMeta({ when }: { when: boolean }) {
+  const slow = useWaitingDelay(when);
+  if (!slow) return null;
+  return (
+    <>
+      <span role="status">Checking GitHub…</span>
+      <Skeleton immediate className="h-3 w-16" aria-hidden="true" />
+    </>
+  );
 }

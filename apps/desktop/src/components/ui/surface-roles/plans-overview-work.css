@@ -40,6 +40,10 @@
   line-height: var(--text-meta-line);
 }
 
+.plan-overview-row-meta[data-blocker] {
+  color: var(--status-blocked);
+}
+
 .plan-overview-row-time {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

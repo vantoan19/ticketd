@@ -1,0 +1,7 @@
+/* Compatibility entry point for the existing data-density variants. */
+@import "./section-header-density.css";
+@import "./button-density.css";
+@import "./timeline-density.css";
+@import "./segmented-control-density.css";
+@import "./badge-density.css";
+@import "./picker-density.css";

@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use crate::automations::{AutomationDefinition, Condition, Trigger};
+use crate::automations::{Condition, Trigger};
 use crate::events::{WorkspaceActor, WorkspaceEvent, WorkspaceEventType};
 
 /// The `source` of a ticket that no external tracker owns.
@@ -17,54 +17,56 @@ pub(crate) struct TicketFacts {
     pub tags: Vec<String>,
 }
 
+pub(crate) fn event_kind(trigger: Option<&Trigger>) -> Option<WorkspaceEventType> {
+    match trigger? {
+        Trigger::TicketCreated => Some(WorkspaceEventType::TicketCreated),
+        Trigger::TicketUpdated => Some(WorkspaceEventType::TicketUpdated),
+        Trigger::StatusChanged { .. } => Some(WorkspaceEventType::TicketStatusChanged),
+        Trigger::TagAdded { .. } => Some(WorkspaceEventType::TicketTagAdded),
+        Trigger::TagRemoved { .. } => Some(WorkspaceEventType::TicketTagRemoved),
+        Trigger::ActivityCreated => Some(WorkspaceEventType::ActivityCreated),
+        Trigger::Schedule { .. } | Trigger::ByHand => None,
+    }
+}
+
 /// An Automation's own changes never start an Automation, which is what keeps
 /// Automations from looping. Neither does a change Workspace sync applied from
 /// another desktop: the actor is not synchronized, so it could be an Automation's
-/// there, and the other desktop has already reacted to it. Otherwise the event
-/// must match the trigger and every condition; a change a ticket source brought in
-/// counts like one made here.
-pub(crate) fn matches(
-    definition: &AutomationDefinition,
-    event: &WorkspaceEvent,
-    ticket: &TicketFacts,
-) -> bool {
+/// there, and the other desktop has already reacted to it. A change a ticket
+/// source brought in counts like one made here.
+pub(crate) fn matches_trigger(trigger: Option<&Trigger>, event: &WorkspaceEvent) -> bool {
     match event.actor {
         WorkspaceActor::Automation | WorkspaceActor::WorkspaceSync => return false,
         WorkspaceActor::Person | WorkspaceActor::Sync => {}
     }
-    let is = |kind| event.kind == kind;
+    if event_kind(trigger) != Some(event.kind) {
+        return false;
+    }
     let was = |field: &str| changed(&event.previous, field);
     let now = |field: &str| changed(&event.current, field);
-    let triggered = match &definition.trigger {
-        Some(Trigger::TicketCreated) => is(WorkspaceEventType::TicketCreated),
-        Some(Trigger::TicketUpdated) => is(WorkspaceEventType::TicketUpdated),
+    match trigger {
+        Some(Trigger::TicketCreated | Trigger::TicketUpdated | Trigger::ActivityCreated) => true,
         Some(Trigger::StatusChanged { to, from }) => {
-            is(WorkspaceEventType::TicketStatusChanged)
-                && to.is_some_and(|to| now("status") == Some(&json!(to)))
+            to.is_some_and(|to| now("status") == Some(&json!(to)))
                 && from.is_none_or(|from| was("status") == Some(&json!(from)))
         }
-        Some(Trigger::TagAdded { tag }) => {
-            is(WorkspaceEventType::TicketTagAdded) && now("tag") == Some(&json!(tag))
-        }
-        Some(Trigger::TagRemoved { tag }) => {
-            is(WorkspaceEventType::TicketTagRemoved) && was("tag") == Some(&json!(tag))
-        }
-        Some(Trigger::ActivityCreated) => is(WorkspaceEventType::ActivityCreated),
-        // Schedules and by-hand Automations do not start from the log at all.
+        Some(Trigger::TagAdded { tag }) => now("tag") == Some(&json!(tag)),
+        Some(Trigger::TagRemoved { tag }) => was("tag") == Some(&json!(tag)),
         Some(Trigger::Schedule { .. } | Trigger::ByHand) | None => false,
-    };
-    triggered
-        && definition
-            .conditions
-            .iter()
-            .all(|condition| match condition {
-                Condition::Project { any_of } => ticket
-                    .project_id
-                    .as_ref()
-                    .is_some_and(|project| any_of.contains(project)),
-                Condition::Source { any_of } => any_of.contains(&ticket.source),
-                Condition::Tag { tag, has } => ticket.tags.contains(tag) == *has,
-            })
+    }
+}
+
+impl TicketFacts {
+    pub(crate) fn satisfies(&self, conditions: &[Condition]) -> bool {
+        conditions.iter().all(|condition| match condition {
+            Condition::Project { any_of } => self
+                .project_id
+                .as_ref()
+                .is_some_and(|project| any_of.contains(project)),
+            Condition::Source { any_of } => any_of.contains(&self.source),
+            Condition::Tag { tag, has } => self.tags.contains(tag) == *has,
+        })
+    }
 }
 
 /// One field of an event's previous or current values.

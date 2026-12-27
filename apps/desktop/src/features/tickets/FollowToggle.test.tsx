@@ -8,6 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   StatusLineContext,
@@ -311,6 +312,7 @@ test.each([false, true])(
 );
 
 test("the status line's Retry stays busy until the re-read answers", async () => {
+  const user = userEvent.setup();
   const answer = deferred<boolean>();
   let reads = 0;
   bridge.invoke.mockImplementation(
@@ -332,14 +334,20 @@ test("the status line's Retry stays busy until the re-read answers", async () =>
     </TestReads>,
   );
   const line = await screen.findByRole("alert");
-  fireEvent.click(within(line).getByRole("button", { name: "Retry" }));
+  const retry = within(line).getByRole("button", { name: "Retry" });
+  retry.focus();
+  await user.keyboard("{Enter}");
   await waitFor(() => expect(reads).toBe(2));
   expect(screen.queryByRole("alert")).toBeTruthy();
-  expect(
-    within(screen.getByRole("alert"))
-      .getByRole("button", { name: "Retry" })
-      .hasAttribute("disabled"),
-  ).toBe(true);
+  expect(retry.getAttribute("aria-busy")).toBe("true");
+  expect(retry.getAttribute("aria-disabled")).toBe("true");
+  expect(retry).toHaveProperty("disabled", false);
+
+  fireEvent.click(retry);
+  await user.keyboard("{Enter} ");
+  expect(document.activeElement).toBe(retry);
+  expect(reads).toBe(2);
+
   await act(async () => answer.resolve(true));
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   expect(toggle().getAttribute("aria-pressed")).toBe("true");

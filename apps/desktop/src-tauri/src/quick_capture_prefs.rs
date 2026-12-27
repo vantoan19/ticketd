@@ -21,6 +21,7 @@ fn default_shortcut() -> Option<String> {
     Some(DEFAULT_SHORTCUT.to_owned())
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickCaptureSettings {
@@ -263,3 +264,5 @@ mod tests {
         assert!(normalize_shortcut(Some("Alt++T".to_owned())).is_err());
     }
 }
+
+command_family![quick_capture_settings, set_quick_capture_settings,];

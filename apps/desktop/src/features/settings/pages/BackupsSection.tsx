@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Plus } from "lucide-react";
+import { Fragment, useState } from "react";
+import { ChevronRight, Plus } from "@/features/settings/icons";
 import {
   describeFailure,
   type FailureDescription,
@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { plural } from "@/lib/format";
+import { useNow } from "@/lib/use-now";
 import {
   formatBytes,
   restorePointDay,
@@ -65,14 +66,14 @@ function PointRow({
   // The time stays on one line; the row's badge and counts give way instead.
   const time = <span className="whitespace-nowrap">{when}</span>;
   const counts = point.summary
-    ? `${plural(point.summary.tickets, "ticket")} · ${plural(point.summary.documents, "Document")}`
+    ? `${counted(point.summary.tickets, "ticket")} · ${counted(point.summary.documents, "Document")}`
     : null;
   return (
     <SettingsRow
       tight={!point.problem}
       title={
         label ? (
-          <span className="inline-flex flex-wrap items-center gap-x-2">
+          <span className="restore-kind inline-flex flex-wrap items-center gap-x-2">
             {time}
             <Badge size="sm">{label}</Badge>
           </span>
@@ -103,6 +104,41 @@ function PointRow({
   );
 }
 
+/** "6,210 tickets": a count large enough to need its thousands marked. */
+function counted(count: number, noun: string) {
+  return plural(count, noun).replace(String(count), count.toLocaleString());
+}
+
+/** Points this recent stay rows of their own when the whole list is open. */
+const RECENT_MS = 7.6 * 24 * 60 * 60 * 1000;
+
+type Month = { name: string; points: RestorePoint[] };
+
+/** The points older than a week, one group for each month, newest first. */
+function byMonth(points: RestorePoint[], now: Date): Month[] {
+  const months: Month[] = [];
+  let key = "";
+  for (const point of points) {
+    const saved = new Date(point.saved_at);
+    const month = saved.toLocaleDateString("en-US", {
+      month: "long",
+      ...(saved.getFullYear() !== now.getFullYear() && { year: "numeric" }),
+    });
+    if (month !== key) {
+      key = month;
+      const current =
+        saved.getFullYear() === now.getFullYear() &&
+        saved.getMonth() === now.getMonth();
+      months.push({
+        name: current ? `Earlier in ${month}` : month,
+        points: [],
+      });
+    }
+    months.at(-1)?.points.push(point);
+  }
+  return months;
+}
+
 export type BackupsProps = {
   onRestore: () => Promise<void>;
   onWorkspaceReplaced?: (() => void) | undefined;
@@ -127,6 +163,8 @@ export function BackupsSection({
   );
   const failure = fileFailure ?? saveFailure ?? dailyFailure;
   const [showAll, setShowAll] = useState(false);
+  // One month is open at a time; the newest until the person says otherwise.
+  const [openMonth, setOpenMonth] = useState<string | null>();
   // What the review is of: a restore point, or a file the person chose.
   const [restoring, setRestoring] = useState<{
     path: string;
@@ -145,7 +183,20 @@ export function BackupsSection({
   }
   const points = listing.list?.points ?? [];
   const readFailure = listing.status === "failed" ? listing.failure : null;
-  const shown = showAll ? points : points.slice(0, SHOWN);
+  const now = new Date(useNow());
+  const recent = points.filter(
+    (point) => now.getTime() - new Date(point.saved_at).getTime() < RECENT_MS,
+  );
+  const shown = showAll ? recent : points.slice(0, SHOWN);
+  const months = showAll ? byMonth(points.slice(recent.length), now) : [];
+  const opened = openMonth === undefined ? months[0]?.name : openMonth;
+  const row = (point: RestorePoint) => (
+    <PointRow
+      key={point.path}
+      point={point}
+      onRestore={(chosen) => setRestoring({ path: chosen.path, point: chosen })}
+    />
+  );
   const older = points.length - shown.length;
   const oldest = points.at(-1);
   const totalBytes = listing.list?.total_bytes ?? 0;
@@ -202,14 +253,31 @@ export function BackupsSection({
                 description="One is saved the first time ticketd opens each day."
               />
             )}
-            {shown.map((point) => (
-              <PointRow
-                key={point.path}
-                point={point}
-                onRestore={(chosen) =>
-                  setRestoring({ path: chosen.path, point: chosen })
-                }
-              />
+            {shown.map(row)}
+            {months.map((month) => (
+              <Fragment key={month.name}>
+                <button
+                  type="button"
+                  className="restore-month"
+                  aria-expanded={opened === month.name}
+                  onClick={() =>
+                    setOpenMonth(opened === month.name ? null : month.name)
+                  }
+                >
+                  <ChevronRight aria-hidden />
+                  <span className="restore-month-name">{month.name}</span>
+                  <span>
+                    {plural(month.points.length, "restore point")} ·{" "}
+                    {formatBytes(
+                      month.points.reduce(
+                        (total, point) => total + point.size_bytes,
+                        0,
+                      ),
+                    )}
+                  </span>
+                </button>
+                {opened === month.name && month.points.map(row)}
+              </Fragment>
             ))}
             <SettingsListFooter
               actions={

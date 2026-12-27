@@ -1,5 +1,14 @@
 //! Google Drive references, blob uploads and Workspace sync storage. Only sync rewrites
 //! files, and only ones it created; nothing here deletes or changes sharing.
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
+    "drive_references",
+    "attachment_id, connection_id, file_id, metadata",
+    Moves,
+)
+.legacy_export_order(9)]);
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -10,7 +19,7 @@ mod provider;
 pub use provider::*;
 mod oauth;
 pub use oauth::*;
-mod uploads;
+pub(crate) mod uploads;
 pub use uploads::*;
 pub(crate) mod copies;
 mod upload_provider;
@@ -59,6 +68,16 @@ impl DriveError {
         Self {
             kind,
             message: message.into(),
+        }
+    }
+
+    /// The wire code for an interactive sign-in, which can be cancelled.
+    pub fn sign_in_code(&self) -> &'static str {
+        match self.kind {
+            DriveErrorKind::Unconfigured => "drive_unconfigured",
+            DriveErrorKind::Cancelled => "sign_in_cancelled",
+            DriveErrorKind::Offline => "offline",
+            _ => "failed",
         }
     }
 }
@@ -169,9 +188,7 @@ impl Workspace {
         }
         let metadata = provider.metadata(file_id, resource_key)?;
         validate_metadata(file_id, &metadata)?;
-        let tx = self
-            .connection
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = crate::write_scope::begin_immediate(&self.connection)?;
         let previous: Option<String> = tx
             .query_row(
                 "SELECT attachment_id FROM drive_references WHERE connection_id=?1 AND file_id=?2",
@@ -242,9 +259,7 @@ impl Workspace {
             reference.metadata.resource_key.as_deref(),
         )?;
         validate_metadata(&reference.metadata.id, &metadata)?;
-        let tx = self
-            .connection
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = crate::write_scope::begin_immediate(&self.connection)?;
         // Refresh is not selection: a concurrent removal must not register a new record.
         crate::attachments::read_attachment(&tx, id)?;
         tx.execute(

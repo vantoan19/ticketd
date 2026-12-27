@@ -19,6 +19,7 @@ export const SHORTCUT_SCOPES = [
   "Lists",
   "Ticket",
   "Plans",
+  "Graphs",
   "Chat",
   "Dialogs and menus",
 ] as const;
@@ -55,6 +56,8 @@ export const SCOPE_CAPTIONS: Record<ShortcutScope, string> = {
     "In ticket lists and boards, the Inbox, Files and Documents. A list is one stop for Tab.",
   Ticket: "On the open ticket, or the focused one in a list or board.",
   Plans: "On a Plan or the Plans page, as noted.",
+  Graphs:
+    "In a graph canvas (dependencies, connections, Documents), while it has focus. ⌘+ and ⌘− stay the app’s zoom.",
   Chat: "In a Chat's message box and its requests.",
   "Dialogs and menus": "In any dialog, menu or sheet.",
 };
@@ -76,6 +79,20 @@ export const SHORTCUTS = [
     keys: [["Mod", "-"]],
     scope: "Everywhere",
     label: "Zoom out",
+  },
+  {
+    id: "graph-zoom-in",
+    keys: [["+"], ["Shift", "+"], ["="]],
+    shown: [["+"]],
+    scope: "Graphs",
+    label: "Zoom the graph in",
+  },
+  {
+    id: "graph-zoom-out",
+    keys: [["-"]],
+    shown: [["−"]],
+    scope: "Graphs",
+    label: "Zoom the graph out",
   },
   {
     id: "page-zoom-reset",
@@ -168,6 +185,34 @@ export const SHORTCUTS = [
     label: "Search Settings",
     note: "While Settings is open.",
   },
+  {
+    id: "tabs-open-terminal",
+    keys: [["Ctrl", "`"]],
+    scope: "Everywhere",
+    label: "Open a Terminal",
+    note: "Opens the Tabs panel on a Terminal or starts one.",
+  },
+  {
+    id: "tabs-new-terminal",
+    keys: [["Mod", "T"]],
+    scope: "Everywhere",
+    label: "New Terminal tab",
+    note: "In an open Chat, ticket or Plan.",
+  },
+  {
+    id: "tabs-close",
+    keys: [["Mod", "W"]],
+    scope: "Everywhere",
+    label: "Close the active tab",
+    note: "While the Tabs panel is open.",
+  },
+  {
+    id: "tabs-switch",
+    keys: [["Mod", "1–9"]],
+    scope: "Everywhere",
+    label: "Switch to tab 1–9",
+    note: "While the Tabs panel is open.",
+  },
   ...(
     [
       ["attachments-search", [["/"]], "Search files"],
@@ -216,6 +261,13 @@ export const SHORTCUTS = [
     label: "Move between Documents",
   },
   {
+    id: "documents-find",
+    keys: [["Mod", "F"]],
+    scope: "Lists",
+    label: "Find in a Document",
+    note: "While a Document is open.",
+  },
+  {
     id: "documents-pin",
     keys: [["P"]],
     scope: "Lists",
@@ -233,6 +285,12 @@ export const SHORTCUTS = [
     keys: [["↑"], ["↓"], ["←"], ["→"]],
     scope: "Lists",
     label: "Move between cards and columns",
+  },
+  {
+    id: "board-quick-look",
+    keys: [["Space"]],
+    scope: "Lists",
+    label: "Quick Look at a card’s pictures",
   },
   {
     id: "workspace-graph-filter",
@@ -398,9 +456,16 @@ export const SHORTCUTS = [
   },
   {
     id: "flow-move",
-    keys: [["J"], ["K"], ["↑"], ["↓"], ["←"], ["→"]],
+    keys: [["J"], ["K"], ["↑"], ["↓"], ["←"], ["→"], ["Home"], ["End"]],
     scope: "Plans",
     label: "Select a Flow ticket",
+    note: "While a Flow card has focus.",
+  },
+  {
+    id: "flow-find",
+    keys: [["/"]],
+    scope: "Plans",
+    label: "Find in Flow",
     note: "While a Flow card has focus.",
   },
   {
@@ -544,16 +609,18 @@ export function shortcut(id: ShortcutId): Shortcut {
 }
 
 const MAC_GLYPHS: Record<string, string> = {
+  Ctrl: "⌃",
   Mod: "⌘",
   Shift: "⇧",
   Alt: "⌥",
   Enter: "↵",
 };
 const OTHER_NAMES: Record<string, string> = {
+  Ctrl: "Ctrl",
   Mod: "Ctrl",
 };
 
-/** One key as this platform writes it: ⌘ ⇧ ⌥ on macOS, Ctrl Shift Alt elsewhere. */
+/** One key as this platform writes it: ⌃ ⌘ ⇧ ⌥ on macOS, Ctrl Shift Alt elsewhere. */
 export function keyGlyph(key: string, mac = isMacPlatform()): string {
   return (mac ? MAC_GLYPHS[key] : OTHER_NAMES[key]) ?? key;
 }
@@ -562,7 +629,7 @@ export function keyGlyph(key: string, mac = isMacPlatform()): string {
 export function chordLabel(chord: readonly string[], mac = isMacPlatform()) {
   if (!mac) return chord.map((key) => keyGlyph(key, false)).join("+");
   // macOS writes modifiers in a fixed order before the key: ⌃⌥⇧⌘.
-  const order = ["Alt", "Shift", "Mod"];
+  const order = ["Ctrl", "Alt", "Shift", "Mod"];
   const modifiers = order.filter((key) => chord.includes(key));
   const rest = chord.filter((key) => !order.includes(key));
   return [...modifiers, ...rest].map((key) => keyGlyph(key, true)).join("");
@@ -579,6 +646,7 @@ export function shortcutLabel(id: ShortcutId, mac = isMacPlatform()): string {
 }
 
 const ARIA_NAMES: Record<string, string> = {
+  Ctrl: "Control",
   Shift: "Shift",
   Alt: "Alt",
   Esc: "Escape",
@@ -608,6 +676,7 @@ export function ariaKeyShortcuts(id: ShortcutId, mac = isMacPlatform()) {
 }
 
 const SPOKEN: Record<string, string> = {
+  Ctrl: "Control",
   Mod: "Command",
   "↑": "Up arrow",
   "↓": "Down arrow",
@@ -645,19 +714,23 @@ export function matchesShortcut(
   event: Pick<
     KeyboardEvent,
     "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey"
-  >,
+  > & { code?: string },
   id: ShortcutId,
   mac = isMacPlatform(),
 ): boolean {
   return shortcutKeys(shortcut(id), mac).some((chord) => {
     const mod = chord.includes("Mod");
+    const explicitCtrl = chord.includes("Ctrl");
     const wantMeta = mod && mac;
-    const wantCtrl = mod && !mac;
+    const wantCtrl = explicitCtrl || (mod && !mac);
     if (event.metaKey !== wantMeta || event.ctrlKey !== wantCtrl) return false;
     if (event.shiftKey !== chord.includes("Shift")) return false;
     if (event.altKey !== chord.includes("Alt")) return false;
-    const key = chord.find((part) => !["Mod", "Shift", "Alt"].includes(part));
+    const key = chord.find(
+      (part) => !["Mod", "Ctrl", "Shift", "Alt"].includes(part),
+    );
     if (!key) return false;
+    if (key === "`" && event.code === "Backquote") return true;
     const pressed = event.key === " " ? "Space" : event.key;
     return pressed.toLowerCase() === (ARIA_NAMES[key] ?? key).toLowerCase();
   });

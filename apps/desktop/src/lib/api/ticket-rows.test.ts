@@ -19,6 +19,7 @@ test("reads a page of list rows without bodies", async () => {
   };
   const row = {
     id: "1",
+    local_number: 1,
     reference: "T-KQ1",
     title: "Work",
     status: "Todo",
@@ -40,14 +41,40 @@ test("reads a page of list rows without bodies", async () => {
       provider: "github",
       provider_name: "GitHub",
       place: "owner/repo",
+      place_label: "owner / repo",
       number: "#98",
       display: "owner/repo#98",
+      ownership: "external",
+      unavailable: false,
+      status_choices: ["Todo", "In progress", "In review"],
+      duplicate_target: null,
     },
     parent: { reference: "T-KQ2", title: "Parent", trashed: false },
     duplicate_of: null,
     prerequisites: { total: 2, unresolved: 1 },
+    publication_pending: false,
+    first_unresolved: {
+      reference: "T-KQ3",
+      title: "Unfinished blocker",
+      status: "Todo",
+      trashed: false,
+      unresolved: true,
+    },
   };
   bridge.invoke.mockResolvedValueOnce([row]);
   await expect(client.findTicketRows(filter)).resolves.toEqual([row]);
   expect(bridge.invoke).toHaveBeenCalledWith("find_ticket_rows", { filter });
+  const page = { rows: [row], next_offset: 50 };
+  bridge.invoke.mockResolvedValueOnce(page);
+  await expect(client.findTicketRowPage(filter)).resolves.toEqual(page);
+  expect(bridge.invoke).toHaveBeenLastCalledWith("find_ticket_rows", {
+    filter,
+    withContinuation: true,
+  });
+  bridge.invoke.mockResolvedValueOnce([{ ...row, local_number: undefined }]);
+  await expect(client.findTicketRows(filter)).rejects.toThrow(/local_number/);
+  bridge.invoke.mockResolvedValueOnce([
+    { ...row, source: { ...row.source, place_label: undefined } },
+  ]);
+  await expect(client.findTicketRows(filter)).rejects.toThrow(/place_label/);
 });

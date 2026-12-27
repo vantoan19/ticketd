@@ -7,7 +7,7 @@ mod util;
 
 use std::{
   borrow::Cow,
-  cell::RefCell,
+  cell::{Cell, RefCell},
   collections::HashSet,
   fmt::Write,
   fs,
@@ -541,6 +541,29 @@ impl InnerWebView {
       }
     }
 
+    // ticketd backport: a webview without a permission handler is one of ticketd's own
+    // windows. Refuse device and location requests there instead of showing WebView2's prompt;
+    // HTML previews of attachments run inside those windows.
+    if attributes.permission_handler.is_none() {
+      unsafe {
+        webview.add_PermissionRequested(
+          &PermissionRequestedEventHandler::create(Box::new(|_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+            args.PermissionKind(&mut kind)?;
+            if kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
+              || kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA
+              || kind == COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION
+            {
+              args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
+            }
+            Ok(())
+          })),
+          &mut token,
+        )?;
+      }
+    }
+
     // Permission handler
     if let Some(permission_handler) = attributes.permission_handler.take() {
       unsafe {
@@ -582,7 +605,34 @@ impl InnerWebView {
                 args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
               }
               PermissionResponse::Default => {
-                // Do nothing, let WebView2 show default prompt
+                // ticketd backport: keep the request open and let the hook answer later.
+                if let Some(hook) = crate::permissions::permission_deferral_hook() {
+                  let origin = {
+                    let mut uri = PWSTR::null();
+                    args.Uri(&mut uri).ok().map(|()| take_pwstr(uri))
+                  }
+                  .filter(|uri| !uri.is_empty())
+                  .map(|uri| origin_of_uri(&uri));
+                  let deferral = args.GetDeferral()?;
+                  Self::attach_main_thread_dispatcher(hwnd);
+                  let target = SendOnUiThread((args, deferral));
+                  let hwnd_raw = hwnd.0 as isize;
+                  let responder = crate::PermissionResponder::new(move |allow| {
+                    // The event args and deferral belong to the UI thread, and the
+                    // dispatched work runs there; nothing else touches them meanwhile.
+                    Self::dispatch_handler(HWND(hwnd_raw as _), move || {
+                      let (args, deferral) = target.into_inner();
+                      let _ = args.SetState(if allow {
+                        COREWEBVIEW2_PERMISSION_STATE_ALLOW
+                      } else {
+                        COREWEBVIEW2_PERMISSION_STATE_DENY
+                      });
+                      let _ = deferral.Complete();
+                    });
+                  });
+                  hook(vec![permission_kind], origin, responder);
+                }
+                // Without a hook, do nothing and let WebView2 show its default prompt.
               }
             }
 
@@ -781,6 +831,7 @@ impl InnerWebView {
         .new_window_req_handler
         .take()
         .map(std::rc::Rc::new);
+      // ticketd backport: WebView2 knows whether a person started the pop-up.
       let env_ = env.clone();
       // New window handler
       webview.add_NewWindowRequested(
@@ -843,11 +894,18 @@ impl InnerWebView {
               });
 
             let new_window_req_handler = new_window_req_handler.clone();
+            let user_initiated = {
+              let mut value: BOOL = false.into();
+              args.IsUserInitiated(&mut value).ok().map(|()| value.as_bool())
+            };
             let deferral = args.GetDeferral()?;
             // Use `dispatch_handler` to schedule the run on the message loop after this callback completes,
             // this is needed for `new_window_req_handler` to create new webviews for `NewWindowResponse::Create`
             // or it will deadlock, see https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/threading-model#reentrancy
-            Self::dispatch_handler(hwnd, move || match new_window_req_handler(uri, features) {
+            Self::dispatch_handler(hwnd, move || match with_new_window_user_initiated(
+              user_initiated,
+              || new_window_req_handler(uri, features),
+            ) {
               NewWindowResponse::Allow => {
                 let _ = args.SetHandled(false);
                 let _ = deferral.Complete();
@@ -2045,4 +2103,45 @@ fn is_windows_7() -> bool {
   let v = windows_version::OsVersion::current();
   // windows 7 is 6.1
   v.major == 6 && v.minor == 1
+}
+
+/// Event args and a deferral that only the UI thread may touch, carried in a closure
+/// that is dispatched back to that thread.
+struct SendOnUiThread<T>(T);
+
+// SAFETY: only moved into work that `dispatch_handler` runs on the UI thread.
+unsafe impl<T> Send for SendOnUiThread<T> {}
+
+impl<T> SendOnUiThread<T> {
+  fn into_inner(self) -> T {
+    self.0
+  }
+}
+
+/// `scheme://host[:port]` of the page that asked, from the URI WebView2 reports.
+fn origin_of_uri(uri: &str) -> String {
+  let Some((scheme, rest)) = uri.split_once("://") else {
+    return uri.to_owned();
+  };
+  let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+  let authority = authority.rsplit('@').next().unwrap_or_default();
+  format!("{}://{}", scheme.to_ascii_lowercase(), authority.to_ascii_lowercase())
+}
+
+thread_local! {
+  static NEW_WINDOW_USER_INITIATED: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+fn with_new_window_user_initiated<T>(value: Option<bool>, run: impl FnOnce() -> T) -> T {
+  NEW_WINDOW_USER_INITIATED.with(|cell| cell.set(value));
+  let result = run();
+  NEW_WINDOW_USER_INITIATED.with(|cell| cell.set(None));
+  result
+}
+
+/// ticketd backport: inside a new-window request handler, whether WebView2 reports that
+/// a person started the request (`ICoreWebView2NewWindowRequestedEventArgs::IsUserInitiated`).
+/// `None` outside a handler or when WebView2 could not tell.
+pub fn new_window_request_user_initiated() -> Option<bool> {
+  NEW_WINDOW_USER_INITIATED.with(Cell::get)
 }

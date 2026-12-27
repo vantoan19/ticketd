@@ -14,13 +14,14 @@ type Arrivals = {
 
 const NONE: Arrivals = { fresh: new Set(), drawn: new Set() };
 export const ArrivalsContext = createContext<Arrivals>(NONE);
+export const ChatPresentationVisible = createContext(true);
 
 type Known = { chatId: string; known: Set<string>; fresh: Set<string> };
 
 /**
  * Keys the transcript has shown so far, told apart into history and arrivals.
- * `replaying` is true while the host replays history: everything is known, and
- * nothing is an arrival.
+ * `replaying` is true while the host replays history, and for what was missed while
+ * the Chat was hidden: everything is known, and nothing is an arrival.
  */
 export function useArrivals(
   chatId: string,
@@ -70,20 +71,29 @@ type Streamed = { text: string; streaming: boolean; starts: number[] };
  * chunk: its message rises as a whole. Text that is replaced, not extended,
  * starts over.
  */
-export function useChunkStarts(text: string, streaming: boolean) {
+export function useChunkStarts(
+  text: string,
+  streaming: boolean,
+  visible = true,
+) {
   const [state, setState] = useState<Streamed>({ text, streaming, starts: [] });
   let next = state;
-  if (text !== state.text || streaming !== state.streaming) {
+  if (
+    text !== state.text ||
+    streaming !== state.streaming ||
+    (!visible && state.starts.length > 0)
+  ) {
     const grew = text.length > state.text.length && text.startsWith(state.text);
     const chunked = grew && (streaming || state.streaming);
     next = {
       text,
       streaming,
-      starts: !grew
-        ? []
-        : chunked && state.text.length > 0
-          ? [...state.starts, state.text.length].slice(-CHUNKS_KEPT)
-          : state.starts,
+      starts:
+        !visible || !grew
+          ? []
+          : chunked && state.text.length > 0
+            ? [...state.starts, state.text.length].slice(-CHUNKS_KEPT)
+            : state.starts,
     };
   }
   if (next !== state) setState(next);

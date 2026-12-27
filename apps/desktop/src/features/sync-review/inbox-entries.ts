@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
+import {
   syncReview,
   type ConflictSummary,
   type Notice,
 } from "@/lib/sync-review-api";
 import type { SyncProvider } from "@/lib/sync-api";
 import { useSyncStatus } from "@/features/sync/sync-status";
-import { useWorkspaceChange } from "@/lib/workspace-change";
+import { useLatchedWorkspaceChange } from "@/lib/workspace-change";
+import { useVisible } from "@/lib/workspace-reads";
 import { fieldList } from "./labels";
 
 /** What sync puts in the Inbox: a conflict to review, or a notice needing no decision. */
@@ -20,6 +25,8 @@ export type SyncEntry = {
   read: boolean;
   /** Present on a conflict: opening the entry opens its comparison. */
   conflict?: ConflictSummary;
+  /** The fields a conflict holds, in words. */
+  fields?: string;
   target?: { kind: "document" | "attachment_tags"; id: string };
   icon: "review" | "dependency" | "file";
   /**
@@ -30,11 +37,17 @@ export type SyncEntry = {
 };
 
 export function fromConflict(conflict: ConflictSummary): SyncEntry {
+  const fields = fieldList(
+    conflict.kind,
+    conflict.fields,
+    conflict.field_labels,
+  );
   return {
     id: conflict.id,
     reference: conflict.reference,
     title: conflict.title,
-    summary: `Needs review · ${fieldList(conflict.kind, conflict.fields, conflict.field_labels)} changed on two desktops`,
+    summary: `Needs review · ${fields} changed on two desktops`,
+    fields,
     timestamp: conflict.detected_at,
     read: conflict.read,
     conflict,
@@ -154,34 +167,55 @@ function fromNotice(
  */
 export function useSyncEntries(revision: number): {
   entries: SyncEntry[];
+  loading: boolean;
+  failure: FailureDescription | null;
   reload: () => void;
 } {
-  const [entries, setEntries] = useState<SyncEntry[]>([]);
+  const [state, setState] = useState<{
+    entries: SyncEntry[];
+    settled: boolean;
+    failure: FailureDescription | null;
+  }>({ entries: [], settled: false, failure: null });
   const [tick, setTick] = useState(0);
-  const change = useWorkspaceChange();
+  const visible = useVisible();
+  const change = useLatchedWorkspaceChange(visible);
   const provider = useSyncStatus().status?.provider;
   useEffect(() => {
+    if (!visible) return;
     let active = true;
     Promise.all([syncReview.conflicts(), syncReview.notices()]).then(
       ([conflicts, notices]) => {
         if (!active) return;
-        setEntries(
-          [
+        setState({
+          entries: [
             ...conflicts.map(fromConflict),
             ...notices.map((notice) => fromNotice(notice, provider)),
           ].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp)),
-        );
+          settled: true,
+          failure: null,
+        });
       },
-      () => {
-        if (active) setEntries([]);
+      (reason: unknown) => {
+        if (!active) return;
+        const failure = describeFailure(reason, "load sync review");
+        setState((prev) => ({
+          entries: prev.entries,
+          settled: true,
+          failure,
+        }));
       },
     );
     return () => {
       active = false;
     };
-  }, [change, tick, revision, provider]);
+  }, [visible, change, tick, revision, provider]);
   const reload = useCallback(() => setTick((value) => value + 1), []);
-  return { entries, reload };
+  return {
+    entries: state.entries,
+    loading: !state.settled,
+    failure: state.failure,
+    reload,
+  };
 }
 
 /**

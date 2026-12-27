@@ -2,39 +2,328 @@ import { attachments } from "@/lib/api/attachments";
 import {
   readReviewRestorations,
   hasReviewRestorations,
+  pruneEmptyReviewRestorations,
   writeReviewRestorations,
   restorationFor,
 } from "./inbox-review-restoration";
-import { historyClient } from "@/lib/api/history";
-import { InboxAttentionContext, type Attention } from "./use-inbox-attention";
+import type { Entry as HistoryEntry } from "@/lib/api/history";
+import {
+  InboxAttentionContext,
+  InboxBadgeContext,
+  TicketRemindersContext,
+  type Attention,
+} from "./use-inbox-attention";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useSteady } from "@/lib/steady";
 import { inboxClient, type Entry } from "@/lib/api/inbox";
-import { client } from "@/lib/api/client";
 import {
   unavailableChatClient,
   useChatClient,
+  type AttentionChats,
+  type ChatClient,
   type ChatSummary,
 } from "@/features/chats/client";
-import { useChatFeature } from "@/features/chats/use-chats";
+import {
+  ChatSummaryListContext,
+  useChatFeature,
+} from "@/features/chats/use-chats";
 import { useWorkspaceChange } from "@/lib/workspace-change";
+import { keepUnchanged, useVisible } from "@/lib/workspace-reads";
 import { useNow } from "@/lib/use-now";
-import { describeFailure } from "@/lib/api/describe-failure";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
 import { waitingChats, needsYou, sameTransition } from "./inboxModel";
+
+type TicketRead = {
+  entries: Entry[];
+  restoredReviews?: ReadonlyMap<number, HistoryEntry>;
+  statuses: ReadonlyMap<string, string>;
+  reminders: ReadonlyMap<string, string | null>;
+  latestStatusChanges: ReadonlyMap<string, HistoryEntry>;
+  reviewHistoryNumbers: ReadonlyMap<string, number>;
+  reviewEntryIds: ReadonlyMap<string, number | null>;
+  loading: boolean;
+  error: FailureDescription | null;
+};
+
+type ChatRead = {
+  waitingChats: ChatSummary[];
+  summaries: AttentionChats | null;
+  loading: boolean;
+  error: FailureDescription | null;
+  listError: FailureDescription | null;
+};
 
 type InboxRead = Omit<Attention, "needsCount" | "reload">;
 
-const emptyInbox: InboxRead = {
+type AttentionScope = {
+  chats: ChatClient;
+  workspaceGeneration: number | undefined;
+};
+
+type ScopedSnapshot<TScope, TRead> = {
+  scope: TScope;
+  trigger: string;
+  read: TRead;
+};
+
+const emptyTicketRead: TicketRead = {
   entries: [],
-  waitingChats: [],
-  chats: [],
   statuses: new Map(),
   reminders: new Map(),
   latestStatusChanges: new Map(),
+  reviewHistoryNumbers: new Map(),
+  reviewEntryIds: new Map(),
   loading: true,
   error: null,
 };
 
-/** One shared projection for the list and sidebar; all inputs remain host-owned. */
+const emptyChatRead: ChatRead = {
+  waitingChats: [],
+  summaries: null,
+  loading: true,
+  error: null,
+  listError: null,
+};
+
+function combineInboxRead(ticket: TicketRead, chat: ChatRead): InboxRead {
+  return {
+    entries: ticket.entries,
+    ...(ticket.restoredReviews && { restoredReviews: ticket.restoredReviews }),
+    statuses: ticket.statuses,
+    reminders: ticket.reminders,
+    latestStatusChanges: ticket.latestStatusChanges,
+    reviewHistoryNumbers: ticket.reviewHistoryNumbers,
+    reviewEntryIds: ticket.reviewEntryIds,
+    waitingChats: chat.waitingChats,
+    chats: chat.summaries?.active ?? [],
+    loading: ticket.loading || chat.loading,
+    error: ticket.error ?? chat.error,
+  };
+}
+
+async function readTicket(
+  _scope: AttentionScope,
+  canPruneRestorations: () => boolean,
+): Promise<TicketRead> {
+  const attention = await inboxClient.attention();
+  const statuses = new Map(
+    attention.reviews.map((review) => [review.reference, review.status]),
+  );
+  const latestStatusChanges = new Map<string, HistoryEntry>(
+    attention.reviews.flatMap((review) =>
+      review.latest_status_change
+        ? [[review.reference, review.latest_status_change] as const]
+        : [],
+    ),
+  );
+  const reminders = new Map(
+    attention.reminders.map(
+      (reminder) => [reminder.reference, reminder.due_at] as const,
+    ),
+  );
+  if (canPruneRestorations()) pruneEmptyReviewRestorations();
+  const workspaceId = hasReviewRestorations()
+    ? await attachments.workspaceId()
+    : null;
+  const saved = workspaceId ? readReviewRestorations(workspaceId) : [];
+  const currentTransitions = new Map(
+    attention.reviews.map(({ reference, current_review_transition }) => [
+      reference,
+      current_review_transition,
+    ]),
+  );
+  const current = saved.filter((restored) => {
+    const entry = attention.entries.find(
+      (item) =>
+        item.id === restored.id &&
+        item.reference === restored.reference &&
+        item.timestamp === restored.originalTimestamp &&
+        item.editing_agent === restored.originalAgent,
+    );
+    const latestChange = currentTransitions.get(restored.reference);
+    return (
+      !!entry &&
+      !!latestChange &&
+      sameTransition(latestChange, restored.transition) &&
+      statuses.get(restored.reference) === "In review"
+    );
+  });
+  if (canPruneRestorations() && workspaceId && current.length !== saved.length)
+    writeReviewRestorations(workspaceId, current);
+  return {
+    entries: attention.entries,
+    restoredReviews: new Map(
+      current.map((restored) => [restored.id, restored.transition]),
+    ),
+    statuses,
+    latestStatusChanges,
+    reviewHistoryNumbers: new Map(
+      attention.reviews.flatMap(({ reference, status_history_number }) =>
+        status_history_number === undefined
+          ? []
+          : [[reference, status_history_number] as const],
+      ),
+    ),
+    reviewEntryIds: new Map(
+      attention.reviews.flatMap(({ reference, current_review_entry_id }) =>
+        current_review_entry_id === undefined
+          ? []
+          : [[reference, current_review_entry_id] as const],
+      ),
+    ),
+    reminders,
+    loading: false,
+    error: null,
+  };
+}
+
+async function readChat(scope: AttentionScope): Promise<ChatRead> {
+  // An Inbox mounted on its own has no Chat client.
+  // The Chat overview counts active and archived Chats, never Trash.
+  const summaries =
+    scope.chats === unavailableChatClient
+      ? { active: [], archived: [] }
+      : await scope.chats.listAttentionChats();
+  return {
+    waitingChats: waitingChats([...summaries.active, ...summaries.archived]),
+    summaries,
+    loading: false,
+    error: null,
+    listError: null,
+  };
+}
+
+function failedTicket(previous: TicketRead, reason: unknown): TicketRead {
+  return {
+    ...previous,
+    loading: false,
+    error: describeFailure(reason, "load the Inbox"),
+  };
+}
+
+function failedChat(previous: ChatRead, reason: unknown): ChatRead {
+  return {
+    ...previous,
+    loading: false,
+    error: describeFailure(reason, "load waiting Chats"),
+    listError: describeFailure(reason, "load Chats"),
+  };
+}
+
+/**
+ * What reads the same keeps its object, so nothing that shows it is drawn again.
+ * `keepUnchanged` takes every Map for a new one, so a Map is compared by its entries.
+ */
+function keepRead<TRead extends object>(last: TRead, next: TRead): TRead {
+  const parts = Object.entries(next).map(([name, value]) => {
+    const before = last[name as keyof TRead];
+    if (!(before instanceof Map) || !(value instanceof Map))
+      return [name, value];
+    const entries = [...before];
+    return [
+      name,
+      keepUnchanged(entries, [...value]) === entries ? before : value,
+    ];
+  });
+  return keepUnchanged(last, Object.fromEntries(parts)) as TRead;
+}
+
+/**
+ * Tracks one async read scoped to `scope`, resetting synchronously when `scope`
+ * changes and dropping stale or abandoned completions.
+ */
+function useScopedRead<TScope, TRead extends object>({
+  scope,
+  empty,
+  trigger,
+  visible,
+  read,
+  failed,
+  rethrowError = false,
+}: {
+  scope: TScope;
+  empty: TRead;
+  trigger: string;
+  visible: boolean;
+  read: (scope: TScope, canCommit: () => boolean) => Promise<TRead>;
+  failed: (previous: TRead, reason: unknown) => TRead;
+  rethrowError?: boolean;
+}) {
+  const [snapshot, setSnapshot] = useState<ScopedSnapshot<
+    TScope,
+    TRead
+  > | null>(null);
+  const published = useRef<ScopedSnapshot<TScope, TRead> | null>(null);
+  const loadLatest = useRef<
+    ((isCurrentVisit: () => boolean) => Promise<TRead>) | null
+  >(null);
+  const state = snapshot?.scope === scope ? snapshot.read : empty;
+
+  useEffect(() => {
+    if (!visible) return;
+    let active = true;
+    let latest = 0;
+    let lastPublished = 0;
+    const previous = () => {
+      const saved = published.current;
+      return saved?.scope === scope ? saved.read : empty;
+    };
+
+    async function load(isCurrentVisit?: () => boolean): Promise<TRead> {
+      const request = ++latest;
+      // A background read can settle while a walk is pending or after it has
+      // been abandoned. Once a newer read publishes, this one is obsolete.
+      const canPublish = () =>
+        active &&
+        request > lastPublished &&
+        (!isCurrentVisit || (request === latest && isCurrentVisit()));
+      const publish = (nextRead: TRead) => {
+        if (!canPublish()) return;
+        lastPublished = request;
+        const kept = keepRead(previous(), nextRead);
+        const next = { scope, trigger, read: kept };
+        published.current = next;
+        setSnapshot((current) =>
+          current?.scope === scope && current.read === kept ? current : next,
+        );
+      };
+      try {
+        const next = await read(
+          scope,
+          () => request === latest && canPublish(),
+        );
+        publish(next);
+        return next;
+      } catch (reason) {
+        const next = failed(previous(), reason);
+        publish(next);
+        if (rethrowError) throw reason;
+        return next;
+      }
+    }
+
+    loadLatest.current = load;
+    const saved = published.current;
+    if (saved?.scope !== scope || saved.trigger !== trigger)
+      void load().catch(() => {});
+    return () => {
+      active = false;
+      loadLatest.current = null;
+    };
+  }, [scope, empty, trigger, visible, read, failed, rethrowError]);
+
+  return {
+    state,
+    readLatest: (isCurrentVisit: () => boolean) =>
+      (visible ? loadLatest.current?.(isCurrentVisit) : null) ??
+      Promise.resolve(state),
+  };
+}
+
+/** Shares fresh Chat summaries with Chats and projects attention for Inbox and its badge. */
 export function InboxAttentionProvider({
   children,
   revision = 0,
@@ -43,238 +332,116 @@ export function InboxAttentionProvider({
   revision?: number;
 }) {
   const change = useWorkspaceChange();
+  const visible = useVisible();
   const { revision: chatRevision, workspaceGeneration } = useChatFeature();
   const chats = useChatClient();
   const now = useNow();
   const [attempt, setAttempt] = useState(0);
+  const [chatAttempt, setChatAttempt] = useState(0);
   const scope = useMemo(
     () => ({ chats, workspaceGeneration }),
     [chats, workspaceGeneration],
   );
-  type Snapshot = { scope: typeof scope; read: InboxRead };
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const published = useRef<Snapshot | null>(null);
-  const state = snapshot?.scope === scope ? snapshot.read : emptyInbox;
-  const loadLatest = useRef<
-    ((isCurrentVisit: () => boolean) => Promise<InboxRead>) | null
-  >(null);
-  useEffect(() => {
-    let active = true;
-    let latest = 0;
-    let lastPublished = 0;
-    const previous = () => {
-      const saved = published.current;
-      return saved?.scope === scope ? saved.read : emptyInbox;
-    };
+  const ticketTrigger = `${change}:${revision}:${attempt}`;
+  const chatTrigger = `${ticketTrigger}:${chatRevision}:${chatAttempt}`;
+  const ticketRead = useScopedRead({
+    scope,
+    empty: emptyTicketRead,
+    trigger: ticketTrigger,
+    visible,
+    read: readTicket,
+    failed: failedTicket,
+    rethrowError: true,
+  });
+  const chatRead = useScopedRead({
+    scope,
+    empty: emptyChatRead,
+    trigger: chatTrigger,
+    visible,
+    read: readChat,
+    failed: failedChat,
+  });
+  const state = useMemo(
+    () => combineInboxRead(ticketRead.state, chatRead.state),
+    [ticketRead.state, chatRead.state],
+  );
+  const { summaries, listError } = chatRead.state;
+  const retryChat = useSteady(() => setChatAttempt((value) => value + 1));
+  const chatList = useMemo(
+    () => ({
+      summaries,
+      error: listError,
+      retry: retryChat,
+    }),
+    [summaries, listError, retryChat],
+  );
 
-    async function read(
-      canPruneRestorations: () => boolean,
-    ): Promise<InboxRead> {
-      const entries: Entry[] = [];
-      for (let offset = 0; ; offset += 100) {
-        const page = await inboxClient.list({
-          offset,
-          limit: 100,
-          unreadOnly: false,
-        });
-        entries.push(...page);
-        if (page.length < 100) break;
-      }
-      const reviewRefs = [
-        ...new Set(
-          entries
-            .filter(
-              (e) =>
-                e.kind === "status" &&
-                e.to_value === "In review" &&
-                e.editing_agent !== null &&
-                e.editing_agent !== "local-person",
-            )
-            .map((e) => e.reference),
-        ),
-      ];
-      const reminderRefs = [
-        ...new Set(
-          entries.filter((e) => e.kind === "reminder").map((e) => e.reference),
-        ),
-      ];
-      const [statuses, reminders, chatRead, histories] = await Promise.all([
-        Promise.all(
-          reviewRefs.map(
-            async (reference) =>
-              [reference, (await client.showTicket(reference)).status] as const,
-          ),
-        ),
-        Promise.all(
-          reminderRefs.map(
-            async (reference) =>
-              [reference, await inboxClient.reminder(reference)] as const,
-          ),
-        ),
-        // An Inbox mounted on its own has no Chat client.
-        // The Chat overview counts active and archived Chats, never Trash.
-        (chats === unavailableChatClient
-          ? Promise.resolve<ChatSummary[][]>([[], []])
-          : Promise.all([
-              chats.listChats("active"),
-              chats.listChats("archived"),
-            ])
-        ).then(
-          ([active, archived]) => ({ active, archived, error: null }),
-          (reason: unknown) => ({
-            active: null,
-            archived: null,
-            error: describeFailure(reason, "load waiting Chats"),
-          }),
-        ),
-        Promise.all(
-          reviewRefs.map(
-            async (reference) =>
-              [
-                reference,
-                (await historyClient.list(reference))
-                  .filter((entry) => entry.kind === "status")
-                  .at(-1),
-              ] as const,
-          ),
-        ),
-      ]);
-      const workspaceId = hasReviewRestorations()
-        ? await attachments.workspaceId()
-        : null;
-      const saved = workspaceId ? readReviewRestorations(workspaceId) : [];
-      const current = saved.filter((restored) => {
-        const entry = entries.find(
-          (entry) =>
-            entry.id === restored.id &&
-            entry.reference === restored.reference &&
-            entry.timestamp === restored.originalTimestamp &&
-            entry.editing_agent === restored.originalAgent,
-        );
-        const latest = histories.find(
-          ([reference]) => reference === restored.reference,
-        )?.[1];
-        return (
-          !!entry &&
-          !!latest &&
-          sameTransition(latest, restored.transition) &&
-          statuses.some(
-            ([reference, status]) =>
-              reference === restored.reference && status === "In review",
-          )
-        );
-      });
-      if (
-        canPruneRestorations() &&
-        workspaceId &&
-        current.length !== saved.length
-      )
-        writeReviewRestorations(workspaceId, current);
-      const summaries = chatRead.active ?? previous().chats;
-      const waiting = chatRead.archived
-        ? waitingChats([...summaries, ...chatRead.archived])
-        : previous().waitingChats;
-      return {
-        entries,
-        restoredReviews: new Map(
-          current.map((restored) => [restored.id, restored.transition]),
-        ),
-        statuses: new Map(statuses),
-        latestStatusChanges: new Map(
-          histories.flatMap(([reference, entry]) =>
-            entry ? [[reference, entry] as const] : [],
-          ),
-        ),
-        reminders: new Map(reminders),
-        waitingChats: waiting,
-        chats: summaries,
-        loading: false,
-        error: chatRead.error,
-      };
-    }
-
-    async function load(isCurrentVisit?: () => boolean) {
-      const request = ++latest;
-      // A background read can settle while a walk is pending or after it has
-      // been abandoned. Once a newer read publishes, this one is obsolete.
-      const canPublish = () =>
-        active &&
-        request > lastPublished &&
-        (!isCurrentVisit || (request === latest && isCurrentVisit()));
-      const publish = (read: InboxRead) => {
-        if (!canPublish()) return;
-        lastPublished = request;
-        const next = { scope, read };
-        published.current = next;
-        setSnapshot(next);
-      };
-      try {
-        const next = await read(() => request === latest && canPublish());
-        publish(next);
-        return next;
-      } catch (reason) {
-        publish({
-          ...previous(),
-          loading: false,
-          error: describeFailure(reason, "load the Inbox"),
-        });
-        throw reason;
-      }
-    }
-    loadLatest.current = load;
-    void load().catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [change, revision, attempt, chatRevision, chats, scope]);
   const needsCount =
     state.waitingChats.length +
     state.entries.filter((entry) => needsYou(entry, state, new Date(now)))
       .length;
+  const reload = useSteady(() => setAttempt((value) => value + 1));
+  const readLatest = useSteady(async (isCurrentVisit: () => boolean) => {
+    const [ticket, chat] = await Promise.all([
+      ticketRead.readLatest(isCurrentVisit),
+      chatRead.readLatest(isCurrentVisit),
+    ]);
+    const fresh = combineInboxRead(ticket, chat);
+    return {
+      ...fresh,
+      needsCount:
+        fresh.waitingChats.length +
+        fresh.entries.filter((entry) => needsYou(entry, fresh, new Date()))
+          .length,
+      reload,
+    };
+  });
+  const restoreReview = useSteady(
+    async (entry: Entry, statusHistoryNumber: number) => {
+      // A review without an agent never needed you ("absence never
+      // establishes a human", see `needsYou`), so there is nothing to
+      // bring back and its Undo has nothing left to record.
+      if (entry.editing_agent === null) return;
+      const review = (await inboxClient.attention()).reviews.find(
+        ({ reference }) => reference === entry.reference,
+      );
+      const latest = review?.current_review_transition;
+      if (
+        !latest ||
+        latest.to_value !== "In review" ||
+        review?.status_history_number !== statusHistoryNumber
+      )
+        throw new Error(
+          "The Ticket changed again. Reload the Inbox before retrying Undo.",
+        );
+      const workspaceId = await attachments.workspaceId();
+      const saved = readReviewRestorations(workspaceId).filter(
+        (item) => item.id !== entry.id,
+      );
+      writeReviewRestorations(workspaceId, [
+        ...saved,
+        restorationFor(entry, latest),
+      ]);
+      setAttempt((value) => value + 1);
+    },
+  );
+  const badge = useMemo(
+    () => ({ entries: state.entries, needsCount, reload }),
+    [state.entries, needsCount, reload],
+  );
+  const attention = useMemo(
+    () => ({ ...state, needsCount, reload, readLatest, restoreReview }),
+    [state, needsCount, reload, readLatest, restoreReview],
+  );
   return (
-    <InboxAttentionContext
-      value={{
-        ...state,
-        needsCount,
-        reload: () => setAttempt((value) => value + 1),
-        readLatest: async (isCurrentVisit) => {
-          const latest = await loadLatest.current?.(isCurrentVisit);
-          const fresh = latest ?? state;
-          return {
-            ...fresh,
-            needsCount:
-              fresh.waitingChats.length +
-              fresh.entries.filter((entry) =>
-                needsYou(entry, fresh, new Date()),
-              ).length,
-            reload: () => setAttempt((value) => value + 1),
-          };
-        },
-        restoreReview: async (entry) => {
-          // A review without an agent never needed you ("absence never
-          // establishes a human", see `needsYou`), so there is nothing to
-          // bring back and its Undo has nothing left to record.
-          if (entry.editing_agent === null) return;
-          const latest = (await historyClient.list(entry.reference))
-            .filter((item) => item.kind === "status")
-            .at(-1);
-          if (!latest || latest.to_value !== "In review")
-            throw new Error(
-              "The Ticket changed again. Reload the Inbox before retrying Undo.",
-            );
-          const workspaceId = await attachments.workspaceId();
-          const saved = readReviewRestorations(workspaceId).filter(
-            (item) => item.id !== entry.id,
-          );
-          writeReviewRestorations(workspaceId, [
-            ...saved,
-            restorationFor(entry, latest),
-          ]);
-          setAttempt((value) => value + 1);
-        },
-      }}
-    >
-      {children}
+    <InboxAttentionContext value={attention}>
+      <InboxBadgeContext value={badge}>
+        <TicketRemindersContext value={state.reminders}>
+          <ChatSummaryListContext value={chatList}>
+            {children}
+          </ChatSummaryListContext>
+        </TicketRemindersContext>
+      </InboxBadgeContext>
     </InboxAttentionContext>
   );
 }

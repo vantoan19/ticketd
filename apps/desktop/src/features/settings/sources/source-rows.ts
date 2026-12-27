@@ -1,6 +1,7 @@
 import type { FailureCode } from "@/lib/api/bridge-failure";
 import type { GithubIntegration } from "@/lib/api/github";
 import { githubRepositoryHost, lastGithubRefresh } from "./github-repositories";
+import type { SettingsPageId } from "@/features/settings/settings-sections";
 import type { SourceEntry, SourceStatus } from "@/lib/api/sources";
 import { relativeDateTime } from "@/lib/format";
 
@@ -28,8 +29,8 @@ export type SourceRowStatus =
   "Connected" | "Not connected" | "Needs sign-in" | "Unavailable";
 
 export type SourceRow = {
-  /** The Settings page id: `source-<id>`. */
-  id: string;
+  /** The Settings page id (`source-<id>` or `source-provider:<provider>`). */
+  id: SettingsPageId;
   name: string;
   /** "Built in" or "Custom". */
   origin: string;
@@ -110,6 +111,55 @@ function statusOf(
   return "Connected";
 }
 
+/** The Settings page id for a saved connection (`source-<id>`). */
+export function sourceConnectionPageId(id: string): SettingsPageId {
+  return `source-${id}`;
+}
+
+/**
+ * The Settings page id for an unsaved provider (`source-github` or
+ * `source-provider:<provider>`), avoiding collisions with saved connection ids.
+ */
+export function sourceProviderPageId(provider: string): SettingsPageId {
+  return provider === "github"
+    ? "source-github"
+    : `source-provider:${provider}`;
+}
+
+/**
+ * The `SourceActivity.openSettings` target for an unsaved provider: `"github"`
+ * for GitHub and `source-provider:<provider>` for all other providers.
+ */
+export function unsavedSourceSettingsTarget(provider: string): string {
+  return provider === "github" ? "github" : sourceProviderPageId(provider);
+}
+
+/**
+ * Resolves a `SourceActivity.openSettings` target into its Settings page id.
+ * Unsaved non-GitHub providers use the `source-provider:` prefix (which can
+ * never collide with a connection id); everything else is a saved connection id
+ * (including ids that happen to start with `source-`).
+ */
+export function sourceSettingsPageId(target: string): SettingsPageId {
+  return target.startsWith("source-provider:")
+    ? (target as SettingsPageId)
+    : sourceConnectionPageId(target);
+}
+
+/**
+ * The Settings page id for a catalog entry. Saved connections use their
+ * connection id; unsaved non-GitHub providers use a `provider:` prefix so a
+ * provider ID can never collide with another provider's saved connection id.
+ */
+export function sourcePageId(
+  entry: Pick<SourceEntry, "connector" | "saved">,
+): SettingsPageId {
+  if (entry.connector.provider !== "github" && entry.saved) {
+    return sourceConnectionPageId(entry.saved.id ?? entry.connector.provider);
+  }
+  return sourceProviderPageId(entry.connector.provider);
+}
+
 export function githubSourceRow(
   integration: GithubIntegration | null,
   now: number,
@@ -134,11 +184,14 @@ export function githubSourceRow(
     )
   )
     status = "Unavailable";
-  else if (relevant.some(({ state }) => state === "connected"))
+  else if (
+    relevant.some(({ state }) => state === "connected") ||
+    (repositories.length > 0 && hosts.length === 0)
+  )
     status = "Connected";
   const latest = lastGithubRefresh(repositories);
   return {
-    id: "github",
+    id: "source-github",
     name: "GitHub",
     origin: "Built in",
     development: false,
@@ -165,7 +218,6 @@ export function sourceRows(
     .filter(({ connector }) => connector.provider !== "github")
     .map((entry) => {
       const { saved, connector } = entry;
-      const id = saved?.id ?? connector.provider;
       const status = health.find((item) =>
         saved?.id
           ? item.connection_id === saved.id
@@ -173,7 +225,7 @@ export function sourceRows(
       );
       const brings = saved ? bringsIn(entry) : null;
       return {
-        id,
+        id: sourcePageId(entry),
         name: saved?.name ?? connector.name,
         origin: BUILT_IN.has(connector.provider) ? "Built in" : "Custom",
         development: entry.development === true,

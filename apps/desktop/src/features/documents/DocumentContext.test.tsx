@@ -266,9 +266,10 @@ it("reaches every action from the … menu, Details first and Move to Trash last
     "Details",
     "Add tags…",
     "Link a Document…",
-    "Create ticket from this",
     "Open in graph",
     "History…",
+    "Create ticket from this",
+    "Copy Markdown link",
     "Export Markdown with files…",
     "Move to Trash",
   ]);
@@ -292,7 +293,7 @@ it("shows the dates, visibility and supporting Plans in Details", async () => {
   expect(text).toContain("Created");
   expect(text).toContain("Updated");
   expect(text).toContain("Shown in Documents");
-  expect(text).toMatch(/Supporting Document of\s*Checkout revamp/);
+  expect(text).toMatch(/Supports\s*Checkout revamp/);
   expect(text).not.toContain("Old launch");
 });
 

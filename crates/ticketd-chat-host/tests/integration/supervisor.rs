@@ -11,10 +11,6 @@ use std::task::Poll;
 use std::time::Duration;
 
 use ticketd_chat_host::records::{FILES_RECORD_NAME, PLAN_RECORD_NAME, REASONING_RECORD_NAME};
-use ticketd_chat_host::testing::{
-    FakeAdapter, SubmitReply, Written, chat_host_before_journal_cleanup,
-    chat_host_with_durable_pending_bytes, chat_host_with_memory,
-};
 use ticketd_chat_host::{
     AGENT_CHANGES_RECORD_NAME, Activity, ApprovalDecision, ApprovalOption, CONTEXT_RECORD_NAME,
     Capabilities, Capability, ChatHost, ChatProblem, ChatUpdate, CloseOutcome,
@@ -33,15 +29,19 @@ use ticketd_chat_host::{
     SettingOption, SettingOutcome, StartSettings,
 };
 use ticketd_core::{
-    AgentHarness, AutomationAgentSettings, AutomationAgentTools, AutomationDefinition,
-    CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAttachmentContent, ChatDelivery, ChatDeliveryDecision,
-    ChatInteractionState, ChatItem, ChatLink, ChatLinkKind, ChatMessage, ChatQueueEdit, ChatRecord,
-    ChatRole, ChatSessionOrigin, ChatSubmissionIntent, ChatToolState, ChatTurn, ChatTurnState,
-    Error, NewChat, RunAction, Step, StepAction, Trigger, Workspace, WorkspaceSession,
+    AgentChanges, AgentHarness, AutomationAgentSettings, AutomationAgentTools,
+    AutomationDefinition, CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAttachmentContent, ChatDelivery,
+    ChatDeliveryDecision, ChatInteractionState, ChatItem, ChatLink, ChatLinkKind, ChatMessage,
+    ChatQueueEdit, ChatRecord, ChatRole, ChatSessionOrigin, ChatSubmissionIntent, ChatToolState,
+    ChatTurn, ChatTurnState, Error, NewChat, RunAction, Step, StepAction, Trigger, Workspace,
+    WorkspaceSession,
+};
+use ticketd_test_support::chat::{
+    FakeAdapter, SubmitReply, Written, chat_host_before_journal_cleanup,
+    chat_host_with_durable_pending_bytes, chat_host_with_memory,
 };
 
-#[path = "../../../ticketd-core/tests/support/worktree_git.rs"]
-mod worktree_git;
+use ticketd_test_support::workspace::{temp_workspace, worktree_git};
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -74,8 +74,7 @@ fn new_chat(workspace: &mut Workspace, harness: &str, folder: &std::path::Path) 
 
 impl Fixture {
     fn new(fake: FakeAdapter) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("workspace.sqlite3");
+        let (dir, path) = temp_workspace().unwrap();
         let harness = fake.harness().key.as_str();
         let chat = new_chat(&mut Workspace::open(&path).unwrap(), harness, dir.path());
         let storage_up = Arc::new(AtomicBool::new(true));
@@ -172,6 +171,24 @@ impl Fixture {
         panic!("the context record was never written");
     }
 
+    /// Waits for background journal saves to finish without advancing a paused Tokio clock.
+    async fn wait_for_saved(&self) {
+        self.wait_for_chat_saved(&self.chat.id).await;
+    }
+
+    /// Waits for a specific Chat's background journal saves to finish without advancing a paused Tokio clock.
+    async fn wait_for_chat_saved(&self, chat_id: &str) {
+        let mut changed = self.host.changed();
+        while self
+            .host
+            .live()
+            .get(chat_id)
+            .is_some_and(|live| live.saving)
+        {
+            changed.changed().await.unwrap();
+        }
+    }
+
     fn message(&self, id: &str) -> ChatMessage {
         self.items()
             .into_iter()
@@ -190,6 +207,11 @@ impl Fixture {
                 _ => None,
             })
             .collect()
+    }
+
+    fn journal_settled(&self) -> bool {
+        ticketd_core::ChatJournalCutoff::capture(&self.path)
+            .is_ok_and(|cutoff| cutoff.accepted() > 0 && cutoff.settled().unwrap_or(false))
     }
 
     /// How the Chat's first turn ended, as the supervisor stored it.
@@ -261,6 +283,7 @@ impl Fixture {
     }
 
     async fn request_approval(&self) -> String {
+        let (_, mut view) = self.host.attach(&self.chat.id).await.unwrap();
         self.emit(EventKind::InteractionRequested(InteractionRequest {
             request: NativeRequestId::new("approval-1"),
             turn: None,
@@ -274,10 +297,46 @@ impl Fixture {
             detail: None,
         }))
         .await;
-        let live = self.live().await;
-        assert_eq!(live.activity, Activity::WaitingForYou);
-        live.interactions[0].interaction_id.clone()
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(update) = view.next().await {
+                if let ChatUpdate::Live(live) = update
+                    && let Some(interaction) = live.interactions.iter().find(|interaction| {
+                        interaction.interaction_id.ends_with(":request:approval-1")
+                    })
+                {
+                    assert_eq!(live.activity, Activity::WaitingForYou);
+                    return interaction.interaction_id.clone();
+                }
+            }
+            panic!("the Chat view closed before reporting the approval");
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the live Chat should report the requested approval"))
     }
+}
+
+#[tokio::test]
+async fn native_recovery_waits_for_a_turn_with_a_pending_approval() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.host
+        .resume(&f.chat.id, ResumeMode::NativeIfIdle)
+        .await
+        .unwrap();
+    f.emit(EventKind::TurnStarted {
+        turn: turn_1(),
+        origin: None,
+    })
+    .await;
+    let interaction = f.request_approval().await;
+
+    assert!(matches!(
+        f.host.resume(&f.chat.id, ResumeMode::NativeIfIdle).await,
+        Err(HostError::Working)
+    ));
+    let live = f.live().await;
+    assert_eq!(live.activity, Activity::WaitingForYou);
+    assert_eq!(live.interactions[0].interaction_id, interaction);
+    assert_eq!(f.fake.opens().len(), 1);
 }
 
 fn start_host(
@@ -293,10 +352,13 @@ fn start_host(
 }
 
 fn workspace_opener(path: &std::path::Path, storage_up: &Arc<AtomicBool>) -> WorkspaceOpener {
-    let (path, storage_up) = (path.to_owned(), storage_up.clone());
+    // Desktop retains its WorkspaceSession between checkouts. Keep the same
+    // warm pool here; fixtures that simulate checkout failure supply an opener.
+    let session = WorkspaceSession::for_file(path).unwrap();
+    let storage_up = storage_up.clone();
     Arc::new(move || {
         if storage_up.load(Ordering::SeqCst) {
-            WorkspaceSession::for_file(&path)?.workspace()
+            session.workspace()
         } else {
             Err(Error::NoDataDirectory)
         }
@@ -737,12 +799,12 @@ async fn stop_reaches_the_live_harness_while_workspace_checkout_waits() {
         })
         .unwrap();
     eventually(|| {
-        f.fake.written().iter().any(|written| {
-        matches!(written, Written::Interrupt(request) if request.expected_turn == turn_1())
-    })
+        f.host.live()[&f.chat.id].stop.is_some()
+            && f.fake.written().iter().any(|written| {
+                matches!(written, Written::Interrupt(request) if request.expected_turn == turn_1())
+            })
     })
     .await;
-    assert!(f.host.live()[&f.chat.id].stop.is_some());
     f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
     assert_eq!(f.submits().len(), 1);
     assert_eq!(f.turns()[0].state, ChatTurnState::Active);
@@ -936,7 +998,9 @@ async fn workspace_contention_rejects_queue_input_promptly_and_the_same_request_
         f.host
             .send(&f.chat.id, Some("queue-command"), "second", SendMode::Queue)
     };
-    let failure = tokio::time::timeout(Duration::from_secs(1), queue())
+    // Well below WORKSPACE_BUSY_TIMEOUT (10s), with headroom above
+    // INPUT_CHECKOUT_TIMEOUT (700ms) + SEND_INPUT_BUSY_TIMEOUT (400ms) on loaded CI VMs.
+    let failure = tokio::time::timeout(Duration::from_secs(3), queue())
         .await
         .expect("a busy Workspace does not hold the Chat actor")
         .unwrap_err();
@@ -958,6 +1022,60 @@ async fn workspace_contention_rejects_queue_input_promptly_and_the_same_request_
     assert_eq!(f.queued(), ["second"]);
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
     assert_eq!(f.wait_for_submissions(2).await[1].text, "second");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn send_waits_through_brief_workspace_commit_contention() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
+    // Simulate a brief concurrent SQLite write (such as another Chat's
+    // synchronous=FULL journal commit on Windows) that exceeds a single 25ms retry.
+    let path = f.path.clone();
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        let writer = rusqlite::Connection::open(&path).unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        locked_tx.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(75));
+        writer.execute_batch("COMMIT").unwrap();
+    });
+    locked_rx.recv().unwrap();
+
+    let saved = f
+        .host
+        .send(&f.chat.id, None, "during brief commit", SendMode::Auto)
+        .await
+        .unwrap();
+    holder.join().unwrap();
+    assert_eq!(saved.text, "during brief commit");
+}
+
+/// Every checkout takes `delay`, as on a slow disk or under a virus scanner.
+fn slow_checkout(f: &mut Fixture, delay: Duration) {
+    let session = WorkspaceSession::for_file(&f.path).unwrap();
+    f.host = chat_host_with_memory(
+        Arc::new(move || {
+            std::thread::sleep(delay);
+            session.workspace()
+        }),
+        vec![Arc::new(f.fake.clone())],
+    )
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_reaches_the_harness_when_every_checkout_is_slower_than_the_queue_read_limit() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    slow_checkout(&mut f, Duration::from_millis(300));
+    f.host
+        .send(&f.chat.id, None, "first", SendMode::Auto)
+        .await
+        .unwrap();
+    // About 2 s here; the bound only has to hold on a busy machine.
+    tokio::time::timeout(Duration::from_secs(20), f.fake.wait_for_submissions(1))
+        .await
+        .expect("a slow Workspace delays the message; it does not keep it");
+    assert_eq!(f.submits()[0].text, "first");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1067,14 +1185,10 @@ async fn a_busy_sidecar_keeps_both_chats_and_live_stop_responsive() {
     )
     .unwrap();
 
-    let startup_settled = || {
-        ChatJournalCutoff::capture(&f.path)
-            .is_ok_and(|cutoff| cutoff.accepted() > 0 && cutoff.settled().unwrap_or(false))
-    };
     f.send("first Chat").await;
     // The second Send should start before the deliberate sidecar lock, once the
     // first Chat's startup writes have settled.
-    eventually(|| f.core().chat(&f.chat.id).unwrap().active_turn.is_some() && startup_settled())
+    eventually(|| f.core().chat(&f.chat.id).unwrap().active_turn.is_some() && f.journal_settled())
         .await;
     f.host
         .send(&second.id, None, "second Chat", SendMode::Auto)
@@ -1083,7 +1197,7 @@ async fn a_busy_sidecar_keeps_both_chats_and_live_stop_responsive() {
     eventually(|| {
         f.core().chat(&f.chat.id).unwrap().active_turn.is_some()
             && f.core().chat(&second.id).unwrap().active_turn.is_some()
-            && startup_settled()
+            && f.journal_settled()
     })
     .await;
     let (_, mut view) = f.host.attach(&second.id).await.unwrap();
@@ -1267,13 +1381,14 @@ async fn an_unavailable_journal_keeps_the_accepted_prefix_and_holds_dispatch() {
     let mut f = Fixture::new(FakeAdapter::codex());
     f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
     f.send("first").await;
-    f.queue("keep queued").await;
     eventually(|| {
         f.turns()
             .first()
             .is_some_and(|turn| turn.state == ChatTurnState::Active)
+            && f.journal_settled()
     })
     .await;
+    f.queue("keep queued").await;
     let writer = rusqlite::Connection::open(&f.path).unwrap();
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
     let before = ticketd_core::ChatJournalCutoff::capture(&f.path)
@@ -1503,6 +1618,9 @@ async fn a_full_pending_store_reports_the_failure_and_preserves_accepted_history
     let writer = rusqlite::Connection::open(&f.path).unwrap();
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
 
+    let accepted_before_tool = ticketd_core::ChatJournalCutoff::capture(&f.path)
+        .unwrap()
+        .accepted();
     for (id, title, output) in [
         ("first", "Accepted Step", "saved output".to_owned()),
         ("too-large", "Unaccepted Step", "x".repeat(4 * 1024)),
@@ -1516,6 +1634,13 @@ async fn a_full_pending_store_reports_the_failure_and_preserves_accepted_history
             detail: None,
         })
         .await;
+        if id == "first" {
+            eventually(|| {
+                ticketd_core::ChatJournalCutoff::capture(&f.path)
+                    .is_ok_and(|cutoff| cutoff.accepted() > accepted_before_tool)
+            })
+            .await;
+        }
     }
     eventually(|| {
         matches!(
@@ -1914,9 +2039,59 @@ async fn stop_during_a_pending_submission_interrupts_its_turn_and_keeps_unsent_i
     assert_eq!(f.queued(), ["later"]);
     assert_eq!(f.submits().len(), 1);
 
-    f.host.resume_queue(&f.chat.id).await.unwrap();
+    once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
     settle().await;
     assert_eq!(f.submits()[1].text, "later");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_nonreturning_submit_preserves_late_evidence_and_does_not_block_stop_or_quit() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let _reply = f.fake.hold_next_submit();
+    let first = f.send("first").await;
+    let submissions = f.wait_for_submissions(1).await;
+    f.queue("keep queued").await;
+    tokio::time::timeout(Duration::from_secs(2), f.host.stop(&f.chat.id))
+        .await
+        .expect("Stop must finish while the adapter call is still pending")
+        .unwrap();
+
+    tokio::time::advance(Duration::from_secs(46)).await;
+    settle().await;
+    assert_eq!(
+        f.message(&first.id).attempts[0].delivery,
+        ChatDelivery::Uncertain
+    );
+    assert_eq!(f.submits().len(), 1);
+
+    f.emit(EventKind::TurnStarted {
+        turn: turn_1(),
+        origin: None,
+    })
+    .await;
+    f.emit(EventKind::SubmissionEvidence {
+        submission: submissions[0].submission.clone(),
+        evidence: DeliveryEvidence::Acknowledged { turn: turn_1() },
+    })
+    .await;
+    assert_eq!(
+        f.message(&first.id).attempts[0].delivery,
+        ChatDelivery::Acknowledged
+    );
+    assert!(
+        f.fake
+            .written()
+            .iter()
+            .any(|written| matches!(written, Written::Interrupt(_)))
+    );
+
+    let _close = f.fake.hold_next_close();
+    let warnings = tokio::time::timeout(Duration::from_secs(20), f.host.quit())
+        .await
+        .expect("Quit must finish while adapter calls are still pending");
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(f.queued(), ["keep queued"]);
+    assert_eq!(f.submits().len(), 1);
 }
 
 /// A leading `/command` starts a turn of its own: sending it during a turn queues it.
@@ -1992,7 +2167,12 @@ async fn steering_a_slash_command_is_refused_with_a_note_and_it_stays_queued() {
 async fn a_message_introducing_a_new_link_refuses_to_steer_and_stays_queued() {
     let f = fixture_with_link_context(FakeAdapter::codex(), || Ok(()));
     f.send("first").await;
-    f.wait_for_submissions(1).await;
+    eventually(|| {
+        f.turns()
+            .first()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+    })
+    .await;
     let link = ChatLink {
         kind: ChatLinkKind::Ticket,
         id: f.core().create_ticket("Brand new").unwrap().id,
@@ -2013,7 +2193,12 @@ async fn a_message_introducing_a_new_link_refuses_to_steer_and_stays_queued() {
         .send_queued_now(&f.chat.id, &linked.id)
         .await
         .unwrap();
-    settle().await;
+    eventually(|| {
+        notices(&f)
+            .iter()
+            .any(|notice| notice.starts_with("refused_steer:"))
+    })
+    .await;
 
     assert_eq!(f.submits().len(), 1, "nothing was written mid-turn");
     assert_eq!(f.queued(), ["Read this"]);
@@ -2993,7 +3178,10 @@ async fn automation_takeover_reports_unconfirmed_cleanup(send: bool) {
         .set_close_outcome(CloseOutcome::Confirmed { exit_code: Some(0) });
     f.host.resume(&chat_id, ResumeMode::Native).await.unwrap();
     assert_eq!(f.fake.opens().len(), 2);
-    assert!(f.host.stop_all(StopReason::Quit).await.is_empty());
+    // Shutdown's deadline is on the paused clock, but the journal saves on a real thread.
+    settle().await;
+    f.wait_for_chat_saved(&chat_id).await;
+    assert_eq!(f.host.stop_all(StopReason::Quit).await, []);
 }
 
 #[tokio::test(start_paused = true)]
@@ -3132,7 +3320,7 @@ async fn a_pending_open_blocks_both_resume_paths_until_late_cleanup_finishes() {
     assert!(f.fake.opens().is_empty());
 
     f.storage_up.store(false, Ordering::SeqCst);
-    assert!(f.host.resume_queue(&f.chat.id).await.is_err());
+    let storage_failure = f.host.resume_queue(&f.chat.id).await.unwrap_err();
     f.storage_up.store(true, Ordering::SeqCst);
 
     // Both commands reach the same supervisor before it records the hold.
@@ -3144,10 +3332,14 @@ async fn a_pending_open_blocks_both_resume_paths_until_late_cleanup_finishes() {
         Poll::Ready(())
     })
     .await;
-    assert!(matches!(
-        explicit.await,
-        Err(HostError::PermissionRestartCleanupUnconfirmed)
-    ));
+    let explicit = explicit.await;
+    assert!(
+        matches!(
+            explicit,
+            Err(HostError::PermissionRestartCleanupUnconfirmed)
+        ),
+        "after storage failure {storage_failure:?}, explicit resume returned {explicit:?}"
+    );
     queue.await.unwrap();
     settle().await;
     assert!(f.fake.opens().is_empty());
@@ -3260,7 +3452,7 @@ async fn a_guide_read_failure_settles_the_attempt_and_stops_the_runtime() {
     let first = f.queue("Retry this input").await;
     let second = f.queue("Send after it").await;
     let mut changed = f.host.changed();
-    f.host.resume_queue(&f.chat.id).await.unwrap();
+    once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
     let stopped = tokio::time::timeout(Duration::from_secs(10), async {
         while !f.host.live().get(&f.chat.id).is_some_and(|live| {
             !live.running
@@ -3431,8 +3623,9 @@ async fn first_send_retries_when_codex_identified_a_thread_before_receiving_inpu
         Some("retry-thread")
     );
     f.send("first input").await;
-    assert_eq!(f.submits().len(), 1);
-    assert_eq!(f.submits()[0].text, "first input");
+    let submitted = f.wait_for_submissions(1).await;
+    assert_eq!(submitted.len(), 1);
+    assert_eq!(submitted[0].text, "first input");
 }
 
 #[tokio::test(start_paused = true)]
@@ -3481,6 +3674,12 @@ async fn a_failed_native_resume_keeps_the_chat_readable_and_a_fresh_session_is_e
         native_session: NativeSessionId::new("native-2"),
     })
     .await;
+    eventually(|| {
+        f.items().iter().any(|item| {
+            matches!(item, ChatItem::Session(session) if session.native_session_id == "native-2")
+        })
+    })
+    .await;
 
     assert_eq!(f.fake.opens()[1].session, SessionStart::New);
     assert_eq!(f.submits().len(), 1, "nothing was replayed");
@@ -3502,7 +3701,7 @@ async fn a_failed_native_resume_keeps_the_chat_readable_and_a_fresh_session_is_e
 
     f.send("continue").await;
     assert_eq!(
-        f.submits()[1].text,
+        f.wait_for_submissions(2).await[1].text,
         "Earlier: we agreed on the plan.\n\ncontinue"
     );
 }
@@ -3824,6 +4023,58 @@ async fn live_state_is_readable_without_a_view_and_cleared_when_the_chat_stops()
     assert!(f.host.live().is_empty());
 }
 
+/// The journal's stored observation batches, one payload text each.
+fn journal_batches(f: &Fixture) -> Vec<String> {
+    let journal = f.path.with_extension("sqlite3.chat-journal.sqlite3");
+    let connection =
+        rusqlite::Connection::open_with_flags(journal, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let mut rows = connection
+        .prepare("SELECT CAST(payload AS TEXT) FROM chat_pending_observations ORDER BY position")
+        .unwrap();
+    rows.query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unconfirmed_steer_and_its_notice_are_one_journal_batch() {
+    // Both loss signals settle through `settle_steers`; this drives the submit result's.
+    let mut f = Fixture::new(FakeAdapter::codex());
+    f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
+    f.send("initial").await;
+    let reply = f.fake.hold_next_submit();
+    f.send("pending follow-up").await;
+    assert_eq!(f.submits().len(), 2);
+    // Let what was recorded so far reach the Workspace; from here on, with storage
+    // down, the journal keeps every batch so they can be read back.
+    settle().await;
+    std::thread::sleep(Duration::from_millis(300));
+    settle().await;
+    f.storage_up.store(false, Ordering::SeqCst);
+    reply.send(SubmitReply::ReportLossBeforeEvent).unwrap();
+    let mut uncertain = Vec::new();
+    for _ in 0..50 {
+        settle().await;
+        // The journal is written on another thread, in real time.
+        std::thread::sleep(Duration::from_millis(20));
+        uncertain = journal_batches(&f)
+            .into_iter()
+            .filter(|batch| batch.contains("\"submission_uncertain\""))
+            .collect();
+        if !uncertain.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(uncertain.len(), 1, "one batch for the unconfirmed steer");
+    assert!(
+        uncertain[0].contains("\"observation\":\"notice\"")
+            && uncertain[0].contains("pending follow-up"),
+        "the notice naming the steer is in the same batch"
+    );
+}
+
 fn notices(f: &Fixture) -> Vec<String> {
     f.items()
         .into_iter()
@@ -4017,17 +4268,32 @@ async fn the_feed_of_a_view_ends_when_the_supervisor_of_its_chat_stops() {
     assert!(ended.await.is_ok(), "the feed must end, not wait forever");
 }
 
+/// Asks again while the Chat is still saving, which happens on a thread that paused
+/// time does not wait for. A refusal has changed nothing.
+async fn once_saved(ask: impl AsyncFn() -> Result<(), HostError>) {
+    let mut answer = ask().await;
+    for _ in 0..1_000 {
+        if !matches!(answer, Err(HostError::Working)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        settle().await;
+        answer = ask().await;
+    }
+    answer.unwrap();
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_resend_is_a_new_submission_of_that_input_alone_and_only_when_asked() {
     let f = Fixture::new(FakeAdapter::codex());
     f.fake.script_submit(SubmitReply::LoseProcess);
     let input = f.send("first").await;
-    f.host.resume_queue(&f.chat.id).await.unwrap();
+    once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
     tokio::time::sleep(Duration::from_secs(3_600)).await;
     assert_eq!(f.submits().len(), 1, "nothing is resent by itself");
     f.queue("later").await;
 
-    f.host.resend(&f.chat.id, &input.id).await.unwrap();
+    once_saved(async || f.host.resend(&f.chat.id, &input.id).await).await;
     settle().await;
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
     tokio::time::sleep(Duration::from_secs(3_600)).await;
@@ -4041,7 +4307,7 @@ async fn a_resend_is_a_new_submission_of_that_input_alone_and_only_when_asked() 
     assert_ne!(f.submits()[0].submission, f.submits()[1].submission);
     assert_eq!(f.queued(), ["later"], "the queue waits for the person");
     // It was decided once; there is nothing left to resend.
-    f.host.resend(&f.chat.id, &input.id).await.unwrap();
+    once_saved(async || f.host.resend(&f.chat.id, &input.id).await).await;
     settle().await;
     assert_eq!(f.submits().len(), 2);
     assert_eq!(notices(&f).len(), 1);
@@ -4123,7 +4389,8 @@ async fn a_discarded_message_is_never_sent_even_when_its_rejection_arrives_late(
         },
     })
     .await;
-    f.host.resume_queue(&f.chat.id).await.unwrap();
+    f.wait_for_saved().await;
+    once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
     tokio::time::sleep(Duration::from_secs(3_600)).await;
 
     let after = f.message(&input.id);
@@ -4149,9 +4416,9 @@ async fn a_refused_resend_returns_the_message_to_the_person_and_keeps_the_uncert
     f.fake
         .script_submit(SubmitReply::Reject("not now".to_owned()));
 
-    f.host.resend(&f.chat.id, &input.id).await.unwrap();
+    once_saved(async || f.host.resend(&f.chat.id, &input.id).await).await;
     settle().await;
-    f.host.resume_queue(&f.chat.id).await.unwrap();
+    once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
     tokio::time::sleep(Duration::from_secs(3_600)).await;
 
     let after = f.message(&input.id);
@@ -4165,7 +4432,7 @@ async fn a_refused_resend_returns_the_message_to_the_person_and_keeps_the_uncert
     assert_eq!(f.submits().len(), 2, "the refused resend is not repeated");
 
     // Asking again is a new submission of the same message.
-    f.host.resend(&f.chat.id, &input.id).await.unwrap();
+    once_saved(async || f.host.resend(&f.chat.id, &input.id).await).await;
     settle().await;
     let submits = f.submits();
     assert_eq!(submits.len(), 3);
@@ -4313,7 +4580,7 @@ async fn resuming_the_queue_with_no_session_opens_one_and_sends_in_queue_order()
     f.queue("old").await;
     assert!(f.fake.opens().is_empty(), "queueing starts nothing");
 
-    f.host.resume_queue(&f.chat.id).await.unwrap();
+    once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
     let texts =
         |submissions: Vec<Submission>| submissions.into_iter().map(|s| s.text).collect::<Vec<_>>();
     assert_eq!(texts(f.wait_for_submissions(1).await), ["older"]);
@@ -4712,7 +4979,7 @@ async fn stop_cancels_a_resend_waiting_on_link_context() {
         .await
         .unwrap()
         .unwrap();
-    f.host.resend(&f.chat.id, &original.id).await.unwrap();
+    once_saved(async || f.host.resend(&f.chat.id, &original.id).await).await;
     assert_eq!(f.submits().len(), 1);
     f.host.stop(&f.chat.id).await.unwrap();
     release.send(()).unwrap();
@@ -4744,7 +5011,7 @@ async fn stop_cancels_a_resend_waiting_on_link_context() {
     .unwrap();
     let turn = NativeTurnId::new(active.native_turn_id.unwrap());
     f.emit(turn_ended(turn, TurnOutcome::Completed)).await;
-    f.host.resend(&f.chat.id, &original.id).await.unwrap();
+    once_saved(async || f.host.resend(&f.chat.id, &original.id).await).await;
     let submissions = f.wait_for_submissions(3).await;
     assert_eq!(submissions[2].text, "Unconfirmed");
     assert_eq!(submissions[2].attachments, [saved_file()]);
@@ -4871,7 +5138,7 @@ async fn resend_with_already_delivered_link_context_refreshes_once() {
     assert!(f.message(&saved.id).awaits_decision());
     f.queue("Keep queued").await;
 
-    f.host.resend(&f.chat.id, &saved.id).await.unwrap();
+    once_saved(async || f.host.resend(&f.chat.id, &saved.id).await).await;
     let submissions = f.wait_for_submissions(3).await;
     assert_eq!(submissions[2].text, "Unconfirmed");
     assert_eq!(submissions[2].attachments, [saved_file()]);
@@ -4920,7 +5187,7 @@ async fn linked_resend_preserves_context(restart: bool) {
         unavailable.store(true, Ordering::SeqCst);
     }
 
-    f.host.resend(&f.chat.id, &saved.id).await.unwrap();
+    once_saved(async || f.host.resend(&f.chat.id, &saved.id).await).await;
     if restart {
         wait_for_context_read_failure(&f).await;
         assert_eq!(f.submits().len(), 1);
@@ -5074,7 +5341,7 @@ async fn linked_context_recovers_without_an_extra_attempt(session: LinkedContext
             assert!(f.submits().is_empty());
             assert!(f.message(&saved.id).requires_link_context);
             if matches!(session, LinkedContextSession::TakeoverQueue) {
-                f.host.resume_queue(&f.chat.id).await.unwrap();
+                once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
             } else {
                 f.host.send_queued_now(&f.chat.id, &saved.id).await.unwrap();
             }
@@ -5388,7 +5655,7 @@ async fn overlapping_linked_edits_dispatch_with_the_latest_context() {
     assert_eq!(count, 1);
     let (count, newer) = refreshes.pop_front().unwrap();
     assert_eq!(count, 2);
-    f.host.resume_queue(&f.chat.id).await.unwrap();
+    once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
 
     older.send(()).unwrap();
     newer.send(()).unwrap();
@@ -5744,7 +6011,7 @@ async fn storage_recovery_after_chat_off_and_on_keeps_the_lost_turns_receipt() {
     assert_eq!(f.core().chat_queue(&peer.id).unwrap(), [peer_message]);
     assert!(!f.core().chat(&peer.id).unwrap().queue_paused);
 
-    f.host.resume_queue(&f.chat.id).await.unwrap();
+    once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
     settle().await;
     assert_eq!(f.submits()[1].text, "Queued before loss");
 }
@@ -6386,7 +6653,7 @@ async fn an_unadopted_queue_edit_keeps_original_snapshots_through_host_restart()
             .await
             .is_err()
     );
-    reopened.resume_queue(&f.chat.id).await.unwrap();
+    once_saved(async || reopened.resume_queue(&f.chat.id).await).await;
     settle().await;
     assert_eq!(
         f.submits().len(),
@@ -6462,7 +6729,7 @@ async fn an_unadopted_queue_edit_reports_its_hold_and_resume_sends_the_original(
     assert_eq!(f.submits().len(), 1);
     assert!(f.live().await.prepared_queue_edits.contains(&queued.id));
 
-    f.host.resume_queue(&f.chat.id).await.unwrap();
+    once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
     settle().await;
     assert!(f.live().await.prepared_queue_edits.is_empty());
     let submissions = f.submits();
@@ -7655,6 +7922,7 @@ async fn a_permission_restart_without_a_native_session_retires_the_old_runtime()
 
     answer.send(SettingOutcome::ReopenSession).unwrap();
     settle().await;
+    f.wait_for_saved().await;
 
     f.send("second").await;
     assert_eq!(f.submits().len(), 1);
@@ -7685,7 +7953,7 @@ async fn a_permission_restart_without_a_native_session_retires_the_old_runtime()
     let opens = f.fake.opens();
     assert_eq!(opens[1].session, SessionStart::New);
     assert_eq!(opens[1].settings.permission.as_deref(), Some("ask"));
-    f.host.resume_queue(&f.chat.id).await.unwrap();
+    once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
     settle().await;
     let submits = f.submits();
     assert_eq!(submits[1].text, "second");
@@ -7720,7 +7988,7 @@ async fn a_permission_restart_after_storage_loss_uses_the_selected_mode_on_retry
     assert_eq!(f.submits().len(), 1);
 
     f.storage_up.store(true, Ordering::SeqCst);
-    f.host.resume_queue(&f.chat.id).await.unwrap();
+    once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
     settle().await;
     let opens = f.fake.opens();
     assert_eq!(opens[1].session, SessionStart::Resume(native_session));
@@ -7790,7 +8058,7 @@ async fn a_permission_restart_retry_keeps_waiting_for_the_same_native_session() 
     assert!(f.core().chat(&f.chat.id).unwrap().queue_paused);
 
     f.fake.fail_next_open(missing_history.clone());
-    f.host.resume_queue(&f.chat.id).await.unwrap();
+    once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
     settle().await;
     assert_eq!(f.fake.opens().len(), 1);
     assert_eq!(f.submits().len(), 1);
@@ -7801,7 +8069,7 @@ async fn a_permission_restart_retry_keeps_waiting_for_the_same_native_session() 
     let requested = f.host.resume(&f.chat.id, ResumeMode::Native).await;
     assert!(matches!(requested, Err(HostError::Harness(problem)) if problem == missing_history));
 
-    f.host.resume_queue(&f.chat.id).await.unwrap();
+    once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
     settle().await;
     let opens = f.fake.opens();
     assert_eq!(opens[1].session, SessionStart::Resume(native_session));
@@ -7875,14 +8143,15 @@ async fn an_unconfirmed_permission_restart_rechecks_the_old_runtime_before_recov
         ChatItem::Interaction(saved)
             if saved.id == interaction && saved.state == ChatInteractionState::Expired
     )));
-    assert_eq!(
+    eventually(|| {
         f.core()
             .chat(&f.chat.id)
             .unwrap()
             .effective_settings
-            .as_deref(),
-        Some(r#"{"permission":"ask"}"#)
-    );
+            .as_deref()
+            == Some(r#"{"permission":"ask"}"#)
+    })
+    .await;
 
     assert!(f.send("also queued").await.queued);
     assert_eq!(f.fake.opens().len(), 1);
@@ -7973,7 +8242,7 @@ async fn an_unconfirmed_permission_restart_rechecks_the_old_runtime_before_recov
         ChatItem::Notice(notice) if notice.text.contains("Tools it started may still be running")
     )));
 
-    f.host.resume_queue(&f.chat.id).await.unwrap();
+    once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
     settle().await;
     let opens = f.fake.opens();
     assert_eq!(opens.len(), 2);
@@ -8061,7 +8330,7 @@ async fn a_restore_keeps_only_the_unconfirmed_permission_cleanup() {
 
     f.fake
         .set_close_outcome(CloseOutcome::Confirmed { exit_code: Some(0) });
-    f.host.resume_queue(&f.chat.id).await.unwrap();
+    once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
     settle().await;
     let opens = f.fake.opens();
     assert_eq!(opens.len(), 2);
@@ -8121,7 +8390,12 @@ async fn a_permission_restart_does_not_open_when_chat_turns_off_during_close() {
     );
 
     f.host.turn_on();
-    f.host.resume_queue(&f.chat.id).await.unwrap();
+    f.host.attach(&f.chat.id).await.unwrap();
+    settle().await;
+    assert_eq!(f.submits().len(), 1);
+    assert_eq!(f.queued(), ["queued before turning off", "send this first"]);
+
+    once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
     settle().await;
     let opens = f.fake.opens();
     assert_eq!(opens.len(), 2);
@@ -8155,7 +8429,7 @@ async fn chat_off_declines_an_open_that_finishes_while_storage_recovery_is_pendi
 
     f.storage_up.store(true, Ordering::SeqCst);
     f.host.turn_on();
-    f.host.resume_queue(&f.chat.id).await.unwrap();
+    once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
     settle().await;
     assert_eq!(f.fake.opens().len(), 2);
     assert_eq!(f.submits().len(), 1);
@@ -8349,7 +8623,7 @@ async fn turning_chat_off_and_on_keeps_waiting_for_the_previous_permission_runti
     assert_eq!(f.live().await.problem, None);
     assert_eq!(f.submits().len(), 1);
 
-    f.host.resume_queue(&f.chat.id).await.unwrap();
+    once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
     settle().await;
     let submits = f.submits();
     assert_eq!(submits.len(), 2);
@@ -8491,6 +8765,14 @@ async fn native_only_recovery_opens_an_empty_session_when_native_history_is_miss
     assert_eq!(opened[1].session, SessionStart::New);
     assert_eq!(f.submits().len(), 1);
 
+    // Opening the new session can finish before the fallback notice commits.
+    eventually(|| {
+        !f.host.live()[&f.chat.id].saving
+            && f.items().iter().any(
+                |item| matches!(item, ChatItem::Notice(notice) if notice.text.contains("could not resume")),
+            )
+    })
+    .await;
     f.send("next input").await;
     let submits = f.submits();
     let texts = submits
@@ -9264,6 +9546,142 @@ async fn agent_cli_unlink_then_stop_and_human_relink_reinjects_on_native_resume(
     );
 }
 
+#[tokio::test]
+async fn agent_cli_unlink_before_context_record_drains_still_reinjects_on_native_resume() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    let path = f.path.clone();
+    let context_path = path.clone();
+    let drain_blocked = Arc::new(AtomicBool::new(false));
+    let gate = drain_blocked.clone();
+    let (read_tx, mut reads) = tokio::sync::mpsc::unbounded_channel();
+    f.host = ChatHost::with_context(
+        Arc::new(move || {
+            if gate.load(Ordering::SeqCst) {
+                return Err(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                    None,
+                )
+                .into());
+            }
+            WorkspaceSession::for_file(&path)?.workspace()
+        }),
+        vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
+        Some(Arc::new(move |chat_id| {
+            let result = {
+                let core = Workspace::open(&context_path).map_err(|error| error.to_string())?;
+                let chat = core.chat(chat_id).map_err(|error| error.to_string())?;
+                let mut ids: Vec<String> = chat.links.into_iter().map(|link| link.id).collect();
+                ids.sort();
+                if ids.is_empty() {
+                    None
+                } else {
+                    Some(format!("linked ids: {}", ids.join(",")))
+                }
+            };
+            let _ = read_tx.send(());
+            Ok(result)
+        })),
+    )
+    .unwrap();
+    let _subscription = f.host.attach(&f.chat.id).await.unwrap().1;
+    let t1 = f.core().create_ticket("Ticket One").unwrap();
+    f.core()
+        .set_chat_link(
+            &f.chat.id,
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: t1.id.clone(),
+            },
+            true,
+        )
+        .unwrap();
+
+    // 1. Start Turn 1, then block the host's Workspace checkout before the harness
+    //    confirms Turn 1 so its context tool record stays pending in the local journal.
+    let release_submit = f.fake.hold_next_submit();
+    f.send("first").await;
+    f.wait_for_submissions(1).await;
+    reads.recv().await.unwrap();
+    drain_blocked.store(true, Ordering::SeqCst);
+    release_submit.send(SubmitReply::Acknowledge).unwrap();
+    settle().await;
+    f.emit(EventKind::SessionIdentified {
+        native_session: NativeSessionId::new("session-1"),
+    })
+    .await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+
+    // 2. Agent unlinks T-1 via CLI while Turn 1's context tool record is still undrained,
+    //    then unblock so the context record drains with a higher chat_changes sequence.
+    {
+        let mut cli = f.core();
+        cli.act_for_chat(&f.chat.id).unwrap();
+        cli.cli_chat_unlink(
+            &f.chat.id,
+            None,
+            ticketd_core::ChatLinkTarget::Ticket(t1.reference.clone()),
+        )
+        .unwrap();
+    }
+    let silent_seq = f.core().chat_silent_link_change_seq(&f.chat.id).unwrap();
+    drain_blocked.store(false, Ordering::SeqCst);
+    f.host.stop_all(StopReason::Quit).await;
+    let (_, context_position) = f
+        .core()
+        .chat_latest_tool_input_with_position(&f.chat.id, CONTEXT_RECORD_NAME)
+        .unwrap()
+        .expect("Turn 1 context record should have drained during stop_all");
+    assert!(
+        context_position > silent_seq,
+        "test setup requires context tool position ({context_position}) > silent_link_change_seq ({silent_seq})"
+    );
+
+    // 3. Human re-links T-1 while stopped; NativeResume must still re-inject [T-1].
+    f.core()
+        .set_chat_link(
+            &f.chat.id,
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: t1.id.clone(),
+            },
+            true,
+        )
+        .unwrap();
+    f.send("after resume").await;
+    f.wait_for_submissions(2).await;
+    reads.recv().await.unwrap();
+    f.emit(EventKind::SessionIdentified {
+        native_session: NativeSessionId::new("session-1"),
+    })
+    .await;
+    f.emit(turn_ended(
+        NativeTurnId::new("turn-2"),
+        TurnOutcome::Completed,
+    ))
+    .await;
+
+    // 4. Stop again with no further link changes; subsequent NativeResume must not duplicate context.
+    f.host.stop_all(StopReason::Quit).await;
+    f.send("after second resume").await;
+    f.wait_for_submissions(3).await;
+    reads.recv().await.unwrap();
+    f.emit(turn_ended(
+        NativeTurnId::new("turn-3"),
+        TurnOutcome::Completed,
+    ))
+    .await;
+
+    let texts: Vec<String> = f.submits().into_iter().map(|s| s.text).collect();
+    assert_eq!(
+        texts,
+        [
+            format!("linked ids: {}\n\nfirst", t1.id),
+            format!("linked ids: {}\n\nafter resume", t1.id),
+            "after second resume".to_owned(),
+        ]
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn replaying_a_saved_queue_edit_returns_its_receipt_during_storage_failure() {
     let mut f = Fixture::new(FakeAdapter::codex());
@@ -9364,6 +9782,92 @@ async fn replaying_a_saved_queue_edit_returns_its_receipt_during_storage_failure
     assert!(conflict.is_err());
     sidecar_reader.execute_batch("COMMIT").unwrap();
     drop(sidecar_reader);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sub_agent_settlement_waits_for_storage_without_holding_frames_or_stop() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("Parent works").await;
+    eventually(|| {
+        f.turns()
+            .first()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+    })
+    .await;
+    let child = ticketd_chat_host::NativeSubAgentId::new("child");
+    f.emit(EventKind::SubAgentStarted(
+        ticketd_chat_host::SubAgentStart {
+            sub_agent: child.clone(),
+            run: Some("child-run".into()),
+            parent: None,
+            tool: None,
+            started_by_person: false,
+            background: true,
+            native: serde_json::json!({"description": "Worker"}),
+        },
+    ))
+    .await;
+    eventually(|| {
+        f.core()
+            .chat_snapshot(&f.chat.id, 50)
+            .unwrap()
+            .sub_agents
+            .iter()
+            .any(|agent| agent.native_id == "child")
+    })
+    .await;
+    f.core()
+        .begin_chat_sub_agent_input(
+            &f.chat.id,
+            "child",
+            "child-input",
+            "Check the result",
+            ticketd_core::ChatSubmissionIntent::Steer,
+        )
+        .unwrap();
+
+    let writer = rusqlite::Connection::open(&f.path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    f.emit(EventKind::SubAgentInputAccepted {
+        sub_agent: child.clone(),
+        submission: ticketd_chat_host::SubmissionId::new("child-input"),
+        run: NativeTurnId::new("child-run"),
+        launch_confirmed: true,
+    })
+    .await;
+    f.emit(EventKind::SubAgentDirectInput {
+        sub_agent: child,
+        available: true,
+    })
+    .await;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        eventually(|| {
+            f.host.live()[&f.chat.id]
+                .sub_agent_direct_input
+                .contains("child")
+        })
+        .await;
+        f.host.stop(&f.chat.id).await.unwrap();
+        eventually(|| {
+            f.fake
+                .written()
+                .iter()
+                .any(|written| matches!(written, Written::Interrupt(_)))
+        })
+        .await;
+    })
+    .await
+    .expect("the next frame and Stop should reach the live Harness before storage unblocks");
+
+    writer.execute_batch("COMMIT").unwrap();
+    eventually(|| {
+        f.items().iter().any(|item| {
+            matches!(item, ChatItem::Message(message)
+                if message.text == "Check the result"
+                    && message.native_sub_agent_run_id.as_deref() == Some("child-run"))
+        })
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -9609,7 +10113,26 @@ mod background {
         assert_eq!(live.background_tasks, 1);
 
         f.emit(end("sh", BackgroundTaskOutcome::Completed)).await;
+        // Monitoring is derived from the persisted task, which can lag the harness event.
+        eventually(|| task(&f, "sh").state == BackgroundTaskState::Completed).await;
         assert_eq!(status(&f).await.rank, Rank::Done);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn native_recovery_leaves_a_background_terminal_running() {
+        let f = running(&[("terminal", BackgroundTaskKind::Command)]).await;
+        assert_eq!(f.live().await.activity, Activity::Idle);
+        assert!(matches!(
+            f.host.resume(&f.chat.id, ResumeMode::NativeIfIdle).await,
+            Err(HostError::Working)
+        ));
+        assert_eq!(f.live().await.background_tasks, 1);
+        assert!(stops(&f).is_empty());
+        assert!(!closed(&f));
+
+        f.host.resume(&f.chat.id, ResumeMode::Native).await.unwrap();
+        assert_eq!(stops(&f), ["terminal"]);
+        assert!(closed(&f));
     }
 
     #[tokio::test(start_paused = true)]
@@ -9711,7 +10234,12 @@ mod background {
             }),
         ))
         .await;
-        assert_eq!(status(&f).await.rank, Rank::Failed);
+        // Not masked as Monitoring; a usage limit asks nothing of the person.
+        let limited = status(&f).await;
+        assert_eq!(
+            (limited.rank, limited.word.as_str()),
+            (Rank::Idle, "Usage limit reached")
+        );
 
         let g = running(&[("sh", BackgroundTaskKind::Command)]).await;
         g.emit(end("sh", BackgroundTaskOutcome::Failed)).await;
@@ -9758,6 +10286,45 @@ mod background {
                 .any(|written| matches!(written, Written::Interrupt(_)))
         );
         assert_eq!(stops(&f), ["a"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn whole_chat_stop_and_quit_preempt_an_unanswered_individual_stop() {
+        for quit in [false, true] {
+            let f = Fixture::new(FakeAdapter::codex());
+            f.send("first").await;
+            f.emit(EventKind::BackgroundTaskStarted(start(
+                "held",
+                BackgroundTaskKind::Command,
+                None,
+            )))
+            .await;
+            let _release = f.fake.hold_next_stop_task();
+            let individual = f.host.stop_background_task(&f.chat.id, "held");
+            let whole_chat = async {
+                eventually(|| stops(&f) == ["held"]).await;
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    if quit {
+                        f.fake.script_interrupt(InterruptOutcome::Unconfirmed);
+                        assert!(f.host.quit().await.is_empty());
+                        assert!(closed(&f));
+                    } else {
+                        f.host.stop(&f.chat.id).await.unwrap();
+                        eventually(|| {
+                            f.fake
+                                .written()
+                                .iter()
+                                .any(|written| matches!(written, Written::Interrupt(_)))
+                        })
+                        .await;
+                    }
+                })
+                .await
+                .expect("whole-Chat control preempts the individual request");
+            };
+            let (result, ()) = tokio::join!(individual, whole_chat);
+            assert!(matches!(result, Err(HostError::BackgroundTaskUnconfirmed)));
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -10054,4 +10621,249 @@ mod background {
         settle().await;
         assert_eq!(stops(&f), ["mine"]);
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_automatic_follow_up_steers_while_a_queued_one_waits() {
+    for auto in [false, true] {
+        let f = Fixture::new(FakeAdapter::codex());
+        f.send("open").await;
+        if auto {
+            f.send("Follow-up").await;
+        } else {
+            f.queue("Follow-up").await;
+        }
+        settle().await;
+        let sent = f.submits();
+        let parked = f.queued();
+        if auto {
+            assert_eq!(sent.len(), 2);
+            assert!(matches!(sent[1].kind, SubmissionKind::Steer { .. }));
+            assert!(parked.is_empty());
+        } else {
+            assert_eq!(sent.len(), 1);
+            assert_eq!(parked, ["Follow-up"]);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_steer_lost_in_either_order_is_uncertain_with_one_notice() {
+    let mut notice_counts = Vec::new();
+    for first in ["loss event first", "submit result first"] {
+        let f = Fixture::new(FakeAdapter::codex());
+        f.send("initial").await;
+        let reply = f.fake.hold_next_submit();
+        let follow = f.send("pending follow-up").await;
+        assert_eq!(f.submits().len(), 2);
+        assert!(matches!(f.submits()[1].kind, SubmissionKind::Steer { .. }));
+        if first == "loss event first" {
+            f.fake.lose_process().await;
+            settle().await;
+            let _ = reply.send(SubmitReply::Timeout);
+        } else {
+            reply.send(SubmitReply::ReportLossBeforeEvent).unwrap();
+            settle().await;
+            f.fake.lose_process().await;
+        }
+        settle().await;
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        let saved = f.message(&follow.id);
+        let shown = notices(&f);
+        let n = shown
+            .iter()
+            .filter(|n| n.contains("pending follow-up") && n.contains("may not have reached"))
+            .count();
+        let pending = saved.awaits_decision();
+        assert_eq!(saved.attempts.len(), 1);
+        assert!(pending);
+        assert_eq!(saved.attempts[0].delivery, ChatDelivery::Uncertain);
+        assert_eq!(f.submits().len(), 2);
+        assert!(f.queued().is_empty());
+        notice_counts.push(n);
+    }
+    assert_eq!(
+        notice_counts,
+        [1, 1],
+        "the same uncertainty notice for either order"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_turn_receipt_confirms_only_the_steer_it_names() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("open").await;
+    f.fake.script_submit(SubmitReply::Timeout);
+    let confirmed = f.send("confirmed follow-up").await;
+    f.fake.script_submit(SubmitReply::Timeout);
+    let unknown = f.send("pending follow-up").await;
+    let sent = f.wait_for_submissions(3).await;
+    assert!(matches!(sent[1].kind, SubmissionKind::Steer { .. }));
+    assert!(matches!(sent[2].kind, SubmissionKind::Steer { .. }));
+    f.emit(EventKind::TurnEnded {
+        turn: turn_1(),
+        outcome: TurnOutcome::Completed,
+        submissions: vec![sent[1].submission.clone()],
+    })
+    .await;
+    settle().await;
+    let first = f.message(&confirmed.id);
+    let second = f.message(&unknown.id);
+    let shown = notices(&f);
+    assert!(first.attempts[0].received() && !first.awaits_decision());
+    assert!(second.awaits_decision());
+    assert_eq!(f.submits().len(), 3);
+    assert!(f.queued().is_empty());
+    assert_eq!(shown.len(), 1);
+    assert!(shown[0].contains("pending follow-up"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_steer_lost_with_the_process_has_its_notice_in_every_event_order() {
+    let mut distribution = [0_usize; 2];
+    for _ in 0..16 {
+        let f = Fixture::new(FakeAdapter::codex());
+        f.send("initial").await;
+        f.fake.script_submit(SubmitReply::LoseProcess);
+        let follow = f.send("pending follow-up").await;
+        settle().await;
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        let saved = f.message(&follow.id);
+        let shown = notices(&f);
+        let specific = shown
+            .iter()
+            .filter(|n| n.contains("pending follow-up") && n.contains("may not have reached"))
+            .count();
+        assert_eq!(saved.attempts.len(), 1);
+        assert!(saved.awaits_decision());
+        assert_eq!(saved.attempts[0].delivery, ChatDelivery::Uncertain);
+        assert_eq!(f.submits().len(), 2);
+        assert!(f.queued().is_empty());
+        assert!(specific <= 1);
+        distribution[specific] += 1;
+    }
+    assert_eq!(
+        distribution,
+        [0, 16],
+        "every uncertain Steer has a matching notice"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_uncertain_steer_survives_a_restart_without_a_resend() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("initial").await;
+    let reply = f.fake.hold_next_submit();
+    let follow = f.send("pending follow-up").await;
+    reply.send(SubmitReply::ReportLossBeforeEvent).unwrap();
+    settle().await;
+    f.fake.lose_process().await;
+    settle().await;
+    let written = f.fake.written();
+
+    let restarted = start_durable_host(&f.path, &f.storage_up, &f.fake);
+    let (_view, _subscription) = restarted.attach(&f.chat.id).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(3_600)).await;
+
+    let saved = f.message(&follow.id);
+    assert_eq!(saved.attempts.len(), 1);
+    assert_eq!(saved.attempts[0].delivery, ChatDelivery::Uncertain);
+    assert!(saved.awaits_decision());
+    assert_eq!(f.fake.written(), written, "nothing was written again");
+    assert_eq!(f.submits().len(), 2);
+    assert!(f.queued().is_empty());
+    let named = notices(&f)
+        .iter()
+        .filter(|n| n.contains("pending follow-up"))
+        .count();
+    assert_eq!(named, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_loss_result_settles_the_steer_once_even_after_a_stop() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("initial").await;
+    let reply = f.fake.hold_next_submit();
+    let follow = f.send("pending follow-up").await;
+    f.host.stop(&f.chat.id).await.unwrap();
+    settle().await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
+    settle().await;
+    reply.send(SubmitReply::ReportLossBeforeEvent).unwrap();
+    settle().await;
+    // A later Stop is about whatever runs now, not about the old attempt.
+    f.host.stop(&f.chat.id).await.unwrap();
+    settle().await;
+    tokio::time::sleep(Duration::from_secs(3_600)).await;
+
+    let saved = f.message(&follow.id);
+    assert_eq!(saved.attempts.len(), 1);
+    assert_eq!(saved.attempts[0].delivery, ChatDelivery::Uncertain);
+    assert_eq!(f.submits().len(), 2, "the steer was not sent again");
+    assert!(f.queued().is_empty());
+    let named = notices(&f)
+        .iter()
+        .filter(|n| n.contains("pending follow-up"))
+        .count();
+    assert_eq!(named, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_home_turn_sends_the_current_profile_with_the_persons_words_once() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let mut core = f.core();
+    let agent = core
+        .create_agent(AgentChanges {
+            name: Some("Reviewer".into()),
+            instructions: Some("Look for duplicate charges.".into()),
+            preferences: Some("Answer in bullets.".into()),
+            ..AgentChanges::default()
+        })
+        .unwrap()
+        .agent;
+    core.set_agent_home(&agent.id, &f.chat.id, None).unwrap();
+
+    let first = f.send("Can a retry charge twice?").await;
+
+    let text = f.wait_for_submissions(1).await[0].text.clone();
+    assert!(
+        text.contains("Agent instructions:\nLook for duplicate charges."),
+        "{text}"
+    );
+    assert!(
+        text.contains("Saved preferences:\nAnswer in bullets."),
+        "{text}"
+    );
+    assert!(text.ends_with("\n\nCan a retry charge twice?"), "{text}");
+    // The saved message stays the person's own words.
+    assert_eq!(f.message(&first.id).text, "Can a retry charge twice?");
+
+    core.update_agent(
+        &agent.id,
+        AgentChanges {
+            preferences: Some("Answer in one sentence.".into()),
+            ..AgentChanges::default()
+        },
+    )
+    .unwrap();
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    settle().await;
+    f.send("And a refund?").await;
+
+    let text = f.wait_for_submissions(2).await[1].text.clone();
+    assert!(text.contains("Answer in one sentence."), "{text}");
+    assert!(!text.contains("bullets"), "{text}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_ordinary_chat_sends_without_reading_any_agent() {
+    let f = Fixture::new(FakeAdapter::codex());
+    rusqlite::Connection::open(&f.path)
+        .unwrap()
+        .execute_batch("ALTER TABLE automation_agents RENAME TO unavailable")
+        .unwrap();
+
+    f.send("hello").await;
+
+    assert_eq!(f.wait_for_submissions(1).await[0].text, "hello");
 }

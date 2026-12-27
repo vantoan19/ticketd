@@ -12,8 +12,8 @@ use crate::runtime::RuntimeState;
 use crate::{
     ApprovalDecision, DeliveryEvidence, EventKind, InteractionAnswer, InteractionKind,
     InteractionRequest, NativeItemId, NativeRequestId, NativeSessionId, NativeSubAgentId,
-    NativeTurnId, NoticeKind, Problem, ProblemKind, ProviderDetail, Question, Refusal,
-    SubmissionId, SubmissionKind, ToolStatus, TurnEvidence, TurnOutcome, reset_time,
+    NativeTurnId, NoticeKind, Problem, ProblemKind, ProviderDetail, Question, QuestionOption,
+    Refusal, SubmissionId, SubmissionKind, ToolStatus, TurnEvidence, TurnOutcome, reset_time,
 };
 
 mod background;
@@ -379,7 +379,10 @@ impl Session {
             }),
             "account/rateLimits/updated" => params.get("rateLimits").map(|limits| {
                 self.rate_limits = Some(limits.clone());
-                Vec::new()
+                super::usage::live_rate_limits_update(params)
+                    .map(EventKind::RateLimitsUpdated)
+                    .into_iter()
+                    .collect()
             }),
             "modelProvider/authRecoveryStarted" => Some(vec![notice(
                 NoticeKind::Retrying,
@@ -943,8 +946,12 @@ fn questions(params: &Value) -> Option<Vec<Question>> {
                 options: options
                     .into_iter()
                     .flatten()
-                    .filter_map(|option| text(option, &["label"]))
-                    .map(str::to_owned)
+                    .filter_map(|option| {
+                        Some(QuestionOption {
+                            label: text(option, &["label"])?.to_owned(),
+                            description: text(option, &["description"]).map(str::to_owned),
+                        })
+                    })
                     .collect(),
                 multi_select: false,
             })

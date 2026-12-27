@@ -1,5 +1,13 @@
 //! Device-local credential references and per-request resolution.
 
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
+    "source_secret_references",
+    "device-local references to source credentials in the operating system keychain",
+    Unchanged,
+)]);
+
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     env,
