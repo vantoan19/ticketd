@@ -1,20 +1,23 @@
 //! Owns the process tree, and all three pipes, on the host runtime.
 
 use std::{
+    io,
+    pin::Pin,
     process::Stdio,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
+    task::{Context, Poll, Wake, Waker},
     time::Duration,
 };
 
 use serde_json::Value;
 use ticketd_process::{Frame, FrameBuffer, Overflow, OwnedChild};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
     process::{ChildStdin, ChildStdout, Command},
-    sync::{mpsc, watch},
+    sync::{Notify, mpsc, watch},
     task::JoinHandle,
     time::{Instant, Interval, interval, sleep, sleep_until, timeout},
 };
@@ -29,7 +32,7 @@ use super::{
     },
 };
 
-use super::host::Close;
+use super::{host::Close, registry::Approval};
 
 pub(super) use super::wire::LINE_LIMIT;
 const STDERR_LIMIT: usize = 16 * 1024;
@@ -42,6 +45,32 @@ const PASSWORD_COMMAND_LIMIT: Duration = Duration::from_secs(5);
 const REAP_LIMIT: Duration = Duration::from_secs(1);
 pub(super) const EXIT_POLL: Duration = Duration::from_millis(100);
 
+#[derive(Debug, thiserror::Error)]
+pub(super) enum ShutdownError {
+    #[error("the shutdown deadline elapsed")]
+    Deadline,
+    #[error("the host stopped before reporting process exit")]
+    HostStopped,
+    #[error("the process tree did not exit before the reaping deadline")]
+    ReapDeadline,
+    #[error("could not terminate the process tree: {0}")]
+    Terminate(#[source] io::Error),
+    #[error("could not reap the process tree: {0}")]
+    Reap(#[source] io::Error),
+}
+
+impl ShutdownError {
+    pub(super) fn kind(&self) -> &'static str {
+        match self {
+            Self::Deadline => "shutdown_deadline",
+            Self::HostStopped => "host_stopped",
+            Self::ReapDeadline => "reap_deadline",
+            Self::Terminate(_) => "terminate",
+            Self::Reap(_) => "reap",
+        }
+    }
+}
+
 pub(super) enum Fault {
     Crash,
     Framing(String),
@@ -49,6 +78,8 @@ pub(super) enum Fault {
     Timeout,
     NotSent,
     Canceled,
+    Retired,
+    Approval(SourceError),
 }
 
 /// A completed or cooperatively canceled RPC exchange on a healthy process.
@@ -74,7 +105,8 @@ impl From<Fault> for SourceError {
             Fault::NotSent => {
                 Self::NotSent("the source extension request expired before sending".into())
             }
-            Fault::Canceled => Self::RefreshCanceled,
+            Fault::Retired | Fault::Canceled => Self::RefreshCanceled,
+            Fault::Approval(error) => error,
         }
     }
 }
@@ -91,6 +123,8 @@ pub(super) struct CallControl<'a> {
     pub closing: &'a mut watch::Receiver<Close>,
     pub deadline: Option<Instant>,
     pub source_id: Option<&'a str>,
+    pub approval: Option<&'a Approval>,
+    pub sent: bool,
 }
 
 impl CallControl<'_> {
@@ -220,24 +254,26 @@ impl Process {
         let mut polls = interval(EXIT_POLL);
         let stdin = self.stdin.as_mut().ok_or(Fault::Crash)?;
         let mut sent = 0;
+        let approval = control.approval;
         while sent < frame.len() {
             // write is cancellation-safe: a deadline before its first
             // successful write proves that this request was never sent.
-            let length = tokio::select! {
+            let written = tokio::select! {
                 biased;
                 _ = control.canceled() => return Err(Fault::Canceled),
-                _ = sleep_until(deadline) => return Err(if sent == 0 {
-                    Fault::NotSent
-                } else {
-                    Fault::Timeout
-                }),
-                written = stdin.write(&frame[sent..]) => written.map_err(|_| Fault::Crash)?,
+                _ = sleep_until(deadline) => Err(Fault::Timeout),
+                written = write_request(stdin, &frame[sent..], approval, deadline) => written,
                 _ = watch_for_exit(&mut self.child, &mut polls) => return Err(Fault::Crash),
+            };
+            let length = match written {
+                Err(Fault::Timeout) if sent == 0 => return Err(Fault::NotSent),
+                written => written?,
             };
             if length == 0 {
                 return Err(Fault::Crash);
             }
             sent += length;
+            control.sent = true;
         }
         loop {
             let inbound = tokio::select! {
@@ -364,14 +400,14 @@ impl Process {
         }
     }
 
-    pub(super) async fn shutdown(mut self) -> bool {
+    pub(super) async fn shutdown(mut self) -> Result<(), ShutdownError> {
         self.stdin.take();
         // Continue draining both pipes while EOF and termination take effect.
         // Output produced during shutdown is never reused by another session.
         let drain_stdout = async {
             let _ = tokio::io::copy(&mut self.stdout.reader, &mut tokio::io::sink()).await;
         };
-        let (_, confirmed) = tokio::join!(
+        let (_, stopped) = tokio::join!(
             timeout(EOF_GRACE + REAP_LIMIT, drain_stdout),
             shutdown_child(&mut self.child),
         );
@@ -388,10 +424,60 @@ impl Process {
         let captured = self.stderr_bytes.load(Ordering::Relaxed);
         tracing::debug!(
             captured_stderr_bytes = captured,
-            confirmed,
+            confirmed = stopped.is_ok(),
             "source extension shutdown"
         );
-        confirmed
+        stopped
+    }
+}
+
+struct WriteReady(Notify);
+
+impl Wake for WriteReady {
+    fn wake(self: Arc<Self>) {
+        self.0.notify_one();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.0.notify_one();
+    }
+}
+
+pub(super) async fn write_request(
+    stdin: &mut (impl AsyncWrite + Unpin),
+    bytes: &[u8],
+    approval: Option<&Approval>,
+    deadline: Instant,
+) -> Result<usize, Fault> {
+    let Some(approval) = approval else {
+        return stdin.write(bytes).await.map_err(|_| Fault::Crash);
+    };
+    let ready = Arc::new(WriteReady(Notify::new()));
+    let waker = Waker::from(ready.clone());
+    loop {
+        let approval = approval.clone();
+        let lock = tokio::task::spawn_blocking(move || approval.lock_current())
+            .await
+            .map_err(|_| {
+                Fault::Approval(SourceError::Unavailable(
+                    "could not check the source extension’s approval".into(),
+                ))
+            })?
+            .map_err(Fault::Approval)?
+            .ok_or(Fault::Retired)?;
+        if Instant::now() >= deadline {
+            return Err(Fault::Timeout);
+        }
+
+        // A single poll hands off only what stdin can accept now. Give up the
+        // approval lock before waiting for readiness or a response, and
+        // recheck it before handing off any more bytes.
+        let written = Pin::new(&mut *stdin).poll_write(&mut Context::from_waker(&waker), bytes);
+        drop(lock);
+        match written {
+            Poll::Ready(written) => return written.map_err(|_| Fault::Crash),
+            Poll::Pending => ready.0.notified().await,
+        }
     }
 }
 
@@ -483,7 +569,9 @@ async fn run_password_command(args: &[String]) -> Result<String, ()> {
         }
     })
     .await;
-    shutdown_child(&mut child).await;
+    if let Err(error) = shutdown_child(&mut child).await {
+        tracing::warn!(error_kind = error.kind(), %error, "could not confirm credential command shutdown");
+    }
     result.map_err(|_| ())??;
     if bytes.last() == Some(&b'\n') {
         bytes.pop();
@@ -494,16 +582,16 @@ async fn run_password_command(args: &[String]) -> Result<String, ()> {
     String::from_utf8(bytes).map_err(|_| ())
 }
 
-async fn shutdown_child(child: &mut OwnedChild) -> bool {
+async fn shutdown_child(child: &mut OwnedChild) -> Result<(), ShutdownError> {
     sleep(EOF_GRACE).await;
     #[cfg(unix)]
     if child.terminate().is_ok() {
         sleep(TERMINATE_GRACE).await;
     }
-    if let Err(error) = child.start_kill() {
-        tracing::warn!(%error, "could not terminate the source extension process tree");
+    let termination = child.start_kill().err();
+    match timeout(REAP_LIMIT, child.wait()).await {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(error)) => Err(ShutdownError::Reap(error)),
+        Err(_) => Err(termination.map_or(ShutdownError::ReapDeadline, ShutdownError::Terminate)),
     }
-    timeout(REAP_LIMIT, child.wait())
-        .await
-        .is_ok_and(|status| status.is_ok())
 }

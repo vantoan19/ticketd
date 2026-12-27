@@ -64,16 +64,15 @@ fn retirement_during_first_save(hold_page: &str, local_removal: bool) {
     package_for(&original, PROVIDER);
     package_for(&replacement, PROVIDER);
     package_for(&neighbor, NEIGHBOR);
-    let driver = replacement.join("driver.mjs");
-    let updated = std::fs::read_to_string(&driver)
-        .unwrap()
-        .replace(FIXTURE_NAME, REPLACEMENT_NAME)
-        .replace(
-            "\"retire_cooperative\"",
-            "\"replacement_retire_cooperative\"",
-        )
-        .replace("\"octo\"", "\"replacement-account\"");
-    std::fs::write(driver, updated).unwrap();
+    super::fixture_arguments(
+        &replacement,
+        serde_json::json!([
+            "driver.mjs",
+            "first-save-replacement",
+            REPLACEMENT_NAME,
+            "replacement-account"
+        ]),
+    );
     install_fixture(&registry, &original);
     install_fixture(&registry, &neighbor);
 

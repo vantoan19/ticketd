@@ -1329,7 +1329,7 @@ impl Workspace {
             Err(error) => (Err(error), false),
         };
         match result {
-            Ok(issue) => self.finish_created(&started, &provider_name, &issue, options),
+            Ok(issue) => self.finish_created(engine, &started, &provider_name, &issue, options),
             Err(error) if !sent || error.ruled_out_creation() => {
                 // If this write fails the attempt stays in flight, which is the
                 // safe direction: it blocks until it can be resolved.
@@ -1375,12 +1375,35 @@ impl Workspace {
     /// plan) and the attempt stays unresolved.
     fn finish_created(
         &mut self,
+        engine: &Engine,
         started: &Started,
         provider_name: &str,
         issue: &ExternalIssue,
         options: &PublishOptions,
     ) -> Result<PublishOutcome, Error> {
-        let linked = self.link_created(started, issue, options.now.as_deref());
+        let linked = {
+            let source = &started.source.saved;
+            let approvals = engine.lock_extension_approvals_for([source.provider.as_str()]);
+            match approvals.accept(&source.provider, Some(&source.id)) {
+                Ok(()) => self
+                    .link_created(started, issue, options.now.as_deref())
+                    .map_err(|error| format!(
+                        "{provider_name} created {} ({}), but ticketd could not record it: {error}.",
+                        issue.display, issue.url
+                    )),
+                Err(rejection) => {
+                    let reason = if matches!(rejection, super::extension::ApprovalRejection::Retired(_)) {
+                        "the source extension was removed or replaced".into()
+                    } else {
+                        rejection.error().to_string()
+                    };
+                    Err(format!(
+                        "{provider_name} created {}, but ticketd could not confirm the source extension’s approval ({reason}). Review the publication to attach the known issue.",
+                        issue.display
+                    ))
+                }
+            }
+        };
         let (code, message) = match linked {
             Ok(Linked::Done(attempt)) => {
                 let attempt = *attempt;
@@ -1409,13 +1432,7 @@ impl Workspace {
                     issue.display
                 ),
             ),
-            Err(error) => (
-                "local_persistence_failed",
-                format!(
-                    "{provider_name} created {} ({}), but ticketd could not record it: {error}.",
-                    issue.display, issue.url
-                ),
-            ),
+            Err(message) => ("local_persistence_failed", message),
         };
         // Keep what we learned: the created issue's identity, so resolving never
         // has to guess. A no-op when the attempt was settled elsewhere.

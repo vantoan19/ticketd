@@ -413,6 +413,7 @@ impl RefreshCoordinator {
             Some(&due),
             &|| self.clock.refresh_timestamp(),
             Some(&self.activity),
+            false,
         );
         self.feed_connections(&due, now, result).map(Run::Ran)
     }
@@ -460,6 +461,7 @@ impl RefreshCoordinator {
                 connection.map(|_| due.as_slice()),
                 &|| self.clock.refresh_timestamp(),
                 ticket.is_none().then_some(&self.activity),
+                true,
             );
             if ticket.is_none() {
                 self.feed_connections(&due, started_at, result)

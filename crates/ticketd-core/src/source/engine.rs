@@ -219,26 +219,19 @@ impl Engine {
 
     // Workspace save and refresh use the guard that belongs to the engine
     // which gathered the results, rather than acquiring a fresh engine.
-    pub(super) fn lock_extension_approvals(&self) -> Result<ExtensionApprovals<'_>, SourceError> {
-        ExtensionApprovals::lock(self.extension_approvals.as_deref())
+    pub(super) fn lock_extension_approval(
+        &self,
+        provider: &str,
+    ) -> Result<ExtensionApprovals<'_>, SourceError> {
+        self.lock_extension_approvals_for([provider])
+            .require(provider)
     }
 
     pub(super) fn lock_extension_approvals_for<'a>(
         &self,
         providers: impl IntoIterator<Item = &'a str>,
-    ) -> Result<ExtensionApprovals<'_>, SourceError> {
-        let approvals = self.extension_approvals.as_deref().filter(|approvals| {
-            providers
-                .into_iter()
-                .any(|provider| approvals.contains(provider))
-        });
-        ExtensionApprovals::lock(approvals)
-    }
-
-    pub(super) fn requires_extension_approval(&self, provider: &str) -> bool {
-        self.extension_approvals
-            .as_deref()
-            .is_some_and(|approvals| approvals.contains(provider))
+    ) -> ExtensionApprovals<'_> {
+        ExtensionApprovals::lock(self.extension_approvals.as_deref(), providers)
     }
 
     /// Adds a connector, refusing one that speaks another contract version or

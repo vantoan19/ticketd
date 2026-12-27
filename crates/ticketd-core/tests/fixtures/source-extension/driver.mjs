@@ -1,16 +1,34 @@
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, readFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { createInterface } from "node:readline";
 import { setTimeout as pause } from "node:timers/promises";
 
+async function fixtureConnection(port) {
+  const socket = createConnection(Number(port), "127.0.0.1");
+  await once(socket, "connect");
+  // The controller may close a held connection after canceling its request.
+  socket.on("error", () => {});
+  return socket;
+}
+
+async function waitForRelease(socket, signal) {
+  socket.setTimeout(30_000, () =>
+    socket.destroy(new Error("fixture release timed out")),
+  );
+  const released = once(socket, "end", { signal });
+  socket.write("ready");
+  try {
+    await released;
+  } finally {
+    socket.setTimeout(0);
+  }
+}
+
 if (process.argv[2] === "descendant") {
   process.on("SIGTERM", () => {});
-  const socket = createConnection(Number(process.argv[3]), "127.0.0.1");
-  await new Promise((resolve, reject) => {
-    socket.once("connect", resolve);
-    socket.once("error", reject);
-  });
+  const socket = await fixtureConnection(process.argv[3]);
   socket.write("ready");
   process.send?.("ready");
   // A broken test can keep this helper alive for at most six seconds.
@@ -46,9 +64,14 @@ const hangHelloMode = () =>
   hangHelloFlag && existsSync(hangHelloFlag)
     ? readFileSync(hangHelloFlag, "utf8").trim()
     : null;
+const handshakePortFile =
+  process.argv[2] === "hold-handshake" ? process.argv[3] : null;
+const holdingHandshake = () =>
+  handshakePortFile && existsSync(handshakePortFile);
+const replacement = process.argv[2] === "first-save-replacement";
 const description = {
   provider,
-  name: "Scripted source",
+  name: replacement ? process.argv[3] : "Scripted source",
   contract_version: 2,
   capabilities: ["discover", "fetch", "publish", "comments"],
   schema,
@@ -97,6 +120,16 @@ const retirementSockets = new Map();
 
 async function dispatch({ id, method, params }, signal) {
   if (method === "describe") {
+    if (holdingHandshake()) {
+      const socket = await fixtureConnection(
+        readFileSync(handshakePortFile, "utf8"),
+      );
+      try {
+        await waitForRelease(socket, signal);
+      } finally {
+        socket.end();
+      }
+    }
     const helloMode = hangHelloMode();
     if (helloMode) {
       await pause(
@@ -223,19 +256,27 @@ async function dispatch({ id, method, params }, signal) {
         "1",
         `${label} ${refreshing ? "updated" : "fixture"}`,
       );
-      if (refreshing) first.updated_at = "2026-02-02T00:00:00Z";
+      if (refreshing)
+        first.updated_at =
+          label === "B" ? "2026-02-03T00:00:00Z" : "2026-02-02T00:00:00Z";
       const issues =
         refreshing && label === "A" ? [first, issue("2", "A import")] : [first];
-      return { result: { issues, next_cursor: null, skipped: [] } };
+      const skipped =
+        refreshing && label !== "Z"
+          ? [
+              {
+                code: "forbidden",
+                class: "auth",
+                message: label + " warning",
+                partition: "o/hidden",
+              },
+            ]
+          : [];
+      return { result: { issues, next_cursor: null, skipped } };
     }
     if (method === "conversation") {
       if (refreshing && label === "Z") {
-        const socket = createConnection(Number(port), "127.0.0.1");
-        await new Promise((resolve, reject) => {
-          socket.once("end", resolve);
-          socket.once("error", reject);
-          socket.once("connect", () => socket.write("ready"));
-        });
+        await waitForRelease(await fixtureConnection(port));
       }
       return { result: { comments: [], events: [] } };
     }
@@ -243,11 +284,7 @@ async function dispatch({ id, method, params }, signal) {
   switch (method) {
     case "check_connection":
       if (mode === "lifetime") {
-        const socket = createConnection(Number(port), "127.0.0.1");
-        await new Promise((resolve, reject) => {
-          socket.once("connect", resolve);
-          socket.once("error", reject);
-        });
+        const socket = await fixtureConnection(port);
         lifetimeSockets.push(socket);
         socket.write("ready");
       }
@@ -259,7 +296,9 @@ async function dispatch({ id, method, params }, signal) {
               ? `${params.connection_id}:${process.pid}`
               : mode === "credential_account" && credential !== "private-first"
                 ? "another-account"
-                : "octo",
+                : replacement
+                  ? process.argv[4]
+                  : "octo",
             site: "fixture",
           },
           derived: {
@@ -279,20 +318,17 @@ async function dispatch({ id, method, params }, signal) {
         params.cursor === (holdPage === "final" ? "2" : null);
       if (
         holding &&
+        !replacement &&
+        (process.argv[2] !== "hold-discovery" || existsSync(process.argv[3])) &&
         (mode === "retire_cooperative" || mode === "retire_ignore")
       ) {
-        const socket = createConnection(Number(port), "127.0.0.1");
-        await new Promise((resolve, reject) => {
-          socket.once("connect", resolve);
-          socket.once("error", reject);
-        });
+        const socket = await fixtureConnection(port);
         retirementSockets.set(id, {
           socket,
           cooperative: mode === "retire_cooperative",
         });
         if (mode === "retire_ignore") process.on("SIGTERM", () => {});
-        socket.write("ready");
-        await pause(9_000, undefined, { signal });
+        await waitForRelease(socket, signal);
       }
       if (mode === "missing_creation") {
         return {
@@ -387,6 +423,15 @@ async function dispatch({ id, method, params }, signal) {
       };
     }
     case "publish":
+      if (mode === "hold-publication") {
+        const socket = await fixtureConnection(port);
+        try {
+          await waitForRelease(socket, signal);
+        } finally {
+          socket.end();
+        }
+        return { result: issue("33", params.request.title) };
+      }
       if (mode === "credential_account") {
         return credential === "private-first"
           ? { result: issue("33", params.request.title) }
@@ -469,7 +514,9 @@ for await (const line of lines) {
   }
   const mode = request.params.config?.mode;
   const cooperative =
-    (request.method === "describe" && hangHelloMode() === "cooperative") ||
+    (request.method === "describe" &&
+      (holdingHandshake() || hangHelloMode() === "cooperative")) ||
+    (request.method === "publish" && mode === "hold-publication") ||
     (request.method === "discover" &&
       ["cooperative", "retire_cooperative"].includes(mode));
   const unacked =

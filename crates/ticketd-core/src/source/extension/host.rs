@@ -21,16 +21,18 @@ use tokio::{
     runtime::{Builder, Handle},
     sync::{Mutex as AsyncMutex, OwnedMutexGuard, mpsc, oneshot, watch},
     task::JoinHandle,
-    time::{Instant, interval, sleep_until},
+    time::{Instant, interval, sleep_until, timeout},
 };
 
 use super::{
     super::contract::check_publication_deadline,
     CONTRACT_VERSION, Launch, RefreshControl, SourceError,
     logs::ExtensionLog,
-    process::{CallBudget, CallControl, EXIT_POLL, Exchange, Fault, LINE_LIMIT, Process},
+    process::{
+        CallBudget, CallControl, EXIT_POLL, Exchange, Fault, LINE_LIMIT, Process, ShutdownError,
+    },
     redaction::Redactions,
-    registry::Approval,
+    registry::{Approval, ApprovalStatus},
     wire::{Call, Description, JsonRpc, Request},
 };
 
@@ -50,6 +52,8 @@ pub(super) struct Limits {
     pub grace: Duration,
     pub idle: Duration,
     pub retire: Duration,
+    #[cfg(test)]
+    pub observe_approvals: bool,
 }
 
 impl Default for Limits {
@@ -63,6 +67,8 @@ impl Default for Limits {
             grace: Duration::from_secs(2),
             idle: Duration::from_secs(5 * 60),
             retire: RETIRE_LIMIT,
+            #[cfg(test)]
+            observe_approvals: true,
         }
     }
 }
@@ -102,8 +108,14 @@ struct State {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct ConnectionKey {
-    launch: Arc<Launch>,
+    program: SessionProgram,
     id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum SessionProgram {
+    Approved(Approval),
+    Unregistered(Arc<Launch>),
 }
 
 struct Runtime {
@@ -169,9 +181,7 @@ enum Message {
 
 struct Session {
     endpoint: Arc<Endpoint>,
-    approval: Option<Approval>,
     closing: watch::Sender<Close>,
-    stopped: watch::Receiver<Option<bool>>,
     running: Arc<AtomicBool>,
     task: Option<JoinHandle<()>>,
 }
@@ -183,10 +193,18 @@ pub(super) enum Close {
     Retired,
 }
 
+#[derive(Clone)]
+enum ExitConfirmation {
+    Pending,
+    Exited,
+    Unconfirmed(Arc<ShutdownError>),
+}
+
 struct Endpoint {
     serial: Arc<AsyncMutex<()>>,
     runtime: Handle,
     closing: watch::Receiver<Close>,
+    stopped: watch::Receiver<ExitConfirmation>,
     sender: mpsc::Sender<Message>,
     redactions: Redactions,
 }
@@ -265,22 +283,38 @@ impl Host {
         definition: &Definition,
         id: Option<&str>,
     ) -> Result<Arc<Endpoint>, SourceError> {
-        if let Some(approval) = &definition.approval {
-            approval.check()?;
-        }
+        let program = match &definition.approval {
+            Some(approval) => SessionProgram::Approved(approval.clone()),
+            None => SessionProgram::Unregistered(definition.launch.clone()),
+        };
         let key = ConnectionKey {
-            launch: definition.launch.clone(),
+            program,
             id: id.map(str::to_owned),
         };
+        if let Some(approval) = &definition.approval
+            && approval.status()? == ApprovalStatus::Retired
+        {
+            let endpoint = {
+                let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+                state.connections.get(&key).map(|session| {
+                    session.closing.send_replace(Close::Retired);
+                    session.endpoint.clone()
+                })
+            };
+            return Err(endpoint.map_or_else(
+                || approval.retired_error(),
+                |endpoint| self.retirement_result(&endpoint, approval),
+            ));
+        }
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         if state.stopped {
             return Err(SourceError::NotSent(
                 "the source extension host is shutting down".into(),
             ));
         }
-        state
-            .connections
-            .retain(|_, session| *session.stopped.borrow() != Some(true));
+        state.connections.retain(|_, session| {
+            !matches!(*session.endpoint.stopped.borrow(), ExitConfirmation::Exited)
+        });
         if let Some(session) = state.connections.get(&key) {
             return Ok(session.endpoint.clone());
         }
@@ -292,14 +326,12 @@ impl Host {
                         "could not start the source extension host: {error}"
                     ))
                 })?;
-                runtime
-                    .handle
-                    .spawn(monitor_approvals(Arc::downgrade(&self.state)));
+                self.start_approval_monitor(&runtime.handle);
                 state.runtime.insert(runtime)
             }
         };
         let (close, closing) = watch::channel(Close::Open);
-        let (exited, stopped) = watch::channel(None);
+        let (exited, stopped) = watch::channel(ExitConfirmation::Pending);
         let (sender, messages) = mpsc::channel(1);
         let redactions = Redactions::default();
         let log = self
@@ -314,22 +346,34 @@ impl Host {
         let task = runtime.handle.spawn({
             let id = key.id.clone();
             let limits = self.limits.clone();
-            let closing = closing.clone();
+            let close = close.clone();
             let redactions = redactions.clone();
             let running = running.clone();
+            let approval = definition.approval.clone();
             async move {
-                let confirmed =
-                    session(id, limits, closing, messages, redactions, log, &running).await;
-                if !confirmed {
-                    tracing::warn!("could not confirm source extension shutdown");
-                }
-                exited.send_replace(Some(confirmed));
+                session(
+                    SessionProcess {
+                        id,
+                        close,
+                        approval,
+                        running,
+                        exited,
+                        active: None,
+                        shutdown_failure: None,
+                    },
+                    limits,
+                    messages,
+                    redactions,
+                    log,
+                )
+                .await;
             }
         });
         let endpoint = Arc::new(Endpoint {
             serial: Arc::default(),
             runtime: runtime.handle.clone(),
             closing,
+            stopped,
             sender,
             redactions,
         });
@@ -337,14 +381,26 @@ impl Host {
             key,
             Session {
                 endpoint: endpoint.clone(),
-                approval: definition.approval.clone(),
                 closing: close,
-                stopped,
                 running,
                 task: Some(task),
             },
         );
         Ok(endpoint)
+    }
+
+    fn start_approval_monitor(&self, runtime: &Handle) {
+        // The receipt test exercises commit-time approval independently of polling.
+        #[cfg(test)]
+        if !self
+            .limits
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .observe_approvals
+        {
+            return;
+        }
+        runtime.spawn(monitor_approvals(Arc::downgrade(&self.state)));
     }
 
     pub(super) fn probe(
@@ -408,12 +464,19 @@ impl Host {
         let request = self.encode(call, deadline)?;
         let publishing = request.publishing;
         let endpoint = self.endpoint(definition, id)?;
-        let _serial = endpoint.acquire(refresh, deadline).map_err(|error| {
-            match (&definition.approval, *endpoint.closing.borrow()) {
-                (Some(approval), Close::Retired) => approval.retired_error(),
-                _ => error,
+        let explain_close = |fallback| {
+            let retired = *endpoint.closing.borrow() == Close::Retired;
+            if let Some(approval) = &definition.approval
+                && retired
+            {
+                self.retirement_result(&endpoint, approval)
+            } else {
+                fallback
             }
-        })?;
+        };
+        let _serial = endpoint
+            .acquire(refresh, deadline)
+            .map_err(&explain_close)?;
         if let Some(refresh) = refresh {
             refresh.check()?;
         }
@@ -428,23 +491,13 @@ impl Host {
                 refresh: refresh.cloned(),
                 reply,
             })
-            .map_err(
-                |_| match (&definition.approval, *endpoint.closing.borrow()) {
-                    (Some(approval), Close::Retired) => approval.retired_error(),
-                    _ => closed_error(),
-                },
-            )?;
+            .map_err(|_| explain_close(closed_error()))?;
         let value = result.recv().map_err(|_| {
-            match (&definition.approval, *endpoint.closing.borrow()) {
-                (Some(approval), Close::Retired) => {
-                    let error = approval.retired_error();
-                    if publishing {
-                        SourceError::PublicationUnconfirmed(Box::new(error))
-                    } else {
-                        error
-                    }
-                }
-                _ => disconnected(),
+            let error = explain_close(disconnected());
+            if publishing {
+                SourceError::PublicationUnconfirmed(Box::new(error))
+            } else {
+                error
             }
         })??;
         serde_json::from_value(value)
@@ -501,47 +554,62 @@ impl Host {
         observe_retirements(&self.state, false);
     }
 
-    pub(super) fn retire(&self, launch: &Launch) -> bool {
+    fn retire_limit(&self) -> Duration {
+        self.limits
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .retire
+    }
+
+    fn retirement_result(&self, endpoint: &Endpoint, approval: &Approval) -> SourceError {
+        match wait_for_exit_confirmation(
+            &endpoint.runtime,
+            vec![endpoint.stopped.clone()],
+            self.retire_limit(),
+        ) {
+            Ok(()) => approval.retired_error(),
+            Err(error) => approval.shutdown_error(&error),
+        }
+    }
+
+    pub(super) fn recorded_shutdown_error(
+        &self,
+        approval: &Approval,
+        id: Option<&str>,
+    ) -> Option<SourceError> {
+        let key = ConnectionKey {
+            program: SessionProgram::Approved(approval.clone()),
+            id: id.map(str::to_owned),
+        };
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        if let ExitConfirmation::Unconfirmed(error) =
+            &*state.connections.get(&key)?.endpoint.stopped.borrow()
+        {
+            return Some(approval.shutdown_error(error));
+        }
+        None
+    }
+
+    pub(super) fn retire(&self, approval: &Approval) -> Result<(), Arc<ShutdownError>> {
         let (runtime, retired) = {
             let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
             let mut runtime = None;
             let retired: Vec<_> = state
                 .connections
                 .iter()
-                .filter(|(key, _)| *key.launch == *launch)
+                .filter(|(key, _)| matches!(&key.program, SessionProgram::Approved(current) if current == approval))
                 .map(|(_, session)| {
                     session.closing.send_replace(Close::Retired);
                     runtime.get_or_insert_with(|| session.endpoint.runtime.clone());
-                    session.stopped.clone()
+                    session.endpoint.stopped.clone()
                 })
                 .collect();
             (runtime, retired)
         };
-        let Some(runtime) = runtime else {
-            return true;
-        };
-        if retired.iter().all(|session| session.borrow().is_some()) {
-            return retired
-                .iter()
-                .all(|session| *session.borrow() == Some(true));
+        match runtime {
+            Some(runtime) => wait_for_exit_confirmation(&runtime, retired, self.retire_limit()),
+            None => Ok(()),
         }
-        let (done, result) = blocking::sync_channel(1);
-        runtime.spawn(async move {
-            let mut confirmed = true;
-            for mut stopped in retired {
-                confirmed &= stopped
-                    .wait_for(Option::is_some)
-                    .await
-                    .is_ok_and(|value| *value == Some(true));
-            }
-            let _ = done.send(confirmed);
-        });
-        let limit = self
-            .limits
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .retire;
-        result.recv_timeout(limit).unwrap_or(false)
     }
 
     pub(super) fn shutdown(&self) {
@@ -601,19 +669,77 @@ impl Write for CappedFrame {
     }
 }
 
-async fn session(
+struct SessionProcess {
     id: Option<String>,
+    close: watch::Sender<Close>,
+    approval: Option<Approval>,
+    running: Arc<AtomicBool>,
+    exited: watch::Sender<ExitConfirmation>,
+    active: Option<Process>,
+    shutdown_failure: Option<Arc<ShutdownError>>,
+}
+
+impl SessionProcess {
+    async fn stop(&mut self, retire_limit: Duration) {
+        let Some(process) = self.active.take() else {
+            return;
+        };
+        if let Err(error) = timeout(retire_limit, process.shutdown())
+            .await
+            .unwrap_or(Err(ShutdownError::Deadline))
+        {
+            let explanation = self.approval.as_ref().and_then(|approval| {
+                (*self.close.borrow() == Close::Retired).then(|| approval.shutdown_error(&error))
+            });
+            tracing::warn!(
+                source_id = self.id.as_deref().unwrap_or_default(),
+                error_kind = error.kind(),
+                error = %error,
+                recovery = explanation.as_ref().map(tracing::field::display),
+                "could not confirm source extension shutdown"
+            );
+            self.shutdown_failure.get_or_insert_with(|| Arc::new(error));
+        } else {
+            self.running.store(false, Ordering::Relaxed);
+        }
+    }
+
+    fn report_exit(&self) {
+        let confirmation = self
+            .shutdown_failure
+            .as_ref()
+            .map_or(ExitConfirmation::Exited, |error| {
+                ExitConfirmation::Unconfirmed(error.clone())
+            });
+        self.exited.send_replace(confirmation);
+    }
+
+    async fn finish_retirement(&mut self, limit: Duration) -> Option<SourceError> {
+        let retired = *self.close.borrow() == Close::Retired;
+        if !retired {
+            return None;
+        }
+        self.stop(limit).await;
+        // The batch consuming this reply can now read the same outcome.
+        self.report_exit();
+        let approval = self.approval.as_ref()?;
+        Some(self.shutdown_failure.as_ref().map_or_else(
+            || approval.retired_error(),
+            |error| approval.shutdown_error(error),
+        ))
+    }
+}
+
+async fn session(
+    mut child: SessionProcess,
     limits: Arc<Mutex<Limits>>,
-    mut closing: watch::Receiver<Close>,
     mut messages: mpsc::Receiver<Message>,
     redactions: Redactions,
     log: Option<Arc<ExtensionLog>>,
-    running: &AtomicBool,
-) -> bool {
+) {
+    let mut closing = child.close.subscribe();
     let read_limits = || *limits.lock().unwrap_or_else(|error| error.into_inner());
     let diagnostics = SessionDiagnostics { redactions, log };
-    let mut active = None;
-    let mut confirmed = true;
     let mut idle_at = Instant::now() + read_limits().idle;
     let mut poll = interval(EXIT_POLL);
     poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -623,18 +749,18 @@ async fn session(
         tokio::select! {
             biased;
             _ = wait_for_close(&mut closing) => break,
-            fault = idle_stdout(&mut active), if active.is_some() => {
+            fault = idle_stdout(&mut child.active), if child.active.is_some() => {
                 if fault.counts_as_crash() {
                     record_crash(&mut crashes);
                 }
                 if matches!(fault, Fault::Framing(_)) {
                     tracing::debug!(
-                        source_id = id.as_deref().unwrap_or_default(),
+                        source_id = child.id.as_deref().unwrap_or_default(),
                         error_kind = SourceError::from(fault).code(),
                         "source extension closed after unexpected idle output"
                     );
                 }
-                confirmed &= stop(&mut active, running).await;
+                child.stop(read_limits().retire).await;
             }
             message = messages.recv() => match message {
                 Some(Message::Retry(reply)) => {
@@ -645,23 +771,31 @@ async fn session(
                 Some(Message::Call { definition, request, refresh, reply }) => {
                     let admission = tokio::select! {
                         biased;
-                        _ = wait_for_close(&mut closing) => Err(definition.approval.as_ref()
-                            .filter(|_| *closing.borrow() == Close::Retired)
-                            .map_or_else(closed_error, Approval::retired_error)),
-                        verified = verify_launch(&definition) => verified,
+                        _ = wait_for_close(&mut closing) => Err(Fault::Approval(closed_error())),
+                        verified = verify_launch(&definition, child.active.is_none()) => verified,
                     };
                     let admission = match admission {
                         Ok(admission) => admission,
-                        Err(error) => {
-                            confirmed &= stop(&mut active, running).await;
+                        Err(fault) => {
+                            if matches!(fault, Fault::Retired) {
+                                child.close.send_replace(Close::Retired);
+                            }
+                            child.stop(read_limits().retire).await;
+                            let error = child.finish_retirement(read_limits().retire).await
+                                .unwrap_or_else(|| fault.into());
+                            let error = if request.publishing && !error.ruled_out_creation() {
+                                SourceError::NotSent(error.to_string())
+                            } else {
+                                error
+                            };
                             let _ = reply.send(Err(error));
                             continue;
                         }
                     };
-                    if !confirmed {
-                        let _ = reply.send(Err(SourceError::NotSent(
-                            "ticketd could not confirm that the previous source extension process stopped. Quit and restart ticketd before retrying".into(),
-                        )));
+                    if let Some(error) = &child.shutdown_failure {
+                        let _ = reply.send(Err(SourceError::NotSent(format!(
+                            "ticketd could not confirm that the previous source extension process stopped ({error}). Quit and restart ticketd before retrying",
+                        ))));
                         continue;
                     }
                     if crashes.len() >= CRASH_LIMIT {
@@ -676,33 +810,40 @@ async fn session(
                         refresh: refresh.as_ref(),
                         closing: &mut closing,
                         deadline: request.deadline.map(Instant::from_std),
-                        source_id: id.as_deref(),
+                        source_id: child.id.as_deref(),
+                        approval: definition.approval.as_ref(),
+                        sent: false,
                     };
                     let session_limits = read_limits();
                     let result = serve(
-                        &mut active,
+                        &mut child.active,
                         &definition,
                         &request,
                         session_limits,
                         &mut control,
                         &diagnostics,
-                        (admission, running),
+                        (admission, &child.running),
                     ).await;
+                    let sent = control.sent;
                     let result = match result {
+                        Err(Fault::Retired) => {
+                            child.close.send_replace(Close::Retired);
+                            Err(Fault::Retired.into())
+                        }
                         Ok(CallOutcome::Completed(result)) => {
                             consecutive_timeouts = 0;
                             result
                         }
                         Ok(CallOutcome::NotSent(error)) => Err(error),
                         Ok(CallOutcome::InvalidHandshake(error)) => {
-                            confirmed &= stop(&mut active, running).await;
+                            child.stop(read_limits().retire).await;
                             Err(error)
                         }
                         Ok(CallOutcome::Canceled) => Err(Fault::Canceled.into()),
                         Ok(CallOutcome::TimedOut) => {
                             consecutive_timeouts += 1;
                             if consecutive_timeouts >= TIMEOUT_LIMIT {
-                                confirmed &= stop(&mut active, running).await;
+                                child.stop(read_limits().retire).await;
                             }
                             Err(Fault::Timeout.into())
                         }
@@ -713,38 +854,83 @@ async fn session(
                             if matches!(fault, Fault::Timeout) {
                                 consecutive_timeouts += 1;
                             }
-                            confirmed &= stop(&mut active, running).await;
+                            child.stop(read_limits().retire).await;
                             Err(fault.into())
                         }
                     };
                     idle_at = Instant::now() + session_limits.idle;
-                    let result = if *closing.borrow() == Close::Retired
-                        && let Some(approval) = &definition.approval
-                        && (!request.publishing || matches!(result, Err(SourceError::RefreshCanceled)))
+                    let result = if let Some(error) = child.finish_retirement(read_limits().retire).await
+                        && (!request.publishing
+                            || !sent
+                            || matches!(result, Err(SourceError::RefreshCanceled)))
                     {
-                        let error = approval.retired_error();
-                        if request.publishing {
-                            Err(SourceError::PublicationUnconfirmed(Box::new(error)))
+                        Err(if request.publishing && sent {
+                            SourceError::PublicationUnconfirmed(Box::new(error))
                         } else {
-                            Err(error)
-                        }
+                            error
+                        })
                     } else {
-                        result
+                        result.map_err(|error| {
+                            if request.publishing && !sent && !error.ruled_out_creation() {
+                                SourceError::NotSent(error.to_string())
+                            } else {
+                                error
+                            }
+                        })
                     };
                     let _ = reply.send(result);
                 }
                 None => break,
             },
-            _ = sleep_until(idle_at), if active.is_some() => confirmed &= stop(&mut active, running).await,
-            _ = poll.tick(), if active.is_some() => {
-                if active.as_mut().is_some_and(|process| process.child.try_wait().is_ok_and(|exit| exit.is_some())) {
+            _ = sleep_until(idle_at), if child.active.is_some() => child.stop(read_limits().retire).await,
+            _ = poll.tick(), if child.active.is_some() => {
+                if child.active.as_mut().is_some_and(|process| process.child.try_wait().is_ok_and(|exit| exit.is_some())) {
                     record_crash(&mut crashes);
-                    confirmed &= stop(&mut active, running).await;
+                    child.stop(read_limits().retire).await;
                 }
             }
         }
     }
-    confirmed & stop(&mut active, running).await
+    child.stop(read_limits().retire).await;
+    child.report_exit();
+}
+
+fn wait_for_exit_confirmation(
+    runtime: &Handle,
+    sessions: Vec<watch::Receiver<ExitConfirmation>>,
+    limit: Duration,
+) -> Result<(), Arc<ShutdownError>> {
+    if sessions
+        .iter()
+        .all(|session| matches!(*session.borrow(), ExitConfirmation::Exited))
+    {
+        return Ok(());
+    }
+    let (done, result) = blocking::sync_channel(1);
+    runtime.spawn(async move {
+        for mut stopped in sessions {
+            let confirmation = stopped
+                .wait_for(|state| !matches!(state, ExitConfirmation::Pending))
+                .await;
+            match confirmation.as_deref() {
+                Ok(ExitConfirmation::Exited) => (),
+                Ok(ExitConfirmation::Unconfirmed(error)) => {
+                    let _ = done.send(Err(error.clone()));
+                    return;
+                }
+                Ok(ExitConfirmation::Pending) | Err(_) => {
+                    let _ = done.send(Err(Arc::new(ShutdownError::HostStopped)));
+                    return;
+                }
+            }
+        }
+        let _ = done.send(Ok(()));
+    });
+    match result.recv_timeout(limit) {
+        Ok(confirmation) => confirmation,
+        Err(blocking::RecvTimeoutError::Timeout) => Err(Arc::new(ShutdownError::Deadline)),
+        Err(blocking::RecvTimeoutError::Disconnected) => Err(Arc::new(ShutdownError::HostStopped)),
+    }
 }
 
 async fn wait_for_close(closing: &mut watch::Receiver<Close>) {
@@ -768,21 +954,21 @@ fn observe_retirements(state: &Mutex<State>, running_only: bool) {
     {
         let state = state.lock().unwrap_or_else(|error| error.into_inner());
         for (key, session) in &state.connections {
-            if let Some(approval) = &session.approval
+            if let SessionProgram::Approved(approval) = &key.program
                 && *session.closing.borrow() == Close::Open
                 && (!running_only || session.running.load(Ordering::Relaxed))
             {
-                let (_, sessions) = approvals
-                    .entry(key.launch.clone())
-                    .or_insert_with(|| (approval.clone(), Vec::new()));
-                sessions.push(session.closing.clone());
+                approvals
+                    .entry(approval.clone())
+                    .or_insert_with(Vec::new)
+                    .push(session.closing.clone());
             }
         }
     }
-    for (approval, sessions) in approvals.into_values() {
+    for (approval, sessions) in approvals {
         // Inspect the record for the exact approval identified above. A
         // previously read catalog snapshot could mark a newer session stale.
-        if approval.check().is_err() {
+        if matches!(approval.status(), Ok(ApprovalStatus::Retired)) {
             for closing in sessions {
                 closing.send_if_modified(|current| {
                     if *current == Close::Open {
@@ -797,17 +983,28 @@ fn observe_retirements(state: &Mutex<State>, running_only: bool) {
     }
 }
 
-async fn verify_launch(definition: &Definition) -> Result<Option<File>, SourceError> {
+async fn verify_launch(definition: &Definition, cold: bool) -> Result<Option<File>, Fault> {
     if !definition.launch.is_installed() && definition.approval.is_none() {
         return Ok(None);
     }
     let definition = definition.clone();
     tokio::task::spawn_blocking(move || {
-        definition.launch.verify_trust()?;
-        definition.approval.as_ref().map(Approval::lock).transpose()
+        definition.launch.verify_trust().map_err(Fault::Approval)?;
+        match definition.approval {
+            Some(approval) if cold => approval
+                .lock_current()
+                .map_err(Fault::Approval)?
+                .map(Some)
+                .ok_or(Fault::Retired),
+            _ => Ok(None),
+        }
     })
     .await
-    .map_err(|_| SourceError::NotSent("could not verify the source extension".into()))?
+    .map_err(|_| {
+        Fault::Approval(SourceError::NotSent(
+            "could not verify the source extension".into(),
+        ))
+    })?
 }
 
 async fn idle_stdout(active: &mut Option<Process>) -> Fault {
@@ -829,14 +1026,6 @@ fn record_crash(crashes: &mut VecDeque<Instant>) {
         crashes.pop_front();
     }
     crashes.push_back(now);
-}
-
-async fn stop(active: &mut Option<Process>, running: &AtomicBool) -> bool {
-    running.store(false, Ordering::Relaxed);
-    match active.take() {
-        Some(process) => process.shutdown().await,
-        None => true,
-    }
 }
 
 struct SessionDiagnostics {
@@ -900,10 +1089,12 @@ async fn serve(
             serde_json::to_vec(&hello).map_err(|error| Fault::Protocol(error.to_string()))?;
         frame.push(b'\n');
         if let Some(process) = active.as_mut() {
-            let response = match process
+            let response = process
                 .exchange(hello.id, &frame, limits.budget(true), control)
-                .await?
-            {
+                .await;
+            // Sending describe says nothing about sending a later publication.
+            control.sent = false;
+            let response = match response? {
                 Exchange::Response(response) => response,
                 Exchange::Canceled => return Err(Fault::Canceled),
                 Exchange::TimedOut => return Err(Fault::Timeout),
@@ -919,26 +1110,6 @@ async fn serve(
             });
             if let Err(error) = checked {
                 return Ok(CallOutcome::InvalidHandshake(error));
-            }
-        }
-        if let Some(approval) = &definition.approval {
-            let checked = {
-                let approval = approval.clone();
-                let check = tokio::task::spawn_blocking(move || approval.check());
-                tokio::select! {
-                    biased;
-                    _ = wait_for_close(control.closing) => {
-                        return Ok(CallOutcome::NotSent(definition.approval.as_ref()
-                            .filter(|_| *control.closing.borrow() == Close::Retired)
-                            .map_or_else(closed_error, Approval::retired_error)));
-                    }
-                    checked = check => checked,
-                }
-            };
-            match checked {
-                Ok(Ok(())) => (),
-                Ok(Err(error)) => return Ok(CallOutcome::NotSent(error)),
-                Err(_) => return Ok(CallOutcome::NotSent(closed_error())),
             }
         }
     }
@@ -1077,10 +1248,12 @@ mod tests {
         let runtime = Runtime::start().unwrap();
         let (sender, _messages) = mpsc::channel(1);
         let (_close, closing) = watch::channel(Close::Open);
+        let (_exit, stopped) = watch::channel(ExitConfirmation::Pending);
         let endpoint = Endpoint {
             serial: Arc::default(),
             runtime: runtime.handle.clone(),
             closing,
+            stopped,
             sender,
             redactions: Redactions::default(),
         };
