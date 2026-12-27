@@ -6,10 +6,11 @@
 
 use std::collections::BTreeMap;
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::whiteboard_trash::writable;
 use crate::whiteboards::{Note, read_note};
 use crate::{Error, Workspace, write_scope};
 
@@ -89,6 +90,7 @@ impl Workspace {
     pub fn group_notes(&mut self, ids: &[String]) -> Result<Group, Error> {
         write_scope::run(&self.connection, |tx| {
             let notes = same_board(tx, ids)?;
+            writable(tx, &notes[0].board_id)?;
             let group = Group {
                 id: Uuid::new_v4().to_string(),
                 name: NEW_GROUP.to_owned(),
@@ -111,12 +113,22 @@ impl Workspace {
         if name.is_empty() {
             return Err(Error::EmptyTitle);
         }
-        write_scope::run(&self.connection, |tx| name_group(tx, board_id, id, name))
+        write_scope::run(&self.connection, |tx| {
+            writable(tx, board_id)?;
+            name_group(tx, board_id, id, name)
+        })
     }
 
     /// Draw the connector from one note to another on its board, or take it off.
     pub fn connect_notes(&mut self, from: &str, to: &str, connected: bool) -> Result<(), Error> {
         write_scope::run(&self.connection, |tx| {
+            let board: String = tx
+                .query_row("SELECT board_id FROM notes WHERE id = ?1", [from], |row| {
+                    row.get(0)
+                })
+                .optional()?
+                .ok_or_else(|| Error::NoteNotFound(from.to_owned()))?;
+            writable(tx, &board)?;
             if connected {
                 if from == to {
                     return Err(Error::NotesNotOnOneBoard);

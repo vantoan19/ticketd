@@ -38,7 +38,11 @@ export function WhiteboardRoutes({
       }),
   );
   const trash = useTrash({ undo, onBoard });
-  const inTrash = useRead(trashRead, null).value;
+  const bin = useRead(trashRead, null);
+  const inTrash = bin.value;
+  // Until Trash is read, a named board may be one to read and not to edit.
+  const unknown =
+    board !== null && board !== SCRATCHPAD_BOARD_ID && !inTrash && !bin.failure;
   const gone = inTrash?.find((item) => !item.note && item.board.id === board);
   const [restored, setRestored] = useState<{ board: string; view: View }>();
   // A note asked for before Trash was opened is not asked for again.
@@ -70,7 +74,7 @@ export function WhiteboardRoutes({
             void trash.restoreBoard(gone.board);
           }}
         />
-      ) : (
+      ) : unknown ? null : (
         <Page
           {...props}
           target={target?.key === spent ? undefined : target}

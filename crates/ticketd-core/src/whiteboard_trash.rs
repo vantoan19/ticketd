@@ -146,7 +146,9 @@ impl Workspace {
             let changed = tx.execute(
                 &format!(
                     "UPDATE boards SET trashed = ?2,
-                         trashed_at = CASE WHEN ?2 THEN COALESCE(trashed_at, {NOW}) END
+                         -- A merge can leave a restored board its old time.
+                         trashed_at = CASE WHEN ?2
+                             THEN COALESCE(CASE WHEN trashed THEN trashed_at END, {NOW}) END
                      WHERE id = ?1"
                 ),
                 params![id, trashed],

@@ -9,7 +9,7 @@ import {
   type Board,
   type Note,
 } from "./api";
-import type { useUndo } from "./use-undo";
+import type { Step, useUndo } from "./use-undo";
 
 /** Moving notes and boards to Trash and back: each is a step to undo. */
 export function useTrash({
@@ -33,8 +33,11 @@ export function useTrash({
       });
     }
   };
-  const offerUndo = (message: string) =>
-    statusLine.show({ message, undo: () => undo.undo() });
+  /** Puts the step on a board's stack and offers to take back that one. */
+  const announce = (message: string, step: Step, boardId: string) => {
+    undo.did(step, boardId);
+    statusLine.show({ message, undo: () => undo.takeBack(step, boardId) });
+  };
   const restored = (message: string, open?: () => void) =>
     statusLine.show({
       message,
@@ -44,9 +47,10 @@ export function useTrash({
     notes: (ids: readonly string[], boardId: string) =>
       run("move that to Trash", async () => {
         await whiteboardApi.setNotesTrashed([...ids], true);
-        undo.did({ kind: "trash", noteIds: [...ids], trashed: true }, boardId);
-        offerUndo(
+        announce(
           `Moved ${ids.length > 1 ? `${ids.length} notes` : "the note"} to Trash`,
+          { kind: "trash", noteIds: [...ids], trashed: true },
+          boardId,
         );
         await wrote();
       }),
@@ -54,18 +58,18 @@ export function useTrash({
     board: async (id: string, name: string) => {
       const trash = () =>
         run("move the board to Trash", async () => {
+          await whiteboardApi.setBoardTrashed(id, true);
           // Closed one by one, so + can bring the Chats back.
           const store = tabs.registry.forOwner({ kind: "board", id });
           store.closeToRight(null);
           store.setPanelOpen(false);
-          await whiteboardApi.setBoardTrashed(id, true);
+          onBoard(null);
           // Undone from the gallery, where this leaves the person.
-          undo.did(
+          announce(
+            `Moved ${name} to Trash`,
             { kind: "trash-board", boardId: id, trashed: true },
             SCRATCHPAD_BOARD_ID,
           );
-          onBoard(null);
-          offerUndo(`Moved ${name} to Trash`);
           await wrote();
         });
       await run("move the board to Trash", async () => {

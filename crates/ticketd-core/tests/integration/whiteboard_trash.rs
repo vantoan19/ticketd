@@ -159,6 +159,50 @@ fn a_trashed_note_leaves_no_connector_or_group_and_gets_them_back() {
 }
 
 #[test]
+fn a_board_in_trash_cannot_be_arranged() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = workspace(&directory);
+    let board = workspace.create_board("Spring").unwrap();
+    let first = add(&mut workspace, &board.id, "First");
+    let second = add(&mut workspace, &board.id, "Second");
+    let group = workspace
+        .group_notes(std::slice::from_ref(&first.id))
+        .unwrap();
+    workspace.set_board_trashed(&board.id, true).unwrap();
+    let refused = |result: Result<(), Error>| {
+        assert!(matches!(result, Err(Error::BoardNotFound(_))));
+    };
+
+    refused(
+        workspace
+            .group_notes(std::slice::from_ref(&second.id))
+            .map(drop),
+    );
+    refused(workspace.rename_group(&board.id, &group.id, "Later"));
+    refused(workspace.connect_notes(&first.id, &second.id, true));
+    refused(workspace.connect_notes(&first.id, &second.id, false));
+}
+
+#[test]
+fn trashing_a_board_again_takes_the_new_time() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = workspace(&directory);
+    let board = workspace.create_board("Spring").unwrap();
+    // As a sync merge can leave a restored board.
+    rusqlite::Connection::open(directory.path().join("workspace.sqlite"))
+        .unwrap()
+        .execute(
+            "UPDATE boards SET trashed_at = '2000-01-01T00:00:00.000Z' WHERE id = ?1",
+            [&board.id],
+        )
+        .unwrap();
+
+    workspace.set_board_trashed(&board.id, true).unwrap();
+    let at = workspace.whiteboard_trash().unwrap()[0].trashed_at.clone();
+    assert!(at.as_str() > "2001", "{at}");
+}
+
+#[test]
 fn taking_a_note_back_is_not_trash() {
     let directory = tempfile::tempdir().unwrap();
     let mut workspace = workspace(&directory);

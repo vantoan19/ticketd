@@ -571,9 +571,9 @@ const BOARD: &[Field] = &[
     ("name", Type::Name, true),
     ("created_at", Type::Time, true),
     ("trashed", Type::Flag, false),
-    ("trashed_at", Type::Time, false),
     // Each `<id> <name>`.
     ("groups", Type::Texts, false),
+    ("trashed_at", Type::Time, false),
 ];
 /// The text after the header is the note's Markdown. `board`, `x` and `y` place it.
 const NOTE: &[Field] = &[
@@ -592,10 +592,10 @@ const NOTE: &[Field] = &[
     // The tickets and Documents made from the note.
     ("tickets", Type::Ids, false),
     ("documents", Type::Ids, false),
-    ("trashed_at", Type::Time, false),
     // The group the note is in, and the notes it points at.
     ("group", Type::Id, false),
     ("connects", Type::Ids, false),
+    ("trashed_at", Type::Time, false),
 ];
 const PROJECT_ARCHIVE: &[Field] = &[("archived", Type::Flag, false)];
 const PROJECT_INSTRUCTIONS: &[Field] = &[(PROJECT_GUIDE_FIELD, Type::ProjectGuide, false)];

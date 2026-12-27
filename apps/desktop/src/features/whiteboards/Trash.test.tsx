@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { useState } from "react";
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -60,11 +66,14 @@ let notes: Note[];
 let trashedNotes: Set<string>;
 let boardTrashed: boolean;
 let calls: [string, Record<string, unknown>][];
+/** Holds back the read of Trash. */
+let trashSlow: boolean;
 beforeEach(() => {
   notes = [note("n1", "Wrap the bowls", 84), note("n2", "**Gift** box", 348)];
   trashedNotes = new Set();
   boardTrashed = false;
   calls = [];
+  trashSlow = false;
   mockWindows("main");
   mockIPC(
     (command, args) => {
@@ -91,6 +100,7 @@ beforeEach(() => {
         case "board_notes":
           return input["boardId"] === "spring" ? live : [];
         case "whiteboard_trash": {
+          if (trashSlow) return new Promise(() => {});
           const at = new Date().toISOString();
           const rows: Trashed[] = boardTrashed
             ? [
@@ -119,6 +129,14 @@ beforeEach(() => {
         case "set_board_trashed":
           boardTrashed = input["trashed"] as boolean;
           return null;
+        case "change_notes":
+          notes = notes.map((item) => ({
+            ...item,
+            ...(input["changes"] as Note[]).find(
+              (change) => change.id === item.id,
+            ),
+          }));
+          return notes;
         case "terminal_running_for_owner":
           return [];
         default:
@@ -208,4 +226,51 @@ it("opens a board in Trash read-only and restores it in place", async () => {
   await screen.findByText("Restored Spring collection");
   await screen.findByRole("toolbar", { name: "Canvas tools" });
   expect(screen.queryByRole("button", { name: "Open" })).toBeNull();
+});
+
+const undoInMessage = (user: ReturnType<typeof userEvent.setup>) =>
+  user.click(
+    within(
+      document.querySelector<HTMLElement>("[data-slot=status-line]")!,
+    ).getByRole("button", { name: "Undo" }),
+  );
+
+it("takes a board back out of Trash from the message of its own menu", async () => {
+  const user = userEvent.setup();
+  renderWithReads(<Page start="spring" />);
+  await screen.findByText("Wrap the bowls");
+  await user.click(screen.getByRole("button", { name: "Board actions" }));
+  await user.click(screen.getByRole("menuitem", { name: "Move to Trash" }));
+  await screen.findByText("Moved Spring collection to Trash");
+  await undoInMessage(user);
+  await screen.findByRole("button", { name: "Spring collection actions" });
+  expect(written("set_board_trashed")).toMatchObject([
+    { trashed: true },
+    { id: "spring", trashed: false },
+  ]);
+});
+
+it("undoes from the message the step it announced, not a later one", async () => {
+  const user = userEvent.setup();
+  renderWithReads(<Page start="spring" />);
+  fireEvent.contextMenu(await screen.findByText("Wrap the bowls"));
+  await user.click(screen.getByRole("menuitem", { name: "Move to Trash" }));
+  await screen.findByText("Moved the note to Trash");
+  await waitFor(() => expect(screen.queryByText("Wrap the bowls")).toBeNull());
+  await user.keyboard("{Meta>}a{/Meta}{ArrowRight}");
+  await waitFor(() => expect(written("change_notes")).toHaveLength(1));
+  await undoInMessage(user);
+  await screen.findByText("Wrap the bowls");
+  expect(written("set_notes_trashed")).toMatchObject([
+    { trashed: true },
+    { ids: ["n1"], trashed: false },
+  ]);
+  expect(written("change_notes")).toHaveLength(1);
+});
+
+it("draws nothing to edit until Trash is known", async () => {
+  trashSlow = true;
+  renderWithReads(<Page start="spring" />);
+  await waitFor(() => expect(written("whiteboard_trash")).toHaveLength(1));
+  expect(screen.queryByRole("toolbar", { name: "Canvas tools" })).toBeNull();
 });

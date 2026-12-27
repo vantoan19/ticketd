@@ -131,7 +131,7 @@ fn duplicate_notes(ids: Vec<String>, request_id: String) -> Result<Vec<Note>, Br
 
 #[tauri::command]
 fn whiteboard_trash() -> Result<Vec<Trashed>, BridgeFailure> {
-    open_workspace().and_then(|w| w.whiteboard_trash())
+    Ok(open_workspace()?.whiteboard_trash()?)
 }
 
 #[tauri::command]
