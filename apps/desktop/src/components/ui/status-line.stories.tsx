@@ -74,7 +74,7 @@ export const Undo: Story = {
 };
 export const Retry: Story = { args: { fail: true } };
 
-function RecoveryReport() {
+function RecoveryReport({ background = false }: { background?: boolean }) {
   const line = useStatusLine();
   return (
     <Button
@@ -84,13 +84,15 @@ function RecoveryReport() {
         line.show({
           tone: "error",
           wrap: true,
-          message:
-            "Source replaced. Connections and Tickets kept. Quit and restart ticketd. The old program may still be running.",
+          whenIdle: background,
+          message: background
+            ? "Quit and restart ticketd. The source program may still be running."
+            : "Source replaced. Connections and Tickets kept. Quit and restart ticketd. The old program may still be running.",
           details: "Synthetic shutdown deadline elapsed",
         })
       }
     >
-      Show recovery
+      {background ? "Warn in background" : "Show recovery"}
     </Button>
   );
 }
@@ -99,9 +101,20 @@ export const Recovery: Story = {
   render: () => (
     <div className="relative min-h-40 w-xs max-w-full">
       <StatusLineRegion inside>
-        <RecoveryReport />
+        <div className="flex flex-wrap gap-2">
+          <RecoveryReport />
+          <RecoveryReport background />
+        </div>
       </StatusLineRegion>
     </div>
   ),
+  parameters: {
+    docs: {
+      description: {
+        story:
+          "Choose Show recovery, then Warn in background. The first message and its Details stay available until you dismiss it. The background warning then appears once.",
+      },
+    },
+  },
   tags: ["canonical", "manifest", "intent-recovery", "intent-details"],
 };

@@ -45,8 +45,9 @@ export function StatusLineBoundary({ children }: { children: ReactNode }) {
  * The pane's status line: the one transient surface (DESIGN.md section 12).
  * Wrap a pane's content in a region; the line floats 8px above the bottom
  * edge of the region's parent element, centred, 40px tall, at most 480px
- * wide. One message at a time, the newest replaces the last; 4s, 10s with
- * Undo, failures until dismissed; hover or focus pauses the clock.
+ * wide. The newest foreground message replaces the last. One background
+ * warning can wait until the foreground clears. Outcomes last 4s, 10s with
+ * Undo, failures until dismissed. Hover or focus pauses the clock.
  */
 export function StatusLineRegion({
   children,
