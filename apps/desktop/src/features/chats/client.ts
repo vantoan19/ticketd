@@ -1637,6 +1637,7 @@ export const sharedNotesSchema = z.object({
   ),
 });
 export type ChatSharedNotes = z.infer<typeof sharedNotesSchema>;
+export type SharedNote = ChatSharedNotes["notes"][number];
 
 export interface ChatClient {
   overview(): Promise<ChatOverview>;
@@ -1736,6 +1737,8 @@ export interface ChatClient {
     message: string;
     links?: LinkRef[];
     source_attachment_ids?: string[];
+    /** The Whiteboard notes that go with the message. */
+    notes?: string[];
     attachments?: ChatAttachmentInput[];
     model?: string;
     effort?: string;

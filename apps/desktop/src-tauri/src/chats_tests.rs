@@ -11123,6 +11123,7 @@ async fn branch_from_message_copies_setup_links_and_attachments_without_copying_
             links: Vec::new(),
             source_attachment_ids: vec![kept_att_id.clone()],
             attachments: Vec::new(),
+            notes: Vec::new(),
             model: None,
             effort: Some("high".into()),
             permission: None,
@@ -11149,6 +11150,7 @@ async fn branch_from_message_copies_setup_links_and_attachments_without_copying_
             links: Vec::new(),
             source_attachment_ids: vec![kept_att_id],
             attachments: Vec::new(),
+            notes: Vec::new(),
             model: None,
             effort: Some("high".into()),
             permission: None,
@@ -11232,6 +11234,7 @@ async fn branch_from_message_copies_setup_links_and_attachments_without_copying_
             links: Vec::new(),
             source_attachment_ids: Vec::new(),
             attachments: Vec::new(),
+            notes: Vec::new(),
             model: None,
             effort: None,
             permission: None,
@@ -11282,6 +11285,7 @@ async fn an_agent_on_another_app_answers_in_one_new_chat_that_continues_this_one
         links: Vec::new(),
         attachments: Vec::new(),
         excluded: Vec::new(),
+        notes: Vec::new(),
     };
 
     let created = f.chats.continue_with(send.clone()).await.unwrap();

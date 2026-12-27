@@ -2215,7 +2215,8 @@
   --surface: var(--background);
   background: var(--popover);
 }
-.ui-dialog:has(.document-main)
+/* A Document filled from a note keeps the design's lighter lines. */
+.ui-dialog:has(.document-main):not(:has(.seeded-title))
   :is([data-slot="dialog-shell-header"], .dialog-shell-footer) {
   --group-hairline: var(--border);
   --hairline: var(--border);
@@ -2349,6 +2350,46 @@
 .ui-dialog[data-surface="capture"] .document-main {
   min-height: 148px;
   gap: 8px;
+}
+/* A Document filled from a note: the design's writing height, and room for the
+   title's focus mark, which the clipping column would otherwise cut. */
+.ui-dialog[data-surface="capture"] .document-main:has(.seeded-title) {
+  min-height: 156px;
+  gap: 8px;
+  margin-left: -10px;
+  padding-left: 10px;
+}
+/* The rest of that window, as the design draws it. */
+.ui-dialog[data-surface="capture"]
+  .seeded-title:has(#document-title:focus-visible)::before {
+  inset-block: 2px;
+  border-radius: var(--radius-pill);
+}
+.ui-dialog[data-surface="capture"] .seeded-title .ui-input {
+  border-radius: 0;
+}
+.ui-dialog[data-surface="capture"]:has(.seeded-title) .dialog-shell-form {
+  background: var(--card);
+}
+.ui-dialog[data-surface="capture"]:has(.seeded-title)
+  .dialog-shell-compact-actions {
+  right: 10px;
+}
+.ui-dialog[data-surface="capture"]:has(.seeded-title)
+  :is([data-slot="dialog-title-icon"], .dialog-shell-compact-actions svg) {
+  color: var(--icon-foreground);
+}
+.ui-dialog[data-surface="capture"]:has(.seeded-title) .document-status {
+  margin-right: 6px;
+}
+.ui-dialog[data-surface="capture"]:has(.seeded-title) .dialog-shell-footer {
+  padding-block: 0;
+}
+.ui-dialog[data-surface="capture"]:has(.seeded-title) .dialog-shell-footer kbd {
+  height: 20px;
+  padding-inline: 5px;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 .ui-dialog[data-surface="capture"] .ui-input[data-variant="capture-title"] {
   height: 32px;

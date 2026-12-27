@@ -1376,6 +1376,10 @@ function Conversation({
       picks: {},
       error: null,
     });
+    void client.sharedNotes?.(id).then((all) => {
+      const shared = all.find((each) => each.message_id === item.id);
+      if (shared) branchDraft.hold(shared.notes);
+    });
     requestAnimationFrame(() => {
       const box = messageBox.current;
       box?.focus();
@@ -1614,10 +1618,9 @@ function Conversation({
             payload && {
               ...payload,
               excluded,
-              notes: (await client.sharedNotes?.(id))
-                ?.find((shared) => shared.message_id === queuedId)
-                ?.notes.filter((note) => !note.gone)
-                .map((note) => note.note_id),
+              held: (await client.sharedNotes?.(id))?.find(
+                (shared) => shared.message_id === queuedId,
+              )?.notes,
               // A removed Agent stays named, so the edit cannot go elsewhere.
               recipient: original
                 ? (choice ?? { ...original, handle: "" })
@@ -1897,12 +1900,13 @@ function Conversation({
     if (!draft.belongsToWorkspace()) return "keep_draft";
     // The Chat exists but holds no message: the words wait in its composer.
     if (created.send_error) {
-      await draftOf(client, created.chat_id).recover({
+      const recovered = draftOf(client, created.chat_id);
+      await recovered.recover({
         text: input.message,
         attachments,
         excluded,
-        notes: input.notes,
       });
+      recovered.addNotes(input.notes);
       arrivals.set(
         created.chat_id,
         `Your message wasn’t sent. ${sentence(created.send_error)} It’s in the box below.`,
@@ -1992,6 +1996,7 @@ function Conversation({
   ): Promise<SaveResult> => {
     if (!editingBranch || !client.branchFromMessage) return "keep_draft";
     const activeBranch = editingBranch;
+    const { notes } = activeBranch.draft.snapshot();
     setEditingBranch((current) =>
       current && current.attemptId === activeBranch.attemptId
         ? { ...current, error: null }
@@ -2003,6 +2008,7 @@ function Conversation({
         source_chat_id: id,
         message_id: activeBranch.messageId,
         message: text,
+        ...(notes.length > 0 && { notes }),
         ...(linksToSend.length > 0 && { links: linksToSend }),
         ...(activeBranch.keptAttachments.length > 0 && {
           source_attachment_ids: activeBranch.keptAttachments.map(
@@ -2035,10 +2041,12 @@ function Conversation({
         const sentenceText = failure.sentence
           ? `${failure.sentence} Your message is in the box below.${keptNote}`
           : `Your message wasn’t sent, so it’s in the box below.${keptNote}`;
-        await draftOf(client, created.chat_id).recover({
+        const recovered = draftOf(client, created.chat_id);
+        await recovered.recover({
           text,
           attachments: attachmentsToSend ?? [],
         });
+        recovered.addNotes(notes);
         if (!draft.belongsToWorkspace()) return "keep_draft";
         arrivalFailures.set(created.chat_id, {
           ...failure,
