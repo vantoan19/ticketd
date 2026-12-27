@@ -2,6 +2,7 @@ import { useContext, useEffect, useState } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { BoardChatContext } from "@/features/chats/board-chat";
+import { WhiteboardNavigation } from "@/features/documents/navigation";
 import { ChevronDown, ChevronRight, X } from "@/lib/icons";
 import type { ChatSharedNotes, SharedNote } from "@/features/chats/client";
 import { boardsRead, noteRead } from "@/features/whiteboards/api";
@@ -35,6 +36,7 @@ function TrayNote({
 }) {
   const note = useRead(noteRead, id);
   const beside = useContext(BoardChatContext);
+  const openBoard = useContext(WhiteboardNavigation);
   const boards = useRead(boardsRead, null);
   // Any other failure is passing: the note stays in the message.
   const gone = Boolean(
@@ -61,7 +63,7 @@ function TrayNote({
         <button
           type="button"
           className="chat-notes-text"
-          onClick={() => beside.show(id)}
+          onClick={() => openBoard?.({ note: id })}
         >
           {firstLine(shown.body)}
         </button>
@@ -113,6 +115,7 @@ export function ComposerNotes({
 export function SentNotes({ notes }: { notes: ChatSharedNotes["notes"] }) {
   const [open, setOpen] = useState(false);
   const beside = useContext(BoardChatContext);
+  const openBoard = useContext(WhiteboardNavigation);
   return (
     <>
       <button
@@ -136,7 +139,7 @@ export function SentNotes({ notes }: { notes: ChatSharedNotes["notes"] }) {
                   {beside && (
                     <button
                       type="button"
-                      onClick={() => beside.show(note.note_id)}
+                      onClick={() => openBoard?.({ note: note.note_id })}
                     >
                       Show note
                     </button>

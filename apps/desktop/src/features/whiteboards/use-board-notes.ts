@@ -153,7 +153,7 @@ export function useBoardNotes({
         undefined,
         copyOf,
       );
-      undo.did({ kind: "add", noteIds: [note.id] }, boardId);
+      undo.did({ kind: "add", notes: [note] }, boardId);
       await wrote();
       return note;
     } catch (error) {
@@ -165,10 +165,7 @@ export function useBoardNotes({
   const duplicate = async (ids: string[]) => {
     try {
       const copies = await whiteboardApi.duplicate(ids);
-      undo.did(
-        { kind: "add", noteIds: copies.map((note) => note.id) },
-        copies[0]?.board_id,
-      );
+      undo.did({ kind: "add", notes: copies }, copies[0]?.board_id);
       await wrote();
       return copies;
     } catch (error) {

@@ -226,6 +226,16 @@ it("opens a board in Trash read-only and restores it in place", async () => {
   await user.keyboard("{Meta>}a{/Meta}{Backspace}");
   expect(written("set_notes_trashed")).toEqual([]);
 
+  // The keys that only move the view still work.
+  const view = () =>
+    document.querySelector<HTMLElement>(".react-flow__viewport")!.style
+      .transform;
+  for (const keys of ["{ArrowRight}", "+", "-", "0"]) {
+    const before = view();
+    await user.keyboard(keys);
+    await waitFor(() => expect(view()).not.toBe(before));
+  }
+
   // It can still be filtered by tag.
   await user.click(screen.getByRole("button", { name: "Filter by tag" }));
   await user.click(

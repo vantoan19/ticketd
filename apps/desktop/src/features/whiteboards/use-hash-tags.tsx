@@ -266,8 +266,21 @@ export function useEditorHash(
     },
     before,
   );
+  // A shortcut's letter types nothing, even when it is let go after ⌘ or Ctrl.
+  const chord = useRef(false);
   return {
     ...hash,
+    keyDown(event: React.KeyboardEvent) {
+      // AltGr reads as Ctrl+Alt, and does type.
+      chord.current = (event.ctrlKey || event.metaKey) && !event.altKey;
+      return hash.keyDown(event);
+    },
+    keyUp(event: React.KeyboardEvent) {
+      if (chord.current || event.ctrlKey || event.metaKey) return;
+      if (event.key.length !== 1 && event.key !== "Backspace") return;
+      const note = event.currentTarget.closest<HTMLElement>(".wb-note");
+      if (note) this.typedIn(note);
+    },
     /** After a key that types or deletes. */
     typedIn(note: HTMLElement) {
       hash.typed(editor.current?.before() ?? null, () => {

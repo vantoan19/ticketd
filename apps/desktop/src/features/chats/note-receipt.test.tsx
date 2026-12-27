@@ -109,6 +109,33 @@ it("puts the earlier text and its writer back, as a step to undo", async () => {
   });
 });
 
+it("offers Restore for a rewrite folded under N more", () => {
+  renderWithReads(
+    <ReceiptRow
+      changes={[changes[0]!, changes[0]!, changes[1]!]}
+      onMore={() => {}}
+    />,
+  );
+  expect(screen.getByRole("button", { name: "1 more" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Restore" })).toBeTruthy();
+});
+
+it("says when the Undo of a Restore fails", async () => {
+  let writes = 0;
+  mockIPC((command) => {
+    if (command === "show_note") return note();
+    if (command === "change_notes")
+      return writes++
+        ? Promise.reject({ code: "disk_full", message: "full" })
+        : [];
+    return null;
+  });
+  show();
+  await userEvent.click(screen.getByRole("button", { name: "Restore" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  expect((await screen.findByText(/undo that/)).textContent).toBeTruthy();
+});
+
 it("leaves newer text and says so", async () => {
   mockIPC((command, args) => {
     calls.push([command, (args ?? {}) as Record<string, unknown>]);

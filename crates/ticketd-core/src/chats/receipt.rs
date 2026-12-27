@@ -710,8 +710,10 @@ pub(super) fn read_changes(
         )?
         .collect::<Result<Vec<_>, _>>()?;
     let mut changes = changes;
-    changes.extend(note_changes(connection, chat_id, turn_id)?);
-    changes.truncate(CHAT_AGENT_CHANGES_LIMIT);
+    // Rewritten notes offer the only way back, so the limit never cuts them.
+    let notes = note_changes(connection, chat_id, turn_id)?;
+    changes.truncate(CHAT_AGENT_CHANGES_LIMIT.saturating_sub(notes.len()));
+    changes.extend(notes);
     Ok(changes)
 }
 

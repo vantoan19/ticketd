@@ -10,7 +10,9 @@ ticketd Chat the mark is added without it.
 
 ## Read
 
-- `ticketd board list` gives board IDs, names and note counts.
+- `ticketd board list` gives a page of `boards`: IDs, names and note counts.
+  `board trash-list` gives a page of `items`. Both say `total`, and when
+  `truncated` is true, `fetch` holds the command for the rest.
 - `ticketd board search "words"` finds boards by name and notes by their text on
   every board; `--tag TAG` filters, or searches by tag alone. Each note shows
   the matching line, not its whole text.

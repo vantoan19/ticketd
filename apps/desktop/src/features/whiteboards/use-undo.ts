@@ -9,7 +9,8 @@ import { setNoteLink } from "./note-links";
  * and its inverse in `apply`.
  */
 export type Step =
-  | { kind: "add"; noteIds: string[] }
+  /** With the text each had: Undo leaves a note that says something else now. */
+  | { kind: "add"; notes: readonly { id: string; body: string }[] }
   | { kind: "move"; moved: NoteMove }
   | { kind: "remove"; noteIds: string[] }
   | { kind: "link"; noteId: string; recordId: string }
@@ -59,8 +60,17 @@ async function apply(step: Step, undo: boolean) {
   // The ticket or Document stays; only the note's link to it goes or returns.
   if (step.kind === "link")
     return void (await setNoteLink(step.noteId, step.recordId, !undo));
-  for (const id of step.noteIds)
-    await whiteboardApi.setWithdrawn(id, (step.kind === "add") === undo);
+  if (step.kind === "remove") {
+    for (const id of step.noteIds) await whiteboardApi.setWithdrawn(id, !undo);
+    return;
+  }
+  // Every note that can go does; then the first refusal is told.
+  let refused: { error: unknown } | undefined;
+  for (const { id, body } of step.notes)
+    await whiteboardApi
+      .setWithdrawn(id, undo, undo ? body : undefined)
+      .catch((error: unknown) => (refused ??= { error }));
+  if (refused) throw refused.error;
 }
 
 type Stacks = { undo: Step[]; redo: Step[] };
@@ -68,7 +78,7 @@ type Stacks = { undo: Step[]; redo: Step[] };
 /** This window's undo and redo, board by board: only what the person did here. */
 export function useUndo(
   boardId: string,
-  done: (step: Step, from: "undo" | "redo") => void,
+  done: (step: Step, from: "undo" | "redo", ok: boolean) => void,
   failed: (error: unknown) => void,
 ) {
   const boards = useRef(new Map<string, Stacks>());
@@ -110,16 +120,14 @@ export function useUndo(
     try {
       await apply(step, from === "undo");
       settle(from === "undo" ? "redo" : "undo");
-      done(step, from);
+      done(step, from, true);
     } catch (error) {
       failed(error);
       // A step whose note changed or went can never apply: it must not stand in
       // front of the steps under it.
       const { kind } = toFailure(error);
-      if (kind === "conflict" || kind === "not_found") {
-        settle();
-        done(step, from);
-      }
+      if (kind === "conflict" || kind === "not_found") settle();
+      done(step, from, false);
     } finally {
       busy.current = false;
     }

@@ -3291,6 +3291,12 @@ impl Apply<'_> {
             }
             (SyncKind::Note, "body") => {
                 let body = value.unwrap_or("");
+                // Words from another desktop are no Chat's of this one.
+                c.execute(
+                    "UPDATE note_chat_origins SET current = 0
+                     WHERE note_id = ?1 AND (SELECT body FROM notes WHERE id = ?1) IS NOT ?2",
+                    params![id, body],
+                )?;
                 put(c, table, field, id, &body)?;
                 // A picture that has not arrived must not make the note unreadable.
                 crate::embedded_attachments::index_external(c, id, body)?;

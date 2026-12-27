@@ -297,9 +297,7 @@ test("Create ticket from selection seeds the body in the source project, with an
   expect(create).not.toHaveBeenCalled();
 });
 
-test("a ticket from a note starts filled in; Cancel creates nothing and Create links the note", async () => {
-  const create = vi.fn().mockResolvedValue("T-CK79");
-  const onLinked = vi.fn();
+function recordLinks() {
   const linked: unknown[] = [];
   answers.invoke.mockImplementation(async (command, args) => {
     if (command === "set_note_link") linked.push(args);
@@ -309,6 +307,13 @@ test("a ticket from a note starts filled in; Cancel creates nothing and Create l
     if (command === "draft_retentions") return [];
     return command === "draft_cutover_pending" ? false : null;
   });
+  return linked;
+}
+
+test("a ticket from a note starts filled in; Cancel creates nothing and Create links the note", async () => {
+  const create = vi.fn().mockResolvedValue("T-CK79");
+  const onLinked = vi.fn();
+  const linked = recordLinks();
   render(
     <Harness
       create={create}
@@ -353,6 +358,40 @@ test("a ticket from a note starts filled in; Cancel creates nothing and Create l
       linked: true,
     }),
   ]);
+});
+
+test("another note replaces an untouched draft and joins an edited one, with its link", async () => {
+  const seeds = ["a", "b", "c"].map((id, key) => ({
+    key: key + 1,
+    title: `Note ${id}`,
+    body: `Words ${id}`,
+    tags: [id],
+    project: null,
+    note: id,
+  }));
+  const linked = recordLinks();
+  const create = vi.fn().mockResolvedValue("T-CK79");
+  const page = render(<Harness create={create} seed={seeds[0]!} />);
+  const title = () => screen.getByRole("textbox", { name: "Title" });
+
+  // Nobody touched what "a" filled in: "b" takes its place.
+  page.rerender(<Harness create={create} seed={seeds[1]!} />);
+  expect(title()).toHaveProperty("value", "Note b");
+
+  fireEvent.change(title(), { target: { value: "Mine" } });
+  page.rerender(<Harness create={create} seed={seeds[2]!} />);
+  expect(title()).toHaveProperty("value", "Mine");
+  fireEvent.click(screen.getByRole("button", { name: "Create ticket" }));
+  await waitFor(() => expect(linked).toHaveLength(2));
+  expect(create.mock.calls[0]?.slice(0, 6)).toEqual([
+    "Mine",
+    "Words b\n\nNote c\n\nWords c",
+    "Todo",
+    null,
+    null,
+    ["b", "c"],
+  ]);
+  expect(linked).toMatchObject([{ noteId: "b" }, { noteId: "c" }]);
 });
 
 test("Ctrl+Enter in the title creates the ticket", async () => {

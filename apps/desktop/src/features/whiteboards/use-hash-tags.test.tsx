@@ -19,7 +19,9 @@ function Note() {
   return (
     <div
       data-testid="note"
+      className="wb-note"
       onKeyDown={hash.keyDown}
+      onKeyUp={(event) => hash.keyUp(event)}
       onInput={(event) => hash.typedIn(event.currentTarget)}
     >
       {hash.list}
@@ -51,6 +53,12 @@ it("removes nothing once the editor's caret has left the #word", () => {
   fireEvent.keyDown(note, { key: "Enter" });
   expect(remove).not.toHaveBeenCalled();
   expect(pick).not.toHaveBeenCalled();
+
+  // A paste, with Ctrl let go before V, opens no list.
+  before = "Kraft #pa";
+  fireEvent.keyDown(note, { key: "v", ctrlKey: true });
+  fireEvent.keyUp(note, { key: "v" });
+  expect(list()).toBeNull();
 
   type();
   fireEvent.keyDown(note, { key: "Enter" });

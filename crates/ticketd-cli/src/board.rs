@@ -319,6 +319,56 @@ fn page<T>(items: Vec<T>, page: &Page) -> Vec<T> {
         .collect()
 }
 
+/// One page of rows, and what it left out.
+#[derive(Serialize)]
+struct Listed<T> {
+    #[serde(flatten)]
+    rows: T,
+    total: usize,
+    offset: usize,
+    next_offset: Option<usize>,
+    truncated: bool,
+    fetch: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct BoardRows {
+    boards: Vec<BoardRow>,
+}
+
+#[derive(Serialize)]
+struct TrashRows {
+    items: Vec<TrashRow>,
+}
+
+fn listed<T, R>(
+    items: Vec<T>,
+    shown: &Page,
+    command: &str,
+    rows: impl FnOnce(Vec<T>) -> R,
+) -> Listed<R> {
+    let total = items.len();
+    let offset = shown.offset as usize;
+    let end = offset + shown.limit as usize;
+    let next_offset = (end < total).then_some(end);
+    Listed {
+        rows: rows(page(items, shown)),
+        total,
+        offset,
+        next_offset,
+        truncated: next_offset.is_some(),
+        fetch: next_offset
+            .map(|next| {
+                format!(
+                    "ticketd board {command} --offset {next} --limit {}",
+                    shown.limit
+                )
+            })
+            .into_iter()
+            .collect(),
+    }
+}
+
 fn list(workspace: &Workspace, shown: &Page) -> Result<String, Error> {
     let rows = workspace.read(|workspace| {
         workspace
@@ -335,7 +385,8 @@ fn list(workspace: &Workspace, shown: &Page) -> Result<String, Error> {
             })
             .collect::<Result<Vec<_>, Error>>()
     })?;
-    Ok(serde_json::to_string(&page(rows, shown))?)
+    let rows = listed(rows, shown, "list", |boards| BoardRows { boards });
+    Ok(serde_json::to_string(&rows)?)
 }
 
 /// Matches the way a page of a board does: what it holds, and what it left out.
@@ -521,7 +572,8 @@ fn trash_list(workspace: &Workspace, shown: &Page) -> Result<String, Failure> {
             trashed_at: item.trashed_at,
         })
         .collect();
-    Ok(serde_json::to_string(&page(rows, shown))?)
+    let rows = listed(rows, shown, "trash-list", |items| TrashRows { items });
+    Ok(serde_json::to_string(&rows)?)
 }
 
 fn apply(

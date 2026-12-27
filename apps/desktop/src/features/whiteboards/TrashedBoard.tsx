@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
-import { overlays } from "@/app/use-command-keys";
+import { overlays, typing } from "@/app/use-command-keys";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -17,6 +17,7 @@ import {
   estimatedHeight,
   revealView,
   zoomView,
+  ZOOM,
   type View,
 } from "./board-view";
 import { padSize } from "./pad-seat";
@@ -78,14 +79,31 @@ export function TrashedBoard({
       w: note.width,
       h: heights.get(note.id) ?? estimatedHeight(note),
     }));
+  const zoom = (z: number) => setView(zoomView(view, z, size));
+  const fit = () => setView(fitView(boxes(list), size));
   const onKey = useEffectEvent((event: KeyboardEvent) => {
     const from = event.target as HTMLElement;
     if (from.closest?.(`${overlays}, [data-tabs-panel]`)) return;
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
+    const mod = event.metaKey || event.ctrlKey;
+    // The keys that only move the view work here as on any board.
+    const onCanvas =
+      from === document.body || Boolean(from.closest?.(".wb-canvas"));
+    const still = mod || event.altKey;
+    const step = (event.shiftKey ? 32 : 8) * 6;
+    if (mod && event.key.toLowerCase() === "f") {
       event.preventDefault();
       setMarked(null);
       setFinding("");
     } else if (event.key === "Escape") setMarked(null);
+    else if (still || from.closest?.(typing)) return;
+    else if (event.key.startsWith("Arrow") && onCanvas) {
+      event.preventDefault();
+      const x = { ArrowLeft: -step, ArrowRight: step }[event.key] ?? 0;
+      const y = { ArrowUp: -step, ArrowDown: step }[event.key] ?? 0;
+      setView({ ...view, x: view.x - x, y: view.y - y });
+    } else if (event.key === "+" || event.key === "=") zoom(view.z * ZOOM.step);
+    else if (event.key === "-") zoom(view.z / ZOOM.step);
+    else if (event.key === "0") fit();
   });
   useEffect(() => {
     if (!active) return;
@@ -93,7 +111,6 @@ export function TrashedBoard({
     window.addEventListener("keydown", listen);
     return () => window.removeEventListener("keydown", listen);
   }, [active]);
-  const zoom = (z: number) => setView(zoomView(view, z, size));
   return (
     <div className="wb-trashed">
       <PaneHeader
@@ -190,12 +207,7 @@ export function TrashedBoard({
             Restore
           </Button>
         </div>
-        <ZoomBar
-          zoom={view.z}
-          slim={slim}
-          onZoom={zoom}
-          onFit={() => setView(fitView(boxes(list), size))}
-        />
+        <ZoomBar zoom={view.z} slim={slim} onZoom={zoom} onFit={fit} />
       </div>
     </div>
   );

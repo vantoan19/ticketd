@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { z } from "zod";
+import { NOTE_CAPTURED } from "@/features/whiteboards/api";
 import { defaultQuickCaptureClient } from "./client";
 
 const OpenDestinationSchema = z.discriminatedUnion("kind", [
@@ -50,6 +51,31 @@ export function useQuickCaptureBridge({
   useEffect(() => {
     void defaultQuickCaptureClient.setActiveProject(activeProjectId);
   }, [activeProjectId]);
+
+  // Scratchpad on screen brings a captured note into view.
+  useEffect(() => {
+    if (!("__TAURI_INTERNALS__" in window)) return;
+    let active = true;
+    let stop: (() => void) | undefined;
+    void import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen<unknown>("ticketd://note-captured", ({ payload }) => {
+          if (active && typeof payload === "string")
+            window.dispatchEvent(
+              new CustomEvent(NOTE_CAPTURED, { detail: payload }),
+            );
+        }),
+      )
+      .then((unlisten) => {
+        if (!active) unlisten();
+        else stop = unlisten;
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      stop?.();
+    };
+  }, []);
 
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;

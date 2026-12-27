@@ -44,7 +44,8 @@ type Draft = {
   requestId?: string | undefined;
   followCreated?: boolean | undefined;
   createMore?: boolean | undefined;
-  note?: string | undefined;
+  notes?: string[] | undefined;
+  filled?: string | undefined;
 };
 const draftSchema = z.object({
   title: z.string(),
@@ -58,9 +59,22 @@ const draftSchema = z.object({
   requestId: z.string().uuid().optional(),
   followCreated: z.boolean().optional(),
   createMore: z.boolean().optional(),
-  /** The note this ticket is made from. */
-  note: z.string().optional(),
+  /** The notes whose words it holds: the ticket links to each. */
+  notes: z.array(z.string()).optional(),
+  /** The draft as a note filled it in; the same still means untouched. */
+  filled: z.string().optional(),
 });
+
+const print = (draft: Draft) =>
+  JSON.stringify([
+    draft.title,
+    draft.body,
+    draft.tags,
+    draft.status,
+    draft.project,
+    draft.plan,
+    draft.blockers ?? [],
+  ]);
 type CreateTicketDialogProps = {
   open: boolean;
   /** The status a status group's Add action starts the ticket with. */
@@ -193,35 +207,47 @@ function RecoveredCreateTicketDialog({
     setSeeded(seed.key);
     const base = savedDraft ?? blankDraft();
     // A ticket already being submitted is not edited under its retry, and a
-    // draft already made from this note comes back as it was left.
-    if (!base.requestId && !(seed.note && base.note === seed.note)) {
-      const used = base.title.trim() || base.body.trim();
+    // draft holding this note comes back as it was left.
+    if (!base.requestId && !(seed.note && base.notes?.includes(seed.note))) {
+      // What another note filled in, and nobody touched, gives way.
+      const used =
+        (base.title.trim() || base.body.trim()) &&
+        !(seed.note && base.filled === print(base));
       const project = projects.find(
         (candidate) => candidate.id === seed.project && !candidate.archived,
       );
       setEditorGeneration((value) => value + 1);
-      setDraft({
-        ...(used
-          ? {
-              ...base,
-              body: [base.body.trimEnd(), seed.title, seed.body]
-                .filter(Boolean)
-                .join("\n\n"),
-            }
-          : {
-              ...base,
-              title: seed.title ?? base.title,
-              body: seed.body,
-              tags: seed.tags ?? base.tags,
-              // A note fills in the whole ticket: no Project or Plan of its own.
-              project: project?.id ?? (seed.note ? "" : base.project),
-              plan: seed.note ? "" : base.plan,
-              restored: false,
-            }),
-        ...(seed.note && { note: seed.note }),
-      });
+      if (used)
+        setDraft({
+          ...base,
+          body: [base.body.trimEnd(), seed.title, seed.body]
+            .filter(Boolean)
+            .join("\n\n"),
+          tags: [...new Set([...base.tags, ...(seed.tags ?? [])])],
+          ...(seed.note && { notes: [...(base.notes ?? []), seed.note] }),
+        });
+      else {
+        const next: Draft = {
+          ...base,
+          title: seed.title ?? base.title,
+          body: seed.body,
+          tags: seed.tags ?? base.tags,
+          // A note fills in the whole ticket: no Project or Plan of its own.
+          project: project?.id ?? (seed.note ? "" : base.project),
+          plan: seed.note ? "" : base.plan,
+          restored: false,
+          notes: seed.note ? [seed.note] : [],
+        };
+        setDraft({ ...next, filled: seed.note ? print(next) : undefined });
+      }
     }
   }
+  // Each note's own way to show the link, for a draft that holds several.
+  const onLinked = useRef(new Map<string, (reference: string) => void>());
+  useEffect(() => {
+    if (seed?.note && seed.onLinked)
+      onLinked.current.set(seed.note, seed.onLinked);
+  }, [seed]);
   useEffect(() => {
     if (!open) return;
     let active = true;
@@ -312,9 +338,9 @@ function RecoveredCreateTicketDialog({
           ...(submission.blockers?.length ? [submission.blockers] : []),
         );
         // Before the draft goes: a retry creates nothing new and links again.
-        if (submission.note) {
-          await setNoteLink(submission.note, reference, true);
-          if (seed?.note === submission.note) seed.onLinked?.(reference);
+        for (const note of submission.notes ?? []) {
+          await setNoteLink(note, reference, true);
+          onLinked.current.get(note)?.(reference);
         }
         submittedCreation = { reference, createMore };
         setCompletedCreation(submittedCreation);
@@ -492,7 +518,8 @@ function RecoveredCreateTicketDialog({
                 update({
                   title: "",
                   body: "",
-                  note: undefined,
+                  notes: [],
+                  filled: undefined,
                   restored: false,
                 });
                 setEditorGeneration((value) => value + 1);

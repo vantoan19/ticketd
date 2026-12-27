@@ -19,14 +19,12 @@ export function useBoardChat(
   const wrote = useWrote();
   const board = useMemo<BoardChat | null>(() => {
     if (!boardId) return null;
-    const show = (noteId: string | string[], kept = false) =>
-      void window.dispatchEvent(
-        new CustomEvent(SHOW_NOTE, { detail: { boardId, noteId, kept } }),
-      );
     const keep = async (text: string) => {
+      const words = text.trim();
       const note = await whiteboardApi.add(
         boardId,
-        text.trim(),
+        // A note starts with a capital, wherever in a sentence it was taken.
+        words.charAt(0).toUpperCase() + words.slice(1),
         { kind: "free", after: null, view_width: null },
         undefined,
         [],
@@ -35,11 +33,14 @@ export function useBoardChat(
           : undefined,
       );
       await wrote();
-      show(note.id, true);
+      window.dispatchEvent(
+        new CustomEvent(SHOW_NOTE, {
+          detail: { boardId, noteId: note.id, kept: note },
+        }),
+      );
     };
     return {
       boardId,
-      show: (noteId) => show(noteId),
       opened: (id) => {
         harness.current = id;
       },

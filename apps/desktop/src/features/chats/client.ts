@@ -1747,6 +1747,8 @@ export interface ChatClient {
     attachments?: ChatAttachmentInput[];
     /** Whiteboard notes that go with the first message. */
     notes?: string[];
+    /** The Whiteboard board the Chat is started beside. */
+    board?: string;
     /** New Chat's picks: option ids the harness offered. Unset keeps its own setting. */
     model?: string;
     effort?: string;

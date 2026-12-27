@@ -107,7 +107,7 @@ fn a_grouped_tag_is_not_offered_and_settings_counts_notes() {
             .note_usage_count
     };
     assert_eq!(count(&workspace), 1);
-    workspace.set_note_withdrawn(&note.id, true).unwrap();
+    workspace.set_note_withdrawn(&note.id, true, None).unwrap();
     assert_eq!(count(&workspace), 0);
 }
 
@@ -121,7 +121,7 @@ fn a_filter_lists_notes_with_every_tag_from_every_board() {
     tagged(&mut workspace, &spring.id, "Two", &["paper", "pricing"]);
     tagged(&mut workspace, &gone.id, "Three", &["paper"]);
     let taken = tagged(&mut workspace, &spring.id, "Four", &["paper"]);
-    workspace.set_note_withdrawn(&taken.id, true).unwrap();
+    workspace.set_note_withdrawn(&taken.id, true, None).unwrap();
     workspace.set_board_trashed(&gone.id, true).unwrap();
 
     let found = |workspace: &Workspace, tags: &[&str]| {

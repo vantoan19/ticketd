@@ -27,6 +27,9 @@ const ROW: i64 = 112;
 /// A named board's columns for what arrives without a place.
 const BOARD_COLUMNS: [i64; 4] = [84, 348, 612, 876];
 const WIDTHS: std::ops::RangeInclusive<i64> = 160..=560;
+/// How far a note can lie from the origin. Every desktop can read such a place
+/// from a sync file, and arranging around it never overflows.
+const REACH: i64 = 1_000_000;
 const COLORS: [&str; 6] = ["red", "orange", "yellow", "green", "teal", "purple"];
 /// What a board's card can show: the top left of the board, and the start of each text.
 const CARD_SPAN: (i64, i64) = (1100, 720);
@@ -137,20 +140,25 @@ pub(crate) const STORAGE: Storage = Storage {
             },
             tables: &[],
         },
-        // Who wrote a note that a person did not: its Harness, which syncs. The Chat
-        // it came from stays on this device, as Chats do.
+        // Who wrote a note that a person did not: its Harness, which syncs. The Chats
+        // that wrote it stay on this device, as Chats do.
         Migration {
             id: "whiteboards.author",
             requires: &["whiteboards.create"],
             apply: |transaction| {
                 Ok(transaction.execute_batch(
                     "ALTER TABLE notes ADD COLUMN author TEXT;
-                 CREATE TABLE note_chat_origins (note_id TEXT PRIMARY KEY NOT NULL, chat_id TEXT NOT NULL);",
+                 CREATE TABLE note_chat_origins (
+                     note_id TEXT NOT NULL,
+                     chat_id TEXT NOT NULL,
+                     current INTEGER NOT NULL DEFAULT 1,
+                     PRIMARY KEY (note_id, chat_id)
+                 );",
                 )?)
             },
             tables: &[Table::omitted(
                 "note_chat_origins",
-                "device-local Chat each note came from",
+                "device-local Chats that wrote each note",
                 Moves,
             )],
         },
@@ -387,7 +395,7 @@ fn spot(
 
 /// A note's own columns; [`note_columns`] adds the rest.
 const NOTE_COLUMNS: &str = "id, board_id, body, x, y, width, color, created_at, author,
-    (SELECT chat_id FROM note_chat_origins o WHERE o.note_id = notes.id)";
+    (SELECT chat_id FROM note_chat_origins o WHERE o.note_id = notes.id AND o.current)";
 
 /// Every column [`note_from_row`] reads: the note's, its group and connectors, its tags.
 pub(crate) fn note_columns() -> String {
@@ -455,13 +463,18 @@ fn set_mark(
         params![id, author],
     )?;
     // The Chat named is the one that wrote this text: without one, none did.
-    match chat_id {
-        Some(chat_id) => c.execute(
-            "INSERT OR REPLACE INTO note_chat_origins (note_id, chat_id) VALUES (?1, ?2)",
+    // Those that wrote it before stay, for the note's menu.
+    c.execute(
+        "UPDATE note_chat_origins SET current = 0 WHERE note_id = ?1",
+        [id],
+    )?;
+    if let Some(chat_id) = chat_id {
+        c.execute(
+            "INSERT INTO note_chat_origins (note_id, chat_id) VALUES (?1, ?2)
+             ON CONFLICT(note_id, chat_id) DO UPDATE SET current = 1",
             params![id, chat_id],
-        )?,
-        None => c.execute("DELETE FROM note_chat_origins WHERE note_id = ?1", [id])?,
-    };
+        )?;
+    }
     Ok(())
 }
 
@@ -722,16 +735,12 @@ impl Workspace {
             .collect::<Result<_, _>>()?)
     }
 
-    /// One note, wherever it lies: how a link to it finds its board.
-    pub fn note(&self, id: &str) -> Result<Note, Error> {
-        read_note(&self.connection, id)
-    }
-
     /// The notes of one board, oldest first.
     pub fn board_notes(&self, board_id: &str) -> Result<Vec<Note>, Error> {
         read_notes(&self.connection, board_id)
     }
 
+    /// One note, wherever it lies: how a link to it finds its board.
     pub fn show_note(&self, id: &str) -> Result<Note, Error> {
         read_note(&self.connection, id)
     }
@@ -767,9 +776,21 @@ impl Workspace {
     }
 
     /// Take a note back off its board, or put it back, as Undo and Redo do. It is
-    /// not Trash, and nothing is deleted: the text and its pictures stay.
-    pub fn set_note_withdrawn(&mut self, id: &str, withdrawn: bool) -> Result<(), Error> {
+    /// not Trash, and nothing is deleted: the text and its pictures stay. `was` is
+    /// the text being taken back: a note that says something else by now stays.
+    pub fn set_note_withdrawn(
+        &mut self,
+        id: &str,
+        withdrawn: bool,
+        was: Option<&str>,
+    ) -> Result<(), Error> {
         write_scope::run(&self.connection, |tx| {
+            if let Some(was) = was
+                && withdrawn
+                && read_note(tx, id).is_ok_and(|note| note.body != was.trim_end())
+            {
+                return Err(Error::NoteChanged);
+            }
             let changed = tx.execute(
                 "UPDATE notes SET withdrawn = ?2 WHERE id = ?1",
                 params![id, withdrawn],
@@ -887,14 +908,18 @@ impl Workspace {
                 .map(|id| {
                     let note = read_note(tx, id)?;
                     writable(tx, &note.board_id)?;
-                    insert(
+                    let copy = insert(
                         tx,
                         &note.board_id,
                         &note.body,
                         (note.x + 20, note.y + 20, note.width),
                         note.color.as_deref(),
                         (&note.tags, Some(id)),
-                    )
+                    )?;
+                    if let Some(author) = &note.author {
+                        attribute(tx, &copy.id, author, note.chat_id.as_deref())?;
+                    }
+                    read_note(tx, &copy.id)
                 })
                 .collect()
         })
@@ -1072,7 +1097,15 @@ fn insert(
     tx.execute(
         "INSERT INTO notes (id, board_id, body, x, y, width, color, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
-        params![id, board_id, body, x, y, width, color],
+        params![
+            id,
+            board_id,
+            body,
+            x.clamp(-REACH, REACH),
+            y.clamp(-REACH, REACH),
+            width,
+            color
+        ],
     )?;
     embedded_attachments::index(tx, &id, body)?;
     for tag in tags {
@@ -1197,8 +1230,8 @@ pub(crate) fn apply(
         params![
             note.id,
             body.unwrap_or(&note.body),
-            change.x.unwrap_or(note.x),
-            change.y.unwrap_or(note.y),
+            change.x.map_or(note.x, |x| x.clamp(-REACH, REACH)),
+            change.y.map_or(note.y, |y| y.clamp(-REACH, REACH)),
             width,
             color
         ],

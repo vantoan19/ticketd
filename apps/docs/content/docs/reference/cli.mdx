@@ -61,7 +61,7 @@ Pass `--plan PLAN_ID` in place of a ticket reference on `activity`, `evidence`, 
 
 | Command                                                    | What it does                                                                                            |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `board list`                                               | Boards with their note counts, Scratchpad first.                                                        |
+| `board list`                                               | Boards with their note counts, Scratchpad first, paged.                                                 |
 | `board read BOARD_ID`                                      | A bounded page of notes with positions, groups, connectors and tags. `fetch` lists how to get the rest. |
 | `board note NOTE_ID`                                       | One note with its whole text.                                                                           |
 | `board search [QUERY]`                                     | Boards by name and notes by words or `--tag`, paged.                                                    |
@@ -69,7 +69,7 @@ Pass `--plan PLAN_ID` in place of a ticket reference on `activity`, `evidence`, 
 | `board create`, `rename`                                   | Make or rename a named board.                                                                           |
 | `board add`, `change`                                      | Write a note or change its text, place, width or color. `--was` refuses a stale rewrite.                |
 | `board tag`, `group`, `ungroup`, `rename-group`, `connect` | Organize notes.                                                                                         |
-| `board trash`, `restore`, `trash-list`                     | Move notes to Trash and back.                                                                           |
+| `board trash`, `restore`, `trash-list`                     | Move notes to Trash and back. `trash-list` is paged.                                                    |
 | `board batch FILE`                                         | Several operations, saved all or none (`--help` lists them).                                            |
 
 Every change accepts `--agent` and `--request-id`.

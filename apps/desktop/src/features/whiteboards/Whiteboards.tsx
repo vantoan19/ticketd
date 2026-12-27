@@ -41,6 +41,7 @@ import {
   boardNotesRead,
   boardPreviewsRead,
   boardsRead,
+  NOTE_CAPTURED,
   SCRATCHPAD_BOARD_ID,
   TRASH,
   whiteboardApi,
@@ -141,6 +142,7 @@ function Page({
   undo,
   trash,
   kept,
+  returned,
 }: PageProps) {
   const open = board !== null;
   const boardId = board ?? SCRATCHPAD_BOARD_ID;
@@ -281,6 +283,24 @@ function Page({
     const next = revealView(boxes(items), shown, body, near);
     if (next !== shown) glideTo(next);
   };
+  /* Notes that go to the Chat come into view, once the Tabs have their room. */
+  const [sharing, setSharing] = useState<readonly string[]>([]);
+  const share = (ids: readonly string[]) => {
+    tabs.share(ids);
+    setSharing(ids);
+  };
+  const showShared = useEffectEvent(() => {
+    reveal(
+      list.filter((note) => sharing.includes(note.id)),
+      true,
+    );
+    setSharing([]);
+  });
+  useEffect(() => {
+    if (!sharing.length) return;
+    const settled = setTimeout(() => showShared(), 100);
+    return () => clearTimeout(settled);
+  }, [sharing, body.w]);
 
   // The board keeps the place it had on the card until the person moves it.
   if (open && !view && notes.value && body.w) setView(seat);
@@ -296,12 +316,12 @@ function Page({
       event as CustomEvent<{
         boardId: string;
         noteId: string | string[];
-        kept: boolean;
+        kept: Note | undefined;
       }>
     ).detail;
     if (of !== board) return;
     // "Save as note" in a Chat beside the board is the person's own step.
-    if (kept) undo.did({ kind: "add", noteIds: [noteId].flat() });
+    if (kept) undo.did({ kind: "add", notes: [kept] });
     setPending(noteId);
   });
   // So is a Chat's Restore.
@@ -311,7 +331,8 @@ function Page({
       step,
       message,
     } = (event as CustomEvent<RestoredNotes>).detail;
-    if (of !== board) return;
+    // Off screen, the Chat that asked says so itself.
+    if (!active || of !== board) return;
     event.preventDefault();
     if (step) undo.did(step, of);
     statusLine.show({
@@ -321,14 +342,33 @@ function Page({
       }),
     });
   });
+  /* The canvas goes after the person's own notes only: never an agent's, the
+     command line's or one that synced in. */
+  const [arriving, setArriving] = useState<readonly string[]>([]);
+  const bring = (notes: readonly (string | Note)[]) =>
+    setArriving((now) => [
+      ...now,
+      ...notes.map((note) => (typeof note === "string" ? note : note.id)),
+    ]);
+  const captured = useEffectEvent((event: Event) => {
+    if (board === SCRATCHPAD_BOARD_ID)
+      bring([(event as CustomEvent<string>).detail]);
+  });
   useEffect(() => {
     window.addEventListener(SHOW_NOTE, showNote);
     window.addEventListener(RESTORED_NOTES, restored);
+    window.addEventListener(NOTE_CAPTURED, captured);
     return () => {
+      window.removeEventListener(NOTE_CAPTURED, captured);
       window.removeEventListener(SHOW_NOTE, showNote);
       window.removeEventListener(RESTORED_NOTES, restored);
     };
   }, []);
+  const [had, setHad] = useState(returned);
+  if (had !== returned) {
+    setHad(returned);
+    bring(returned ?? []);
+  }
   const [asked, setAsked] = useState<number>();
   if (target && asked !== target.key) {
     setAsked(target.key);
@@ -365,6 +405,7 @@ function Page({
     setTool("select");
     setFinding(null);
     setMoving(null);
+    setArriving([]);
     if (!open) {
       setMarked(null);
       setPending(null);
@@ -414,15 +455,12 @@ function Page({
     if (board) resume();
   }, [board]);
 
-  /* Notes that arrive on the open board, from here or elsewhere, come into view. */
-  const [known, setKnown] = useState<{ board: string; notes: Note[] }>();
-  if (notes.value && known?.notes !== notes.value) {
-    setKnown({ board: boardId, notes: notes.value });
-    if (open && view && known?.board === boardId) {
-      const before = new Set(known.notes.map((note) => note.id));
-      const added = notes.value.filter((note) => !before.has(note.id));
-      if (added.length) reveal(added, true);
-    }
+  const come = arriving.length
+    ? list.filter((note) => arriving.includes(note.id))
+    : [];
+  if (come.length && open && view && body.w && lift !== "on") {
+    setArriving([]);
+    reveal(come, true);
   }
 
   const adding = useRef(false);
@@ -455,9 +493,10 @@ function Page({
       // Anything typed since then is the next note.
       if (draftBody(writing.current()) === text)
         writing.change({ text: "", picture: null, tags: [] });
-      undo.did({ kind: "add", noteIds: [note.id] });
+      undo.did({ kind: "add", notes: [note] });
       setSelection(NONE);
       arrive(note);
+      bring([note]);
       await wrote();
     } catch (error) {
       fail(failureText(error, "add the note"));
@@ -504,7 +543,9 @@ function Page({
       text,
       at ? { kind: "at", x: Math.round(at.x), y: Math.round(at.y) } : free(),
     );
-    if (note) setSelection(new Set([note.id]));
+    if (!note) return;
+    setSelection(new Set([note.id]));
+    bring([note]);
   };
   const putPictures = async (
     sources: CaptureSource[],
@@ -579,7 +620,7 @@ function Page({
   const finishWriting = () => {
     // Leaving the editor hands over what it still holds.
     (document.activeElement as HTMLElement | null)?.blur();
-    edit.finish();
+    return edit.finish();
   };
   const pressed = useEffectEvent((event: PointerEvent) => {
     const target = event.target as HTMLElement;
@@ -710,7 +751,9 @@ function Page({
     );
   const duplicate = async (ids: readonly string[]) => {
     const copies = await changes.duplicate([...ids]);
-    if (copies.length) setSelection(new Set(copies.map((note) => note.id)));
+    if (!copies.length) return;
+    setSelection(new Set(copies.map((note) => note.id)));
+    bring(copies);
   };
   // What a board's filter leaves out.
   const faded = useMemo(
@@ -753,7 +796,7 @@ function Page({
         one && copy(noteLink(one.id, one.body), "Copied the link", "the link"),
       copyMarkdown: () =>
         one && copy(one.body, "Copied Markdown", "the Markdown"),
-      share: () => tabs.share(ids),
+      share: () => share(ids),
       move: () => askWhere(ids, at),
       openChat: tabs.openChat,
       createTicket: () => {
@@ -816,7 +859,7 @@ function Page({
       !window.getSelection()?.toString()
     ) {
       event.preventDefault();
-      tabs.share([...selection]);
+      share([...selection]);
       return;
     }
     if (event.defaultPrevented) return;
@@ -882,6 +925,24 @@ function Page({
         }));
       }
       return;
+    }
+    // A note's chips are buttons: Tab stops on each before it leaves the note,
+    // and Enter and Space are theirs.
+    const card = note ? from.closest<HTMLElement>("[data-note]") : null;
+    const chips = [...(card?.querySelectorAll<HTMLElement>("button") ?? [])];
+    const chip = chips.indexOf(from);
+    if (chip >= 0 && (event.key === "Enter" || event.key === " ")) return;
+    if (event.key === "Tab" && onCanvas) {
+      const inner = event.shiftKey
+        ? chip < 0
+          ? undefined
+          : (chips[chip - 1] ?? card!)
+        : chips[chip + 1];
+      if (inner) {
+        done();
+        inner.focus({ preventScroll: true });
+        return;
+      }
     }
     if (event.key === "Tab" && onCanvas && list.length) {
       const order = readingOrder(list);
@@ -1015,10 +1076,22 @@ function Page({
         : edit.tag(tag),
     onDone: () => {
       const id = editing.id;
-      finishWriting();
-      if (!id) return setSelection(NONE);
-      wantFocus.current = true;
-      setFocused(id);
+      const saving = finishWriting();
+      const stay = (noteId: string) => {
+        wantFocus.current = true;
+        setFocused(noteId);
+      };
+      if (id) return stay(id);
+      // A note left empty is gone.
+      if (!saving) return setSelection(NONE);
+      void saving.then((note) => {
+        if (!note) return;
+        // Unless something else was picked while it saved.
+        setSelected((now) =>
+          now.size && !now.has(UNSAVED) ? now : new Set([note.id]),
+        );
+        stay(note.id);
+      });
     },
   };
   const count = list.length;
@@ -1070,7 +1143,7 @@ function Page({
       ref={frameRef}
       className="main-object-workspace"
       // ⌘L takes the selected notes, not a hint about selecting text.
-      data-takes-add-to-chat={open && selection.size ? "" : undefined}
+      data-takes-add-to-chat={active && open && selection.size ? "" : undefined}
       data-tabs-expanded={tabs.expanded ? "" : undefined}
       onFocus={tabs.rememberFocus}
     >

@@ -7,6 +7,18 @@ vi.mock("@/features/markdown/use-inline-image", () => ({
   useInlineImage: (uri: string) => ({ url: `data:,${uri}` }),
 }));
 
+const parsed = vi.fn();
+vi.mock("react-markdown", async (real) => {
+  const actual = await real<typeof import("react-markdown")>();
+  return {
+    ...actual,
+    default: (props: Parameters<typeof actual.default>[0]) => {
+      parsed();
+      return actual.default(props);
+    },
+  };
+});
+
 afterEach(cleanup);
 
 function draw(body: string) {
@@ -59,4 +71,21 @@ it("draws Markdown, with links that do not take the card's click", () => {
   expect(md.textContent).toContain("kozomill.example/papers and notes");
   expect(md.textContent).not.toContain("https://");
   expect(md.querySelector("a")).toBeNull();
+});
+
+it("does not parse an unchanged note again when its card is redrawn", () => {
+  const note = {
+    id: "n1",
+    board_id: "b",
+    body: "Gift box",
+    x: 0,
+    y: 0,
+    width: 240,
+    color: null,
+    created_at: "",
+  };
+  const card = render(<NoteCard note={note} selected={false} />);
+  parsed.mockClear();
+  card.rerender(<NoteCard note={{ ...note, x: 40 }} selected />);
+  expect(parsed).not.toHaveBeenCalled();
 });

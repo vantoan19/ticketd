@@ -142,6 +142,9 @@ export type Place =
 export const TRASH = "trash";
 
 /** The permanent board every Workspace has; the core seeds it with this id. */
+/** Quick Capture saved a note; `detail` is its ID. */
+export const NOTE_CAPTURED = "ticketd:note-captured";
+
 export const SCRATCHPAD_BOARD_ID = "6b0b1d5e-93a4-4b5f-9a0e-2f4f3f0c7a11";
 
 export const boardsRead = read({
@@ -221,8 +224,12 @@ export const whiteboardApi = {
   chats: async (noteId: string) =>
     z.array(z.string()).parse(await invoke("note_chats", { noteId })),
   /** Takes a note back off its board, or returns it: Undo and Redo. */
-  setWithdrawn: async (id: string, withdrawn: boolean) =>
-    void (await write("set_note_withdrawn", { id, withdrawn })),
+  setWithdrawn: async (id: string, withdrawn: boolean, was?: string) =>
+    void (await write("set_note_withdrawn", {
+      id,
+      withdrawn,
+      ...(was !== undefined && { was }),
+    })),
   setNotesTrashed: async (ids: string[], trashed: boolean) =>
     void (await write("set_notes_trashed", { ids, trashed })),
   setBoardTrashed: async (id: string, trashed: boolean) =>

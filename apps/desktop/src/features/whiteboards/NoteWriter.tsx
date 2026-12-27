@@ -39,12 +39,7 @@ export function NoteWriter({
           event.stopPropagation();
           onDone();
         }}
-        onKeyUp={(event) => {
-          if (event.ctrlKey || event.metaKey) return;
-          if (event.key.length !== 1 && event.key !== "Backspace") return;
-          const note = event.currentTarget.closest<HTMLElement>(".wb-note");
-          if (note) hash.typedIn(note);
-        }}
+        onKeyUp={(event) => hash.keyUp(event)}
         onPaste={hash.close}
         onBlur={hash.close}
       >

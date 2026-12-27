@@ -148,14 +148,13 @@ export function ReceiptRow({
             </Fragment>
           ))}
         </span>
-        {changes
-          .slice(0, SHOWN)
-          .map(
-            (change, index) =>
-              change.kind === "notes_rewritten" && (
-                <RestoreNotes key={index} change={change} />
-              ),
-          )}
+        {/* Every rewrite, those under "N more" too. */}
+        {changes.map(
+          (change, index) =>
+            change.kind === "notes_rewritten" && (
+              <RestoreNotes key={index} change={change} />
+            ),
+        )}
         {rest > 0 && (
           // Inline text, not a Button: it reads as a link inside the sentence.
           <button

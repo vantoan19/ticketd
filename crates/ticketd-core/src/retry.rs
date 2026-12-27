@@ -152,8 +152,10 @@ write_requests! {
     SetNoteWithdrawn {
         id: String,
         withdrawn: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        was: Option<String>,
     } => {
-        workspace.set_note_withdrawn(&id, withdrawn)?;
+        workspace.set_note_withdrawn(&id, withdrawn, was.as_deref())?;
         WriteResult::NoteWithdrawn(withdrawn)
     },
     SetNotesTrashed {

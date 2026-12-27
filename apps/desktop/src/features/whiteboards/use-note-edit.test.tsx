@@ -76,7 +76,7 @@ const write = (edit: ReturnType<typeof setup>, text: string) => {
 it("keeps a new note's text until it is saved, and reopens it when it is not", async () => {
   const edit = setup();
   write(edit, "Price the set");
-  act(() => edit.result.current.finish());
+  act(() => void edit.result.current.finish());
   expect(edit.result.current.editing).toBeNull();
   expect(edit.kept()).toContain("Price the set");
 
@@ -85,7 +85,7 @@ it("keeps a new note's text until it is saved, and reopens it when it is not", a
     expect(edit.result.current.editing?.text).toBe("Price the set"),
   );
 
-  act(() => edit.result.current.finish());
+  act(() => void edit.result.current.finish());
   await edit.answer(true);
   expect(edit.result.current.editing).toBeNull();
   expect(edit.kept()).not.toContain("Price the set");
@@ -96,7 +96,7 @@ it("keeps a new note's text until it is saved, and reopens it when it is not", a
 it("opens a note again after a restart that cut its save short", async () => {
   const first = setup();
   write(first, "Price the set");
-  act(() => first.result.current.finish());
+  act(() => void first.result.current.finish());
   first.unmount();
   const next = setup(first.stored);
   await waitFor(() =>
@@ -107,14 +107,14 @@ it("opens a note again after a restart that cut its save short", async () => {
 it("loses neither note when another is being written as a save fails", async () => {
   const edit = setup();
   write(edit, "First");
-  act(() => edit.result.current.finish());
+  act(() => void edit.result.current.finish());
   write(edit, "Second");
 
   await edit.answer(false);
   expect(edit.result.current.editing?.text).toBe("Second");
   expect(edit.kept()).toContain("First");
 
-  act(() => edit.result.current.finish());
+  act(() => void edit.result.current.finish());
   await edit.answer(true);
   await waitFor(() => expect(edit.result.current.editing?.text).toBe("First"));
   expect(edit.kept()).not.toContain("Second");
@@ -124,7 +124,7 @@ it("keeps changed text when the change fails, and when writing it beside fails",
   const edit = setup();
   act(() => edit.result.current.begin(note));
   act(() => edit.result.current.type("Wrap the cups"));
-  act(() => edit.result.current.finish());
+  act(() => void edit.result.current.finish());
   await edit.answer(false);
   await waitFor(() =>
     expect(edit.result.current.editing?.text).toBe("Wrap the cups"),
@@ -132,7 +132,7 @@ it("keeps changed text when the change fails, and when writing it beside fails",
 
   // The note's text changed elsewhere: it goes beside, and that fails too.
   edit.conflicts();
-  act(() => edit.result.current.finish());
+  act(() => void edit.result.current.finish());
   await edit.answer(false);
   await waitFor(() => expect(edit.add).toHaveBeenCalledTimes(1));
   await edit.answer(false);

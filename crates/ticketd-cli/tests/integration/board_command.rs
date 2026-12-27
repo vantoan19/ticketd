@@ -99,9 +99,17 @@ fn an_agent_writes_reads_and_pages_a_board() {
         run(&path, &["board", "read", &board, "--tag", "paper"])["total"],
         1
     );
-    let boards = run(&path, &["board", "list"]);
-    assert_eq!(boards[0]["id"], SCRATCHPAD_BOARD_ID);
-    assert_eq!(boards[1]["notes"], 3);
+    let listed = run(&path, &["board", "list"]);
+    assert_eq!(listed["boards"][0]["id"], SCRATCHPAD_BOARD_ID);
+    assert_eq!(listed["boards"][1]["notes"], 3);
+    assert_eq!(listed["truncated"], false);
+    // A page says what it left out, and how to fetch it.
+    let first = run(&path, &["board", "list", "--limit", "1"]);
+    assert_eq!(
+        (&first["total"], &first["next_offset"]),
+        (&2.into(), &1.into())
+    );
+    assert_eq!(first["fetch"][0], "ticketd board list --offset 1 --limit 1");
 
     // Ordinary commands: a stale edit is refused and says what to do.
     let note = page["notes"][0]["id"].as_str().unwrap();
@@ -130,7 +138,12 @@ fn an_agent_writes_reads_and_pages_a_board() {
     assert_eq!(grouped["groups"][0]["name"], "Stock");
     run(&path, &["board", "ungroup", note]);
     run(&path, &["board", "trash", note]);
-    assert_eq!(run(&path, &["board", "trash-list"])[0]["note_id"], note);
+    let trash = run(&path, &["board", "trash-list"]);
+    assert_eq!(trash["items"][0]["note_id"], note);
+    assert_eq!(
+        (&trash["total"], &trash["truncated"]),
+        (&1.into(), &false.into())
+    );
     run(&path, &["board", "restore", note]);
     assert_eq!(run(&path, &["board", "read", &board])["total"], 3);
 }

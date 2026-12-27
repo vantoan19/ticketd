@@ -179,3 +179,20 @@ it("does not offer linked work for several notes", async () => {
     screen.queryByRole("menuitem", { name: "Create Document…" }),
   ).toBeNull();
 });
+
+it("reaches a note's chips with Tab, on the way through the notes", async () => {
+  const user = userEvent.setup();
+  renderWithReads(<Page />);
+  await screen.findByText(/T-CK64/);
+  const on = () => document.activeElement!;
+  await user.tab();
+  while (!on().textContent?.startsWith("Gift box")) await user.tab();
+  const card = on();
+  await user.tab();
+  expect(on().tagName).toBe("BUTTON");
+  expect(on().textContent).toContain("T-CK64");
+  await user.keyboard(" ");
+  expect(card.getAttribute("aria-selected")).not.toBe("true");
+  await user.tab({ shift: true });
+  expect(on()).toBe(card);
+});
