@@ -118,7 +118,7 @@ export function SourcesPage({
     setActiveProjectEntry(null);
   const projectEntry =
     currentProjectEntry ??
-    (activeProjectEntry?.page === projectPage
+    (activeProjectEntry && activeProjectEntry.page === projectPage
       ? activeProjectEntry.entry
       : null);
 
