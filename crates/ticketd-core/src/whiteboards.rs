@@ -17,6 +17,8 @@ pub const NOTE_WIDTH: i64 = 240;
 const COLUMNS: [i64; 3] = [84, 348, 612];
 const COLUMNS_END: i64 = 868;
 const GAP: i64 = 16;
+/// The row under a note's text that names what was made from it.
+const LINKS_HEIGHT: i64 = 28;
 const TOP: i64 = 64;
 /// A row is at least this tall, so short and long thoughts still line up.
 const ROW: i64 = 112;
@@ -70,6 +72,32 @@ pub(crate) const STORAGE: Storage = Storage {
                 )?)
             },
             tables: &[],
+        },
+        // A ticket or Document made from a note; the link is the note's to sync.
+        Migration {
+            id: "whiteboards.links",
+            requires: &["whiteboards.create"],
+            apply: |transaction| {
+                transaction.execute_batch(
+                    "CREATE TABLE note_links (
+                         note_id TEXT NOT NULL,
+                         kind TEXT NOT NULL,
+                         record_id TEXT NOT NULL,
+                         PRIMARY KEY (note_id, kind, record_id)
+                     );",
+                )?;
+                crate::sync::capture::capture_table(
+                    transaction,
+                    "note_links",
+                    crate::sync::RecordKind::Note,
+                    "note_id",
+                )
+            },
+            tables: &[Table::omitted(
+                "note_links",
+                "export of Whiteboards comes later",
+                Moves,
+            )],
         },
         // When a person last wrote or arranged a note, for its board's card. It is
         // this device's own, as a Document's is, so sync never compares it.
@@ -571,7 +599,18 @@ impl Workspace {
                 Place::At { x, y } => (*x, *y),
                 Place::Free { after, view_width } => {
                     let notes = read_notes(tx, board_id)?;
-                    let taken: Vec<Bounds> = notes.iter().map(Bounds::of).collect();
+                    let linked = crate::note_links::linked_notes(tx, board_id)?;
+                    let taken: Vec<Bounds> = notes
+                        .iter()
+                        .map(|note| {
+                            let mut bounds = Bounds::of(note);
+                            // Chips and links share one row.
+                            if linked.contains(&note.id) && note.tags.is_empty() {
+                                bounds.height += LINKS_HEIGHT;
+                            }
+                            bounds
+                        })
+                        .collect();
                     let height = estimated_height(body, NOTE_WIDTH) + tags_height(&note.tags);
                     if board_id == SCRATCHPAD_BOARD_ID {
                         on_top(&taken, height)

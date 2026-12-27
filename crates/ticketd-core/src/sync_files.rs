@@ -587,6 +587,9 @@ const NOTE: &[Field] = &[
     ("withdrawn", Type::Flag, false),
     ("tags", Type::Tags, false),
     ("author", Type::Text, false),
+    // The tickets and Documents made from the note.
+    ("tickets", Type::Ids, false),
+    ("documents", Type::Ids, false),
 ];
 const PROJECT_ARCHIVE: &[Field] = &[("archived", Type::Flag, false)];
 const PROJECT_INSTRUCTIONS: &[Field] = &[(PROJECT_GUIDE_FIELD, Type::ProjectGuide, false)];
@@ -936,6 +939,20 @@ fn relation(kind: SyncKind, field: &str) -> Option<Relation> {
         (SyncKind::AttachmentTags, "tags") => {
             ("attachment_tags", "attachment_id", "tag_name", None, "tags")
         }
+        (SyncKind::Note, "tickets") => (
+            "note_links",
+            "note_id",
+            "record_id",
+            Some(("kind", "ticket")),
+            "tickets",
+        ),
+        (SyncKind::Note, "documents") => (
+            "note_links",
+            "note_id",
+            "record_id",
+            Some(("kind", "document")),
+            "documents",
+        ),
         (SyncKind::Plan, "documents") => (
             "plan_documents",
             "plan_id",
@@ -3980,7 +3997,7 @@ attachment_tags: tags group_values
 project: name
 document: title created_at tags origin_activity trashed kept pinned
 board: name created_at trashed
-note: board x y width color created_at withdrawn tags author
+note: board x y width color created_at withdrawn tags author tickets documents
 plan: name archived spec documents
 ticket: ref title status project plan parent blocked_by blocked_since blocked_by_removed parent_removed related discovered duplicate_of duplicate_restore tags documents attachments trashed following reminder source_provider source_external_id source_locator source_display source_url source_origin source_linked_at source_authority source_authority_changed_at source_state source_closure_reason source_updated_at
 automation_agent: name harness model turn_limit time_limit_minutes read_files edit_files run_commands any_command allowed_commands use_web trashed
@@ -4030,8 +4047,8 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             "document: title summary created_at",
         );
         let format_6 = format_5.replace(
-            "document: title summary created_at tags origin_activity trashed kept pinned\nboard: name created_at trashed\nnote: board x y width color created_at withdrawn tags author\n",
-            "document: title summary created_at tags origin_activity trashed kept pinned role\nboard: name created_at trashed\nnote: board x y width color created_at withdrawn tags author\nworkspace_instructions: guide\n",
+            "document: title summary created_at tags origin_activity trashed kept pinned\nboard: name created_at trashed\nnote: board x y width color created_at withdrawn tags author tickets documents\n",
+            "document: title summary created_at tags origin_activity trashed kept pinned role\nboard: name created_at trashed\nnote: board x y width color created_at withdrawn tags author tickets documents\nworkspace_instructions: guide\n",
         );
         let format_7 = format_6.replace(
             "source_provider_name source_provider_icon_svg\n",

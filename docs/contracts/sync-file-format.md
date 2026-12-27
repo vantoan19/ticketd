@@ -381,6 +381,8 @@ A board file has no Markdown body. Scratchpad has no file: every desktop creates
 | `created_at` | Time                                                                         |
 | `withdrawn`  | `true` once Undo has taken the note off its board; Redo sets it back         |
 | `tags`       | The note's ungrouped tags. Changes from two desktops merge                   |
+| `tickets`    | GUIDs of the tickets made from the note                                      |
+| `documents`  | GUIDs of the Documents made from the note                                    |
 
 The body is the note's Markdown. When two desktops change `board`, `x`, `y`, `width` or `color` differently, the greater value wins on both and nothing goes to Needs review. `board`, `y` and `x` are taken together, from one side.
 

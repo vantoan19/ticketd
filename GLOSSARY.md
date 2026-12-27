@@ -168,6 +168,8 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Shared notes**: The notes a person put with a Chat message, kept as they were when it was saved. They stay on the device that holds the Chat. Selecting or filtering notes shares nothing.
 
+**Note link**: The connection from a note to a ticket or Document made from it. The note keeps its text; the link stays through moves, Trash, sync and backup.
+
 ### Ticket sources
 
 **Ticket source**: The system owning a ticket's authoritative record — `ticketd` (**Locally owned ticket**) or an external tracker (**Externally owned ticket**).

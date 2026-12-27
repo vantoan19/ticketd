@@ -17,10 +17,9 @@ export function estimatedHeight(note: Note) {
     else if (line.trim())
       lines += Math.max(1, Math.ceil(line.length / perLine));
   }
-  // A line of tag chips and the space above it.
-  const tags = note.tags?.length ? 28 : 0;
-  const author = note.author ? 30 : 0;
-  return (lines ? 24 + lines * 20 : 0) + pictures * 150 + tags + author;
+  // One footer holds the tag chips and the author, with the space above it.
+  const foot = note.tags?.length || note.author ? 28 : 0;
+  return (lines ? 24 + lines * 20 : 0) + pictures * 150 + foot;
 }
 
 export function bounds(boxes: readonly Box[]): Box {

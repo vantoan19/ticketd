@@ -11,6 +11,7 @@ import "@xyflow/react/dist/base.css";
 import type { Note, NoteChange } from "./api";
 import { estimatedHeight, snapped, ZOOM, type View } from "./board-view";
 import { NoteCard } from "./NoteCard";
+import type { NoteLink } from "./note-links";
 import { NoteWriter } from "./NoteWriter";
 
 /** How a note that was just added comes in. */
@@ -37,6 +38,8 @@ type NoteData = {
   dimmed: boolean;
   fresh: Fresh | null;
   writer: Writer | null;
+  links: readonly NoteLink[] | undefined;
+  onOpenLink: ((link: NoteLink) => void) | undefined;
   going: boolean;
   onOrigin: ((chatId: string) => void) | undefined;
   onResize: (note: Note, event: React.PointerEvent) => void;
@@ -67,6 +70,8 @@ const Card = memo(function Card({ data }: NodeProps<NoteNode>) {
         selected={selected}
         dimmed={data.dimmed}
         writer={writer && <NoteWriter {...writer} />}
+        links={data.links}
+        onOpenLink={data.onOpenLink}
         going={data.going}
         onOrigin={data.onOrigin}
       />
@@ -98,6 +103,8 @@ export function NoteCanvas({
   fresh,
   writer,
   dimmed,
+  links,
+  onOpenLink,
   heights,
   onHeights,
   onOpen,
@@ -124,6 +131,9 @@ export function NoteCanvas({
   writer: Writer | null;
   /** The notes a tag filter fades. */
   dimmed: ReadonlySet<string>;
+  /** What was made from each note, and opening it (not on the card). */
+  links: ReadonlyMap<string, readonly NoteLink[]>;
+  onOpenLink: (link: NoteLink) => void;
   /** Each drawn note's height, for framing and for the bar over a selection. */
   heights: ReadonlyMap<string, number>;
   onHeights: (measured: [string, number][]) => void;
@@ -184,6 +194,8 @@ export function NoteCanvas({
             dimmed: dimmed.has(note.id),
             fresh: fresh?.id === note.id ? fresh : null,
             writer: written,
+            links: links.get(note.id),
+            onOpenLink: mode === "card" ? undefined : onOpenLink,
             going: Boolean(going?.has(note.id)),
             onOrigin,
             onResize: resize,
@@ -212,6 +224,7 @@ export function NoteCanvas({
       mode,
       writer,
       dimmed,
+      links,
       heights,
       zoom,
       going,

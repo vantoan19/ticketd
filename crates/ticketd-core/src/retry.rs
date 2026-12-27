@@ -150,6 +150,14 @@ write_requests! {
         workspace.set_note_withdrawn(&id, withdrawn)?;
         WriteResult::NoteWithdrawn(withdrawn)
     },
+    SetNoteLink {
+        note_id: String,
+        record: String,
+        linked: bool,
+    } => {
+        workspace.set_note_link(&note_id, &record, linked)?;
+        WriteResult::NoteLinked(linked)
+    },
     CreateBoard {
         name: String,
     } => WriteResult::Board(workspace.create_board(&name)?),
@@ -856,6 +864,7 @@ pub enum WriteResult {
     Document(Document),
     Note(crate::Note),
     NoteWithdrawn(bool),
+    NoteLinked(bool),
     Notes(Vec<crate::Note>),
     Board(crate::Board),
     BoardRenamed,

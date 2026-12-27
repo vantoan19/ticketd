@@ -57,8 +57,12 @@
   align-items: center;
   gap: 4px;
 }
-.wb-note > .wb-tags {
-  margin-top: 8px;
+/* Chips sit in the note's footer with its links and author. */
+.wb-note-foot > .wb-tags {
+  display: contents;
+}
+.wb-note-foot > .wb-tags + .wb-ref {
+  margin-left: 4px;
 }
 .wb-tag {
   display: inline-flex;

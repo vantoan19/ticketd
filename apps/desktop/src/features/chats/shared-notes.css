@@ -150,7 +150,7 @@
 
 .chat-note-snapshots small button {
   font: inherit;
-  border-radius: var(--radius-sm, 4px);
+  border-radius: var(--tag-radius);
   color: var(--foreground);
   text-decoration: underline;
   text-underline-offset: 3px;
