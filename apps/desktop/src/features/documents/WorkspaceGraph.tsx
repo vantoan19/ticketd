@@ -477,9 +477,10 @@ export function WorkspaceGraph({
     const start = currentGraph.current;
     if (!start?.next_cursor || loadingPage) return;
     setLoadingPage(true);
-    if (planId) {
-      const advance = pagesLoaded >= 4 || start.nodes.length >= 100;
-      try {
+    let accumulated = start;
+    try {
+      if (planId) {
+        const advance = pagesLoaded >= 4 || start.nodes.length >= 100;
         const page = await planWorkspaceGraph(planId, {
           ...request,
           cursor: start.next_cursor,
@@ -496,18 +497,8 @@ export function WorkspaceGraph({
         }
         setError(null);
         setGraph(page);
-      } catch (reason: unknown) {
-        setError({
-          failure: describeFailure(reason, "show more of the graph"),
-          retry: () => void more(),
-        });
-      } finally {
-        setLoadingPage(false);
+        return;
       }
-      return;
-    }
-    let accumulated = start;
-    try {
       const seenNodes = new Set(start.nodes.map((node) => node.id));
       const seenEdges = new Set(start.edges.map((edge) => edgeKey(edge)));
       const visitedCursors = new Set<string>();
@@ -538,7 +529,7 @@ export function WorkspaceGraph({
       setGraph(accumulated);
     } catch (reason: unknown) {
       if (currentRequest.current !== request) return;
-      if (accumulated.next_cursor !== start.next_cursor) {
+      if (!planId && accumulated.next_cursor !== start.next_cursor) {
         setGraph(accumulated);
       }
       setError({
