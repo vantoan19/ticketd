@@ -122,6 +122,7 @@ function plainCause(
     case "extension_approval_retired":
       return "This source was removed or replaced. Try again with the current program, or add the source again.";
     case "extension_shutdown_unconfirmed":
+      return "Quit and restart ticketd. The source program may still be running.";
     case "extension_registration_changed":
       return "Quit and restart ticketd. The old program may still be running.";
     case "offline":

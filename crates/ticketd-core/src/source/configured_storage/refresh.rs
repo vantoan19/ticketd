@@ -587,7 +587,7 @@ pub(super) fn apply_transfer(
             reference: Some(ticket.reference.clone()),
             conversation_of: None,
             provider: ticket.provider.clone(),
-            failure: failure_of(&SourceError::Protocol(message)),
+            failure: failure_of(&SourceError::Protocol(message)).into(),
         });
     };
     let [ticket] = claimed else {
@@ -951,7 +951,7 @@ pub(super) fn hold_unverified_identity(
         }
     }
     if !failures.iter().any(|found| {
-        found.reference.as_deref() == Some(&reference) && found.failure.message == message
+        found.reference.as_deref() == Some(&reference) && found.failure.stable.message == message
     }) {
         failures.push(Found {
             provider: issue.reference.identity.provider.clone(),
@@ -961,7 +961,8 @@ pub(super) fn hold_unverified_identity(
             failure: SourceFailure {
                 code: "github_host_unverified".into(),
                 message,
-            },
+            }
+            .into(),
         });
     }
     Ok(true)

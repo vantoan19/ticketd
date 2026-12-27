@@ -3,6 +3,7 @@ import {
   type ReactNode,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -224,6 +225,7 @@ export function SourceCard({
   initialRepository,
   onBack,
   onCreated,
+  missingProgramRecovery,
   onProjectLinked,
   manage,
   tag,
@@ -237,6 +239,8 @@ export function SourceCard({
   onBack?: () => void;
   /** Called after an unsaved entry creates its first connection via explicit add. */
   onCreated?: (source: SavedSource) => void;
+  /** Recovery controls shown while the program behind this draft is missing. */
+  missingProgramRecovery?: ReactNode;
   adding?: {
     id: string;
     onAdded: (source: SavedSource) => void;
@@ -251,6 +255,8 @@ export function SourceCard({
   const now = useNow();
   const { connector } = entry;
   const { presentation, provider } = connector;
+  const programMissing = missingProgramRecovery !== undefined;
+  const approvalRevision = entry.extension?.approval_revision;
   const [saved, setSaved] = useState<SavedSource | null>(entry.saved);
   const [name, setName] = useState(connector.name);
   const firstConnectionId = !saved ? entry.next_id : undefined;
@@ -289,11 +295,23 @@ export function SourceCard({
   const [busy, setBusy] = useState<Busy>(null);
   const [failure, setFailure] = useState<SourceFailure | null>(null);
   const [failedStep, setFailedStep] = useState<Exclude<Busy, null>>("saving");
-  const [account, setAccount] = useState<Account | null>(null);
+  // A retained draft may outlive the program that checked the account.
+  const [accountCheck, recordCheck] = useState<{
+    revision: string | undefined;
+    result: Account;
+  } | null>(null);
+  const accountChanged =
+    accountCheck !== null && accountCheck.revision !== approvalRevision;
+  const account =
+    programMissing || accountChanged ? null : (accountCheck?.result ?? null);
+  function setAccount(result: Account) {
+    recordCheck({ revision: approvalRevision, result });
+  }
   const [signIn, setSignIn] = useState(false);
   const checks = useRef(0);
   const [previewed, setPreviewed] = useState<{
     key: string;
+    approvalRevision: string | undefined;
     preview: DiscoveryPreview;
   } | null>(null);
   const [notice, setNotice] = useState("");
@@ -330,26 +348,40 @@ export function SourceCard({
     parts: SummaryPart[];
   } | null>(null);
   useEffect(() => {
-    if (hidden) return;
+    if (hidden || programMissing) return;
     let current = true;
-    void sourcesClient.configurationSummary(provider, publicConfig).then(
-      (parts) => {
-        if (current) setReadback({ key: publicKey, parts });
-      },
-      () => {
-        if (current) setReadback(null);
-      },
-    );
+    void sourcesClient
+      .configurationSummary(provider, publicConfig, approvalRevision)
+      .then(
+        (parts) => {
+          if (current) setReadback({ key: publicKey, parts });
+        },
+        () => {
+          if (current) setReadback(null);
+        },
+      );
     return () => {
       current = false;
     };
-  }, [publicConfig, hidden, publicKey, provider]);
+  }, [
+    publicConfig,
+    hidden,
+    programMissing,
+    publicKey,
+    provider,
+    approvalRevision,
+  ]);
   const dirty =
     saved === null
       ? Object.keys(config).length > 0
       : key !== configKey(saved.config);
-  const preview = previewed?.key === key ? previewed.preview : null;
-  const stale = previewed !== null && previewed.key !== key;
+  const preview =
+    !programMissing &&
+    previewed?.key === key &&
+    previewed.approvalRevision === approvalRevision
+      ? previewed.preview
+      : null;
+  const stale = previewed !== null && preview === null;
   const working = busy !== null;
   const targetField = presentation?.target;
   const target = targetField ? config[targetField.field] : undefined;
@@ -358,7 +390,7 @@ export function SourceCard({
     !visible.some((field) => field.key === targetField?.field) ||
     ((Array.isArray(target) || typeof target === "string") &&
       target.length > 0);
-  const canPreview = !working && hasTarget;
+  const canPreview = !programMissing && !working && hasTarget;
   const canSave =
     preview !== null &&
     !working &&
@@ -384,13 +416,16 @@ export function SourceCard({
   }
 
   const loadOptions: LoadOptions = (field, query) =>
-    sourcesClient.options(
-      connector.provider,
-      field,
-      query,
-      config,
-      connectionId,
-    );
+    programMissing
+      ? Promise.resolve([])
+      : sourcesClient.options(
+          connector.provider,
+          field,
+          query,
+          config,
+          connectionId,
+          approvalRevision,
+        );
 
   function edit(fieldKey: string, value: string | string[]) {
     setDraft((current) => ({ ...current, [fieldKey]: value }));
@@ -412,8 +447,13 @@ export function SourceCard({
       if (request === latest.current) done(value);
     } catch (reason) {
       if (request === latest.current) {
+        const problem = toSourceFailure(reason);
         setFailedStep(kind);
-        setFailure(toSourceFailure(reason));
+        setFailure(problem);
+        if (problem.code === "extension_approval_retired" && approvalRevision) {
+          setPreviewed(null);
+          schedule.readCatalog?.();
+        }
       }
     } finally {
       if (request === latest.current) setBusy(null);
@@ -421,6 +461,7 @@ export function SourceCard({
   }
 
   async function checkAccount() {
+    if (programMissing) return;
     const request = ++checks.current;
     setAccount({ status: "checking" });
     let next: Account;
@@ -429,6 +470,7 @@ export function SourceCard({
         connector.provider,
         config,
         connectionId,
+        approvalRevision,
       );
       next = { status: "signed_in", account: info.account };
     } catch (reason) {
@@ -451,10 +493,10 @@ export function SourceCard({
   const firstCheck = useEffectEvent(() => void checkAccount());
   const checked = useRef(false);
   useEffect(() => {
-    if (hidden || checked.current) return;
+    if (hidden || programMissing || checked.current) return;
     checked.current = true;
     firstCheck();
-  }, [hidden]);
+  }, [hidden, programMissing]);
   const standaloneRefresh = useSourceConnectionRefresh(
     schedule.sources,
     schedule.readHealth ?? (() => {}),
@@ -473,6 +515,27 @@ export function SourceCard({
   const syncFailure = outcome?.error
     ? describeSourceRefreshFailure(outcome.error, "sync this connection")
     : null;
+  const syncRequestedHere = useRef(false);
+  const syncAction = useRef<HTMLButtonElement>(null);
+  const syncFailureRow = useRef<HTMLDivElement>(null);
+  const saveBarRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // The popup shares these outcomes. Only reveal a result requested on this
+    // page, while the person is still looking at the Sync action.
+    if (hidden) syncRequestedHere.current = false;
+    if (!syncRequestedHere.current || activeSync) return;
+    syncRequestedHere.current = false;
+    const row = syncFailureRow.current;
+    if (!row || !syncAction.current || !saveBarRef.current) return;
+    const action = syncAction.current.getBoundingClientRect();
+    const bottom = saveBarRef.current.getBoundingClientRect().top;
+    if (
+      action.bottom > 0 &&
+      action.top < bottom &&
+      row.getBoundingClientRect().bottom > bottom
+    )
+      row.scrollIntoView({ block: "center" });
+  }, [hidden, activeSync, outcome, refreshes.active]);
   const retry = isExtensionLatched(outcome?.error?.code ?? health?.error?.code);
   const progress =
     runningSync === undefined ? activeSync?.progress : runningSync;
@@ -492,31 +555,52 @@ export function SourceCard({
     health?.health === "delayed"
       ? pauseDeadline(health.retry_after, now)
       : null;
-  const previewMatches = () =>
-    run(
+  const previewMatches = () => {
+    if (!canPreview) return;
+    void run(
       "previewing",
-      () => sourcesClient.preview(connector.provider, config, connectionId),
+      () =>
+        sourcesClient.preview(
+          connector.provider,
+          config,
+          connectionId,
+          approvalRevision,
+        ),
       (result) => {
-        setPreviewed({ key, preview: result });
+        setPreviewed({ key, approvalRevision, preview: result });
         // The preview ran as this account: that answers the check too.
         checks.current += 1;
         setAccount({ status: "signed_in", account: result.account });
       },
     );
-  const save = () =>
-    run(
+  };
+  const save = () => {
+    if (!canSave) return;
+    void run(
       "saving",
       () =>
         adding
-          ? sourcesClient.add(connector.provider, adding.id, name, config)
+          ? sourcesClient.add(
+              connector.provider,
+              adding.id,
+              name,
+              config,
+              approvalRevision,
+            )
           : firstConnectionId
             ? sourcesClient.add(
                 connector.provider,
                 firstConnectionId,
                 connector.name,
                 config,
+                approvalRevision,
               )
-            : sourcesClient.save(connector.provider, config, connectionId),
+            : sourcesClient.save(
+                connector.provider,
+                config,
+                connectionId,
+                approvalRevision,
+              ),
       (outcome) => {
         setSaved(outcome.source);
         if (adding) adding.onAdded(outcome.source);
@@ -524,6 +608,7 @@ export function SourceCard({
         setDraft(draftFromConfig(fields, outcome.source.config));
         setPreviewed({
           key: configKey(outcome.source.config),
+          approvalRevision,
           preview: outcome.preview,
         });
         setNotice(
@@ -531,6 +616,7 @@ export function SourceCard({
         );
       },
     );
+  };
 
   const status =
     saved === null ? (dirty ? "unsaved" : "none") : dirty ? "unsaved" : "saved";
@@ -548,22 +634,26 @@ export function SourceCard({
         : { tone: "neutral" as const, text: "Not configured" };
   // The save bar already says to preview first; the form only explains the rest.
   const hint =
-    preview || working
+    preview || working || programMissing
       ? null
       : saved && !dirty
         ? "These rules are the saved configuration."
         : stale
-          ? "The rules changed. Preview matches again before saving."
+          ? previewed.approvalRevision === approvalRevision
+            ? "The rules changed. Preview matches again before saving."
+            : "The program changed. Preview matches again before saving."
           : null;
-  const barText = notice
-    ? notice
-    : ready
-      ? "Preview is current. Saving turns discovery on; matching issues are imported on the next sync."
-      : status === "unsaved"
-        ? "Unsaved changes. Preview the matching issues before saving."
-        : status === "saved"
-          ? "These rules are saved. Matching issues are kept up to date automatically."
-          : `Not configured. ${targetField?.add ?? "Enter discovery rules"}, then preview the matching issues.`;
+  const barText = programMissing
+    ? "The program is missing. This draft is still available."
+    : notice
+      ? notice
+      : ready
+        ? "Preview is current. Saving turns discovery on; matching issues are imported on the next sync."
+        : status === "unsaved"
+          ? "Unsaved changes. Preview the matching issues before saving."
+          : status === "saved"
+            ? "These rules are saved. Matching issues are kept up to date automatically."
+            : `Not configured. ${targetField?.add ?? "Enter discovery rules"}, then preview the matching issues.`;
   // A failure that is not about one field is said where the next step is: the
   // save bar. Field problems stay under their fields (set SR-05).
   const barFailure =
@@ -580,7 +670,12 @@ export function SourceCard({
   };
 
   const saveBar = (
-    <div className="source-save-bar" role="region" aria-label="Save changes">
+    <div
+      ref={saveBarRef}
+      className="source-save-bar"
+      role="region"
+      aria-label="Save changes"
+    >
       {barFailure ? (
         <div className="source-save-message" role="alert">
           <StatusLabel tone="attention" size="caption">
@@ -645,27 +740,34 @@ export function SourceCard({
     ).some((field) => field.type === "secret") &&
     (account?.status === "signed_out" ||
       (!staleAuthentication && SIGNED_OUT.includes(health?.error?.code ?? "")));
-  const accountLabel = credentialRecovery ? (
-    <StatusLabel tone="attention">Needs sign-in</StatusLabel>
-  ) : signedIn ? (
-    <StatusLabel tone="positive">Signed in as {signedIn}</StatusLabel>
-  ) : account === null || account.status === "checking" ? (
-    <span className="source-checking">
-      Checking your {connector.name} account…
-    </span>
-  ) : account.status === "signed_out" ? (
-    <StatusLabel tone="attention">
-      Not signed in to {connector.name}
-    </StatusLabel>
-  ) : account.status === "settings" ? (
-    <StatusLabel tone={settingsProblem ? "attention" : "neutral"}>
-      {settingsProblem ? "Connection settings need attention" : "Check needed"}
-    </StatusLabel>
-  ) : (
-    <StatusLabel tone="attention">
-      Couldn't check your {connector.name} account
-    </StatusLabel>
-  );
+  const accountLabel =
+    programMissing || accountChanged ? (
+      <StatusLabel tone="neutral">
+        {programMissing ? "Source unavailable" : "Check needed"}
+      </StatusLabel>
+    ) : credentialRecovery ? (
+      <StatusLabel tone="attention">Needs sign-in</StatusLabel>
+    ) : signedIn ? (
+      <StatusLabel tone="positive">Signed in as {signedIn}</StatusLabel>
+    ) : account === null || account.status === "checking" ? (
+      <span className="source-checking">
+        Checking your {connector.name} account…
+      </span>
+    ) : account.status === "signed_out" ? (
+      <StatusLabel tone="attention">
+        Not signed in to {connector.name}
+      </StatusLabel>
+    ) : account.status === "settings" ? (
+      <StatusLabel tone={settingsProblem ? "attention" : "neutral"}>
+        {settingsProblem
+          ? "Connection settings need attention"
+          : "Check needed"}
+      </StatusLabel>
+    ) : (
+      <StatusLabel tone="attention">
+        Couldn't check your {connector.name} account
+      </StatusLabel>
+    );
   const accountFailure =
     account?.status === "signed_out" || account?.status === "failed"
       ? account.failure
@@ -727,17 +829,26 @@ export function SourceCard({
       <SettingsSection
         title="Connection"
         actions={
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={account?.status === "checking"}
-            onClick={() => void checkAccount()}
-          >
-            {account?.status === "checking" ? "Checking…" : "Check connection"}
-          </Button>
+          !programMissing && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={account?.status === "checking"}
+              onClick={() => void checkAccount()}
+            >
+              {account?.status === "checking"
+                ? "Checking…"
+                : "Check connection"}
+            </Button>
+          )
         }
       >
         <SettingsList>
+          {programMissing && (
+            <SettingsRow variant="stacked">
+              {missingProgramRecovery}
+            </SettingsRow>
+          )}
           {adding && (
             <SettingsRow variant="stacked">
               <Field>
@@ -748,7 +859,7 @@ export function SourceCard({
                   id="source-connection-name"
                   maxLength={100}
                   value={name}
-                  disabled={working}
+                  disabled={working || programMissing}
                   onChange={(event) => setName(event.target.value)}
                 />
               </Field>
@@ -864,7 +975,7 @@ export function SourceCard({
               storedSecrets={storedSecrets}
               errors={Object.fromEntries(fieldErrors)}
               formErrors={formErrors}
-              disabled={working}
+              disabled={working || programMissing}
               loadOptions={loadOptions}
               onChange={edit}
             />
@@ -931,14 +1042,15 @@ export function SourceCard({
             </Button>
           ) : (
             <Button
+              ref={syncAction}
               variant="ghost"
               size="sm"
               disabled={refreshing || saved === null}
-              onClick={() =>
-                void (connectionId
-                  ? refreshes.start(connectionId, retry)
-                  : schedule.refreshAll())
-              }
+              onClick={() => {
+                if (!connectionId) return void schedule.refreshAll();
+                syncRequestedHere.current = true;
+                void refreshes.start(connectionId, retry);
+              }}
             >
               <RefreshCw aria-hidden="true" />
               {retry ? "Retry" : "Sync now"}
@@ -973,6 +1085,7 @@ export function SourceCard({
           />
           {(syncFailure || outcome?.cancelError) && (
             <SettingsRow
+              ref={syncFailureRow}
               description={
                 <span role="alert">
                   {outcome?.cancelError

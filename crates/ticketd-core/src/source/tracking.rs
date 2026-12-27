@@ -1030,7 +1030,23 @@ struct Found {
     reference: Option<String>,
     conversation_of: Option<ExternalIdentity>,
     provider: String,
-    failure: SourceFailure,
+    failure: ObservedFailure,
+}
+
+#[derive(Clone)]
+struct ObservedFailure {
+    stable: SourceFailure,
+    /// Kept for the desktop report; Workspace records use the stable failure.
+    lifecycle: Option<ExtensionLifecycleFailure>,
+}
+
+impl From<SourceFailure> for ObservedFailure {
+    fn from(stable: SourceFailure) -> Self {
+        Self {
+            stable,
+            lifecycle: None,
+        }
+    }
 }
 
 struct DiscoveryMembership {
@@ -1055,7 +1071,7 @@ struct RefreshTransfers {
 struct DiscoveryRead {
     gathered: Gathered,
     scoped: Option<Engine>,
-    blocked: Option<SourceFailure>,
+    blocked: Option<ObservedFailure>,
     discovery_failed: Option<SourceFailure>,
     skipped: Vec<String>,
     read_partitions: Vec<String>,
@@ -1105,16 +1121,23 @@ fn refresh_failure(
     error: &SourceError,
     retry_limit: &mut Option<freshness::RateLimitHold>,
     received_at: &dyn Fn() -> Option<String>,
-) -> SourceFailure {
+) -> ObservedFailure {
     let SourceError::RateLimited { retry_after_secs } = error else {
-        return failure_of(error);
+        let lifecycle = match error {
+            SourceError::ExtensionLifecycle { failure, .. } => Some(*failure),
+            _ => None,
+        };
+        return ObservedFailure {
+            stable: failure_of(error),
+            lifecycle,
+        };
     };
     let hold = freshness::RateLimitHold::new(received_at().as_deref(), *retry_after_secs);
     let failure = failure_of(&SourceError::RateLimited {
         retry_after_secs: retry_after_secs.map(|_| hold.seconds),
     });
     *retry_limit = Some(hold);
-    failure
+    failure.into()
 }
 
 pub(super) struct RefreshRun {
@@ -1222,6 +1245,7 @@ impl Workspace {
             seq,
             started_at: &started,
             explicit_clock,
+            reporting,
         };
         let tracked = tracked(&self.connection, options.ticket.as_deref())?;
         configured_storage::reconcile_selected(self, engine, selected)?;
@@ -1471,16 +1495,6 @@ impl Workspace {
                 record_attempt_seq(&workspace.connection, &ticket_id, attempt.seq)?;
             }
             engine.check_refresh_canceled()?;
-            if !matches!(reporting, RefreshReporting::Workspace) {
-                // Partition codes belong to the provider. Reserve lifecycle guidance for the host.
-                for failure in &mut report.failures {
-                    if failure.scope == FailureScope::Partition
-                        && ExtensionLifecycleFailure::is_desktop_code(&failure.code)
-                    {
-                        failure.code = FailureCode::Unavailable.as_str().to_owned();
-                    }
-                }
-            }
             Ok(RefreshRun {
                 report,
                 connections,
@@ -1541,7 +1555,7 @@ fn gather_discovery(
     let mut seen = HashSet::new();
     // Set when the source as a whole cannot be read, so asking for more
     // tickets would only repeat the failure.
-    let mut blocked: Option<SourceFailure> = None;
+    let mut blocked = None;
     let mut discovery_failed: Option<SourceFailure> = None;
     let mut skipped: Vec<String> = Vec::new();
     let mut read_partitions: Vec<String> = Vec::new();
@@ -1651,7 +1665,8 @@ fn gather_discovery(
                         failure: SourceFailure {
                             code: part.code,
                             message: part.message,
-                        },
+                        }
+                        .into(),
                     });
                 }
             }
@@ -1664,7 +1679,7 @@ fn gather_discovery(
                     provider: provider.clone(),
                     failure: failure.clone(),
                 });
-                discovery_failed = Some(failure.clone());
+                discovery_failed = Some(failure.stable.clone());
                 if error.failure_code().interrupts_source() {
                     blocked = Some(failure);
                 }
@@ -1750,12 +1765,15 @@ fn gather_tracked(
                 reference,
                 conversation_of: None,
                 provider: provider.clone(),
-                failure: SourceFailure {
-                    code: cause.code.clone(),
-                    message: format!(
-                        "not refreshed because the source could not be read: {}",
-                        cause.message
-                    ),
+                failure: ObservedFailure {
+                    stable: SourceFailure {
+                        code: cause.stable.code.clone(),
+                        message: format!(
+                            "not refreshed because the source could not be read: {}",
+                            cause.stable.message
+                        ),
+                    },
+                    lifecycle: cause.lifecycle,
                 },
             });
             continue;
@@ -1774,7 +1792,8 @@ fn gather_tracked(
                 failure: SourceFailure {
                     code: FailureCode::NotConfigured.as_str().into(),
                     message: format!("{provider} is not connected on this desktop for this ticket; connect it in Settings › Ticket sources"),
-                },
+                }
+                .into(),
             });
             continue;
         };
@@ -1861,7 +1880,7 @@ fn gather_tracked(
         gathered.runs.push(ProviderRun {
             provider: provider.clone(),
             connection_id: configured.saved.id.clone(),
-            failure: discovery_failed.or(blocked),
+            failure: discovery_failed.or_else(|| blocked.map(|failure| failure.stable)),
             skipped,
             read_partitions,
             skipped_partitions,
@@ -2003,7 +2022,11 @@ fn gather_conversations(
             }
             Ok(None) => break,
             Err(error) => {
-                let failure = refresh_failure(&error, &mut gathered.retry_limit, received_at);
+                let mut failure = refresh_failure(&error, &mut gathered.retry_limit, received_at);
+                failure.stable.message = format!(
+                    "comments of {} could not be read: {}",
+                    issue.display, failure.stable.message
+                );
                 let known = tracked
                     .iter()
                     .find(|t| t.provider == identity.provider && t.external_id == identity.id)
@@ -2019,13 +2042,7 @@ fn gather_conversations(
                     reference: known.map(|t| t.reference.clone()),
                     conversation_of: Some(identity.clone()),
                     provider: identity.provider.clone(),
-                    failure: SourceFailure {
-                        code: failure.code,
-                        message: format!(
-                            "comments of {} could not be read: {}",
-                            issue.display, failure.message
-                        ),
-                    },
+                    failure,
                 });
                 if error.failure_code().interrupts_source() {
                     break;
@@ -2384,6 +2401,7 @@ impl Workspace {
                 if replaced.contains(&found.provider) {
                     continue;
                 }
+                let stable = &found.failure.stable;
                 let ticket = found.reference.as_deref().and_then(|r| by_reference.get(r));
                 if let Some(ticket) = ticket
                     && found.scope != FailureScope::Partition
@@ -2422,7 +2440,7 @@ impl Workspace {
                                     "UPDATE source_sync SET conversation_error_code = ?2, conversation_error_message = ?3 \
                                      WHERE ticket_id = ?1 \
                                      AND EXISTS (SELECT 1 FROM external_ownership WHERE ticket_id = ?1 AND authority = 'external')",
-                                    params![ticket.ticket_id, found.failure.code, found.failure.message],
+                                    params![ticket.ticket_id, stable.code, stable.message],
                                 )?;
                             }
                         }
@@ -2431,7 +2449,7 @@ impl Workspace {
                             // the last successful refresh and saved content are not touched.
                             // An attempt older than the newest recorded observation records nothing.
                             if attempt_permitted(transaction, &ticket.ticket_id, attempt)? {
-                                if FailureCode::parse(&found.failure.code)
+                                if FailureCode::parse(&stable.code)
                                     .is_some_and(FailureCode::is_unavailable)
                                 {
                                     let first: bool = transaction.query_row(
@@ -2447,7 +2465,7 @@ impl Workspace {
                                             &ticket.ticket_id,
                                             "source_unavailable",
                                             "",
-                                            &found.failure.code,
+                                            &stable.code,
                                             Some(&found.provider),
                                         )?;
                                     }
@@ -2456,7 +2474,7 @@ impl Workspace {
                                     "UPDATE source_sync SET last_attempt_at = ?2, last_error_code = ?3, last_error_message = ?4, \
                                      failing_since = COALESCE(failing_since, ?2) WHERE ticket_id = ?1 \
                                      AND EXISTS (SELECT 1 FROM external_ownership WHERE ticket_id = ?1 AND authority = 'external')",
-                                    params![ticket.ticket_id, now, found.failure.code, found.failure.message],
+                                    params![ticket.ticket_id, now, stable.code, stable.message],
                                 )?;
                                 if updated != 0 {
                                     applied.recorded.insert(ticket.ticket_id.clone());
@@ -2466,13 +2484,26 @@ impl Workspace {
                         FailureScope::Partition => {}
                     }
                 }
+                let code = match (attempt.reporting, found.failure.lifecycle) {
+                    (RefreshReporting::Workspace, _) => stable.code.as_str(),
+                    (_, Some(lifecycle)) => lifecycle.desktop_code(),
+                    (_, None)
+                        if found.scope == FailureScope::Partition
+                            && ExtensionLifecycleFailure::is_desktop_code(&stable.code) =>
+                    {
+                        // The provider can choose the partition code, but only the host
+                        // can report a lifecycle outcome.
+                        FailureCode::Unavailable.as_str()
+                    }
+                    (_, None) => stable.code.as_str(),
+                };
                 failures.push(RefreshFailure {
                     provider: found.provider.clone(),
                     connection_id: source_id.map(str::to_owned),
                     reference: found.reference.clone(),
-                    code: found.failure.code.clone(),
-                    message: found.failure.message.clone(),
-                    retry_after_secs: (found.failure.code == FailureCode::RateLimited.as_str())
+                    code: code.to_owned(),
+                    message: stable.message.clone(),
+                    retry_after_secs: (stable.code == FailureCode::RateLimited.as_str())
                         .then(|| gathered.retry_limit.as_ref().map(|hold| hold.seconds))
                         .flatten(),
                     scope: found.scope,
@@ -2510,6 +2541,7 @@ pub(super) struct RefreshAttempt<'a> {
     pub(super) seq: i64,
     pub(super) started_at: &'a str,
     pub(super) explicit_clock: bool,
+    reporting: RefreshReporting,
 }
 
 fn reserve_refresh_attempt(

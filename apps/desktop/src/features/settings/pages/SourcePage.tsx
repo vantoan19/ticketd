@@ -8,6 +8,7 @@ import {
   ProgramSection,
 } from "@/features/settings/sources/CustomSource";
 import { SourceCard } from "@/features/settings/sources/SourceCard";
+import { MissingSourceRecovery } from "@/features/settings/sources/MissingSourceRecovery";
 import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
 import type { SettingsPageId } from "@/features/settings/settings-sections";
 import { sourceConnectionPageId } from "@/features/settings/sources/source-rows";
@@ -21,6 +22,7 @@ import "@/features/settings/sources/sources.css";
  */
 export function SourcePage({
   entry,
+  catalogMissing = false,
   active,
   onBack,
   onChanged,
@@ -28,6 +30,7 @@ export function SourcePage({
   onProjectLinked,
 }: {
   entry: SourceEntry;
+  catalogMissing?: boolean;
   active: boolean;
   /** Returns to the Ticket sources list. */
   onBack: () => void;
@@ -114,6 +117,7 @@ export function SourcePage({
     return (
       <CustomSourceEmpty
         entry={entry}
+        catalogMissing={catalogMissing}
         hidden={!active}
         onBack={onBack}
         onRemoved={() => {
@@ -131,6 +135,9 @@ export function SourcePage({
       entry={entry}
       hidden={!active}
       onBack={onBack}
+      {...(catalogMissing && {
+        missingProgramRecovery: <MissingSourceRecovery entry={entry} />,
+      })}
       {...(!entry.saved && entry.next_id && { onCreated: openCreated })}
       manage={
         custom ? (

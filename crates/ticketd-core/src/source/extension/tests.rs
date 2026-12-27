@@ -1467,6 +1467,102 @@ fn install_fixture(registry: &ExtensionRegistry, package: &Path) {
 }
 
 #[test]
+fn conditional_removal_preserves_a_same_version_replacement_from_another_process() {
+    let scratch = tempfile::tempdir().unwrap();
+    let folder = scratch.path().join("extensions");
+    let registry = ExtensionRegistry::new(folder.clone());
+    install_fixture(&registry, &fixture_folder());
+    let original = registry.states().unwrap().pop().unwrap();
+    replace_extension_process(&folder, &fixture_folder());
+    let replacement = registry.states().unwrap().pop().unwrap();
+    assert_eq!(original.extension.version, replacement.extension.version);
+    assert_ne!(original.extension.path, replacement.extension.path);
+
+    let engine = registry.engine().unwrap();
+    let config = configuration("session");
+    let scoped = engine.for_connection("scripted", "scripted", &config);
+    let process = scoped
+        .check_connection("scripted", &config)
+        .unwrap()
+        .account;
+    let error = registry
+        .remove_if_current("scripted", &original.approval_revision)
+        .expect_err("the displayed approval was replaced");
+    assert_eq!(error.desktop_code(), "extension_approval_retired");
+    assert_eq!(
+        scoped
+            .check_connection("scripted", &config)
+            .unwrap()
+            .account,
+        process,
+        "the replacement should keep its running session"
+    );
+    assert!(replacement.extension.path.is_dir());
+    let current = registry.states().unwrap().pop().unwrap();
+    assert_eq!(current.approval_revision, replacement.approval_revision);
+    assert_ne!(current.approval_revision, original.approval_revision);
+    let cli_registration = serde_json::to_value(registry.list().unwrap()).unwrap();
+    assert!(cli_registration[0].get("approval_revision").is_none());
+
+    registry
+        .remove_if_current("scripted", &current.approval_revision)
+        .unwrap();
+    assert!(registry.states().unwrap().is_empty());
+    let error = registry
+        .remove_if_current("scripted", &current.approval_revision)
+        .expect_err("the displayed approval was already removed");
+    assert_eq!(error.desktop_code(), "extension_approval_retired");
+}
+
+#[test]
+fn conditional_removal_preserves_a_same_folder_development_relink() {
+    conditional_removal_after_relink(false);
+}
+
+#[test]
+fn conditional_removal_recognizes_a_legacy_approval_without_a_generation() {
+    conditional_removal_after_relink(true);
+}
+
+fn conditional_removal_after_relink(legacy: bool) {
+    let scratch = tempfile::tempdir().unwrap();
+    let folder = scratch.path().join("extensions");
+    let registry = ExtensionRegistry::new(folder.clone());
+    let package = scratch.path().join("development");
+    package_for(&package, "scripted");
+    registry.link(&package).unwrap();
+    if legacy {
+        let record = folder.join("scripted.json");
+        let mut written: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+        written["launch"]
+            .as_object_mut()
+            .unwrap()
+            .remove("development_generation")
+            .unwrap();
+        std::fs::write(record, serde_json::to_vec(&written).unwrap()).unwrap();
+    }
+    let before = registry.states().unwrap().pop().unwrap();
+    let other_registry = ExtensionRegistry::new(folder);
+    let same = other_registry.states().unwrap().pop().unwrap();
+    assert_eq!(before.approval_revision, same.approval_revision);
+
+    other_registry.link(&package).unwrap();
+    let error = registry
+        .remove_if_current("scripted", &before.approval_revision)
+        .expect_err("the development approval was replaced");
+    assert_eq!(error.desktop_code(), "extension_approval_retired");
+    let after = registry.states().unwrap().pop().unwrap();
+    assert_eq!(before.extension.path, after.extension.path);
+    assert_ne!(before.approval_revision, after.approval_revision);
+    registry
+        .remove_if_current("scripted", &after.approval_revision)
+        .unwrap();
+    assert!(registry.states().unwrap().is_empty());
+    assert!(package.is_dir());
+}
+
+#[test]
 fn removing_an_extension_closes_both_saved_connections_and_keeps_the_other_provider_warm() {
     let scratch = tempfile::tempdir().unwrap();
     let registry = ExtensionRegistry::new(scratch.path().join("extensions"));
@@ -1543,8 +1639,17 @@ fn removing_an_extension_closes_both_saved_connections_and_keeps_the_other_provi
     );
 }
 
-#[test]
-fn removal_reports_unconfirmed_exit_if_the_shutdown_deadline_elapses() {
+#[tokio::test]
+async fn removal_reports_unconfirmed_exit_if_the_shutdown_deadline_elapses() {
+    local_registration_change_reports_unconfirmed_shutdown("removed").await;
+}
+
+#[tokio::test]
+async fn replacement_reports_unconfirmed_exit_if_the_shutdown_deadline_elapses() {
+    local_registration_change_reports_unconfirmed_shutdown("replaced").await;
+}
+
+async fn local_registration_change_reports_unconfirmed_shutdown(action: &str) {
     let scratch = tempfile::tempdir().unwrap();
     let registry = ExtensionRegistry::new(scratch.path().join("extensions"));
     install_fixture(&registry, &fixture_folder());
@@ -1565,7 +1670,12 @@ fn removal_reports_unconfirmed_exit_if_the_shutdown_deadline_elapses() {
         ..Limits::default()
     });
 
-    let error = registry.remove("scripted").unwrap_err();
+    let error = if action == "removed" {
+        registry.remove("scripted").unwrap_err()
+    } else {
+        let prepared = registry.prepare_add(&fixture_folder()).unwrap();
+        registry.add(prepared).map(|_| ()).unwrap_err()
+    };
 
     assert!(matches!(
         error,
@@ -1574,7 +1684,12 @@ fn removal_reports_unconfirmed_exit_if_the_shutdown_deadline_elapses() {
             ..
         }
     ));
-    assert!(error.to_string().contains("could not confirm"), "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains(&format!("was {action}, but ticketd could not confirm")),
+        "{error}"
+    );
     assert!(
         error.to_string().contains("shutdown deadline elapsed"),
         "{error}"
@@ -1587,9 +1702,17 @@ fn removal_reports_unconfirmed_exit_if_the_shutdown_deadline_elapses() {
         std::error::Error::source(&error).is_some_and(|error| error.is::<process::ShutdownError>()),
         "{error:?}"
     );
-    assert!(registry.list().unwrap().is_empty());
+    assert_eq!(
+        registry.list().unwrap().len(),
+        usize::from(action == "replaced")
+    );
     assert!(engine.check_connection("scripted", &config).is_err());
     assert_eq!(child.read(&mut [0]).unwrap(), 0);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), registry.next_shutdown_notices())
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -1609,31 +1732,39 @@ async fn a_process_start_io_failure_preserves_its_cause_and_proves_no_send() {
     );
 }
 
-// Invoked explicitly with disposable paths by the replacement test.
+// Invoked explicitly with disposable paths by the retirement tests.
 #[test]
-#[ignore = "subprocess entry point for the registry replacement test"]
-fn replace_extension_in_another_process() {
+#[ignore = "subprocess entry point for the registry retirement tests"]
+fn retire_extension_in_another_process() {
     let Some(registry) = std::env::var_os("TICKETD_TEST_RETIRE_REGISTRY") else {
         return;
     };
-    let package = std::env::var_os("TICKETD_TEST_RETIRE_PACKAGE").unwrap();
-    install_fixture(
-        &ExtensionRegistry::new(PathBuf::from(registry)),
-        Path::new(&package),
-    );
+    let registry = ExtensionRegistry::new(PathBuf::from(registry));
+    if let Some(package) = std::env::var_os("TICKETD_TEST_RETIRE_PACKAGE") {
+        install_fixture(&registry, Path::new(&package));
+    } else {
+        registry.remove("scripted").unwrap();
+    }
 }
 
 fn replace_extension_process(folder: &Path, package: &Path) {
-    let command = Command::new(std::env::current_exe().unwrap())
+    retire_extension_process(folder, Some(package));
+}
+
+fn retire_extension_process(folder: &Path, package: Option<&Path>) {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
         .args([
             "--ignored",
             "--exact",
-            "source::extension::tests::replace_extension_in_another_process",
+            "source::extension::tests::retire_extension_in_another_process",
         ])
-        .env("TICKETD_TEST_RETIRE_REGISTRY", folder)
-        .env("TICKETD_TEST_RETIRE_PACKAGE", package)
-        .output()
-        .unwrap();
+        .env("TICKETD_TEST_RETIRE_REGISTRY", folder);
+    match package {
+        Some(package) => command.env("TICKETD_TEST_RETIRE_PACKAGE", package),
+        None => command.env_remove("TICKETD_TEST_RETIRE_PACKAGE"),
+    };
+    let command = command.output().unwrap();
     assert!(
         command.status.success(),
         "{}",

@@ -55,6 +55,7 @@ const extension = {
   origin: "/Users/sam/Downloads/ticketd-jira",
   stopped: false,
   bundled: false,
+  approval_revision: "jira-approval-a",
 };
 const consent: ExtensionConsent = {
   token: "token-1",
@@ -253,12 +254,12 @@ test("closing the folder chooser changes nothing", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-function showSource(entry: SourceEntry) {
+function showSource(initial: SourceEntry) {
   const onBack = vi.fn();
   const onChanged = vi.fn(async () => {});
   const onOpen = vi.fn();
   const readCatalog = vi.fn(() => 1);
-  render(
+  const page = (entry: SourceEntry) => (
     <StatusLineRegion inside>
       <SourceActivityContext.Provider value={context([entry], readCatalog)}>
         <SourcePage
@@ -269,9 +270,16 @@ function showSource(entry: SourceEntry) {
           onOpen={onOpen}
         />
       </SourceActivityContext.Provider>
-    </StatusLineRegion>,
+    </StatusLineRegion>
   );
-  return { onBack, onChanged, onOpen, readCatalog };
+  const view = render(page(initial));
+  return {
+    onBack,
+    onChanged,
+    onOpen,
+    readCatalog,
+    update: (entry: SourceEntry) => view.rerender(page(entry)),
+  };
 }
 
 test("an added source opens as Custom, not connected yet, with its program", async () => {
@@ -349,7 +357,7 @@ test("a retired first save explains how to retry and preserves the connection dr
       },
       preview,
     });
-  const { onOpen } = showSource(jira);
+  const { onOpen, readCatalog, update } = showSource(jira);
   fireEvent.click(screen.getByRole("button", { name: "Add a connection" }));
   fireEvent.change(screen.getByLabelText(/^API token/), {
     target: { value: "fixture-token" },
@@ -363,11 +371,55 @@ test("a retired first save explains how to retry and preserves the connection dr
   expect(warning.textContent).toContain("This source was removed or replaced");
   expect(warning.textContent).toContain("Try again with the current program");
   expect(onOpen).not.toHaveBeenCalled();
+  expect(sourcesClient.preview).toHaveBeenCalledWith(
+    "jira",
+    { token: "fixture-token" },
+    "jira",
+    "jira-approval-a",
+  );
+  expect(sourcesClient.add).toHaveBeenNthCalledWith(
+    1,
+    "jira",
+    "jira",
+    "Jira",
+    { token: "fixture-token" },
+    "jira-approval-a",
+  );
+  expect(readCatalog).toHaveBeenCalled();
+  expect(bar.getByRole("button", { name: "Add connection" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  update({
+    ...jira,
+    extension: { ...extension, approval_revision: "jira-approval-b" },
+  });
+  expect(screen.queryByText("Signed in as Sam")).toBeNull();
+  expect(screen.getByText("Check needed")).toBeTruthy();
+  expect(bar.getByRole("button", { name: "Add connection" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Preview matches" }));
+  await screen.findByRole("region", { name: "Preview" });
+  expect(sourcesClient.preview).toHaveBeenLastCalledWith(
+    "jira",
+    { token: "fixture-token" },
+    "jira",
+    "jira-approval-b",
+  );
   fireEvent.click(bar.getByRole("button", { name: "Add connection" }));
   await waitFor(() => expect(onOpen).toHaveBeenCalledWith("source-jira"));
-  expect(sourcesClient.add).toHaveBeenNthCalledWith(2, "jira", "jira", "Jira", {
-    token: "fixture-token",
-  });
+  expect(sourcesClient.add).toHaveBeenNthCalledWith(
+    2,
+    "jira",
+    "jira",
+    "Jira",
+    {
+      token: "fixture-token",
+    },
+    "jira-approval-b",
+  );
 });
 
 test("a source whose files changed shows it stopped and adds again with the consent", async () => {
@@ -450,8 +502,40 @@ test("removing a source asks first and returns to the table", async () => {
     }),
   );
   await waitFor(() => expect(onBack).toHaveBeenCalled());
-  expect(sourcesClient.removeExtension).toHaveBeenCalledWith("jira");
+  expect(sourcesClient.removeExtension).toHaveBeenCalledWith(
+    "jira",
+    extension.approval_revision,
+  );
   expect(onChanged).toHaveBeenCalled();
+});
+
+test("confirmation stays bound to the reviewed program after another process replaces it", async () => {
+  vi.mocked(sourcesClient.removeExtension).mockRejectedValueOnce({
+    code: "extension_approval_retired",
+    message: "the original approval retired",
+  });
+  const { onBack, readCatalog, update } = showSource(jira);
+  fireEvent.click(screen.getByRole("button", { name: "Remove source…" }));
+  update({
+    ...jira,
+    extension: { ...extension, approval_revision: "jira-approval-b" },
+  });
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Remove source",
+    }),
+  );
+  expect(sourcesClient.removeExtension).toHaveBeenCalledExactlyOnceWith(
+    "jira",
+    "jira-approval-a",
+  );
+  await waitFor(() => expect(onBack).toHaveBeenCalledOnce());
+  expect(readCatalog).toHaveBeenCalled();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain(
+    "Nothing was removed.",
+  );
+  expect(screen.queryByText("the original approval retired")).toBeNull();
 });
 
 test("an unconfirmed shutdown after removal refreshes the catalog and directs the person to restart", async () => {

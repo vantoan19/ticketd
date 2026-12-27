@@ -14,6 +14,7 @@ import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import { ProgramFacts } from "@/features/settings/sources/custom-source";
 import { useAddCustomSource } from "@/features/settings/sources/use-add-custom-source";
 import { SourceCard } from "@/features/settings/sources/SourceCard";
+import { MissingSourceRecovery } from "@/features/settings/sources/MissingSourceRecovery";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
 import {
   plural,
@@ -57,22 +58,33 @@ export function ProgramSection({
     expectId: id,
     onAdded: () => void readCatalog?.(),
   });
-  const [removing, setRemoving] = useState(false);
-  const [removed, setRemoved] = useState<"busy" | string | null>(null);
+  // A catalog update can replace the program while its confirmation is open.
+  const [confirmation, setConfirmation] = useState<{
+    id: string;
+    name: string;
+    revision: string;
+  } | null>(null);
+  const [removalResult, setRemovalResult] = useState<"busy" | string | null>(
+    null,
+  );
   async function remove() {
-    setRemoved("busy");
+    if (!confirmation) return;
+    setRemovalResult("busy");
     try {
-      await sourcesClient.removeExtension(id);
+      await sourcesClient.removeExtension(
+        confirmation.id,
+        confirmation.revision,
+      );
     } catch (reason) {
       const error = recoverRegistrationChange(reason, "remove", statusLine);
       if (error) {
-        setRemoved(error);
+        setRemovalResult(error);
         return;
       }
     }
     readCatalog?.();
-    setRemoving(false);
-    setRemoved(null);
+    setConfirmation(null);
+    setRemovalResult(null);
     onRemoved();
   }
   return (
@@ -97,9 +109,15 @@ export function ProgramSection({
               <Button
                 variant="ghost"
                 size="sm"
+                disabled={!extension}
                 onClick={() => {
-                  setRemoved(null);
-                  setRemoving(true);
+                  if (!extension) return;
+                  setRemovalResult(null);
+                  setConfirmation({
+                    id,
+                    name,
+                    revision: extension.approval_revision,
+                  });
                 }}
               >
                 Remove source…
@@ -120,26 +138,32 @@ export function ProgramSection({
         </SettingsListFooter>
       </SettingsList>
       {again.dialog}
-      {removing && (
+      {confirmation && (
         <DialogShell
           open
           size="sm"
           onOpenChange={(open) => {
-            if (!open && removed !== "busy") setRemoving(false);
+            if (!open && removalResult !== "busy") setConfirmation(null);
           }}
-          title={`Remove ${name}?`}
+          title={`Remove ${confirmation.name}?`}
           description="ticketd stops running it. Its connections stay saved and can’t sync until you add it again."
-          primaryLabel={removed === "busy" ? "Removing…" : "Remove source"}
+          primaryLabel={
+            removalResult === "busy" ? "Removing…" : "Remove source"
+          }
           primaryIcon={<Trash2 />}
           primaryVariant="destructive"
-          blockedReason={removed === "busy" ? "Removing…" : null}
-          busy={removed === "busy"}
-          error={removed !== null && removed !== "busy" ? removed : null}
+          blockedReason={removalResult === "busy" ? "Removing…" : null}
+          busy={removalResult === "busy"}
+          error={
+            removalResult !== null && removalResult !== "busy"
+              ? removalResult
+              : null
+          }
           onSubmit={() => void remove()}
         >
           <p className="text-sm text-muted-foreground">
-            The copy ticketd keeps of {name} is deleted. Tickets it brought in
-            stay.
+            The copy ticketd keeps of {confirmation.name} is deleted. Tickets it
+            brought in stay.
           </p>
         </DialogShell>
       )}
@@ -153,12 +177,14 @@ export function ProgramSection({
  */
 export function CustomSourceEmpty({
   entry,
+  catalogMissing = false,
   hidden,
   onBack,
   onRemoved,
   onConnected,
 }: {
   entry: SourceEntry;
+  catalogMissing?: boolean;
   hidden: boolean;
   onBack: () => void;
   onRemoved: () => void;
@@ -172,14 +198,29 @@ export function CustomSourceEmpty({
       <SourceCard
         entry={entry}
         hidden={hidden}
+        {...(catalogMissing && {
+          missingProgramRecovery: <MissingSourceRecovery entry={entry} />,
+        })}
         adding={{
           id: entry.next_id,
-          onCancel: () => setAdding(false),
+          onCancel: catalogMissing ? onBack : () => setAdding(false),
           onAdded: (source) => {
             setAdding(false);
             onConnected(source);
           },
         }}
+      />
+    );
+  if (catalogMissing)
+    return (
+      <SettingsDrillIn
+        parent="ticket-sources"
+        onBack={onBack}
+        hidden={hidden}
+        label={connector.name}
+        icon={CircleDot}
+        lede="This source was removed. Go back to Ticket sources to add it again."
+        children={null}
       />
     );
   const target = connector.presentation?.target;

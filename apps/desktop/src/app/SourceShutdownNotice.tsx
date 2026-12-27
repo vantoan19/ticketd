@@ -3,13 +3,13 @@ import { useStatusLine } from "@/components/ui/use-status-line";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { onSourceExtensionShutdownUnconfirmed } from "@/lib/api/sources";
 
-/** Scheduled sync can detect that an old program may still be running. */
+/** A source program may outlive its approval even when no sync is active. */
 export function SourceShutdownNotice() {
   const line = useStatusLine();
   useEffect(() => {
     let current = true;
     let unlisten: (() => void) | undefined;
-    void onSourceExtensionShutdownUnconfirmed((message) => {
+    void onSourceExtensionShutdownUnconfirmed(({ id, message }) => {
       if (!current) return;
       const failure = describeFailure(
         {
@@ -20,8 +20,9 @@ export function SourceShutdownNotice() {
       );
       line.show({
         tone: "error",
+        whenIdle: { key: `source-shutdown-${id}` },
         wrap: true,
-        message: `An update from the old source program was skipped. ${failure.sentence}`,
+        message: failure.sentence,
         details: failure.details,
       });
     }).then(

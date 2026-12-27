@@ -517,6 +517,7 @@ test("preview lists matches, then Save turns discovery on without importing at o
     "github",
     { repositories: ["o/r"] },
     undefined,
+    undefined,
   );
 
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -524,6 +525,7 @@ test("preview lists matches, then Save turns discovery on without importing at o
   expect(sourcesClient.save).toHaveBeenCalledWith(
     "github",
     { repositories: ["o/r"] },
+    undefined,
     undefined,
   );
   expect(panelStatus()).toBe("Saved configuration");
@@ -703,6 +705,7 @@ test("conditional settings, advanced fields and setup links use the source schem
     "github",
     { repositories: ["o/r"] },
     undefined,
+    undefined,
   );
 });
 
@@ -746,6 +749,7 @@ test("dynamic suggestions come from the connector and can be picked", async () =
     "repositories",
     "",
     {},
+    undefined,
     undefined,
   );
   fireEvent.click(screen.getByRole("button", { name: "Add o/alpha" }));
@@ -1368,6 +1372,7 @@ test("the connector's readback follows draft changes and preserves emphasis", as
   expect(sourcesClient.configurationSummary).toHaveBeenLastCalledWith(
     "github",
     { repositories: ["o/r"] },
+    undefined,
   );
   await addLabel("bug");
   expect(
@@ -1376,6 +1381,7 @@ test("the connector's readback follows draft changes and preserves emphasis", as
   expect(sourcesClient.configurationSummary).toHaveBeenLastCalledWith(
     "github",
     { repositories: ["o/r"], labels: ["bug"] },
+    undefined,
   );
 });
 
@@ -1670,6 +1676,51 @@ test.each([
   expect(screen.getByText(raw)).toBeTruthy();
 });
 
+test.each([
+  ["behind the save bar", 540, 440, true],
+  ["with only Details covered", 500, 400, true],
+  ["already visible", 400, 300, false],
+  ["after scrolling away", 680, 580, false],
+] as const)(
+  "Sync now reports a failure %s",
+  async (_, top, actionTop, reveal) => {
+    vi.mocked(sourcesClient.refresh).mockRejectedValueOnce({
+      code: "extension_approval_retired",
+      message: "Source removed",
+    });
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+    render(<SourceCard entry={savedRepositories} />);
+    const sync = within(screen.getByRole("region", { name: "Sync" }));
+    const footer = screen.getByRole("region", { name: "Save changes" });
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: Element) {
+        if (
+          this.classList.contains("settings-list-row") &&
+          this.querySelector('[role="alert"]')
+        )
+          return new DOMRect(0, top, 240, 88);
+        const y =
+          this === footer
+            ? 550
+            : this.getAttribute("role") === "alert"
+              ? top
+              : actionTop;
+        return new DOMRect(0, y, 240, 36);
+      },
+    );
+    fireEvent.click(sync.getByRole("button", { name: "Sync now" }));
+    const alert = await sync.findByRole("alert");
+    expect(alert.textContent).toContain(
+      "Changes from the old program were discarded",
+    );
+    expect(
+      scroll.mock.instances.some(
+        (target) => target instanceof Element && target.contains(alert),
+      ),
+    ).toBe(reveal);
+  },
+);
+
 test("LinkRepositoryProjectDialog waits 300 ms before showing Loading projects", async () => {
   vi.useFakeTimers();
   try {
@@ -1879,6 +1930,7 @@ function collidingSources(kind: "linked" | "installed") {
       command: "node index.js",
       stopped: false,
       bundled: false,
+      approval_revision: "desk-approval",
     },
   };
   return { desk, deskNext };
@@ -1989,6 +2041,7 @@ test.each(["linked", "installed"] as const)(
       "desk-2",
       { board: "Inbox" },
       kind === "installed" ? "desk-2-2" : undefined,
+      "desk-approval",
     );
     fireEvent.click(
       screen.getByRole("button", {
@@ -2001,6 +2054,7 @@ test.each(["linked", "installed"] as const)(
         "desk-2-2",
         "Desk Next",
         { board: "Inbox" },
+        "desk-approval",
       ),
     );
     expect(sourcesClient.save).not.toHaveBeenCalled();
@@ -2055,6 +2109,7 @@ test.each(["linked", "installed"] as const)(
         "desk",
         { board: "Updated" },
         "desk-2",
+        undefined,
       ),
     );
 
@@ -2088,6 +2143,7 @@ test.each(["linked", "installed"] as const)(
         "desk-3",
         "Desk Third",
         { board: "Third" },
+        undefined,
       ),
     );
     expect(

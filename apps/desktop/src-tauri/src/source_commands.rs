@@ -2,10 +2,7 @@ use crate::command_dispatch::blocking;
 use crate::{BridgeFailure, open_workspace, wake};
 use ticketd_core::{
     Project, Ticket, TicketFilter, WriteRequest, WriteResult,
-    source::{
-        ExtensionLifecycleFailure, ExtensionRegistry, FailureScope, RefreshControl,
-        RefreshProgress, RefreshReport, SourceError,
-    },
+    source::{ExtensionRegistry, RefreshControl, RefreshProgress, SourceError},
 };
 
 #[tauri::command]
@@ -305,9 +302,12 @@ fn source_extension_cancel(
 #[tauri::command]
 fn source_extension_remove(
     id: String,
+    approval_revision: String,
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<(), SourceFailure> {
-    sources.remove(&id).map_err(SourceFailure::from)
+    sources
+        .remove_if_current(&id, &approval_revision)
+        .map_err(SourceFailure::from)
 }
 
 #[tauri::command]
@@ -356,12 +356,13 @@ fn create_source_repository_project(
 #[tauri::command]
 async fn source_check_connection(
     provider: String,
+    approval_revision: Option<String>,
     config: ticketd_core::source::ConfigValues,
     connection: Option<String>,
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<ticketd_core::source::ConnectionInfo, SourceFailure> {
     source_task(sources, move |registry| {
-        let engine = registry.engine()?;
+        let engine = registry.engine_for_approval(&provider, approval_revision.as_deref())?;
         let mut workspace = open_workspace()?;
         Ok(
             workspace.check_source_connection(
@@ -378,6 +379,7 @@ async fn source_check_connection(
 #[tauri::command]
 async fn source_options(
     provider: String,
+    approval_revision: Option<String>,
     field: String,
     query: String,
     config: ticketd_core::source::ConfigValues,
@@ -385,7 +387,7 @@ async fn source_options(
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<Vec<ticketd_core::source::ChoiceOption>, SourceFailure> {
     source_task(sources, move |registry| {
-        let engine = registry.engine()?;
+        let engine = registry.engine_for_approval(&provider, approval_revision.as_deref())?;
         let workspace = open_workspace()?;
         Ok(workspace.source_options(
             &engine,
@@ -402,23 +404,25 @@ async fn source_options(
 #[tauri::command]
 fn source_configuration_summary(
     provider: String,
+    approval_revision: Option<String>,
     config: ticketd_core::source::ConfigValues,
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<Vec<ticketd_core::source::SummaryPart>, SourceFailure> {
     Ok(sources
-        .engine()?
+        .engine_for_approval(&provider, approval_revision.as_deref())?
         .configuration_summary(&provider, &config)?)
 }
 
 #[tauri::command]
 async fn source_preview(
     provider: String,
+    approval_revision: Option<String>,
     config: ticketd_core::source::ConfigValues,
     connection: Option<String>,
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<ticketd_core::source::DiscoveryPreview, SourceFailure> {
     source_task(sources, move |registry| {
-        let engine = registry.engine()?;
+        let engine = registry.engine_for_approval(&provider, approval_revision.as_deref())?;
         let workspace = open_workspace()?;
         Ok(workspace.preview_source(&engine, &provider, connection.as_deref(), &config)?)
     })
@@ -428,6 +432,7 @@ async fn source_preview(
 #[tauri::command]
 async fn save_source(
     provider: String,
+    approval_revision: Option<String>,
     config: ticketd_core::source::ConfigValues,
     connection: Option<String>,
     sources: tauri::State<'_, SourceRegistry>,
@@ -444,7 +449,7 @@ async fn save_source(
     }
     source_task(sources, move |registry| {
         let mut workspace = open_workspace()?;
-        let engine = registry.engine()?;
+        let engine = registry.engine_for_approval(&provider, approval_revision.as_deref())?;
         match connection {
             Some(id) => Ok(workspace
                 .update_source_connection_for_provider(&engine, &provider, &id, &config)?),
@@ -457,6 +462,7 @@ async fn save_source(
 #[tauri::command]
 async fn add_source_connection(
     provider: String,
+    approval_revision: Option<String>,
     connection: String,
     name: String,
     config: ticketd_core::source::ConfigValues,
@@ -474,7 +480,7 @@ async fn add_source_connection(
     }
     source_task(sources, move |registry| {
         Ok(open_workspace()?.add_source_connection(
-            &registry.engine()?,
+            &registry.engine_for_approval(&provider, approval_revision.as_deref())?,
             &provider,
             Some(&connection),
             Some(&name),
@@ -791,14 +797,89 @@ pub(super) fn publish_source_refresh_activity(
     });
 }
 
+const SOURCE_SHUTDOWN_EVENT: &str = "source-extension-shutdown-unconfirmed";
+const SOURCE_SHUTDOWN_LISTENING: &str = "source-extension-shutdown-listening";
+
+pub(super) fn publish_source_shutdown_notices(app: tauri::AppHandle, sources: SourceRegistry) {
+    use tauri::Listener;
+
+    let (ready, mut subscriptions) = tokio::sync::watch::channel(());
+    app.listen(SOURCE_SHUTDOWN_LISTENING, move |_| {
+        let _ = ready.send(());
+    });
+    tauri::async_runtime::spawn(async move {
+        let mut publisher = SourceShutdownNotices::new(app);
+        loop {
+            tokio::select! {
+                ready = subscriptions.changed() => {
+                    if ready.is_err() {
+                        break;
+                    }
+                    publisher.replay();
+                }
+                notices = sources.next_shutdown_notices() => {
+                    let Some(notices) = notices else { break };
+                    for notice in notices {
+                        publisher.record(notice);
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[derive(serde::Serialize)]
+struct SourceShutdownNotice {
+    id: usize,
+    message: String,
+}
+
+struct SourceShutdownNotices<R: tauri::Runtime> {
+    app: tauri::AppHandle<R>,
+    notices: Vec<SourceShutdownNotice>,
+    listening: bool,
+}
+
+impl<R: tauri::Runtime> SourceShutdownNotices<R> {
+    fn new(app: tauri::AppHandle<R>) -> Self {
+        Self {
+            app,
+            notices: Vec::new(),
+            listening: false,
+        }
+    }
+
+    fn record(&mut self, notice: SourceError) {
+        use tauri::Emitter;
+
+        let notice = SourceShutdownNotice {
+            id: self.notices.len() + 1,
+            message: notice.message_for(ticketd_core::source::Surface::Desktop),
+        };
+        if self.listening {
+            let _ = self.app.emit(SOURCE_SHUTDOWN_EVENT, &notice);
+        }
+        self.notices.push(notice);
+    }
+
+    fn replay(&mut self) {
+        use tauri::Emitter;
+
+        // The Host reports each approval once. Keep its notices for the first
+        // listener and any later WebView subscription within this app session.
+        self.listening = true;
+        for notice in &self.notices {
+            let _ = self.app.emit(SOURCE_SHUTDOWN_EVENT, notice);
+        }
+    }
+}
+
 /// Starts the periodic refresh while the desktop runs. It wakes every few seconds only
 /// to ask the coordinator whether a run is due; nothing outlives the app.
 pub(super) fn start_periodic_refresh(
-    app: tauri::AppHandle,
     coordinator: std::sync::Arc<ticketd_core::source::RefreshCoordinator>,
     sources: SourceRegistry,
 ) {
-    use tauri::Emitter;
     use ticketd_core::source::{Run, Skip};
 
     let spawned = std::thread::Builder::new()
@@ -823,14 +904,7 @@ pub(super) fn start_periodic_refresh(
                     _ => std::time::Duration::from_secs(10),
                 };
                 match tick {
-                    Ok(run) => {
-                        reported = None;
-                        if let Run::Ran(report) = run
-                            && let Some(message) = scheduled_shutdown_warning(&report)
-                        {
-                            let _ = app.emit("source-extension-shutdown-unconfirmed", message);
-                        }
-                    }
+                    Ok(_) => reported = None,
                     Err(error) => {
                         let message = error.to_string();
                         if reported.as_deref() != Some(message.as_str()) {
@@ -848,17 +922,6 @@ pub(super) fn start_periodic_refresh(
     if let Err(error) = spawned {
         tracing::error!(%error, "could not start periodic source refresh");
     }
-}
-
-fn scheduled_shutdown_warning(report: &RefreshReport) -> Option<&str> {
-    report
-        .failures
-        .iter()
-        .find(|failure| {
-            failure.scope == FailureScope::Source
-                && failure.code == ExtensionLifecycleFailure::ShutdownUnconfirmed.desktop_code()
-        })
-        .map(|failure| failure.message.as_str())
 }
 
 command_family![
@@ -899,6 +962,7 @@ command_family![
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ticketd_core::source::ExtensionLifecycleFailure;
 
     #[test]
     fn a_source_failure_crosses_the_bridge_with_the_public_message() {
@@ -942,38 +1006,41 @@ mod tests {
     }
 
     #[test]
-    fn scheduled_notice_only_uses_the_host_shutdown_failure() {
-        let failure = |scope, code: &str, message: &str| ticketd_core::source::RefreshFailure {
-            provider: "fixture".into(),
-            connection_id: Some("fixture".into()),
-            reference: None,
-            scope,
-            code: code.into(),
+    fn shutdown_notices_reach_the_bridge_before_and_after_subscribing() {
+        use tauri::Listener;
+
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        let mut publisher = SourceShutdownNotices::new(app.handle().clone());
+        let message = "host could not confirm shutdown";
+        let notice = || SourceError::ExtensionLifecycle {
+            failure: ExtensionLifecycleFailure::ShutdownUnconfirmed,
             message: message.into(),
-            retry_after_secs: None,
+            source: None,
         };
-        let shutdown = ExtensionLifecycleFailure::ShutdownUnconfirmed.desktop_code();
-        let mut report = RefreshReport {
-            failures: vec![
-                failure(FailureScope::Source, "unavailable", "transport failure"),
-                failure(
-                    FailureScope::Source,
-                    ExtensionLifecycleFailure::ApprovalRetired.desktop_code(),
-                    "confirmed retirement",
-                ),
-                failure(FailureScope::Partition, shutdown, "extension warning"),
-            ],
-            ..RefreshReport::default()
-        };
-        assert_eq!(scheduled_shutdown_warning(&report), None);
-        report.failures.push(failure(
-            FailureScope::Source,
-            shutdown,
-            "host could not confirm shutdown",
-        ));
+        publisher.record(notice());
+
+        let (sent, received) = std::sync::mpsc::channel();
+        app.listen(SOURCE_SHUTDOWN_EVENT, move |event| {
+            let notice = serde_json::from_str::<serde_json::Value>(event.payload())
+                .expect("shutdown notice payload");
+            sent.send(notice).expect("listener is active");
+        });
+        let early = serde_json::json!({ "id": 1, "message": message });
+        let live = serde_json::json!({ "id": 2, "message": message });
+        publisher.replay();
+        assert_eq!(received.try_recv().expect("early shutdown event"), early);
+
+        publisher.record(notice());
+        assert_eq!(received.try_recv().expect("live shutdown event"), live);
+
+        publisher.replay();
+        assert_eq!(received.try_recv().expect("replayed early notice"), early);
+        assert_eq!(received.try_recv().expect("replayed live notice"), live);
         assert_eq!(
-            scheduled_shutdown_warning(&report),
-            Some("host could not confirm shutdown")
+            received.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
         );
     }
 }

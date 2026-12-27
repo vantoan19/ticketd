@@ -1,5 +1,5 @@
 import { Channel } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { emitTo, listen } from "@tauri-apps/api/event";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { z } from "zod";
 import { BridgeFailure, invoke, structured, toFailure } from "./bridge-failure";
@@ -154,6 +154,7 @@ const extensionStateSchema = lazySchema(() =>
   registeredExtensionSchema.extend({
     /** Its files changed since they were approved, so it is stopped until added again. */
     stopped: z.boolean(),
+    approval_revision: z.string().min(1),
     bundled: z.boolean(),
   }),
 );
@@ -350,14 +351,31 @@ export async function onSourceRefreshActivity(
   });
 }
 
+const sourceShutdownNoticeSchema = lazySchema(() =>
+  z.object({
+    id: z.number().int().positive(),
+    message: z.string().regex(/\S/),
+  }),
+);
+
 export async function onSourceExtensionShutdownUnconfirmed(
-  handler: (details: string) => void,
+  handler: (notice: z.infer<typeof sourceShutdownNoticeSchema>) => void,
 ): Promise<() => void> {
   if (!("__TAURI_INTERNALS__" in window)) return () => {};
-  return listen<unknown>("source-extension-shutdown-unconfirmed", (event) => {
-    if (typeof event.payload === "string" && event.payload.trim())
-      handler(event.payload);
-  });
+  const unlisten = await listen<unknown>(
+    "source-extension-shutdown-unconfirmed",
+    (event) => {
+      const notice = sourceShutdownNoticeSchema.safeParse(event.payload);
+      if (notice.success) handler(notice.data);
+    },
+  );
+  try {
+    await emitTo({ kind: "App" }, "source-extension-shutdown-listening");
+    return unlisten;
+  } catch (error) {
+    unlisten();
+    throw error;
+  }
 }
 
 /** How a source is doing, as the core decides it. Clients only word it. */
@@ -592,25 +610,33 @@ export const sourcesClient = {
     provider: string,
     config: SourceConfig,
     connection?: string,
+    approvalRevision?: string,
   ) {
     return connectionSchema.parse(
       await structured(
         invoke("source_check_connection", {
           provider,
+          approvalRevision,
           config,
           ...(connection && { connection }),
         }),
       ),
     );
   },
-  async configurationSummary(provider: string, config: SourceConfig) {
-    return z
-      .array(summaryPartSchema)
-      .parse(
-        await structured(
-          invoke("source_configuration_summary", { provider, config }),
-        ),
-      );
+  async configurationSummary(
+    provider: string,
+    config: SourceConfig,
+    approvalRevision?: string,
+  ) {
+    return z.array(summaryPartSchema).parse(
+      await structured(
+        invoke("source_configuration_summary", {
+          provider,
+          approvalRevision,
+          config,
+        }),
+      ),
+    );
   },
   async options(
     provider: string,
@@ -618,11 +644,13 @@ export const sourcesClient = {
     query: string,
     config: SourceConfig,
     connection?: string,
+    approvalRevision?: string,
   ) {
     return z.array(choiceOptionSchema).parse(
       await structured(
         invoke("source_options", {
           provider,
+          approvalRevision,
           field,
           query,
           config,
@@ -668,11 +696,17 @@ export const sourcesClient = {
     );
   },
   /** Lists what discovery would match. Imports and saves nothing. */
-  async preview(provider: string, config: SourceConfig, connection?: string) {
+  async preview(
+    provider: string,
+    config: SourceConfig,
+    connection?: string,
+    approvalRevision?: string,
+  ) {
     return previewSchema.parse(
       await structured(
         invoke("source_preview", {
           provider,
+          approvalRevision,
           config,
           ...(connection && { connection }),
         }),
@@ -680,11 +714,17 @@ export const sourcesClient = {
     );
   },
   /** Validates, previews, and saves the discovery configuration. Imports nothing. */
-  async save(provider: string, config: SourceConfig, connection?: string) {
+  async save(
+    provider: string,
+    config: SourceConfig,
+    connection?: string,
+    approvalRevision?: string,
+  ) {
     return saveOutcomeSchema.parse(
       await structured(
         invoke("save_source", {
           provider,
+          approvalRevision,
           config,
           ...(connection && { connection }),
         }),
@@ -696,11 +736,13 @@ export const sourcesClient = {
     connection: string,
     name: string,
     config: SourceConfig,
+    approvalRevision?: string,
   ) {
     return saveOutcomeSchema.parse(
       await structured(
         invoke("add_source_connection", {
           provider,
+          approvalRevision,
           connection,
           name,
           config,
@@ -745,7 +787,9 @@ export const sourcesClient = {
     await structured(invoke("source_extension_cancel", { token }));
   },
   /** Removes the program of a source that was added. Its connections stay saved. */
-  async removeExtension(id: string) {
-    await structured(invoke("source_extension_remove", { id }));
+  async removeExtension(id: string, approvalRevision: string) {
+    await structured(
+      invoke("source_extension_remove", { id, approvalRevision }),
+    );
   },
 };

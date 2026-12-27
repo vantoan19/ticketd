@@ -9,6 +9,87 @@ const PROVIDER: &str = "scripted";
 const FIXTURE_NAME: &str = "Scripted source";
 
 #[test]
+fn first_save_after_a_preview_cannot_dispatch_to_a_replacement_approval() {
+    use super::{fixture_arguments, fixture_listener, replace_extension_process};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let folder = scratch.path().join("extensions");
+    let registry = ExtensionRegistry::new(folder.clone());
+    let replacement = scratch.path().join("replacement");
+    package_for(&replacement, PROVIDER);
+    fixture_arguments(
+        &replacement,
+        serde_json::json!([
+            "driver.mjs",
+            "first-save-replacement",
+            "Replacement source",
+            "replacement-account"
+        ]),
+    );
+    install_fixture(&registry, &super::fixture_folder());
+    let original = registry.states().unwrap().pop().unwrap();
+    let revision = Some(original.approval_revision.as_str());
+    let preview_engine = registry.engine_for_approval(PROVIDER, revision).unwrap();
+    let mut workspace = Workspace::open(scratch.path().join("workspace.sqlite3")).unwrap();
+    let config = configuration("valid");
+    assert!(
+        workspace
+            .preview_source(&preview_engine, PROVIDER, None, &config)
+            .unwrap()
+            .complete
+    );
+
+    replace_extension_process(&folder, &replacement);
+    let listener = fixture_listener();
+    let mut stale_form = configuration("lifetime");
+    stale_form.insert(
+        "port".into(),
+        listener.local_addr().unwrap().port().to_string().into(),
+    );
+    let stale = registry
+        .engine_for_approval(PROVIDER, revision)
+        .map_err(Error::from)
+        .and_then(|engine| {
+            workspace.add_source_connection(&engine, PROVIDER, Some(PROVIDER), None, &stale_form)
+        });
+    assert!(
+        matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock),
+        "the replacement received the stale form"
+    );
+    assert_retired(stale);
+    assert!(workspace.saved_sources().unwrap().is_empty());
+
+    let current = registry.states().unwrap().pop().unwrap();
+    assert_eq!(original.extension.version, current.extension.version);
+    let revision = Some(current.approval_revision.as_str());
+    let engine = registry.engine_for_approval(PROVIDER, revision).unwrap();
+    let added = workspace
+        .add_source_connection(&engine, PROVIDER, Some(PROVIDER), None, &config)
+        .unwrap();
+    assert_eq!(added.preview.account, "replacement-account");
+    assert_eq!(workspace.saved_sources().unwrap(), [added.source]);
+}
+
+#[test]
+fn engine_for_approval_rejects_a_removed_approval_and_allows_builtin_dispatch() {
+    let scratch = tempfile::tempdir().unwrap();
+    let registry = ExtensionRegistry::new(scratch.path().join("extensions"));
+    install_fixture(&registry, &super::fixture_folder());
+    let original = registry.states().unwrap().pop().unwrap();
+    registry.remove(PROVIDER).unwrap();
+    let missing = registry.engine_for_approval(PROVIDER, Some(&original.approval_revision));
+    assert!(matches!(
+        missing,
+        Err(SourceError::ExtensionLifecycle {
+            failure: ExtensionLifecycleFailure::ApprovalRetired,
+            ..
+        })
+    ));
+    let engine = registry.engine_for_approval("github", None).unwrap();
+    assert_eq!(engine.descriptor("github").unwrap().provider, "github");
+}
+
+#[test]
 fn a_completed_first_save_cannot_commit_under_a_removed_approval() {
     let scratch = tempfile::tempdir().unwrap();
     let registry = ExtensionRegistry::new(scratch.path().join("extensions"));

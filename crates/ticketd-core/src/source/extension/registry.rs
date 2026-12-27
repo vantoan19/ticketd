@@ -72,15 +72,19 @@ impl Approval {
         )
     }
 
-    pub(super) fn retired_error(&self) -> SourceError {
-        SourceError::ExtensionLifecycle {
-            failure: ExtensionLifecycleFailure::ApprovalRetired,
-            message: format!(
-                "source extension '{}' was removed or replaced. Add it again or retry with the current extension",
+    pub(super) fn shutdown_notice(&self, error: Arc<ShutdownError>) -> SourceError {
+        SourceError::shutdown_unconfirmed(
+            ExtensionLifecycleFailure::ShutdownUnconfirmed,
+            format_args!(
+                "ticketd could not confirm that a program for source extension '{}' stopped",
                 self.launch.manifest.id
             ),
-            source: None,
-        }
+            error,
+        )
+    }
+
+    pub(super) fn retired_error(&self) -> SourceError {
+        retired_approval_error(&self.launch.manifest.id)
     }
 }
 
@@ -194,6 +198,8 @@ pub struct RegisteredExtension {
 pub struct ExtensionState {
     #[serde(flatten)]
     pub extension: RegisteredExtension,
+    /// The exact approval this state describes, for actions confirmed against it.
+    pub approval_revision: String,
     /// Its files changed or are missing, so it stays stopped until it is added again.
     pub stopped: bool,
     /// Installed with the app itself rather than added by a person.
@@ -362,6 +368,15 @@ impl Launch {
             development_generation: Some(uuid::Uuid::new_v4()),
             mode: LaunchMode::Development,
         })
+    }
+
+    fn approval_revision(&self) -> Result<String, SourceError> {
+        let launch = serde_json::to_vec(self).map_err(|error| {
+            SourceError::Protocol(format!(
+                "could not identify the source extension approval: {error}"
+            ))
+        })?;
+        Ok(format!("{:x}", Sha256::digest(launch)))
     }
 
     fn registration(&self) -> RegisteredExtension {
@@ -632,6 +647,25 @@ impl ExtensionRegistry {
         Ok(cache.engine.clone())
     }
 
+    /// Uses the same registry snapshot to check the reviewed approval and dispatch.
+    pub fn engine_for_approval(
+        &self,
+        provider: &str,
+        approval_revision: Option<&str>,
+    ) -> Result<Engine, SourceError> {
+        let engine = self.engine()?;
+        if let Some(expected) = approval_revision {
+            let approval = engine
+                .extension_approvals()
+                .and_then(|approvals| approvals.entries.get(provider))
+                .ok_or_else(|| retired_approval_error(provider))?;
+            if approval.launch.approval_revision()? != expected {
+                return Err(retired_approval_error(provider));
+            }
+        }
+        Ok(engine)
+    }
+
     pub fn is_development(&self, provider: &str) -> bool {
         self.cache
             .lock()
@@ -680,6 +714,12 @@ impl ExtensionRegistry {
         self.host.shutdown();
     }
 
+    /// Waits for new unconfirmed shutdowns from the host, independent of refresh.
+    /// A local registration change reports its own outcome. Returns `None` at shutdown.
+    pub async fn next_shutdown_notices(&self) -> Option<Vec<SourceError>> {
+        self.host.next_shutdown_notices().await
+    }
+
     /// Register a development folder after a successful handshake.
     pub fn link(&self, path: &Path) -> Result<RegisteredExtension, SourceError> {
         let launch = Launch::load(path)?;
@@ -699,7 +739,7 @@ impl ExtensionRegistry {
             ));
         }
         let result = launch.registration();
-        self.probe_and_record(launch)?;
+        self.probe_and_record(launch, previous.as_ref())?;
         self.finish_retirement(previous, RegistrationChange::Replaced)?;
         Ok(result)
     }
@@ -870,8 +910,8 @@ impl ExtensionRegistry {
         fs::rename(transaction.path(), &destination).map_err(storage_error)?;
         let _ = transaction.keep();
         let install = match cached {
-            Some(hello) => self.write_record(launch, hello),
-            None => self.probe_and_record(launch),
+            Some(hello) => self.write_record(launch, hello, previous.as_ref()),
+            None => self.probe_and_record(launch, previous.as_ref()),
         };
         if let Err(error) = install {
             remove_package(&destination);
@@ -906,6 +946,7 @@ impl ExtensionRegistry {
                 Ok(ExtensionState {
                     stopped: !bundled && launch.verify_trust().is_err(),
                     bundled,
+                    approval_revision: launch.approval_revision()?,
                     extension: launch.registration(),
                 })
             })
@@ -914,13 +955,32 @@ impl ExtensionRegistry {
 
     pub fn remove(&self, id: &str) -> Result<(), SourceError> {
         let _lock = self.lock()?;
-        let record = self.read_record(id)?;
+        self.remove_record(self.read_record(id)?)
+    }
+
+    /// Removes the approval a person confirmed, if it is still registered.
+    pub fn remove_if_current(&self, id: &str, approval_revision: &str) -> Result<(), SourceError> {
+        // Lock before checking the approval so a concurrent add or link cannot
+        // replace it between the check and the registry update.
+        let _lock = registry_lock(&self.folder)?;
+        let record = self.read_record(id).map_err(|error| match error {
+            SourceError::UnknownProvider(_) => retired_approval_error(id),
+            other => other,
+        })?;
+        if record.launch.approval_revision()? != approval_revision {
+            return Err(retired_approval_error(id));
+        }
+        self.remove_record(record)
+    }
+
+    /// Called with the registry lock held through the removal and cleanup.
+    fn remove_record(&self, record: Record) -> Result<(), SourceError> {
+        let id = &record.launch.manifest.id;
         // The atomic record update is authoritative. Deleting its package first
         // would let an interrupted removal strand a registered extension.
-        {
-            let _approval_lock = approval_lock(&self.folder, true)?;
-            fs::remove_file(self.folder.join(format!("{id}.json"))).map_err(storage_error)?;
-        }
+        self.commit_registration_change(Some(&record), || {
+            fs::remove_file(self.folder.join(format!("{id}.json"))).map_err(storage_error)
+        })?;
         self.finish_retirement(Some(record), RegistrationChange::Removed)
     }
 
@@ -930,10 +990,7 @@ impl ExtensionRegistry {
         change: RegistrationChange,
     ) -> Result<(), SourceError> {
         let result = if let Some(previous) = previous {
-            let approval = Approval {
-                folder: self.folder.clone(),
-                launch: Arc::new(previous.launch.clone()),
-            };
+            let approval = self.approval_for(&previous);
             let stopped = self.host.retire(&approval);
             self.remove_legacy_package(&previous);
             stopped.map_err(|error| {
@@ -1021,14 +1078,23 @@ impl ExtensionRegistry {
         read_record(&self.folder, id)
     }
 
-    fn probe_and_record(&self, launch: Launch) -> Result<(), SourceError> {
+    fn probe_and_record(
+        &self,
+        launch: Launch,
+        previous: Option<&Record>,
+    ) -> Result<(), SourceError> {
         let probe = Host::default();
         let hello = probe.probe(Arc::new(launch.clone()), &[CONTRACT_VERSION])?;
         probe.shutdown();
-        self.write_record(launch, hello)
+        self.write_record(launch, hello, previous)
     }
 
-    fn write_record(&self, launch: Launch, hello: Description) -> Result<(), SourceError> {
+    fn write_record(
+        &self,
+        launch: Launch,
+        hello: Description,
+        previous: Option<&Record>,
+    ) -> Result<(), SourceError> {
         launch.verify_trust()?;
         let record_path = self.folder.join(format!("{}.json", launch.manifest.id));
         let mut validation = Engine::builtin();
@@ -1048,10 +1114,29 @@ impl ExtensionRegistry {
         let mut file = tempfile::NamedTempFile::new_in(&self.folder).map_err(storage_error)?;
         file.write_all(&bytes).map_err(storage_error)?;
         file.as_file().sync_all().map_err(storage_error)?;
+        self.commit_registration_change(previous, || {
+            file.persist(&record_path)
+                .map_err(|error| storage_error(error.error))?;
+            Ok(())
+        })
+    }
+
+    fn commit_registration_change(
+        &self,
+        previous: Option<&Record>,
+        commit: impl FnOnce() -> Result<(), SourceError>,
+    ) -> Result<(), SourceError> {
         let _approval_lock = approval_lock(&self.folder, true)?;
-        file.persist(&record_path)
-            .map_err(|error| storage_error(error.error))?;
-        Ok(())
+        let previous = previous.map(|record| self.approval_for(record));
+        self.host
+            .commit_registration_change(previous.as_ref(), commit)
+    }
+
+    fn approval_for(&self, record: &Record) -> Approval {
+        Approval {
+            folder: self.folder.clone(),
+            launch: Arc::new(record.launch.clone()),
+        }
     }
 
     fn connector(&self, record: Record) -> Result<(ProcessConnector, Approval), SourceError> {
@@ -1123,6 +1208,16 @@ fn storage_error(error: io::Error) -> SourceError {
     SourceError::Protocol(format!(
         "could not read or update the source extension registry: {error}"
     ))
+}
+
+fn retired_approval_error(id: &str) -> SourceError {
+    SourceError::ExtensionLifecycle {
+        failure: ExtensionLifecycleFailure::ApprovalRetired,
+        message: format!(
+            "source extension '{id}' was removed or replaced. Add it again or retry with the current extension"
+        ),
+        source: None,
+    }
 }
 
 pub(super) fn read_limited(path: &Path, limit: u64) -> io::Result<Vec<u8>> {

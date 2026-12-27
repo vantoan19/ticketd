@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { ChevronRight } from "@/features/settings/icons";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import {
 } from "@/features/settings/settings-sections";
 import { AddCustomSourceRow } from "@/features/settings/sources/custom-source";
 import { SourceCard } from "@/features/settings/sources/SourceCard";
+import { MissingSourceRecovery } from "@/features/settings/sources/MissingSourceRecovery";
 import { GithubMark } from "@/features/settings/sources/GithubMark";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
 import {
@@ -43,10 +44,12 @@ const TONES: Record<SourceRowStatus, StatusDotTone> = {
  * removing happen there.
  */
 export function SourcesPage({
+  active = true,
   onOpen,
   onChanged,
   projectSetup,
 }: {
+  active?: boolean;
   onOpen: (id: SettingsPageId) => void;
   onChanged?: ((added?: SourceEntry) => Promise<void>) | undefined;
   projectSetup?: {
@@ -65,32 +68,70 @@ export function SourcesPage({
     readCatalog,
     checkGithubReadiness,
   } = useSources();
+  const {
+    sources: health,
+    checkCatalogForPage,
+    checkedCatalogPage,
+  } = useSourceActivity();
+  const page = useId();
+  const checkCatalog =
+    active && !projectSetup ? checkCatalogForPage : undefined;
+  const checking = checkCatalog !== undefined && checkedCatalogPage !== page;
+  const blocked = checkCatalog !== undefined && catalogFailure !== null;
+  useEffect(() => checkCatalog?.(page), [checkCatalog, page]);
   // A source just added opens once the catalog lists it.
   const [opening, setOpening] = useState<string | null>(null);
   useEffect(() => {
-    if (!opening) return;
+    if (!active || !opening || checking || blocked) return;
     const entry = entries.find(
       ({ connector }) => connector.provider === opening,
     );
     if (!entry) return;
     // The page leaves with the navigation, so there is nothing to reset.
     onOpen(sourcePageId(entry));
-  }, [opening, entries, onOpen]);
-  const { sources: health } = useSourceActivity();
+  }, [active, opening, checking, blocked, entries, onOpen]);
   const now = useNow();
-  const waiting = useWaitingDelay(loading);
-  const projectEntry = projectSetup
+  const waiting = useWaitingDelay(loading || checking);
+  const projectPage =
+    projectSetup &&
+    JSON.stringify([projectSetup.setup.projectId, projectSetup.setup.provider]);
+  const currentProjectEntry = projectSetup
     ? entries.find(
-        ({ connector, next_id }) =>
-          connector.provider === projectSetup.setup.provider && next_id,
+        ({ connector, next_id, unavailable }) =>
+          connector.provider === projectSetup.setup.provider &&
+          next_id &&
+          !unavailable,
       )
     : undefined;
+  const [activeProjectEntry, setActiveProjectEntry] = useState<{
+    page: string;
+    entry: SourceEntry;
+  } | null>(null);
+  if (
+    projectPage &&
+    currentProjectEntry &&
+    (activeProjectEntry?.page !== projectPage ||
+      activeProjectEntry.entry !== currentProjectEntry)
+  )
+    setActiveProjectEntry({ page: projectPage, entry: currentProjectEntry });
+  else if (activeProjectEntry && activeProjectEntry.page !== projectPage)
+    setActiveProjectEntry(null);
+  const projectEntry =
+    currentProjectEntry ??
+    (activeProjectEntry && activeProjectEntry.page === projectPage
+      ? activeProjectEntry.entry
+      : null);
 
   if (projectSetup && projectEntry?.next_id) {
     return (
       <SourceCard
-        key={projectEntry.next_id}
+        key={projectPage}
         entry={{ ...projectEntry, saved: null }}
+        {...(!currentProjectEntry && {
+          missingProgramRecovery: (
+            <MissingSourceRecovery entry={projectEntry} />
+          ),
+        })}
         initialRepository={projectSetup.setup.repository}
         adding={{
           id: projectEntry.next_id,
@@ -105,14 +146,20 @@ export function SourcesPage({
   }
 
   const rows = sourceRows(entries, health, github, now);
+  const actionsBlocked = loading || checking || blocked;
+  const firstRead = rows.length === 0 && (loading || checking);
   const failure = catalogFailure ?? githubFailure;
+  const retry =
+    catalogFailure && checkCatalog
+      ? () => void checkCatalog(page)
+      : readCatalog;
   return (
     <SettingsPage {...sectionMeta("ticket-sources")}>
       {failure && (
         <FailureAlert
           size="compact"
           failure={failure}
-          {...(readCatalog && { onRetry: readCatalog })}
+          {...(retry && { onRetry: retry })}
         />
       )}
       {githubReadinessFailure && (
@@ -122,11 +169,11 @@ export function SourcesPage({
           {...(checkGithubReadiness && { onRetry: checkGithubReadiness })}
         />
       )}
-      {loading ? (
+      {firstRead ? (
         <WaitingGate when={waiting}>
           <p role="status">Loading sources…</p>
         </WaitingGate>
-      ) : (
+      ) : blocked && rows.length === 0 ? null : (
         <>
           {projectSetup && (
             <p>
@@ -141,7 +188,10 @@ export function SourcesPage({
             </p>
           )}
           <section className="settings-section">
-            <table className="sources-table">
+            <table
+              className="sources-table"
+              aria-busy={loading || checking || undefined}
+            >
               <caption className="sr-only">Ticket sources</caption>
               <thead>
                 <tr>
@@ -158,7 +208,12 @@ export function SourcesPage({
               </thead>
               <tbody>
                 {rows.map((row) => (
-                  <SourceTableRow key={row.id} row={row} onOpen={onOpen} />
+                  <SourceTableRow
+                    key={row.id}
+                    row={row}
+                    onOpen={onOpen}
+                    disabled={actionsBlocked}
+                  />
                 ))}
               </tbody>
               <tfoot>
@@ -172,8 +227,10 @@ export function SourcesPage({
             </table>
           </section>
           <AddCustomSourceRow
+            disabled={actionsBlocked}
             onAdded={(id) => {
-              readCatalog?.();
+              if (checkCatalog) checkCatalog(page);
+              else readCatalog?.();
               setOpening(id);
             }}
           />
@@ -186,19 +243,22 @@ export function SourcesPage({
 function SourceTableRow({
   row,
   onOpen,
+  disabled,
 }: {
   row: SourceRow;
   onOpen: (id: SettingsPageId) => void;
+  disabled: boolean;
 }) {
   return (
-    <tr onClick={() => onOpen(row.id)}>
+    <tr onClick={disabled ? undefined : () => onOpen(row.id)}>
       <th scope="row">
         <button
           type="button"
           className="sources-table-open"
+          disabled={disabled}
           onClick={(event) => {
             event.stopPropagation();
-            onOpen(row.id);
+            if (!disabled) onOpen(row.id);
           }}
         >
           <IconTile>
