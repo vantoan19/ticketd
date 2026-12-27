@@ -74,6 +74,10 @@ pub struct ContinueChatInput {
     pub attachments: Vec<AttachmentInput>,
     /// Context sections the message leaves out.
     pub excluded: Vec<String>,
+    /// The Whiteboard notes that go with the message.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub notes: Vec<String>,
 }
 
 /// The Chat a new one continues, and the Agent it is started for.
@@ -120,7 +124,7 @@ impl Chats {
                 links,
                 message: input.message,
                 attachments: input.attachments,
-                notes: Vec::new(),
+                notes: input.notes,
                 model: agent.runs_with.model,
                 effort: None,
                 permission: None,

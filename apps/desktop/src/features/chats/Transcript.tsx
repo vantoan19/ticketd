@@ -2999,6 +2999,11 @@ export function Transcript({
     () => agentBranches(chat.sub_agents, requests ?? []).branchOf,
     [chat.sub_agents, requests],
   );
+  const besideBoard = useContext(BoardChatContext);
+  useEffect(
+    () => besideBoard?.opened(chat.harness.id),
+    [besideBoard, chat.harness.id],
+  );
   const quoteSource = useMemo(
     () => ({ chatId: chat.id, source: chat.title || harness }),
     [chat.id, chat.title, harness],

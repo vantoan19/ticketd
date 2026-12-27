@@ -1,0 +1,180 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { SHOW_NOTE } from "@/features/chats/board-chat";
+import { ChatProvider } from "@/features/chats/ChatProvider";
+import { ChatClientContext } from "@/features/chats/client";
+import { draftOf } from "@/features/chats/drafts";
+import { chatState, createMockChatClient } from "@/features/chats/mock-client";
+import { MainObjectTabsProvider } from "@/features/tabs/MainObjectTabsProvider";
+import { createOwnerTabsRegistry } from "@/features/tabs/owner-tabs";
+import { renderWithReads } from "@/test/render-with-reads";
+import type { Note } from "./api";
+import { Whiteboards } from "./Whiteboards";
+
+window.ResizeObserver = class {
+  constructor(private report: ResizeObserverCallback) {}
+  observe(target: Element) {
+    const contentRect = { width: 1200, height: 800 } as DOMRectReadOnly;
+    this.report([{ target, contentRect } as ResizeObserverEntry], this);
+  }
+  unobserve() {}
+  disconnect() {}
+};
+window.DOMMatrixReadOnly = class {
+  m22 = 1;
+} as unknown as typeof DOMMatrixReadOnly;
+for (const [name, size] of [
+  ["offsetWidth", 1200],
+  ["offsetHeight", 800],
+] as const)
+  Object.defineProperty(HTMLElement.prototype, name, {
+    configurable: true,
+    get: () => size,
+  });
+Element.prototype.scrollIntoView = () => {};
+Element.prototype.hasPointerCapture = () => false;
+
+const note = (id: string, body: string, x: number): Note => ({
+  id,
+  board_id: "spring",
+  body,
+  x,
+  y: 64,
+  width: 240,
+  color: null,
+  created_at: "2026-01-01T00:00:00Z",
+});
+const board = {
+  id: "spring",
+  name: "Spring collection",
+  created_at: "2026-01-01T00:00:00Z",
+};
+
+let withdrawn: unknown[];
+beforeEach(() => {
+  withdrawn = [];
+  const notes = [note("n1", "Wrap the bowls", 84), note("n2", "Gift box", 348)];
+  mockIPC((command, args) => {
+    if (command === "list_boards") return [board];
+    if (command === "board_notes") return notes;
+    if (command === "note_chats") return ["c1"];
+    if (command === "set_note_withdrawn") withdrawn.push(args);
+    return null;
+  });
+});
+afterEach(() => {
+  cleanup();
+  clearMocks();
+  localStorage.clear();
+});
+
+async function openBoard() {
+  const client = createMockChatClient({
+    chats: [
+      { chat: chatState({ id: "c1", title: "Launch order" }), items: [] },
+    ],
+  });
+  const registry = createOwnerTabsRegistry();
+  const store = registry.forOwner({ kind: "board", id: "spring" });
+  renderWithReads(
+    <TooltipProvider>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <MainObjectTabsProvider registry={registry}>
+            <Whiteboards
+              board="spring"
+              onBoard={() => {}}
+              active
+              target={{ noteId: "n1", key: 1 }}
+            />
+          </MainObjectTabsProvider>
+        </ChatProvider>
+      </ChatClientContext>
+    </TooltipProvider>,
+  );
+  const selected = (await screen.findByText("Wrap the bowls")).closest(
+    "article",
+  )!;
+  await waitFor(() => expect(selected.ariaCurrent).toBe("true"));
+  return { client, store, selected };
+}
+
+/** The notes waiting in a Chat's message box. */
+function going(client: ReturnType<typeof createMockChatClient>, id?: string) {
+  return id ? draftOf(client, id).snapshot().notes : [];
+}
+const chatIds = (store: Awaited<ReturnType<typeof openBoard>>["store"]) =>
+  store
+    .snapshot()
+    .open.flatMap((tab) => (tab.kind === "chat" ? [tab.chatId] : []));
+
+for (const [way, add] of [
+  [
+    "the selection bar",
+    (user: ReturnType<typeof userEvent.setup>) =>
+      user.click(screen.getByRole("button", { name: /^Add to chat/ })),
+  ],
+  [
+    "⌘L",
+    (user: ReturnType<typeof userEvent.setup>) =>
+      user.keyboard("{Meta>}l{/Meta}"),
+  ],
+] as const) {
+  it(`adds the selected note by ${way} to the open Chat`, async () => {
+    const user = userEvent.setup();
+    const { client, store } = await openBoard();
+    act(() =>
+      store.open({ kind: "chat", chatId: "c1", title: "Launch order" }),
+    );
+    await add(user);
+    await waitFor(() => expect(going(client, "c1")).toEqual(["n1"]));
+    expect(chatIds(store)).toEqual(["c1"]);
+  });
+
+  it(`starts a Chat for the selected note added by ${way}`, async () => {
+    const user = userEvent.setup();
+    const { client, store } = await openBoard();
+    await add(user);
+    await waitFor(() => expect(chatIds(store)).toHaveLength(1));
+    const [id] = chatIds(store);
+    expect(id).toMatch(/^new:/);
+    expect(going(client, id)).toEqual(["n1"]);
+  });
+}
+
+it("lists a note's Chats in its menu and opens one", async () => {
+  const user = userEvent.setup();
+  const { store, selected } = await openBoard();
+  fireEvent.contextMenu(selected);
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Open “Launch order”" }),
+  );
+  expect(chatIds(store)).toEqual(["c1"]);
+});
+
+it("undoes a note that a Chat beside the board saved", async () => {
+  const user = userEvent.setup();
+  await openBoard();
+  act(
+    () =>
+      void window.dispatchEvent(
+        new CustomEvent(SHOW_NOTE, {
+          detail: { boardId: "spring", noteId: "n2", kept: true },
+        }),
+      ),
+  );
+  await user.keyboard("{Meta>}z{/Meta}");
+  await waitFor(() =>
+    expect(withdrawn).toMatchObject([{ id: "n2", withdrawn: true }]),
+  );
+});

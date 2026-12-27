@@ -247,6 +247,29 @@ describe("Chat tabs beside a board", () => {
     );
   });
 
+  test("a note that cannot be read just now stays; a gone one leaves", async () => {
+    bridge.invoke.mockImplementation(async (command, args) => {
+      if (command === "list_boards")
+        return [{ id: "b1", name: "Spring collection", created_at: "" }];
+      const { id } = (args ?? {}) as { id?: string };
+      if (command === "show_note")
+        throw {
+          code: id === "trashed" ? "not_found" : "unavailable",
+          message: "x",
+        };
+      return null;
+    });
+    const client = existing();
+    const { store } = setup(client);
+    draftOf(client, "c1").addNotes(["busy", "trashed"]);
+    store.open({ kind: "chat", chatId: "c1", title: "Launch order" });
+
+    await waitFor(() =>
+      expect(draftOf(client, "c1").snapshot().notes).toEqual(["busy"]),
+    );
+    expect(await screen.findByText("Couldn't load the note")).toBeTruthy();
+  });
+
   test("a ticket's + offers no Chat", async () => {
     const user = userEvent.setup();
     setup(existing(), { kind: "ticket", id: "T-14" });

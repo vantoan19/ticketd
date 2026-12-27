@@ -36,6 +36,7 @@
 
 .chat-note-pin path:first-child {
   fill: var(--card);
+  fill-opacity: 1;
 }
 
 .chat-note-pin[data-color="red"] {
