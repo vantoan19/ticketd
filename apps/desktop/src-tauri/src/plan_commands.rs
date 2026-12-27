@@ -1,5 +1,8 @@
 use crate::{BridgeFailure, open_workspace};
-use ticketd_core::{Plan, PlanTicketMove, PlanView, Ticket, WriteRequest, WriteResult};
+use std::collections::BTreeMap;
+use ticketd_core::{
+    Plan, PlanCountOutcome, PlanTicketMove, PlanView, Ticket, WriteRequest, WriteResult,
+};
 
 #[tauri::command]
 fn move_plan_tickets(
@@ -34,6 +37,15 @@ fn list_plans(limit: Option<u32>, offset: Option<u32>) -> Result<Vec<Plan>, Brid
         .and_then(|w| {
             w.list_plans_bounded(true, limit.map(|value| value.min(100)), offset.unwrap_or(0))
         })
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn active_plan_counts(
+    ids: Vec<String>,
+) -> Result<BTreeMap<String, PlanCountOutcome>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.active_plan_counts(&ids))
         .map_err(BridgeFailure::from)
 }
 
@@ -199,6 +211,7 @@ fn set_plan(reference: String, plan: Option<String>) -> Result<Ticket, BridgeFai
 
 command_family![
     list_plans: blocking,
+    active_plan_counts: blocking,
     show_plan: blocking,
     plan_flow: blocking,
     plan_activity: blocking,

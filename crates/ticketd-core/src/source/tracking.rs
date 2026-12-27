@@ -120,7 +120,7 @@ pub(crate) const STORAGE: Storage = Storage {
     }],
 };
 
-use super::configured_storage::{self, Tracked, tracked};
+use super::configured_storage::{self, RefreshRoutes, Tracked, tracked};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ops::ControlFlow,
@@ -990,11 +990,10 @@ fn ticket_for_identity(
     identity: &ExternalIdentity,
 ) -> Result<Option<String>, Error> {
     Ok(connection
-        .query_row(
+        .prepare_cached(
             "SELECT ticket_id FROM external_identities WHERE provider = ?1 AND external_id = ?2",
-            params![identity.provider, identity.id],
-            |row| row.get(0),
-        )
+        )?
+        .query_row(params![identity.provider, identity.id], |row| row.get(0))
         .optional()?)
 }
 
@@ -1798,36 +1797,49 @@ fn gather_conversations(
     // batch needs a conversation from its own account.
     let mut seen = HashSet::new();
     let mut eligible = Vec::new();
-    for issue in &gathered.issues {
-        engine.check_refresh_canceled()?;
-        let identity = &issue.reference.identity;
-        let key = (identity.provider.clone(), identity.id.clone());
-        if transfers.retired.contains(&key)
-            || (transfers.origins_by_destination.contains_key(&key)
-                && !gathered.transfers.contains_key(&key)
-                && ticket_for_identity(connection, identity)?.is_none())
-            || unverified_identity_match(connection, identity)?.is_some()
-            || !issue_can_refresh(
-                connection,
-                issue,
-                &gathered.partitions,
-                Some(&source.saved.id),
-                false,
-                checked_partitions,
-            )?
-            || !seen.insert(&identity.id)
-        {
-            continue;
+    // Bound each read lock and release it before any connector call.
+    for issues in gathered.issues.chunks(100) {
+        let mut collect = |connection: &Connection| {
+            let mut routes = RefreshRoutes::new(connection);
+            for issue in issues {
+                engine.check_refresh_canceled()?;
+                let identity = &issue.reference.identity;
+                let key = (identity.provider.clone(), identity.id.clone());
+                if transfers.retired.contains(&key)
+                    || (transfers.origins_by_destination.contains_key(&key)
+                        && !gathered.transfers.contains_key(&key)
+                        && ticket_for_identity(connection, identity)?.is_none())
+                    || unverified_identity_match(connection, identity)?.is_some()
+                    || !issue_can_refresh(
+                        &mut routes,
+                        issue,
+                        &gathered.partitions,
+                        Some(&source.saved.id),
+                        false,
+                        checked_partitions,
+                    )?
+                    || !seen.insert(&identity.id)
+                {
+                    continue;
+                }
+                if !conversation::needs_reading(
+                    connection,
+                    &identity.provider,
+                    &identity.id,
+                    &issue.updated_at,
+                )? {
+                    continue;
+                }
+                eligible.push(issue);
+            }
+            Ok(())
+        };
+        // For one issue, toggling query_only would expire the session's prepared statements.
+        if issues.len() == 1 {
+            collect(connection)?;
+        } else {
+            crate::read_scope::run(connection, collect)?;
         }
-        if !conversation::needs_reading(
-            connection,
-            &identity.provider,
-            &identity.id,
-            &issue.updated_at,
-        )? {
-            continue;
-        }
-        eligible.push(issue);
     }
 
     let empty = engine.empty_conversations(
@@ -1929,25 +1941,26 @@ fn gather_conversations(
 /// another connection's discovery. A removed ticket can only be claimed by
 /// actual discovery under the connection's current covering rules.
 fn issue_can_refresh(
-    connection: &Connection,
+    routes: &mut RefreshRoutes<'_>,
     issue: &ExternalIssue,
     discovery: &HashMap<(String, String), String>,
     source_id: Option<&str>,
     replaced_config: bool,
     checked_partitions: Option<&[String]>,
 ) -> Result<bool, Error> {
+    let connection = routes.connection;
     let reference = &issue.reference;
     let identity = &reference.identity;
     let Some(id) = ticket_for_identity(connection, identity)? else {
         return Ok(!replaced_config);
     };
-    let (url, partition, bound): (String, Option<String>, bool) = connection.query_row(
+    let mut route = connection.prepare_cached(
         "SELECT i.url, i.partition, c.connection_id IS NOT NULL
          FROM external_identities i LEFT JOIN source_connection_tickets c ON c.ticket_id = i.ticket_id
          WHERE i.ticket_id = ?1",
-        [&id],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
+    let (url, partition, bound): (String, Option<String>, bool) =
+        route.query_row([&id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
     if !super::legacy_issue_origin_matches(&identity.provider, &url, &issue.url) {
         tracing::warn!(
             source_id = source_id.unwrap_or_default(),
@@ -1974,13 +1987,13 @@ fn issue_can_refresh(
     if removed {
         return Ok(false);
     }
-    Ok(super::selected_connection(
-        connection,
-        &id,
-        &identity.provider,
-        partition.as_deref().unwrap_or(&reference.partition),
-    )?
-    .as_deref()
+    Ok(routes
+        .selected(
+            &id,
+            &identity.provider,
+            partition.as_deref().unwrap_or(&reference.partition),
+        )?
+        .as_deref()
         == source_id)
 }
 
@@ -2078,6 +2091,7 @@ impl Workspace {
                     }
                 }
             }
+            let mut routes = RefreshRoutes::new(transaction);
             let mut applied = Applied::default();
             // Workspace events: what a source brings in is logged with actor `sync`, and a
             // first import logs nothing. That is every issue new to this Workspace that
@@ -2168,7 +2182,7 @@ impl Workspace {
                 // new identity and its new location must be applied together.
                 if !followed_transfer
                     && !issue_can_refresh(
-                        transaction,
+                        &mut routes,
                         issue,
                         &gathered.partitions,
                         source_id,
@@ -2252,9 +2266,7 @@ impl Workspace {
                             super::legacy_reference_partition(provider, &external_id, &locator)
                         })
                         .unwrap_or_default();
-                    if super::selected_connection(transaction, &id, provider, &part)?.as_deref()
-                        != source_id
-                    {
+                    if routes.selected(&id, provider, &part)?.as_deref() != source_id {
                         continue;
                     }
                     if !attempt_permitted(transaction, &id, attempt)? {
@@ -2297,13 +2309,9 @@ impl Workspace {
                         // A transfer or a host reconciliation made this observation stale.
                         continue;
                     }
-                    if super::selected_connection(
-                        transaction,
-                        &ticket.ticket_id,
-                        &ticket.provider,
-                        &ticket.partition,
-                    )?
-                    .as_deref()
+                    if routes
+                        .selected(&ticket.ticket_id, &ticket.provider, &ticket.partition)?
+                        .as_deref()
                         != source_id
                     {
                         continue;

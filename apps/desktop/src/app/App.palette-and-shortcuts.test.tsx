@@ -1531,19 +1531,24 @@ test("narrow header Search opens the shared palette outside the navigation sheet
   ).toBeTruthy();
 });
 
-test("sidebar Plan progress uses full Plan counts and omits archived rows", async () => {
+test("sidebar and palette share full Plan progress and omit archived rows", async ({
+  onTestFinished,
+}) => {
+  const { restore } = dialogAnimationSignals();
+  onTestFinished(restore);
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  onTestFinished(() => token.mockRestore());
   bridge.invoke.mockImplementation(
     (command: string, args: Record<string, unknown>) => {
       if (command === "list_plans")
         return [
           { id: "P-1", name: "Board polish", archived: false },
           { id: "P-2", name: "Old plan", archived: true },
+          { id: "P-3", name: "Next step", archived: false },
         ];
-      if (command === "show_plan")
+      if (command === "active_plan_counts")
         return {
-          plan: { id: args.id, name: "Board polish", archived: false },
-          members: [],
-          counts: {
+          "P-1": {
             todo: 2,
             in_progress: 1,
             in_review: 1,
@@ -1551,14 +1556,258 @@ test("sidebar Plan progress uses full Plan counts and omits archived rows", asyn
             canceled: 2,
             duplicate: 1,
           },
+          "P-3": counted({}),
         };
       return bridgeDefault(command, args);
     },
   );
   render(<App />);
   const plan = await screen.findByRole("button", { name: /Board polish/ });
+  expect(bridge.invoke.mock.calls.map(([command]) => command)).not.toContain(
+    "show_plan",
+  );
   await vi.waitFor(() => expect(plan.textContent).toContain("1/5"));
   expect(screen.queryByText("Old plan")).toBeNull();
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  const input = await screen.findByRole("combobox", {
+    name: "Search tickets and destinations",
+  });
+  const destination = screen.getByRole("option", { name: /Board polish/ });
+  expect(destination.textContent).toContain("1 of 5 done");
+  expect(screen.queryByText("Old plan")).toBeNull();
+  fireEvent.change(input, { target: { value: "Board" } });
+  expect(
+    within(destination).getByText("Board", { selector: "mark" }),
+  ).toBeTruthy();
+  fireEvent.change(input, { target: { value: "Board polish" } });
+  expect(
+    within(destination).getByText("Board polish", { selector: "mark" }),
+  ).toBeTruthy();
+  expect(destination.textContent).toContain("1 of 5 done");
+  expect(
+    await screen.findByRole("option", { name: /Board polish.*1\/5/ }),
+  ).toBeTruthy();
+  fireEvent.keyDown(input, { key: "Escape" }); // Clear the search.
+  fireEvent.keyDown(input, { key: "Escape" });
+  const dialog = input.closest('[role="dialog"]')!;
+  expect(dialog.getAttribute("data-state")).toBe("closed");
+  expect(dialog.contains(destination)).toBe(true);
+  expect(destination.textContent).toContain("1 of 5 done");
+
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  expect(dialog.getAttribute("data-state")).toBe("open");
+  expect(destination.textContent).toContain("1 of 5 done");
+  expect(
+    bridge.invoke.mock.calls.filter(
+      ([command]) =>
+        command === "show_plan" || command === "active_plan_counts",
+    ),
+  ).toEqual([["active_plan_counts", { ids: ["P-1", "P-3"] }]]);
+});
+
+test("palette keeps stale Plan progress and offers one keyboard Retry until recovery", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const user = userEvent.setup();
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  onTestFinished(() => token.mockRestore());
+  const plans = [
+    { id: "p1", name: "Launch", archived: false },
+    { id: "p2", name: "Follow up", archived: false },
+  ];
+  let fail = false;
+  let progress = counted({ todo: 1, done: 1 });
+  let batches = 0;
+  bridge.invoke.mockImplementation((command: string, args) => {
+    if (command === "list_plans") return plans;
+    if (command === "active_plan_counts") {
+      batches++;
+      if (fail) throw new Error("temporary failure");
+      return { p1: progress, p2: counted({}) };
+    }
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  const tick = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
+  await tick(10);
+  const sidebar = screen.getByRole("button", { name: "Launch" });
+  expect(sidebar.textContent).toContain("1/2");
+  fail = true;
+  token.mockReturnValue(1);
+  await tick(2000);
+  const open = async () => {
+    fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+    await tick(10);
+    return screen.getByRole("combobox", {
+      name: "Search tickets and destinations",
+    });
+  };
+  const input = await open();
+  const retry = () => screen.getByRole("button", { name: "Retry" });
+  expect(screen.getByText(/Couldn't load Plan progress/)).toBeTruthy();
+  expect(retry()).toBeTruthy();
+  fireEvent.keyDown(input, { key: "Escape" });
+  await tick(10);
+  const reopened = await open();
+  const row = screen.getByRole("option", { name: /Launch/ });
+  expect(row.textContent).toContain("1 of 2 done");
+  expect(batches).toBe(2);
+
+  await user.tab();
+  expect(document.activeElement).toBe(retry());
+  await user.keyboard("{Enter}");
+  await tick(4000);
+  expect(document.activeElement).toBe(reopened);
+  expect(batches).toBe(3);
+  expect(row.textContent).toContain("1 of 2 done");
+  fail = false;
+  progress = counted({ done: 2 });
+  fireEvent.click(retry());
+  await tick(10);
+  expect(row.textContent).toContain("2 of 2 done");
+  expect(sidebar.textContent).toContain("2/2");
+  expect(screen.queryByText(/Couldn't load Plan progress/)).toBeNull();
+  expect(batches).toBe(4);
+
+  fireEvent.keyDown(reopened, { key: "Escape" });
+  await tick(10);
+  progress = counted({ done: 3 });
+  token.mockReturnValue(2);
+  await tick(2000);
+  expect(sidebar.textContent).toContain("3/3");
+  await open();
+  expect(screen.getByRole("option", { name: /Launch/ }).textContent).toContain(
+    "3 of 3 done",
+  );
+  expect(batches).toBe(5);
+});
+
+test("palette cycles lookup errors and keeps Plan progress visible after search recovers", async ({
+  onTestFinished,
+}) => {
+  const user = userEvent.setup();
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  onTestFinished(() => token.mockRestore());
+  let failSearch = true;
+  bridge.invoke.mockImplementation((command: string, args) => {
+    if (command === "list_plans")
+      return [{ id: "p1", name: "Launch", archived: false }];
+    if (command === "active_plan_counts") throw new Error("private Plan cause");
+    if (command === "search_documents" && failSearch)
+      throw new Error("private search cause");
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await screen.findByRole("button", { name: "Launch" });
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  const input = await screen.findByRole("combobox", {
+    name: "Search tickets and destinations",
+  });
+  fireEvent.change(input, { target: { value: "unmatched title" } });
+  const next = await screen.findByRole("button", {
+    name: "Next error, 1 of 2",
+  });
+  const alert = within(screen.getByRole("alert"));
+  expect(alert.getByText(/Couldn't load Plan progress/)).toBeTruthy();
+  expect(screen.getByText("Some results couldn't be loaded.")).toBeTruthy();
+  next.focus();
+  await user.keyboard("{Enter}");
+  expect(document.activeElement).toBe(next);
+  expect(alert.getByText(/Couldn't search Documents/)).toBeTruthy();
+  await user.click(alert.getByRole("button", { name: "Details" }));
+  expect(await screen.findByText("private search cause")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  failSearch = false;
+  await user.click(alert.getByRole("button", { name: "Retry" }));
+  expect(
+    await screen.findByText("No tickets or destinations found."),
+  ).toBeTruthy();
+  expect(alert.queryByRole("button", { name: /Next error/ })).toBeNull();
+  expect(alert.getByText(/Couldn't load Plan progress/)).toBeTruthy();
+  expect(document.activeElement).toBe(input);
+
+  expect(screen.queryByText(/private Plan cause/)).toBeNull();
+  expect(
+    alert.getByText(
+      "Nothing was changed. Try again, or open Details to see why.",
+    ),
+  ).toBeTruthy();
+  await user.tab();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Clear search" }),
+  );
+  await user.tab();
+  expect(document.activeElement).toBe(
+    alert.getByRole("button", { name: "Retry" }),
+  );
+  await user.tab();
+  expect(document.activeElement).toBe(
+    alert.getByRole("button", { name: "Details" }),
+  );
+  await user.keyboard("{Enter}");
+  const details = await screen.findByRole("dialog", {
+    name: "Failure details",
+  });
+  await user.click(
+    within(details).getByRole("button", { name: "Copy details" }),
+  );
+  expect(await navigator.clipboard.readText()).toBe("private Plan cause");
+  await user.keyboard("{Escape}");
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      alert.getByRole("button", { name: "Details" }),
+    ),
+  );
+  expect(input).toHaveProperty("value", "unmatched title");
+});
+
+test("palette keeps Plan details focused when a ticket search retry fails", async ({
+  onTestFinished,
+}) => {
+  const user = userEvent.setup();
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  onTestFinished(() => token.mockRestore());
+  let retry = false;
+  let rejectRetry: ((reason: Error) => void) | undefined;
+  bridge.invoke.mockImplementation((command: string, args) => {
+    if (command === "list_plans")
+      return [{ id: "p1", name: "Launch", archived: false }];
+    if (command === "active_plan_counts") throw new Error("private Plan cause");
+    if (command === "search_tickets") {
+      if (!retry) throw new Error("ticket search failed");
+      return new Promise((_, reject) => {
+        rejectRetry = reject;
+      });
+    }
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await screen.findByRole("button", { name: "Launch" });
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  const input = await screen.findByRole("combobox", {
+    name: "Search tickets and destinations",
+  });
+  await screen.findByText(/Couldn't load Plan progress/);
+  fireEvent.change(input, { target: { value: "unmatched title" } });
+  const alert = within(screen.getByRole("alert"));
+  await user.click(await alert.findByRole("button", { name: /Next error/ }));
+  expect(alert.getByText(/Couldn't search tickets/)).toBeTruthy();
+  retry = true;
+  await user.click(alert.getByRole("button", { name: "Retry" }));
+  await user.click(alert.getByRole("button", { name: "Details" }));
+  const copy = await screen.findByRole("button", { name: "Copy details" });
+  copy.focus();
+  await vi.waitFor(() => expect(rejectRetry).toBeTypeOf("function"));
+  await act(async () => rejectRetry?.(new Error("ticket search failed again")));
+
+  const next = await alert.findByRole("button", { name: /Next error/ });
+  expect(alert.getByText(/Couldn't load Plan progress/)).toBeTruthy();
+  expect(screen.getByText("private Plan cause")).toBeTruthy();
+  expect(document.activeElement).toBe(copy);
+  await user.keyboard("{Escape}");
+  await user.click(next);
+  expect(alert.getByText(/Couldn't search tickets/)).toBeTruthy();
 });
 
 test("footer destinations share their registered go-to sequences", async () => {

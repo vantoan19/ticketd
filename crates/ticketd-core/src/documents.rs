@@ -603,8 +603,21 @@ impl Workspace {
         let columns = summary_columns();
         let mut values = vec![limit.min(100).into(), offset.into(), include_support.into()];
         let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
+        let order = "open_sequence DESC, doc_created_at DESC, doc_id";
+        // Rank only the keys so skipped Documents never need headings, bodies or linked records.
         let sql = format!(
-            "SELECT {columns} FROM documents d LEFT JOIN document_opens o ON d.id = o.document_id WHERE d.trashed = 0 AND (o.document_id IS NOT NULL OR d.kept = 1 OR (?3 AND COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL)) AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1){tags} ORDER BY o.sequence DESC, d.created_at DESC, d.id LIMIT ?1 OFFSET ?2"
+            "WITH page AS (
+                SELECT o.sequence AS open_sequence, d.created_at AS doc_created_at, d.id AS doc_id
+                FROM documents d LEFT JOIN document_opens o ON d.id = o.document_id
+                WHERE d.trashed = 0
+                  AND (o.document_id IS NOT NULL OR d.kept = 1
+                       OR (?3 AND COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL))
+                  AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL
+                       OR d.kept = 1){tags}
+                ORDER BY {order} LIMIT ?1 OFFSET ?2
+             )
+             SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
+             ORDER BY {order}"
         );
         let mut statement = self.connection.prepare(&sql)?;
         Ok(statement
@@ -928,6 +941,37 @@ mod tests {
         LibraryTagFilter,
         document_links::query_plan_tests::{inspect_query_plans, seed_query_plan_fixture},
     };
+
+    #[test]
+    fn late_recent_document_pages_skip_summaries_for_earlier_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = crate::Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        // Unopened Documents with tied creation times arrive in reverse ID order.
+        workspace
+            .connection
+            .execute_batch(
+                "WITH RECURSIVE docs(i) AS (
+                    VALUES (1) UNION ALL SELECT i + 1 FROM docs WHERE i < 1000
+                 )
+                 INSERT INTO entities (id, kind)
+                 SELECT printf('doc-%04d', i), 'document' FROM docs;
+                 INSERT INTO documents (id, body, kept, created_at)
+                 SELECT id, '# 資料 ' || id, 1, '2026-01-01T00:00:00.000Z'
+                 FROM entities WHERE kind = 'document' ORDER BY id DESC;
+                 INSERT INTO document_opens (document_id) VALUES ('doc-0900');",
+            )
+            .unwrap();
+
+        // Allow ranking all 1,000 keys, but interrupt a query that builds all their summaries.
+        workspace.connection.progress_handler(75_000, Some(|| true));
+        let page = workspace.recent_documents_page(2, 500).unwrap();
+        assert_eq!(
+            page.iter()
+                .map(|doc| doc.heading.as_str())
+                .collect::<Vec<_>>(),
+            ["資料 doc-0500", "資料 doc-0501"]
+        );
+    }
 
     #[test]
     fn document_summary_queries_use_target_first_document_links() {

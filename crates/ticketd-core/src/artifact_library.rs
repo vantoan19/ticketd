@@ -1,11 +1,11 @@
 //! The Artifact library: every deliverable once, with what a list needs to show and
 //! filter it, plus the person's own marks on it (ADR 0058, ADR 0063).
 //!
-//! The query reads the whole library in a fixed handful of statements and filters in
-//! memory, so its cost does not grow with a statement per Artifact.
+//! Filter and count from the library metadata. Only returned entries need to check
+//! their Files on disk and resolve a thumbnail to an exact revision.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     path::Path,
 };
@@ -224,8 +224,8 @@ pub(crate) fn stands_for(filename: &str, primary: bool, found: Option<&ArtifactT
     }
 }
 
-/// Every Artifact, newest change first.
-fn entries(tx: &Connection, files: &Path) -> Result<Vec<ArtifactLibraryEntry>, Error> {
+/// Everything needed to filter and order Artifacts, before inspecting their members.
+fn entries(tx: &Connection) -> Result<HashMap<String, ArtifactLibraryEntry>, Error> {
     let mut found = tx
         .prepare(
             "SELECT a.id, a.title, a.summary, a.type, a.current_version_id, v.number, v.origin,
@@ -288,19 +288,43 @@ fn entries(tx: &Connection, files: &Path) -> Result<Vec<ArtifactLibraryEntry>, E
         }
     }
 
-    let mut statement = tx.prepare(
-        "SELECT a.id, m.name = v.primary_member, m.attachment_id, m.payload_id, m.filename,
-                m.size_bytes, v.primary_member
-         FROM artifacts a
-         JOIN artifact_versions v ON v.id = a.current_version_id
-         JOIN artifact_members m ON m.version_id = v.id
-         ORDER BY a.id, m.position",
-    )?;
+    let mut statement =
+        tx.prepare("SELECT artifact_id, tag_name FROM artifact_tags ORDER BY tag_name")?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
-        let Some(entry) = found.get_mut(&row.get::<_, String>(0)?) else {
-            continue;
-        };
+        if let Some(entry) = found.get_mut(&row.get::<_, String>(0)?) {
+            entry.tags.push(row.get(1)?);
+        }
+    }
+    link_work(tx, &mut found)?;
+    Ok(found)
+}
+
+fn read_members<'a>(
+    tx: &Connection,
+    files: &Path,
+    entries: impl Iterator<Item = &'a mut ArtifactLibraryEntry>,
+) -> Result<(), Error> {
+    let mut entries: Vec<_> = entries.collect();
+    if entries.is_empty() {
+        return Ok(());
+    }
+    // Each JSON array index identifies the entry, even when the query spans the whole library.
+    let versions: Vec<_> = entries
+        .iter()
+        .map(|entry| &entry.current_version_id)
+        .collect();
+    let mut statement = tx.prepare(
+        "SELECT page.key, m.name = v.primary_member, m.attachment_id, m.payload_id, m.filename,
+                m.size_bytes, v.primary_member
+         FROM json_each(?1) page
+         JOIN artifact_versions v ON v.id = page.value
+         JOIN artifact_members m ON m.version_id = v.id
+         ORDER BY page.key, m.position",
+    )?;
+    let mut rows = statement.query([serde_json::to_string(&versions)?])?;
+    while let Some(row) = rows.next()? {
+        let entry = &mut entries[row.get::<_, usize>(0)?];
         let primary: bool = row.get(1)?;
         let attachment_id: String = row.get(2)?;
         let filename: String = row.get(4)?;
@@ -324,20 +348,7 @@ fn entries(tx: &Connection, files: &Path) -> Result<Vec<ArtifactLibraryEntry>, E
         }
     }
 
-    let mut statement =
-        tx.prepare("SELECT artifact_id, tag_name FROM artifact_tags ORDER BY tag_name")?;
-    let mut rows = statement.query([])?;
-    while let Some(row) = rows.next()? {
-        if let Some(entry) = found.get_mut(&row.get::<_, String>(0)?) {
-            entry.tags.push(row.get(1)?);
-        }
-    }
-
-    link_work(tx, &mut found)?;
-
-    let mut entries: Vec<_> = found.into_values().collect();
-    entries.sort_by(|a, b| (&b.changed_at, &a.id).cmp(&(&a.changed_at, &b.id)));
-    Ok(entries)
+    Ok(())
 }
 
 /// The tickets and Plans linked directly, and the Projects of the tickets, Plans and
@@ -586,17 +597,19 @@ impl Workspace {
             .map(str::to_lowercase)
             .collect();
         read_scope::run(&self.connection, |tx| {
-            let mut entries = entries(tx, &files)?;
-            entries.retain(|entry| query.matches(entry, &words));
+            let mut entries: Vec<_> = entries(tx)?
+                .into_values()
+                .filter(|entry| query.matches(entry, &words))
+                .collect();
+            entries.sort_by(|a, b| (&b.changed_at, &a.id).cmp(&(&a.changed_at, &b.id)));
             let total = u32::try_from(entries.len()).unwrap_or(u32::MAX);
-            Ok(ArtifactLibraryPage {
-                entries: entries
-                    .into_iter()
-                    .skip(query.offset as usize)
-                    .take(query.limit as usize)
-                    .collect(),
-                total,
-            })
+            let mut entries: Vec<_> = entries
+                .into_iter()
+                .skip(query.offset as usize)
+                .take(query.limit as usize)
+                .collect();
+            read_members(tx, &files, entries.iter_mut())?;
+            Ok(ArtifactLibraryPage { entries, total })
         })
     }
 
@@ -614,36 +627,50 @@ impl Workspace {
             .split_whitespace()
             .map(str::to_lowercase)
             .collect();
-        let attempts = self.artifact_attempts(None)?;
-        if attempts.is_empty() {
-            return Ok(Vec::new());
-        }
-        let entries: HashMap<String, ArtifactLibraryEntry> =
-            read_scope::run(&self.connection, |tx| entries(tx, &files))?
-                .into_iter()
-                .map(|entry| (entry.id.clone(), entry))
-                .collect();
-        Ok(attempts
-            .into_iter()
-            .filter_map(|attempt| {
-                let entry = attempt
+        read_scope::run(&self.connection, |tx| {
+            let mut attempts = self.artifact_attempts(None)?;
+            if attempts.is_empty() {
+                return Ok(Vec::new());
+            }
+            let mut entries = entries(tx)?;
+            attempts.retain(|attempt| {
+                let mut matched = attempt
                     .artifact_id
                     .as_ref()
                     .and_then(|id| entries.get(id))
-                    .cloned();
-                let mut matched = entry.clone().unwrap_or_else(|| unsaved_entry(&attempt));
+                    .cloned()
+                    .unwrap_or_else(|| unsaved_entry(attempt));
                 matched.author.clone_from(&attempt.agent);
                 matched.changed_at.clone_from(&attempt.last_activity_at);
-                query
-                    .matches(&matched, &words)
-                    .then_some(ArtifactLibraryAttempt { attempt, entry })
-            })
-            .collect())
+                query.matches(&matched, &words)
+            });
+            let selected: HashSet<_> = attempts
+                .iter()
+                .filter_map(|attempt| attempt.artifact_id.as_ref())
+                .collect();
+            read_members(
+                tx,
+                &files,
+                entries
+                    .values_mut()
+                    .filter(|entry| selected.contains(&entry.id)),
+            )?;
+            Ok(attempts
+                .into_iter()
+                .map(|attempt| {
+                    let entry = attempt
+                        .artifact_id
+                        .as_ref()
+                        .and_then(|id| entries.get(id))
+                        .cloned();
+                    ArtifactLibraryAttempt { attempt, entry }
+                })
+                .collect())
+        })
     }
 
     /// The values the library's filter menus offer.
     pub fn artifact_library_filters(&self) -> Result<ArtifactLibraryFilters, Error> {
-        let files = self.attachment_directory()?;
         read_scope::run(&self.connection, |tx| {
             let mut authors = BTreeSet::new();
             let mut tags = BTreeSet::new();
@@ -651,10 +678,7 @@ impl Workspace {
             let mut plans = BTreeMap::new();
             let mut projects = BTreeMap::new();
             let mut by_person = false;
-            for entry in entries(tx, &files)?
-                .into_iter()
-                .filter(|entry| !entry.archived)
-            {
+            for entry in entries(tx)?.into_values().filter(|entry| !entry.archived) {
                 match entry.author {
                     Some(author) => {
                         authors.insert(author);

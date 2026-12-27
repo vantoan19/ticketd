@@ -25,9 +25,9 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
     Unchanged,
 )]);
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Row, params, types::Null};
 use serde::{Deserialize, Serialize};
 
 use super::receipt::FEED_HEADS;
@@ -213,12 +213,25 @@ struct Window {
 }
 
 impl Window {
-    fn holds(&self, feed: Feed, number: i64) -> bool {
-        let (start, end) = match feed {
+    fn bounds(&self, feed: Feed) -> (i64, Option<i64>) {
+        match feed {
             Feed::Status => self.history,
             Feed::Activity => self.activities,
-        };
+        }
+    }
+
+    fn holds(&self, feed: Feed, number: i64) -> bool {
+        let (start, end) = self.bounds(feed);
         number > start && end.map_or(self.open, |end| number <= end)
+    }
+
+    fn holds_any(&self, feed: Feed, sorted_numbers: &[i64]) -> bool {
+        // If the first requested write after the start is too late, all later ones are too.
+        let start = self.bounds(feed).0;
+        let next = sorted_numbers.partition_point(|&number| number <= start);
+        sorted_numbers
+            .get(next)
+            .is_some_and(|&number| self.holds(feed, number))
     }
 
     /// A plain `ticketd` call this Step names could have made the write.
@@ -244,75 +257,145 @@ impl Window {
     }
 }
 
-/// What is known about each Chat, loaded once for all of its writes on any ticket.
-pub(super) type Placings = HashMap<String, Placing>;
+/// The evidence needed for the requested writes, shared across tickets in one read.
+type Placings = HashMap<String, Placing>;
 
-/// What is known about one Chat.
-pub(super) struct Placing {
+struct Placing {
     windows: Vec<Window>,
-    /// Native IDs of the Chat's Steps with their owner and position, oldest first, to find
-    /// the Step a call key names.
-    steps: Vec<(String, Option<String>, i64)>,
+    /// Requested call keys whose oldest matching Step belongs to a sub-agent.
+    steps: HashMap<String, (String, i64)>,
 }
 
 impl Placing {
-    fn load(connection: &Connection, chat_id: &str) -> Result<Self, Error> {
-        let mut statement = connection.prepare(
-            "SELECT t.sub_agent_id, w.history_start, w.history_end, w.activities_start, w.activities_end, t.state = 'running', w.writes, t.position
-             FROM chat_step_windows w JOIN chat_tools t ON t.chat_id = w.chat_id AND t.id = w.tool_id
-             WHERE w.chat_id = ?1",
-        )?;
-        let windows = statement
-            .query_map([chat_id], |row| {
-                let writes: String = row.get(6)?;
-                Ok(Window {
-                    owner: row.get(0)?,
-                    position: row.get(7)?,
-                    history: (row.get(1)?, row.get(2)?),
-                    activities: (row.get(3)?, row.get(4)?),
-                    open: row.get(5)?,
-                    // A window the reader cannot read names nothing.
-                    writes: serde_json::from_str(&writes).unwrap_or_default(),
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
+    fn load<'a>(
+        connection: &Connection,
+        writes: impl IntoIterator<Item = &'a Write>,
+    ) -> Result<Placings, Error> {
+        #[derive(Default)]
+        struct Needed<'a> {
+            keys: HashSet<&'a str>,
+            statuses: Vec<i64>,
+            activities: Vec<i64>,
+        }
+
+        let mut chats = HashMap::<&str, Needed>::new();
+        for write in writes {
+            let needed = chats.entry(&write.chat_id).or_default();
+            if let Some(key) = write.call_id.as_deref() {
+                needed.keys.insert(key);
+            } else {
+                match write.feed {
+                    Feed::Status => needed.statuses.push(write.number),
+                    Feed::Activity => needed.activities.push(write.number),
+                }
+            }
+        }
+
+        let mut placings = Placings::new();
+        for (chat_id, needed) in chats {
+            let windows = Self::windows(connection, chat_id, needed.statuses, needed.activities)?;
+            let steps = Self::steps(connection, chat_id, needed.keys)?;
+            placings.insert(chat_id.to_owned(), Self { windows, steps });
+        }
+        Ok(placings)
+    }
+
+    fn windows(
+        connection: &Connection,
+        chat_id: &str,
+        mut statuses: Vec<i64>,
+        mut activities: Vec<i64>,
+    ) -> rusqlite::Result<Vec<Window>> {
+        let mut windows = Vec::new();
+        if statuses.is_empty() && activities.is_empty() {
+            return Ok(windows);
+        }
+        statuses.sort_unstable();
+        activities.sort_unstable();
+        // SQLite drives this join from the covering Step index. Check for a window
+        // first so a Chat with none doesn't walk every Step just to find that out.
+        let mut statement = connection.prepare(include_str!("credit_windows.sql"))?;
+        let mut rows = statement.query([chat_id])?;
+        while let Some(row) = rows.next()? {
+            let mut window = Window {
+                owner: row.get(0)?,
+                position: row.get(7)?,
+                history: (row.get(1)?, row.get(2)?),
+                activities: (row.get(3)?, row.get(4)?),
+                open: row.get(5)?,
+                writes: Vec::new(),
+            };
+            let writes: String = row.get(6)?;
+            if window.holds_any(Feed::Status, &statuses)
+                || window.holds_any(Feed::Activity, &activities)
+            {
+                // A window the reader cannot read names nothing.
+                window.writes = serde_json::from_str(&writes).unwrap_or_default();
+                windows.push(window);
+            }
+        }
+        Ok(windows)
+    }
+
+    fn steps(
+        connection: &Connection,
+        chat_id: &str,
+        mut pending: HashSet<&str>,
+    ) -> rusqlite::Result<HashMap<String, (String, i64)>> {
+        let mut steps = HashMap::new();
+        // Hashing every suffix of a deeply nested ID would repeatedly hash the same bytes.
+        let lengths: BTreeSet<_> = pending.iter().map(|key| key.len()).collect();
+        let Some(&longest) = lengths.last() else {
+            return Ok(steps);
+        };
         let mut statement = connection.prepare(
             "SELECT id, sub_agent_id, position FROM chat_tools WHERE chat_id = ?1 ORDER BY position",
         )?;
-        let steps = statement
-            .query_map([chat_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self { windows, steps })
-    }
-
-    /// The owner of the Step the harness's own key names, with its position:
-    /// `Some((None, _))` is the main agent.
-    fn by_key(&self, key: &str) -> Option<(Option<String>, i64)> {
-        self.steps
-            .iter()
-            .find(|(id, _, _)| key_matches(id, key))
-            .map(|(_, owner, position)| (owner.clone(), *position))
+        let mut rows = statement.query([chat_id])?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let owner: Option<String> = row.get(1)?;
+            let position = row.get(2)?;
+            // A Step can match its whole ID and any colon-delimited suffix. Consume
+            // each key on its first match, even when the main agent owns that Step.
+            let suffixes = id
+                .rmatch_indices(':')
+                .map(|(colon, _)| &id[colon + 1..])
+                .take_while(|key| key.len() <= longest);
+            for key in std::iter::once(id.as_str()).chain(suffixes) {
+                if !lengths.contains(&key.len()) || !pending.remove(key) {
+                    continue;
+                }
+                if let Some(owner) = &owner {
+                    steps.insert(key.to_owned(), (owner.clone(), position));
+                }
+                if pending.is_empty() {
+                    return Ok(steps);
+                }
+            }
+        }
+        Ok(steps)
     }
 
     fn by_window(&self, write: &Write, reference: &str) -> Option<(String, i64)> {
-        let inside: Vec<&Window> = self
+        let mut inside = self
             .windows
             .iter()
-            .filter(|window| window.holds(write.feed, write.number))
-            .collect();
-        let only = match inside.as_slice() {
-            [] => None,
-            [only] => Some(*only),
-            several => {
-                let mut named = several
-                    .iter()
-                    .filter(|window| window.could_write(write.feed, reference));
-                match (named.next(), named.next()) {
-                    (Some(only), None) => Some(*only),
-                    _ => None,
-                }
+            .filter(|window| window.holds(write.feed, write.number));
+        let first = inside.next()?;
+        let only = if let Some(second) = inside.next() {
+            let mut named = [first, second]
+                .into_iter()
+                .chain(inside)
+                .filter(|window| window.could_write(write.feed, reference));
+            let only = named.next()?;
+            if named.next().is_some() {
+                return None;
             }
-        }?;
+            only
+        } else {
+            first
+        };
         only.owner.clone().map(|owner| (owner, only.position))
     }
 
@@ -320,10 +403,7 @@ impl Placing {
     fn place(&self, write: &Write, reference: &str) -> Option<(String, i64)> {
         match &write.call_id {
             // The harness named the call: its Step, or nobody. A window never stands in.
-            Some(key) => {
-                let (owner, position) = self.by_key(key)?;
-                Some((owner?, position))
-            }
+            Some(key) => self.steps.get(key).cloned(),
             None => self.by_window(write, reference),
         }
     }
@@ -484,34 +564,60 @@ pub(super) fn ticket_credits(
 }
 
 /// The credit of the tagged writes on a ticket, only those of the Activities and status
-/// moves in `scope` (Activity IDs, history numbers) when given. A write is placed by its
-/// Chat's windows alone, so the others change nothing about the ones kept.
+/// moves in `scope` (Activity IDs, history numbers) when given.
 pub(super) fn ticket_credits_scoped(
     connection: &Connection,
     ticket_id: &str,
     reference: &str,
     scope: Option<(&[String], &[i64])>,
 ) -> Result<TicketWriteCredits, Error> {
-    read_ticket_credits(
-        connection,
-        ticket_id,
-        reference,
-        scope,
-        true,
-        false,
-        &mut Placings::new(),
-    )
+    let writes = ticket_writes(connection, ticket_id, scope, true)?;
+    let placings = Placing::load(connection, &writes)?;
+    Ok(place_writes(writes, reference, &placings))
 }
 
-fn read_ticket_credits(
+// Drive both feeds from the requested IDs. Credits are keyed by feed entry and writers
+// sorted after attribution, so SQLite needn't sort all requested writes together.
+const TICKET_WRITES: &str = "WITH at_work AS MATERIALIZED (
+         SELECT id FROM chats
+         WHERE EXISTS (SELECT 1 FROM chat_turns WHERE chat_id = chats.id AND state = 'active')
+            OR EXISTS (SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = chats.id AND state = 'running'))
+     SELECT 0, h.number, NULL, w.chat_id, w.call_id, requested.key
+     FROM json_each(?1) requested
+     CROSS JOIN ticket_history h ON h.ticket_id = requested.value
+     JOIN chat_record_writes w ON w.history_number = h.number
+     WHERE h.kind = 'status'
+       AND (NOT ?5 OR w.chat_id IN (SELECT id FROM at_work))
+       AND (?3 IS NULL OR h.number IN (SELECT value FROM json_each(?3)))
+     UNION ALL
+     SELECT 1, a.number, a.id, w.chat_id, w.call_id, requested.key
+     FROM json_each(?1) requested
+     CROSS JOIN activities a ON a.ticket_id = requested.value
+     JOIN chat_record_writes w ON w.activity_id = a.id
+     WHERE (?4 OR w.explicit_work = 0)
+       AND (NOT ?5 OR w.chat_id IN (SELECT id FROM at_work))
+       AND (?2 IS NULL OR a.id IN (SELECT value FROM json_each(?2)))";
+
+fn write_from_row(row: &Row<'_>) -> rusqlite::Result<Write> {
+    Ok(Write {
+        feed: if row.get::<_, i64>(0)? == 0 {
+            Feed::Status
+        } else {
+            Feed::Activity
+        },
+        number: row.get(1)?,
+        activity_id: row.get(2)?,
+        chat_id: row.get(3)?,
+        call_id: row.get(4)?,
+    })
+}
+
+fn ticket_writes(
     connection: &Connection,
     ticket_id: &str,
-    reference: &str,
     scope: Option<(&[String], &[i64])>,
     include_work: bool,
-    at_work: bool,
-    placings: &mut Placings,
-) -> Result<TicketWriteCredits, Error> {
+) -> Result<Vec<Write>, Error> {
     let (activities, statuses) = match scope {
         Some((activities, statuses)) => (
             Some(serde_json::to_string(activities)?),
@@ -519,55 +625,23 @@ fn read_ticket_credits(
         ),
         None => (None, None),
     };
-    // Placing a write loads every Step of its Chat, so `at_work` leaves out the Chats at rest
-    // before that.
-    let mut statement = connection.prepare(
-        "WITH at_work AS (
-             SELECT id FROM chats
-             WHERE EXISTS (SELECT 1 FROM chat_turns WHERE chat_id = chats.id AND state = 'active')
-                OR EXISTS (SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = chats.id AND state = 'running'))
-         SELECT 0, h.number, NULL, w.chat_id, w.call_id
-         FROM ticket_history h JOIN chat_record_writes w ON w.history_number = h.number
-         WHERE h.ticket_id = ?1 AND h.kind = 'status'
-           AND (NOT ?5 OR w.chat_id IN (SELECT id FROM at_work))
-           AND (?3 IS NULL OR h.number IN (SELECT value FROM json_each(?3)))
-         UNION ALL
-         SELECT 1, a.number, a.id, w.chat_id, w.call_id
-         FROM activities a JOIN chat_record_writes w ON w.activity_id = a.id
-         WHERE a.ticket_id = ?1 AND (?4 OR w.explicit_work = 0)
-           AND (NOT ?5 OR w.chat_id IN (SELECT id FROM at_work))
-           AND (?2 IS NULL OR a.id IN (SELECT value FROM json_each(?2)))
-         ORDER BY 1, 2",
-    )?;
+    let ids = serde_json::to_string(&[ticket_id])?;
+    let mut statement = connection.prepare(TICKET_WRITES)?;
     let writes = statement
         .query_map(
-            params![ticket_id, activities, statuses, include_work, at_work],
-            |row| {
-                Ok(Write {
-                    feed: if row.get::<_, i64>(0)? == 0 {
-                        Feed::Status
-                    } else {
-                        Feed::Activity
-                    },
-                    number: row.get(1)?,
-                    activity_id: row.get(2)?,
-                    chat_id: row.get(3)?,
-                    call_id: row.get(4)?,
-                })
-            },
+            params![ids, activities, statuses, include_work, false],
+            write_from_row,
         )?
         .collect::<Result<Vec<_>, _>>()?;
+    Ok(writes)
+}
+
+fn place_writes(writes: Vec<Write>, reference: &str, placings: &Placings) -> TicketWriteCredits {
     let mut credits = TicketWriteCredits::default();
     for write in writes {
-        if !placings.contains_key(&write.chat_id) {
-            placings.insert(
-                write.chat_id.clone(),
-                Placing::load(connection, &write.chat_id)?,
-            );
-        }
         let sub_agent = placings[&write.chat_id].credit(&write, reference);
         let credit = ChatWriteCredit {
-            chat_id: write.chat_id.clone(),
+            chat_id: write.chat_id,
             sub_agent,
         };
         match (write.feed, write.activity_id) {
@@ -580,21 +654,58 @@ fn read_ticket_credits(
             (Feed::Activity, None) => {}
         }
     }
-    Ok(credits)
+    credits
 }
 
 /// The agents with a credited write on a ticket, and whether each is running now.
-/// Reads of several tickets share `placings`: a Chat's Steps are loaded once.
 pub(super) fn writing_agents(
     connection: &Connection,
     ticket_id: &str,
     reference: &str,
-    at_work: bool,
-    placings: &mut Placings,
 ) -> Result<Vec<TicketWritingAgent>, Error> {
-    let credits = read_ticket_credits(
-        connection, ticket_id, reference, None, false, at_work, placings,
-    )?;
+    let writes = ticket_writes(connection, ticket_id, None, false)?;
+    let placings = Placing::load(connection, &writes)?;
+    agents_for_credits(connection, place_writes(writes, reference, &placings))
+}
+
+// Bound the temporary JSON arrays SQLite holds for large refreshes.
+const TICKETS_PER_WRITE_QUERY: usize = 256;
+
+/// Collect all requested keys first, so a Chat's Steps are scanned at most once.
+pub(super) fn writing_agents_at_work(
+    connection: &Connection,
+    tickets: &BTreeMap<String, String>,
+) -> Result<HashMap<String, Vec<TicketWritingAgent>>, Error> {
+    // Keep a group even for tickets with no writes. Within a batch, json_each keys
+    // index these groups in the same order as the map's ticket IDs.
+    let mut requested: Vec<_> = (0..tickets.len()).map(|_| Vec::new()).collect();
+    if !tickets.is_empty() {
+        let mut statement = connection.prepare(TICKET_WRITES)?;
+        let mut keys = tickets.keys();
+        for batch in requested.chunks_mut(TICKETS_PER_WRITE_QUERY) {
+            let ids = serde_json::to_string(&keys.by_ref().take(batch.len()).collect::<Vec<_>>())?;
+            let mut rows = statement.query(params![ids, Null, Null, false, true])?;
+            while let Some(row) = rows.next()? {
+                let index = row.get::<_, usize>(5)?;
+                batch[index].push(write_from_row(row)?);
+            }
+        }
+    }
+    let placings = Placing::load(connection, requested.iter().flatten())?;
+    tickets
+        .iter()
+        .zip(requested)
+        .map(|((id, reference), writes)| {
+            let credits = place_writes(writes, reference, &placings);
+            Ok((id.clone(), agents_for_credits(connection, credits)?))
+        })
+        .collect()
+}
+
+fn agents_for_credits(
+    connection: &Connection,
+    credits: TicketWriteCredits,
+) -> Result<Vec<TicketWritingAgent>, Error> {
     let mut every: Vec<&ChatWriteCredit> = credits
         .statuses
         .values()
@@ -608,21 +719,22 @@ pub(super) fn writing_agents(
         .map(|credit| {
             let running = match &credit.sub_agent {
                 Some(native_id) => connection
-                    .query_row(
+                    .prepare_cached(
                         "SELECT r.state = 'running' FROM chat_sub_agent_runs r
                          JOIN chat_sub_agents s ON s.id = r.sub_agent_id
                          WHERE s.chat_id = ?1 AND s.native_id = ?2 AND r.terminal_only = 0
                          ORDER BY r.run DESC LIMIT 1",
-                        params![credit.chat_id, native_id],
-                        |row| row.get(0),
-                    )
+                    )?
+                    .query_row(params![credit.chat_id, native_id], |row| row.get(0))
                     .optional()?
                     .unwrap_or(false),
-                None => connection.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM chat_turns WHERE chat_id = ?1 AND state = 'active')",
-                    [&credit.chat_id],
-                    |row| row.get(0),
-                )?,
+                None => connection
+                    .prepare_cached(
+                        "SELECT EXISTS(
+                             SELECT 1 FROM chat_turns WHERE chat_id = ?1 AND state = 'active'
+                         )",
+                    )?
+                    .query_row([&credit.chat_id], |row| row.get(0))?,
             };
             Ok(TicketWritingAgent {
                 chat_id: credit.chat_id.clone(),
@@ -673,7 +785,10 @@ pub(super) fn sub_agent_changes(
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    let placing = Placing::load(connection, chat_id)?;
+    let placings = Placing::load(connection, rows.iter().map(|(write, ..)| write))?;
+    let Some(placing) = placings.get(chat_id) else {
+        return Ok(Vec::new());
+    };
     let mut changes = Vec::new();
     for (write, reference, title, from_value, to_value) in rows {
         let Some((owner, position)) = placing.place(&write, &reference) else {
@@ -703,7 +818,7 @@ pub(super) fn sub_agent_changes(
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::collections::BTreeMap;
 
     use rusqlite::trace::{TraceEvent, TraceEventCodes};
@@ -810,10 +925,76 @@ mod tests {
     }
 
     #[test]
+    fn keyed_writer_reads_stop_after_the_oldest_match_even_when_later_steps_have_windows() {
+        let mut fixture = TestWorkspace::new();
+        let ticket = fixture.host.create_ticket("Keyed write").unwrap();
+        let chat = fixture.create_chat("Active");
+        fixture
+            .host
+            .record_chat_observations(
+                &chat,
+                vec![ChatObservation::SubAgentStarted {
+                    native_id: "writer".into(),
+                    parent: None,
+                    tool_id: None,
+                    turn_id: None,
+                    native_run_id: None,
+                    background: true,
+                    payload: r#"{"description":"Check the write"}"#.into(),
+                }],
+            )
+            .unwrap();
+        fixture.record_tool_and_write(
+            &chat,
+            "run:thread:call",
+            ChatOwner::SubAgent {
+                native_id: "writer".into(),
+            },
+            Some("thread:call"),
+            &ticket.reference,
+            None,
+        );
+        let tickets = BTreeMap::from([(ticket.id.clone(), ticket.reference)]);
+        thread_local! {
+            static ROWS: Cell<usize> = const { Cell::new(0) };
+        }
+        let read = |host: &Workspace| {
+            host.connection.trace_v2(
+                TraceEventCodes::SQLITE_TRACE_ROW,
+                Some(|_| ROWS.set(ROWS.get() + 1)),
+            );
+            let agents = host.writing_agents_at_work(&tickets).unwrap();
+            host.connection.trace_v2(TraceEventCodes::empty(), None);
+            assert_eq!(
+                agents[&ticket.id],
+                [TicketWritingAgent {
+                    chat_id: chat.clone(),
+                    sub_agent: Some("writer".into()),
+                    running: true,
+                }]
+            );
+            ROWS.take()
+        };
+        let before = read(&fixture.host);
+        // A later exact ID cannot supersede the earlier suffix match. The window
+        // belongs to a write on another ticket, outside this read.
+        let other = fixture.host.create_ticket("Unrelated").unwrap();
+        fixture.record_tool_and_write(
+            &chat,
+            "thread:call",
+            ChatOwner::Main,
+            None,
+            &other.reference,
+            None,
+        );
+        assert_eq!(read(&fixture.host), before);
+    }
+
+    #[test]
     fn writing_agents_at_work_matches_per_ticket_reads_and_loads_each_active_chat_once() {
         let mut fixture = TestWorkspace::new();
 
-        let tickets: Vec<(String, String)> = (1..=4)
+        let tickets: Vec<(String, String)> = (1..=5)
             .map(|i| {
                 let ticket = fixture.host.create_ticket(&format!("Ticket {i}")).unwrap();
                 (ticket.id, ticket.reference)
@@ -880,7 +1061,7 @@ mod tests {
             );
         }
 
-        // 2. Active sub-agent Chat (no active main turn, running sub-agent writes on all 4 tickets).
+        // 2. A running sub-agent with no active main turn wrote on the first four tickets.
         let active_sub = fixture.create_chat("Active sub");
         fixture
             .host
@@ -897,7 +1078,7 @@ mod tests {
                 }],
             )
             .unwrap();
-        for (idx, (_, reference)) in tickets.iter().enumerate() {
+        for (idx, (_, reference)) in tickets.iter().take(4).enumerate() {
             let tool = format!("as-sub-{idx}");
             fixture.record_tool_and_write(
                 &active_sub,
@@ -911,7 +1092,7 @@ mod tests {
             );
         }
 
-        // 3. Idle Chat (ended turn + ended sub-agent) that wrote on all 4 tickets.
+        // 3. Only this idle Chat wrote on the fifth ticket.
         let idle_chat = fixture.create_chat("Idle chat");
         fixture
             .host
@@ -977,7 +1158,7 @@ mod tests {
             )
             .unwrap();
 
-        let ticket_map: BTreeMap<String, String> = tickets.iter().cloned().collect();
+        let mut ticket_map: BTreeMap<String, String> = tickets.iter().cloned().collect();
 
         // Capture per-ticket baseline before tracing the batched call.
         let baseline: BTreeMap<String, Vec<TicketWritingAgent>> = ticket_map
@@ -990,12 +1171,25 @@ mod tests {
             })
             .collect();
 
+        // Missing IDs sort before the real ones. Split the five tickets across two batches
+        // so the same active Chat writes on both sides of the boundary.
+        for i in 0..super::TICKETS_PER_WRITE_QUERY - 2 {
+            ticket_map.insert(format!("!missing-{i}"), String::new());
+        }
+
         thread_local! {
+            static WRITE_LOADS: Cell<usize> = const { Cell::new(0) };
             static STEP_LOADS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
         }
-        fn record_step_load(event: TraceEvent<'_>) {
-            if let TraceEvent::Stmt(stmt, _) = event
-                && stmt.sql().contains("FROM chat_tools WHERE chat_id")
+        fn record_load(event: TraceEvent<'_>) {
+            let TraceEvent::Stmt(stmt, _) = event else {
+                return;
+            };
+            let sql = stmt.sql();
+            if sql.contains("chat_record_writes") {
+                WRITE_LOADS.set(WRITE_LOADS.get() + 1);
+            }
+            if sql.contains("FROM chat_tools WHERE chat_id")
                 && let Some(expanded) = stmt.expanded_sql()
             {
                 STEP_LOADS.with(|loads| loads.borrow_mut().push(expanded));
@@ -1006,7 +1200,7 @@ mod tests {
         fixture
             .host
             .connection
-            .trace_v2(TraceEventCodes::SQLITE_TRACE_STMT, Some(record_step_load));
+            .trace_v2(TraceEventCodes::SQLITE_TRACE_STMT, Some(record_load));
         let batched = fixture.host.writing_agents_at_work(&ticket_map);
         fixture
             .host
@@ -1014,6 +1208,7 @@ mod tests {
             .trace_v2(TraceEventCodes::empty(), None);
         let batched = batched.unwrap();
 
+        assert_eq!(WRITE_LOADS.take(), 2, "read credited writes once per batch");
         let loads = STEP_LOADS.with(|loads| loads.borrow().clone());
         let loads_for = |chat_id: &str| loads.iter().filter(|sql| sql.contains(chat_id)).count();
         assert_eq!(
@@ -1034,9 +1229,13 @@ mod tests {
 
         // Equivalence: every active-chat writer (and every running writer) matches
         // `ticket_writing_agents`, and idle chats are excluded.
-        assert_eq!(batched.len(), tickets.len());
-        for (id, _) in &tickets {
-            let expected_active_chats: Vec<TicketWritingAgent> = baseline[id]
+        assert_eq!(batched.len(), ticket_map.len());
+        for id in ticket_map.keys() {
+            let Some(writers) = baseline.get(id) else {
+                assert!(batched[id].is_empty());
+                continue;
+            };
+            let expected_active_chats: Vec<TicketWritingAgent> = writers
                 .iter()
                 .filter(|agent| agent.chat_id != idle_chat)
                 .cloned()
@@ -1046,7 +1245,7 @@ mod tests {
                 "batched writers for {id} must match active-chat baseline"
             );
             let expected_running: Vec<&TicketWritingAgent> =
-                baseline[id].iter().filter(|agent| agent.running).collect();
+                writers.iter().filter(|agent| agent.running).collect();
             let actual_running: Vec<&TicketWritingAgent> =
                 batched[id].iter().filter(|agent| agent.running).collect();
             assert_eq!(
