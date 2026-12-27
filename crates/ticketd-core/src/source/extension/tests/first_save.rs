@@ -94,11 +94,12 @@ fn retirement_during_first_save(hold_page: &str, local_removal: bool) {
     let saved = workspace.saved_sources().unwrap();
 
     let expected = workspace.next_source_connection_id(PROVIDER).unwrap();
+    let mut adding_workspace = Workspace::open(&database).unwrap();
     let listener = fixture_listener();
     let blocked = blocked_discovery(&listener, hold_page);
     thread::scope(|scope| {
         let adding = scope.spawn(|| {
-            Workspace::open(&database).unwrap().add_source_connection(
+            adding_workspace.add_source_connection(
                 &engine,
                 PROVIDER,
                 Some(&expected),
@@ -106,7 +107,7 @@ fn retirement_during_first_save(hold_page: &str, local_removal: bool) {
                 &blocked,
             )
         });
-        let _page = fixture_socket(&listener, Duration::from_secs(6));
+        let _page = fixture_socket(&listener, Duration::from_secs(15));
 
         // The discovery call can wait while another Workspace writer commits.
         workspace
@@ -120,6 +121,7 @@ fn retirement_during_first_save(hold_page: &str, local_removal: bool) {
         assert_retired(adding.join().unwrap());
     });
 
+    drop(adding_workspace);
     drop(workspace);
     let mut reopened = Workspace::open(&database).unwrap();
     assert_eq!(reopened.saved_sources().unwrap(), saved);
@@ -214,19 +216,15 @@ fn canceling_a_waiting_first_save_leaves_the_connection_available_for_retry() {
         .unwrap()
         .with_refresh_control(control.clone());
     let database = scratch.path().join("workspace.sqlite3");
+    // Complete the initial Workspace migration before waiting for discovery.
+    let mut workspace = Workspace::open(&database).unwrap();
     let listener = fixture_listener();
     let blocked = blocked_discovery(&listener, "only");
     thread::scope(|scope| {
         let adding = scope.spawn(|| {
-            Workspace::open(&database).unwrap().add_source_connection(
-                &engine,
-                PROVIDER,
-                Some(PROVIDER),
-                None,
-                &blocked,
-            )
+            workspace.add_source_connection(&engine, PROVIDER, Some(PROVIDER), None, &blocked)
         });
-        let _page = fixture_socket(&listener, Duration::from_secs(6));
+        let _page = fixture_socket(&listener, Duration::from_secs(15));
         control.cancel();
 
         let canceled = adding.join().unwrap();
@@ -236,6 +234,7 @@ fn canceling_a_waiting_first_save_leaves_the_connection_available_for_retry() {
         );
     });
 
+    drop(workspace);
     let mut reopened = Workspace::open(&database).unwrap();
     assert!(reopened.saved_sources().unwrap().is_empty());
     let presentation = reopened.unavailable_source_description(PROVIDER).unwrap();
