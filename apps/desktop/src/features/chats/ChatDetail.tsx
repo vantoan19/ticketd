@@ -2183,12 +2183,21 @@ function Conversation({
           ))}
       </>
     ) : undefined;
+  // Let styles read the composer mode without matching :has() across the
+  // transcript whenever the textarea changes.
+  const showComposer = !picked && !trashed && chat.has_composer && !paused;
   return (
     <AgentChatContext value={agentChat}>
       <AddressedContext value={addressed}>
         <TurnRecipientContext value={turnRecipient}>
           <OverlayBoundary element={body}>
-            <div ref={setBody} className="chat-body" onKeyDown={onPaneKey}>
+            <div
+              ref={setBody}
+              className="chat-body"
+              data-home={showComposer && homeAgentId ? "" : undefined}
+              data-discussion={showComposer && discussion ? "" : undefined}
+              onKeyDown={onPaneKey}
+            >
               {showLinkedStrip && !trashed && !picked && (
                 <LinkedRecords
                   chat={chat}
