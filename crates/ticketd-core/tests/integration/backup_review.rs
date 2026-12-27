@@ -147,6 +147,7 @@ fn attachment_preview_backups_inspect_and_restore_with_their_chat_data() {
                 "DROP TABLE workspace_migrations;
                  DROP TABLE note_links;
                  DROP TABLE note_chat_origins;
+                 DROP TABLE note_tags;
                  DROP TABLE chat_input_notes;
                  DROP TABLE notes;
                  DROP TABLE boards;

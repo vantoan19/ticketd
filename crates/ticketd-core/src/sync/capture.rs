@@ -113,7 +113,7 @@ use RecordKind::{
 /// credentials, whether an Automation is on), indexes derived from bodies, the
 /// bare `tags` vocabulary, and what a tracker refresh rewrites (`source_sync`,
 /// `source_conversation`).
-const CAPTURED: [(&str, RecordKind, &str); 35] = [
+const CAPTURED: [(&str, RecordKind, &str); 36] = [
     ("tickets", Ticket, "id"),
     ("activities", Ticket, "ticket_id"),
     ("evidence", Ticket, "ticket_id"),
@@ -134,6 +134,7 @@ const CAPTURED: [(&str, RecordKind, &str); 35] = [
     ("document_pins", Document, "document_id"),
     ("boards", Board, "id"),
     ("notes", Note, "id"),
+    ("note_tags", Note, "note_id"),
     ("note_links", Note, "note_id"),
     ("plans", Plan, "id"),
     ("plan_documents", Plan, "plan_id"),

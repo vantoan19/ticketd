@@ -368,7 +368,7 @@ guide available to choose again.
 | `created_at` | Time                                                                                                           |
 | `trashed`    | `true` or `false`                                                                                              |
 | `groups`     | A set of `<group GUID> <name>`, one or more for each group; readers take the greatest name. Omitted when empty |
-| `trashed_at` | Time, while in Trash |
+| `trashed_at` | Time, while in Trash                                                                                           |
 
 When two desktops move the same board or note to Trash, the later `trashed_at` wins and nothing goes to Needs review. A note on a trashed board keeps its own fields.
 
@@ -384,6 +384,7 @@ A board file has no Markdown body. Every desktop creates its own Scratchpad, so 
 | `color`      | `red`, `orange`, `yellow`, `green`, `teal` or `purple`; omitted for no color |
 | `created_at` | Time                                                                         |
 | `withdrawn`  | `true` once Undo has taken the note off its board; Redo sets it back         |
+| `tags`       | The note's ungrouped tags. Changes from two desktops merge                   |
 | `group`      | The GUID of the note's group; omitted for none                               |
 | `connects`   | A set of the GUIDs of the notes its connectors reach; omitted when empty     |
 | `tickets`    | GUIDs of the tickets made from the note                                      |

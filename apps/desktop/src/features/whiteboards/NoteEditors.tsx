@@ -3,7 +3,11 @@ import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { useInlineImage } from "@/features/markdown/use-inline-image";
+import { useRead } from "@/lib/workspace-reads";
 import { attachments } from "@/lib/api/attachments";
+import { useTextareaHash } from "./use-hash-tags";
+import { RemovableTag, TagChips } from "./NoteTags";
+import { noteTagsRead } from "./note-tags";
 import type { NoteDraft } from "./use-note-draft";
 
 /** What the sheet and the field at the bottom of Scratchpad share. */
@@ -49,17 +53,33 @@ function useWriting(
       setAttaching(false);
     }
   };
+  const known = useRead(noteTagsRead, null).value;
+  const hash = useTextareaHash(input, {
+    known,
+    value: draft.text,
+    tags: draft.tags,
+    change,
+  });
+  const removeTag = (tag: string) =>
+    change({ tags: draft.tags.filter((each) => each !== tag) });
   // An add while the picture is on its way would leave the picture behind.
   const blocked = empty || attaching;
   return {
     blocked,
+    removeTag,
+    tagList: hash.list,
     textarea: {
       ref: input,
       rows: 1,
       value: draft.text,
-      onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) =>
-        change({ text: event.target.value }),
+      onChange: hash.onChange,
+      onBlur: hash.close,
       onKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+        if (hash.keyDown(event)) return;
+        if (event.key === "Backspace" && !draft.text && draft.tags.length) {
+          removeTag(draft.tags.at(-1)!);
+          return;
+        }
         if (event.key === "Escape") event.currentTarget.blur();
         if (
           event.key !== "Enter" ||
@@ -71,6 +91,7 @@ function useWriting(
         if (!blocked) onAdd();
       },
       onPaste: (event: React.ClipboardEvent) => {
+        hash.onPaste();
         const file = [...event.clipboardData.files].find((item) =>
           item.type.startsWith("image/"),
         );
@@ -154,7 +175,10 @@ export function Sheet({
   input,
   ...writing
 }: Writing & { input: React.RefObject<HTMLTextAreaElement | null> }) {
-  const { blocked, textarea, paperclip } = useWriting(writing, input);
+  const { blocked, textarea, paperclip, tagList, removeTag } = useWriting(
+    writing,
+    input,
+  );
   const { picture } = writing.draft;
   return (
     // The whole sheet is paper to click on.
@@ -179,6 +203,8 @@ export function Sheet({
         aria-label="Write a note"
         placeholder="What’s on your mind?"
       />
+      {tagList}
+      <TagChips tags={writing.draft.tags} onRemove={removeTag} />
       <div className="wb-foot">
         {paperclip}
         <AddButton blocked={blocked} onAdd={writing.onAdd} />
@@ -192,7 +218,10 @@ export function BoardField({
   input,
   ...writing
 }: Writing & { input: React.RefObject<HTMLTextAreaElement | null> }) {
-  const { blocked, textarea, paperclip } = useWriting(writing, input);
+  const { blocked, textarea, paperclip, tagList, removeTag } = useWriting(
+    writing,
+    input,
+  );
   const { picture } = writing.draft;
   return (
     <div className="wb-field">
@@ -205,12 +234,16 @@ export function BoardField({
           onRemove={() => writing.change({ picture: null })}
         />
       )}
+      {writing.draft.tags.map((tag) => (
+        <RemovableTag key={tag} tag={tag} onRemove={removeTag} />
+      ))}
       <textarea
         {...textarea}
         data-note-writer=""
         aria-label="Add a note"
         placeholder="Add a note…"
       />
+      {tagList}
       {paperclip}
       <AddButton blocked={blocked} onAdd={writing.onAdd} />
     </div>

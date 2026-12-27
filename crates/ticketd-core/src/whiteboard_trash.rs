@@ -6,8 +6,7 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 use crate::format::named::Migration;
-use crate::whiteboard_arrangement as arranged;
-use crate::whiteboards::{NOTE_COLUMNS, note_from_row};
+use crate::whiteboards::{note_columns, note_from_row};
 use crate::{Board, Error, Note, SCRATCHPAD_BOARD_ID, Workspace, write_scope};
 
 pub(crate) const MIGRATION: Migration = Migration {
@@ -86,10 +85,10 @@ impl Workspace {
                 });
             }
             let mut notes = c.prepare(&format!(
-                "SELECT {NOTE_COLUMNS}, {}, trashed_at FROM notes
+                "SELECT {}, trashed_at FROM notes
                  WHERE trashed_at IS NOT NULL AND NOT withdrawn
                    AND board_id IN (SELECT id FROM boards WHERE NOT trashed)",
-                arranged::COLUMNS
+                note_columns()
             ))?;
             let mut rows = notes.query([])?;
             while let Some(row) = rows.next()? {

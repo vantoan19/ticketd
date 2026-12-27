@@ -1,7 +1,7 @@
 use crate::{BridgeFailure, open_workspace};
 use ticketd_core::{
-    Board, BoardPreview, ChatSharedNotes, Group, NewNote, Note, NoteChange, NoteLink, Trashed,
-    WriteRequest, WriteResult,
+    Board, BoardPreview, ChatSharedNotes, Group, NewNote, Note, NoteChange, NoteLink,
+    NoteTagChoice, TaggedNote, Trashed, WriteRequest, WriteResult,
 };
 
 #[tauri::command]
@@ -85,6 +85,20 @@ fn list_board_previews() -> Result<Vec<BoardPreview>, BridgeFailure> {
         .map_err(BridgeFailure::from)
 }
 
+#[tauri::command]
+fn list_note_tags() -> Result<Vec<NoteTagChoice>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.note_tag_choices())
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn tagged_notes(tags: Vec<String>) -> Result<Vec<TaggedNote>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.tagged_notes(&tags))
+        .map_err(BridgeFailure::from)
+}
+
 /// Every change to boards and notes goes through the retry-safe write seam.
 fn write(request_id: &str, request: WriteRequest) -> Result<WriteResult, BridgeFailure> {
     open_workspace()
@@ -126,6 +140,26 @@ fn duplicate_notes(ids: Vec<String>, request_id: String) -> Result<Vec<Note>, Br
     match write(&request_id, WriteRequest::DuplicateNotes { ids })? {
         WriteResult::Notes(notes) => Ok(notes),
         _ => Err("Unexpected note copy result".into()),
+    }
+}
+
+#[tauri::command]
+fn tag_notes(
+    ids: Vec<String>,
+    tag: String,
+    present: bool,
+    restore: bool,
+    request_id: String,
+) -> Result<Vec<Note>, BridgeFailure> {
+    let request = WriteRequest::TagNotes {
+        ids,
+        tag,
+        present,
+        restore,
+    };
+    match write(&request_id, request)? {
+        WriteResult::Notes(notes) => Ok(notes),
+        _ => Err("Unexpected note tag result".into()),
     }
 }
 
@@ -213,6 +247,9 @@ command_family![
     add_note: blocking,
     change_notes: blocking,
     duplicate_notes: blocking,
+    list_note_tags: blocking,
+    tagged_notes: blocking,
+    tag_notes: blocking,
     board_groups: blocking,
     group_notes: blocking,
     rename_group: blocking,

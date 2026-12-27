@@ -97,6 +97,8 @@ beforeEach(() => {
                   notes: [],
                 },
               ];
+        case "list_note_tags":
+          return [{ name: "paper", color: "teal", grouped: false, used: true }];
         case "board_notes":
           return input["boardId"] === "spring" ? live : [];
         case "whiteboard_trash": {
@@ -210,6 +212,7 @@ it("lists its own Trash and restores a note to its board", async () => {
 
 it("opens a board in Trash read-only and restores it in place", async () => {
   boardTrashed = true;
+  notes = [{ ...notes[0]!, tags: ["paper"] }, ...notes.slice(1)];
   const user = userEvent.setup();
   renderWithReads(<Page start="trash" />);
   await user.click(
@@ -221,6 +224,15 @@ it("opens a board in Trash read-only and restores it in place", async () => {
   expect(screen.queryByRole("textbox")).toBeNull();
   await user.keyboard("{Meta>}a{/Meta}{Backspace}");
   expect(written("set_notes_trashed")).toEqual([]);
+
+  // It can still be filtered by tag.
+  await user.click(screen.getByRole("button", { name: "Filter by tag" }));
+  await user.click(
+    await screen.findByRole("menuitemcheckbox", { name: "paper" }),
+  );
+  await user.keyboard("{Escape}");
+  screen.getByRole("button", { name: "Select 1" });
+  await user.click(screen.getByRole("button", { name: "Clear filters" }));
 
   await user.click(screen.getByRole("button", { name: "Restore" }));
   await screen.findByText("Restored Spring collection");

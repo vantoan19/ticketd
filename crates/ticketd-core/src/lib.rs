@@ -112,6 +112,7 @@ pub use participation::{
 };
 mod documents;
 mod note_links;
+mod note_tags;
 mod whiteboard_arrangement;
 mod whiteboard_chat;
 mod whiteboard_trash;
@@ -121,6 +122,7 @@ pub use documents::{
     DocumentSummary, DocumentTicketContext,
 };
 pub use note_links::{NoteLink, NoteLinkKind};
+pub use note_tags::{NoteTagChoice, TaggedNote};
 pub use whiteboard_arrangement::Group;
 pub use whiteboard_chat::{ChatSharedNotes, SharedNote};
 pub use whiteboard_trash::Trashed;

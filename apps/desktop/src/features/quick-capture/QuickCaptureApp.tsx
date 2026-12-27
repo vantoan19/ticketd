@@ -17,6 +17,8 @@ import { Kbd } from "@/components/ui/kbd";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { StatusDot } from "@/components/ui/status-dot";
 import { DraftPropertyPicker } from "@/features/tickets/DraftPropertyPicker";
+import { useTextareaHash } from "@/features/whiteboards/use-hash-tags";
+import type { NoteTagChoice } from "@/features/whiteboards/note-tags";
 import type { Project } from "@/lib/api/client";
 import { failureText } from "@/lib/api/describe-failure";
 import type { Plan } from "@/lib/api/plans";
@@ -105,6 +107,21 @@ export function QuickCaptureApp({
   const titleRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [noteTags, setNoteTags] = useState<NoteTagChoice[]>([]);
+  // A group's value, such as a Type, is never put on a note.
+  const grouped = (tag: string) =>
+    noteTags.some((choice) => choice.grouped && choice.name === tag);
+  const chosenTags =
+    mode === "note" ? tags.filter((tag) => !grouped(tag)) : tags;
+  const hash = useTextareaHash(bodyRef, {
+    known: noteTags,
+    value: body,
+    tags: chosenTags,
+    change: (patch) => {
+      if (patch.text !== undefined) setBody(patch.text);
+      if (patch.tags) setTags(patch.tags);
+    },
+  });
 
   const macos = isMacPlatform(platform);
 
@@ -116,6 +133,10 @@ export function QuickCaptureApp({
         client.plans().catch(() => [] as Plan[]),
         client.tags().catch(() => [] as string[]),
       ]);
+      void client
+        .noteTags()
+        .catch(() => [])
+        .then(setNoteTags);
       setProjects(nextProjects.filter((p) => !p.archived));
       setPlans(nextPlans.filter((p) => !p.archived));
       setTagVocabulary(nextTags);
@@ -155,6 +176,10 @@ export function QuickCaptureApp({
         setInteractiveCapture(ctx.interactiveCaptureSupported);
         setPlatform(ctx.platform);
       }
+      void client
+        .noteTags()
+        .catch(() => [])
+        .then((next) => live && setNoteTags(next));
       if (!projectTouchedRef.current) {
         const valid = nextProjects.find(
           (p) => p.id === (ctx?.activeProjectId ?? null) && !p.archived,
@@ -425,7 +450,7 @@ export function QuickCaptureApp({
         body,
         projectId: mode === "ticket" && projectId ? projectId : null,
         planId: mode !== "note" && planId ? planId : null,
-        tags: mode === "note" ? [] : tags,
+        tags: chosenTags,
         images: images.map((img) => ({
           id: img.id,
           filename: img.filename,
@@ -496,7 +521,17 @@ export function QuickCaptureApp({
         submitLockRef.current = false;
       }
     },
-    [body, canSubmit, client, images, mode, planId, projectId, tags, title],
+    [
+      body,
+      canSubmit,
+      chosenTags,
+      client,
+      images,
+      mode,
+      planId,
+      projectId,
+      title,
+    ],
   );
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -702,8 +737,16 @@ export function QuickCaptureApp({
             value={body}
             disabled={submitting}
             autoFocus
-            onChange={(event) => setBody(event.target.value)}
+            onChange={
+              mode === "note"
+                ? hash.onChange
+                : (event) => setBody(event.target.value)
+            }
+            onKeyDown={hash.keyDown}
+            onPaste={hash.onPaste}
+            onBlur={hash.close}
           />
+          {mode === "note" && hash.list}
 
           {images.length > 0 && (
             <div className="qc-attachments" aria-label="Staged images">
@@ -778,15 +821,6 @@ export function QuickCaptureApp({
             role="group"
             aria-label="Initial properties"
           >
-            {mode === "note" && (
-              // Tags on a note arrive with their ticket.
-              <span className="qc-prop qc-prop-empty">
-                <Button type="button" variant="property" size="compact">
-                  <DesktopIcon name="Tag" size={14} />
-                  <span className="min-w-0 truncate">Add tag</span>
-                </Button>
-              </span>
-            )}
             {mode === "ticket" && (
               <span className={projectId ? "qc-prop" : "qc-prop qc-prop-empty"}>
                 <DraftPropertyPicker
@@ -816,7 +850,7 @@ export function QuickCaptureApp({
                 />
               </span>
             )}
-            {(mode === "note" ? [] : tags).map((tag) => (
+            {chosenTags.map((tag) => (
               <button
                 key={tag}
                 type="button"
@@ -829,24 +863,28 @@ export function QuickCaptureApp({
                 <DesktopIcon name="X" size={12} />
               </button>
             ))}
-            {mode !== "note" && (
-              <span className="qc-prop qc-prop-empty">
-                <DraftPropertyPicker
-                  label="Tags"
-                  display="Add tag"
-                  icon={<DesktopIcon name="Tag" size={14} />}
-                  selected={tags}
-                  disabled={submitting}
-                  onSelect={toggleTag}
-                  onCreate={(created) => {
-                    const trimmed = created.trim();
-                    if (trimmed) toggleTag(trimmed);
-                  }}
-                  options={tagOptions}
-                  empty="No tags yet"
-                />
-              </span>
-            )}
+            <span className="qc-prop qc-prop-empty">
+              <DraftPropertyPicker
+                label="Tags"
+                display="Add tag"
+                icon={<DesktopIcon name="Tag" size={14} />}
+                selected={chosenTags}
+                disabled={submitting}
+                onSelect={toggleTag}
+                onCreate={(created) => {
+                  const trimmed = created.trim();
+                  if (trimmed) toggleTag(trimmed);
+                }}
+                options={
+                  mode === "note"
+                    ? noteTags
+                        .filter((choice) => !choice.grouped)
+                        .map(({ name }) => ({ value: name, label: name }))
+                    : tagOptions
+                }
+                empty="No tags yet"
+              />
+            </span>
           </div>
         </div>
       </div>

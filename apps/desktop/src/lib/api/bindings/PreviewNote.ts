@@ -11,4 +11,8 @@ text: string,
 /**
  * The first picture's link.
  */
-picture: string | null, group: string | null, connects: Array<string>, };
+picture: string | null,
+/**
+ * Its chips make the note taller on the card too.
+ */
+tags?: Array<string>, group: string | null, connects: Array<string>, };

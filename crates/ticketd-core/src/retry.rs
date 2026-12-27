@@ -135,7 +135,20 @@ write_requests! {
     ),
     CreateNote {
         body: String,
-    } => WriteResult::Note(workspace.create_note(&body)?),
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tags: Vec<String>,
+    } => WriteResult::Note(workspace.create_note_tagged(&body, tags)?),
+    TagNotes {
+        ids: Vec<String>,
+        tag: String,
+        present: bool,
+        #[serde(default)]
+        restore: bool,
+    } => WriteResult::Notes(if restore && present {
+        workspace.restore_note_tag(&ids, &tag)?
+    } else {
+        workspace.tag_notes(&ids, &tag, present)?
+    }),
     SetNoteWithdrawn {
         id: String,
         withdrawn: bool,

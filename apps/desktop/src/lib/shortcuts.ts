@@ -115,6 +115,12 @@ export const SHORTCUTS = [
     label: "Move the selected notes",
   },
   {
+    id: "whiteboard-tags",
+    keys: [["T"]],
+    scope: "Whiteboards",
+    label: "Tag the selected notes",
+  },
+  {
     id: "whiteboard-width",
     keys: [
       ["Mod", "ArrowLeft"],

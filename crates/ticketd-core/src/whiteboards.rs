@@ -7,7 +7,7 @@ use uuid::Uuid;
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 use crate::whiteboard_arrangement as arranged;
 use crate::whiteboard_trash::writable;
-use crate::{Error, Workspace, embedded_attachments, write_scope};
+use crate::{Error, Workspace, embedded_attachments, note_tags, write_scope};
 
 /// The permanent board every Workspace has. The ID is the same everywhere, so two
 /// desktops converge on one Scratchpad.
@@ -169,6 +169,9 @@ pub struct Note {
     #[serde(default)]
     pub color: Option<String>,
     pub created_at: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<Vec<String>>", optional))]
+    pub tags: Vec<String>,
     /// The group of its board it is in.
     #[serde(default)]
     pub group: Option<String>,
@@ -213,8 +216,15 @@ pub enum Place {
 pub struct NewNote {
     pub body: String,
     pub place: Place,
+    /// The tags the person chose while writing it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<Vec<String>>", optional))]
+    pub tags: Vec<String>,
     #[serde(default)]
     pub from: Option<NoteSource>,
+    /// The note this one rewrites: its tags carry over as they are.
+    #[serde(default)]
+    pub copy_of: Option<String>,
 }
 
 /// What changes on one note; an absent field stays.
@@ -272,6 +282,10 @@ pub struct PreviewNote {
     pub text: String,
     /// The first picture's link.
     pub picture: Option<String>,
+    /// Its chips make the note taller on the card too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<Vec<String>>", optional))]
+    pub tags: Vec<String>,
     pub group: Option<String>,
     pub connects: Vec<String>,
 }
@@ -327,15 +341,21 @@ fn spot(
     }
 }
 
-/// A note's row; [`arranged::COLUMNS`] follow these.
-pub(crate) const NOTE_COLUMNS: &str = "id, board_id, body, x, y, width, color, created_at, author,
+/// A note's own columns; [`note_columns`] adds the rest.
+const NOTE_COLUMNS: &str = "id, board_id, body, x, y, width, color, created_at, author,
     (SELECT chat_id FROM note_chat_origins o WHERE o.note_id = notes.id)";
 
-fn note_select(filter: &str) -> String {
+/// Every column [`note_from_row`] reads: the note's, its group and connectors, its tags.
+pub(crate) fn note_columns() -> String {
     format!(
-        "SELECT {NOTE_COLUMNS}, {} FROM notes {filter}",
-        arranged::COLUMNS
+        "{NOTE_COLUMNS}, {}, {}",
+        arranged::COLUMNS,
+        note_tags::COLUMN
     )
+}
+
+fn note_select(filter: &str) -> String {
+    format!("SELECT {} FROM notes {filter}", note_columns())
 }
 
 /// The connectors, in one order whichever desktop drew them first.
@@ -366,7 +386,17 @@ pub(crate) fn note_from_row(row: &Row<'_>) -> rusqlite::Result<Note> {
         chat_id: row.get(9)?,
         group: row.get(10)?,
         connects: connects(row, 11)?,
+        tags: note_tags::from_column(row.get(12)?),
     })
+}
+
+/// Note when a person last wrote or arranged a note.
+pub(crate) fn touch(c: &Connection, id: &str) -> Result<(), Error> {
+    c.execute(
+        "UPDATE notes SET changed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1",
+        [id],
+    )?;
+    Ok(())
 }
 
 pub(crate) fn read_note(c: &Connection, id: &str) -> Result<Note, Error> {
@@ -432,7 +462,7 @@ impl Bounds {
             x: note.x,
             y: note.y,
             width: note.width,
-            height: estimated_height(&note.body, note.width),
+            height: estimated_height(&note.body, note.width) + tags_height(&note.tags),
         }
     }
 
@@ -443,6 +473,11 @@ impl Bounds {
             && y < self.y + self.height + GAP
             && y + height + GAP > self.y
     }
+}
+
+/// A line of tag chips and the space above it.
+fn tags_height(tags: &[String]) -> i64 {
+    if tags.is_empty() { 0 } else { 28 }
 }
 
 /// The height of a note as the desktop draws it, estimated without drawing it:
@@ -604,6 +639,11 @@ impl Workspace {
 
     /// Put a new note on Scratchpad. It needs only text or a picture.
     pub fn create_note(&mut self, body: &str) -> Result<Note, Error> {
+        self.create_note_tagged(body, Vec::new())
+    }
+
+    /// [`Self::create_note`], with the tags chosen while writing it.
+    pub fn create_note_tagged(&mut self, body: &str, tags: Vec<String>) -> Result<Note, Error> {
         self.add_note(
             SCRATCHPAD_BOARD_ID,
             NewNote {
@@ -612,7 +652,9 @@ impl Workspace {
                     after: None,
                     view_width: None,
                 },
+                tags,
                 from: None,
+                copy_of: None,
             },
         )
     }
@@ -638,14 +680,15 @@ impl Workspace {
                         .iter()
                         .map(|note| {
                             let mut bounds = Bounds::of(note);
-                            if linked.contains(&note.id) {
+                            // Chips and links share one row.
+                            if linked.contains(&note.id) && note.tags.is_empty() {
                                 bounds.height += LINKS_HEIGHT;
                             }
                             bounds
                         })
                         .collect();
                     taken.extend(wells(&notes));
-                    let height = estimated_height(body, NOTE_WIDTH);
+                    let height = estimated_height(body, NOTE_WIDTH) + tags_height(&note.tags);
                     if board_id == SCRATCHPAD_BOARD_ID {
                         on_top(&taken, height)
                     } else {
@@ -657,7 +700,14 @@ impl Workspace {
                     }
                 }
             };
-            let added = insert(tx, board_id, body, (x, y, NOTE_WIDTH), None)?;
+            let added = insert(
+                tx,
+                board_id,
+                body,
+                (x, y, NOTE_WIDTH),
+                None,
+                (&note.tags, note.copy_of.as_deref()),
+            )?;
             let Some(from) = &note.from else {
                 return Ok(added);
             };
@@ -696,6 +746,7 @@ impl Workspace {
                         &note.body,
                         (note.x + 20, note.y + 20, note.width),
                         note.color.as_deref(),
+                        (&note.tags, Some(id)),
                     )
                 })
                 .collect()
@@ -713,15 +764,14 @@ impl Workspace {
                     COALESCE(MAX(x + width), 0), MAX(COALESCE(changed_at, created_at))
              FROM notes WHERE board_id = ?1 AND NOT withdrawn AND trashed_at IS NULL",
         )?;
-        let mut shown = self.connection.prepare(
+        let mut shown = self.connection.prepare(&format!(
             // Text enough for the card even after a picture's line.
-            &format!(
-                "SELECT id, x, y, width, color, substr(body, 1, 1000), {} FROM notes
+            "SELECT id, x, y, width, color, substr(body, 1, 1000), {}, {} FROM notes
                  WHERE board_id = ?1 AND NOT withdrawn AND trashed_at IS NULL AND x < ?2 AND y < ?3
                  ORDER BY created_at, rowid",
-                arranged::COLUMNS
-            ),
-        )?;
+            arranged::COLUMNS,
+            note_tags::COLUMN
+        ))?;
         named
             .map(|board| {
                 let (count, left, top, right, changed): (i64, i64, i64, i64, Option<String>) =
@@ -749,6 +799,7 @@ impl Workspace {
                                 picture,
                                 group: row.get(6)?,
                                 connects: connects(row, 7)?,
+                                tags: note_tags::from_column(row.get(8)?),
                             })
                         },
                     )?
@@ -804,7 +855,12 @@ fn insert(
     body: &str,
     (x, y, width): (i64, i64, i64),
     color: Option<&str>,
+    (tags, copy_of): (&[String], Option<&str>),
 ) -> Result<Note, Error> {
+    let had = match copy_of {
+        Some(source) => note_tags::of(tx, source)?,
+        None => Vec::new(),
+    };
     let id = Uuid::new_v4().to_string();
     tx.execute(
         "INSERT INTO notes (id, board_id, body, x, y, width, color, created_at)
@@ -812,6 +868,9 @@ fn insert(
         params![id, board_id, body, x, y, width, color],
     )?;
     embedded_attachments::index(tx, &id, body)?;
+    for tag in tags {
+        note_tags::add(tx, &id, tag, had.contains(tag))?;
+    }
     read_note(tx, &id)
 }
 

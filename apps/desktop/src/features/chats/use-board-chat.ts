@@ -29,6 +29,7 @@ export function useBoardChat(
         text.trim(),
         { kind: "free", after: null, view_width: null },
         undefined,
+        [],
         harness.current
           ? { author: harness.current, chat_id: chatId }
           : undefined,

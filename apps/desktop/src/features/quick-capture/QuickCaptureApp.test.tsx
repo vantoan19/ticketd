@@ -55,6 +55,7 @@ function makeClient(
       },
     ]),
     tags: vi.fn(async () => ["bug", "ui"]),
+    noteTags: vi.fn(async () => []),
     submit: vi.fn(
       async (
         input: QuickCaptureSubmitInput,
@@ -98,6 +99,30 @@ function makeClient(
 }
 
 describe("QuickCaptureApp", () => {
+  it("offers tags under # in a note and sends the chosen one", async () => {
+    const user = userEvent.setup();
+    const client = makeClient({
+      noteTags: vi.fn(async () => [
+        { name: "paper", color: "teal" as const, grouped: false, used: true },
+      ]),
+    });
+    render(<QuickCaptureApp client={client} />);
+    await waitFor(() => expect(client.noteTags).toHaveBeenCalled());
+    const body = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Note",
+    });
+    await user.type(body, "Kraft #pa");
+    await screen.findByRole("option", { name: "paper" });
+    await user.keyboard("{Enter}");
+    expect(body.value).toBe("Kraft");
+    await user.keyboard("{Meta>}{Enter}{/Meta}");
+    await waitFor(() =>
+      expect(client.submit).toHaveBeenCalledWith(
+        expect.objectContaining({ tags: ["paper"] }),
+      ),
+    );
+  });
+
   it("defaults Ticket Project from main window active project and hides Project in Document mode", async () => {
     const user = userEvent.setup();
     const client = makeClient();

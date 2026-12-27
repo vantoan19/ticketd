@@ -46,6 +46,9 @@
   pointer-events: all;
   user-select: text;
 }
+.wb-group[data-dimmed] > b {
+  opacity: 0.35;
+}
 .wb-group[data-ring] {
   box-shadow: inset 0 0 0 1.5px var(--foreground);
 }

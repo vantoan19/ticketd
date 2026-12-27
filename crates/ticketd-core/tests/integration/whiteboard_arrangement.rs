@@ -16,6 +16,8 @@ fn add(workspace: &mut Workspace, board: &str, body: &str, x: i64, y: i64) -> No
         body: body.into(),
         place: Place::At { x, y },
         from: None,
+        copy_of: None,
+        tags: Vec::new(),
     };
     workspace.add_note(board, note).unwrap()
 }
@@ -291,6 +293,8 @@ fn a_new_note_keeps_clear_of_a_group() {
                 view_width: Some(400),
             },
             from: None,
+            copy_of: None,
+            tags: Vec::new(),
         };
         workspace.add_note(&board, note).unwrap()
     };
@@ -304,6 +308,8 @@ fn a_new_note_keeps_clear_of_a_group() {
             view_width: Some(400),
         },
         from: None,
+        copy_of: None,
+        tags: Vec::new(),
     };
     assert!(workspace.add_note(&board, note).unwrap().y > 172);
 }

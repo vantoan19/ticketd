@@ -15,6 +15,7 @@ const note: Note = {
   y: 64,
   width: 240,
   color: null,
+  tags: [],
   created_at: "2026-01-01T00:00:00Z",
 };
 const busy = { code: "failed", message: "database is busy" };

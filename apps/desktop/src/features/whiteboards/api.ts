@@ -7,7 +7,7 @@ import { read } from "@/lib/workspace-reads";
 const boardSchema = lazySchema(() =>
   z.object({ id: z.string(), name: z.string(), created_at: z.string() }),
 );
-const noteSchema = lazySchema(() =>
+export const noteSchema = lazySchema(() =>
   z.object({
     id: z.string(),
     board_id: z.string(),
@@ -17,6 +17,7 @@ const noteSchema = lazySchema(() =>
     width: z.number(),
     color: z.string().nullable(),
     created_at: z.string(),
+    tags: z.array(z.string()).optional(),
     /** The group of its board it is in. */
     group: z.string().nullish(),
     /** The notes on its board it points at. */
@@ -43,6 +44,7 @@ const previewSchema = lazySchema(() =>
         y: z.number(),
         width: z.number(),
         color: z.string().nullable(),
+        tags: z.array(z.string()).optional(),
         text: z.string(),
         picture: z.string().nullable(),
         group: z.string().nullish(),
@@ -139,12 +141,20 @@ export const whiteboardApi = {
     body: string,
     place: Place,
     requestId: string = crypto.randomUUID(),
+    tags: readonly string[] = [],
     from?: { author: string; chat_id: string },
+    copyOf?: string,
   ) =>
     noteSchema.parse(
       await invoke("add_note", {
         boardId,
-        note: { body, place, ...(from && { from }) },
+        note: {
+          body,
+          place,
+          ...(tags.length > 0 && { tags }),
+          ...(from && { from }),
+          ...(copyOf && { copy_of: copyOf }),
+        },
         requestId,
       }),
     ),
