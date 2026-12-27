@@ -18,8 +18,10 @@ Registration changes take effect when the device registry atomically replaces
 or removes the approved record. The host keys sessions by connection and
 approval, so an older Engine cannot start the previous program or interrupt
 its replacement. The host holds the shared approval lock while handing off
-bytes to the process. It releases the lock before waiting for a writable pipe
-or a reply and checks again before handing off more bytes. Hosts poll while
+bytes to the child’s OS pipe. It releases the lock before waiting for pipe
+capacity or a reply and checks again before handing off more bytes. On Windows
+the host uses a synchronous pipe writer configured to return immediately when
+the pipe is full. A retry waits outside the approval lock. Hosts poll while
 they own running children. An unreadable registry fails dispatch without
 declaring the approval retired. Registration changes wait for local exit
 confirmation outside the approval lock. The host that observes an external

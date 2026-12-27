@@ -1513,16 +1513,16 @@ async fn a_pipe_that_becomes_writable_after_replacement_cannot_accept_an_old_req
         task::{Context, Poll},
     };
     use tokio::{
-        io::{AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream},
+        io::{AsyncWrite, AsyncWriteExt},
         sync::oneshot,
         time::{Instant as AsyncInstant, timeout},
     };
 
-    // Use an actual backed-up pipe with a signal at the first Pending write.
-    // Keeping this at the writer boundary rules out the monitor masking a stale send.
-    struct ObservedPipe(DuplexStream, Option<oneshot::Sender<()>>);
+    // Signal the first Pending write while holding the reader back. Testing at
+    // the writer boundary rules out the monitor masking a stale send.
+    struct ObservedPipe<W>(W, Option<oneshot::Sender<()>>);
 
-    impl AsyncWrite for ObservedPipe {
+    impl<W: AsyncWrite + Unpin> AsyncWrite for ObservedPipe<W> {
         fn poll_write(
             mut self: Pin<&mut Self>,
             cx: &mut Context<'_>,
@@ -1553,8 +1553,38 @@ async fn a_pipe_that_becomes_writable_after_replacement_cannot_accept_an_old_req
     package_for(&replacement, "scripted");
     install_fixture(&registry, &fixture_folder());
     let approval = registry.test_approval("scripted").unwrap();
-    let (mut writer, mut reader) = tokio::io::duplex(1);
-    writer.write_all(b"x").await.unwrap();
+    #[cfg(unix)]
+    let (writer, mut reader) = {
+        let (mut writer, reader) = tokio::io::duplex(1);
+        writer.write_all(b"x").await.unwrap();
+        (writer, reader)
+    };
+    #[cfg(windows)]
+    let (writer, filled, drain, reader) = {
+        let (mut reader, mut writer) = process::WindowsStdin::pipe().unwrap();
+        let (drain, release) = std::sync::mpsc::channel();
+        let reader = thread::spawn(move || {
+            // Release capacity even if a regression blocks the test runtime.
+            let released = release.recv_timeout(Duration::from_secs(20)).is_ok();
+            let mut bytes = Vec::new();
+            reader.read_to_end(&mut bytes).unwrap();
+            (released, bytes)
+        });
+        let filler = [b'x'; 4096];
+        let mut filled = 0;
+        loop {
+            let length = tokio::select! {
+                biased;
+                written = writer.write(&filler) => written.unwrap(),
+                () = std::future::ready(()) => break,
+            };
+            assert!(length > 0);
+            filled += length;
+            assert!(filled < 1024 * 1024, "the reader did not withhold capacity");
+        }
+        assert!(filled > 0);
+        (writer, filled, drain, reader)
+    };
     let (blocked, waiting) = oneshot::channel();
     let request = tokio::spawn(async move {
         process::write_request(
@@ -1573,13 +1603,32 @@ async fn a_pipe_that_becomes_writable_after_replacement_cannot_accept_an_old_req
         .await
         .unwrap();
 
-    assert_eq!(reader.read_u8().await.unwrap(), b'x');
+    #[cfg(unix)]
+    {
+        use tokio::io::AsyncReadExt;
+        assert_eq!(reader.read_u8().await.unwrap(), b'x');
+    }
+    #[cfg(windows)]
+    drain.send(()).unwrap();
     let result = timeout(Duration::from_secs(5), request)
         .await
         .unwrap()
         .unwrap();
     assert!(matches!(result, Err(process::Fault::Retired)));
-    assert_eq!(reader.read(&mut [0]).await.unwrap(), 0);
+    #[cfg(unix)]
+    {
+        use tokio::io::AsyncReadExt;
+        assert_eq!(reader.read(&mut [0]).await.unwrap(), 0);
+    }
+    #[cfg(windows)]
+    {
+        let (released, bytes) = reader.join().unwrap();
+        assert!(
+            released,
+            "the reader began draining before approval retirement"
+        );
+        assert_eq!(bytes, vec![b'x'; filled]);
+    }
 }
 
 #[test]
