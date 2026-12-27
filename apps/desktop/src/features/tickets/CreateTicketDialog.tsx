@@ -44,7 +44,8 @@ type Draft = {
   requestId?: string | undefined;
   followCreated?: boolean | undefined;
   createMore?: boolean | undefined;
-  note?: string | undefined;
+  notes?: string[] | undefined;
+  filled?: string | undefined;
 };
 const draftSchema = z.object({
   title: z.string(),
@@ -517,7 +518,8 @@ function RecoveredCreateTicketDialog({
                 update({
                   title: "",
                   body: "",
-                  note: undefined,
+                  notes: [],
+                  filled: undefined,
                   restored: false,
                 });
                 setEditorGeneration((value) => value + 1);

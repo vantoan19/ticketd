@@ -39,9 +39,11 @@ export function startChatTab(client: ChatClient, store: OwnerTabs) {
       tab.kind === "chat" && isNewChat(tab.chatId) ? [tab] : [],
     );
   const ids = started.get(store) ?? [];
-  const parked = ids.findLast(
-    (id) => !open.some((tab) => tab.chatId === id) && newChatUsed(client, id),
-  );
+  const parked = [...ids]
+    .reverse()
+    .find(
+      (id) => !open.some((tab) => tab.chatId === id) && newChatUsed(client, id),
+    );
   const chatId = parked ?? `new:${crypto.randomUUID()}`;
   if (!parked) started.set(store, [...ids, chatId]);
   const unused = open.filter((tab) => !newChatUsed(client, tab.chatId));
