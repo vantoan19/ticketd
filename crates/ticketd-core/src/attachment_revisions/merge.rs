@@ -103,20 +103,19 @@ fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Merge> {
 
 pub(crate) fn active(tx: &Connection, id: &str) -> Result<Option<Merge>, Error> {
     Ok(tx
-        .query_row(
-            &format!("SELECT {COLUMNS} FROM active_attachment_merges WHERE source_id=?1"),
-            [id],
-            read,
-        )
+        .prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM active_attachment_merges WHERE source_id=?1"
+        ))?
+        .query_row([id], read)
         .optional()?)
 }
 
 pub(crate) fn is_frozen(tx: &Connection, source: &str, revision: &str) -> Result<bool, Error> {
-    Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM attachment_merges WHERE source_id=?1 AND frozen_revision=?2)",
-        params![source, revision],
-        |row| row.get(0),
-    )?)
+    Ok(tx
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM attachment_merges WHERE source_id=?1 AND frozen_revision=?2)",
+        )?
+        .query_row(params![source, revision], |row| row.get(0))?)
 }
 
 pub(crate) fn all(tx: &Connection) -> Result<Vec<Merge>, Error> {

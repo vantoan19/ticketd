@@ -81,7 +81,7 @@ pub(super) fn read_pages(
                 // Concurrent creates can give the same immutable page different
                 // receipts. The provider's listing selects the canonical file.
                 let canonical = remote
-                    .list(folder)?
+                    .list_records(folder)?
                     .into_iter()
                     .find(|file| file.key == key)
                     .ok_or(RemoteError::NotFound)?;

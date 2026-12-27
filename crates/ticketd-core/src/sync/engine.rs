@@ -1772,8 +1772,7 @@ fn winning_layout(
 /// What the run's listing told the upload step about the storage.
 struct Listed {
     layout: Option<LayoutStatus>,
-    /// Artifact member payloads already stored.
-    payloads: BTreeSet<String>,
+    payloads: super::artifacts::StoredPayloads,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]

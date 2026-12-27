@@ -926,8 +926,8 @@ describe("T-UB775: Edit a Document beside the main object", () => {
           .textContent,
       ).toContain("Not saved"),
     );
-    // The tab is marked while the text is not saved.
-    expect(onUnsavedChange).toHaveBeenLastCalledWith(true);
+    // The tab marker is reported by an effect after the status renders.
+    await waitFor(() => expect(onUnsavedChange).toHaveBeenLastCalledWith(true));
 
     // Close and reopen: DraftRecoveryProvider restores the unsaved draft automatically
     rerender(<StageWrapper show={false} />);
