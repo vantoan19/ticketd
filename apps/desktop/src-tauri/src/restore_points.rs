@@ -19,6 +19,7 @@ const LOOK_EVERY: Duration = Duration::from_secs(30 * 60);
 
 const DAILY_STATUS_EVENT: &str = "restore-points-daily-status";
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Default, serde::Serialize)]
 pub(crate) struct DailyRestorePointStatus {
     revision: u64,
@@ -113,7 +114,7 @@ pub(crate) fn start(
                         let message = error.to_string();
                         if reported.as_deref() != Some(message.as_str()) {
                             tracing::warn!(
-                                error_kind = error.kind().code(),
+                                error_kind = error.diagnostic_name(),
                                 %error,
                                 "daily restore point could not be saved"
                             );
@@ -131,7 +132,7 @@ pub(crate) fn start(
 }
 
 /// The restore points, with the safety copies saved before restores and updates.
-#[tauri::command(async)]
+#[tauri::command]
 pub(crate) fn restore_points() -> Result<RestorePointList, BridgeFailure> {
     crate::open_workspace()
         .and_then(|workspace| workspace.restore_points())
@@ -139,7 +140,7 @@ pub(crate) fn restore_points() -> Result<RestorePointList, BridgeFailure> {
 }
 
 /// Back up now: one more restore point, with no file to choose.
-#[tauri::command(async)]
+#[tauri::command]
 pub(crate) fn save_restore_point() -> Result<RestorePoint, BridgeFailure> {
     ticketd_core::default_workspace_path()
         .and_then(|path| {
@@ -147,3 +148,9 @@ pub(crate) fn save_restore_point() -> Result<RestorePoint, BridgeFailure> {
         })
         .map_err(BridgeFailure::from)
 }
+
+command_family![
+    restore_points: blocking,
+    daily_restore_point_status,
+    save_restore_point: blocking,
+];

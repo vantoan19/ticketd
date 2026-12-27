@@ -216,6 +216,11 @@ fn open_regular_with_sharing(path: &Path, share_mode: u32) -> io::Result<File> {
     Ok(file)
 }
 
+/// The bytes of an ordinary file inside a Chat's folder.
+pub(super) fn read_in_folder(folder: &Path, path: &Path, limit: u64) -> Result<Vec<u8>, Error> {
+    ScopedPath::new(folder, path, false)?.read(limit)
+}
+
 impl Workspace {
     /// A passive image by header, bounded independently of the workspace upload limit.
     pub fn chat_read_local_image(&self, chat_id: &str, path: &Path) -> Result<String, Error> {
@@ -247,17 +252,21 @@ pub enum ChatPatch {
     Deleted(String),
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ChatFileDiff {
     pub path: String,
     pub binary: bool,
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub baseline_missing: bool,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub change: Option<ChatFileDiffKind>,
     pub hunks: Vec<ChatDiffHunk>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatFileDiffKind {
@@ -265,6 +274,7 @@ pub enum ChatFileDiffKind {
     Deleted,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ChatDiffHunk {
     pub old_start: u32,
@@ -274,14 +284,17 @@ pub struct ChatDiffHunk {
     pub lines: Vec<ChatDiffLine>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ChatDiffLine {
     pub kind: ChatDiffLineKind,
     pub text: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub no_newline: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatDiffLineKind {

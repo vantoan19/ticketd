@@ -1,4 +1,4 @@
-import { Plus } from "lucide-react";
+import { Plus } from "@/lib/icons";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";

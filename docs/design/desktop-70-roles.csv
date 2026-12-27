@@ -1,0 +1,402 @@
+Handoff role,Handoff operation,Production role or owner,Decision,Reason
+r-paper,Add,--background,Use existing,Use the production role at this semantic boundary
+r-panel,Add,--popover,Use existing,Use the production role at this semantic boundary
+r-card,Add,--card,Use existing,Use the production role at this semantic boundary
+r-field,Add,--recessed,Use existing,Use the production role at this semantic boundary
+r-hover,Add,--hover,Use existing,Use the production role at this semantic boundary
+r-active,Add,--accent,Use existing,Use the production role at this semantic boundary
+r-column,Add,Board::column,Owner layout,Apply the approved design at the owning component or feature
+r-ink,Add,--foreground,Use existing,Use the production role at this semantic boundary
+r-sub,Add,--muted-foreground,Use existing,Use the production role at this semantic boundary
+r-icon,Add,--muted-foreground,Use existing,Use the production role at this semantic boundary
+r-dim,Add,--faint,Use existing,Use the production role at this semantic boundary
+r-placeholder,Add,--placeholder,Use existing,Use the production role at this semantic boundary
+r-rule,Add,--border,Use existing,Use the production role at this semantic boundary
+r-line,Add,--hairline,Use existing,Use the production role at this semantic boundary
+r-edge,Add,--input,Use existing,Use the production role at this semantic boundary
+r-strong,Add,--control-boundary,Use existing,Use the production role at this semantic boundary
+r-primary,Add,--primary,Use existing,Use the production role at this semantic boundary
+r-on,Add,--primary-foreground,Use existing,Use the production role at this semantic boundary
+r-press,Add,--primary-hover,Use existing,Use the production role at this semantic boundary
+r-thumb,Add,--segmented-thumb,Use existing,Use the production role at this semantic boundary
+r-ring,Add,--ring,Use existing,Use the production role at this semantic boundary
+r-alert,Add,--icon-caution,Use existing,Use the production role at this semantic boundary
+r-bad,Keep,--error-foreground,Use existing,Mapped to --error-foreground (#b52729 light / #ff9087 dark); --destructive uses #991b1b light / #ff7a7f dark
+r-good,Add,--icon-positive,Use existing,Use the production role at this semantic boundary
+r-warn-bg,Add,Notice::caution-surface,Owner layout,Apply the approved design at the owning component or feature
+r-good-bg,Add,Notice::success-surface,Owner layout,Apply the approved design at the owning component or feature
+r-bad-bg,Add,--error-surface,Use existing,Use the production role at this semantic boundary
+r-shade,Add,--scrim-soft,Use existing,Use the production role at this semantic boundary
+r-raised,Add,--shadow-segmented-thumb,Use existing,Use the production role at this semantic boundary
+r-floating,Add,--shadow-menu,Use existing,Use the production role at this semantic boundary
+r-modal,Add,--shadow-modal,Use existing,Use the production role at this semantic boundary
+r-face,Add,:root::font-family,Use existing,Use the production role at this semantic boundary
+r-mono,Add,--font-mono,Use existing,Use the production role at this semantic boundary
+r-ui,Add,--text-caption,Use existing,Use the production role at this semantic boundary
+r-ui-lh,Add,--text-caption-line,Use existing,Use the production role at this semantic boundary
+r-label,Add,--text-ui,Use existing,Use the production role at this semantic boundary
+r-label-lh,Add,--text-ui-line,Use existing,Use the production role at this semantic boundary
+r-copy,Add,--text-ui,Use existing,Use the compact working role for controls and --text-doc for prose
+r-copy-lh,Add,--text-ui-line,Use existing,Use the compact working role for controls and --text-doc for prose
+r-prose,Add,--text-doc,Use existing,Use the production role at this semantic boundary
+r-prose-lh,Add,--text-doc-line,Use existing,Use the production role at this semantic boundary
+r-reading,Add,--text-reading,Use existing,Use the production role at this semantic boundary
+r-reading-lh,Add,--text-reading-line,Use existing,Use the production role at this semantic boundary
+r-title,Add,--text-title,Use existing,Use the production role at this semantic boundary
+r-title-lh,Add,--text-title-line,Use existing,Use the production role at this semantic boundary
+r-smalltitle,Add,--text-ticket-title-compact,Use existing,Use the production role at this semantic boundary
+r-smalltitle-lh,Add,--text-ticket-title-compact-line,Use existing,Use the production role at this semantic boundary
+r-tabular,Add,font-variant-numeric,Use existing,Use the production role at this semantic boundary
+r-regular,Add,@font-face::400,Use existing,Use the production role at this semantic boundary
+r-medium,Add,@font-face::500,Use existing,Use the production role at this semantic boundary
+r-bold,Add,@font-face::600,Use existing,Use the production role at this semantic boundary
+r-header,Add,--pane-header-height,Use existing,Use the production role at this semantic boundary
+r-row,Add,--control-height,Use existing,Use the production role at this semantic boundary
+r-slot,Add,--control-height,Use existing,Use the production role at this semantic boundary
+r-gap,Add,PaneHeader::gap,Use existing,Use the production role at this semantic boundary
+r-gutter,Add,PaneHeader::padding,Use existing,Use the production role at this semantic boundary
+r-aside,Add,TicketRecord::inspector,Owner layout,Apply the approved design at the owning component or feature
+r-sidebar,Add,Sidebar::width,Owner layout,Apply the approved design at the owning component or feature
+r-icon-size,Add,Icon::navigation,Owner layout,Apply the approved design at the owning component or feature
+r-stroke,Add,--icon-stroke,Use existing,Use the production role at this semantic boundary
+r-xs,Add,--radius-segment,Use existing,Use the production role at this semantic boundary
+r-sm,Add,--radius,Use existing,Use the production role at this semantic boundary
+r-md,Add,--radius-card,Use existing,Use the production role at this semantic boundary
+r-lg,Add,--radius-panel,Use existing,Use the production role at this semantic boundary
+r-xl,Add,--radius-tray,Use existing,Use the production role at this semantic boundary
+r-fast,Add,--dur-1,Use existing,Use the existing interaction rhythm and instant-mode behavior
+r-medium-time,Add,--dur-2,Use existing,Use the existing interaction rhythm and instant-mode behavior
+r-ease,Add,--ease-out,Use existing,Use the existing interaction rhythm and instant-mode behavior
+text-wordmark,Replace,--text-wordmark,Replace,Use the approved value under the existing name
+text-caption,Merge,--text-caption,Keep,Retain the independent production role
+text-caption-line,Merge,--text-caption-line,Keep,Retain the independent production role
+text-meta,Merge,--text-caption,Alias,--text-meta remains a compatibility name
+text-meta-line,Merge,--text-caption-line,Alias,--text-meta-line remains a compatibility name
+text-ui,Merge,--text-ui,Keep,Retain the independent production role
+text-ui-line,Merge,--text-ui-line,Keep,Retain the independent production role
+text-code,Keep,--text-code,Keep,Production name retained
+text-preview,Keep,--text-preview,Keep,Production name retained
+text-preview-line,Keep,--text-preview-line,Keep,Production name retained
+text-reading,Merge,--text-reading,Keep,Retain the independent production role
+text-reading-line,Merge,--text-reading-line,Keep,Retain the independent production role
+text-reading-heading,Keep,--text-reading-heading,Keep,Production name retained
+text-reading-heading-line,Replace,--text-reading-heading-line,Replace,Use the approved value under the existing name
+text-reading-heading-tracking,Keep,--text-reading-heading-tracking,Keep,Production name retained
+text-reading-section,Retire,—,Retire treatment,No production use; the token is deleted
+text-reading-section-line,Retire,—,Retire treatment,No production use; the token is deleted
+text-reading-section-tracking,Retire,—,Retire treatment,No production use; the token is deleted
+text-reading-subsection,Keep,--text-reading-subsection,Keep,Production name retained
+text-reading-subsection-line,Keep,--text-reading-subsection-line,Keep,Production name retained
+text-reading-subsection-tracking,Keep,--text-reading-subsection-tracking,Keep,Production name retained
+reading-space-section,Replace,--reading-space-section,Replace,Use the approved value under the existing name
+reading-space-subsection,Keep,--reading-space-subsection,Keep,Production name retained
+reading-space-minor,Keep,--reading-space-minor,Keep,Production name retained
+reading-space-after-heading,Keep,--reading-space-after-heading,Keep,Production name retained
+reading-space-item,Keep,--reading-space-item,Keep,Production name retained
+reading-column,Replace,--reading-column,Replace,Use the approved value under the existing name
+outline-tick-section,Keep,--outline-tick-section,Keep,Production name retained
+outline-tick-subsection,Keep,--outline-tick-subsection,Keep,Production name retained
+outline-tick-thickness,Keep,--outline-tick-thickness,Keep,Production name retained
+outline-tick-gap,Keep,--outline-tick-gap,Keep,Production name retained
+outline-hit,Keep,--outline-hit,Keep,Production name retained
+outline-popover-width,Keep,--outline-popover-width,Keep,Production name retained
+outline-scroll-margin,Keep,--outline-scroll-margin,Keep,Production name retained
+scrollbar-size,Keep,--scrollbar-size,Keep,Production name retained
+scrollbar-thumb-idle,Keep,--scrollbar-thumb-idle,Keep,Production name retained
+scrollbar-thumb-hover,Keep,--scrollbar-thumb-hover,Keep,Production name retained
+scrollbar-thumb-active,Keep,--scrollbar-thumb-active,Keep,Production name retained
+text-doc,Merge,--text-doc,Keep,Retain the independent production role
+text-doc-line,Merge,--text-doc-line,Keep,Retain the independent production role
+text-ticket-title,Merge,--text-ticket-title-compact,Alias,Uses the standard title size by default and the compact role in narrow Ticket panes and record tabs
+text-ticket-title-line,Merge,--text-ticket-title-compact-line,Alias,Uses the standard title line height by default and the compact role in narrow Ticket panes and record tabs
+text-ticket-title-tracking,Replace,--text-ticket-title-tracking,Replace,Use the approved value under the existing name
+text-ticket-title-compact,Merge,--text-ticket-title-compact,Keep,Retain the independent production role
+text-ticket-title-compact-line,Merge,--text-ticket-title-compact-line,Keep,Retain the independent production role
+text-ticket-report,Merge,--text-doc,Alias,--text-ticket-report remains a compatibility name
+text-ticket-report-line,Merge,--text-doc-line,Alias,--text-ticket-report-line remains a compatibility name
+text-doc-title,Merge,--text-title,Alias,--text-doc-title remains a compatibility name
+text-doc-title-line,Merge,--text-title-line,Alias,--text-doc-title-line remains a compatibility name
+text-doc-title-tracking,Replace,--text-doc-title-tracking,Replace,Use the approved value under the existing name
+text-section-line,Keep,--text-section-line,Keep,Production name retained
+text-section-tracking,Keep,--text-section-tracking,Keep,Production name retained
+text-title,Merge,--text-title,Keep,Retain the independent production role
+text-title-line,Merge,--text-title-line,Keep,Retain the independent production role
+text-section,Keep,--text-section,Keep,Production name retained
+background,Merge,--background,Keep,Retain the independent production role
+stage-background,Merge,--background,Alias,--stage-background remains a compatibility name
+card,Merge,--card,Keep,Retain the independent production role
+card-hover,Retire,—,Retire treatment,No production use; the token is deleted
+well,Merge,--well,Keep,Retain the independent production role
+well-tray,Merge,--well,Alias,--well-tray remains a compatibility name
+well-ring,Keep,--well-ring,Keep,Production name retained
+sheet,Merge,--popover,Alias,--sheet remains a compatibility name
+sheet-ring,Keep,--sheet-ring,Keep,Production name retained
+track,Keep,--track,Keep,Production name retained
+faint,Keep,--faint,Keep,Production name retained
+tag-red-mark,Keep,--tag-red-mark,Keep,Production name retained
+tag-red-tint,Keep,--tag-red-tint,Keep,Production name retained
+tag-red-solid,Keep,--tag-red-solid,Keep,Production name retained
+tag-orange-mark,Keep,--tag-orange-mark,Keep,Production name retained
+tag-orange-tint,Keep,--tag-orange-tint,Keep,Production name retained
+tag-orange-solid,Keep,--tag-orange-solid,Keep,Production name retained
+tag-yellow-mark,Keep,--tag-yellow-mark,Keep,Production name retained
+tag-yellow-tint,Keep,--tag-yellow-tint,Keep,Production name retained
+tag-yellow-solid,Keep,--tag-yellow-solid,Keep,Production name retained
+tag-green-mark,Keep,--tag-green-mark,Keep,Production name retained
+tag-green-tint,Keep,--tag-green-tint,Keep,Production name retained
+tag-green-solid,Keep,--tag-green-solid,Keep,Production name retained
+tag-teal-mark,Keep,--tag-teal-mark,Keep,Production name retained
+tag-teal-tint,Keep,--tag-teal-tint,Keep,Production name retained
+tag-teal-solid,Keep,--tag-teal-solid,Keep,Production name retained
+tag-purple-mark,Keep,--tag-purple-mark,Keep,Production name retained
+tag-purple-tint,Keep,--tag-purple-tint,Keep,Production name retained
+tag-purple-solid,Keep,--tag-purple-solid,Keep,Production name retained
+tag-solid-foreground,Keep,--tag-solid-foreground,Keep,Production name retained
+seg-done,Keep,--seg-done,Keep,Production name retained
+seg-review,Keep,--seg-review,Keep,Production name retained
+seg-progress,Keep,--seg-progress,Keep,Production name retained
+shadow-panel,Retire,—,Retire treatment,No production use; the token is deleted
+shadow-card,Replace,--shadow-card,Replace,Use the approved value under the existing name
+shadow-card-lift,Keep,--shadow-card-lift,Keep,Production name retained
+shadow-tray,Keep,--shadow-tray,Keep,Production name retained
+shadow-sheet,Merge,--shadow-menu,Alias,--shadow-sheet remains a compatibility name
+shadow-sheet-hover,Keep,--shadow-sheet-hover,Keep,Production name retained
+shadow-paper-button,Keep,--shadow-paper-button,Keep,Production name retained
+hairline,Merge,--hairline,Keep,Retain the independent production role
+spine,Merge,--border,Alias,--spine remains a compatibility name
+chip-well,Merge,--chip-well,Keep,Metadata chips use an alpha well on several surfaces
+surface,Merge,--background,Alias,--surface remains a compatibility name
+recessed,Merge,--well,Alias,--recessed remains a compatibility name
+segmented-track,Merge,--well,Alias,--segmented-track remains a compatibility name
+segmented-thumb,Merge,--segmented-thumb,Keep,Retain the independent production role
+footer-band,Retire,—,Retire treatment,No production use; the token is deleted
+shadow-segmented-thumb,Merge,--shadow-segmented-thumb,Keep,Retain the independent production role
+workspace-band,Merge,--background,Alias,--workspace-band remains a compatibility name
+foreground,Merge,--foreground,Keep,Retain the independent production role
+muted-foreground,Merge,--muted-foreground,Keep,Retain the independent production role
+disabled-foreground,Keep,--disabled-foreground,Keep,Production name retained
+primary,Merge,--foreground,Alias,Preserves its distinct light-theme value and resolves to --foreground in dark mode
+primary-foreground,Merge,--primary-foreground,Keep,Retain the independent production role
+primary-hover,Merge,--primary-hover,Keep,Retain the independent production role
+secondary,Merge,--well,Alias,--secondary remains a compatibility name
+secondary-foreground,Merge,--foreground,Alias,--secondary-foreground remains a compatibility name
+accent,Merge,--accent,Keep,Retain the independent production role
+accent-foreground,Merge,--foreground,Alias,--accent-foreground remains a compatibility name
+muted,Merge,--well,Alias,--muted remains a compatibility name
+border,Merge,--border,Keep,Retain the independent production role
+group-hairline,Merge,--hairline,Alias,--group-hairline remains a compatibility name
+input,Merge,--input,Keep,Retain the independent production role
+header-boundary,Merge,--border,Alias,--header-boundary remains a compatibility name
+control-boundary,Merge,--control-boundary,Keep,Retain the independent production role
+ring,Merge,--ring,Keep,Retain the independent production role
+ctx-target,Keep,--ctx-target,Keep,Production name retained
+input-focus,Merge,--ring,Alias,--input-focus remains a compatibility name
+interactive,Keep,--interactive,Keep,Production name retained
+link-foreground,Keep,--link-foreground,Keep,Production name retained
+quiet-link-foreground,Add,--quiet-link-foreground,Add,A link inside reading text or a form
+destructive,Keep,--destructive,Keep,Reconciled to #991b1b light / #ff7a7f dark per Desktop 70 foundations and roles.csv
+window-close,Keep,--window-close,Keep,Production name retained
+window-close-foreground,Keep,--window-close-foreground,Keep,Production name retained
+error-surface,Merge,--error-surface,Keep,Retain the independent production role
+error-foreground,Keep,--error-foreground,Keep,Decoupled from --destructive to match r-bad (#b52729 light / #ff9087 dark)
+popover,Merge,--popover,Keep,Retain the independent production role
+scrim-soft,Merge,--scrim-soft,Keep,Retain the independent production role
+scrim-blur,Retire,—,Retire treatment,The scrim no longer blurs; the token is deleted
+popover-foreground,Merge,--foreground,Alias,--popover-foreground remains a compatibility name
+hover,Merge,--hover,Keep,Retain the independent production role
+tooltip,Keep,--tooltip,Keep,Production name retained
+tooltip-foreground,Keep,--tooltip-foreground,Keep,Production name retained
+radius,Merge,--radius,Keep,Retain the independent production role
+radius-card,Merge,--radius-card,Keep,Retain the independent production role
+header-control-height,Merge,--control-height,Alias,--header-control-height remains a compatibility name
+icon-stroke,Merge,--icon-stroke,Keep,Retain the independent production role
+radius-segment,Replace,--radius-segment,Replace,Use the approved value under the existing name
+radius-sheet,Merge,--radius-panel,Alias,--radius-sheet remains a compatibility name
+radius-panel,Merge,--radius-panel,Keep,Retain the independent production role
+radius-tray,Merge,--radius-tray,Keep,Retain the independent production role
+radius-pill,Keep,--radius-pill,Keep,Production name retained
+font-mono,Merge,--font-mono,Keep,Retain the independent production role
+shadow-border-base,Keep,--shadow-border-base,Keep,Production name retained
+shadow-background-border,Keep,--shadow-background-border,Keep,Production name retained
+shadow-border,Keep,--shadow-border,Keep,Production name retained
+shadow-small,Keep,--shadow-small,Keep,Production name retained
+shadow-medium,Keep,--shadow-medium,Keep,Production name retained
+shadow-large,Merge,--shadow-menu,Alias,--shadow-large remains a compatibility name
+shadow-tooltip,Keep,--shadow-tooltip,Keep,Production name retained
+shadow-menu,Merge,--shadow-menu,Keep,Retain the independent production role
+shadow-modal,Merge,--shadow-modal,Keep,Retain the independent production role
+status-ready,Replace,--status-ready,Replace,Use the approved value under the existing name
+status-checked,Keep,--status-checked,Keep,The Done dot has a distinct meaning from Ready
+status-blocked,Replace,--status-blocked,Replace,Use the approved value under the existing name
+status-unread,Keep,--status-unread,Keep,Production name retained
+status-neutral,Keep,--status-neutral,Keep,Production name retained
+icon-positive,Keep,--icon-positive,Keep,Production name retained
+icon-caution,Keep,--icon-caution,Keep,Production name retained
+violet,Keep,--violet,Keep,Production name retained
+teal,Keep,--teal,Keep,Production name retained
+pink,Retire,—,Retire treatment,No production use; the token is deleted
+focus-ring,Retire,--ring,Retire treatment,Compatibility reads retain the two-layer shadow and keyboard focus uses an outline with --ring
+dur-1,Keep,--dur-1,Keep,Production name retained
+dur-2,Keep,--dur-2,Keep,Production name retained
+dur-3,Keep,--dur-3,Keep,Production name retained
+dur-4,Keep,--dur-4,Keep,Production name retained
+dur-exit,Keep,--dur-exit,Keep,Production name retained
+overlay-slide,Keep,--overlay-slide,Keep,Production name retained
+overlay-scale,Keep,--overlay-scale,Keep,Production name retained
+dialog-scale,Keep,--dialog-scale,Keep,Production name retained
+dur-lift,Keep,--dur-lift,Keep,Production name retained
+dur-settle,Keep,--dur-settle,Keep,Production name retained
+dur-arrival,Keep,--dur-arrival,Keep,Production name retained
+dur-loading-delay,Keep,--dur-loading-delay,Keep,Production name retained
+dur-spin,Keep,--dur-spin,Keep,Production name retained
+dur-instant,Keep,--dur-instant,Keep,Production name retained
+ease-out,Keep,--ease-out,Keep,Production name retained
+ease-in,Keep,--ease-in,Keep,Production name retained
+ease-in-out,Keep,--ease-in-out,Keep,Production name retained
+motion-swift,Keep,--motion-swift,Keep,Production name retained
+spring-glide,Keep,--spring-glide,Keep,Production name retained
+spring-glide-t,Keep,--spring-glide-t,Keep,Production name retained
+spring-smooth,Keep,--spring-smooth,Keep,Production name retained
+spring-smooth-t,Keep,--spring-smooth-t,Keep,Production name retained
+spring-travel,Keep,--spring-travel,Keep,Production name retained
+spring-travel-t,Keep,--spring-travel-t,Keep,Production name retained
+dur-enter,Keep,--dur-enter,Keep,Production name retained
+motion-blur-in,Keep,--motion-blur-in,Keep,Production name retained
+motion-blur-out,Keep,--motion-blur-out,Keep,Production name retained
+motion-rise,Keep,--motion-rise,Keep,Production name retained
+motion-rise-overlay,Keep,--motion-rise-overlay,Keep,Production name retained
+stagger,Keep,--stagger,Keep,Production name retained
+stagger-steps,Keep,--stagger-steps,Keep,Production name retained
+dur-sheen,Keep,--dur-sheen,Keep,Production name retained
+dur-shimmer,Keep,--dur-shimmer,Keep,Production name retained
+dur-theme,Keep,--dur-theme,Keep,Production name retained
+sidebar,Merge,--background,Alias,--sidebar remains a compatibility name
+sidebar-foreground,Merge,--foreground,Alias,--sidebar-foreground remains a compatibility name
+sidebar-primary,Merge,--foreground,Alias,Inherits the light and dark values of --primary
+sidebar-primary-foreground,Merge,--primary-foreground,Alias,--sidebar-primary-foreground remains a compatibility name
+sidebar-accent,Merge,--accent,Alias,--sidebar-accent remains a compatibility name
+sidebar-accent-foreground,Keep,--sidebar-accent-foreground,Keep,Production name retained
+sidebar-border,Merge,--border,Alias,--sidebar-border remains a compatibility name
+sidebar-ring,Merge,--ring,Alias,--sidebar-ring remains a compatibility name
+syntax-keyword,Keep,--syntax-keyword,Keep,Production name retained
+syntax-string,Keep,--syntax-string,Keep,Production name retained
+syntax-number,Keep,--syntax-number,Keep,Production name retained
+syntax-comment,Keep,--syntax-comment,Keep,Production name retained
+syntax-title,Keep,--syntax-title,Keep,Production name retained
+window-bar,Keep,--window-bar,Keep,Production name retained
+page-gutter,Keep,--page-gutter,Keep,Production name retained
+font-ui,Add,:root::font-family,Use existing,Use the production role at this semantic boundary
+font-root-size,Add,:root::font-size,Use existing,Use the production role at this semantic boundary
+font-weight-regular,Add,@font-face::400,Use existing,Use the production role at this semantic boundary
+font-weight-medium,Add,@font-face::500,Use existing,Use the production role at this semantic boundary
+font-weight-semibold,Add,@font-face::600,Use existing,Use the production role at this semantic boundary
+text-wordmark-line,Add,--text-wordmark-line,Add,Production role introduced by the foundation
+text-wordmark-tracking,Add,--text-wordmark-tracking,Add,Production role introduced by the foundation
+text-record-title,Add,--text-title,Use existing,Use the production role at this semantic boundary
+text-record-title-line,Add,--text-title-line,Use existing,Use the production role at this semantic boundary
+text-compact-title,Add,--text-ticket-title-compact,Use existing,Use the production role at this semantic boundary
+text-compact-title-line,Add,--text-ticket-title-compact-line,Use existing,Use the production role at this semantic boundary
+text-code-line,Add,--text-code-line,Add,Production role introduced by the foundation
+control-height,Add,--control-height,Add,Production role introduced by the foundation
+field-height,Add,--control-height,Use existing,Use shared 28px geometry when the owning slice adopts the compact variant
+dialog-action-height,Add,--control-height,Use existing,Use shared 28px geometry when the owning slice adopts the compact variant
+target-coarse,Add,--target-coarse,Add,Production role introduced by the foundation
+icon-size,Add,Icon::regular,Owner layout,Apply the approved design at the owning component or feature
+icon-size-compact,Add,Icon::compact,Owner layout,Apply the approved design at the owning component or feature
+icon-size-navigation,Add,Icon::navigation,Owner layout,Apply the approved design at the owning component or feature
+wordmark-icon-size,Add,Icon::wordmark,Owner layout,Apply the approved design at the owning component or feature
+wordmark-icon-gap,Add,Sidebar::wordmark-gap,Owner layout,Apply the approved design at the owning component or feature
+pane-header-height,Add,--pane-header-height,Add,Production role introduced by the foundation
+surface-inset,Add,Workspace::inset,Owner layout,Apply the approved design at the owning component or feature
+navigation-width,Add,Sidebar::width,Owner layout,Apply the approved design at the owning component or feature
+navigation-collapsed-width,Add,Sidebar::collapsed-width,Owner layout,Apply the approved design at the owning component or feature
+navigation-row-height,Add,--control-height,Use existing,Use the production role at this semantic boundary
+navigation-radius,Add,--radius,Use existing,Use the production role at this semantic boundary
+list-row-height,Add,TicketList::row,Owner layout,Apply the approved design at the owning component or feature
+list-row-detailed-height,Add,TicketList::detailed-row,Owner layout,Apply the approved design at the owning component or feature
+list-group-height,Add,TicketList::group,Owner layout,Apply the approved design at the owning component or feature
+bulk-action-height,Add,BulkBar::height,Owner layout,Apply the approved design at the owning component or feature
+tag-height,Add,Badge::height,Owner layout,Apply the approved design at the owning component or feature
+tag-radius,Add,--radius-segment,Use existing,Use the production role at this semantic boundary
+divider-width,Add,CSS::border-width,Use existing,Use the production role at this semantic boundary
+focus-outline-width,Add,--focus-outline-width,Add,Production role introduced by the foundation
+focus-outline-offset,Add,--focus-outline-offset,Add,Production role introduced by the foundation
+focus-outline-inset,Add,--focus-outline-inset,Add,Production role introduced by the foundation
+focus-field-outline-width,Add,--focus-field-outline-width,Add,Production role introduced by the foundation
+dialog-radius,Add,--radius-panel,Use existing,Use the production role at this semantic boundary
+popover-radius,Add,--radius-panel,Use existing,Use the production role at this semantic boundary
+composer-radius,Add,--radius-panel,Use existing,Use the production role at this semantic boundary
+board-tile-radius,Add,--radius-card,Use existing,Use the production role at this semantic boundary
+board-well-radius,Add,--radius-panel,Use existing,Use the production role at this semantic boundary
+board-well-min-width,Add,Board::column-width,Owner layout,Apply the approved design at the owning component or feature
+board-well-folded-width,Add,Board::folded-width,Owner layout,Apply the approved design at the owning component or feature
+board-well-gap,Add,Board::gap,Owner layout,Apply the approved design at the owning component or feature
+ticket-rail-min-width,Add,TicketRecord::inspector,Owner layout,Apply the approved design at the owning component or feature
+ticket-rail-max-width,Add,TicketRecord::inspector,Owner layout,Apply the approved design at the owning component or feature
+ticket-prose-measure,Add,TicketRecord::reading-column,Owner layout,Apply the approved design at the owning component or feature
+chat-reading-column,Add,Chat::reading-column,Owner layout,Apply the approved design at the owning component or feature
+minimum-window-width,Add,Tauri::minWidth,Use existing,Use the production role at this semantic boundary
+minimum-window-height,Add,Tauri::minHeight,Use existing,Use the production role at this semantic boundary
+ink-primary,Add,--foreground,Use existing,Use the production role at this semantic boundary
+ink-prose,Add,--foreground,Use existing,Use the production role at this semantic boundary
+ink-meta,Add,--muted-foreground,Use existing,Use the production role at this semantic boundary
+surface-raised,Add,--popover,Use existing,Use the production role at this semantic boundary
+surface-tray,Add,--recessed,Use existing,Use the production role at this semantic boundary
+surface-deck,Add,--surface,Use existing,Use the production role at this semantic boundary
+surface-hover,Add,--hover,Use existing,Use the production role at this semantic boundary
+surface-pressed,Add,--accent,Use existing,Use the production role at this semantic boundary
+surface-selected-tab,Add,--segmented-thumb,Use existing,Use the production role at this semantic boundary
+surface-board,Add,--surface,Use existing,Use the production role at this semantic boundary
+surface-board-well,Add,Board::column,Owner layout,Apply the approved design at the owning component or feature
+surface-board-tile,Add,--card,Use existing,Use the production role at this semantic boundary
+surface-board-folded,Add,Board::column,Owner layout,Apply the approved design at the owning component or feature
+hairline-opaque,Add,--hairline,Use existing,Use the production role at this semantic boundary
+line-structural,Add,--border,Use existing,Use the production role at this semantic boundary
+selection-edge,Add,--foreground,Use existing,Use the production role at this semantic boundary
+shadow-raised-edge,Add,--shadow-segmented-thumb,Use existing,Use the production role at this semantic boundary
+shadow-raised-lift,Add,--shadow-card-lift,Use existing,Use the production role at this semantic boundary
+shadow-floating,Add,--shadow-menu,Use existing,Use the production role at this semantic boundary
+shadow-selection-lift,Add,--shadow-segmented-thumb,Use existing,Use the production role at this semantic boundary
+shadow-board-tile,Add,--shadow-card,Use existing,Use the production role at this semantic boundary
+status-success-ink,Add,--icon-positive,Use existing,Use the production role at this semantic boundary
+status-caution,Add,--icon-caution,Use existing,Use the production role at this semantic boundary
+status-danger,Add,--destructive,Use existing,Use the production role at this semantic boundary
+status-board-progress,Add,Board::progress,Owner layout,Apply the approved design at the owning component or feature
+status-board-review,Add,Board::review,Owner layout,Apply the approved design at the owning component or feature
+default-transition-duration,Merge,--dur-2,Alias,--default-transition-duration remains a compatibility name
+default-transition-timing-function,Merge,--ease-out,Alias,--default-transition-timing-function remains a compatibility name
+animate-spin,Keep,--animate-spin,Keep,Production name retained
+color-background,Merge,--background,Alias,--color-background remains a compatibility name
+color-popover,Merge,--popover,Alias,--color-popover remains a compatibility name
+color-popover-foreground,Merge,--foreground,Alias,--color-popover-foreground remains a compatibility name
+color-foreground,Merge,--foreground,Alias,--color-foreground remains a compatibility name
+color-primary,Merge,--foreground,Alias,Tailwind utility alias follows the light and dark values of --primary
+color-primary-foreground,Merge,--primary-foreground,Alias,--color-primary-foreground remains a compatibility name
+color-secondary,Merge,--well,Alias,--color-secondary remains a compatibility name
+color-secondary-foreground,Merge,--foreground,Alias,--color-secondary-foreground remains a compatibility name
+color-accent,Merge,--accent,Alias,--color-accent remains a compatibility name
+color-accent-foreground,Merge,--foreground,Alias,--color-accent-foreground remains a compatibility name
+color-muted,Merge,--well,Alias,--color-muted remains a compatibility name
+color-muted-foreground,Merge,--muted-foreground,Alias,--color-muted-foreground remains a compatibility name
+color-border,Merge,--border,Alias,--color-border remains a compatibility name
+color-input,Merge,--input,Alias,--color-input remains a compatibility name
+color-ring,Merge,--ring,Alias,--color-ring remains a compatibility name
+color-destructive,Merge,--destructive,Alias,--color-destructive remains a compatibility name
+radius-md,Merge,--radius,Alias,--radius-md remains a compatibility name
+radius-lg,Merge,--radius,Alias,--radius-lg remains a compatibility name
+color-status-ready,Merge,--status-ready,Alias,--color-status-ready remains a compatibility name
+color-status-checked,Merge,--status-checked,Alias,--color-status-checked remains a compatibility name
+color-status-blocked,Merge,--status-blocked,Alias,--color-status-blocked remains a compatibility name
+color-status-unread,Merge,--status-unread,Alias,--color-status-unread remains a compatibility name
+color-status-neutral,Merge,--disabled-foreground,Alias,--color-status-neutral remains a compatibility name
+color-icon-positive,Merge,--icon-positive,Alias,--color-icon-positive remains a compatibility name
+color-icon-caution,Merge,--icon-caution,Alias,--color-icon-caution remains a compatibility name
+color-violet,Merge,--violet,Alias,--color-violet remains a compatibility name
+color-sidebar,Merge,--background,Alias,--color-sidebar remains a compatibility name
+color-sidebar-foreground,Merge,--foreground,Alias,--color-sidebar-foreground remains a compatibility name
+color-sidebar-primary,Merge,--foreground,Alias,Tailwind utility alias follows the light and dark values of --sidebar-primary
+color-sidebar-primary-foreground,Merge,--primary-foreground,Alias,--color-sidebar-primary-foreground remains a compatibility name
+color-sidebar-accent,Merge,--accent,Alias,--color-sidebar-accent remains a compatibility name
+color-sidebar-accent-foreground,Merge,--foreground,Alias,--color-sidebar-accent-foreground remains a compatibility name
+color-sidebar-border,Merge,--border,Alias,--color-sidebar-border remains a compatibility name
+color-sidebar-ring,Merge,--ring,Alias,--color-sidebar-ring remains a compatibility name

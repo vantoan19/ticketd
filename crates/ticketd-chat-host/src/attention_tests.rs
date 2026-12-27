@@ -17,6 +17,7 @@ fn chat(seen_through: i64) -> Chat {
         archived: false,
         trashed: false,
         queue_paused: false,
+        codex_account: None,
         effective_settings: None,
         native_session_id: None,
         links: Vec::new(),
@@ -27,6 +28,9 @@ fn chat(seen_through: i64) -> Chat {
         muted: false,
         pinned: false,
         restart_notice: Vec::new(),
+        continue_at: None,
+        continued_from_chat_id: None,
+        continued_from_message_id: None,
         created_at: String::new(),
     }
 }
@@ -379,10 +383,47 @@ fn a_turn_the_person_stopped_is_idle_and_a_setup_step_is_words_only() {
     // Marked unread: the blue dot on its own words.
     assert!(unseen.unread());
     let setup = status(&Facts {
-        problem: Some((ChatProblemKind::NotInstalled, false)),
+        problem: Some((ChatProblemKind::ProbeFailed, false)),
         ..facts(&chat(0), &live, None)
     });
     assert_eq!((setup.rank, setup.word.as_str()), (Rank::Idle, "Not sent"));
+}
+
+#[test]
+fn a_chat_that_cannot_go_on_needs_the_person_and_a_usage_limit_does_not() {
+    let live = idle();
+    let chat = chat(0);
+    let held = |kind| {
+        status(&Facts {
+            problem: Some((kind, false)),
+            ..facts(&chat, &live, None)
+        })
+    };
+    for (kind, word) in [
+        (ChatProblemKind::NotSignedIn, "Sign in to Codex"),
+        (ChatProblemKind::NotInstalled, "Codex isn't installed"),
+        (ChatProblemKind::FolderMissing, "Folder missing"),
+        (ChatProblemKind::HistoryLost, "Choose what to carry over"),
+    ] {
+        let status = held(kind);
+        assert_eq!((status.rank, status.word.as_str()), (Rank::Blocked, word));
+        assert!(status.rank.needs_you());
+    }
+    assert!(!held(ChatProblemKind::UsageLimit).rank.needs_you());
+
+    let limit = turn(
+        3,
+        TurnEnding::Failed {
+            kind: ProblemKind::QuotaExhausted,
+            message: None,
+            resets_at: None,
+        },
+    );
+    let unseen = status(&facts(&self::chat(2), &live, Some(&limit)));
+    assert_eq!(
+        (unseen.rank, unseen.word.as_str()),
+        (Rank::Idle, "Usage limit reached")
+    );
 }
 
 fn done(line: &str) -> Status {
@@ -404,6 +445,53 @@ fn row<'a>(status: &'a Status) -> Row<'a> {
         status,
         muted: false,
     }
+}
+
+#[test]
+fn a_blocked_chat_interrupts_only_when_it_stops_work() {
+    let live = idle();
+    let chat = chat(0);
+    let resting = status(&facts(&chat, &live, None));
+    let blocked = status(&Facts {
+        problem: Some((ChatProblemKind::FolderMissing, false)),
+        ..facts(&chat, &live, None)
+    });
+    assert_eq!(blocked.rank, Rank::Blocked);
+    let working = Status {
+        rank: Rank::Working,
+        ..resting.clone()
+    };
+    let nobody = HashSet::new();
+    let now = Instant::now();
+
+    let mut notifier = Notifier::default();
+    notifier.update(&[row(&resting)], &nobody, true, now);
+    assert!(
+        notifier
+            .update(&[row(&blocked)], &nobody, true, now)
+            .is_empty()
+    );
+
+    let mut notifier = Notifier::default();
+    notifier.update(&[row(&working)], &nobody, true, now);
+    assert!(matches!(
+        notifier
+            .update(&[row(&blocked)], &nobody, true, now)
+            .as_slice(),
+        [Alert::Show { .. }]
+    ));
+    // It stays until the Chat can go on again.
+    assert!(
+        notifier
+            .update(&[row(&blocked)], &nobody, true, now)
+            .is_empty()
+    );
+    assert!(matches!(
+        notifier
+            .update(&[row(&resting)], &nobody, true, now)
+            .as_slice(),
+        [Alert::Withdraw { .. }]
+    ));
 }
 
 #[test]
@@ -646,6 +734,24 @@ fn sub_agents_that_lost_contact_are_a_muted_line_with_no_dot_until_the_next_mess
         super::status(&facts(&seen, &live, Some(&ended))).word,
         "All done. See x."
     );
+}
+
+/// From the person's Stop until the turn ends, the row and the header say "Stopping".
+#[test]
+fn a_working_chat_says_stopping_until_its_turn_ends() {
+    for (stop, word) in [
+        (None, "Working"),
+        (Some(StopState::Requested), "Stopping"),
+        (Some(StopState::Acknowledged), "Stopping"),
+    ] {
+        let mut live = idle();
+        live.stop = stop;
+        let status = super::status(&Facts {
+            activity: "working",
+            ..facts(&chat(0), &live, None)
+        });
+        assert_eq!((status.rank, status.word.as_str()), (Rank::Working, word));
+    }
 }
 
 /// The Chats list row and the sidebar count a working Chat's sub-agents in the words they

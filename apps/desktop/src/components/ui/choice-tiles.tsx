@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { cn } from "cn";
 import { RadioGroup } from "radix-ui";
+import "./fields.css";
 
 /**
  * A group of tiles of which exactly one is chosen, for choices that deserve a
@@ -61,8 +62,9 @@ export function ChoiceTiles({
  * detail and must not be interactive. Without a preview the tile is plain and
  * padded evenly; a plain tile may carry an `icon`, drawn in a small tile on
  * its own top row. The radio always leads the title row (P11). The chosen
- * tile wears a 2px interactive ring; a disabled tile drops its ring and reads
- * in `--disabled-foreground`, its description saying why.
+ * tile wears a neutral edge and dot while blue `--ring` marks keyboard focus;
+ * a disabled tile drops its ring and reads in `--disabled-foreground`, its
+ * description saying why.
  */
 export function ChoiceTile({
   value,
@@ -112,7 +114,7 @@ export function ChoiceTile({
         className,
       )}
     >
-      {preview}
+      {preview && <span data-slot="choice-tile-preview">{preview}</span>}
       {icon && (
         <span
           aria-hidden="true"

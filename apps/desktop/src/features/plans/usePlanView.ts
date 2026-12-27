@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
-import { plansClient, type Plan, type View } from "@/lib/api/plans";
-import { useWorkspaceChange } from "@/lib/workspace-change";
+import { plansClient, type Plan } from "@/lib/api/plans";
+import { skip, useRead } from "@/lib/workspace-reads";
 import {
   useTicketChanged,
   type ReturnedTickets,
@@ -13,23 +13,18 @@ import {
   useStatusLine,
   type StatusLineMessage,
 } from "@/components/ui/use-status-line";
+import { useOwnerEndingGuard } from "@/features/tabs/owner-ending";
+import { planViewRead } from "./plan-reads";
 
 /**
- * Loads one Plan's counts and members and runs its actions. The view reloads
- * whenever the Workspace changes (`useWorkspaceChange`), so changes made with
- * the CLI show up too. That version also moves for every write and every list
- * reload's cause, so the list's own revision is not a dependency. Each change
- * is reported as a write (`useTicketChanged`), so the Ticket list and the open
- * Ticket show it at once, and the Plan is read before the action resolves.
+ * Loads one Plan's counts and members through the shared workspace reads and
+ * runs its actions. Changes made inside the app or from the CLI refresh the
+ * view cleanly; each change reports a write (`useTicketChanged`) so the Plan
+ * and open tickets reflect it before `apply` resolves.
  */
 export function usePlanView(planId: string) {
   const changed = useTicketChanged();
-  const [loaded, setLoaded] = useState<{
-    id: string;
-    view: View | null;
-    error: FailureDescription | null;
-  } | null>(null);
-  const changeVersion = useWorkspaceChange();
+  const read = useRead(planViewRead, planId ? planId : skip);
   const [pending, setPending] = useState(false);
   const [actionError, setActionError] = useState<FailureDescription | null>(
     null,
@@ -39,7 +34,6 @@ export function usePlanView(planId: string) {
     change: () => Promise<ReturnedTickets | void>;
     action: string;
   } | null>(null);
-  const [loadAttempt, setLoadAttempt] = useState(0);
   const [adding, setAdding] = useState(false);
   const [previousId, setPreviousId] = useState(planId);
   if (previousId !== planId) {
@@ -47,65 +41,23 @@ export function usePlanView(planId: string) {
     setActionError(null);
     setAdding(false);
   }
-  // Only the latest read may set the view.
-  const readTurn = useRef(0);
-  const read = useCallback(async () => {
-    if (!planId) return;
-    const turn = (readTurn.current += 1);
-    try {
-      const view = await plansClient.show(planId);
-      if (turn === readTurn.current)
-        setLoaded({ id: planId, view, error: null });
-    } catch (reason: unknown) {
-      if (turn === readTurn.current)
-        setLoaded((previous) => ({
-          id: planId,
-          view: previous?.id === planId ? previous.view : null,
-          error: describeFailure(reason, "load this Plan's tickets"),
-        }));
-    }
-  }, [planId]);
-  // Each write report moves the shared version once, and the action reads the
-  // Plan itself right after the report, so that move must not read it again.
-  // These are the moves still to arrive.
-  const owed = useRef(0);
-  const handled = useRef({ planId, changeVersion, loadAttempt });
-  useEffect(() => {
-    const last = handled.current;
-    handled.current = { planId, changeVersion, loadAttempt };
-    const onlyVersion =
-      last.planId === planId &&
-      last.loadAttempt === loadAttempt &&
-      last.changeVersion !== changeVersion;
-    if (onlyVersion && owed.current > 0) {
-      owed.current = Math.max(
-        0,
-        owed.current - (changeVersion - last.changeVersion),
-      );
-      return;
-    }
-    void read();
-  }, [read, planId, changeVersion, loadAttempt]);
-  const current = loaded?.id === planId ? loaded : null;
+  const readRetry = read.retry;
   /**
-   * Runs a change, reports the write, then reads this Plan once, so the view
-   * shows the change when this resolves. A change may return the Tickets it
-   * changed. A failure rejects, so the caller reports it where it belongs
-   * (`usePlanAction`).
+   * Runs a change, reports the write, and waits for shared reads to settle, so
+   * the view shows the change when this resolves. A failure rejects, so the
+   * caller reports it where it belongs (`usePlanAction`).
    */
   const apply = useCallback(
     async (change: () => Promise<ReturnedTickets | void>) => {
       setPending(true);
       try {
         const returned = await change();
-        owed.current += 1;
         await changed(returned ?? null);
-        await read();
       } finally {
         setPending(false);
       }
     },
-    [changed, read],
+    [changed],
   );
   /**
    * Runs a change and reports whether it worked, keeping a failure as
@@ -134,19 +86,26 @@ export function usePlanView(planId: string) {
     const last = lastChange.current;
     return last ? run(last.change, last.action) : Promise.resolve(false);
   }, [run]);
-  const reload = useCallback(() => setLoadAttempt((value) => value + 1), []);
-  return {
-    view: current?.view ?? null,
-    loadError: current?.error ?? null,
-    reload,
-    pending,
-    actionError,
-    retry,
-    adding,
-    setAdding,
-    run,
-    apply,
-  };
+  const reload = useCallback(() => {
+    void readRetry();
+  }, [readRetry]);
+  const view = planId ? (read.value ?? null) : null;
+  const loadError = planId ? read.failure : null;
+  return useMemo(
+    () => ({
+      view,
+      loadError,
+      reload,
+      pending,
+      actionError,
+      retry,
+      adding,
+      setAdding,
+      run,
+      apply,
+    }),
+    [view, loadError, reload, pending, actionError, retry, adding, run, apply],
+  );
 }
 
 export type PlanViewState = ReturnType<typeof usePlanView>;
@@ -189,16 +148,42 @@ export function usePlanAction({ apply }: Pick<PlanViewState, "apply">) {
   );
 }
 
-/** Archive immediately, with the same Undo and Retry wherever it is triggered. */
-export function useArchivePlan(plan: Plan, state: PlanViewState) {
+/**
+ * Archives a Plan after checking for running terminals via `useOwnerEndingGuard()`.
+ * Returns `{ archive, pending, dialog }` so callers (such as `PlanHeader` and
+ * `PlanOverviewWrapUp`) can trigger archiving and render the confirmation dialog.
+ */
+export function usePlanArchive(plan: Plan, state: PlanViewState) {
   const act = usePlanAction(state);
-  return () =>
-    void act(
-      () => plansClient.change(plan.id, null, true),
-      `archive ${plan.name}`,
+  const ownerEnding = useOwnerEndingGuard();
+  const archive = useCallback(() => {
+    void ownerEnding.guard(
       {
-        message: `Archived ${plan.name}`,
-        undo: () => state.apply(() => plansClient.change(plan.id, null, false)),
+        owner: { kind: "plan", id: plan.id },
+        name: plan.name,
+        action: "archive",
+      },
+      async () => {
+        await act(
+          () => plansClient.change(plan.id, null, true),
+          `archive ${plan.name}`,
+          {
+            message: `Archived ${plan.name}`,
+            undo: () =>
+              state.apply(() => plansClient.change(plan.id, null, false)),
+          },
+        );
       },
     );
+  }, [act, ownerEnding, plan.id, plan.name, state]);
+  return {
+    archive,
+    pending: ownerEnding.pending,
+    dialog: ownerEnding.dialog,
+  };
+}
+
+/** Archive with the same guard, Undo and Retry wherever it is triggered. */
+export function useArchivePlan(plan: Plan, state: PlanViewState) {
+  return usePlanArchive(plan, state).archive;
 }

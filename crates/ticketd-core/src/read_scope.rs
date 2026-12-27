@@ -11,9 +11,14 @@
 //! reads combined with [`Workspace::read`]) is part of that transaction's snapshot and
 //! runs as it is.
 
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction};
 
 use crate::{Error, Workspace};
+
+/// Opens a snapshot for reads that keep a SQLite handle open across queries.
+pub(crate) fn begin_snapshot(connection: &Connection) -> rusqlite::Result<Transaction<'_>> {
+    connection.unchecked_transaction()
+}
 
 /// Owns rollback and `PRAGMA query_only = OFF` restoration if an outermost read scope
 /// exits via error or panic unwind before [`ReadScopeGuard::finish`] commits and clears it.

@@ -4,21 +4,21 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import type { LucideIcon } from "lucide-react";
 import {
   Activity,
   ChevronRight,
   ChevronUp,
   Info,
-  LoaderCircle,
   Plug,
   Server,
   Square,
   Terminal,
   Workflow,
-  type LucideIcon,
-} from "lucide-react";
+} from "@/lib/icons";
 import { CrossfadeText } from "@/components/ui/motion";
 import { IconButton } from "@/components/ui/icon-button";
+import { Spinner } from "@/components/ui/spinner";
 import {
   Popover,
   PopoverContent,
@@ -83,7 +83,9 @@ export function BackgroundTaskPill({
         <StatusDot tone="monitoring" size={6} />
       </span>
     ) : (
-      <LoaderCircle className="chat-spin chat-plan-pill-mark" />
+      <span className="chat-plan-pill-mark inline-flex">
+        <Spinner />
+      </span>
     );
   if (live.length === 1) {
     const time = isQuiet(first) ? "Monitoring" : taskClock(first, now);
@@ -156,6 +158,7 @@ export function BackgroundTaskPill({
             <>
               <HarnessMark
                 harness={chat.harness.id}
+                {...(chat.harness.mark_id && { markId: chat.harness.mark_id })}
                 name={chat.harness.name}
                 className="chat-task-mark"
                 decorative
@@ -185,11 +188,7 @@ export function BackgroundTaskPill({
                     }}
                   >
                     <span className="chat-row-icon" aria-hidden="true">
-                      {quietTask ? (
-                        <Icon size={12} />
-                      ) : (
-                        <LoaderCircle size={12} className="chat-spin" />
-                      )}
+                      {quietTask ? <Icon size={12} /> : <Spinner size={12} />}
                     </span>
                     <span
                       className="chat-subagent-title chat-task-name"

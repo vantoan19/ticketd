@@ -26,11 +26,13 @@ function OutlineFixture({
   ticketId = "t-1",
   headings,
   tops,
+  latest = false,
   sections = [],
 }: {
   ticketId?: string;
   headings: HeadingSpec[];
   tops: { current: Record<number, number> };
+  latest?: boolean;
   sections?: {
     className: string;
     key: number;
@@ -62,7 +64,15 @@ function OutlineFixture({
     >
       <div className="detail-content">
         <div className="detail-document" ref={column}>
+          {latest && (
+            <section
+              aria-label="Latest update"
+              className="ticket-decision-card"
+              data-latest=""
+            />
+          )}
           <div className="ticket-description">
+            {headings.length === 0 && <p>Unheaded ticket description.</p>}
             {headings.map((h) => {
               const Tag = `h${h.level}` as const;
               return (
@@ -139,6 +149,47 @@ function OutlineFixture({
   );
 }
 
+test("indexes the visible update, prose description and landmarks in reading order", async () => {
+  const tops = { current: {} };
+  const outline = render(<OutlineFixture headings={[]} tops={tops} latest />);
+  expect(screen.queryByRole("navigation", { name: "On this page" })).toBeNull();
+  outline.rerender(
+    <OutlineFixture
+      headings={[]}
+      tops={tops}
+      latest
+      sections={[
+        { className: "ticket-files", key: -102, label: "Files", hidden: true },
+        { className: "evidence-section", key: -101, label: "Evidence" },
+      ]}
+    />,
+  );
+  const nav = await screen.findByRole("navigation", { name: "On this page" });
+  expect(
+    within(within(nav).getByRole("list"))
+      .getAllByRole("button")
+      .map((button) => button.textContent),
+  ).toEqual(["Latest update", "Description", "Evidence"]);
+  const toggle = within(nav).getByRole("button", {
+    name: "On this page",
+    expanded: true,
+  });
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(within(nav).queryByRole("list")).toBeNull();
+  fireEvent.click(toggle);
+  fireEvent.click(within(nav).getByRole("button", { name: "Description" }));
+  expect(document.activeElement).toBe(
+    screen.getByText("Unheaded ticket description.").parentElement,
+  );
+  expect(
+    within(nav).getByRole("button", {
+      name: "Description",
+      current: "location",
+    }),
+  ).toBeTruthy();
+});
+
 test("defaults On this page to top-level sections with +N subheadings disclosure and maps active subheading to parent when collapsed", async () => {
   const tops = {
     current: {
@@ -160,8 +211,7 @@ test("defaults On this page to top-level sections with +N subheadings disclosure
   const nav = screen.getByRole("navigation", { name: "On this page" });
   const outline = within(nav);
 
-  // Heading count + top-level sections visible initially; subheadings collapsed.
-  expect(nav.querySelector(".ticket-outline-count")?.textContent).toBe("4");
+  // Top-level sections are visible initially; subheadings are collapsed.
   expect(
     outline.getByRole("button", { name: "Overview", current: "location" }),
   ).toBeTruthy();

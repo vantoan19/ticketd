@@ -1,4 +1,6 @@
 import {
+  useCallback,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -7,24 +9,11 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import {
-  Ban,
-  Bell,
-  Check,
-  CornerDownRight,
-  CornerUpLeft,
-  Folder,
-  Layers,
-  Link2,
-  MessageSquare,
-  Plus,
-  Tag,
-  X,
-} from "lucide-react";
+import { Bell, Check, X } from "@/lib/icons";
 import { TicketTagPill, TicketTagsOverflowPopover } from "./TicketTagPill";
 import { useTicketTagDisplay } from "./ticket-tag-display";
+import { tagGlyph } from "@/features/settings/tags/tag-glyphs";
 import { useNarrowPane } from "./useNarrowPane";
-import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -34,6 +23,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Kbd } from "@/components/ui/kbd";
 import {
   Popover,
@@ -59,7 +49,8 @@ import {
 } from "@/lib/ticket-command-actions";
 import type { Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
-import { RailRow } from "./RailSection";
+import { BlockerList } from "./BlockerList";
+import { RailRow, TicketRailToggle } from "./RailSection";
 import { StatusIcon } from "./StatusIcon";
 import { TicketCommandPicker } from "./TicketCommandPicker";
 import { LinkedChats } from "@/features/chats/LinkedChats";
@@ -68,6 +59,10 @@ import type { AddableKind } from "./linked-work";
 import { useOpenTicket } from "./open-ticket";
 import { reminderSummary } from "./reminder-summary";
 import { orderBlockers, type LinkedWorkState } from "./useLinkedWork";
+import {
+  isPromoteClick,
+  type RecordClickOptions,
+} from "@/features/tabs/record-tab-navigation";
 
 function addBlockerKey(event: KeyboardEvent, addBlocker: () => void) {
   if (
@@ -90,7 +85,7 @@ export function TicketBlockersPopover({
   removable = false,
 }: {
   work: LinkedWorkState;
-  select: (reference: string) => void;
+  select: (reference: string, options?: RecordClickOptions) => void;
   trigger: ReactElement;
   removable?: boolean;
 }) {
@@ -109,29 +104,34 @@ export function TicketBlockersPopover({
         align="start"
         aria-label="Blockers"
         variant="form-footer"
+        data-blockers=""
         onKeyDown={(event) => {
           if (!readOnly) addBlockerKey(event, addBlocker);
         }}
       >
         <PopoverBody>
-          <ul className="ticket-blockers-list">
-            {rows.map((row) => (
-              <li key={row.reference} className="ticket-blocker-row">
+          <BlockerList rows={rows}>
+            {(row) => (
+              <>
                 <RailRow
                   icon={<StatusIcon status={row.status} decorative />}
-                  onClick={() => {
+                  onClick={(event) => {
                     setOpen(false);
-                    select(row.reference);
+                    if (isPromoteClick(event)) {
+                      select(row.reference, { promote: true });
+                    } else {
+                      select(row.reference);
+                    }
                   }}
                 >
                   <span>
                     {row.reference} {row.title}
                   </span>
-                  <span className="text-muted-foreground">
-                    {" "}
-                    · {row.status}
-                    {row.trashed && " · In Trash"}
-                  </span>
+                  {/* The icon shows the status; it is read out in words. */}
+                  <span className="sr-only"> · {row.status}</span>
+                  {row.trashed && (
+                    <span className="text-muted-foreground"> · In Trash</span>
+                  )}
                 </RailRow>
                 {removable && !readOnly && (
                   <IconButton
@@ -145,9 +145,9 @@ export function TicketBlockersPopover({
                     <X aria-hidden="true" />
                   </IconButton>
                 )}
-              </li>
-            ))}
-          </ul>
+              </>
+            )}
+          </BlockerList>
           <p className="text-muted-foreground">
             {ofTotal(unresolved, rows.length)} still open
           </p>
@@ -207,6 +207,7 @@ function PropertyMenu({
           <DropdownMenuContent
             aria-label={label}
             align="start"
+            className="min-w-48"
             onCloseAutoFocus={(event) => {
               if (open) event.preventDefault();
             }}
@@ -223,6 +224,68 @@ function PropertyMenu({
   );
 }
 
+function PropertyRow({
+  label,
+  rail,
+  tone,
+  children,
+}: {
+  label: string;
+  rail: boolean;
+  tone?: "muted" | undefined;
+  children: ReactNode;
+}) {
+  return rail ? (
+    <div className="ticket-rail-property" data-tone={tone}>
+      <span className="ticket-rail-label" aria-hidden="true">
+        {label}
+      </span>
+      {children}
+    </div>
+  ) : (
+    <span className="ticket-context-property">{children}</span>
+  );
+}
+
+/** Follows the ticket's Chats by itself: an agent's step redraws this row, not the whole line. */
+function ChatsRow({
+  ticket,
+  folder,
+  rail,
+}: {
+  ticket: ComponentProps<typeof LinkedChats>["ticket"];
+  folder: string | null;
+  rail: boolean;
+}) {
+  const linked = useLinkedChats({ kind: "ticket", id: ticket.id });
+  const count = linked.list?.chats.length ?? 0;
+  if (count === 0 && !linked.list?.error) return null;
+  const { id, reference, title, status, trashed } = ticket;
+  const chats = (
+    <LinkedChats
+      ticket={{ id, reference, title, status, trashed }}
+      folder={folder}
+      chip
+      hideEmpty
+      linked={linked}
+    />
+  );
+  return (
+    <PropertyRow label="Chats" rail={rail} tone={rail ? "muted" : undefined}>
+      {count > 0 ? (
+        <span className="ticket-rail-chat-row">
+          <span className="ticket-rail-chat-icon">
+            <DesktopIcon name="MessageSquare" size={14} />
+          </span>
+          {chats}
+        </span>
+      ) : (
+        chats
+      )}
+    </PropertyRow>
+  );
+}
+
 export function TicketContextLine({
   projects,
   plans,
@@ -233,20 +296,35 @@ export function TicketContextLine({
   subtickets,
   addTriggerRef,
   additionalActions,
+  openPlan,
 }: {
   projects: Project[];
   plans: Plan[];
   work: LinkedWorkState;
-  select: (reference: string) => void;
+  select: (reference: string, options?: RecordClickOptions) => void;
   onOpenSubtickets: () => void;
   rail?: boolean;
   subtickets?: ReactNode;
   addTriggerRef?: (button: HTMLButtonElement | null) => void;
   additionalActions?: ReactNode;
+  /**
+   * In a Tab the Plan is a link that opens the Plan beside the ticket; the
+   * Chats line sits under the properties instead of in them.
+   */
+  openPlan?:
+    ((planId: string, options?: RecordClickOptions) => void) | undefined;
 }) {
   const { record: ticket, changed } = useOpenTicket();
   const reminder = useOpenTicket("reminder");
   const rootRef = useRef<HTMLDivElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const bindAddButton = useCallback(
+    (button: HTMLButtonElement | null) => {
+      addButton.current = button;
+      addTriggerRef?.(button);
+    },
+    [addTriggerRef],
+  );
   const paneRef = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     paneRef.current =
@@ -259,6 +337,8 @@ export function TicketContextLine({
     null,
   );
   const [assignment, setAssignment] = useState<TicketCommandScope | null>(null);
+  const [propertiesOpen, setPropertiesOpen] = useState(true);
+  const propertiesId = useId();
   const readOnly = ticket.trashed;
   const picker = { ticket, projects, plans, refresh: changed };
   const project = projects.find(({ id }) => id === ticket.project_id);
@@ -271,29 +351,23 @@ export function TicketContextLine({
     : ticket.plan_id;
   const assignmentName = [projectName, planName].filter(Boolean).join(" / ");
   const projectFolder = project && !project.archived ? project.path : null;
-  const linkedChats = useLinkedChats({
-    kind: "ticket",
-    id: ticket.id,
-  });
   const blockers = orderBlockers(work);
   const unresolved = blockers.filter((row) => row.unresolved);
   const firstBlocker = unresolved[0] ?? (rail ? blockers[0] : undefined);
   const progress = work.current?.links?.children_progress;
+  const { tagsFor } = useTicketTagDisplay(ticket.tags.length > 0);
+  // The type has its own property; the other tags keep the Tags row.
+  const tagged = tagsFor(ticket.tags);
+  const types = tagged.filter((tag) => tag.group === "Type");
+  const otherTags = tagged
+    .filter((tag) => tag.group !== "Type")
+    .map((tag) => tag.name);
   const chips: ReactElement[] = [];
   const addRow = (label: string, control: ReactElement, tone?: "muted") => {
     chips.push(
-      rail ? (
-        <div key={label} className="ticket-rail-property" data-tone={tone}>
-          <span className="ticket-rail-label" aria-hidden="true">
-            {label}
-          </span>
-          {control}
-        </div>
-      ) : (
-        <span key={label} className="ticket-context-property">
-          {control}
-        </span>
-      ),
+      <PropertyRow key={label} label={label} rail={rail} tone={tone}>
+        {control}
+      </PropertyRow>,
     );
   };
 
@@ -305,23 +379,73 @@ export function TicketContextLine({
       trigger={
         <RailRow
           icon={<StatusIcon status={ticket.status} decorative />}
+          className={rail ? "ticket-rail-field" : undefined}
           aria-label={`Status: ${ticket.status}`}
           aria-keyshortcuts={ariaKeyShortcuts("ticket-status")}
           disabled={readOnly}
           readOnly={readOnly}
           title={`Change status (${shortcutLabel("ticket-status")})`}
+          // Design v4: the status chip shows it opens a menu.
+          {...((rail ? !readOnly : openPlan) && {
+            trailing: rail ? (
+              <DesktopIcon name="ChevronDown" size={12} />
+            ) : (
+              <span className="ticket-context-chevron" aria-hidden="true">
+                <DesktopIcon name="ChevronDown" size={12} />
+              </span>
+            ),
+          })}
         >
           <CrossfadeText>{ticket.status}</CrossfadeText>
         </RailRow>
       }
     />,
   );
+  if (types.length > 0) {
+    addRow(
+      "Type",
+      <span className="ticket-type-value">
+        {types.map((type) => (
+          <span key={type.name}>
+            {type.icon?.kind === "builtin" && (
+              <DesktopIcon
+                name={tagGlyph(type.icon.glyph)?.icon ?? "Tag"}
+                size={14}
+              />
+            )}
+            {type.name}
+          </span>
+        ))}
+      </span>,
+    );
+  }
   if (rail) {
-    for (const [scope, name, Icon, shortcut] of [
-      ["Project", projectName, Folder, "ticket-project"],
-      ["Plan", planName, Layers, "ticket-plan"],
+    for (const [scope, name, glyph, shortcut] of [
+      ["Project", projectName, "Folder", "ticket-project"],
+      ["Plan", planName, "Layers", "ticket-plan"],
     ] as const) {
       if (!name) continue;
+      // In Details the Plan is a reference: it opens beside the ticket as a
+      // tab (⌘-click opens it as the page). Add property holds the move action.
+      if (scope === "Plan" && openPlan && plan) {
+        addRow(
+          scope,
+          <RailRow
+            icon={<DesktopIcon name={glyph} size={14} />}
+            aria-label={`Open Plan ${name}`}
+            title={`Open Plan ${name}`}
+            onClick={(event) =>
+              event.metaKey || event.ctrlKey
+                ? openPlan(plan.id, { promote: true, title: plan.name })
+                : openPlan(plan.id)
+            }
+          >
+            <CrossfadeText>{name}</CrossfadeText>
+          </RailRow>,
+          "muted",
+        );
+        continue;
+      }
       addRow(
         scope,
         <TicketCommandPicker
@@ -329,19 +453,34 @@ export function TicketContextLine({
           scope={scope}
           trigger={
             <RailRow
-              icon={<Icon aria-hidden="true" />}
+              icon={<DesktopIcon name={glyph} size={14} />}
+              className="ticket-rail-field"
               aria-label={`${scope}: ${name}`}
               aria-keyshortcuts={ariaKeyShortcuts(shortcut)}
               disabled={readOnly}
               readOnly={readOnly}
+              trailing={
+                !readOnly && <DesktopIcon name="ChevronDown" size={12} />
+              }
             >
               <CrossfadeText>{name}</CrossfadeText>
             </RailRow>
           }
         />,
-        scope === "Plan" ? "muted" : undefined,
       );
     }
+  } else if (openPlan && plan) {
+    addRow(
+      "Plan",
+      <RailRow
+        icon={<DesktopIcon name="Layers" size={14} />}
+        aria-label={`Open Plan ${planName}`}
+        title={`Open Plan ${planName}`}
+        onClick={() => openPlan(plan.id)}
+      >
+        <CrossfadeText>{planName ?? plan.name}</CrossfadeText>
+      </RailRow>,
+    );
   } else if (assignmentName) {
     const scope = projectName ? "Project" : "Plan";
     const trigger = (
@@ -350,9 +489,9 @@ export function TicketContextLine({
         muted
         icon={
           projectName ? (
-            <Folder aria-hidden="true" />
+            <DesktopIcon name="Folder" size={14} />
           ) : (
-            <Layers aria-hidden="true" />
+            <DesktopIcon name="Layers" size={14} />
           )
         }
         aria-label={`${projectName && planName ? "Project / Plan" : scope}: ${assignmentName}`}
@@ -381,11 +520,11 @@ export function TicketContextLine({
           onOpenChange={setAssignment}
         >
           <DropdownMenuItem onSelect={() => setAssignment("Project")}>
-            <Folder aria-hidden="true" />
+            <DesktopIcon name="Folder" size={14} />
             Project
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => setAssignment("Plan")}>
-            <Layers aria-hidden="true" />
+            <DesktopIcon name="Layers" size={14} />
             Plan
             <DropdownMenuShortcut aria-hidden="true">
               {shortcutLabel("ticket-plan")}
@@ -397,39 +536,18 @@ export function TicketContextLine({
       ),
     );
   }
-  const chatCountValue = linkedChats.list?.chats.length ?? 0;
-  const chatsNode =
-    chatCountValue > 0 || linkedChats.list?.error ? (
-      <LinkedChats
-        ticket={{
-          id: ticket.id,
-          reference: ticket.reference,
-          title: ticket.title,
-          status: ticket.status,
-          trashed: ticket.trashed,
-        }}
-        folder={projectFolder}
-        chip
-        hideEmpty
-        linked={linkedChats}
-      />
-    ) : null;
-  const chatsRow =
-    chatCountValue > 0 ? (
-      <span className="ticket-rail-chat-row">
-        <MessageSquare aria-hidden="true" className="ticket-rail-chat-icon" />
-        {chatsNode}
-      </span>
-    ) : (
-      chatsNode
-    );
-  if (rail && chatsRow) addRow("Chats", chatsRow, "muted");
+  const chatsRow = (
+    <ChatsRow key="Chats" ticket={ticket} folder={projectFolder} rail={rail} />
+  );
+  if (rail) chips.push(chatsRow);
   if (firstBlocker) {
-    const more = (rail ? blockers.length : unresolved.length) - 1;
+    // While something is open only that is worth a number; the rail still names
+    // finished blockers once nothing is.
+    const more = (unresolved.length || blockers.length) - 1;
     const blockerIcon =
       unresolved.length > 0 ? (
         <span className="ticket-rail-icon-slot" aria-hidden="true">
-          <StatusDot tone="blocked" />
+          <StatusDot tone="blocked" size={8} />
         </span>
       ) : rail ? (
         <span className="ticket-rail-icon-slot" aria-hidden="true">
@@ -447,6 +565,7 @@ export function TicketContextLine({
             data-linked-work-blockers=""
             data-unresolved={unresolved.length > 0 ? "" : undefined}
             icon={blockerIcon}
+            trailing={rail && <DesktopIcon name="ChevronDown" size={12} />}
             aria-label={
               rail
                 ? `Blocked by ${firstBlocker.reference}${more > 0 ? ` +${more}` : ""}`
@@ -499,9 +618,9 @@ export function TicketContextLine({
       </RailRow>,
     );
   }
-  if (!rail && chatsRow) addRow("Chats", chatsRow);
-  if (ticket.tags.length > 0) {
-    const hiddenCount = Math.max(0, ticket.tags.length - visibleTagLimit);
+  if (!rail && !openPlan) chips.push(chatsRow);
+  if (otherTags.length > 0) {
+    const hiddenCount = Math.max(0, otherTags.length - visibleTagLimit);
     addRow(
       "Tags",
       <div className="ticket-tags-row">
@@ -510,21 +629,21 @@ export function TicketContextLine({
           scope="Tags"
           trigger={
             <RailRow
-              aria-label={`Tags: ${ticket.tags.join(", ")}`}
+              aria-label={`Tags: ${otherTags.join(", ")}`}
               aria-keyshortcuts={ariaKeyShortcuts("ticket-tags")}
               disabled={readOnly}
               readOnly={readOnly}
               title={`Edit tags (${shortcutLabel("ticket-tags")})`}
             >
               <span className="ticket-context-tags">
-                <ContextTagPills tags={ticket.tags} limit={visibleTagLimit} />
+                <ContextTagPills tags={otherTags} limit={visibleTagLimit} />
               </span>
             </RailRow>
           }
         />
         {hiddenCount > 0 && (
           <TicketTagsOverflowPopover
-            tags={ticket.tags}
+            tags={otherTags}
             hiddenCount={hiddenCount}
           />
         )}
@@ -558,8 +677,9 @@ export function TicketContextLine({
   }
   const missing: TicketCommandScope[] = [];
   if (!projectName) missing.push("Project");
-  if (!planName) missing.push("Plan");
-  if (ticket.tags.length === 0) missing.push("Tags");
+  const moveFromLinkedPlan = Boolean(openPlan && plan);
+  if (!planName || moveFromLinkedPlan) missing.push("Plan");
+  if (otherTags.length === 0) missing.push("Tags");
   if (!reminder.value) missing.push("Reminder");
   const linkActions: { kind: AddableKind; label: string }[] = [
     { kind: "blocked_by", label: "Blocked by…" },
@@ -569,47 +689,52 @@ export function TicketContextLine({
     { kind: "subticket", label: "Subticket…" },
     { kind: "related", label: "Link a ticket…" },
   ];
+  function openLink(kind: AddableKind) {
+    work.openLink(kind, addButton.current ?? undefined);
+  }
   const add = !readOnly && (
     <PropertyMenu
       picker={picker}
       trigger={
         rail ? (
-          <Button ref={addTriggerRef} type="button" variant="ghost" size="xs">
-            <Plus aria-hidden="true" /> Add property
-          </Button>
+          <IconButton
+            ref={bindAddButton}
+            label="Add property"
+            size="icon-compact"
+          >
+            <DesktopIcon name="Plus" />
+          </IconButton>
         ) : (
           <IconButton
-            ref={addTriggerRef}
+            ref={bindAddButton}
             label="Add ticket property"
             size="icon-compact"
           >
-            <Plus />
+            <DesktopIcon name="Plus" size="inherit" />
           </IconButton>
         )
       }
       open={addProperty}
       onOpenChange={setAddProperty}
       label="Add ticket property"
-      onKeyDown={(event) =>
-        addBlockerKey(event, () => work.openLink("blocked_by"))
-      }
+      onKeyDown={(event) => addBlockerKey(event, () => openLink("blocked_by"))}
     >
       {missing.map((scope) => {
         const shortcut = ticketCommandActions.find(
           (action) => action.scope === scope,
         )?.shortcut;
-        const Icon =
+        const icon =
           scope === "Project"
-            ? Folder
+            ? "Folder"
             : scope === "Plan"
-              ? Layers
+              ? "Layers"
               : scope === "Tags"
-                ? Tag
-                : Bell;
+                ? "Tag"
+                : "Bell";
         return (
           <DropdownMenuItem key={scope} onSelect={() => setAddProperty(scope)}>
-            <Icon aria-hidden="true" />
-            {scope}
+            <DesktopIcon name={icon} size={14} />
+            {scope === "Plan" && moveFromLinkedPlan ? "Move to Plan…" : scope}
             {scope !== "Project" && shortcut && (
               <DropdownMenuShortcut aria-hidden="true">
                 {shortcutLabel(shortcut)}
@@ -620,23 +745,23 @@ export function TicketContextLine({
       })}
       {missing.length > 0 && <DropdownMenuSeparator />}
       {linkActions.map(({ kind, label }) => {
-        const Icon =
+        const icon =
           kind === "blocked_by"
-            ? Ban
+            ? "Ban"
             : kind === "parent"
-              ? CornerUpLeft
+              ? "CornerUpLeft"
               : kind === "subticket"
-                ? CornerDownRight
-                : Link2;
+                ? "CornerDownRight"
+                : "Link2";
         return (
           <DropdownMenuItem
             key={kind}
-            onSelect={() => work.openLink(kind)}
+            onSelect={() => openLink(kind)}
             {...(kind === "blocked_by" && {
               "aria-keyshortcuts": ariaKeyShortcuts("ticket-add-blocker"),
             })}
           >
-            <Icon aria-hidden="true" />
+            <DesktopIcon name={icon} size={14} />
             {label}
             {kind === "blocked_by" && (
               <DropdownMenuShortcut aria-hidden="true">
@@ -661,12 +786,32 @@ export function TicketContextLine({
       role="group"
       aria-label="Ticket properties"
     >
-      {chips}
-      {add && (
-        <span className={rail ? "ticket-rail-add" : "ticket-context-add"}>
-          {add}
-        </span>
+      {rail && (
+        <div className="ticket-rail-properties-header">
+          <h2 className="ticket-rail-heading">
+            <TicketRailToggle
+              controls={propertiesId}
+              expanded={propertiesOpen}
+              onToggle={() => setPropertiesOpen((open) => !open)}
+            >
+              Properties
+            </TicketRailToggle>
+          </h2>
+          {add && <span className="ticket-rail-add">{add}</span>}
+        </div>
       )}
+      {rail ? (
+        <div
+          id={propertiesId}
+          className="ticket-rail-property-list"
+          hidden={!propertiesOpen}
+        >
+          {chips}
+        </div>
+      ) : (
+        chips
+      )}
+      {!rail && add && <span className="ticket-context-add">{add}</span>}
     </div>
   );
 }

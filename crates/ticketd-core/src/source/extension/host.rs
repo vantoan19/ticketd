@@ -554,7 +554,7 @@ async fn session(
             },
             _ = sleep_until(idle_at), if active.is_some() => stop(&mut active).await,
             _ = poll.tick(), if active.is_some() => {
-                if active.as_mut().is_some_and(|(_, process)| process.child.exited()) {
+                if active.as_mut().is_some_and(|(_, process)| process.child.try_wait().is_ok_and(|exit| exit.is_some())) {
                     record_crash(&mut crashes);
                     stop(&mut active).await;
                 }

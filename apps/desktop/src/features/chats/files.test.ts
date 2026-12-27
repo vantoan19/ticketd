@@ -1,5 +1,18 @@
 import { expect, test } from "vitest";
-import { scopeIsPath, splitPath, tailLength } from "@/features/chats/files";
+import {
+  cutName,
+  linkedMessageFiles,
+  scopeIsPath,
+  splitPath,
+  tailLength,
+} from "@/features/chats/files";
+
+test("message navigation accepts extensionless images and rejects unsafe paths", () => {
+  const files = linkedMessageFiles(
+    "![First](capture)\n\n![Second](other.png)\n\n![Outside](../file)\n\n![Remote](https://example.org/img)",
+  );
+  expect([...files.keys()]).toEqual(["capture", "other.png"]);
+});
 
 test("a path splits into its folder and its name", () => {
   expect(splitPath("gen/icons.py")).toEqual({
@@ -48,4 +61,10 @@ test("a file name keeps its extension as the tail that never gives way", () => {
   expect(tailLength(".gitignore")).toBe(6);
   // A long extension is cut to twelve.
   expect(tailLength("archive.verylongextension-name")).toBe(12);
+});
+
+test("a name full of dots is still cut in its middle", () => {
+  expect(cutName("en.messages.translation.json")).toBe(
+    "en.messa…translation.json",
+  );
 });

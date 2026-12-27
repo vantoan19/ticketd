@@ -2,20 +2,48 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  min-height: 28px;
 }
 .create-properties > * {
   min-width: 0;
   max-width: 100%;
 }
+.create-properties .ui-button {
+  height: 28px;
+  min-height: 28px;
+  gap: 8px;
+  padding-inline: 8px;
+  background: var(--recessed);
+  box-shadow: none;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
+.create-properties .ui-button:is(:hover, [aria-expanded="true"]) {
+  background: var(--accent);
+}
 .create-description {
   position: relative;
   display: flex;
   flex-direction: column;
-  min-height: 64px;
+  min-height: 132px;
+  background: transparent;
+  box-shadow: none;
+}
+.create-description:focus-within {
+  outline: none;
+}
+.create-description .markdown-editor {
+  background: transparent;
+  box-shadow: none;
+  padding-inline: 0;
+}
+.create-description .markdown-editor:has(.rich-document:focus-visible) {
+  outline: none;
 }
 .ui-dialog[data-surface="create"][data-expanded] .create-description {
-  min-height: 120px;
+  min-height: 168px;
 }
 .create-description > [role="status"] {
   min-height: 0;
@@ -24,22 +52,158 @@
   flex: 1;
   min-height: 0;
 }
+.ui-dialog[data-surface="create"]
+  .dialog-shell-footer
+  .ui-button-primary:disabled {
+  box-shadow: none;
+}
 .create-more {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   margin-right: auto;
+  line-height: var(--text-ui-line);
+}
+.create-more [data-state="unchecked"] [data-slot="switch-track"] {
+  background: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+.create-more [data-state="unchecked"] [data-slot="switch-thumb"] {
+  background: var(--surface);
+  box-shadow: var(--shadow-segmented-thumb);
+}
+
+.ui-dialog[data-surface="create"] .dialog-shell-note:not(:empty) {
+  flex-basis: max-content;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .create-form {
-  gap: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 .create-form [data-slot="field"] {
-  gap: 6px;
+  position: relative;
+  gap: 0;
 }
-.create-properties {
-  padding-top: 4px;
+.create-form .ui-input[data-variant="ticket-title"] {
+  min-height: 0;
+  padding: 2px 0;
+  max-height: 88px;
+  overflow-y: auto;
+  resize: none;
+  border: 0;
+  border-radius: var(--radius-segment);
+  background: transparent;
+  box-shadow: none;
+  font-size: var(--text-ticket-title-compact);
+  line-height: var(--text-ticket-title-compact-line);
+  font-weight: 500;
+  caret-color: var(--ring);
 }
-.create-properties .ui-button {
-  gap: 6px;
+/* The title's focus mark stands in the margin, beside the text. */
+.create-form [data-slot="field"]:has(#create-title:focus-visible)::before {
+  content: "";
+  position: absolute;
+  inset-block: 4px;
+  left: -10px;
+  width: 2px;
+  border-radius: var(--radius-segment);
+  background: var(--ring);
+}
+.create-description .markdown-editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 132px;
+  --text-editor: var(--text-body);
+  --text-editor-line: var(--text-body-line);
+}
+.create-description .markdown-editor .rich-document {
+  flex: 1 0 auto;
+  min-height: 94px;
+  padding: 0;
+}
+
+.ui-dialog[data-surface="create"] .create-description .editor-controls {
+  justify-content: flex-end;
+  gap: 2px;
+  height: 30px;
+  padding: 0;
+}
+.create-description .editor-controls .ui-button {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+}
+
+/* A long description scrolls in its own box, so the buttons stay in view. */
+.ui-dialog[data-surface="create"]:not([data-expanded])
+  .create-description
+  .slate-editor {
+  max-height: 240px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+@media (max-width: 560px) {
+  .create-form .ui-input[data-variant="ticket-title"] {
+    max-height: 116px;
+  }
+}
+
+.create-properties .ui-button[data-variant="property"] svg.lucide,
+.create-properties .ui-button[data-variant="property"] svg[data-glyph] {
+  color: var(--icon-foreground);
+}
+
+.ui-dialog[data-surface="create"] .dialog-shell-compact-header {
+  border-bottom: 1px solid var(--group-hairline);
+  box-shadow: none;
+}
+.ui-dialog[data-surface="create"] .dialog-shell-footer .ui-button-outline {
+  border: 1px solid var(--input);
+  background: transparent;
+  box-shadow: none;
+}
+.ui-dialog[data-surface="create"]
+  .dialog-shell-footer
+  .ui-button-outline:hover {
+  background: var(--hover);
+}
+.create-description :is(.slate-editor, textarea):focus-visible {
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: 4px;
+}
+.create-description :is(.slate-editor, textarea):focus-visible {
+  border-radius: var(--radius-segment);
+}
+.ui-dialog[data-surface="create"] .editor-controls .ui-button,
+.ui-dialog[data-surface="create"] .dialog-shell-compact-actions .ui-button {
+  color: var(--icon-foreground);
+}
+
+/* The create dialog is a raised panel; dark sets it off the page. */
+.ui-dialog.ui-dialog[data-surface="create"] {
+  background: var(--popover);
+}
+.ui-dialog[data-surface="create"]
+  [data-state="unchecked"]
+  [data-slot="switch-thumb"] {
+  background: var(--segmented-thumb);
+}
+
+/* A narrow window tightens the footer's buttons. */
+@media (max-width: 540px) {
+  .ui-dialog[data-surface="create"] .dialog-shell-footer button.ui-button {
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 390px) {
+  .ui-dialog[data-surface="create"] .dialog-shell-footer kbd {
+    display: none;
+  }
 }

@@ -27,12 +27,14 @@ import {
   type TranscriptItem,
   type WorktreeFolder,
 } from "@/features/chats/client";
+import { ChatContext } from "@/features/chats/ChatContext";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { notificationClient } from "@/lib/api/notifications";
 import { resetNotificationPermission } from "@/lib/notification-permission";
 import { setPreference } from "@/lib/preferences";
-import { addQuote, clearQuotes } from "@/features/chats/quotes";
+import { addQuote, clearQuotes, quoteDraft } from "@/features/chats/quotes";
 import { ChatsView } from "@/features/chats/ChatsView";
+import { rememberHarness } from "@/features/chats/harness-selection";
 import {
   createHostChatClient,
   type HostBridge,
@@ -222,17 +224,24 @@ test("scrolling near the beginning loads successive pages of older replies", asy
   const client = await open(
     one({ id: "c1", title: "Long Chat" }, [
       reply("earliest", "An older reply"),
-      ...Array.from({ length: 400 }, (_, index) => ({
-        id: `recent-${index}`,
+      {
+        id: "recent-0",
         at,
-        kind: "user" as const,
-        text: `Recent message ${index}`,
-        delivery: "delivered" as const,
+        kind: "user",
+        text: "Recent message 0",
+        delivery: "delivered",
+      },
+      ...Array.from({ length: 399 }, (_, index) => ({
+        id: `recent-step-${index}`,
+        at,
+        kind: "steps" as const,
+        steps: [{ kind: "run" as const, target: "npm test" }],
+        turn_id: "long-turn",
       })),
     ]),
   );
   const openChat = vi.spyOn(client, "openChat");
-  expect(approachTop(false)).toBe(1);
+  await waitFor(() => expect(approachTop(false)).toBe(1));
   expect(openChat).not.toHaveBeenCalled();
   expect(conversation().queryByText("An older reply")).toBeNull();
 
@@ -244,8 +253,38 @@ test("scrolling near the beginning loads successive pages of older replies", asy
   expect(approachTop()).toBe(1);
   expect(await conversation().findByText("An older reply")).toBeTruthy();
   expect(approachTop()).toBe(0);
-  expect(openChat).toHaveBeenCalledTimes(2);
+  expect(openChat).not.toHaveBeenCalled();
   expect(conversation().getAllByText("Recent message 0")).toHaveLength(1);
+});
+
+test("an intersecting history edge waits for a delivered page's command to settle", async () => {
+  const approachTop = observeEarlierHistory();
+  const acknowledge = deferred<void>();
+  const client = await open(
+    one({ id: "c1", title: "Long Chat" }, [
+      reply("first", "The very first reply"),
+      ...Array.from({ length: 400 }, (_, index) =>
+        reply(`reply-${index}`, `Reply number ${index}`),
+      ),
+    ]),
+  );
+  const load = client.loadEarlier;
+  const earlier = vi
+    .spyOn(client, "loadEarlier")
+    .mockImplementationOnce(async (...args) => {
+      await load(...args);
+      await acknowledge.promise;
+    });
+  expect(approachTop()).toBe(1);
+  await conversation().findByText("Reply number 0");
+  // The edge is still in range. A new observer would fire and lose that
+  // intersection while the command is still pending.
+  expect(approachTop()).toBe(0);
+  expect(earlier).toHaveBeenCalledOnce();
+  await act(async () => acknowledge.resolve());
+  expect(approachTop()).toBe(1);
+  expect(await conversation().findByText("The very first reply")).toBeTruthy();
+  expect(earlier).toHaveBeenCalledTimes(2);
 });
 
 test.each(["mock client", "desktop client"])(
@@ -261,7 +300,8 @@ test.each(["mock client", "desktop client"])(
       turn_id: "long-turn",
     });
     const desktopOpen = vi.fn<HostBridge["invoke"]>();
-    await open(
+    const deliverPage = deferred<void>();
+    const client = await open(
       one({ id: "split-turn", title: "Long turn" }, [
         note("earlier", "Earlier part of the turn"),
         note("visible", "Visible note"),
@@ -276,23 +316,45 @@ test.each(["mock client", "desktop client"])(
       undefined,
       {
         wrapClient: (mock) => {
-          if (source === "mock client") return mock;
-          let subscription = 0;
+          const mockPage = mock.loadEarlier;
+          if (source === "mock client") {
+            vi.spyOn(mock, "loadEarlier").mockImplementation(
+              async (...args) => {
+                await deliverPage.promise;
+                await mockPage(...args);
+              },
+            );
+            return mock;
+          }
+          const signal = new AbortController();
+          let unsubscribe: (() => void) | undefined;
           desktopOpen.mockImplementation(async (command, args) => {
-            if (command === "chat_close") return;
+            if (command === "chat_close") {
+              unsubscribe?.();
+              return;
+            }
+            if (command === "chat_earlier") {
+              await deliverPage.promise;
+              return mockPage(
+                String(args?.chatId),
+                Number(args?.before),
+                signal.signal,
+              );
+            }
             if (command !== "chat_open")
               throw new Error(`Unexpected ${command}`);
-            const snapshot = await mock.openChat(
-              String(args?.chatId),
-              undefined,
-              typeof args?.historyStart === "number"
-                ? {
-                    start: args.historyStart,
-                    loadEarlier: args.loadEarlier === true,
-                  }
-                : undefined,
+            const id = String(args?.chatId);
+            const snapshot = await mock.openChat(id, signal.signal);
+            const changes = args?.changes as Parameters<
+              typeof mock.subscribe
+            >[2];
+            unsubscribe = mock.subscribe(
+              id,
+              snapshot.cursor,
+              changes,
+              signal.signal,
             );
-            return { subscription: ++subscription, snapshot };
+            return { subscription: 1, snapshot };
           });
           const host = createHostChatClient({
             invoke: desktopOpen,
@@ -304,6 +366,7 @@ test.each(["mock client", "desktop client"])(
           return {
             ...mock,
             openChat: host.openChat,
+            loadEarlier: host.loadEarlier,
             subscribe: host.subscribe,
           };
         },
@@ -342,16 +405,37 @@ test.each(["mock client", "desktop client"])(
     expect(visible.closest(".chat-note")!.getBoundingClientRect().top).toBe(16);
 
     expect(approachTop()).toBe(1);
+    act(() => {
+      for (let index = 0; index < 200; index++)
+        client.push("split-turn", {
+          id: `new-step-${index}`,
+          at,
+          kind: "steps",
+          steps: [{ kind: "run", target: "npm test" }],
+          turn_id: "long-turn",
+        });
+      client.push("split-turn", note("new-200", "Live update 200"));
+    });
+    expect(await conversation().findByText("Live update 200")).toBeTruthy();
+    expect(conversation().queryByText("Earlier part of the turn")).toBeNull();
+    await act(async () => deliverPage.resolve());
     await conversation().findByText("Earlier part of the turn");
+    expect(conversation().getAllByText("Visible note")).toHaveLength(1);
+    expect(conversation().getAllByText("Live update 200")).toHaveLength(1);
     const rebuilt = conversation()
       .getByText("Visible note")
       .closest(".chat-note")!;
     expect(rebuilt.getBoundingClientRect().top).toBe(16);
-    if (source === "desktop client")
-      expect(desktopOpen).toHaveBeenCalledWith(
-        "chat_open",
-        expect.objectContaining({ historyStart: 2, loadEarlier: true }),
-      );
+    if (source === "desktop client") {
+      expect(desktopOpen).toHaveBeenCalledWith("chat_earlier", {
+        chatId: "split-turn",
+        before: 2,
+        subscription: 1,
+      });
+      expect(
+        desktopOpen.mock.calls.filter(([name]) => name === "chat_open"),
+      ).toHaveLength(1);
+    }
   },
 );
 
@@ -372,12 +456,13 @@ test("a failed history load pauses automatic paging even if the feed reconnects"
       ),
     ]),
   );
-  const page = deferred<ChatSnapshot>();
-  const openChat = vi
-    .spyOn(client, "openChat")
+  const page = deferred<void>();
+  const openChat = vi.spyOn(client, "openChat");
+  const loadEarlier = vi
+    .spyOn(client, "loadEarlier")
     .mockReturnValueOnce(page.promise);
   expect(approachTop()).toBe(1);
-  const loadingSignal = openChat.mock.calls[0]?.[1];
+  const loadingSignal = loadEarlier.mock.calls[0]?.[2];
 
   act(() => client.push("c1", message("live", "An update while loading")));
   expect(conversation().getByText("An update while loading")).toBeTruthy();
@@ -388,17 +473,17 @@ test("a failed history load pauses automatic paging even if the feed reconnects"
     client.push("c1", message("next", "An update after the gap"));
   });
   expect(openChat).toHaveBeenCalledTimes(1);
-
-  await act(async () => page.reject(new Error("History load failed")));
   expect(
     await conversation().findByText("An update missed by the feed"),
   ).toBeTruthy();
+
+  await act(async () => page.reject(new Error("History load failed")));
   expect(conversation().getByText("Recent message 0")).toBeTruthy();
   expect(loadingSignal?.aborted).toBe(true);
-  expect(openChat.mock.calls[1]?.[1]).not.toBe(loadingSignal);
+  expect(openChat.mock.calls[0]?.[1]).not.toBe(loadingSignal);
 
   expect(approachTop()).toBe(0);
-  expect(openChat).toHaveBeenCalledTimes(2);
+  expect(openChat).toHaveBeenCalledTimes(1);
   fireEvent.click(button("Retry"));
   expect(await conversation().findByText("An older reply")).toBeTruthy();
   expect(document.activeElement).toBe(document.querySelector(".chat-scroll"));
@@ -421,9 +506,9 @@ test("an idle Chat sends what was typed and shows the turn as working, not done"
   await waitFor(() =>
     expect(composer("Queue for Codex")).toHaveProperty("value", ""),
   );
-  // A turn runs: Stop sits beside the button, which now reads Steer.
+  // A turn runs and the box is empty: named Stop takes Queue's place.
   expect(button("Stop").getAttribute("aria-keyshortcuts")).toBe("Escape");
-  expect(button("Queue")).toHaveProperty("disabled", true);
+  noButton("Queue");
   noButton("Send");
 });
 
@@ -453,8 +538,9 @@ test("while a turn runs, Enter queues, Cmd+Enter steers, and the caret holds bot
   expect(await screen.findByText("use Redis")).toBeTruthy();
   expect(within(queue).queryByText("use Redis")).toBeNull();
 
-  // With nothing typed there is nothing to send another way.
-  expect(button("More ways to send")).toHaveProperty("disabled", true);
+  // With nothing typed, Stop replaces Queue and there is no caret menu.
+  noButton("More ways to send");
+  noButton("Queue");
   type("and the reset link", "Queue for Codex");
   openMenu("More ways to send");
   const menu = await screen.findByRole("menu");
@@ -665,8 +751,9 @@ test("Stop waits while stopping and is the retry once the stop is not confirmed"
       problem: { kind: "stop_unconfirmed" },
     }),
   );
-  expect(await screen.findByText("Stop not confirmed")).toBeTruthy();
-  expect(screen.getByText("Codex may still be running.")).toBeTruthy();
+  expect(
+    await screen.findByText(/may still be running and changing files/),
+  ).toBeTruthy();
   noButton("Check again");
   expect(button("Stop")).toHaveProperty("disabled", false);
 });
@@ -688,15 +775,21 @@ test("Stop retries a pending harness shutdown after the Chat goes idle", async (
       can_retry_stop: true,
     }),
   );
-  expect(await screen.findByText("Stop not confirmed")).toBeTruthy();
+  expect(
+    await screen.findByText(/may still be running and changing files/),
+  ).toBeTruthy();
   expect(working()).toBeUndefined();
+  expect(button("Stop again")).toBeTruthy();
   fireEvent.click(button("Stop"));
   expect(stop).toHaveBeenCalledWith("c1");
   await waitFor(() => noButton("Stop"));
 
   act(() => client.patch("c1", { problem: { kind: "stop_unconfirmed" } }));
-  expect(await screen.findByText("Stop not confirmed")).toBeTruthy();
+  expect(
+    await screen.findByText(/may still be running and changing files/),
+  ).toBeTruthy();
   noButton("Stop");
+  noButton("Stop again");
 });
 
 test("Send now sends one queued message and keeps the other held for editing", async () => {
@@ -757,7 +850,8 @@ test("editing a queued message appends its text and saved files to the current d
   );
   fireEvent.keyDown(box(), { key: "Enter" });
   const queue = await screen.findByRole("list", { name: "Queued messages" });
-  expect(within(queue).getByText("Queued text · notes.txt")).toBeTruthy();
+  expect(within(queue).getByText("Queued text")).toBeTruthy();
+  expect(within(queue).getByRole("img", { name: "1 file" })).toBeTruthy();
   const queuedId = (await client.openChat("c1")).chat.queue[0]?.id;
   type("Existing draft", "Queue for Codex");
   fireEvent.change(screen.getByLabelText("Choose files to attach"), {
@@ -1105,7 +1199,8 @@ test("a saved queue edit reopens and a lost Remove reply leaves its draft usable
   });
   const queue = await screen.findByRole("list", { name: "Queued messages" });
   expect(within(queue).getByText("Editing")).toBeTruthy();
-  expect(within(queue).getByText("Original text · notes.txt")).toBeTruthy();
+  expect(within(queue).getByText("Original text")).toBeTruthy();
+  expect(within(queue).getByRole("img", { name: "1 file" })).toBeTruthy();
   expect(within(queue).queryByRole("button", { name: "Send now" })).toBeNull();
   expect(composer()).toHaveProperty("value", "");
   fireEvent.click(
@@ -1482,7 +1577,8 @@ test("New Chat can disable worktree creation after branch refresh fails", async 
 
 test("an edited New Chat uses current harness picks after reopening the draft", async () => {
   const client = await open(one({ id: "c1", title: "Limiter" }));
-  const harness = (await client.harnesses()).find((item) => item.usable);
+  const allHarnesses = await client.harnesses();
+  const harness = allHarnesses.find((item) => item.usable);
   if (!harness) throw new Error("Missing a usable harness.");
   const initialOptions = client.harnessOptions;
   const { models } = await initialOptions(harness.id);
@@ -1513,6 +1609,15 @@ test("an edited New Chat uses current harness picks after reopening the draft", 
   expect(create.mock.calls[0]?.[0].model).toBe(firstModel.id);
 
   modelChanged = true;
+  client.setHarnesses(
+    allHarnesses.map((item) => ({
+      id: item.id,
+      name: item.name,
+      status: item.status,
+      version:
+        item.id === harness.id ? "2.0.0-updated" : (item.version ?? null),
+    })),
+  );
   fireEvent.click(button(/^Limiter/));
   await screen.findByRole("heading", { name: "Limiter" });
   fireEvent.click(button("New Chat"));
@@ -1534,12 +1639,11 @@ test.each(["unchanged", "model changed", "harness changed"])(
     client.setHarnesses([{ id: "codex", name: "Codex", status: "ready" }]);
     const probe = vi.spyOn(client, "harnesses");
     const initialOptions = client.harnessOptions;
-    let finishOptions!: () => void;
-    const loading = new Promise<void>((resolve) => {
-      finishOptions = resolve;
-    });
+    const failOptions = { current: true };
     vi.spyOn(client, "harnessOptions").mockImplementation(async (harness) => {
-      await loading;
+      if (failOptions.current) {
+        throw new Error("Options unavailable");
+      }
       return initialOptions(harness);
     });
     const save = client.createChat;
@@ -1569,20 +1673,18 @@ test.each(["unchanged", "model changed", "harness changed"])(
       { id: "claude-code", name: "Claude Code", status: "ready" },
       { id: "codex", name: "Codex", status: "ready" },
     ]);
+    failOptions.current = false;
     const previousProbes = probe.mock.calls.length;
     fireEvent.click(button("New Chat"));
     await waitFor(() =>
       expect(probe.mock.calls.length).toBeGreaterThan(previousProbes),
     );
-    await act(async () => finishOptions());
     const modelPicker = await screen.findByRole("button", {
       name: "Codex, model GPT-5.5 Codex, effort Medium",
     });
     if (choice === "model changed") {
       fireEvent.click(modelPicker);
-      fireEvent.click(
-        await screen.findByRole("radio", { name: /Broad world knowledge/ }),
-      );
+      fireEvent.click(await screen.findByRole("radio", { name: "GPT-5.5" }));
     } else if (choice === "harness changed") {
       fireEvent.click(modelPicker);
       fireEvent.click(await screen.findByRole("tab", { name: "Claude Code" }));
@@ -1602,6 +1704,80 @@ test.each(["unchanged", "model changed", "harness changed"])(
     }
   },
 );
+
+test("New Chat blocks Start Chat while harnessOptions is pending", async () => {
+  localStorage.clear();
+  const client = await open([]);
+  client.setHarnesses([{ id: "codex", name: "Codex", status: "ready" }]);
+  const initialOptions = client.harnessOptions;
+  let resolveOptions!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    resolveOptions = resolve;
+  });
+  const optionsSpy = vi
+    .spyOn(client, "harnessOptions")
+    .mockImplementation(async (harness) => {
+      await gate;
+      return initialOptions(harness);
+    });
+  const create = vi.spyOn(client, "createChat");
+
+  fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+  await waitFor(() =>
+    expect(optionsSpy).toHaveBeenCalledWith("codex", undefined),
+  );
+  type("Wait for options", "Describe a task or ask a question");
+  expect((button("Start Chat") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(button("Start Chat"));
+  expect(create).not.toHaveBeenCalled();
+
+  await act(async () => resolveOptions());
+  await waitFor(() =>
+    expect((button("Start Chat") as HTMLButtonElement).disabled).toBe(false),
+  );
+  fireEvent.click(button("Start Chat"));
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+  expect(create.mock.calls[0]?.[0].model).toBe("gpt-5.5-codex");
+});
+
+test("Refresh models in New Chat retries failed harnessOptions even when path and version are unchanged", async () => {
+  localStorage.clear();
+  const client = await open([]);
+  client.setHarnesses([
+    {
+      id: "codex",
+      name: "Codex",
+      status: "sign_in_unknown",
+      path: "/usr/local/bin/codex",
+      version: "0.177.4",
+    },
+  ]);
+  let failOptions = true;
+  const initialOptions = client.harnessOptions;
+  const optionsSpy = vi
+    .spyOn(client, "harnessOptions")
+    .mockImplementation(async (harness) => {
+      if (failOptions) throw new Error("Temporary failure");
+      return initialOptions(harness);
+    });
+
+  fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+  await waitFor(() => expect(optionsSpy).toHaveBeenCalled());
+  const before = optionsSpy.mock.calls.length;
+  failOptions = false;
+  fireEvent.click(await screen.findByRole("button", { name: /^Codex/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Refresh models" }),
+  );
+  await waitFor(() =>
+    expect(optionsSpy.mock.calls.length).toBeGreaterThan(before),
+  );
+  expect(
+    await screen.findByRole("button", {
+      name: /Codex, model GPT-5\.5 Codex/,
+    }),
+  ).toBeTruthy();
+});
 
 test.each(["another Chat", "narrow list"])(
   "a late New Chat success leaves the current pane alone (%s)",
@@ -1795,10 +1971,14 @@ test("an approval's reason sets its `code spans` in mono, without the backticks"
   );
 });
 
-test("a pending approval shows its command below the reason in the dock", async () => {
+test("a pending approval shows its command and working folder below the reason in the dock", async () => {
   await open(
     one({ id: "c1", title: "Limiter", activity: "waiting" }, [
-      { ...approval, reason: "Allow installing the PagerDuty client?" },
+      {
+        ...approval,
+        reason: "Allow installing the PagerDuty client?",
+        folder: "/workspace/payment-retries/checks",
+      },
     ]),
   );
   const request = screen.getByRole("group", {
@@ -1806,6 +1986,9 @@ test("a pending approval shows its command below the reason in the dock", async 
   });
   const command = within(request).getByText("npm install @pagerduty/pdjs");
   expect(command.closest("pre")).toBeTruthy();
+  expect(
+    within(request).getByText("Working folder").parentElement?.textContent,
+  ).toContain("/workspace/payment-retries/checks");
   expect(
     within(request).getByRole("heading", {
       name: "Codex wants to run",
@@ -2014,7 +2197,7 @@ test("an approval preserves option focus order, numbered shortcuts, and retry", 
   const guidance = await screen.findByLabelText(
     "Tell Codex what to do instead",
   );
-  expect(document.activeElement).toBe(guidance);
+  await waitFor(() => expect(document.activeElement).toBe(guidance));
 });
 
 test.each(["answered", "expired"] as const)(
@@ -2145,6 +2328,29 @@ test("a question takes an option by key inside the request, or a typed answer", 
   ).toBeTruthy();
   const { items } = await client.openChat("c1");
   expect(items.filter((item) => item.kind === "user")).toEqual([]);
+});
+
+test("the message box leaves a question alone while another card shows", async () => {
+  const client = await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [
+      {
+        id: "a-1",
+        at,
+        kind: "request",
+        request: "approval",
+        title: "Codex wants to run a command",
+        options: [{ id: "allow", label: "Allow once" }],
+        free_text: false,
+        state: "pending",
+      },
+      question,
+    ]),
+  );
+  const answer = vi.spyOn(client, "answer");
+  expect(screen.queryByLabelText("Answer, or pick above")).toBeNull();
+  fireEvent.click(button("Next request"));
+  expect(await screen.findByLabelText("Answer, or pick above")).toBeTruthy();
+  expect(answer).not.toHaveBeenCalled();
 });
 
 test.each([false, true])(
@@ -2476,6 +2682,7 @@ test("an independent answer survives removing the last file and navigating durin
     await screen.findByRole("heading", { name: "Other" });
     fireEvent.click(button(/^Limiter/));
     await screen.findByRole("heading", { name: "Limiter" });
+    await screen.findByRole("textbox", { name: "Answer" });
   };
   fireEvent.change(screen.getByLabelText("Choose files to attach"), {
     target: {
@@ -2672,7 +2879,13 @@ test("failures say exactly what stopped the Chat and how to recover", async () =
     ),
   );
   const notice = screen.getByRole("alert");
+  expect(
+    notice.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
+  ).not.toBeNull();
   expect(notice.textContent).toContain("Codex reached your usage limit");
+  expect(notice.querySelector(".chat-request-age")?.textContent).toBe(
+    "Resets on Nov 12 at 3:00 PM",
+  );
   expect(notice.textContent).toContain(
     "It resets on Nov 12 at 3:00 PM. The last turn stopped there; your work so far is kept.",
   );
@@ -2688,7 +2901,7 @@ test("failures say exactly what stopped the Chat and how to recover", async () =
     within(screen.getByRole("list", { name: "Chats" })).getByRole("button", {
       name: /^Limiter/,
     }).textContent,
-  ).toContain("Failed\u00a0· Codex reached your usage limit");
+  ).toContain("Usage limit reached");
 
   act(() =>
     client.patch("c1", {
@@ -2700,11 +2913,15 @@ test("failures say exactly what stopped the Chat and how to recover", async () =
     }),
   );
   const sandbox = await screen.findByText("Codex can't run commands here");
-  expect(sandbox.closest("[data-tone]")?.getAttribute("data-tone")).toBe(
-    "error",
-  );
+  const sandboxAlert = sandbox.closest("[data-tone]");
+  expect(sandboxAlert?.getAttribute("data-tone")).toBe("error");
+  expect(
+    sandboxAlert?.querySelector(
+      '[data-slot="status-dot"][data-tone="attention"]',
+    ),
+  ).not.toBeNull();
   // #387 M18: the harness's message ends as a sentence before ticketd's.
-  expect(sandbox.parentElement?.textContent).toContain(
+  expect(sandboxAlert?.textContent).toContain(
     "setup refresh had errors. ticketd won't lower its permissions",
   );
   expect(button(/Sandbox help/)).toBeTruthy();
@@ -2715,8 +2932,9 @@ test("failures say exactly what stopped the Chat and how to recover", async () =
     }),
   );
   expect(
-    (await screen.findByText("Codex stopped with an error")).parentElement
-      ?.textContent,
+    (await screen.findByText("Codex stopped with an error")).closest(
+      '[data-slot="alert"]',
+    )?.textContent,
   ).toContain(
     "The process exited with code 1. What it finished before that is kept; the turn is not complete.",
   );
@@ -2748,10 +2966,16 @@ test.each(["Checkout", "Choose a folder…"])(
     );
     expect(screen.getAllByText("Drafted the copy.").length).toBeGreaterThan(0);
     expect(screen.queryByLabelText("Message Codex")).toBeNull();
-    // The FolderX icon says missing; the accessible name says it in words.
-    expect(button("Folder reset-email, missing").textContent).toBe(
-      "reset-email",
-    );
+    // Missing folder shows in Details > Context with Missing metadata.
+    fireEvent.click(button(/^Details/));
+    const details = await screen.findByRole("complementary", {
+      name: "Chat details",
+    });
+    expect(
+      within(details).getByRole("button", {
+        name: "reset-email, Missing, copy path",
+      }),
+    ).toBeTruthy();
     // The path reads like the folder popover's: one line, not a code block.
     const notice = screen.getByRole("alert");
     expect(notice.querySelector('[data-slot="path-text"]')?.textContent).toBe(
@@ -2781,7 +3005,11 @@ test.each(["Checkout", "Choose a folder…"])(
     fireEvent.click(replacement);
     expect(browse).toHaveBeenCalledTimes(choice === "Checkout" ? 0 : 1);
     expect(await screen.findByLabelText("Message Codex")).toBeTruthy();
-    expect(button("Folder emails").textContent).toBe("emails");
+    expect(
+      within(details).getByRole("button", {
+        name: "emails, Local, copy path",
+      }),
+    ).toBeTruthy();
   },
 );
 
@@ -2863,7 +3091,7 @@ test("a fresh session preserves focus moved elsewhere while recovery is pending"
   vi.spyOn(client, "resume").mockReturnValueOnce(pendingResume);
   act(() => button("Start fresh").focus());
   await user.keyboard("{Enter}");
-  const other = button("Expand Chat");
+  const other = button("Chat actions");
   act(() => other.focus());
 
   await act(() => publishFreshSession("c1", { kind: "none" }));
@@ -3131,9 +3359,7 @@ test.each(["Chat actions", "Actions for Limiter"])(
       one({ id: "kept", title: "Limiter", activity: "working" }),
     );
     openMenu(opener);
-    fireEvent.click(
-      await screen.findByRole("menuitem", { name: "Rename Chat…" }),
-    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
 
     const dialog = within(
       await screen.findByRole("dialog", { name: "Rename Chat" }),
@@ -3174,9 +3400,7 @@ test("saving the displayed Chat title still sends a rename", async () => {
   const client = await open(one({ id: "kept", title: "Limiter" }));
   const rename = vi.spyOn(client, "rename");
   openMenu("Chat actions");
-  fireEvent.click(
-    await screen.findByRole("menuitem", { name: "Rename Chat…" }),
-  );
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
 
   const dialog = await screen.findByRole("dialog", { name: "Rename Chat" });
   fireEvent.click(within(dialog).getByRole("button", { name: "Save name" }));
@@ -3221,7 +3445,9 @@ test("archive keeps the work running; trash stops it and restore re-runs nothing
   }
   expect(trashItem.getAttribute("data-variant")).toBe("destructive");
   fireEvent.click(trashItem);
-  expect(await screen.findByText(/^In Trash\. It was stopped/)).toBeTruthy();
+  expect(
+    await screen.findByText(/^In Trash\. History, queued messages/),
+  ).toBeTruthy();
   expect(screen.queryByLabelText("Message Codex")).toBeNull();
   expect(screen.queryByRole("group", { name: "Linked records" })).toBeNull();
   fireEvent.click(button("Restore"));
@@ -3279,6 +3505,11 @@ const demoTicket = {
 };
 
 test("a linked ticket whose title is the Chat's title shows its reference alone", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(max-width: 560px)",
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
   await open(
     one({
       id: "c1",
@@ -3286,21 +3517,21 @@ test("a linked ticket whose title is the Chat's title shows its reference alone"
       links: [demoTicket],
     }),
   );
-  fireEvent.click(button(/^T-12/));
-  const popover = await screen.findByRole("dialog", { name: "Chat context" });
-  const linked = within(
-    within(popover).getByRole("group", { name: "Linked records" }),
-  );
-  const chip = linked.getByRole("button", { name: /^Open T-12/ });
+  const chip = within(
+    screen.getByRole("group", { name: "Linked records" }),
+  ).getByRole("button", { name: /^Open T-12/ });
   expect(chip.textContent).toBe("T-12");
 });
 
 test("a linked ticket with another title keeps its title on the chip", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(max-width: 560px)",
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
   await open(one({ id: "c1", title: "Limiter", links: [demoTicket] }));
-  fireEvent.click(button(/^T-12/));
-  const popover = await screen.findByRole("dialog", { name: "Chat context" });
   const chip = within(
-    within(popover).getByRole("group", { name: "Linked records" }),
+    screen.getByRole("group", { name: "Linked records" }),
   ).getByRole("button", { name: /^Open T-12/ });
   expect(chip.textContent).toBe("T-12Design the attachment review");
 });
@@ -3336,6 +3567,50 @@ test("the header says the full title in a tooltip only while the title is cut", 
   const tip = await screen.findByRole("tooltip");
   expect(tip.textContent).toBe(title);
 });
+
+test.each(["right-click", "Shift+F10"])(
+  "%s on a Chat row opens its shared actions without switching Chats",
+  async (how) => {
+    await open([
+      { chat: chatState({ id: "c1", title: "Alert on-call" }) },
+      {
+        chat: chatState({ id: "c2", title: "Limiter", unseen: true }),
+        items: [reply("r1", "All **done**")],
+      },
+    ]);
+    const rows = within(screen.getByRole("list", { name: "Chats" }));
+    const alert = rows.getByRole("button", { name: /^Alert on-call/ });
+    const before = rows.queryAllByRole("button", { current: "true" }).length;
+    const limiter = rows.getByRole("button", { name: /^Limiter/ });
+    if (how === "right-click") fireEvent.contextMenu(limiter);
+    else {
+      limiter.focus();
+      fireEvent.keyDown(limiter, { key: "F10", shiftKey: true });
+    }
+    const menu = await screen.findByRole("menu", {
+      name: "Actions for Limiter",
+    });
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual([
+      "Open↵",
+      "Mark as read",
+      "Mute notifications",
+      "Pin Chat",
+      "Rename…",
+      "Link a record…",
+      "Archive",
+      "Move to Trash",
+    ]);
+    expect(limiter.getAttribute("data-ctx-target")).toBe("row");
+    expect(rows.queryAllByRole("button", { current: "true" }).length).toBe(
+      before,
+    );
+    expect(alert).toBeTruthy();
+  },
+);
 
 test("a row's actions mark it unread or read and mute it, and say a refusal", async () => {
   const client = await open([
@@ -3576,13 +3851,13 @@ test("Antigravity's native quota diagnostic is shown once with both failure stat
     ),
   );
 
-  const notice = screen.getByRole("alert");
+  const notice = await screen.findByRole("alert");
   const pane = notice.closest(".chat-body");
   expect(pane?.textContent?.split(diagnostic.trim())).toHaveLength(2);
   expect(conversation().getByText(diagnostic.trim())).toBeTruthy();
   expect(
     conversation().getByText(
-      "This turn failed. What it finished before that is kept.",
+      "Stopped at your usage limit. Edits already made are kept.",
     ),
   ).toBeTruthy();
   expect(notice.textContent).toContain("Antigravity reached your usage limit");
@@ -3591,6 +3866,35 @@ test("Antigravity's native quota diagnostic is shown once with both failure stat
   act(() => client.patch("c1", { activity: "idle", problem: null }));
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   expect(pane?.textContent?.split(diagnostic.trim())).toHaveLength(2);
+});
+
+test("a quota refusal keeps the draft and lets a saved Chat recheck", async () => {
+  const client = await open(one({ id: "c1", title: "Quota refusal" }));
+  const checkAgain = vi
+    .spyOn(client, "checkAgain")
+    .mockResolvedValue(undefined);
+  const send = vi.spyOn(client, "send").mockImplementationOnce(async () => {
+    client.patch("c1", {
+      problem: {
+        kind: "usage_limit",
+        past: true,
+        message: "The account refused the message",
+      },
+    });
+    throw new ChatError("failed", "The account refused the message");
+  });
+  type("Keep this message ready to send.");
+  fireEvent.keyDown(composer(), { key: "Enter" });
+  await waitFor(() => expect(send).toHaveBeenCalledOnce());
+  const recheck = await screen.findByRole("button", { name: "Check again" });
+  expect((composer() as HTMLTextAreaElement).value).toBe(
+    "Keep this message ready to send.",
+  );
+  fireEvent.click(recheck);
+  await waitFor(() => expect(checkAgain).toHaveBeenCalledWith("c1"));
+  expect((composer() as HTMLTextAreaElement).value).toBe(
+    "Keep this message ready to send.",
+  );
 });
 
 test.each([
@@ -3638,6 +3942,115 @@ test.each([
     );
   },
 );
+
+test("usage limit waiting card lets you opt in to continue once, hides Continue when missing or past, and collapses to Cancel line", async () => {
+  const fixedNow = new Date(2026, 11, 25, 18, 0).getTime();
+  const sameDay = new Date(2026, 11, 25, 19, 31).getTime() / 1000;
+  const nextDay = new Date(2026, 11, 26, 10, 15).getTime() / 1000;
+  const past = new Date(2026, 11, 25, 17, 0).getTime() / 1000;
+  const sameClock = new Date(sameDay * 1000).toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  const nextDayStr = new Date(nextDay * 1000).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+  });
+  const nextClock = new Date(nextDay * 1000).toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  const dateSpy = vi.spyOn(Date, "now").mockReturnValue(fixedNow);
+  try {
+    const client = await open(
+      one(
+        {
+          id: "c-limit",
+          title: "Rate limit chat",
+          harness: { id: "codex", name: "Codex" },
+          activity: "failed",
+          problem: {
+            kind: "usage_limit",
+            past: true,
+            resets_at: sameDay,
+          },
+        },
+        [youSaid],
+      ),
+    );
+    const schedule = vi.spyOn(client, "scheduleContinue");
+    const cancel = vi.spyOn(client, "cancelContinue");
+
+    const card = await screen.findByRole("alert");
+    expect(card.textContent).toContain("Codex reached your usage limit");
+    expect(card.textContent).toContain(`Resets at ${sameClock}`);
+    // Fact appears once on the card, in WaitingCardHead's right-aligned time slot.
+    expect(card.querySelector(".chat-request-age")?.textContent).toBe(
+      `Resets at ${sameClock}`,
+    );
+    expect(
+      card.querySelector('[data-slot="alert-description"]')?.textContent,
+    ).not.toContain("Resets ");
+    expect(card.textContent?.split(`Resets at ${sameClock}`)).toHaveLength(2);
+    const buttons = within(card).getAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      "Check again",
+      `Continue at ${sameClock}`,
+    ]);
+
+    fireEvent.click(buttons[1]!);
+    await waitFor(() =>
+      expect(schedule).toHaveBeenCalledWith(
+        "c-limit",
+        new Date(sameDay * 1000).toISOString(),
+      ),
+    );
+    const scheduledText = await screen.findByText(
+      (_, node) =>
+        node?.tagName === "SPAN" &&
+        node.textContent ===
+          `Continues at ${sameClock}. If ticketd is closed then, it continues when ticketd next starts.`,
+    );
+    const scheduled = scheduledText.closest('[role="status"]') as HTMLElement;
+    expect(scheduled).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    fireEvent.click(within(scheduled).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith("c-limit"));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+
+    // Another day includes the date on the button.
+    act(() =>
+      client.patch("c-limit", {
+        problem: { kind: "usage_limit", past: true, resets_at: nextDay },
+      }),
+    );
+    expect(
+      await screen.findByRole("button", {
+        name: `Continue on ${nextDayStr} at ${nextClock}`,
+      }),
+    ).toBeTruthy();
+
+    // Past or missing reset time shows only Check again.
+    act(() =>
+      client.patch("c-limit", {
+        problem: { kind: "usage_limit", past: true, resets_at: past },
+      }),
+    );
+    expect(screen.queryByRole("button", { name: /^Continue/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
+
+    act(() =>
+      client.patch("c-limit", {
+        problem: { kind: "usage_limit", past: true, resets_at: null },
+      }),
+    );
+    expect(screen.queryByRole("button", { name: /^Continue/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
+  } finally {
+    dateSpy.mockRestore();
+  }
+});
 
 const failedRun: Step = {
   kind: "run",
@@ -3743,13 +4156,14 @@ test("a turn whose only work started background tasks keeps its work line, with 
       inTurn(reply("r1", "Started.")),
     ]),
   );
-  expect(button("Worked for 2m 13s").getAttribute("aria-expanded")).toBe(
-    "false",
-  );
-  expect(button(/^Background task, completed/)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /^Ran 1 command/ })).toBeNull();
+  const summary = button("Codex · Worked for 2m 13s · 1 step");
+  expect(summary.getAttribute("aria-expanded")).toBe("false");
+  // Finished background tasks fold inside the turn summary line (T-UB956).
+  expect(
+    screen.queryByRole("button", { name: /^Background task, completed/ }),
+  ).toBeNull();
   // Opened, the Step still shows as itself, not behind a "Ran 1 command" row.
-  fireEvent.click(button("Worked for 2m 13s"));
+  fireEvent.click(summary);
   expect(button(/^Background task, completed/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^Ran 1 command/ })).toBeNull();
 });
@@ -3795,7 +4209,9 @@ test("a finished turn shows its start once, on the work line, with the exact tim
   const time = document.querySelector<HTMLElement>(".chat-turn-time")!;
   expect(time.textContent).toMatch(/^Nov\s+10$/);
   // The time is not part of the fold button's name: that stays the work line's words.
-  expect(button("Worked for 2m 13s").textContent).not.toMatch(/Nov/);
+  expect(button("Codex · Worked for 2m 13s · 1 step").textContent).not.toMatch(
+    /Nov/,
+  );
   fireEvent.pointerMove(time);
   expect((await screen.findByRole("tooltip")).textContent).toMatch(
     /^Started Nov 10(, 2026)?, .+ · Ended .+$/,
@@ -3824,8 +4240,13 @@ test("Copy and Save as Document belong to a turn's final response, not its progr
   const count = () =>
     names.map((name) => screen.queryAllByRole("button", { name }).length);
   expect(count()).toEqual([1, 1]);
+  // The harness name shows once on the summary line, not duplicated above the answer.
+  expect(
+    conversation().getByText("Codex", { selector: ".chat-turn-author" }),
+  ).toBeTruthy();
+  expect(document.querySelector(".chat-reply-author")).toBeNull();
   // Opening the work shows the progress note, and it still has no actions.
-  fireEvent.click(button("Worked for 2m 13s"));
+  fireEvent.click(button("Codex · Worked for 2m 13s · 1 step"));
   expect(conversation().getByText("Reading the limiter first.")).toBeTruthy();
   expect(count()).toEqual([1, 1]);
   // The actions sit at the end of the turn, below everything it shows.
@@ -3833,6 +4254,76 @@ test("Copy and Save as Document belong to a turn's final response, not its progr
   expect(copy.textContent?.trim()).toBe("Copy");
   const unit = copy.closest(".chat-turn-unit")!;
   expect(unit.lastElementChild?.contains(copy)).toBe(true);
+});
+
+test("right-clicking a response offers Copy response, Save as Document and Add to chat; Add to chat has no key without a selection", async () => {
+  await open(
+    one({ id: "c1", title: "Limiter" }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:02:13Z"),
+      inTurn(reply("r2", "The limiter is in.")),
+    ]),
+  );
+  clearQuotes("c1");
+  const response = document.querySelector<HTMLElement>(".chat-ai")!;
+  expect(response.dataset.chatSource).toBe("Chat response");
+  fireEvent.contextMenu(response);
+  const menu = screen.getByRole("menu", { name: "Response actions" });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent?.trim()),
+  ).toEqual(["Copy response", "Save as Document", "Add to chat"]);
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Add to chat" }));
+  expect(quoteDraft("c1").map((quote) => quote.text)).toEqual([
+    "The limiter is in.",
+  ]);
+  clearQuotes("c1");
+});
+
+test("right-clicking a selection in a response opens the selection menu, not the response menu", async () => {
+  await open(
+    one({ id: "c1", title: "Limiter" }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:02:13Z"),
+      inTurn(reply("r2", "The limiter is in.")),
+    ]),
+  );
+  const response = document.querySelector<HTMLElement>(".chat-ai")!;
+  const range = document.createRange();
+  range.selectNodeContents(response.querySelector("p")!);
+  document.getSelection()?.removeAllRanges();
+  document.getSelection()?.addRange(range);
+  fireEvent.contextMenu(response.querySelector("p")!);
+  const menu = await screen.findByRole("menu", { name: "Selection actions" });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent?.trim()),
+  ).toEqual([
+    expect.stringMatching(/^Copy/),
+    "Copy as Markdown quote",
+    expect.stringMatching(/^Add to chat/),
+    "Create ticket from selection…",
+  ]);
+  expect(screen.queryByRole("menu", { name: "Response actions" })).toBeNull();
+});
+
+test("right-clicking a code block leads with Copy code", async () => {
+  await open(
+    one({ id: "c1", title: "Limiter" }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:02:13Z"),
+      inTurn(reply("r2", "Run:\n\n```sh\nnpm test\n```")),
+    ]),
+  );
+  fireEvent.contextMenu(document.querySelector(".markdown-code-block pre")!);
+  const menu = screen.getByRole("menu", { name: "Response actions" });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent?.trim()),
+  ).toEqual(["Copy code", "Copy response", "Save as Document", "Add to chat"]);
 });
 
 test("a turn still running offers no reply actions", async () => {
@@ -3875,7 +4366,7 @@ test("a finished turn folds under one row, its final response outside, and opens
       inTurn(reply("r1", "The limiter is in.")),
     ]),
   );
-  const row = button("Worked for 2m 13s · 1 failed");
+  const row = button("Codex · Worked for 2m 13s · 2 steps");
   expect(row.getAttribute("aria-expanded")).toBe("false");
   // Result first: the answer is outside the fold, the work inside it.
   expect(conversation().getByText("The limiter is in.")).toBeTruthy();
@@ -3883,7 +4374,7 @@ test("a finished turn folds under one row, its final response outside, and opens
   fireEvent.click(row);
   expect(row.getAttribute("aria-expanded")).toBe("true");
   const body = screen.getByRole("group", {
-    name: "Worked for 2m 13s · 1 failed",
+    name: "Codex · Worked for 2m 13s · 2 steps",
   });
   expect(row.getAttribute("aria-controls")).toBe(body.id);
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
@@ -3927,7 +4418,9 @@ test("a stopped turn folds too, with its stop marker below the response", async 
     ]),
     "Migrate",
   );
-  fireEvent.click(button("Stopped after 40s · 1 not finished"));
+  fireEvent.click(
+    button("Codex · Stopped after 40s · 1 not finished · 1 step"),
+  );
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
   expect(button("Run npm run test:all, Not finished")).toBeTruthy();
   expect(
@@ -3979,8 +4472,9 @@ test("a failure message without a full stop still ends its sentence", async () =
     }),
   );
   expect(
-    (await screen.findByText("Codex stopped with an error")).parentElement
-      ?.textContent,
+    (await screen.findByText("Codex stopped with an error")).closest(
+      '[data-slot="alert"]',
+    )?.textContent,
   ).toContain(
     "The Claude bridge did not answer open within 30 seconds. What it finished before that is kept;",
   );
@@ -4022,7 +4516,7 @@ test("while a turn runs its steps show as they start, and the working line only 
   noButton(/Worked/);
   const running = button("Running npm test");
   expect(running.textContent).toBe("Running npm test · 12s");
-  expect(running.querySelector(".chat-spin")).toBeTruthy();
+  expect(running.querySelector(".ui-spin")).toBeTruthy();
   expect(working()).toBeUndefined();
   act(() =>
     client.push(
@@ -4104,9 +4598,9 @@ test("what the agent changed in ticketd is a step row, verb first", async () => 
       }),
     ]),
   );
-  fireEvent.click(button("Worked for 30s"));
+  fireEvent.click(button("Codex · Worked for 30s"));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
-  const body = screen.getByRole("group", { name: "Worked for 30s" });
+  const body = screen.getByRole("group", { name: "Codex · Worked for 30s" });
   expect(body.textContent).toContain("Moved T-12 to In review");
   expect(body.textContent).toContain("Posted an update on T-12");
   expect(within(body).getAllByText("T-12")[0]?.dataset.slot).toBe("reference");
@@ -4215,7 +4709,9 @@ test("a finished turn's record changes are one receipt row under it, whose more 
     ]),
   );
   // Outside the folded turn: two sentences whose references open, then 1 more.
-  expect(screen.queryByRole("group", { name: "Worked for 30s" })).toBeNull();
+  expect(
+    screen.queryByRole("group", { name: "Codex · Worked for 30s" }),
+  ).toBeNull();
   expect(screen.getAllByRole("button", { name: "T-12" })).toHaveLength(2);
   expect(document.querySelector(".chat-records-items")?.textContent).toBe(
     "Moved T-12 to In review · Posted an update on T-12",
@@ -4224,7 +4720,7 @@ test("a finished turn's record changes are one receipt row under it, whose more 
   // The turn's fold opens directly at one level: no nested stretch row.
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
   expect(
-    screen.getByRole("group", { name: "Worked for 30s" }).textContent,
+    screen.getByRole("group", { name: "Codex · Worked for 30s" }).textContent,
   ).toContain("Created the Document Reset email copy");
 });
 
@@ -4245,14 +4741,14 @@ test("more keeps the turn's fold open with all record changes revealed when alre
       }),
     ]),
   );
-  fireEvent.click(button("Worked for 30s"));
+  fireEvent.click(button("Codex · Worked for 30s"));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
   expect(
-    screen.getByRole("group", { name: "Worked for 30s" }).textContent,
+    screen.getByRole("group", { name: "Codex · Worked for 30s" }).textContent,
   ).toContain("Created the Document Reset email copy");
   fireEvent.click(button("1 more"));
   expect(
-    screen.getByRole("group", { name: "Worked for 30s" }).textContent,
+    screen.getByRole("group", { name: "Codex · Worked for 30s" }).textContent,
   ).toContain("Created the Document Reset email copy");
 });
 
@@ -4296,9 +4792,9 @@ test("a ticket moved twice in a turn reads as the host's net move in the receipt
   // Two sentences: nothing more to open.
   expect(screen.queryByRole("button", { name: /more/ })).toBeNull();
   // The fold still lists each change as its own step row.
-  fireEvent.click(button(/^Worked for 30s/));
+  fireEvent.click(button(/Worked for 30s/));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
-  const fold = screen.getByRole("group", { name: "Worked for 30s" });
+  const fold = screen.getByRole("group", { name: "Codex · Worked for 30s" });
   expect(fold.textContent).toContain("Moved T-12 to In progress");
   expect(fold.textContent).toContain("Moved T-12 to In review");
 });
@@ -4385,7 +4881,7 @@ test("opening a row at the bottom keeps following; only scrolling up stops it", 
     ]),
   );
   const jump = document.querySelector<HTMLElement>(".chat-jump")!;
-  fireEvent.click(button("Worked for 2m 13s · 1 failed"));
+  fireEvent.click(button("Codex · Worked for 2m 13s · 1 step"));
   expect(jump.hasAttribute("inert")).toBe(true);
 });
 
@@ -4399,7 +4895,10 @@ test("what arrived while the Chat was not open is marked New, never your own mes
     const client = await open(
       one({ id: "c1", title: "Limiter" }, [youSaid, inTurn(reply("r1", "Hi"))]),
     );
-    fireEvent.click(button("Close Chat"));
+    openMenu("Chat actions");
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Close Chat" }),
+    );
     client.push("c1", { ...youSaid, id: "u2", text: "And the IPs?" });
     client.push("c1", reply("r2", "Done for IPs too."));
     fireEvent.click(await screen.findByRole("button", { name: /^Limiter/ }));
@@ -4479,11 +4978,11 @@ test("a response is saved as a Document only when asked", async () => {
   expect(client.savedDocuments).toEqual([]);
   fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
   // CH-33: said once in the pane's status line, never left above the composer.
-  expect(
-    await screen.findByText("Saved “Login rate limiter” to Documents"),
-  ).toBeTruthy();
+  const confirmation = await screen.findByText(
+    "Saved “Login rate limiter” to Documents",
+  );
   expect(client.savedDocuments).toEqual(["Login rate limiter"]);
-  expect(document.querySelector(".chat-dock .chat-fine")).toBeNull();
+  expect(confirmation.closest(".chat-dock")).toBeNull();
 });
 
 /** With no links there is no chip row: the Chat actions menu links one. */
@@ -4510,17 +5009,19 @@ test("the link picker can attach a Plan to an existing Chat and open it", async 
     { target: { value: "release check" } },
   );
   fireEvent.click(await screen.findByRole("option", { name: "Release check" }));
-  fireEvent.click(button(/^Release check/));
-  const popover = await screen.findByRole("dialog", { name: "Chat context" });
+  fireEvent.click(button(/^Details/));
+  const details = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
   fireEvent.click(
-    await within(popover).findByRole("button", {
+    await within(details).findByRole("button", {
       name: "Open the Plan Release check",
     }),
   );
   expect(openPlan).toHaveBeenCalledWith("plan1");
 });
 
-test("records are linked by title and unlinked from their chip", async () => {
+test("records are linked by title and unlinked from Details", async () => {
   await open(one({ id: "c1", title: "Limiter" }));
   expect(screen.queryByRole("group", { name: "Linked records" })).toBeNull();
   await linkFromMenu();
@@ -4531,38 +5032,53 @@ test("records are linked by title and unlinked from their chip", async () => {
     { target: { value: "wait" } },
   );
   fireEvent.click(await screen.findByRole("option", { name: /T-14/ }));
-  fireEvent.click(button(/^T-14/));
-  const popover = await screen.findByRole("dialog", { name: "Chat context" });
+  fireEvent.click(button(/^Details/));
+  const details = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
   const links = within(
-    await within(popover).findByRole("group", { name: "Linked records" }),
+    await within(details).findByRole("group", { name: "Linked records" }),
   );
-  expect(
-    await links.findByRole("button", {
-      name: "Open T-14 Show the remaining wait time",
-    }),
-  ).toBeTruthy();
-  fireEvent.click(
-    links.getByRole("button", {
-      name: "Remove the link to T-14 Show the remaining wait time",
-    }),
-  );
+  const row = await links.findByRole("button", {
+    name: "Open T-14 Show the remaining wait time",
+  });
+  fireEvent.contextMenu(row);
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove link" }));
   await waitFor(() =>
     expect(
-      within(popover).queryByRole("button", {
-        name: "Remove the link to T-14 Show the remaining wait time",
+      within(details).queryByRole("button", {
+        name: "Open T-14 Show the remaining wait time",
       }),
     ).toBeNull(),
   );
 });
 
-test("the context button carries no native title; its path is the shared tooltip", async () => {
-  await open(one({ id: "c1", title: "Limiter" }));
+const contextSample = {
+  used: 164_000,
+  window: 200_000,
+  categories: [],
+  at: Date.now(),
+};
+
+test("the context button carries no native title; its path is the shared tooltip", () => {
+  const client = createMockChatClient({});
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <StatusLineRegion>
+          <ChatContext chat={chatState({ id: "c1", title: "Limiter" })} />
+        </StatusLineRegion>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
   expect(button(/^Folder web-app/).hasAttribute("title")).toBe(false);
 });
 
 test("Check again shows only while the harness isn't ready, and a failed recheck says so", async () => {
-  const client = await open(one({ id: "c1", title: "Limiter" }));
-  fireEvent.click(button(/^Folder web-app/));
+  const client = await open(
+    one({ id: "c1", title: "Limiter", context: contextSample }),
+  );
+  fireEvent.click(button(/^Context window:/));
   let popover = await screen.findByRole("dialog", { name: "Chat context" });
   expect(await within(popover).findByText("Signed in")).toBeTruthy();
   expect(
@@ -4570,13 +5086,13 @@ test("Check again shows only while the harness isn't ready, and a failed recheck
   ).toBeNull();
   fireEvent.keyDown(popover, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  // Esc returns focus to the button that opened it.
-  expect(document.activeElement).toBe(button(/^Folder web-app/));
+  // Esc from the composer context counter returns focus to the message box.
+  expect(document.activeElement).toBe(composer());
 
   client.setHarnesses([
     { id: "codex", name: "Codex", status: "not_signed_in" },
   ]);
-  fireEvent.click(button(/^Folder web-app/));
+  fireEvent.click(button(/^Context window:/));
   popover = await screen.findByRole("dialog", { name: "Chat context" });
   expect(await within(popover).findByText("Not signed in")).toBeTruthy();
   client.harnesses = () => Promise.reject(new Error("probe failed"));
@@ -4585,12 +5101,61 @@ test("Check again shows only while the harness isn't ready, and a failed recheck
   expect(within(popover).queryByText("Not signed in")).toBeNull();
 });
 
+test("Chat context shows its named login when System login is signed out", async () => {
+  const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
+  await open(
+    one({
+      id: "c1",
+      title: "Work Chat",
+      codex_account: work,
+      context: contextSample,
+    }),
+    undefined,
+    {
+      wrapClient: (client) => ({
+        ...client,
+        harnesses: async () => [
+          {
+            id: "codex",
+            name: "Codex",
+            status: "not_signed_in",
+            usable: false,
+          },
+        ],
+        trackCodexAccounts: async (ids) =>
+          ids.map((id) => ({
+            account_id: id,
+            harness_id: "codex",
+            status: {
+              id: "codex",
+              name: "Codex",
+              status: "ready",
+              usable: true,
+            },
+          })),
+      }),
+    },
+  );
+  fireEvent.click(button(/^Context window:/));
+  const context = await screen.findByRole("dialog", { name: "Chat context" });
+  expect(await within(context).findByText("Signed in")).toBeTruthy();
+  expect(within(context).queryByText("Not signed in")).toBeNull();
+});
+
 test("a check that never answers reads as Couldn't check after a while", async () => {
-  const client = await open(one({ id: "c1", title: "Limiter" }));
-  client.harnesses = () => new Promise(() => {});
+  await open(
+    one({ id: "c1", title: "Limiter", context: contextSample }),
+    undefined,
+    {
+      wrapClient: (client) => ({
+        ...client,
+        harnesses: () => new Promise(() => {}),
+      }),
+    },
+  );
   vi.useFakeTimers();
   try {
-    fireEvent.click(button(/^Folder web-app/));
+    fireEvent.click(button(/^Context window:/));
     const popover = screen.getByRole("dialog", { name: "Chat context" });
     expect(within(popover).getByText("Checking…")).toBeTruthy();
     act(() => vi.advanceTimersByTime(8_000));
@@ -4603,11 +5168,41 @@ test("a check that never answers reads as Couldn't check after a while", async (
   }
 });
 
+test("each named account check times out if readiness stays unknown", async () => {
+  const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
+  await open(
+    one({
+      id: "c1",
+      title: "Work Chat",
+      codex_account: work,
+      context: contextSample,
+    }),
+    undefined,
+    {
+      wrapClient: (client) => ({
+        ...client,
+        trackCodexAccounts: async () => [],
+      }),
+    },
+  );
+  vi.useFakeTimers();
+  fireEvent.click(button(/^Context window:/));
+  const popover = within(screen.getByRole("dialog", { name: "Chat context" }));
+  act(() => vi.advanceTimersByTime(8_000));
+  fireEvent.click(popover.getByRole("button", { name: "Check again" }));
+  await act(async () => {});
+  expect(popover.getByText("Checking…")).toBeTruthy();
+  act(() => vi.advanceTimersByTime(8_000));
+  expect(popover.getByText("Couldn't check")).toBeTruthy();
+  expect(popover.getByRole("button", { name: "Check again" })).toBeTruthy();
+});
+
 test("the header's Chat context names the guide it got and orders its action after the folder", async () => {
   await open(
     one({
       id: "c1",
       title: "Limiter",
+      context: contextSample,
       workflow_guide: {
         document_id: "guide-1",
         title: "Everyday workflow",
@@ -4621,7 +5216,7 @@ test("the header's Chat context names the guide it got and orders its action aft
       },
     }),
   );
-  fireEvent.click(button(/^Folder web-app/));
+  fireEvent.click(button(/^Context window:/));
   const panel = within(
     await screen.findByRole("dialog", { name: "Chat context" }),
   );
@@ -4681,7 +5276,7 @@ test("the context count explains a changed guide and opens its current Document"
       title: "Limiter",
       activity: "working",
       context: {
-        used: 124_000,
+        used: 164_000,
         window: 200_000,
         categories: [],
         at: Date.now(),
@@ -4756,11 +5351,12 @@ test.each([
       one({
         id: "c1",
         title: "Limiter",
+        context: contextSample,
         workflow_guide: guide,
         ...(source && { workflow_guide_source: source }),
       }),
     );
-    fireEvent.click(button(/^Folder web-app/));
+    fireEvent.click(button(/^Context window:/));
     const panel = within(
       await screen.findByRole("dialog", { name: "Chat context" }),
     );
@@ -4778,6 +5374,7 @@ test("the Chat context labels a frozen Project workflow guide with its Project",
     one({
       id: "c1",
       title: "Limiter",
+      context: contextSample,
       workflow_guide: {
         document_id: "guide-2",
         title: "Billing workflow",
@@ -4793,7 +5390,7 @@ test("the Chat context labels a frozen Project workflow guide with its Project",
       },
     }),
   );
-  fireEvent.click(button(/^Folder web-app/));
+  fireEvent.click(button(/^Context window:/));
   const panel = within(
     await screen.findByRole("dialog", { name: "Chat context" }),
   );
@@ -4811,6 +5408,7 @@ test("the context popover opens the other Chats here and the Project's tickets",
       ...one({
         id: "c1",
         title: "Limiter",
+        context: contextSample,
         folder: {
           shared_with: [
             { id: "c2", title: "Alert on-call", retention: "active" },
@@ -4824,7 +5422,7 @@ test("the context popover opens the other Chats here and the Project's tickets",
     { openProject },
   );
   void client;
-  fireEvent.click(button(/^Folder web-app/));
+  fireEvent.click(button(/^Context window:/));
   let popover = await screen.findByRole("dialog", { name: "Chat context" });
   fireEvent.click(
     within(popover).getByRole("button", { name: "Open tickets of Web App" }),
@@ -4849,20 +5447,17 @@ test("the context popover opens the other Chats here and the Project's tickets",
 test("the context popover holds the harness, folder, branch and the other Chats sharing the folder", async () => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   const user = userEvent.setup();
-  const client = await open(
-    one({
-      id: "c1",
-      title: "Limiter",
-      harness: { permissions: "Uses your Codex settings." },
-      folder: {
-        shared_with: [
-          { id: "c9", title: "Alert on-call", retention: "active" },
-        ],
-        branch: { kind: "branch", name: "rate-limit-logins" },
-        project: { id: "p1", title: "Web App" },
-      },
-    }),
-  );
+  const chat = chatState({
+    id: "c1",
+    title: "Limiter",
+    harness: { permissions: "Uses your Codex settings." },
+    folder: {
+      shared_with: [{ id: "c9", title: "Alert on-call", retention: "active" }],
+      branch: { kind: "branch", name: "rate-limit-logins" },
+      project: { id: "p1", title: "Web App" },
+    },
+  });
+  const client = createMockChatClient({ chats: [{ chat, items: [] }] });
   client.setHarnesses([
     {
       id: "codex",
@@ -4872,6 +5467,15 @@ test("the context popover holds the harness, folder, branch and the other Chats 
       path: "/usr/local/bin/codex",
     },
   ]);
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <StatusLineRegion>
+          <ChatContext chat={chat} />
+        </StatusLineRegion>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
   const context = button(
     "Folder web-app, branch rate-limit-logins, Project Web App, used by 1 other Chat",
   );
@@ -5163,7 +5767,7 @@ test.each([false, true])(
 );
 
 test("New Chat says how the harness is signed in before the first message is sent", async () => {
-  const client = await open([]);
+  const client = createMockChatClient();
   client.setHarnesses([
     {
       id: "codex",
@@ -5174,6 +5778,7 @@ test("New Chat says how the harness is signed in before the first message is sen
       command: "codex login",
     },
   ]);
+  await open([], undefined, { wrapClient: () => client });
   fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
   type("Draft the reset email", "Describe a task or ask a question");
 
@@ -5246,30 +5851,27 @@ test("a linked Project opens its ticket scope and can still be unlinked", async 
     { target: { value: "store" } },
   );
   fireEvent.click(await screen.findByRole("option", { name: /Storefront/ }));
-  fireEvent.click(button(/^Storefront/));
-  const popover = await screen.findByRole("dialog", { name: "Chat context" });
+  fireEvent.click(button(/^Details/));
+  const details = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
   const links = within(
-    await within(popover).findByRole("group", { name: "Linked records" }),
+    await within(details).findByRole("group", { name: "Linked records" }),
   );
   expect(await links.findByText("Storefront")).toBeTruthy();
-  fireEvent.click(
+  const row = links.getByRole("button", {
+    name: "Open the Project Storefront",
+  });
+  fireEvent.click(row);
+  expect(openProject).toHaveBeenCalledWith("p1");
+  fireEvent.contextMenu(
     links.getByRole("button", { name: "Open the Project Storefront" }),
   );
-  expect(openProject).toHaveBeenCalledWith("p1");
-  await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "Chat context" })).toBeNull(),
-  );
-  fireEvent.click(button(/^Storefront/));
-  const reopened = await screen.findByRole("dialog", { name: "Chat context" });
-  fireEvent.click(
-    within(reopened).getByRole("button", {
-      name: "Remove the link to the Project Storefront",
-    }),
-  );
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove link" }));
   await waitFor(() =>
     expect(
-      within(reopened).queryByRole("button", {
-        name: "Remove the link to the Project Storefront",
+      within(details).queryByRole("button", {
+        name: "Open the Project Storefront",
       }),
     ).toBeNull(),
   );
@@ -5320,21 +5922,29 @@ test("a late Chat link search cannot replace the current archived-only explanati
 });
 
 test("a managed folder reads as the Scratch folder, and its popover says ticketd keeps it", async () => {
-  await open(
-    one({
-      id: "c1",
-      title: "Limiter",
-      folder: {
-        managed: true,
-        name: "f4f684bc-abfa-4335-a59d-4700c27c520e",
-        path: String.raw`\\?\C:\ws\workspace.sqlite3.chats\f4f684bc-abfa-4335-a59d-4700c27c520e`,
-      },
-    }),
-  );
-  expect(button("Folder Scratch folder").textContent).toBe("Scratch folder");
+  const scratchChat = chatState({
+    id: "c1",
+    title: "Limiter",
+    folder: {
+      managed: true,
+      name: "f4f684bc-abfa-4335-a59d-4700c27c520e",
+      path: String.raw`\\?\C:\ws\workspace.sqlite3.chats\f4f684bc-abfa-4335-a59d-4700c27c520e`,
+    },
+  });
+  await open([{ chat: scratchChat, items: [] }]);
   expect(screen.getByRole("list", { name: "Chats" }).textContent).not.toContain(
     "f4f684bc",
   );
+  render(
+    <ChatClientContext value={createMockChatClient({})}>
+      <ChatProvider>
+        <StatusLineRegion>
+          <ChatContext chat={scratchChat} />
+        </StatusLineRegion>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+  expect(button("Folder Scratch folder").textContent).toBe("Scratch folder");
   fireEvent.click(button("Folder Scratch folder"));
   const popover = await screen.findByRole("dialog", { name: "Chat context" });
   // LIVE2-6: the scratch path means nothing to read; Copy path still gives it.
@@ -5407,7 +6017,9 @@ test("New Chat picks harness, model and effort in one composer picker and starts
     within(tabs).getByRole("tab", { name: "Fixture Harness" }),
   ).toBeTruthy();
   fireEvent.click(await screen.findByRole("radio", { name: /^Sonnet 5/ }));
-  fireEvent.click(await screen.findByRole("radio", { name: "High" }));
+  fireEvent.keyDown(screen.getByRole("slider", { name: "Effort" }), {
+    key: "End",
+  });
   expect(
     screen.getByRole("button", {
       name: "Claude Code, model Sonnet 5, effort High",
@@ -5427,6 +6039,637 @@ test("New Chat picks harness, model and effort in one composer picker and starts
     }),
   );
 });
+
+test("New Chat picks a named Codex account while System login is signed out", async () => {
+  localStorage.clear();
+  const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
+  const personal = {
+    id: "1b108625-037a-4124-9c68-20d3eb109bd0",
+    name: "Personal",
+  };
+  let snapSeq = 0;
+  let pushSnapshot:
+    Parameters<NonNullable<ChatClient["onHarnessSnapshot"]>>[0] | undefined;
+  const emptyCatalog = {
+    options: null,
+    error: null,
+    stale: false,
+    version: null,
+  };
+  const client = await open([], undefined, {
+    wrapClient: (client) => ({
+      ...client,
+      codexAccounts: async () => [work, personal],
+      onHarnessSnapshot: (listener) => {
+        pushSnapshot = listener;
+        return () => {};
+      },
+    }),
+  });
+  rememberHarness("codex");
+  vi.spyOn(client, "codexAccounts").mockResolvedValue([work, personal]);
+  client.setHarnesses([
+    { id: "codex", name: "Codex", status: "not_signed_in" },
+  ]);
+  fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+  const picker = await screen.findByRole("button", {
+    name: "Account: System login",
+  });
+  fireEvent.keyDown(picker, { key: "ArrowDown" });
+  const system = await screen.findByRole("menuitemradio", {
+    name: "System login",
+    description: /Default.*Not signed in/,
+  });
+  expect(system.getAttribute("aria-checked")).toBe("true");
+  expect(within(system).getByText("Default").getAttribute("data-slot")).toBe(
+    "badge",
+  );
+  expect(
+    await screen.findByRole("menuitemradio", { name: "Personal" }),
+  ).toBeTruthy();
+  const keyboard = userEvent.setup();
+  await keyboard.keyboard("w{Enter}");
+  const workPicker = await screen.findByRole("button", {
+    name: "Account: Work",
+  });
+  await waitFor(() => expect(document.activeElement).toBe(workPicker));
+  expect(button("Force refresh")).toBeTruthy();
+  type("Use the Work profile", "Describe a task or ask a question");
+  act(() => {
+    pushSnapshot?.({
+      seq: ++snapSeq,
+      target_seq: snapSeq,
+      harness_id: "claude-code",
+      status: {
+        id: "claude-code",
+        name: "Claude Code",
+        status: "ready",
+        usable: true,
+      },
+      usage: null,
+      catalog: emptyCatalog,
+      paused: false,
+      removed: false,
+    });
+    pushSnapshot?.({
+      seq: ++snapSeq,
+      target_seq: snapSeq,
+      harness_id: "codex",
+      status: null,
+      usage: null,
+      catalog: emptyCatalog,
+      paused: false,
+      removed: false,
+    });
+  });
+  expect(screen.getByRole("button", { name: "Account: Work" })).toBeTruthy();
+  expect((button("Start Chat") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(button("Start Chat"));
+  expect(client.created).toHaveLength(0);
+  act(() =>
+    pushSnapshot?.({
+      seq: ++snapSeq,
+      target_seq: snapSeq,
+      harness_id: "codex",
+      status: {
+        id: "codex",
+        name: "Codex",
+        status: "not_signed_in",
+        usable: false,
+      },
+      usage: null,
+      catalog: emptyCatalog,
+      paused: false,
+      removed: false,
+    }),
+  );
+  fireEvent.click(button("Start Chat"));
+  await waitFor(() =>
+    expect(client.created.at(-1)?.codex_account_id).toBe(work.id),
+  );
+  expect(await screen.findByText("Account: Work")).toBeTruthy();
+});
+
+test("New Chat reports named account readiness independently of System login", async () => {
+  localStorage.clear();
+  const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
+  const personal = {
+    id: "1b108625-037a-4124-9c68-20d3eb109bd0",
+    name: "Personal",
+  };
+  const client = await open([], undefined, {
+    wrapClient: (client) => ({
+      ...client,
+      codexAccounts: async () => [work, personal],
+      trackCodexAccounts: async (ids) =>
+        ids.map((id) => ({
+          account_id: id,
+          harness_id: "codex",
+          status: {
+            id: "codex",
+            name: "Codex",
+            supports_usage: true,
+            status: id === work.id ? "not_signed_in" : "ready",
+            usable: id !== work.id,
+          },
+        })),
+    }),
+  });
+  client.setHarnesses([{ id: "codex", name: "Codex", status: "ready" }]);
+  fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+  fireEvent.keyDown(
+    await screen.findByRole("button", { name: "Account: System login" }),
+    { key: "ArrowDown" },
+  );
+  const workRow = await screen.findByRole("menuitemradio", { name: "Work" });
+  const personalRow = await screen.findByRole("menuitemradio", {
+    name: "Personal",
+  });
+  expect(await within(workRow).findByText("Not signed in")).toBeTruthy();
+  expect(
+    screen.getByRole("menuitemradio", {
+      name: "Work",
+      description: "Not signed in",
+    }),
+  ).toBe(workRow);
+  expect(
+    await within(personalRow).findByText("No current usage reading"),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("menuitem", { name: "View usage" }));
+  const usage = await screen.findByRole("dialog", { name: "Codex usage" });
+  fireEvent.click(within(usage).getByRole("button", { name: /Personal/ }));
+  const details = await screen.findByRole("dialog", { name: "Personal usage" });
+  expect(
+    within(details).getByRole("button", { name: "Force refresh" }),
+  ).toBeTruthy();
+  await userEvent.setup().keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(button("Account: System login")).toBeTruthy();
+});
+
+test("New Chat offers the default account and leaves an existing Chat's account alone", async () => {
+  localStorage.clear();
+  const client = await open([]);
+  const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
+  const personal = {
+    id: "1b108625-037a-4124-9c68-20d3eb109bd0",
+    name: "Personal",
+  };
+  vi.spyOn(client, "codexAccounts").mockResolvedValue([work, personal]);
+  let currentDefault = work.id;
+  vi.spyOn(client, "codexDefaultAccount").mockImplementation(
+    async () => currentDefault,
+  );
+  client.setHarnesses([{ id: "codex", name: "Codex", status: "ready" }]);
+  fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+  await screen.findByRole("button", { name: "Account: Work" });
+  type("Use Work", "Describe a task or ask a question");
+  fireEvent.click(button("Start Chat"));
+  await screen.findByText("Account: Work");
+  currentDefault = personal.id;
+  fireEvent.click(screen.getByRole("button", { name: "New Chat" }));
+  await screen.findByRole("button", { name: "Account: Personal" });
+  expect(client.created.at(-1)?.codex_account_id).toBe(work.id);
+});
+
+test("reopening the New Chat account picker refreshes its list and keeps an explicit selection", async () => {
+  const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
+  const personal = {
+    id: "1b108625-037a-4124-9c68-20d3eb109bd0",
+    name: "Personal",
+  };
+  const client = await open([]);
+  const catalog = vi.spyOn(client, "codexAccounts").mockResolvedValue([work]);
+  client.setHarnesses([{ id: "codex", name: "Codex", status: "ready" }]);
+  fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+  fireEvent.keyDown(
+    await screen.findByRole("button", { name: "Account: System login" }),
+    { key: "ArrowDown" },
+  );
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "Work" }));
+
+  catalog.mockRejectedValue(
+    new Error("Could not read the Codex accounts on this computer."),
+  );
+  fireEvent.keyDown(button("Account: Work"), { key: "ArrowDown" });
+  const catalogAlert = await screen.findByText(/couldn.t list Codex accounts/i);
+  expect(catalogAlert.closest('[role="alert"]')?.textContent).toContain(
+    "Could not read the Codex accounts on this computer.",
+  );
+  expect(catalogAlert.closest('[role="alert"]')?.textContent).not.toContain(
+    "Check the saved state",
+  );
+  await userEvent.setup().keyboard("{Escape}");
+
+  catalog.mockResolvedValue([work, personal]);
+  fireEvent.keyDown(button("Account: Work"), { key: "ArrowDown" });
+  expect(
+    await screen.findByRole("menuitemradio", { name: "Personal" }),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("menuitemradio", { name: "Work", checked: true }),
+  ).toBeTruthy();
+  expect(screen.queryByText(/couldn.t list Codex accounts/i)).toBeNull();
+
+  await userEvent.setup().keyboard("{Escape}");
+  vi.spyOn(client, "pickFolder").mockRejectedValueOnce(
+    new Error("Folder unavailable"),
+  );
+  fireEvent.keyDown(button("Scratch folder"), { key: "Enter" });
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Choose a folder…" }),
+  );
+  await screen.findByText(/couldn.t choose the folder/i);
+
+  catalog.mockResolvedValue([work]);
+  fireEvent.keyDown(button("Account: Work"), { key: "ArrowDown" });
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("menuitemradio", { name: "Personal" }),
+    ).toBeNull(),
+  );
+  expect(screen.getByText(/couldn.t choose the folder/i)).toBeTruthy();
+});
+
+test("New Chat hides the orphan Force refresh icon when no usage controls apply", async () => {
+  const client = await open([]);
+  rememberHarness("claude-code");
+  client.setHarnesses([
+    { id: "claude-code", name: "Claude Code", status: "not_installed" },
+  ]);
+  fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+  await screen.findByText(/isn.t installed/i);
+  expect(screen.queryByRole("button", { name: "Force refresh" })).toBeNull();
+});
+
+test("a ready named account offers Codex models when System login is signed out", async () => {
+  const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
+  await open([], undefined, {
+    wrapClient: (client) => ({
+      ...client,
+      codexAccounts: async () => [work],
+      codexDefaultAccount: async () => work.id,
+      harnesses: async () => [
+        { id: "codex", name: "Codex", status: "not_signed_in", usable: false },
+      ],
+      trackCodexAccounts: async (ids) =>
+        ids.map((account_id) => ({
+          harness_id: "codex",
+          account_id,
+          status: { id: "codex", name: "Codex", status: "ready", usable: true },
+        })),
+    }),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Codex, model GPT-5.5 Codex, effort Medium",
+    }),
+  );
+  expect(
+    await screen.findByRole("radio", { name: /^GPT-5.5 Codex/ }),
+  ).toBeTruthy();
+});
+
+test("a saved Chat recovers its original account and refocuses its draft", async () => {
+  const user = userEvent.setup();
+  const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
+  let ready = false;
+  const signIn = vi.fn(async () => {
+    ready = true;
+    return "signed_in" as const;
+  });
+  await open(
+    one(
+      { id: "recovery", title: "Review the login flow", codex_account: work },
+      [reply("read", "Prior response")],
+    ),
+    "Review the login flow",
+    {
+      wrapClient: (client) => ({
+        ...client,
+        codexAccountReady: async () => ready,
+        signInToCodex: signIn,
+      }),
+    },
+  );
+  const draft = await screen.findByRole("textbox", { name: /message/i });
+  fireEvent.change(draft, { target: { value: "Keep my next question" } });
+  expect(await screen.findByText("Work needs sign-in")).toBeTruthy();
+  expect(screen.getAllByText("Prior response").length).toBeGreaterThan(0);
+  const noticeEl = screen.getByRole("alert");
+  expect(noticeEl.className).not.toContain("ui-notice-callout");
+  expect(
+    noticeEl.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
+  ).not.toBeNull();
+  const notice = within(noticeEl);
+  const newChat = notice.getByRole("button", { name: "New Chat" });
+  const signInAgain = notice.getByRole("button", { name: "Sign in again" });
+  expect(
+    noticeEl
+      .querySelector('[data-slot="alert-actions-leading"]')
+      ?.contains(newChat),
+  ).toBe(true);
+  expect(
+    noticeEl
+      .querySelector('[data-slot="alert-actions-trailing"]')
+      ?.contains(signInAgain),
+  ).toBe(true);
+  expect(signInAgain.getAttribute("data-variant")).toBe("default");
+  newChat.focus();
+  await user.tab();
+  expect(document.activeElement).toBe(signInAgain);
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(document.activeElement).toBe(draft));
+  expect((draft as HTMLTextAreaElement).value).toBe("Keep my next question");
+  expect(signIn).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.any(Function),
+    undefined,
+    work.id,
+  );
+  expect(screen.queryByText("Work needs sign-in")).toBeNull();
+});
+
+test("saved Chat keeps account recovery and the draft blocked while readiness is invalidated for sign-in", async () => {
+  const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
+  const outcome = deferred<"canceled">();
+  let snapSeq = 0;
+  let pushSnapshot:
+    Parameters<NonNullable<ChatClient["onHarnessSnapshot"]>>[0] | undefined;
+  const signedOut = {
+    id: "codex",
+    name: "Codex",
+    status: "not_signed_in",
+    usable: false,
+  } as const;
+  const cancel = vi.fn(async () => outcome.resolve("canceled"));
+  await open(
+    one({ id: "c1", title: "Work Chat", codex_account: work }),
+    undefined,
+    {
+      wrapClient: (client) => ({
+        ...client,
+        onHarnessSnapshot: (listener) => {
+          pushSnapshot = listener;
+          return () => {};
+        },
+        trackCodexAccounts: async (ids) =>
+          ids.map((account_id) => ({
+            harness_id: "codex",
+            account_id,
+            status: signedOut,
+          })),
+        signInToCodex: (_attempt, progress) => {
+          pushSnapshot?.({
+            seq: ++snapSeq,
+            target_seq: snapSeq,
+            harness_id: "codex",
+            account_id: work.id,
+            status: null,
+            usage: null,
+            catalog: {
+              options: null,
+              error: null,
+              stale: false,
+              version: null,
+            },
+            paused: false,
+            removed: false,
+          });
+          progress("browser_opened");
+          return outcome.promise;
+        },
+        cancelCodexSignIn: cancel,
+      }),
+    },
+  );
+  type("Keep this draft");
+  fireEvent.click(await screen.findByRole("button", { name: "Sign in again" }));
+  expect(screen.getByText("Finish signing in in your browser.")).toBeTruthy();
+  expect(button("Send")).toHaveProperty("disabled", true);
+  fireEvent.click(button("Cancel sign-in"));
+  await waitFor(() => expect(cancel).toHaveBeenCalled());
+  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
+  expect(composer()).toHaveProperty("value", "Keep this draft");
+});
+
+test("a restored Chat recovers its original Codex account and keeps the draft after a mismatch", async () => {
+  const work = {
+    id: "8a816453-4463-48ae-83da-3d2c52234f4a",
+    name: "Work",
+    can_restore: true,
+  };
+  let snapSeq = 0;
+  let pushSnapshot:
+    Parameters<NonNullable<ChatClient["onHarnessSnapshot"]>>[0] | undefined;
+  const pending = deferred<"different_account">();
+  const emptyCatalog = {
+    options: null,
+    error: null,
+    stale: false,
+    version: null,
+  };
+  const removed = {
+    harness_id: "codex",
+    account_id: work.id,
+    status: null,
+    removed: true,
+  };
+  const signIn = vi
+    .fn<ChatClient["signInToCodex"]>()
+    .mockImplementationOnce((_attempt, progress) => {
+      pushSnapshot?.({
+        seq: ++snapSeq,
+        target_seq: snapSeq,
+        ...removed,
+        removed: false,
+        usage: null,
+        catalog: emptyCatalog,
+        paused: false,
+      });
+      progress("browser_opened");
+      return pending.promise;
+    })
+    .mockResolvedValueOnce("signed_in");
+  const checkAgain = vi.fn(async () => {
+    pushSnapshot?.({
+      seq: ++snapSeq,
+      target_seq: snapSeq,
+      ...removed,
+      removed: false,
+      status: { id: "codex", name: "Codex", status: "ready", usable: true },
+      usage: null,
+      catalog: emptyCatalog,
+      paused: false,
+    });
+  });
+  await open(
+    one({ id: "restored-chat", title: "Restored Chat", codex_account: work }),
+    undefined,
+    {
+      wrapClient: (client) => ({
+        ...client,
+        onHarnessSnapshot: (listener) => {
+          pushSnapshot = listener;
+          return () => {};
+        },
+        trackCodexAccounts: async () => [removed],
+        checkAgain,
+        signInToCodex: signIn,
+      }),
+    },
+  );
+  type("Keep this draft");
+  const restore = await screen.findByRole("button", {
+    name: "Restore account",
+  });
+  expect(
+    screen.getByText(
+      /sign in with the original Codex account.*this Workspace/i,
+    ),
+  ).toBeTruthy();
+  expect(
+    within(screen.getByRole("alert")).getByRole("button", { name: "New Chat" }),
+  ).toBeTruthy();
+  fireEvent.click(restore);
+  expect(signIn).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.any(Function),
+    undefined,
+    work.id,
+    "restored-chat",
+  );
+  expect(screen.getByText("Finish signing in in your browser.")).toBeTruthy();
+  expect(button("Cancel sign-in")).toHaveProperty("disabled", false);
+  expect(button("Send")).toHaveProperty("disabled", true);
+  await act(async () => {
+    pushSnapshot?.({
+      seq: ++snapSeq,
+      target_seq: snapSeq,
+      ...removed,
+      usage: null,
+      catalog: emptyCatalog,
+      paused: false,
+    });
+    pending.resolve("different_account");
+  });
+  expect(
+    screen.getByText(/That sign-in used a different account/),
+  ).toBeTruthy();
+  expect(checkAgain).not.toHaveBeenCalled();
+  expect(composer()).toHaveProperty("value", "Keep this draft");
+  expect(button("Send")).toHaveProperty("disabled", true);
+  fireEvent.click(button("Restore account"));
+  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
+  expect(checkAgain).toHaveBeenCalledWith("restored-chat");
+  expect(composer()).toHaveProperty("value", "Keep this draft");
+});
+
+test.each(["New Chat", "saved Chat"])(
+  "%s matches model usage using the provider's resolved ID",
+  async (view) => {
+    const harness = { id: "claude-code", name: "Claude Code" };
+    const sonnet = {
+      id: "sonnet",
+      label: "Sonnet 5",
+      resolved: "claude-sonnet-5",
+      is_default: true,
+      allowed: true,
+    };
+    const saved = one({
+      id: "model-limit",
+      title: "Review the changes",
+      harness,
+      settings: {
+        model: {
+          current: sonnet.id,
+          options: [sonnet],
+          changeable: true,
+          applies_from: "next_turn",
+        },
+      },
+    });
+    const claudeStatus = {
+      ...harness,
+      status: "ready" as const,
+      usable: true,
+      supports_usage: true,
+    };
+    await open(view === "saved Chat" ? saved : [], undefined, {
+      wrapClient: (client) => ({
+        ...client,
+        harnesses: async () => [claudeStatus],
+        onHarnessSnapshot: () => () => {},
+        harnessSnapshots: async () => [
+          {
+            seq: 1,
+            target_seq: 1,
+            harness_id: harness.id,
+            status: claudeStatus,
+            usage: {
+              generation: 0,
+              usage: {
+                state: "reported",
+                identity: "system-account",
+                account: null,
+                plan: null,
+                read_at: Math.floor(Date.now() / 1000),
+                windows: [
+                  {
+                    label: "Weekly",
+                    scope: "account",
+                    used_percent: 25,
+                    resets_at: null,
+                  },
+                  {
+                    label: "Sonnet",
+                    scope: { model: sonnet.resolved },
+                    used_percent: 100,
+                    resets_at: null,
+                  },
+                ],
+              },
+            },
+            catalog: {
+              options: {
+                harness_id: harness.id,
+                models: [{ ...sonnet, efforts: [] }],
+              },
+              error: null,
+              stale: false,
+              version: null,
+            },
+            paused: false,
+            removed: false,
+          },
+        ],
+        harnessOptions: async () => ({
+          harness_id: harness.id,
+          models: [{ ...sonnet, efforts: [] }],
+        }),
+      }),
+    });
+    if (view === "New Chat") {
+      fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+      await screen.findByRole("button", {
+        name: "Claude Code, model Sonnet 5",
+      });
+      fireEvent.click(button("View usage for Claude Code"));
+      const dialog = within(
+        await screen.findByRole("dialog", { name: "Claude Code usage" }),
+      );
+      expect(await dialog.findByText("Reported limit reached")).toBeTruthy();
+      expect(dialog.getByText("claude-sonnet-5")).toBeTruthy();
+    } else {
+      expect(
+        await screen.findByText(
+          /Reported limit reached · Sonnet \(claude-sonnet-5\)/,
+        ),
+      ).toBeTruthy();
+    }
+  },
+);
 
 test("New Chat shows why the Antigravity model check failed beside Default", async () => {
   localStorage.clear();
@@ -5466,7 +6709,11 @@ test("New Chat starts with the model and effort its picker shows, even when they
   });
   fireEvent.click(trigger);
   fireEvent.click(await screen.findByRole("radio", { name: /^GPT-5.5 Codex/ }));
-  fireEvent.click(await screen.findByRole("radio", { name: "Medium" }));
+  expect(
+    screen
+      .getByRole("slider", { name: "Effort" })
+      .getAttribute("aria-valuetext"),
+  ).toBe("Medium");
   type("Add a limiter", "Describe a task or ask a question");
   fireEvent.click(button("Start Chat"));
 
@@ -5494,9 +6741,11 @@ test("a sent message starts its turn at once: one Starting line, and the compose
   // Before the host reports the turn, the view already shows it starting.
   expect(working()).toBe("Starting Codex…");
   expect(screen.queryByText("Sending…")).toBeNull();
-  expect(button("Queue")).toBeTruthy();
-  // Stop waits until the host knows of the turn.
+  // Empty box during a live turn: named Stop waits in Queue's place until the host knows of the turn.
+  noButton("Queue");
   expect(button("Stop")).toHaveProperty("disabled", true);
+  type("next step", "Queue for Codex");
+  expect(button("Queue")).toBeTruthy();
 });
 
 test("a Chat started in New Chat keeps its picks on the triggers until the session reports", async () => {
@@ -5512,7 +6761,9 @@ test("a Chat started in New Chat keeps its picks on the triggers until the sessi
     }),
   );
   fireEvent.click(await screen.findByRole("radio", { name: /^Sonnet 5/ }));
-  fireEvent.click(await screen.findByRole("radio", { name: "High" }));
+  fireEvent.keyDown(screen.getByRole("slider", { name: "Effort" }), {
+    key: "End",
+  });
   type("Add a limiter", "Describe a task or ask a question");
   fireEvent.click(button("Start Chat"));
 
@@ -5557,7 +6808,7 @@ test("the picker keeps the default and the latest models, moves between harnesse
 
   const codex = screen.getByRole("tab", { name: "Codex" });
   codex.focus();
-  fireEvent.keyDown(codex, { key: "ArrowLeft" });
+  fireEvent.keyDown(codex, { key: "ArrowUp" });
   const claude = screen.getByRole("tab", { name: "Claude Code" });
   expect(document.activeElement).toBe(claude);
   expect(claude.getAttribute("aria-selected")).toBe("true");
@@ -5598,7 +6849,7 @@ test("LIVE2-4: only the harness's default is tagged Default, and only once", asy
     name: /Default|Fable|Opus/,
   });
   expect(radios.map((radio) => radio.textContent)).toEqual([
-    "DefaultFor your toughest challenges",
+    "Default",
     "Fable 5.2",
     "Opus 5.5",
   ]);
@@ -6031,9 +7282,9 @@ test("a Chat's picker changes model on its own harness; a refusal is one dock li
   expect(
     await screen.findByText("Applies from your next message."),
   ).toBeTruthy();
-  // A Chat keeps its harness: only its own tab shows.
-  expect(screen.getByRole("tab", { name: "Claude Code" })).toBeTruthy();
-  expect(screen.queryByRole("tab", { name: "Codex" })).toBeNull();
+  // A Chat keeps its harness: no rail shows and search is scoped to this Chat's models.
+  expect(screen.queryByRole("tablist", { name: "Harness" })).toBeNull();
+  expect(screen.getByPlaceholderText("Search models…")).toBeTruthy();
   fireEvent.click(await screen.findByRole("radio", { name: /^Sonnet 5/ }));
   fireEvent.keyDown(document.activeElement ?? document.body, {
     key: "Escape",
@@ -6056,7 +7307,7 @@ test("a Chat's picker changes model on its own harness; a refusal is one dock li
   );
 });
 
-test("Full access is one pick away in a Chat and shows on the trigger once in effect", async () => {
+test("Full access asks first in a Chat and shows on the trigger once in effect", async () => {
   const permission = (current: string): HarnessSetting => ({
     current,
     options: [
@@ -6091,6 +7342,11 @@ test("Full access is one pick away in a Chat and shows on the trigger once in ef
   // What it means is said where it is chosen.
   expect(full.textContent).toContain("Runs tools and commands without asking");
   fireEvent.click(full);
+  const allow = await screen.findByRole("button", {
+    name: "Allow full access",
+  });
+  expect(asked).toEqual([]);
+  fireEvent.click(allow);
   await waitFor(() => expect(asked).toEqual(["permission=bypassPermissions"]));
 
   act(() =>
@@ -6125,19 +7381,21 @@ test("a follow-up queues while Full access is waiting for the next turn", async 
       },
     }),
   );
-  expect(button("Queue")).toHaveProperty("disabled", true);
+  noButton("Queue");
+  expect(button("Stop")).toBeTruthy();
   openMenu("Permissions: Codex settings");
   fireEvent.click(
     await screen.findByRole("menuitemradio", { name: "Full access" }),
   );
-  expect(await screen.findByRole("button", { name: "Queue" })).toHaveProperty(
-    "disabled",
-    true,
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Allow full access" }),
   );
+  noButton("Queue");
   expect(
     button("Permissions: Full access, applies on the next turn"),
   ).toBeTruthy();
   type("Continue with Full access", "Queue for Codex");
+  expect(button("Queue")).toHaveProperty("disabled", false);
   fireEvent.keyDown(composer("Queue for Codex"), { key: "Enter" });
 
   const queue = await screen.findByRole("list", { name: "Queued messages" });
@@ -6151,7 +7409,8 @@ test("a follow-up queues while Full access is waiting for the next turn", async 
   expect(
     await screen.findByRole("button", { name: "Permissions: Full access" }),
   ).toBeTruthy();
-  expect(button("Queue")).toBeTruthy();
+  noButton("Queue");
+  expect(button("Stop")).toBeTruthy();
 });
 
 test("a refused change names its choice after the options go, and Stop clears it (#387 M16)", async () => {
@@ -6218,7 +7477,7 @@ test("a change held for the turn's end shows the new value with a clock, never s
   );
   const trigger = button("Codex, model Sonnet 5, from your next message");
   expect(trigger.textContent).toBe("Sonnet 5");
-  expect(trigger.querySelector(".chat-spin")).toBeNull();
+  expect(trigger.querySelector(".ui-spin")).toBeNull();
   // Marked by a clock, not by words beside the trigger (CH-19).
   expect(trigger.querySelector(".chat-control-held")).not.toBeNull();
   expect(screen.queryByText(/from your next message/i)).toBeNull();
@@ -6337,8 +7596,8 @@ test("CH-12: Expand keeps New Chat's links and harness check, and the list stays
   expect(linked()).not.toBeNull();
 });
 
-test("the notice, the request and the message box are one tray; options carry no number badge", async () => {
-  await open(
+test("the notice, the request and the message box are one tray with unified waiting card headers and numbered options", async () => {
+  const client = await open(
     one(
       {
         id: "c1",
@@ -6349,22 +7608,47 @@ test("the notice, the request and the message box are one tray; options carry no
       [question],
     ),
   );
+  const answer = vi.spyOn(client, "answer");
   const request = await screen.findByRole("group", {
     name: /Redis is unreachable/,
   });
   const tray = request.closest<HTMLElement>(".chat-tray")!;
   expect(tray).not.toBeNull();
   expect(within(tray).getByText(/^It didn't say when it resets/)).toBeTruthy();
-  expect(within(tray).getByLabelText(/^Answer/)).toBeTruthy();
-  // It needs the person, so its title wears the attention dot (CH-35).
+  const box = within(tray).getByLabelText(/^Answer/);
+  // Usage limits and questions share the amber dot first line.
   expect(
-    within(tray).getByRole("alert").querySelector('[data-slot="status-dot"]'),
+    within(tray)
+      .getByRole("alert")
+      .querySelector('[data-slot="status-dot"][data-tone="attention"]'),
   ).not.toBeNull();
+  expect(
+    request.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
+  ).not.toBeNull();
+  expect(
+    [...request.querySelectorAll(".chat-request-age")].some((el) =>
+      /^Asked /.test(el.textContent?.trim() ?? ""),
+    ),
+  ).toBe(true);
   const option = within(tray).getByRole("button", { name: /^Fail open/ });
-  expect(option.textContent).toBe(
-    "Fail openLet logins through and log a warning",
-  );
+  expect(
+    option.querySelector('[data-slot="button-key-hint"]')?.textContent,
+  ).toBe("1");
   expect(option.getAttribute("aria-keyshortcuts")).toBe("1");
+  const closed = within(tray).getByRole("button", { name: /^Fail closed/ });
+  expect(
+    closed.querySelector('[data-slot="button-key-hint"]')?.textContent,
+  ).toBe("2");
+  // Typing a digit in the message box never answers the waiting card.
+  box.focus();
+  fireEvent.keyDown(box, { key: "1" });
+  expect(answer).not.toHaveBeenCalled();
+  // Pressing a digit while the card itself has focus selects that choice.
+  request.focus();
+  fireEvent.keyDown(request, { key: "2" });
+  await waitFor(() =>
+    expect(answer).toHaveBeenCalledWith("c1", "q-1", { option_id: "closed" }),
+  );
 });
 
 const workflowGuide = {
@@ -6534,7 +7818,8 @@ test("the New Chat guide popover opens Instructions in Settings", async () => {
 
 test("with no Chat open the detail pane is New Chat, and the pencil keeps its draft", async () => {
   await open(one({ id: "c1", title: "Limiter" }));
-  fireEvent.click(button("Close Chat"));
+  openMenu("Chat actions");
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Close Chat" }));
   expect(
     await screen.findByRole("heading", { name: "What should we work on?" }),
   ).toBeTruthy();
@@ -6770,13 +8055,13 @@ test("a finished turn opens directly to its notes and steps at one level", async
     ]),
   );
   expect(screen.queryByText("Reading the limiter first.")).toBeNull();
-  fireEvent.click(button("Worked for 2m 13s · 1 failed"));
+  fireEvent.click(button("Codex · Worked for 2m 13s · 3 steps"));
   expect(conversation().getByText("Reading the limiter first.")).toBeTruthy();
   expect(conversation().getByText("Checking the tests.")).toBeTruthy();
   // Flat 1-level disclosure: no nested stretch rows inside Worked for ...
   expect(stretchRows()).toEqual([]);
   const body = screen.getByRole("group", {
-    name: "Worked for 2m 13s · 1 failed",
+    name: "Codex · Worked for 2m 13s · 3 steps",
   });
   expect(button("Ran npm test")).toBeTruthy();
   expect(button("Run npm run lint, Failed")).toBeTruthy();
@@ -6795,7 +8080,7 @@ test("a finished turn with no progress notes opens directly to its steps on one 
       inTurn(reply("r1", "The limiter is in.")),
     ]),
   );
-  fireEvent.click(button("Worked for 30s"));
+  fireEvent.click(button("Codex · Worked for 30s · 2 steps"));
   expect(stretchRows()).toEqual([]);
   expect(button("Ran npm test")).toBeTruthy();
   expect(
@@ -6826,7 +8111,7 @@ test("a finished turn with an Explored row reveals it on one click and expands i
       inTurn(reply("r1", "The limiter is in.")),
     ]),
   );
-  fireEvent.click(button("Worked for 30s"));
+  fireEvent.click(button("Codex · Worked for 30s · 1 step"));
   expect(stretchRows()).toEqual([]);
   fireEvent.click(button("Explored 1 file · 1 search"));
   // The files are right there; the same words are not said a second time.
@@ -6847,7 +8132,8 @@ test("the stretches you open stay as you left them for the session", async () =>
   fireEvent.click(button("Read 1 file"));
   expect(button("Read 1 file").getAttribute("aria-expanded")).toBe("true");
   // Away and back: the Chat's rows are drawn again, the toggles are kept.
-  fireEvent.click(button("Close Chat"));
+  openMenu("Chat actions");
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Close Chat" }));
   fireEvent.click(await screen.findByRole("button", { name: /^Limiter/ }));
   await screen.findByRole("heading", { name: "Limiter" });
   expect(button("Read 1 file").getAttribute("aria-expanded")).toBe("true");
@@ -6877,7 +8163,7 @@ test("between steps, while words stream, the one live line says Writing", async 
   expect(working()).toMatch(/^Writing/);
   // Its clock counts from when it appeared, not from the turn's start.
   expect(working()).not.toMatch(/for/);
-  expect(document.querySelectorAll(".chat-scroll .chat-spin")).toHaveLength(1);
+  expect(document.querySelectorAll(".chat-scroll .ui-spin")).toHaveLength(1);
 });
 
 test("New Chat resolves the first-message guide again as Project links change", async () => {
@@ -6925,7 +8211,7 @@ test("New Chat resolves the first-message guide again as Project links change", 
   );
   const popover = await screen.findByRole("dialog", { name: "Workflow guide" });
   expect(
-    within(popover).getByText("Set for Storefront (from linked Project)"),
+    within(popover).getByText("Storefront · Matched by linked Project"),
   ).toBeTruthy();
   expect(
     within(popover).queryByRole("button", { name: "Open guide" }),
@@ -7200,8 +8486,11 @@ test("finds and marks visible Step wording instead of tooltip-only path segments
       reply("answer", "Checked the project"),
     ]),
   );
-  fireEvent.click(button("Find in Chat"));
-  const find = screen.getByRole("searchbox", { name: "Find in Chat" });
+  openMenu("Chat actions");
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: /Find in Chat/ }),
+  );
+  const find = await screen.findByRole("searchbox", { name: "Find in Chat" });
   fireEvent.change(find, { target: { value: "tooltip-only-prefix" } });
   expect(screen.getByText("No matches")).toBeTruthy();
   fireEvent.change(find, { target: { value: "sample.txt · No matches" } });
@@ -7211,7 +8500,7 @@ test("finds and marks visible Step wording instead of tooltip-only path segments
   ).toBeTruthy();
 });
 
-test("preserves the conversation search side-by-side when a preview opens in the Artifact inspector", async () => {
+test("preserves the conversation search side-by-side when a preview opens in the Tabs panel", async () => {
   await open(
     one({ id: "c1", title: "Searchable Chat" }, [
       {
@@ -7242,35 +8531,36 @@ test("preserves the conversation search side-by-side when a preview opens in the
     ctrlKey: true,
   });
   expect(screen.queryByRole("searchbox", { name: "Find in Chat" })).toBeNull();
-  fireEvent.click(button("Find in Chat"));
-  const input = screen.getByRole("searchbox", { name: "Find in Chat" });
+  fireEvent.keyDown(button("Chat actions"), { key: "Enter" });
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: /Find in Chat/ }),
+  );
+  const input = await screen.findByRole("searchbox", { name: "Find in Chat" });
   fireEvent.change(input, { target: { value: "release" } });
   expect(screen.getByText("1 of 1")).toBeTruthy();
 
   fireEvent.click(button("notes.txt"));
-  const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+  const panel = await screen.findByRole("complementary", {
+    name: "Tabs",
   });
-  const preview = await within(inspector).findByRole("region", {
+  const preview = await within(panel).findByRole("region", {
     name: "notes.txt",
   });
   expect(screen.getByRole("searchbox", { name: "Find in Chat" })).toBeTruthy();
-  await screen.findByText("The file's own contents");
+  await within(preview).findByText("The file's own contents");
   preview.focus();
   const user = userEvent.setup();
   await user.keyboard("{Control>}f{/Control}");
-  const fileSearch = await within(inspector).findByRole("textbox", {
+  const fileSearch = await within(panel).findByRole("textbox", {
     name: "Find in the text",
   });
   fireEvent.keyDown(fileSearch, { key: "Escape" });
   expect(
-    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
+    within(panel).getByRole("tab", { name: "notes.txt", selected: true }),
   ).toBeTruthy();
-  fireEvent.keyDown(preview, { key: "Escape" });
+  fireEvent.click(button("Tabs"));
 
-  expect(
-    screen.queryByRole("complementary", { name: "Artifact inspector" }),
-  ).toBeNull();
+  expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
   const search = screen.getByRole("searchbox", { name: "Find in Chat" });
   expect(search).toHaveProperty("value", "release");
   expect(screen.getByText("1 of 1")).toBeTruthy();
@@ -7346,7 +8636,7 @@ test("opening a Chat shows its known title and a quiet centered spinner until it
   const opening = screen.getByRole("status", { name: "Opening the Chat" });
   expect(opening.getAttribute("aria-busy")).toBe("true");
   expect(within(opening).getByText("Opening the Chat…")).toBeTruthy();
-  expect(opening.querySelector(".chat-spin")).not.toBeNull();
+  expect(opening.querySelector(".ui-spin")).not.toBeNull();
 
   await act(async () => reading.resolve(snapshot));
 
@@ -7657,7 +8947,7 @@ test("T-UB709: groups Pinned, Needs you & Active (including Monitoring), and Set
   ]);
 });
 
-test("calm row weight discipline: selected, attention, and unread rows carry 500 weight while calm Working, Monitoring, and Settled stay 400", async () => {
+test("row titles keep one weight; only rows that need the reader are marked for attention", async () => {
   const client = createMockChatClient({
     chats: [
       {
@@ -7752,21 +9042,19 @@ test("calm row weight discipline: selected, attention, and unread rows carry 500
     "utf8",
   ).replace(/\/\*[\s\S]*?\*\//g, "");
   expect(chatsRolesCss).toMatch(
-    /\.chat-row-title\s*\{[^}]*font-weight:\s*400;/,
-  );
-  expect(chatsRolesCss).toMatch(
-    /\.chat-row\[data-attention\]\s+\.chat-row-title,\s*\.chat-row\[aria-current="true"\]\s+\.chat-row-title\s*\{[^}]*font-weight:\s*500;/,
+    /\.chat-row-title\s*\{[^}]*font-weight:\s*500;/,
   );
 });
 
-test("248px pure-surface Chats list, 48px collapsed rail, 16px-inset group hairlines, and < 780px single-pane stack with ReturnCrumb", async () => {
+test("272px Chats list, 48px collapsed rail, and < 780px single-pane stack with ReturnCrumb", async () => {
   const chatsViewSource = readFileSync(
     join(__dirname, "ChatsView.tsx"),
     "utf8",
   );
   expect(chatsViewSource).toMatch(/const STACK_MIN_WIDTH = 780;/);
+  expect(chatsViewSource).toContain("const CHAT_LIST_DEFAULT_WIDTH = 272;");
   expect(chatsViewSource).toMatch(
-    /<ResizablePanel\s+id="chat-list"\s+minSize=\{248\}\s+defaultSize=\{248\}/,
+    /<ResizablePanel\s+id="chat-list"\s+minSize=\{248\}\s+defaultSize=\{CHAT_LIST_DEFAULT_WIDTH\}/,
   );
 
   const chatsRolesCss = readFileSync(
@@ -7787,7 +9075,7 @@ test("248px pure-surface Chats list, 48px collapsed rail, 16px-inset group hairl
     /\.chat-list-group:not\(:first-child\)::before\s*\{[^}]*background:\s*var\(--group-hairline\);/,
   );
   expect(chatsLayoutCss).toMatch(
-    /\.chat-list-group\s*\{[^}]*margin:\s*0 8px 0 16px;/,
+    /\.chat-list-group\s*\{[^}]*padding:\s*8px 16px;/,
   );
 
   // Narrow (< 780px) stacks to single pane with ReturnCrumb.
@@ -7850,4 +9138,430 @@ test("248px pure-surface Chats list, 48px collapsed rail, 16px-inset group hairl
   expect(railEl?.className).toContain("w-12");
   expect(railEl?.className).toContain("border-r");
   wideWidth.mockRestore();
+});
+
+test("ChatsView reads single-scope lists through listChats without calling listAttentionChats", async () => {
+  const client = createMockChatClient({
+    chats: [
+      { chat: chatState({ id: "c-active", title: "Active Chat" }) },
+      {
+        chat: chatState({
+          id: "c-archived",
+          title: "Archived Chat",
+          retention: "archived",
+        }),
+      },
+    ],
+  });
+  const listChats = vi.spyOn(client, "listChats");
+  const listAttentionChats = vi.spyOn(client, "listAttentionChats");
+
+  render(
+    <TestReads>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <StatusLineRegion>
+            <ChatsView projects={[]} />
+          </StatusLineRegion>
+        </ChatProvider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+
+  await screen.findByRole("button", { name: /^Active Chat/ });
+  expect(listChats).toHaveBeenCalledWith("active");
+  expect(listAttentionChats).not.toHaveBeenCalled();
+
+  openMenu("Chats");
+  fireEvent.click(
+    await screen.findByRole("menuitemradio", { name: "Archived Chats" }),
+  );
+  await screen.findByRole("button", { name: /^Archived Chat/ });
+  expect(listChats).toHaveBeenCalledWith("archived");
+  expect(listAttentionChats).not.toHaveBeenCalled();
+});
+
+const agentChats = (chat_ids: string[], harness = "codex") => [
+  { agent_id: "a-review", name: "Reviewer", harness, chat_ids },
+  { agent_id: "a-pay", name: "Payments", harness, chat_ids: ["c-working"] },
+];
+const requestChats = () =>
+  [
+    {
+      chat: chatState({
+        id: "c-approval",
+        title: "Approval Chat",
+        activity: "waiting",
+      }),
+      items: [approval],
+      created_at: "2026-11-10T10:07:00Z",
+    },
+    {
+      chat: chatState({
+        id: "c-interrupted",
+        title: "Interrupted Chat",
+        activity: "interrupted",
+      }),
+      created_at: "2026-11-10T10:06:00Z",
+    },
+    {
+      chat: chatState({
+        id: "c-working",
+        title: "Working Chat",
+        activity: "working",
+      }),
+      created_at: "2026-11-10T10:05:00Z",
+    },
+  ] satisfies MockChat[];
+const rowTitles = () =>
+  [...document.querySelectorAll(".chat-row-title")].map((title) =>
+    title.textContent?.replace(/, .*$/, ""),
+  );
+
+test("filters requests to one Agent, together with the status filters, from the keyboard", async () => {
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "agent_chats"
+      ? agentChats(["c-approval", "c-interrupted"])
+      : null,
+  );
+  await open(requestChats());
+  const user = userEvent.setup();
+
+  const picker = await screen.findByRole("button", { name: "Agent: All" });
+  picker.focus();
+  await user.keyboard("{Enter}");
+  await user.click(
+    await screen.findByRole("menuitemradio", { name: "Reviewer" }),
+  );
+
+  expect(rowTitles()).toEqual(["Approval Chat", "Interrupted Chat"]);
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Agent: Reviewer" }),
+    ),
+  );
+  await user.click(screen.getByRole("radio", { name: "Needs you" }));
+  expect(rowTitles()).toEqual(["Approval Chat"]);
+});
+
+test("says when the chosen Agent's Chat app cannot run on this computer", async () => {
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "agent_chats"
+      ? agentChats(["c-approval"], "claude_code")
+      : null,
+  );
+  await open(requestChats(), undefined, {
+    wrapClient: (client) => ({
+      ...client,
+      harnesses: async () => [
+        {
+          id: "claude_code",
+          name: "Claude Code",
+          status: "not_installed",
+          usable: false,
+        },
+      ],
+    }),
+  });
+  const user = userEvent.setup();
+
+  (await screen.findByRole("button", { name: "Agent: All" })).focus();
+  await user.keyboard("{Enter}");
+  await user.click(
+    await screen.findByRole("menuitemradio", { name: "Reviewer" }),
+  );
+
+  expect(
+    await screen.findByText(
+      "Claude Code isn't available on this computer, so Reviewer can't run here.",
+    ),
+  ).toBeTruthy();
+});
+
+test("the Chat you answered keeps its row under Needs you until another is opened", async () => {
+  await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [question]),
+  );
+  fireEvent.click(screen.getByRole("radio", { name: "Needs you" }));
+
+  fireEvent.click(await screen.findByRole("button", { name: /^Fail open/ }));
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: /^Fail open/ })).toBeNull(),
+  );
+
+  const list = within(screen.getByRole("list", { name: "Chats" }));
+  expect(list.getByRole("button", { name: /^Limiter/ })).toBeTruthy();
+});
+
+test.each([
+  {
+    name: "a failed Chat under All",
+    activity: "failed" as const,
+    filter: null,
+    expectedWhileOpen: [
+      "Needs you & Active",
+      "First failed",
+      "Second failed",
+      "Working Chat",
+      "Settled",
+      "Settled Chat",
+    ],
+    expectedAfterFilterSwitch: {
+      filter: "Needs you",
+      rows: ["Needs you & Active", "Second failed"],
+    },
+  },
+  {
+    name: "a failed Chat under Needs you",
+    activity: "failed" as const,
+    filter: "Needs you",
+    expectedWhileOpen: ["Needs you & Active", "First failed", "Second failed"],
+    expectedAfterFilterSwitch: {
+      filter: "All",
+      rows: [
+        "Needs you & Active",
+        "Second failed",
+        "Working Chat",
+        "Settled",
+        "First failed",
+        "Settled Chat",
+      ],
+    },
+  },
+  {
+    name: "a failed Chat under Unread",
+    activity: "failed" as const,
+    filter: "Unread",
+    expectedWhileOpen: ["Needs you & Active", "First failed", "Second failed"],
+    expectedAfterFilterSwitch: {
+      filter: "All",
+      rows: [
+        "Needs you & Active",
+        "Second failed",
+        "Working Chat",
+        "Settled",
+        "First failed",
+        "Settled Chat",
+      ],
+    },
+  },
+  {
+    name: "an interrupted Chat under All",
+    activity: "interrupted" as const,
+    filter: null,
+    expectedWhileOpen: [
+      "Needs you & Active",
+      "First failed",
+      "Second failed",
+      "Working Chat",
+      "Settled",
+      "Settled Chat",
+    ],
+    expectedAfterFilterSwitch: {
+      filter: "Needs you",
+      rows: ["Needs you & Active", "Second failed"],
+    },
+  },
+])(
+  "T-UB952: opening $name keeps it in its place until left",
+  async ({
+    activity,
+    filter,
+    expectedWhileOpen,
+    expectedAfterFilterSwitch,
+  }) => {
+    const createClient = () =>
+      createMockChatClient({
+        chats: [
+          {
+            chat: chatState({
+              id: "c-failed-1",
+              title: "First failed",
+              activity,
+              unseen: true,
+            }),
+            created_at: "2026-11-10T08:00:00Z",
+            updated_at: "2026-11-10T10:05:00Z",
+          },
+          {
+            chat: chatState({
+              id: "c-failed-2",
+              title: "Second failed",
+              activity: "failed",
+              unseen: true,
+            }),
+            created_at: "2026-11-10T09:00:00Z",
+            updated_at: "2026-11-10T10:04:00Z",
+          },
+          {
+            chat: chatState({
+              id: "c-working",
+              title: "Working Chat",
+              activity: "working",
+            }),
+            created_at: "2026-11-10T09:30:00Z",
+            updated_at: "2026-11-10T10:06:00Z",
+          },
+          {
+            chat: chatState({
+              id: "c-settled",
+              title: "Settled Chat",
+              activity: "idle",
+            }),
+            items: [reply("r-1", "Done.")],
+            created_at: "2026-11-10T09:00:00Z",
+            updated_at: "2026-11-10T10:03:00Z",
+          },
+        ],
+      });
+    const mount = (client: ChatClient) =>
+      render(
+        <TestReads>
+          <ChatClientContext value={client}>
+            <ChatProvider>
+              <StatusLineRegion>
+                <ChatsView projects={[]} />
+              </StatusLineRegion>
+            </ChatProvider>
+          </ChatClientContext>
+        </TestReads>,
+      );
+    const placement = () =>
+      [...screen.getByRole("list", { name: "Chats" }).children].map(
+        (item) =>
+          item.querySelector(".chat-list-group-label")?.textContent ??
+          item.querySelector(".chat-row-title")?.firstChild?.textContent ??
+          item.textContent,
+      );
+    const openAndWaitSeen = async (client: ChatClient) => {
+      if (filter) fireEvent.click(screen.getByRole("radio", { name: filter }));
+      const firstFailed = await screen.findByRole("button", {
+        name: /^First failed/,
+      });
+      expect(placement()).toEqual(expectedWhileOpen);
+      fireEvent.click(firstFailed);
+      await screen.findByRole("heading", { name: "First failed" });
+      await waitFor(async () => {
+        const row = (await client.listChats("active")).find(
+          (item) => item.id === "c-failed-1",
+        );
+        expect(row?.status.unseen).toBe(false);
+        expect(row?.status.rank).toBe("idle");
+      });
+      expect(placement()).toEqual(expectedWhileOpen);
+    };
+
+    const firstClient = createClient();
+    mount(firstClient);
+    await openAndWaitSeen(firstClient);
+    fireEvent.click(
+      screen.getByRole("radio", { name: expectedAfterFilterSwitch.filter }),
+    );
+    expect(placement()).toEqual(expectedAfterFilterSwitch.rows);
+
+    cleanup();
+
+    const secondClient = createClient();
+    mount(secondClient);
+    await openAndWaitSeen(secondClient);
+    fireEvent.click(screen.getByRole("button", { name: "New Chat" }));
+    await waitFor(() =>
+      expect(placement()).toEqual(
+        filter
+          ? ["Needs you & Active", "Second failed"]
+          : [
+              "Needs you & Active",
+              "Second failed",
+              "Working Chat",
+              "Settled",
+              "First failed",
+              "Settled Chat",
+            ],
+      ),
+    );
+  },
+);
+
+test("T-UB952: opening another Chat releases the held failed Chat into Settled", async () => {
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "c-failed-1",
+          title: "First failed",
+          activity: "failed",
+          unseen: true,
+        }),
+        created_at: "2026-11-10T08:00:00Z",
+        updated_at: "2026-11-10T10:05:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-failed-2",
+          title: "Second failed",
+          activity: "failed",
+          unseen: true,
+        }),
+        created_at: "2026-11-10T09:00:00Z",
+        updated_at: "2026-11-10T10:04:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-settled",
+          title: "Settled Chat",
+          activity: "idle",
+        }),
+        items: [reply("r-1", "Done.")],
+        created_at: "2026-11-10T09:00:00Z",
+        updated_at: "2026-11-10T10:03:00Z",
+      },
+    ],
+  });
+  render(
+    <TestReads>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <StatusLineRegion>
+            <ChatsView projects={[]} />
+          </StatusLineRegion>
+        </ChatProvider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+  const placement = () =>
+    [...screen.getByRole("list", { name: "Chats" }).children].map(
+      (item) =>
+        item.querySelector(".chat-list-group-label")?.textContent ??
+        item.querySelector(".chat-row-title")?.firstChild?.textContent ??
+        item.textContent,
+    );
+
+  fireEvent.click(await screen.findByRole("button", { name: /^First failed/ }));
+  await screen.findByRole("heading", { name: "First failed" });
+  await waitFor(async () => {
+    const row = (await client.listChats("active")).find(
+      (item) => item.id === "c-failed-1",
+    );
+    expect(row?.status.unseen).toBe(false);
+    expect(row?.status.rank).toBe("idle");
+  });
+  expect(placement()).toEqual([
+    "Needs you & Active",
+    "First failed",
+    "Second failed",
+    "Settled",
+    "Settled Chat",
+  ]);
+
+  fireEvent.click(screen.getByRole("button", { name: /^Settled Chat/ }));
+  await screen.findByRole("heading", { name: "Settled Chat" });
+  await waitFor(() =>
+    expect(placement()).toEqual([
+      "Needs you & Active",
+      "Second failed",
+      "Settled",
+      "First failed",
+      "Settled Chat",
+    ]),
+  );
 });

@@ -62,7 +62,7 @@ export function PageHeader({
   wrapActions = false,
   toolbar,
 }: {
-  title: string;
+  title: ReactNode;
   titleId?: string;
   count?: ReactNode;
   lede?: ReactNode;

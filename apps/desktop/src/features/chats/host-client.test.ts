@@ -1,10 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
-import { ChatError, type ChatChange } from "@/features/chats/client";
+import {
+  ChatError,
+  unavailableChatClient,
+  type ChatChange,
+} from "@/features/chats/client";
 import {
   createHostChatClient,
   type HostBridge,
 } from "@/features/chats/host-client";
 import { ticketAgentFixtures } from "@/features/chats/ticket-agent-fixtures";
+import { describeFailure } from "@/lib/api/describe-failure";
 import { deferred } from "@/lib/workspace-reads/test-support";
 
 const chat = {
@@ -73,6 +78,52 @@ const opened = (subscription = 7) => ({
 });
 
 describe("the desktop Chat client", () => {
+  it("targets restoration to the saved Chat and accepts an update-required sign-in response", async () => {
+    const account = "8a816453-4463-48ae-83da-3d2c52234f4a";
+    const { bridge, invoke } = stubBridge({ codex_sign_in: "update_required" });
+    const client = createHostChatClient(bridge);
+    expect(
+      await client.signInToCodex(
+        "attempt",
+        () => {},
+        undefined,
+        account,
+        "restored-chat",
+      ),
+    ).toBe("update_required");
+    expect(invoke).toHaveBeenLastCalledWith(
+      "codex_sign_in",
+      expect.objectContaining({
+        accountId: account,
+        restoreChatId: "restored-chat",
+      }),
+    );
+    await client.signInToCodex("retry", () => {}, undefined, account);
+    expect(invoke).toHaveBeenLastCalledWith("codex_sign_in", {
+      attempt: "retry",
+      progress: expect.anything(),
+      accountId: account,
+    });
+  });
+
+  it("reports when Codex could not clear a rejected sign-in", async () => {
+    const { bridge } = stubBridge({ codex_sign_in: "cleanup_failed" });
+    expect(
+      await createHostChatClient(bridge).signInToCodex("retry", () => {}),
+    ).toBe("cleanup_failed");
+  });
+
+  it("retries pending credential cleanup without requesting removal", async () => {
+    const account = "8a816453-4463-48ae-83da-3d2c52234f4a";
+    const { bridge, invoke } = stubBridge({ codex_pending_cleanup: [account] });
+    const client = createHostChatClient(bridge);
+    expect(await client.pendingCodexCleanup?.()).toEqual([account]);
+    await client.retryCodexCleanup(account);
+    expect(invoke).toHaveBeenLastCalledWith("codex_retry_cleanup", {
+      accountId: account,
+    });
+  });
+
   it("reads attachment previews through their scoped metadata and binary paths", async () => {
     const bytes = new Uint8Array([37, 80, 68, 70, 45, 255]);
     const pdf = stubBridge({
@@ -380,6 +431,21 @@ describe("the desktop Chat client", () => {
     );
   });
 
+  it("does not offer retry for an unrecognized Chat host failure", async () => {
+    const stub = stubBridge({
+      chat_send: { code: "new_failure", message: "host diagnostics" },
+    });
+    const client = createHostChatClient(stub.bridge);
+
+    await expect(
+      client
+        .send("c1", "Second message")
+        .catch((reason: unknown) =>
+          describeFailure(reason, "send the message"),
+        ),
+    ).resolves.toMatchObject({ action: null, details: "host diagnostics" });
+  });
+
   it("keeps the backend's words when a background task Stop is not confirmed", async () => {
     const stub = stubBridge({
       chat_stop_background_task: {
@@ -660,5 +726,127 @@ describe("the desktop Chat client", () => {
     await expect(
       createHostChatClient(malformed.bridge).gitStatus("c1"),
     ).rejects.toThrow();
+  });
+
+  it("reads and validates combined attention chats via chat_list_attention", async () => {
+    const summary = {
+      id: "c1",
+      title: "Run tests",
+      harness_id: "codex",
+      harness_name: "Codex",
+      retention: "active",
+      activity: "waiting",
+      needs_you: true,
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:00:00Z",
+      status: {
+        rank: "approval",
+        unseen: true,
+        word: "Approval needed",
+      },
+      muted: false,
+    };
+    const archivedSummary = {
+      ...summary,
+      id: "c2",
+      retention: "archived",
+    };
+    const valid = stubBridge({
+      chat_list_attention: {
+        active: [summary, archivedSummary],
+        archived: [archivedSummary],
+      },
+    });
+    const client = createHostChatClient(valid.bridge);
+    const attention = await client.listAttentionChats();
+    expect(attention.active.map((row) => row.id)).toEqual(["c1", "c2"]);
+    expect(attention.archived.map((row) => row.id)).toEqual(["c2"]);
+    expect(valid.invoke).toHaveBeenCalledWith("chat_list_attention", undefined);
+
+    const malformed = stubBridge({
+      chat_list_attention: {
+        active: [summary],
+        archived: [{ id: "bad" }],
+      },
+    });
+    await expect(
+      createHostChatClient(malformed.bridge).listAttentionChats(),
+    ).rejects.toThrow();
+
+    await expect(
+      unavailableChatClient.listAttentionChats(),
+    ).rejects.toThrowError("Chat is not available in this build.");
+  });
+
+  it("reads, refreshes, and subscribes to monotonic Harness snapshots while ignoring malformed events", async () => {
+    const snapshot = {
+      seq: 4,
+      target_seq: 2,
+      harness_id: "codex",
+      status: null,
+      usage: null,
+      catalog: {
+        options: null,
+        error: null,
+        stale: true,
+        version: "0.177.4",
+      },
+      paused: false,
+      removed: false,
+    };
+    const stub = stubBridge({
+      chat_harness_snapshots: [snapshot],
+      chat_refresh_harness_target: { ...snapshot, seq: 5, target_seq: 3 },
+    });
+    const client = createHostChatClient(stub.bridge);
+    expect(await client.harnessSnapshots?.()).toEqual([snapshot]);
+    expect(
+      await client.refreshHarnessTarget?.("codex", {
+        force: true,
+        withUsage: true,
+      }),
+    ).toEqual({ ...snapshot, seq: 5, target_seq: 3 });
+    expect(stub.invoke).toHaveBeenLastCalledWith(
+      "chat_refresh_harness_target",
+      { harnessId: "codex", force: true, withUsage: true },
+    );
+
+    const seen = vi.fn();
+    const stop = client.onHarnessSnapshot?.(seen);
+    await Promise.resolve();
+    stub.events.get("chat-harness-snapshot")?.({ invalid: true });
+    stub.events.get("chat-harness-snapshot")?.(snapshot);
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(seen).toHaveBeenCalledWith(snapshot);
+    stop?.();
+
+    const stopUnavailable = unavailableChatClient.onHarnessSnapshot?.(seen);
+    expect(typeof stopUnavailable).toBe("function");
+    stopUnavailable?.();
+  });
+
+  it("forwards force on harnessOptions only when requested", async () => {
+    const stub = stubBridge({
+      chat_harness_options: {
+        harness_id: "codex",
+        models: [],
+        permission: null,
+        unavailable: null,
+      },
+    });
+    const client = createHostChatClient(stub.bridge);
+    await client.harnessOptions("codex");
+    expect(stub.invoke).toHaveBeenLastCalledWith("chat_harness_options", {
+      harnessId: "codex",
+    });
+    await client.harnessOptions("codex", undefined, false);
+    expect(stub.invoke).toHaveBeenLastCalledWith("chat_harness_options", {
+      harnessId: "codex",
+    });
+    await client.harnessOptions("codex", undefined, true);
+    expect(stub.invoke).toHaveBeenLastCalledWith("chat_harness_options", {
+      harnessId: "codex",
+      force: true,
+    });
   });
 });

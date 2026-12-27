@@ -901,7 +901,7 @@ test("the overview counts Chats that need the person and Chats at work", async (
   });
 });
 
-test("the count takes uncertain delivery and failures, not a sign-in step alone", async () => {
+test("the count takes uncertain delivery, failures and a missing sign-in", async () => {
   const chat = (id: string, over: object) => ({
     chat: chatState({ id, title: id, ...over }),
   });
@@ -918,12 +918,18 @@ test("the count takes uncertain delivery and failures, not a sign-in step alone"
       chat("idle", {}),
     ],
   });
-  expect((await client.overview()).needs_you).toBe(4);
+  expect((await client.overview()).needs_you).toBe(5);
   const counted = (await client.listChats("active"))
     .filter((row) => row.needs_you)
     .map((row) => row.id);
-  // An install failure that stopped a turn counts until seen (spec 21.3).
-  expect(counted.sort()).toEqual(["failed", "install", "lost", "uncertain"]);
+  // A Chat that cannot go on until the person signs in or installs waits for them.
+  expect(counted.sort()).toEqual([
+    "failed",
+    "install",
+    "lost",
+    "sign-in",
+    "uncertain",
+  ]);
 });
 
 test("quitting stops working Chats and says why in their history", async () => {
@@ -1170,4 +1176,99 @@ test("Git telemetry defaults cleanly for non-git vs branched Chats and supports 
     dirty_count: 2,
   });
   expect((await client.gitStatus("plain")).branch).toBe("feat/new");
+});
+
+test("listAttentionChats includes archived approval and question Chats in active while keeping all archived Chats", async () => {
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({ id: "c-active", title: "Active", activity: "idle" }),
+        updated_at: "2026-12-01T00:04:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-arch-approval",
+          title: "Archived approval",
+          retention: "archived",
+          activity: "waiting",
+        }),
+        items: [
+          {
+            id: "req-a",
+            at: "2026-12-01T00:03:00Z",
+            kind: "request",
+            request: "approval",
+            title: "Run tests",
+            state: "pending",
+            options: [{ id: "allow", label: "Allow" }],
+            free_text: false,
+          },
+        ],
+        updated_at: "2026-12-01T00:03:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-arch-question",
+          title: "Archived question",
+          retention: "archived",
+          activity: "waiting",
+        }),
+        items: [
+          {
+            id: "req-q",
+            at: "2026-12-01T00:02:00Z",
+            kind: "request",
+            request: "question",
+            title: "Which path?",
+            state: "pending",
+            options: [{ id: "a", label: "Option A" }],
+            free_text: false,
+          },
+        ],
+        updated_at: "2026-12-01T00:02:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-arch-failed",
+          title: "Archived failed",
+          retention: "archived",
+          activity: "idle",
+          problem: { kind: "failed", title: "Failed", past: false },
+        }),
+        updated_at: "2026-12-01T00:01:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-arch-idle",
+          title: "Archived idle",
+          retention: "archived",
+          activity: "idle",
+        }),
+        updated_at: "2026-12-01T00:00:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-trashed",
+          title: "Trashed",
+          retention: "trashed",
+          activity: "idle",
+          problem: { kind: "failed", title: "Failed", past: false },
+        }),
+        updated_at: "2026-12-01T00:05:00Z",
+      },
+    ],
+  });
+
+  const attention = await client.listAttentionChats();
+  expect(attention.active.map((row) => row.id)).toEqual([
+    "c-active",
+    "c-arch-approval",
+    "c-arch-question",
+  ]);
+  expect(attention.archived.map((row) => row.id)).toEqual([
+    "c-arch-approval",
+    "c-arch-question",
+    "c-arch-failed",
+    "c-arch-idle",
+  ]);
 });

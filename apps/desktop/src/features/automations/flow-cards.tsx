@@ -1,16 +1,10 @@
 import type { HarnessInfo } from "@/features/chats/client";
-import type { ReactNode } from "react";
-import {
-  Bell,
-  Bot,
-  CalendarClock,
-  Play,
-  Split,
-  SquarePen,
-  Tag,
-  Zap,
-} from "lucide-react";
+import type { FC, ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
+import {
+  DesktopIcon,
+  type DesktopIconName,
+} from "@/components/ui/desktop-icon";
 import {
   folderName,
   projectName,
@@ -279,6 +273,21 @@ export const PATH_LABEL_SHAPE = {
 
 export const cardName = (card: Card) => `${card.kind}: ${card.title}`;
 /**
+ * The two lines a card shows. A status trigger reads on from one to the other:
+ * "Status changes to" / "In review", or "From In progress" / "To In review".
+ */
+export function cardWords(card: Card): { kind: string; title: ReactNode } {
+  const { kind, title } = card;
+  if (kind === TRIGGER_KINDS.status_changed) {
+    const [from, to] = title.split(" to ");
+    if (title.startsWith("From ") && to !== undefined)
+      return { kind: from ?? kind, title: `To ${to}` };
+    if (title.startsWith("To "))
+      return { kind: "Status changes to", title: title.slice(3) };
+  }
+  return { kind, title: card.shown ?? title };
+}
+/**
  * What a click or Enter on a card does: opens its panel, which takes focus as
  * it opens. A panel that is already open is given focus again.
  */
@@ -300,14 +309,22 @@ export const focusCard = (id: string) => cardElement(id)?.focus();
 /** The kind a card is colored by: every trigger alike, each step by its own. */
 export const cardColor = (card: Card) =>
   card.menu === "step" ? card.icon : "trigger";
+/** One of the drawn icons, sized by the place it sits in. */
+function drawn(name: DesktopIconName) {
+  const CardIcon: FC<{ size?: number; "aria-hidden"?: boolean }> = () => (
+    <DesktopIcon name={name} size="inherit" />
+  );
+  return CardIcon;
+}
+
 /** The icon a card leads with. */
 export const CARD_ICONS = {
-  trigger: Zap,
-  schedule: CalendarClock,
-  hand: Play,
-  tag: Tag,
-  agent: Bot,
-  change: SquarePen,
-  notify: Bell,
-  if: Split,
+  trigger: drawn("Zap"),
+  schedule: drawn("CalendarClock"),
+  hand: drawn("Play"),
+  tag: drawn("Tag"),
+  agent: drawn("Bot"),
+  change: drawn("SquarePen"),
+  notify: drawn("Bell"),
+  if: drawn("Split"),
 };

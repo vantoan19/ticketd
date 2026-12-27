@@ -254,6 +254,8 @@ mockWindows("main");
 mockIPC(
   (command, payload) => {
     switch (command) {
+      case "find_ticket_rows":
+        return [];
       case "find_tickets_with_updates":
         return (payload as { projection?: string } | undefined)?.projection
           ? { items: [], omitted: false }

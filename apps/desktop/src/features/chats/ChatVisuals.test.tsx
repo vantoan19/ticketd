@@ -12,6 +12,7 @@ import {
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import {
   ChatClientContext,
   transcriptItemSchema,
@@ -46,7 +47,9 @@ const css = readFileSync(join(__dirname, "chats.css"), "utf8").replace(
 );
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
+  localStorage.clear();
   watching.clear();
 });
 
@@ -141,39 +144,125 @@ test("an attachment export failure pauses with its tab while another export fini
     );
   const list = within(screen.getByRole("list", { name: "Sent attachments" }));
   fireEvent.click(list.getByRole("button", { name: "notes.txt" }));
-  const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+  const panel = await screen.findByRole("complementary", {
+    name: "Tabs",
   });
-  expect(
-    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
-  ).toBeTruthy();
-  const save = () => within(inspector).getByRole("button", { name: "Export…" });
+  const notesTab = within(panel).getByRole("tab", {
+    name: "notes.txt",
+    selected: true,
+  });
+  expect(notesTab).toBeTruthy();
+  const save = () => within(panel).getByRole("button", { name: "Export…" });
   fireEvent.click(save());
+  // Keep notes.txt so opening summary.txt keeps both tabs concurrently.
+  fireEvent.doubleClick(notesTab);
   fireEvent.click(list.getByRole("button", { name: "summary.txt" }));
   fireEvent.click(save());
   await act(async () => failNotes(new Error("Writing failed")));
   expect(save()).toHaveProperty("disabled", true);
-  expect(within(inspector).queryByRole("alert")).toBeNull();
+  expect(within(panel).queryByRole("alert")).toBeNull();
   await act(async () => finishSummary());
   expect(save()).toHaveProperty("disabled", false);
-  fireEvent.click(within(inspector).getByRole("button", { name: "notes.txt" }));
-  expect(within(inspector).getByRole("alert").textContent).toContain(
+  fireEvent.click(within(panel).getByRole("tab", { name: "notes.txt" }));
+  expect(within(panel).getByRole("alert").textContent).toContain(
     "export “notes.txt”",
   );
-  // Close to Chat details via Back crumb / Close and re-open preserves the failure state.
+  // Close the tab and re-open it to verify the failure state persists.
   fireEvent.click(
-    within(inspector).getByRole("button", { name: "Back to Chat details" }),
+    within(panel).getByRole("button", { name: "Close notes.txt" }),
   );
-  expect(
-    await screen.findByRole("complementary", { name: "Chat details" }),
-  ).toBeTruthy();
   fireEvent.click(list.getByRole("button", { name: "notes.txt" }));
   const reopened = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+    name: "Tabs",
   });
   expect(within(reopened).getByRole("alert").textContent).toContain(
     "export “notes.txt”",
   );
+});
+
+test("sent HTML and text use passive previews once near the transcript viewport", async () => {
+  const near = new Map<Element, IntersectionObserverCallback>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private reveal: IntersectionObserverCallback) {}
+      observe(element: Element) {
+        near.set(element, this.reveal);
+      }
+      disconnect() {}
+    },
+  );
+  const files = [
+    { id: "report", name: "Launch report.html", media_type: "text/html" },
+    { id: "notes", name: "Test notes.txt", media_type: "text/plain" },
+    { id: "archive", name: "Screens.zip", media_type: "application/zip" },
+  ];
+  try {
+    const client = await show([
+      {
+        chat: chatState({ id: "c1", title: "Launch results" }),
+        items: [
+          {
+            id: "u1",
+            at,
+            kind: "user",
+            text: "Files from the upload experiment",
+            delivery: "delivered",
+            attachments: files,
+          },
+        ],
+      },
+    ]);
+    const read = vi
+      .spyOn(client, "attachmentPreview")
+      .mockResolvedValueOnce({
+        kind: "html",
+        text: '<h1>Upload completion</h1><script>document.body.remove()</script><img src="https://example.test/report.png"><a href="https://example.test">Read more</a>',
+      })
+      .mockResolvedValueOnce({
+        kind: "text",
+        text: " ".repeat(401) + "Two groups tested the upload flow.",
+      });
+    const list = screen.getByRole("list", { name: "Sent attachments" });
+    const report = within(list).getByRole("button", {
+      name: "Launch report.html",
+      description: "HTML",
+    });
+    const notes = within(list).getByRole("button", {
+      name: "Test notes.txt",
+      description: "Text",
+    });
+    const fallback = within(list).getByRole("button", { name: "Screens.zip" });
+    expect(report.querySelector("iframe")).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+    act(() => {
+      for (const [element, reveal] of near)
+        if (list.contains(element))
+          reveal(
+            [{ isIntersecting: true }] as IntersectionObserverEntry[],
+            {} as IntersectionObserver,
+          );
+    });
+
+    expect(
+      await within(notes).findByText("Two groups tested the upload flow."),
+    ).toBeTruthy();
+    expect(read.mock.calls).toEqual([
+      ["c1", "report"],
+      ["c1", "notes"],
+    ]);
+    const still = report.querySelector("iframe");
+    expect(still?.getAttribute("sandbox")).toBe("");
+    expect(still?.getAttribute("srcdoc")).toContain("Upload completion");
+    expect(still?.getAttribute("srcdoc")).toContain("default-src 'none'");
+    expect(still?.getAttribute("srcdoc")).not.toMatch(/<script|href=/);
+    fireEvent.click(fallback);
+    expect(
+      await screen.findByRole("complementary", { name: "Tabs" }),
+    ).toBeTruthy();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 /** A turn still running, so its rows show unfolded. */
@@ -225,7 +314,7 @@ test("each step kind has its own icon; a running step shows the spinner instead"
     row?.querySelector(".chat-row-icon svg")?.getAttribute("class");
   expect(icon(rows[0])).toContain("lucide-eye");
   expect(icon(rows[1])).toContain("lucide-search");
-  expect(icon(rows[2])).toContain("chat-spin");
+  expect(icon(rows[2])).toContain("lucide-loader-circle");
 });
 
 const roles = readFileSync(
@@ -248,11 +337,13 @@ test("only the step that runs is marked, and its verb and command take ink", asy
       ),
     },
   ]);
-  const rows = [...document.querySelectorAll(".chat-steps")];
-  expect(rows.map((row) => row.hasAttribute("data-running"))).toEqual([
-    false,
-    true,
-  ]);
+  await waitFor(() => {
+    const rows = [...document.querySelectorAll(".chat-steps")];
+    expect(rows.map((row) => row.hasAttribute("data-running"))).toEqual([
+      false,
+      true,
+    ]);
+  });
   // The cascade is read as text (jsdom has none); the spinner and clock stay muted.
   expect(roles).toMatch(
     /\.chat-steps\[data-running\] \.chat-step-verb,\s*\.chat-steps\[data-running\] \.chat-step-command \{[^}]*color: var\(--foreground\)/,
@@ -272,7 +363,7 @@ test("the working line's spinner is in the step rows' icon box", async () => {
   ]);
   await waitFor(() =>
     expect(
-      document.querySelector(".chat-working > .chat-row-icon > .chat-spin"),
+      document.querySelector(".chat-working > .chat-row-icon > .ui-spin"),
     ).toBeTruthy(),
   );
 });
@@ -326,7 +417,7 @@ test("a long work-line label stays on one line and ends in an ellipsis", () => {
 
 test("the working spinner in a Chat status line never shrinks when detail text overflows", () => {
   expect(css).toMatch(
-    /\.chat-status > \[data-slot="status-dot"\],\s*\.chat-status > svg \{[^}]*flex: none;/,
+    /\.chat-status > \[data-slot="status-dot"\],\s*\.chat-status > :is\(svg, \.ui-spin\) \{[^}]*flex: none;/,
   );
 });
 
@@ -441,7 +532,7 @@ test("a row naming two long files keeps to one line until its names cannot fit",
   ).toEqual(["host.rs", ".md"]);
 });
 
-test("a path in a step row is its folder, muted, then its name", async () => {
+test("a file in a step row shows its file name only while a folder keeps its path", async () => {
   await show([
     {
       chat: chatState({ id: "c1", title: "Limiter", activity: "working" }),
@@ -464,11 +555,11 @@ test("a path in a step row is its folder, muted, then its name", async () => {
     },
   ]);
   const file = button("Open src/auth/limiter.ts");
-  expect(file.querySelector(".chat-path-dir")?.textContent).toBe("src/auth/");
-  expect(file.textContent).toBe("src/auth/limiter.ts");
+  expect(file.querySelector(".chat-path-dir")).toBeNull();
+  expect(file.textContent).toBe("limiter.ts");
   // The row's count reads "+13" alone.
   expect(document.querySelector(".chat-file-counts")?.textContent).toBe("+13");
-  // A folder in a row that opens is the same.
+  // A folder in a row that opens keeps its muted folder prefix.
   const folder = document.querySelector(".chat-steps code.chat-path");
   expect(folder?.textContent).toBe("src/auth");
   expect(folder?.querySelector(".chat-path-dir")?.textContent).toBe("src/");
@@ -526,9 +617,9 @@ test("a Read step file opens externally; one that is gone becomes plain text and
   );
   fireEvent.click(button("Read 3 files"));
   const first = button("Open src/auth/index.ts");
-  // Its folder comes before the name, muted, so two files of one name stay apart.
-  expect(first.textContent).toBe("src/auth/index.ts");
-  expect(first.querySelector(".chat-path-dir")?.textContent).toBe("src/auth/");
+  // Main-agent steps show the file name only; the full path lives in the tooltip and accessible name.
+  expect(first.textContent).toBe("index.ts");
+  expect(first.querySelector(".chat-path-dir")).toBeNull();
   fireEvent.click(first);
   await waitFor(() =>
     expect(client.openedFiles).toEqual(["src/auth/index.ts"]),
@@ -576,18 +667,16 @@ test("a bounded patch shows omitted paths and qualifies its line counts", async 
   expect(screen.getByText("+3")).toBeTruthy();
   const diff = vi.spyOn(client, "fileDiff");
   fireEvent.click(button("Open src/a.ts"));
-  const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+  const panel = await screen.findByRole("complementary", {
+    name: "Tabs",
   });
   expect(
-    within(inspector).getByRole("tab", { name: "Changes", selected: true }),
+    within(panel).getByRole("tab", { name: "a.ts", selected: true }),
   ).toBeTruthy();
+  expect(within(panel).getByText("src/a.ts")).toBeTruthy();
   expect(
-    within(inspector)
-      .getByRole("button", { name: "a.ts" })
-      .getAttribute("aria-current"),
-  ).toBe("true");
-  expect(within(inspector).getByRole("region", { name: "a.ts" })).toBeTruthy();
+    within(panel).getByRole("button", { name: "Open externally" }),
+  ).toBeTruthy();
   expect(diff).toHaveBeenCalledWith("c1", "src/a.ts", "s1");
   expect(client.openedFiles).toEqual([]);
 });
@@ -699,13 +788,13 @@ test("your message offers Copy and opens each of its images in a file tab", asyn
   for (const image of ["a", "b", "c", "d", "e"])
     expect(button(`Open image ${image}.png`)).toBeTruthy();
   fireEvent.click(button("Open image e.png"));
-  const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+  const panel = await screen.findByRole("complementary", {
+    name: "Tabs",
   });
   expect(
-    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
+    within(panel).getByRole("tab", { name: "e.png", selected: true }),
   ).toBeTruthy();
-  expect(within(inspector).getByRole("region", { name: "e.png" })).toBeTruthy();
+  expect(within(panel).getByRole("tabpanel")).toBeTruthy();
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
@@ -770,13 +859,56 @@ test("New Codex Chat offers enabled skills and inserts a mention without sending
   ).toBeTruthy();
   fireEvent.keyDown(box(), { key: "Tab" });
   expect(box().value).toBe("Use $check-logs ");
-  expect(skills).toHaveBeenCalledWith("codex", null);
+  expect(skills).toHaveBeenCalledWith("codex", null, undefined);
   expect(skills).toHaveBeenCalledTimes(1);
   expect(await client.listChats("active")).toEqual([]);
   fireEvent.keyDown(box(), { key: "Enter" });
   await waitFor(() => {
     expect(client.created[0]?.message).toBe("Use $check-logs");
   });
+});
+
+test("Tab selects a skill from the new Codex account after switching with the menu open", async () => {
+  const work = { id: "5f812f5e-72d6-4dd4-b09a-7c255ed67411", name: "Work" };
+  const client = createMockChatClient({
+    harnesses: [{ id: "codex", name: "Codex", status: "ready" }],
+  });
+  vi.spyOn(client, "codexAccounts").mockResolvedValue([work]);
+  vi.spyOn(client, "harnessSkills").mockImplementation(
+    async (_harness, _folder, accountId) =>
+      accountId === work.id
+        ? [{ name: "work-skill", description: "Work account skill" }]
+        : [
+            { name: "system-skill", description: "System login skill" },
+            { name: "system-extra", description: "Another System login skill" },
+          ],
+  );
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads>
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+
+  fireEvent.change(box(), { target: { value: "$" } });
+  const secondSkill = await screen.findByRole("option", {
+    name: /\$system-extra/,
+  });
+  fireEvent.keyDown(box(), { key: "ArrowDown" });
+  expect(secondSkill.getAttribute("aria-selected")).toBe("true");
+  fireEvent.keyDown(button("Account: System login"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "Work" }));
+
+  await screen.findByRole("button", { name: "Account: Work" });
+  expect(
+    await screen.findByRole("option", { name: /\$work-skill/ }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("option", { name: /\$system-/ })).toBeNull();
+  fireEvent.keyDown(box(), { key: "Tab" });
+  expect(box().value).toBe("$work-skill ");
 });
 
 test("a suggestion fills the box and links its record, never sends, and undoes as one step", async () => {
@@ -844,6 +976,37 @@ test("suggestions that fail to load say so and try again", async () => {
   expect(await screen.findByRole("region", { name: "Suggested" })).toBeTruthy();
 });
 
+test("suggestions wait 300 ms before reserving placeholders in one status region and clear immediately", async () => {
+  const client = await show(
+    [{ chat: chatState({ id: "c1", title: "Limiter" }), items: [] }],
+    { suggestions },
+  );
+  const newChat = await screen.findByRole("button", { name: "New Chat" });
+
+  vi.useFakeTimers();
+  const pending = deferred<Suggestion[]>();
+  client.suggestions = () => pending.promise;
+  fireEvent.click(newChat);
+
+  act(() => vi.advanceTimersByTime(299));
+  expect(
+    screen.queryByRole("status", { name: "Loading suggestions" }),
+  ).toBeNull();
+  expect(document.querySelector(".chat-suggestion-skel")).toBeNull();
+
+  act(() => vi.advanceTimersByTime(1));
+  const status = screen.getByRole("status", { name: "Loading suggestions" });
+  expect(status.querySelectorAll(".chat-suggestion-skel")).toHaveLength(2);
+
+  await act(async () => {
+    pending.resolve(suggestions);
+  });
+  expect(
+    screen.queryByRole("status", { name: "Loading suggestions" }),
+  ).toBeNull();
+  expect(screen.getByRole("region", { name: "Suggested" })).toBeTruthy();
+});
+
 test("New Chat Suggested rows omit relative timestamps and git folders show compact worktree-chip", async () => {
   const client = await show(
     [{ chat: chatState({ id: "c1", title: "Limiter" }), items: [] }],
@@ -886,7 +1049,7 @@ test("New Chat Suggested rows omit relative timestamps and git folders show comp
   expect(button("Worktree options: From main")).toBeTruthy();
 });
 
-test("a message that the pane later narrows to more than four lines offers Show more", async () => {
+test("a message that the pane later narrows to more than eight lines offers Show more", async () => {
   await show([
     {
       chat: chatState({ id: "c1", title: "Limiter" }),
@@ -903,10 +1066,13 @@ test("a message that the pane later narrows to more than four lines offers Show 
   ]);
   expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   const box = document.querySelector<HTMLElement>(".chat-you > div")!;
-  Object.defineProperty(box, "clientHeight", { configurable: true, value: 80 });
+  Object.defineProperty(box, "clientHeight", {
+    configurable: true,
+    value: 160,
+  });
   Object.defineProperty(box, "scrollHeight", {
     configurable: true,
-    value: 100,
+    value: 240,
   });
   act(() => watching.get(box)?.([], {} as unknown as ResizeObserver));
   expect(screen.getByRole("button", { name: "Show more" })).toBeTruthy();
@@ -973,10 +1139,67 @@ test("groups 2+ image and PDF sent attachments into .rich-media-grid and opens P
   expect(within(list).getByText("PDF")).toBeTruthy();
 
   fireEvent.click(button("Open audit.pdf"));
-  const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+  const panel = await screen.findByRole("complementary", {
+    name: "Tabs",
   });
   expect(
-    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
+    within(panel).getByRole("tab", { name: "audit.pdf", selected: true }),
   ).toBeTruthy();
+});
+
+test("a message that was never sent is sent once from the queue, and Edit takes it out", async () => {
+  const client = await show([
+    {
+      chat: chatState({
+        id: "c1",
+        title: "Limiter",
+        queue: [{ id: "u1", text: "Which orders used a gift card?" }],
+      }),
+      items: [
+        {
+          id: "u1",
+          at,
+          kind: "user",
+          text: "Which orders used a gift card?",
+          delivery: "not_sent",
+        },
+      ],
+    },
+  ]);
+  const sendNow = vi
+    .spyOn(client, "sendQueuedNow")
+    .mockReturnValue(new Promise<void>(() => {}));
+  const edit = vi.spyOn(client, "editQueued");
+  const send = vi.spyOn(client, "send");
+  // A second press while the first is on its way sends nothing more.
+  fireEvent.click(button("Send again"));
+  fireEvent.click(button("Send again"));
+  expect(sendNow.mock.calls).toEqual([["c1", "u1"]]);
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.click(button("Edit"));
+  await waitFor(() => expect(edit).toHaveBeenCalledWith("c1", "u1"));
+});
+
+test("a queued message names its files to the keyboard", async () => {
+  await show([
+    {
+      chat: chatState({
+        id: "c1",
+        title: "Limiter",
+        queue: [
+          {
+            id: "q1",
+            text: "Check these",
+            attachments: [
+              { id: "a", name: "refund.pdf", media_type: "application/pdf" },
+              { id: "b", name: "phone.png", media_type: "image/png" },
+            ],
+          },
+        ],
+      }),
+    },
+  ]);
+  const row = screen.getByRole("group", { name: "Check these" });
+  const files = document.getElementById(row.getAttribute("aria-describedby")!);
+  expect(files?.textContent).toBe("2 files: refund.pdf, phone.png");
 });

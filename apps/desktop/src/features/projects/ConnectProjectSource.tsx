@@ -263,6 +263,7 @@ function ProjectSourceReview({
 
   return (
     <DialogShell
+      size="sm"
       open={!closing && exit === null}
       onOpenChange={(open) => !open && setExit({ action: "skip" })}
       onExitComplete={() => {
@@ -338,7 +339,7 @@ function ProjectSourceReview({
       }
     >
       {showPicker && (
-        <FieldGroup>
+        <FieldGroup data-project-form="">
           <Field data-disabled={busy || undefined}>
             <FieldLabel htmlFor={fieldId}>Source connection</FieldLabel>
             <Select

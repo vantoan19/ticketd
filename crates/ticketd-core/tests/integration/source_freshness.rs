@@ -475,7 +475,7 @@ fn a_rate_limit_persists_a_hold_that_survives_a_restart() {
 }
 
 #[test]
-fn a_successful_refresh_honors_an_active_hold_renewed_to_the_same_deadline() {
+fn a_successful_refresh_clears_a_future_rate_limit_hold() {
     let mut f = Fixture::new();
     f.publish(issue(1, T0));
     f.refresh_at(T0);
@@ -486,43 +486,188 @@ fn a_successful_refresh_honors_an_active_hold_renewed_to_the_same_deadline() {
         Some(DAY + 30 * 60)
     );
     f.remote(|r| r.outage = None);
-    let path = f.dir.path().join("workspace.sqlite3");
-    let engine = f.engine.clone();
-    let fake = f.fake.clone();
-    f.remote(|r| {
-        r.before_discovery = Some(Arc::new(move || {
-            fake.0.lock().unwrap().outage = Some(Failure::RateLimited(Some(600)));
-            let report = Workspace::open(&path)
-                .unwrap()
-                .refresh_sources(
-                    &engine,
-                    &RefreshOptions {
-                        ticket: Some("T-KQ1".into()),
-                        now: Some(T2.into()),
-                    },
-                )
-                .unwrap();
-            assert_eq!(report.failures[0].code, "rate_limited");
-            fake.0.lock().unwrap().outage = None;
-        }));
-    });
 
+    // A single-ticket refresh is not a full-provider read and leaves the hold intact.
+    assert!(
+        f.workspace
+            .refresh_sources(
+                &f.engine,
+                &RefreshOptions {
+                    ticket: Some("T-KQ1".into()),
+                    now: Some(T1.into()),
+                },
+            )
+            .unwrap()
+            .failures
+            .is_empty()
+    );
+    assert_eq!(
+        f.workspace.source_hold_until().unwrap(),
+        Some(DAY + 30 * 60)
+    );
+
+    // A full refresh succeeds and clears the future hold immediately.
     assert!(f.refresh_at(T1).failures.is_empty());
     let status = f.workspace.source_statuses().unwrap().remove(0);
+    assert_eq!(status.health, SourceHealth::Synced);
     assert_eq!(status.last_refreshed_at.as_deref(), Some(T1));
     assert!(status.error.is_none());
+    assert_eq!(status.retry_after, None);
+    assert_eq!(f.workspace.source_hold_until().unwrap(), None);
+}
+
+#[test]
+fn a_rate_limit_beyond_one_hour_is_clamped_and_none_uses_the_five_minute_default() {
+    let mut f = Fixture::new();
+    f.publish(issue(1, T0));
+    f.refresh_at(T0);
+
+    f.remote(|r| r.outage = Some(Failure::RateLimited(None)));
+    let default_report = f.refresh_at(T0);
+    assert_eq!(default_report.failures[0].retry_after_secs, Some(300));
+    assert_eq!(f.workspace.source_hold_until().unwrap(), Some(DAY + 300));
+
+    // A ten-year retry-after (or u64::MAX) is capped to 1 hour (3600s).
+    for huge in [315_360_000, u64::MAX] {
+        f.remote(|r| r.outage = Some(Failure::RateLimited(Some(huge))));
+        let report = f.refresh_at(T1);
+        assert_eq!(report.failures[0].code, "rate_limited");
+        assert_eq!(report.failures[0].retry_after_secs, Some(3600));
+        let status = f.workspace.source_statuses().unwrap().remove(0);
+        assert_eq!(status.health, SourceHealth::Delayed);
+        assert_eq!(
+            status.retry_after.as_deref(),
+            Some("2026-02-01T01:10:00.000Z")
+        );
+        assert_eq!(f.workspace.source_hold_until().unwrap(), Some(DAY + 4200));
+    }
+
+    // A manual refresh via the coordinator clears both the persisted hold and backoff.
+    let clock = ManualClock::at(DAY + 900);
+    let coordinator = coordinator(&clock);
+    let open = || f.open_workspace();
     assert_eq!(
-        f.workspace.source_hold_until().unwrap(),
-        Some(DAY + 30 * 60)
+        not_due_in(coordinator.tick(&f.engine, &open).unwrap()),
+        3300
+    );
+    f.remote(|r| r.outage = None);
+    assert!(
+        coordinator
+            .refresh_now(&f.engine, &open, None)
+            .unwrap()
+            .failures
+            .is_empty()
+    );
+    assert_eq!(f.workspace.source_hold_until().unwrap(), None);
+    assert_eq!(not_due_in(coordinator.tick(&f.engine, &open).unwrap()), 300);
+}
+
+#[test]
+fn a_restored_local_hold_without_attempt_metadata_is_delayed() {
+    let f = Fixture::new();
+    let destination = f.dir.path().join("workspace.sqlite3");
+    let portable = f.dir.path().join("portable.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&portable, 134).unwrap();
+    drop(f.workspace);
+    {
+        let legacy = rusqlite::Connection::open(&destination).unwrap();
+        legacy
+            .execute(
+                "INSERT INTO source_connection_status (connection_id, retry_after)
+                 VALUES ('fake', '2026-02-01T01:00:00.000Z')",
+                [],
+            )
+            .unwrap();
+    }
+
+    Workspace::restore(&destination, &portable).unwrap();
+    let workspace = Workspace::open(destination).unwrap();
+    let status = workspace.source_statuses().unwrap().remove(0);
+    assert_eq!(status.last_attempt_at, None);
+    assert_eq!(status.last_refreshed_at, None);
+    assert_eq!(
+        status.retry_after.as_deref(),
+        Some("2026-02-01T01:00:00.000Z")
+    );
+    assert_eq!(status.health, SourceHealth::Delayed);
+}
+
+#[test]
+fn a_preexisting_multi_year_hold_in_sqlite_is_capped_when_scheduled() {
+    let f = Fixture::new();
+    f.publish(issue(1, T0));
+    {
+        let conn = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+        conn.execute(
+            "INSERT INTO source_connection_status (connection_id, last_attempt_at, error_code, error_message, retry_after)
+             VALUES ('fake', ?1, 'rate_limited', 'legacy 10-year hold', '2036-02-01T00:00:00.000Z')",
+            [T0],
+        )
+        .unwrap();
+    }
+
+    let clock = ManualClock::at(DAY);
+    let first = coordinator(&clock);
+    let open = || f.open_workspace();
+
+    // The first tick persists the healed 1-hour deadline in SQLite so both status
+    // reads and restarted coordinators agree on it.
+    assert_eq!(not_due_in(first.tick(&f.engine, &open).unwrap()), 3600);
+    assert_eq!(f.workspace.source_hold_until().unwrap(), Some(DAY + 3600));
+    let status = f.workspace.source_statuses().unwrap().remove(0);
+    assert_eq!(
+        status.retry_after.as_deref(),
+        Some("2026-02-01T01:00:00.000Z")
     );
 
-    // A successful manual read cannot shorten the tracker deadline.
-    assert!(f.refresh_at(T2).failures.is_empty());
+    // Even a brand-new coordinator after a restart continues counting down the
+    // persisted 1-hour deadline rather than starting a fresh 1-hour wait.
+    clock.advance(1800);
+    let restarted = coordinator(&clock);
+    assert_eq!(not_due_in(restarted.tick(&f.engine, &open).unwrap()), 1800);
+    clock.advance(1800);
+    let report = ran(restarted.tick(&f.engine, &open).unwrap());
+    assert!(report.failures.is_empty());
+    assert_eq!(report.imported, vec!["T-KQ1".to_owned()]);
+    assert_eq!(f.workspace.source_hold_until().unwrap(), None);
+}
+
+#[test]
+fn a_preexisting_90_minute_hold_in_sqlite_fires_at_one_hour_not_90_minutes() {
+    let f = Fixture::new();
+    f.publish(issue(1, T0));
+    {
+        let conn = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+        conn.execute(
+            "INSERT INTO source_connection_status (connection_id, last_attempt_at, error_code, error_message, retry_after)
+             VALUES ('fake', ?1, 'rate_limited', 'legacy 90m hold', '2026-02-01T01:30:00.000Z')",
+            [T0],
+        )
+        .unwrap();
+    }
+
+    let clock = ManualClock::at(DAY);
+    let first = coordinator(&clock);
+    let open = || f.open_workspace();
+
+    // First sight persists the 1-hour deadline (t = 60m) back into SQLite.
+    assert_eq!(not_due_in(first.tick(&f.engine, &open).unwrap()), 3600);
+    assert_eq!(f.workspace.source_hold_until().unwrap(), Some(DAY + 3600));
+    let status = f.workspace.source_statuses().unwrap().remove(0);
     assert_eq!(
-        f.workspace.source_hold_until().unwrap(),
-        Some(DAY + 30 * 60)
+        status.retry_after.as_deref(),
+        Some("2026-02-01T01:00:00.000Z")
     );
-    assert!(f.refresh_at(T3).failures.is_empty());
+
+    // At t = 30m, both the active coordinator and a restarted one fire at t = 60m.
+    clock.advance(1800);
+    assert_eq!(not_due_in(first.tick(&f.engine, &open).unwrap()), 1800);
+    let restarted = coordinator(&clock);
+    assert_eq!(not_due_in(restarted.tick(&f.engine, &open).unwrap()), 1800);
+    clock.advance(1800);
+    let report = ran(restarted.tick(&f.engine, &open).unwrap());
+    assert!(report.failures.is_empty());
+    assert_eq!(report.imported, vec!["T-KQ1".to_owned()]);
     assert_eq!(f.workspace.source_hold_until().unwrap(), None);
 }
 
@@ -598,6 +743,80 @@ fn a_failure_from_a_run_that_started_earlier_never_overwrites_a_newer_confirmati
     assert_eq!(status.last_attempt_at.as_deref(), Some(T2));
     assert_eq!(status.health, SourceHealth::Synced);
     assert_eq!(status.last_checked_tickets, Some(2));
+}
+
+#[test]
+fn an_older_full_refresh_records_its_result_without_clearing_a_newer_ticket_hold() {
+    let mut f = Fixture::new();
+    f.publish(issue(1, T0));
+    f.refresh_at(T0);
+
+    // Keep an old full-run error so the newer hold must be visible beside it.
+    f.remote(|remote| remote.outage = Some(Failure::Unavailable));
+    f.refresh_at(T0);
+    f.remote(|remote| remote.outage = Some(Failure::RateLimited(Some(3600))));
+    let options = RefreshOptions {
+        ticket: Some("T-KQ1".into()),
+        now: Some(T2.into()),
+    };
+    let report = f.workspace.refresh_sources(&f.engine, &options).unwrap();
+    assert_eq!(report.retry_after_secs(), Some(3600));
+    assert_eq!(f.workspace.source_hold_until().unwrap(), Some(DAY + 4800));
+    let before = f.workspace.source_statuses().unwrap().remove(0);
+    assert_eq!(before.last_attempt_at.as_deref(), Some(T0));
+    assert_eq!(before.health, SourceHealth::Delayed);
+
+    // The full refresh started earlier but saves a successful read last.
+    f.publish(issue(2, T1));
+    f.remote(|remote| remote.outage = None);
+    assert!(f.refresh_at(T1).failures.is_empty());
+    assert_eq!(f.workspace.source_hold_until().unwrap(), Some(DAY + 4800));
+    let after = f.workspace.source_statuses().unwrap().remove(0);
+    assert_eq!(after.last_attempt_at.as_deref(), Some(T1));
+    assert_eq!(after.last_refreshed_at.as_deref(), Some(T1));
+    assert_eq!(after.last_checked_tickets, Some(2));
+    assert_eq!(after.health, SourceHealth::Delayed);
+    assert!(after.error.is_none() && after.failing_since.is_none());
+
+    assert!(f.refresh_at(T3).failures.is_empty());
+    assert_eq!(f.workspace.source_hold_until().unwrap(), None);
+
+    // A late failure from an attempt older than the manual success changes no hold.
+    f.remote(|remote| remote.outage = Some(Failure::RateLimited(Some(3600))));
+    let report = f.workspace.refresh_sources(&f.engine, &options).unwrap();
+    assert_eq!(report.retry_after_secs(), Some(3600));
+    assert_eq!(f.workspace.source_hold_until().unwrap(), None);
+}
+
+#[test]
+fn a_portable_restore_keeps_the_local_hold_order() {
+    let mut f = Fixture::new();
+    f.publish(issue(1, T0));
+    f.refresh_at(T0);
+    f.remote(|remote| remote.outage = Some(Failure::RateLimited(Some(3600))));
+    f.workspace
+        .refresh_sources(
+            &f.engine,
+            &RefreshOptions {
+                ticket: Some("T-KQ1".into()),
+                now: Some(T2.into()),
+            },
+        )
+        .unwrap();
+
+    let destination = f.dir.path().join("workspace.sqlite3");
+    let previous_format = f.dir.path().join("portable-before-hold-order.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&previous_format, 134).unwrap();
+    drop(f.workspace);
+    Workspace::restore(&destination, &previous_format).unwrap();
+    f.workspace = Workspace::open(destination).unwrap();
+    assert_eq!(f.workspace.source_hold_until().unwrap(), Some(DAY + 4800));
+
+    f.remote(|remote| remote.outage = None);
+    assert!(f.refresh_at(T1).failures.is_empty());
+    assert_eq!(f.workspace.source_hold_until().unwrap(), Some(DAY + 4800));
+    assert!(f.refresh_at(T3).failures.is_empty());
+    assert_eq!(f.workspace.source_hold_until().unwrap(), None);
 }
 
 #[test]
@@ -780,6 +999,79 @@ fn a_rate_limit_delays_the_next_run_by_what_the_source_asked() {
 }
 
 #[test]
+fn a_full_refresh_from_another_workspace_resets_the_desktop_schedule() {
+    let f = Fixture::new();
+    f.publish(issue(1, T0));
+    let clock = ManualClock::at(DAY);
+    let coordinator = coordinator(&clock);
+    let open = || f.open_workspace();
+    f.remote(|r| r.outage = Some(Failure::RateLimited(Some(3600))));
+    ran(coordinator.tick(&f.engine, &open).unwrap());
+    assert_eq!(
+        not_due_in(coordinator.tick(&f.engine, &open).unwrap()),
+        3600
+    );
+
+    clock.advance(60);
+    f.remote(|r| r.outage = None);
+    let mut cli = f.open_workspace().unwrap();
+    let report = cli
+        .refresh_sources(
+            &f.engine,
+            &RefreshOptions {
+                ticket: None,
+                now: Some("2026-02-01T00:01:00Z".into()),
+            },
+        )
+        .unwrap();
+    assert!(report.failures.is_empty());
+    assert_eq!(cli.source_hold_until().unwrap(), None);
+    assert_eq!(not_due_in(coordinator.tick(&f.engine, &open).unwrap()), 300);
+    clock.advance(300);
+    ran(coordinator.tick(&f.engine, &open).unwrap());
+}
+
+#[test]
+fn a_late_desktop_failure_cannot_back_off_after_a_newer_full_refresh() {
+    let f = Fixture::new();
+    f.publish(issue(1, T0));
+    let clock = ManualClock::at(DAY);
+    let coordinator = coordinator(&clock);
+    let open = || f.open_workspace();
+    let cli_clock = clock.clone();
+    let cli_path = f.dir.path().join("workspace.sqlite3");
+    let fake = f.fake.clone();
+    f.remote(|remote| {
+        remote.before_discovery = Some(Arc::new(move || {
+            cli_clock.advance(60);
+            let mut engine = Engine::new();
+            engine.register(Box::new(fake.clone())).unwrap();
+            let mut cli = Workspace::open(&cli_path).unwrap();
+            let report = cli
+                .refresh_sources(
+                    &engine,
+                    &RefreshOptions {
+                        ticket: None,
+                        now: Some("2026-02-01T00:01:00Z".into()),
+                    },
+                )
+                .unwrap();
+            assert!(report.failures.is_empty());
+            fake.0.lock().unwrap().outage = Some(Failure::RateLimited(Some(3600)));
+        }));
+    });
+
+    let old = ran(coordinator.tick(&f.engine, &open).unwrap());
+    assert_eq!(old.retry_after_secs(), Some(3600));
+    assert_eq!(f.workspace.source_hold_until().unwrap(), None);
+    assert_eq!(not_due_in(coordinator.tick(&f.engine, &open).unwrap()), 300);
+    clock.advance(300);
+    f.remote(|remote| remote.outage = Some(Failure::Unavailable));
+    ran(coordinator.tick(&f.engine, &open).unwrap());
+    assert_eq!(not_due_in(coordinator.tick(&f.engine, &open).unwrap()), 600);
+}
+
+#[test]
 fn a_missing_ticket_alone_does_not_back_off_the_schedule() {
     let f = Fixture::new();
     f.publish(issue(1, T0));
@@ -911,4 +1203,647 @@ fn a_manual_refresh_failure_still_backs_off_and_a_success_reschedules() {
     f.remote(|r| r.outage = None);
     coordinator.refresh_now(&f.engine, &open, None).unwrap();
     assert_eq!(not_due_in(coordinator.tick(&f.engine, &open).unwrap()), 300);
+}
+
+// ---- overlapping refresh ordering ----
+
+fn engine_for(fake: &FakeSource) -> Engine {
+    let mut engine = Engine::new();
+    engine.register(Box::new(fake.clone())).unwrap();
+    engine
+}
+
+fn live_refresh(workspace: &mut Workspace, engine: &Engine, ticket: Option<&str>) -> RefreshReport {
+    workspace
+        .refresh_sources(
+            engine,
+            &RefreshOptions {
+                ticket: ticket.map(str::to_owned),
+                now: None,
+            },
+        )
+        .unwrap()
+}
+
+fn wait_for_release(
+    entered: std::sync::mpsc::Sender<()>,
+    release: std::sync::mpsc::Receiver<()>,
+) -> Arc<dyn Fn() + Send + Sync> {
+    let release = Mutex::new(Some(release));
+    Arc::new(move || {
+        entered.send(()).unwrap();
+        release
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+    })
+}
+
+fn unavailable_history_entries(workspace: &Workspace, reference: &str) -> Vec<String> {
+    workspace
+        .ticket_history(reference)
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.kind == "source_unavailable")
+        .map(|entry| entry.to_value)
+        .collect()
+}
+
+fn copy_remote_into(from: &FakeSource, to: &FakeSource) {
+    let source = from.0.lock().unwrap();
+    let mut target = to.0.lock().unwrap();
+    target.issues = source.issues.clone();
+    target.matching = source.matching.clone();
+}
+
+#[test]
+fn late_successful_refresh_keeps_newer_unavailable_warning_and_allows_takeover() {
+    use std::{sync::mpsc, time::Duration};
+    let mut f = Fixture::new();
+    f.publish(issue(1, T0));
+    live_refresh(&mut f.workspace, &f.engine, None);
+    let path = f.dir.path().join("workspace.sqlite3");
+
+    let fake_a = FakeSource::default();
+    copy_remote_into(&f.fake, &fake_a);
+    let (a_entered_tx, a_entered_rx) = mpsc::channel();
+    let (a_release_tx, a_release_rx) = mpsc::channel();
+    fake_a.0.lock().unwrap().after_discovery = Some(wait_for_release(a_entered_tx, a_release_rx));
+
+    let path_a = path.clone();
+    let thread_a = thread::spawn(move || {
+        let engine_a = engine_for(&fake_a);
+        let mut ws_a = Workspace::open(path_a).unwrap();
+        live_refresh(&mut ws_a, &engine_a, None)
+    });
+    a_entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    // B starts after A, sees issue 1 deleted (not_found), and commits first.
+    let fake_b = FakeSource::default();
+    fake_b.0.lock().unwrap().deleted.push(1);
+    let engine_b = engine_for(&fake_b);
+    let mut ws_b = Workspace::open(&path).unwrap();
+    live_refresh(&mut ws_b, &engine_b, None);
+    let b_source = ws_b.show_ticket("T-KQ1").unwrap().source.unwrap();
+    assert_eq!(b_source.unavailable.as_ref().unwrap().code, "not_found");
+    assert_eq!(b_source.discovery_matches, Some(false));
+    drop(ws_b);
+
+    // Release A so its older successful read arrives late.
+    a_release_tx.send(()).unwrap();
+    thread_a.join().unwrap();
+
+    let mut reopened = Workspace::open(&path).unwrap();
+    let after = reopened.show_ticket("T-KQ1").unwrap().source.unwrap();
+    assert_eq!(after.unavailable.as_ref().unwrap().code, "not_found");
+    assert_eq!(after.last_attempt_at, b_source.last_attempt_at);
+    assert_eq!(after.discovery_matches, Some(false));
+    assert_eq!(
+        unavailable_history_entries(&reopened, "T-KQ1"),
+        vec!["not_found"]
+    );
+    let taken = reopened.take_ownership("T-KQ1", None).unwrap();
+    assert_eq!(
+        taken.source.unwrap().ownership,
+        ticketd_core::source::Ownership::Local
+    );
+}
+
+#[test]
+fn reverse_completion_order_records_warning_and_later_success_clears_it() {
+    use std::{sync::mpsc, time::Duration};
+    let mut f = Fixture::new();
+    f.publish(issue(1, T0));
+    live_refresh(&mut f.workspace, &f.engine, None);
+    let path = f.dir.path().join("workspace.sqlite3");
+
+    // A starts first (success with updated title) and finishes first.
+    let fake_a = FakeSource::default();
+    copy_remote_into(&f.fake, &fake_a);
+    let mut updated_a = issue(1, T1);
+    updated_a.title = "Issue 1 from A".into();
+    fake_a.0.lock().unwrap().issues.insert(1, updated_a);
+    let (a_entered_tx, a_entered_rx) = mpsc::channel();
+    let (a_release_tx, a_release_rx) = mpsc::channel();
+    fake_a.0.lock().unwrap().before_discovery = Some(wait_for_release(a_entered_tx, a_release_rx));
+
+    let path_a = path.clone();
+    let thread_a = thread::spawn(move || {
+        let engine_a = engine_for(&fake_a);
+        let mut ws_a = Workspace::open(path_a).unwrap();
+        live_refresh(&mut ws_a, &engine_a, None)
+    });
+    a_entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    // B starts second (will report not_found) and finishes after A.
+    let fake_b = FakeSource::default();
+    fake_b.0.lock().unwrap().deleted.push(1);
+    let (b_entered_tx, b_entered_rx) = mpsc::channel();
+    let (b_release_tx, b_release_rx) = mpsc::channel();
+    fake_b.0.lock().unwrap().before_discovery = Some(wait_for_release(b_entered_tx, b_release_rx));
+
+    let path_b = path.clone();
+    let thread_b = thread::spawn(move || {
+        let engine_b = engine_for(&fake_b);
+        let mut ws_b = Workspace::open(path_b).unwrap();
+        live_refresh(&mut ws_b, &engine_b, None)
+    });
+    b_entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    // Release A first so A completes before B.
+    a_release_tx.send(()).unwrap();
+    thread_a.join().unwrap();
+    let mid = Workspace::open(&path).unwrap();
+    let mid_ticket = mid.show_ticket("T-KQ1").unwrap();
+    assert_eq!(mid_ticket.title, "Issue 1 from A");
+    assert!(mid_ticket.source.unwrap().unavailable.is_none());
+    drop(mid);
+
+    // Release B second so B records the warning cleanly.
+    b_release_tx.send(()).unwrap();
+    thread_b.join().unwrap();
+    let after_b = Workspace::open(&path).unwrap();
+    let b_ticket = after_b.show_ticket("T-KQ1").unwrap();
+    assert_eq!(b_ticket.title, "Issue 1 from A");
+    assert_eq!(
+        b_ticket.source.unwrap().unavailable.as_ref().unwrap().code,
+        "not_found"
+    );
+    drop(after_b);
+
+    // C starts after B and succeeds, clearing the warning.
+    let fake_c = FakeSource::default();
+    copy_remote_into(&f.fake, &fake_c);
+    let mut updated_c = issue(1, T2);
+    updated_c.title = "Issue 1 from C".into();
+    fake_c.0.lock().unwrap().issues.insert(1, updated_c);
+    let engine_c = engine_for(&fake_c);
+    let mut ws_c = Workspace::open(&path).unwrap();
+    live_refresh(&mut ws_c, &engine_c, None);
+    drop(ws_c);
+
+    let after_c = Workspace::open(&path).unwrap();
+    let c_ticket = after_c.show_ticket("T-KQ1").unwrap();
+    assert_eq!(c_ticket.title, "Issue 1 from C");
+    let c_source = c_ticket.source.unwrap();
+    assert!(c_source.unavailable.is_none() && c_source.last_error.is_none());
+}
+
+#[test]
+fn older_failed_refresh_changes_neither_newer_warning_nor_newer_success() {
+    use std::{sync::mpsc, time::Duration};
+    // Case 1: older failure (unavailable) arrives after newer warning (not_found).
+    let mut f = Fixture::new();
+    f.publish(issue(1, T0));
+    live_refresh(&mut f.workspace, &f.engine, None);
+    let path = f.dir.path().join("workspace.sqlite3");
+
+    let fake_a = FakeSource::default();
+    {
+        let mut remote = fake_a.0.lock().unwrap();
+        remote.outage = Some(Failure::UnavailableWith("older outage".into()));
+    }
+    let (a_entered_tx, a_entered_rx) = mpsc::channel();
+    let (a_release_tx, a_release_rx) = mpsc::channel();
+    fake_a.0.lock().unwrap().before_discovery = Some(wait_for_release(a_entered_tx, a_release_rx));
+
+    let path_a = path.clone();
+    let thread_a = thread::spawn(move || {
+        let engine_a = engine_for(&fake_a);
+        let mut ws_a = Workspace::open(path_a).unwrap();
+        live_refresh(&mut ws_a, &engine_a, None)
+    });
+    a_entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    let fake_b = FakeSource::default();
+    fake_b.0.lock().unwrap().deleted.push(1);
+    let engine_b = engine_for(&fake_b);
+    let mut ws_b = Workspace::open(&path).unwrap();
+    live_refresh(&mut ws_b, &engine_b, None);
+    let b_source = ws_b.show_ticket("T-KQ1").unwrap().source.unwrap();
+    assert_eq!(b_source.unavailable.as_ref().unwrap().code, "not_found");
+    drop(ws_b);
+
+    a_release_tx.send(()).unwrap();
+    let a_report = thread_a.join().unwrap();
+    assert!(!a_report.failures.is_empty());
+
+    let reopened = Workspace::open(&path).unwrap();
+    let after = reopened.show_ticket("T-KQ1").unwrap().source.unwrap();
+    assert_eq!(after.unavailable, b_source.unavailable);
+    assert_eq!(after.last_error, b_source.last_error);
+    assert_eq!(after.last_attempt_at, b_source.last_attempt_at);
+    assert_eq!(
+        unavailable_history_entries(&reopened, "T-KQ1"),
+        vec!["not_found"]
+    );
+    drop(reopened);
+
+    // Case 2: older failure (unavailable) arrives after newer success.
+    let fake_c = FakeSource::default();
+    fake_c.0.lock().unwrap().outage = Some(Failure::Unavailable);
+    let (c_entered_tx, c_entered_rx) = mpsc::channel();
+    let (c_release_tx, c_release_rx) = mpsc::channel();
+    fake_c.0.lock().unwrap().before_discovery = Some(wait_for_release(c_entered_tx, c_release_rx));
+
+    let path_c = path.clone();
+    let thread_c = thread::spawn(move || {
+        let engine_c = engine_for(&fake_c);
+        let mut ws_c = Workspace::open(path_c).unwrap();
+        live_refresh(&mut ws_c, &engine_c, None)
+    });
+    c_entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    let fake_d = FakeSource::default();
+    copy_remote_into(&f.fake, &fake_d);
+    let mut recovered = issue(1, T1);
+    recovered.title = "Recovered".into();
+    fake_d.0.lock().unwrap().issues.insert(1, recovered);
+    let engine_d = engine_for(&fake_d);
+    let mut ws_d = Workspace::open(&path).unwrap();
+    live_refresh(&mut ws_d, &engine_d, None);
+    let d_source = ws_d.show_ticket("T-KQ1").unwrap().source.unwrap();
+    assert!(d_source.unavailable.is_none());
+    drop(ws_d);
+
+    c_release_tx.send(()).unwrap();
+    let c_report = thread_c.join().unwrap();
+    assert!(!c_report.failures.is_empty());
+
+    let reopened = Workspace::open(&path).unwrap();
+    let after = reopened.show_ticket("T-KQ1").unwrap().source.unwrap();
+    assert!(after.unavailable.is_none() && after.last_error.is_none());
+    assert_eq!(after.last_attempt_at, d_source.last_attempt_at);
+    assert_eq!(after.last_refreshed_at, d_source.last_refreshed_at);
+}
+
+#[test]
+fn scheduled_and_manual_refreshes_in_the_same_second_order_both_ways() {
+    use std::{sync::mpsc, time::Duration};
+    use ticketd_core::source::SystemClock;
+
+    let policy = RefreshPolicy {
+        interval_secs: 300,
+        max_backoff_secs: 3600,
+    };
+
+    // Order 1: manual (Workspace::refresh_sources, live SQLite millis) records a warning,
+    // then scheduled (RefreshCoordinator::tick with SystemClock) succeeds immediately after.
+    {
+        let mut f = Fixture::new();
+        f.publish(issue(1, T0));
+        live_refresh(&mut f.workspace, &f.engine, None);
+        let path = f.dir.path().join("workspace.sqlite3");
+
+        f.remote(|r| {
+            r.matching.clear();
+            r.deleted.push(1);
+        });
+        live_refresh(&mut f.workspace, &f.engine, None);
+        assert_eq!(f.source(1).unavailable.as_ref().unwrap().code, "not_found");
+
+        let fake_sched = FakeSource::default();
+        let mut recovered = issue(1, T1);
+        recovered.title = "Recovered by schedule".into();
+        fake_sched.0.lock().unwrap().matching.push(1);
+        fake_sched.0.lock().unwrap().issues.insert(1, recovered);
+        let engine_sched = engine_for(&fake_sched);
+        let coordinator = RefreshCoordinator::new(Arc::new(SystemClock), policy);
+        let open = || Workspace::open(&path);
+        ran(coordinator.tick(&engine_sched, &open).unwrap());
+
+        let reopened = Workspace::open(&path).unwrap();
+        let ticket = reopened.show_ticket("T-KQ1").unwrap();
+        assert_eq!(ticket.title, "Recovered by schedule");
+        assert!(ticket.source.unwrap().unavailable.is_none());
+    }
+
+    // Order 2: scheduled (tick with SystemClock) starts first and holds, manual runs second
+    // and records not_found, then scheduled finishes late.
+    {
+        let mut f = Fixture::new();
+        f.publish(issue(1, T0));
+        live_refresh(&mut f.workspace, &f.engine, None);
+        let path = f.dir.path().join("workspace.sqlite3");
+
+        let fake_sched = FakeSource::default();
+        copy_remote_into(&f.fake, &fake_sched);
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        fake_sched.0.lock().unwrap().after_discovery =
+            Some(wait_for_release(entered_tx, release_rx));
+
+        let path_sched = path.clone();
+        let thread_sched = thread::spawn(move || {
+            let engine_sched = engine_for(&fake_sched);
+            let coordinator = RefreshCoordinator::new(Arc::new(SystemClock), policy);
+            let open = || Workspace::open(&path_sched);
+            ran(coordinator.tick(&engine_sched, &open).unwrap())
+        });
+        entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+        let fake_manual = FakeSource::default();
+        fake_manual.0.lock().unwrap().deleted.push(1);
+        let engine_manual = engine_for(&fake_manual);
+        let mut ws_manual = Workspace::open(&path).unwrap();
+        live_refresh(&mut ws_manual, &engine_manual, None);
+        drop(ws_manual);
+
+        release_tx.send(()).unwrap();
+        thread_sched.join().unwrap();
+
+        let mut reopened = Workspace::open(&path).unwrap();
+        assert_eq!(
+            reopened
+                .show_ticket("T-KQ1")
+                .unwrap()
+                .source
+                .unwrap()
+                .unavailable
+                .as_ref()
+                .unwrap()
+                .code,
+            "not_found"
+        );
+        reopened.take_ownership("T-KQ1", None).unwrap();
+    }
+
+    // Order 3: RefreshCoordinator::refresh_now (ticket-scoped, SystemClock) records not_found,
+    // then scheduled tick (SystemClock) succeeds immediately after in the same second.
+    {
+        let mut f = Fixture::new();
+        f.publish(issue(1, T0));
+        live_refresh(&mut f.workspace, &f.engine, None);
+        let path = f.dir.path().join("workspace.sqlite3");
+
+        let coordinator = RefreshCoordinator::new(Arc::new(SystemClock), policy);
+        let open = || Workspace::open(&path);
+
+        let fake_manual = FakeSource::default();
+        fake_manual.0.lock().unwrap().deleted.push(1);
+        let engine_manual = engine_for(&fake_manual);
+        coordinator
+            .refresh_now(&engine_manual, &open, Some("T-KQ1"))
+            .unwrap();
+        assert_eq!(f.source(1).unavailable.as_ref().unwrap().code, "not_found");
+
+        let fake_sched = FakeSource::default();
+        let mut recovered = issue(1, T1);
+        recovered.title = "Recovered after refresh_now".into();
+        fake_sched.0.lock().unwrap().matching.push(1);
+        fake_sched.0.lock().unwrap().issues.insert(1, recovered);
+        let engine_sched = engine_for(&fake_sched);
+        ran(coordinator.tick(&engine_sched, &open).unwrap());
+
+        let reopened = Workspace::open(&path).unwrap();
+        let ticket = reopened.show_ticket("T-KQ1").unwrap();
+        assert_eq!(ticket.title, "Recovered after refresh_now");
+        assert!(ticket.source.unwrap().unavailable.is_none());
+    }
+}
+
+#[test]
+fn late_multi_ticket_reply_preserves_warned_ticket_and_updates_untouched_ticket() {
+    use std::{sync::mpsc, time::Duration};
+    let mut f = Fixture::new();
+    f.publish(issue(1, T0));
+    f.publish(issue(2, T0));
+    live_refresh(&mut f.workspace, &f.engine, None);
+    let path = f.dir.path().join("workspace.sqlite3");
+
+    let fake_a = FakeSource::default();
+    {
+        let mut remote = fake_a.0.lock().unwrap();
+        remote.matching = vec![1, 2];
+        let mut issue1 = issue(1, T1);
+        issue1.title = "Issue 1 stale from A".into();
+        let mut issue2 = issue(2, T1);
+        issue2.title = "Issue 2 updated by A".into();
+        issue2.body = "Body updated by A".into();
+        remote.issues.insert(1, issue1);
+        remote.issues.insert(2, issue2);
+    }
+    let (a_entered_tx, a_entered_rx) = mpsc::channel();
+    let (a_release_tx, a_release_rx) = mpsc::channel();
+    fake_a.0.lock().unwrap().after_discovery = Some(wait_for_release(a_entered_tx, a_release_rx));
+
+    let path_a = path.clone();
+    let thread_a = thread::spawn(move || {
+        let engine_a = engine_for(&fake_a);
+        let mut ws_a = Workspace::open(path_a).unwrap();
+        live_refresh(&mut ws_a, &engine_a, None)
+    });
+    a_entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    // B refreshes only T-KQ1 and records not_found, leaving T-KQ2 untouched.
+    let fake_b = FakeSource::default();
+    fake_b.0.lock().unwrap().deleted.push(1);
+    let engine_b = engine_for(&fake_b);
+    let mut ws_b = Workspace::open(&path).unwrap();
+    live_refresh(&mut ws_b, &engine_b, Some("T-KQ1"));
+    drop(ws_b);
+
+    a_release_tx.send(()).unwrap();
+    thread_a.join().unwrap();
+
+    let reopened = Workspace::open(&path).unwrap();
+    let ticket1 = reopened.show_ticket("T-KQ1").unwrap();
+    assert_eq!(ticket1.title, "Issue 1");
+    assert_eq!(
+        ticket1.source.unwrap().unavailable.as_ref().unwrap().code,
+        "not_found"
+    );
+    let ticket2 = reopened.show_ticket("T-KQ2").unwrap();
+    assert_eq!(ticket2.title, "Issue 2 updated by A");
+    assert_eq!(ticket2.body, "Body updated by A");
+    assert!(ticket2.source.unwrap().unavailable.is_none());
+}
+
+#[test]
+fn repeated_unavailable_observations_write_one_history_entry_per_outage() {
+    use std::{sync::mpsc, time::Duration};
+    let mut f = Fixture::new();
+    f.publish(issue(1, T0));
+    live_refresh(&mut f.workspace, &f.engine, None);
+    let path = f.dir.path().join("workspace.sqlite3");
+
+    // Older run A will fail with unavailable, held until after B1 and B2 commit.
+    let fake_a = FakeSource::default();
+    fake_a.0.lock().unwrap().outage = Some(Failure::Unavailable);
+    let (a_entered_tx, a_entered_rx) = mpsc::channel();
+    let (a_release_tx, a_release_rx) = mpsc::channel();
+    fake_a.0.lock().unwrap().before_discovery = Some(wait_for_release(a_entered_tx, a_release_rx));
+
+    let path_a = path.clone();
+    let thread_a = thread::spawn(move || {
+        let engine_a = engine_for(&fake_a);
+        let mut ws_a = Workspace::open(path_a).unwrap();
+        live_refresh(&mut ws_a, &engine_a, None)
+    });
+    a_entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    // B1 starts the outage with not_found.
+    let fake_b1 = FakeSource::default();
+    fake_b1.0.lock().unwrap().deleted.push(1);
+    let engine_b1 = engine_for(&fake_b1);
+    let mut ws_b = Workspace::open(&path).unwrap();
+    live_refresh(&mut ws_b, &engine_b1, None);
+    let b1_source = ws_b.show_ticket("T-KQ1").unwrap().source.unwrap();
+    assert_eq!(b1_source.unavailable.as_ref().unwrap().code, "not_found");
+
+    // B2 observes unavailable during the same outage.
+    let fake_b2 = FakeSource::default();
+    fake_b2.0.lock().unwrap().outage = Some(Failure::Unavailable);
+    let engine_b2 = engine_for(&fake_b2);
+    live_refresh(&mut ws_b, &engine_b2, None);
+    let b2_source = ws_b.show_ticket("T-KQ1").unwrap().source.unwrap();
+    assert_eq!(b2_source.unavailable.as_ref().unwrap().code, "unavailable");
+    assert_eq!(
+        b2_source.unavailable.as_ref().unwrap().since,
+        b1_source.unavailable.as_ref().unwrap().since
+    );
+    drop(ws_b);
+
+    // Release older failed run A.
+    a_release_tx.send(()).unwrap();
+    thread_a.join().unwrap();
+
+    let reopened = Workspace::open(&path).unwrap();
+    let after = reopened.show_ticket("T-KQ1").unwrap().source.unwrap();
+    assert_eq!(after.unavailable, b2_source.unavailable);
+    assert_eq!(after.last_attempt_at, b2_source.last_attempt_at);
+    assert_eq!(
+        unavailable_history_entries(&reopened, "T-KQ1"),
+        vec!["not_found"]
+    );
+}
+
+#[test]
+fn late_conversation_failure_does_not_overwrite_newer_refresh() {
+    use std::{sync::mpsc, time::Duration};
+    let mut f = Fixture::new();
+    f.publish(issue(1, T0));
+    live_refresh(&mut f.workspace, &f.engine, None);
+    let path = f.dir.path().join("workspace.sqlite3");
+
+    // Older run A reads issue 1, pauses before fetching its conversation, then fails
+    // only the conversation read after newer run B has already succeeded cleanly.
+    let fake_a = FakeSource::default();
+    let (a_entered_tx, a_entered_rx) = mpsc::channel();
+    let (a_release_tx, a_release_rx) = mpsc::channel();
+    {
+        let mut remote = fake_a.0.lock().unwrap();
+        remote.matching = vec![1];
+        remote.issues.insert(1, issue(1, T1));
+        remote.conversation_outage = Some("stale comment failure".into());
+        remote
+            .before_conversation
+            .insert(1, wait_for_release(a_entered_tx, a_release_rx));
+    }
+
+    let path_a = path.clone();
+    let thread_a = thread::spawn(move || {
+        let engine_a = engine_for(&fake_a);
+        let mut ws_a = Workspace::open(path_a).unwrap();
+        live_refresh(&mut ws_a, &engine_a, None)
+    });
+    a_entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    // Newer run B updates issue 1 and reads its conversation with no error.
+    let fake_b = FakeSource::default();
+    {
+        let mut remote = fake_b.0.lock().unwrap();
+        remote.matching = vec![1];
+        let mut updated = issue(1, T2);
+        updated.title = "Issue 1 refreshed by B".into();
+        remote.issues.insert(1, updated);
+    }
+    let engine_b = engine_for(&fake_b);
+    let mut ws_b = Workspace::open(&path).unwrap();
+    live_refresh(&mut ws_b, &engine_b, None);
+    assert!(
+        ws_b.show_ticket("T-KQ1")
+            .unwrap()
+            .source
+            .unwrap()
+            .conversation_error
+            .is_none()
+    );
+    drop(ws_b);
+
+    a_release_tx.send(()).unwrap();
+    thread_a.join().unwrap();
+
+    let reopened = Workspace::open(&path).unwrap();
+    let ticket = reopened.show_ticket("T-KQ1").unwrap();
+    assert_eq!(ticket.title, "Issue 1 refreshed by B");
+    assert!(ticket.source.unwrap().conversation_error.is_none());
+}
+
+#[test]
+fn older_whole_source_success_in_same_millisecond_does_not_clear_newer_source_warning() {
+    use std::{sync::mpsc, time::Duration};
+    let mut f = Fixture::new();
+    f.publish(issue(1, T0));
+    f.refresh_at(T0);
+    let path = f.dir.path().join("workspace.sqlite3");
+
+    // Older run A starts at exact timestamp T1 and pauses before committing its success.
+    let fake_a = FakeSource::default();
+    let (a_entered_tx, a_entered_rx) = mpsc::channel();
+    let (a_release_tx, a_release_rx) = mpsc::channel();
+    {
+        let mut remote = fake_a.0.lock().unwrap();
+        remote.matching = vec![1];
+        remote.issues.insert(1, issue(1, T1));
+        remote.after_discovery = Some(wait_for_release(a_entered_tx, a_release_rx));
+    }
+
+    let path_a = path.clone();
+    let thread_a = thread::spawn(move || {
+        let engine_a = engine_for(&fake_a);
+        let mut ws_a = Workspace::open(path_a).unwrap();
+        ws_a.refresh_sources(
+            &engine_a,
+            &RefreshOptions {
+                ticket: None,
+                now: Some(T1.into()),
+            },
+        )
+        .unwrap()
+    });
+    a_entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    // Newer run B starts in the exact same millisecond T1 and records a whole-source outage.
+    let fake_b = FakeSource::default();
+    fake_b.0.lock().unwrap().outage = Some(Failure::Unavailable);
+    let engine_b = engine_for(&fake_b);
+    let mut ws_b = Workspace::open(&path).unwrap();
+    let report_b = ws_b
+        .refresh_sources(
+            &engine_b,
+            &RefreshOptions {
+                ticket: None,
+                now: Some(T1.into()),
+            },
+        )
+        .unwrap();
+    assert!(!report_b.failures.is_empty());
+    let before = ws_b.source_statuses().unwrap().remove(0);
+    assert_eq!(before.health, SourceHealth::Unavailable);
+    assert_eq!(before.error.as_ref().unwrap().code, "unavailable");
+    drop(ws_b);
+
+    // Older run A now commits late; it must not clear the connection-level warning.
+    a_release_tx.send(()).unwrap();
+    thread_a.join().unwrap();
+
+    let reopened = Workspace::open(&path).unwrap();
+    let after = reopened.source_statuses().unwrap().remove(0);
+    assert_eq!(after.health, SourceHealth::Unavailable);
+    assert_eq!(after.error.as_ref().unwrap().code, "unavailable");
+    assert_eq!(after.last_attempt_at.as_deref(), Some(T1));
 }

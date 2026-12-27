@@ -63,6 +63,11 @@ export interface SettingsState {
    */
   navOpen?: boolean;
   setNavOpen?: (open: boolean) => void;
+  /**
+   * Whether the embedded Browser setting is available on this computer
+   * (`false` on Linux). Undefined when rendered outside `SettingsStateProvider`.
+   */
+  browserSupported?: boolean;
 }
 
 export const SettingsStateContext = createContext<SettingsState>({

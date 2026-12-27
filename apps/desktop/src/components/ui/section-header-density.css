@@ -1,0 +1,38 @@
+/* Section titles are 14/500 with a plain muted count, the way `.sectionline` draws them. */
+[data-density~="tab"]
+  :is(.ticket-files, .activity, .plan-record-section)
+  > [data-slot="section-header"]
+  h2 {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+}
+[data-density~="tab"]
+  :is(.ticket-files, .activity, .plan-record-section)
+  > [data-slot="section-header"]
+  .ui-count {
+  padding: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-weight: 400;
+}
+/* Activity says "All | Updates" instead of a count. */
+[data-density~="tab"] .activity > [data-slot="section-header"] .ui-count {
+  display: none;
+}
+/* The count sits 5px after the title (`.sectionline .count`). */
+[data-density~="tab"] .ui-section-header .ui-count {
+  margin-inline-start: 5px;
+}
+/* Design v4 counts are plain caption numbers (`.sectionline .count`), not the well-tray chip. */
+[data-density~="tab"]
+  .ui-section-header[data-variant="compact"]
+  > :is(h1, h2, h3, h4)
+  > [data-slot="count"] {
+  height: auto;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  font-weight: 400;
+}

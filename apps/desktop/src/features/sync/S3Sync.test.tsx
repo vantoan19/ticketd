@@ -138,7 +138,7 @@ test("choosing a Workspace in a bucket joins the one there by default, in the bu
     name: /Start a separate Workspace/,
   });
   expect(separate.textContent).toContain(
-    "Your bucket then holds two Workspaces",
+    "The Workspaces in your bucket stay separate.",
   );
   fireEvent.click(separate);
   expect(

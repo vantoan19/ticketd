@@ -5,11 +5,13 @@ on two layers. Neither needs an AWS account.
 
 ## Simulator tests
 
-`cargo test -p ticketd-core --test integration --locked -- s3_remote:: remote_contract::` runs the adapter
-on a small stateful S3 simulator (`crates/ticketd-core/tests/support/s3_sim.rs`). It injects
-faults (throttling, lost answers, expired credentials) and checks the exact requests. The
-`remote_contract` suite is the one every sync storage must pass: the in-memory fake, the Drive
-adapter and the S3 adapter. These tests run offline in the ordinary suite and in `./scripts/check`.
+`cargo test -p ticketd-s3 --locked` runs the adapter on a small stateful S3 simulator
+(`crates/ticketd-s3/tests/support/s3_sim.rs`). It injects throttling, lost answers, and expired
+credentials and checks the exact requests. The crate builds independently of the Workspace core.
+
+`cargo test -p ticketd-core --test integration --locked -- remote_contract:: s3_bucket_check::`
+checks the shared storage contract and the Workspace's connection and recovery behavior. Both
+suites run offline in the ordinary test suite and in `./scripts/check`.
 
 ## Live tests against MinIO
 
@@ -39,7 +41,7 @@ when you set `TICKETD_S3_TEST_ENDPOINT`, `TICKETD_S3_TEST_ACCESS_KEY` and
 `TICKETD_S3_TEST_SECRET_KEY` yourself; use a throwaway bucket, because the tests write to it.
 
 CI runs them as the `S3 storage (MinIO)` job, part of the `CI result` check. To add a live test,
-put it in `crates/ticketd-core/tests/s3_live.rs` (or `remote_contract.rs` for the shared contract)
+put it in `crates/ticketd-core/tests/integration/s3_live.rs` (or `remote_contract.rs` for the shared contract)
 and name it `live_…`; the job picks it up without a workflow change.
 
 ### The pinned MinIO

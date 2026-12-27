@@ -8,6 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { AutomationsView } from "@/features/automations/AutomationsView";
@@ -17,7 +18,10 @@ import type {
   ListedRun,
 } from "@/features/automations/client";
 import { RunNavigation } from "@/features/automations/navigation";
-import { ChatClientContext } from "@/features/chats/client";
+import {
+  ChatClientContext,
+  type HarnessSnapshot,
+} from "@/features/chats/client";
 import { createMockChatClient } from "@/features/chats/mock-client";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { selectAutomationView } from "@/test/automation-navigation";
@@ -487,6 +491,7 @@ test("switching from a command list to Codex turns commands off until the person
     id: "fixture-harness",
     name: "Fixture Harness",
     mark_id: "fixture-mark",
+    supports_profiles: false,
     editing_agent_aliases: [],
     unattended: null,
     permissions: [],
@@ -617,11 +622,19 @@ test("the open agent editor can retry a failed harness catalog load and choose a
   expect(failure.textContent).toContain("Couldn't load harness choices");
   expect(client.harnessCatalog).toHaveBeenCalledTimes(1);
 
-  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
-  expect(form.getByRole("status").textContent).toContain(
-    "Loading harness choices…",
-  );
-  await act(async () => finishRetry());
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+    act(() => void vi.advanceTimersByTime(299));
+    expect(form.queryByText("Loading harness choices…")).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    expect(form.getByRole("status").textContent).toContain(
+      "Loading harness choices…",
+    );
+    await act(async () => finishRetry());
+  } finally {
+    vi.useRealTimers();
+  }
 
   expect(form.queryByRole("alert")).toBeNull();
   expect(form.getByRole("radio", { name: /Claude Code/ })).toBeTruthy();
@@ -698,8 +711,22 @@ test("the Runs view lists every run under Now, Needs you and Earlier, naming its
 
   fireEvent.click(screen.getByRole("button", { name: /Login flickers/ }));
 
-  const heading = await screen.findByRole("heading", { name: /Run on T-2/ });
+  const heading = await screen.findByRole("heading", { name: /›\s*T-2/ });
   expect(heading.textContent).toContain("Triage new tickets");
+});
+
+test("the Runs view shows loading rows until the runs have been read", async () => {
+  automations = [TRIAGE];
+  const answer = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args) =>
+    command === "automation_run_list_all"
+      ? new Promise(() => {})
+      : answer(command, args),
+  );
+  show();
+  await selectAutomationView("Runs");
+
+  expect(screen.getByRole("status", { name: "Loading runs" })).toBeTruthy();
 });
 
 test("a run the person dismissed is listed under Earlier and leaves the Runs tab unmarked", async () => {
@@ -756,7 +783,11 @@ test("the empty page offers New Automation and three examples, and choosing one 
   );
 
   await screen.findByRole("heading", { name: "Example weekly_summary" });
-  expect(await screen.findByText("Needs an agent and a folder")).toBeTruthy();
+  expect(
+    await within(screen.getByRole("application", { name: "Steps" })).findByText(
+      "Needs an agent and a folder",
+    ),
+  ).toBeTruthy();
   expect(
     (
       screen.getByRole("switch", {
@@ -806,7 +837,7 @@ test("a run chosen in the Runs view goes through the page's run navigation and o
   expect(navigate).toHaveBeenCalledWith("2");
   rerender(page({ id: "2", key: 1 }));
 
-  await screen.findByRole("heading", { name: /Run on T-2/ });
+  await screen.findByRole("heading", { name: /›\s*T-2/ });
   expect(screen.getByRole("region", { name: "Run list" })).toBeTruthy();
 });
 
@@ -830,7 +861,46 @@ test("a list row says how the Automation's latest run stands, and Off for one th
   );
   const [on, off] = within(rows).getAllByRole("button");
   expect(on?.querySelector(".chat-row-time")?.textContent).not.toBe("");
-  expect(off?.querySelector(".chat-row-sub")?.textContent).toMatch(/^Off/);
+  expect(off?.querySelector(".chat-row-sub")?.textContent).toMatch(/Off$/);
+});
+
+test("the Automation library moves focus without opening and returns it after closing", async () => {
+  const user = userEvent.setup();
+  automations = [
+    { ...TRIAGE, name: "Route tickets for review" },
+    { ...TRIAGE, id: "release", name: "Verify a release" },
+  ];
+  show();
+
+  const route = await screen.findByRole("button", { name: /^Route tickets/ });
+  const release = screen.getByRole("button", { name: /^Verify a release/ });
+  route.focus();
+  await user.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(release);
+  expect(release.getAttribute("aria-current")).toBeNull();
+  await user.keyboard("{Enter}");
+  expect(release.getAttribute("aria-current")).toBe("true");
+
+  await user.click(screen.getByRole("button", { name: "Close Automation" }));
+  expect(document.activeElement).toBe(release);
+  await user.keyboard("k");
+  expect(document.activeElement).toBe(route);
+});
+
+test("the Automation library says why a draft is off before it is opened", async () => {
+  automations = [
+    {
+      ...TRIAGE,
+      problems: [{ step_id: "review", message: "Choose an agent" }],
+    },
+  ];
+  show();
+
+  const row = await screen.findByRole("button", {
+    name: /^Triage new tickets/,
+  });
+  expect(within(row).getByText("Needs setup")).toBeTruthy();
+  expect(within(row).getByText("ready-for-triage")).toBeTruthy();
 });
 
 test("a run asked for from elsewhere is opened once, and one whose Automation was deleted opens among all runs", async () => {
@@ -843,7 +913,7 @@ test("a run asked for from elsewhere is opened once, and one whose Automation wa
     </ChatClientContext>,
   );
 
-  await screen.findByRole("heading", { name: /Run on T-2/ });
+  await screen.findByRole("heading", { name: /›\s*T-2/ });
   expect(screen.getByRole("region", { name: "Run list" })).toBeTruthy();
   // The asker is told, so it forgets the run and a later visit shows the list.
   await waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
@@ -877,7 +947,7 @@ test("a read of the open run that fails says so only until that read works again
   fireEvent.click(
     await screen.findByRole("button", { name: /Login flickers/ }),
   );
-  await screen.findByRole("heading", { name: /Run on T-2/ });
+  await screen.findByRole("heading", { name: /›\s*T-2/ });
 
   // The Workspace changes while it is busy: the run cannot be read this once.
   runUnreadable = "the workspace is busy";
@@ -889,7 +959,7 @@ test("a read of the open run that fails says so only until that read works again
   runUnreadable = null;
   workspaceChanged();
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-  expect(screen.getByRole("heading", { name: /Run on T-2/ })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: /›\s*T-2/ })).toBeTruthy();
 });
 
 test("Run commands allows only the commands listed unless Any command is chosen", async () => {
@@ -1132,10 +1202,9 @@ test("a list row names a status trigger with what changes, and gives every name 
     await screen.findByRole("list", { name: "Automations" }),
   ).findByRole("button");
   expect(row.querySelector(".chat-row-title")?.textContent).toBe(long);
-  expect(row.querySelector(".auto-row-start")?.textContent).toBe(
+  expect(row.querySelector(".chat-row-sub > span")?.textContent).toBe(
     "Status → Done",
   );
-  expect(row.querySelector(".auto-row-start svg")).toBeTruthy();
 
   await selectAutomationView("Agents");
   const agent = await within(
@@ -1158,7 +1227,7 @@ test("New Automation while a run is open opens the new Automation, not the run",
       <AutomationsView openRun={{ id: "2", key: 1 }} />
     </ChatClientContext>,
   );
-  await screen.findByRole("heading", { name: /Run on T-2/ });
+  await screen.findByRole("heading", { name: /›\s*T-2/ });
 
   fireEvent.click(
     screen.getAllByRole("button", { name: "New Automation" })[0]!,
@@ -1169,24 +1238,74 @@ test("New Automation while a run is open opens the new Automation, not the run",
   expect(screen.queryByRole("heading", { name: /› Run/ })).toBeNull();
 });
 
-test("a form opened again shows what the last check found while it asks again, and a check that fails says it could not check", async () => {
+test("a form opened again keeps what the last check found when a re-check fails and offers Retry", async () => {
   const client = createMockChatClient();
+  const originalHarnesses = client.harnesses;
   await open(client, [
     { id: "a1", ...DEFAULTS, name: "Triage" } as unknown as AutomationAgent,
   ]);
   fireEvent.click(screen.getByRole("button", { name: /Triage/ }));
   const claude = () => screen.getByRole("radio", { name: /Claude Code/ });
+  const codex = () => screen.getByRole("radio", { name: /Codex/ });
   await waitFor(() => expect(claude().textContent).toContain("Ready"));
   fireEvent.click(screen.getByRole("button", { name: "Close agent" }));
 
   client.harnesses = () => Promise.reject(new Error("probe failed"));
   fireEvent.click(screen.getByRole("button", { name: /Triage/ }));
   expect(claude().textContent).toContain("Ready");
-  await waitFor(() =>
-    expect(claude().textContent).toContain("Could not check"),
-  );
-  expect(screen.getByRole("radio", { name: /Codex/ }).textContent).toContain(
-    "Could not check",
-  );
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Couldn't check again");
+  expect(claude().textContent).toContain("Ready");
+  expect(codex().textContent).toContain("Ready");
   expect(screen.queryByText(/cannot run on this computer/)).toBeNull();
+
+  client.harnesses = originalHarnesses;
+  client.setHarnesses([
+    { id: "claude-code", name: "Claude Code", status: "ready" },
+    { id: "codex", name: "Codex", status: "not_installed" },
+  ]);
+  fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(codex().textContent).toContain("Not installed"));
+  expect(screen.queryByText("Couldn't check again")).toBeNull();
+});
+
+test("a partial readiness push after a failed check leaves unreported agents unknown", async () => {
+  const client = createMockChatClient();
+  const claude = (await client.harnesses()).find(
+    ({ id }) => id === "claude-code",
+  );
+  if (!claude) throw new Error("Expected a Claude Code fixture");
+  client.harnesses = () => Promise.reject(new Error("Probe failed"));
+  let push: (update: HarnessSnapshot) => void = () => {};
+  client.onHarnessSnapshot = (receive) => {
+    push = receive;
+    return () => {};
+  };
+  await open(client, [
+    { id: "a1", ...DEFAULTS, name: "Triage" } as unknown as AutomationAgent,
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: /Triage/ }));
+  const codex = () => screen.getByRole("radio", { name: /Codex/ });
+  await waitFor(() => expect(codex().textContent).toContain("Could not check"));
+  act(() =>
+    push({
+      seq: 1,
+      target_seq: 1,
+      harness_id: claude.id,
+      status: claude,
+      usage: null,
+      catalog: {
+        options: null,
+        error: null,
+        stale: false,
+        version: claude.version ?? null,
+      },
+      paused: false,
+      removed: false,
+    }),
+  );
+  expect(
+    screen.getByRole("radio", { name: /Claude Code/ }).textContent,
+  ).toContain("Ready");
+  expect(codex().textContent).toContain("Could not check");
 });

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -133,39 +134,87 @@ test("choosing a version shows what changed since; the current version cannot be
 });
 
 test("a desktop without local versions loads them from Google Drive and says so", async () => {
-  let deliver: (found: Version[]) => void = () => {};
-  stored.local = [];
-  vi.mocked(syncReview.versions).mockImplementation(({ source }) =>
-    source === "local"
-      ? Promise.resolve([])
-      : new Promise((resolve) => (deliver = resolve)),
-  );
-  open();
-  expect(
-    await screen.findByRole("status", {
+  vi.useFakeTimers();
+  try {
+    let deliver: (found: Version[]) => void = () => {};
+    let deliverDetail: (detail: { fields: never[] }) => void = () => {};
+    stored.local = [];
+    vi.mocked(syncReview.versions).mockImplementation(({ source }) =>
+      source === "local"
+        ? Promise.resolve([])
+        : new Promise((resolve) => (deliver = resolve)),
+    );
+    vi.mocked(syncReview.version).mockImplementation(
+      () => new Promise((resolve) => (deliverDetail = resolve)),
+    );
+    open();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Restore" })
+        .disabled,
+    ).toBe(true);
+    act(() => void vi.advanceTimersByTime(299));
+    expect(
+      screen.queryByRole("status", {
+        name: "Loading versions from Google Drive",
+      }),
+    ).toBeNull();
+    expect(screen.queryByText(/Loading versions from Google Drive/)).toBeNull();
+    expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
+
+    act(() => void vi.advanceTimersByTime(1));
+    const loading = screen.getByRole("status", {
       name: "Loading versions from Google Drive",
-    }),
-  ).toBeTruthy();
-  expect(
-    screen.getByRole<HTMLButtonElement>("button", { name: "Restore" }).disabled,
-  ).toBe(true);
-  deliver([versions[1]!]);
-  await screen.findByRole("button", { name: /Google Drive · Description/ });
-  expect(screen.getByText(/From Google Drive/)).toBeTruthy();
-  await waitFor(() =>
+    });
+    expect(loading).toBeTruthy();
+    expect(
+      screen.getByText("Loading versions from Google Drive…"),
+    ).toBeTruthy();
+    expect(
+      [...loading.querySelectorAll('[data-slot="skeleton"]')].every((el) =>
+        el.hasAttribute("data-immediate"),
+      ),
+    ).toBe(true);
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Restore" })
+        .disabled,
+    ).toBe(true);
+
+    await act(async () => {
+      deliver([versions[1]!]);
+    });
+    expect(
+      screen.getByRole("button", { name: /Google Drive · Description/ }),
+    ).toBeTruthy();
+    expect(screen.getByText(/From Google Drive/)).toBeTruthy();
+
+    act(() => void vi.advanceTimersByTime(299));
+    expect(screen.queryByText("Loading this version…")).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    expect(screen.getByText("Loading this version…")).toBeTruthy();
+
+    await act(async () => {
+      deliverDetail({ fields: [] });
+    });
+    expect(screen.queryByText("Loading this version…")).toBeNull();
     expect(syncReview.version).toHaveBeenCalledWith(
       { kind: "ticket", id: "guid-12", source: "drive" },
       "v2",
-    ),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Restore" }));
-  await waitFor(() =>
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
     expect(syncReview.restore).toHaveBeenCalledWith(
       { kind: "ticket", id: "guid-12", source: "drive" },
       "v2",
       expect.any(String),
-    ),
-  );
+    );
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("no versions anywhere is an empty state with nothing to restore", async () => {

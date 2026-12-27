@@ -1,7 +1,6 @@
 //! Owns the process tree, and all three pipes, on the host runtime.
 
 use std::{
-    io,
     process::Stdio,
     sync::{
         Arc,
@@ -11,8 +10,9 @@ use std::{
 };
 
 use serde_json::Value;
+use ticketd_process::{Frame, FrameBuffer, Overflow, OwnedChild};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncReadExt, AsyncWriteExt, BufReader},
     process::{ChildStdin, ChildStdout, Command},
     sync::{mpsc, watch},
     task::JoinHandle,
@@ -112,7 +112,7 @@ enum Inbound {
 }
 
 pub(super) struct Process {
-    pub child: ManagedChild,
+    pub child: OwnedChild,
     stdin: Option<ChildStdin>,
     pub stdout: Lines,
     redactions: Redactions,
@@ -127,13 +127,11 @@ impl Process {
         redactions: Redactions,
         log: Option<Arc<ExtensionLog>>,
     ) -> Result<Self, SourceError> {
-        let mut child = ManagedChild::spawn(
-            command
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped()),
-        )
-        .map_err(|error| {
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = OwnedChild::spawn(command).map_err(|error| {
             SourceError::NotSent(format!("could not start the source extension: {error}"))
         })?;
         let missing_pipe = || SourceError::NotSent("could not open the extension pipes".into());
@@ -190,7 +188,7 @@ impl Process {
             stdin: Some(stdin),
             stdout: Lines {
                 reader: BufReader::new(stdout),
-                frame: Vec::new(),
+                frame: FrameBuffer::default(),
             },
             redactions,
             stderr_bytes,
@@ -373,7 +371,7 @@ impl Process {
         };
         let (_, ()) = tokio::join!(
             timeout(EOF_GRACE + REAP_LIMIT, drain_stdout),
-            self.child.shutdown(),
+            shutdown_child(&mut self.child),
         );
         if timeout(REAP_LIMIT, &mut self.drain).await.is_err() {
             self.drain.abort();
@@ -390,10 +388,10 @@ impl Process {
     }
 }
 
-async fn watch_for_exit(child: &mut ManagedChild, polls: &mut Interval) {
+async fn watch_for_exit(child: &mut OwnedChild, polls: &mut Interval) {
     loop {
         polls.tick().await;
-        if child.exited() {
+        if child.try_wait().is_ok_and(|exit| exit.is_some()) {
             return;
         }
     }
@@ -403,32 +401,25 @@ async fn watch_for_exit(child: &mut ManagedChild, polls: &mut Interval) {
 /// the rest of an oversized line, even if it has no newline.
 pub(super) struct Lines {
     reader: BufReader<ChildStdout>,
-    frame: Vec<u8>,
+    frame: FrameBuffer,
 }
 
 impl Lines {
     pub(super) async fn read(&mut self) -> Result<Vec<u8>, Fault> {
-        loop {
-            let bytes = self.reader.fill_buf().await.map_err(|_| Fault::Crash)?;
-            if bytes.is_empty() {
-                return Err(if self.frame.is_empty() {
-                    Fault::Crash
-                } else {
-                    Fault::Framing("incomplete source extension stdout frame".into())
-                });
-            }
-            let newline = bytes.iter().position(|byte| *byte == b'\n');
-            let length = newline.unwrap_or(bytes.len());
-            if self.frame.len() + length > LINE_LIMIT {
-                return Err(Fault::Framing(format!(
-                    "stdout line exceeds the {LINE_LIMIT}-byte limit"
-                )));
-            }
-            self.frame.extend_from_slice(&bytes[..length]);
-            self.reader.consume(length + usize::from(newline.is_some()));
-            if newline.is_some() {
-                return Ok(std::mem::take(&mut self.frame));
-            }
+        match self
+            .frame
+            .read(&mut self.reader, LINE_LIMIT, Overflow::Reject)
+            .await
+            .map_err(|_| Fault::Crash)?
+        {
+            Frame::Line(line) => Ok(line),
+            Frame::End => Err(Fault::Crash),
+            Frame::Incomplete => Err(Fault::Framing(
+                "incomplete source extension stdout frame".into(),
+            )),
+            Frame::Oversized { .. } => Err(Fault::Framing(format!(
+                "stdout line exceeds the {LINE_LIMIT}-byte limit"
+            ))),
         }
     }
 }
@@ -467,7 +458,7 @@ async fn run_password_command(args: &[String]) -> Result<String, ()> {
             command.env_remove(key);
         }
     }
-    let mut child = ManagedChild::spawn(&mut command).map_err(|_| ())?;
+    let mut child = OwnedChild::spawn(command).map_err(|_| ())?;
     let stdout = child.stdout().ok_or(())?;
     let mut bytes = Vec::new();
     let result = timeout(PASSWORD_COMMAND_LIMIT, async {
@@ -479,13 +470,13 @@ async fn run_password_command(args: &[String]) -> Result<String, ()> {
         let mut polls = interval(Duration::from_millis(10));
         loop {
             polls.tick().await;
-            if let Some(success) = child.exit_success() {
-                return success.then_some(()).ok_or(());
+            if let Some(status) = child.try_wait().map_err(|_| ())? {
+                return status.success().then_some(()).ok_or(());
             }
         }
     })
     .await;
-    child.shutdown().await;
+    shutdown_child(&mut child).await;
     result.map_err(|_| ())??;
     if bytes.last() == Some(&b'\n') {
         bytes.pop();
@@ -496,144 +487,14 @@ async fn run_password_command(args: &[String]) -> Result<String, ()> {
     String::from_utf8(bytes).map_err(|_| ())
 }
 
-#[cfg(unix)]
-pub(super) struct ManagedChild {
-    child: tokio::process::Child,
-    group: Option<rustix::process::Pid>,
-}
-
-#[cfg(unix)]
-impl ManagedChild {
-    fn spawn(command: &mut Command) -> io::Result<Self> {
-        let child = command.process_group(0).kill_on_drop(true).spawn()?;
-        let group = child
-            .id()
-            .and_then(|id| i32::try_from(id).ok())
-            .filter(|id| *id > 1)
-            .and_then(rustix::process::Pid::from_raw)
-            .ok_or_else(|| io::Error::other("missing source extension process group"))?;
-        Ok(Self {
-            child,
-            group: Some(group),
-        })
+async fn shutdown_child(child: &mut OwnedChild) {
+    sleep(EOF_GRACE).await;
+    #[cfg(unix)]
+    if child.terminate().is_ok() {
+        sleep(TERMINATE_GRACE).await;
     }
-
-    fn stdin(&mut self) -> Option<ChildStdin> {
-        self.child.stdin.take()
+    if let Err(error) = child.start_kill() {
+        tracing::warn!(%error, "could not terminate the source extension process tree");
     }
-    fn stdout(&mut self) -> Option<ChildStdout> {
-        self.child.stdout.take()
-    }
-    fn stderr(&mut self) -> Option<tokio::process::ChildStderr> {
-        self.child.stderr.take()
-    }
-
-    pub(super) fn exited(&mut self) -> bool {
-        self.exit_success().is_some()
-    }
-
-    fn exit_success(&mut self) -> Option<bool> {
-        self.group.and_then(group_leader_exit_success)
-    }
-
-    async fn shutdown(&mut self) {
-        use rustix::process::Signal;
-        sleep(EOF_GRACE).await;
-        if let Some(group) = self.group.take()
-            && signal(group, Signal::TERM)
-        {
-            sleep(TERMINATE_GRACE).await;
-            signal(group, Signal::KILL);
-        }
-        let _ = timeout(REAP_LIMIT, self.child.wait()).await;
-    }
-}
-
-#[cfg(unix)]
-impl Drop for ManagedChild {
-    fn drop(&mut self) {
-        if let Some(group) = self.group.take() {
-            signal(group, rustix::process::Signal::KILL);
-        }
-    }
-}
-
-#[cfg(unix)]
-fn group_leader_exit_success(group: rustix::process::Pid) -> Option<bool> {
-    use rustix::process::{WaitId, WaitIdOptions, waitid};
-    // Keep the child's PID reserved until the final signal to its group.
-    waitid(
-        WaitId::Pid(group),
-        WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
-    )
-    .ok()
-    .flatten()
-    .map(|status| status.exit_status() == Some(0))
-}
-
-#[cfg(unix)]
-fn signal(group: rustix::process::Pid, signal: rustix::process::Signal) -> bool {
-    match rustix::process::kill_process_group(group, signal) {
-        Ok(()) => true,
-        Err(rustix::io::Errno::SRCH) => false,
-        #[cfg(target_os = "macos")]
-        Err(rustix::io::Errno::PERM) if group_leader_exit_success(group) == Some(true) => {
-            // macOS can report EPERM for an empty group with an unreaped leader.
-            tracing::debug!("source extension group leader already exited");
-            true
-        }
-        Err(error) => {
-            tracing::warn!(%error, "could not terminate source extension process group");
-            true
-        }
-    }
-}
-
-#[cfg(windows)]
-pub(super) struct ManagedChild(Box<dyn process_wrap::tokio::ChildWrapper>);
-
-#[cfg(windows)]
-impl ManagedChild {
-    fn spawn(command: &mut Command) -> io::Result<Self> {
-        use process_wrap::tokio::{CommandWrap, CreationFlags, JobObject, KillOnDrop};
-        use windows::Win32::System::Threading::CREATE_NO_WINDOW;
-        let mut wrapped = CommandWrap::from(std::mem::replace(command, Command::new("")));
-        wrapped
-            .wrap(KillOnDrop)
-            .wrap(CreationFlags(CREATE_NO_WINDOW))
-            .wrap(JobObject)
-            .spawn()
-            .map(Self)
-    }
-
-    fn stdin(&mut self) -> Option<ChildStdin> {
-        self.0.stdin().take()
-    }
-    fn stdout(&mut self) -> Option<ChildStdout> {
-        self.0.stdout().take()
-    }
-    fn stderr(&mut self) -> Option<tokio::process::ChildStderr> {
-        self.0.stderr().take()
-    }
-
-    pub(super) fn exited(&mut self) -> bool {
-        self.exit_success().is_some()
-    }
-
-    fn exit_success(&mut self) -> Option<bool> {
-        self.0
-            .inner_mut()
-            .try_wait()
-            .ok()
-            .flatten()
-            .map(|status| status.success())
-    }
-
-    async fn shutdown(&mut self) {
-        sleep(EOF_GRACE).await;
-        if let Err(error) = self.0.start_kill() {
-            tracing::warn!(%error, "could not terminate source extension job");
-        }
-        let _ = timeout(REAP_LIMIT, self.0.inner_mut().wait()).await;
-    }
+    let _ = timeout(REAP_LIMIT, child.wait()).await;
 }

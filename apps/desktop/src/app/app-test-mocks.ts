@@ -1,5 +1,6 @@
 import { createElement } from "react";
 import { vi } from "vitest";
+import { withTicketRowFixtures } from "@/test/ticket-row-fixtures";
 import type { Ticket } from "@/lib/api/client";
 
 // Pure mock definitions with zero imports from App or any mocked module so `vi.mock` factories
@@ -8,6 +9,8 @@ import type { Ticket } from "@/lib/api/client";
 export const viewportState = {
   narrowViewport: false,
   ticketListWidth: null as number | null,
+  /** The Tickets workspace's width, for a test that needs one between the two breakpoints. */
+  workspaceWidth: null as number | null,
   tokenCalls: 0,
 };
 
@@ -22,7 +25,7 @@ export const bridge = {
 };
 
 export const tauriCoreMock = {
-  invoke: async (command: string, args: unknown) => {
+  invoke: withTicketRowFixtures(async (command: string, args: unknown) => {
     if (command === "find_tickets_with_updates") {
       const tickets: unknown[] = await bridge.invoke("find_tickets", args);
       if (args && typeof args === "object" && "projection" in args) {
@@ -46,7 +49,7 @@ export const tauriCoreMock = {
     }
     if (command === "workspace_change_token") return bridge.token.next();
     return bridge.invoke(command, args);
-  },
+  }),
 };
 
 // The desktop sends the sync status when it changes; a test sends it here.

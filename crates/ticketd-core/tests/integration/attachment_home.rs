@@ -305,3 +305,167 @@ fn direct_attachments_tie_by_link_order() {
         Some(AttachmentHome::Ticket { reference, .. }) if reference == older_link.reference
     ));
 }
+
+#[test]
+fn attachment_homes_resolve_across_all_reference_sources_and_ignore_trashed_owners() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+
+    let import = |ws: &mut Workspace, req: &str, name: &str| {
+        let file = ws
+            .import_attachment_bytes(req, name, name.as_bytes(), |_, _| true)
+            .unwrap();
+        let link = format!("[{name}]({})", ws.attachment_uri(&file.id).unwrap());
+        (file.id, link)
+    };
+
+    let (direct_id, _) = import(&mut workspace, "req-direct", "direct.txt");
+    let (body_id, body_link) = import(&mut workspace, "req-body", "body.txt");
+    let (activity_id, activity_link) = import(&mut workspace, "req-activity", "activity.txt");
+    let (support_id, support_link) = import(&mut workspace, "req-support", "support.txt");
+    let (doc_id, doc_link) = import(&mut workspace, "req-doc", "doc.txt");
+    let (trashed_ticket_file_id, trashed_ticket_link) =
+        import(&mut workspace, "req-trashed-t", "trashed-t.txt");
+    let (trashed_doc_file_id, trashed_doc_link) =
+        import(&mut workspace, "req-trashed-d", "trashed-d.txt");
+
+    let plan = workspace.create_plan("Alpha").unwrap();
+
+    // 1. Direct ticket attachment
+    let direct_ticket = workspace.create_ticket("Direct ticket").unwrap();
+    workspace
+        .set_plan(&direct_ticket.reference, Some(&plan.id), None)
+        .unwrap();
+    workspace
+        .set_ticket_attachment(&direct_ticket.reference, &direct_id, true)
+        .unwrap();
+
+    // 2. Ticket body embed
+    let body_ticket = workspace.create_ticket("Body ticket").unwrap();
+    workspace
+        .change_ticket(
+            &body_ticket.reference,
+            TicketPatch {
+                body: Some(format!("See {body_link}")),
+                status: Some(Status::InProgress),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    // 3. Activity brief embed
+    let activity_ticket = workspace.create_ticket("Activity ticket").unwrap();
+    workspace
+        .add_activity(
+            &activity_ticket.reference,
+            &format!("Attached {activity_link}"),
+            None,
+        )
+        .unwrap();
+
+    // 4. Supporting document embed (attached to an activity on a ticket)
+    let support_ticket = workspace.create_ticket("Support ticket").unwrap();
+    workspace
+        .add_activity_with_details(
+            &support_ticket.reference,
+            "Detailed update",
+            None,
+            Some(&format!("Details with {support_link}")),
+            None,
+        )
+        .unwrap();
+
+    // 5. Standalone document embed
+    let standalone_doc = workspace
+        .create_document(Some("Standalone spec"), &format!("Spec {doc_link}"))
+        .unwrap();
+    workspace
+        .set_plan_spec(&plan.id, Some(&standalone_doc.id))
+        .unwrap();
+
+    // 6. Trashed ticket and trashed document should be ignored
+    let trashed_ticket = workspace.create_ticket("Trashed ticket").unwrap();
+    workspace
+        .change_ticket(
+            &trashed_ticket.reference,
+            TicketPatch {
+                body: Some(trashed_ticket_link),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    workspace
+        .set_trashed(&trashed_ticket.reference, true, None)
+        .unwrap();
+
+    let trashed_doc = workspace
+        .create_document(Some("Trashed doc"), &trashed_doc_link)
+        .unwrap();
+    workspace
+        .set_document_trashed(&trashed_doc.id, true)
+        .unwrap();
+
+    let expected_plan = Some(AttachmentHomePlan {
+        id: plan.id.clone(),
+        name: "Alpha".into(),
+        archived: false,
+    });
+
+    assert_eq!(
+        workspace.attachment_home(&direct_id).unwrap(),
+        Some(AttachmentHome::Ticket {
+            id: direct_ticket.id.clone(),
+            reference: direct_ticket.reference.clone(),
+            title: "Direct ticket".into(),
+            status: Status::Todo,
+            plan: expected_plan.clone(),
+        })
+    );
+    assert_eq!(
+        workspace.attachment_home(&body_id).unwrap(),
+        Some(AttachmentHome::Ticket {
+            id: body_ticket.id.clone(),
+            reference: body_ticket.reference.clone(),
+            title: "Body ticket".into(),
+            status: Status::InProgress,
+            plan: None,
+        })
+    );
+    assert_eq!(
+        workspace.attachment_home(&activity_id).unwrap(),
+        Some(AttachmentHome::Ticket {
+            id: activity_ticket.id.clone(),
+            reference: activity_ticket.reference.clone(),
+            title: "Activity ticket".into(),
+            status: Status::Todo,
+            plan: None,
+        })
+    );
+    assert_eq!(
+        workspace.attachment_home(&support_id).unwrap(),
+        Some(AttachmentHome::Ticket {
+            id: support_ticket.id.clone(),
+            reference: support_ticket.reference.clone(),
+            title: "Support ticket".into(),
+            status: Status::Todo,
+            plan: None,
+        })
+    );
+    assert_eq!(
+        workspace.attachment_home(&doc_id).unwrap(),
+        Some(AttachmentHome::Document {
+            id: standalone_doc.id.clone(),
+            title: "Standalone spec".into(),
+            plan: expected_plan,
+            spec: true,
+        })
+    );
+    assert_eq!(
+        workspace.attachment_home(&trashed_ticket_file_id).unwrap(),
+        None
+    );
+    assert_eq!(
+        workspace.attachment_home(&trashed_doc_file_id).unwrap(),
+        None
+    );
+}

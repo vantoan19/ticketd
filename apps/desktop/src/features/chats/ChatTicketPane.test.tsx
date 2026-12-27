@@ -51,6 +51,7 @@ vi.mock("@/features/tickets/TicketDetails", () => ({
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   vi.unstubAllGlobals();
 });
 
@@ -280,14 +281,18 @@ test("the Chat header toggle opens one embedded Ticket and preserves the compose
   );
   await screen.findByRole("heading", { name: "Lease guard chat" });
 
-  const header = document.querySelector<HTMLElement>(
-    ".chat-beside-chat .detail-header",
-  )!;
-  const toggle = await within(header).findByRole("button", {
-    name: "Open T-14",
+  fireEvent.click(screen.getByRole("button", { name: /^Details/ }));
+  const detailsCol = await screen.findByRole("complementary", {
+    name: "Chat details",
   });
-  expect(toggle.hasAttribute("data-chat-ticket-toggle")).toBe(true);
-  expect(toggle.getAttribute("aria-pressed")).toBe("false");
+  const context = within(detailsCol).getByRole("button", { name: "Context" });
+  if (context.getAttribute("aria-expanded") !== "true") {
+    fireEvent.click(context);
+  }
+  const toggle = await within(detailsCol).findByRole("button", {
+    name: "Open T-14 Guard lease",
+  });
+  expect(toggle.hasAttribute("data-chat-ticket-link")).toBe(true);
 
   const composer = within(
     document.querySelector<HTMLElement>(".chat-beside-chat")!,
@@ -308,35 +313,42 @@ test("the Chat header toggle opens one embedded Ticket and preserves the compose
   expect(document.querySelectorAll(".chat-beside-ticket")).toHaveLength(1);
   expect(details.selected).toBe("T-14");
   expect(details.docked).toBe(true);
-  expect(toggle.getAttribute("aria-pressed")).toBe("true");
   expect(document.activeElement).toBe(ticket);
 
   resizeWorkspace(790);
   expect(screen.getAllByRole("heading", { name: "T-14" })).toHaveLength(1);
   expect(composer).toHaveProperty("value", "Keep this draft");
-  resizeWorkspace(1220);
+  resizeWorkspace(1320);
 
-  fireEvent.click(toggle);
-  expect(document.querySelector(".chat-beside-ticket")).toBeNull();
-  expect(toggle.getAttribute("aria-pressed")).toBe("false");
-  expect(document.activeElement).toBe(toggle);
+  fireEvent.click(screen.getByRole("button", { name: "Close T-14" }));
+  await waitFor(() =>
+    expect(document.querySelector(".chat-beside-ticket")).toBeNull(),
+  );
+  const restoredCol = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  const restoredToggle = within(restoredCol).getByRole("button", {
+    name: "Open T-14 Guard lease",
+  });
+  await waitFor(() => expect(document.activeElement).toBe(restoredToggle));
   expect(composer).toHaveProperty("value", "Keep this draft");
 
   resizeWorkspace(480);
-  const linkedRecords = await screen.findByRole("group", {
+  const chatBody = document.querySelector<HTMLElement>(".chat-body")!;
+  const linkedRecords = await within(chatBody).findByRole("group", {
     name: "Linked records",
   });
   const compactTicket = within(linkedRecords).getByRole("button", {
     name: "Open T-14 Guard lease",
   });
-  expect(toggle.isConnected).toBe(false);
-  await waitFor(() => expect(document.activeElement).toBe(compactTicket));
+  expect(compactTicket).toBeTruthy();
 
-  resizeWorkspace(1220);
-  const wideToggle = await within(header).findByRole("button", {
-    name: "Open T-14",
-  });
+  resizeWorkspace(1320);
   await act(() => client.removeLink("c-1", { kind: "ticket", id: "t14" }));
-  await waitFor(() => expect(wideToggle.isConnected).toBe(false));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Open T-14 Guard lease" }),
+    ).toBeNull(),
+  );
   expect(composer).toHaveProperty("value", "Keep this draft");
 });

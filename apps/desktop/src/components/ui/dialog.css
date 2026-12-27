@@ -1,0 +1,3 @@
+.ui-dialog [data-slot="command"][data-variant="palette"] {
+  max-height: var(--palette-height);
+}

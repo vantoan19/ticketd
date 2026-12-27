@@ -4,6 +4,10 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { z } from "zod";
+import type { BackupInspection as WireBackupInspection } from "./bindings/BackupInspection";
+import type { WorkspaceInfo as WireWorkspaceInfo } from "./bindings/WorkspaceInfo";
+import type { WorkspaceSummary as WireWorkspaceSummary } from "./bindings/WorkspaceSummary";
+import type { ValidatedWire } from "./validated-wire";
 
 const workspaceInfoSchema = lazySchema(() =>
   z.object({
@@ -16,7 +20,10 @@ const workspaceInfoSchema = lazySchema(() =>
     format_version: z.number(),
   }),
 );
-export type WorkspaceInfo = z.infer<typeof workspaceInfoSchema>;
+export type WorkspaceInfo = ValidatedWire<
+  typeof workspaceInfoSchema,
+  WireWorkspaceInfo
+>;
 
 const projectIconSchema = lazySchema(() =>
   z
@@ -46,7 +53,10 @@ const workspaceSummarySchema = lazySchema(() =>
     plans: z.number(),
   }),
 );
-export type WorkspaceSummary = z.infer<typeof workspaceSummarySchema>;
+export type WorkspaceSummary = ValidatedWire<
+  typeof workspaceSummarySchema,
+  WireWorkspaceSummary
+>;
 
 const backupInspectionSchema = lazySchema(() =>
   z.object({
@@ -84,7 +94,10 @@ const backupInspectionSchema = lazySchema(() =>
     ]),
   }),
 );
-export type BackupInspection = z.infer<typeof backupInspectionSchema>;
+export type BackupInspection = ValidatedWire<
+  typeof backupInspectionSchema,
+  WireBackupInspection
+>;
 
 const restorePointSchema = lazySchema(() =>
   z.object({

@@ -1,7 +1,20 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::exported("attachment_upload_settings", "id, limit_bytes", Moves).legacy_export_order(3),
+    Table::exported(
+        "attachments",
+        "id, display_name, original_filename, size_bytes, kind, locator, quarantined, added_at, purge_state",
+        Moves,
+    ).legacy_export_order(4),
+    Table::exported("ticket_attachments", "ticket_id, attachment_id", Moves).legacy_export_order(7),
+]);
+
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 use fs2::FileExt;
@@ -58,6 +71,7 @@ pub(crate) fn migrate_upload_settings(connection: &Connection) -> Result<(), Err
     Ok(())
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AttachmentKind {
@@ -65,6 +79,7 @@ pub enum AttachmentKind {
     ExternalReference,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AttachmentPurgeState {
@@ -80,6 +95,7 @@ pub enum AttachmentOpenTarget {
     ExternalUrl(String),
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A reusable file identity, separate from Documents and Implementation evidence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attachment {
@@ -103,18 +119,22 @@ pub struct Attachment {
     pub added_at: Option<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A file shown on a ticket and the independent origins of its registration and link.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TicketFile {
     #[serde(flatten)]
     pub attachment: Attachment,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<RecordOrigin>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link_origin: Option<RecordOrigin>,
 }
 
 /// A browsing category inferred from the original filename, without reading bytes.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AttachmentFamily {
@@ -161,6 +181,7 @@ impl AttachmentFamily {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PlanTicketFiles {
     pub reference: String,
@@ -320,19 +341,10 @@ impl Workspace {
         if crate::drive::upload_request_claimed(&self.connection, request_id)? {
             return Err(Error::RequestConflict(request_id.into()));
         }
-        let previous: Option<(String, String)> = self
-            .connection
-            .query_row(
-                "SELECT request, outcome FROM request_outcomes WHERE id=?1",
-                [request_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        if let Some((previous, outcome)) = previous {
-            if previous != request {
-                return Err(Error::RequestConflict(request_id.into()));
-            }
-            return match serde_json::from_str(&outcome)? {
+        if let Some(outcome) =
+            crate::write_scope::replay_outcome(&self.connection, request_id, request)?
+        {
+            return match outcome {
                 WriteResult::Attachment(file) => replay_attachment(&self.connection, file),
                 _ => Err(Error::RequestConflict(request_id.into())),
             };
@@ -383,7 +395,7 @@ impl Workspace {
             attachment: attachment.clone(),
             origin: Some(origin),
         };
-        let mut manifest = File::create(staged.path().join(".ticketd-upload.json"))?;
+        let mut manifest = File::create(staged.path().join(UPLOAD_MANIFEST))?;
         manifest.write_all(&serde_json::to_vec(&completed)?)?;
         manifest.sync_all()?;
         drop(manifest);
@@ -430,15 +442,11 @@ impl Workspace {
                     return Ok(Err(Error::RequestConflict(completed.request_id.clone())));
                 }
             } else {
-                tx.execute(
-                    "INSERT INTO request_outcomes(id, request, outcome) VALUES (?1, ?2, ?3)",
-                    params![
-                        completed.request_id,
-                        completed.request,
-                        serde_json::to_string(&WriteResult::Attachment(
-                            completed.attachment.clone()
-                        ))?
-                    ],
+                crate::write_scope::save_outcome(
+                    tx,
+                    &completed.request_id,
+                    &completed.request,
+                    &WriteResult::Attachment(completed.attachment.clone()),
                 )?;
             }
             Ok(Ok(()))
@@ -446,40 +454,174 @@ impl Workspace {
     }
 
     fn recover_uploads_locked(&self, root: &Path) -> Result<(), Error> {
+        const BATCH_SIZE: usize = 512;
+        let mut names = Vec::new();
         for entry in fs::read_dir(root)? {
-            let entry = entry?;
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    // Earlier uploads must still register or report their own error first.
+                    self.recover_upload_batch_locked(root, &names)?;
+                    return Err(error.into());
+                }
+            };
             // Incomplete staging directories have no published identity.
-            if Uuid::parse_str(&entry.file_name().to_string_lossy()).is_err() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if Uuid::parse_str(&name).is_err() {
                 continue;
             }
-            let recorded: bool = self.connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM attachments WHERE id=?1)",
-                [entry.file_name().to_string_lossy().as_ref()],
-                |r| r.get(0),
-            )?;
-            if recorded {
-                continue;
+            #[cfg(test)]
+            DISCOVERY_WORK.with(|work| {
+                let mut sample = work.get();
+                sample.registrations += 1;
+                work.set(sample);
+            });
+            names.push(name);
+            if names.len() == BATCH_SIZE {
+                self.recover_upload_batch_locked(root, &names)?;
+                names.clear();
             }
-            let manifest = entry.path().join(".ticketd-upload.json");
-            let completed: CompletedUpload = serde_json::from_slice(&fs::read(manifest)?)?;
-            if completed.attachment.id != entry.file_name().to_string_lossy() {
-                return Err(Error::Attachment("upload recovery identity does not match its directory; preserve the snapshot and repair its recovery record".into()));
-            }
-            match self.record_completed_upload(&completed) {
-                Ok(()) | Err(Error::RequestConflict(_)) => {}
-                Err(error) => return Err(error),
-            }
+        }
+        self.recover_upload_batch_locked(root, &names)
+    }
+
+    fn recover_upload_batch_locked(&self, root: &Path, names: &[String]) -> Result<(), Error> {
+        match names {
+            [] => return Ok(()),
+            [name] => return self.recover_upload_locked(root, name),
+            _ => {}
+        }
+
+        // Finish the read in directory order before any filesystem work or writes.
+        // Recheck each candidate under the upload lock before handling its bytes.
+        let unregistered = self
+            .connection
+            .prepare_cached(
+                "SELECT folder.value FROM json_each(?1) AS folder
+                 WHERE NOT EXISTS (SELECT 1 FROM attachments a WHERE a.id = folder.value)
+                 ORDER BY folder.key",
+            )?
+            .query_map([serde_json::to_string(names)?], |row| {
+                row.get::<_, String>(0)
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        for name in unregistered {
+            self.recover_upload_locked(root, &name)?;
         }
         Ok(())
     }
 
+    /// Registers one published upload directory if SQLite does not know it yet. The caller
+    /// holds the upload lock. A damaged manifest is an error and its bytes stay untouched.
+    fn recover_upload_locked(&self, root: &Path, name: &str) -> Result<(), Error> {
+        if self.attachment_registered(name)?
+            || crate::artifacts::remove_abandoned_publication(&root.join(name))?
+            || crate::artifacts::attempts::settle_folder(&self.connection, &root.join(name), name)?
+        {
+            return Ok(());
+        }
+        let manifest = root.join(name).join(UPLOAD_MANIFEST);
+        let completed: CompletedUpload = match fs::read(manifest)
+            .map_err(|error| format!("its recovery record could not be read: {error}"))
+            .and_then(|bytes| {
+                serde_json::from_slice(&bytes)
+                    .map_err(|error| format!("its recovery record is not valid: {error}"))
+            }) {
+            Ok(completed) => completed,
+            Err(reason) => return Err(damaged_upload(name, reason)),
+        };
+        if completed.attachment.id != name {
+            return Err(damaged_upload(
+                name,
+                "its recovery record names a different upload".into(),
+            ));
+        }
+        match self.record_completed_upload(&completed) {
+            Ok(()) | Err(Error::RequestConflict(_)) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(crate) fn attachment_registered(&self, id: &str) -> Result<bool, Error> {
+        Ok(self
+            .connection
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM attachments WHERE id=?1)")?
+            .query_row([id], |r| r.get(0))?)
+    }
+
+    /// The one rule for a caller that already holds a File ID (history, revision access,
+    /// plain lookup). A registered ID needs nothing. Inside a read snapshot nothing is
+    /// locked or written. Otherwise only that ID's published directory is recovered, so an
+    /// unrelated damaged upload cannot block it.
+    pub(crate) fn prepare_known_file(&self, id: &str) -> Result<(), Error> {
+        if self.attachment_registered(id)? {
+            return Ok(());
+        }
+        // Only a canonical upload directory name can name a published upload.
+        match Uuid::parse_str(id) {
+            Ok(parsed) if parsed.hyphenated().to_string() == id => {}
+            _ => return Ok(()),
+        }
+        let root = self.attachment_directory()?;
+        if !root.join(id).is_dir() {
+            return Ok(());
+        }
+        if !self.connection.is_autocommit() {
+            return Err(Error::Attachment(format!(
+                "'{id}' is a completed upload that is not registered yet, and a readonly snapshot cannot register it; read it outside this snapshot to recover it"
+            )));
+        }
+        let _lock = lock_uploads(&root)?;
+        self.recover_upload_locked(&root, id)
+    }
+
+    /// Registers every published upload that SQLite does not know yet, before an ordinary
+    /// read or write. It never waits for the upload lock: a restore point holds it for
+    /// minutes. What its holder leaves unregistered, the next call registers.
     pub(crate) fn recover_uploads(&self) -> Result<(), Error> {
         let root = self.attachment_directory()?;
         if !root.exists() {
             return Ok(());
         }
-        let _lock = lock_uploads(&root)?;
-        self.recover_uploads_locked(&root)
+        let _lock = match lock_uploads_within(&root, Duration::ZERO) {
+            Err(Error::UploadLock { .. }) => return Ok(()),
+            lock => lock?,
+        };
+        #[cfg(test)]
+        let started = std::time::Instant::now();
+        let result = self.recover_uploads_locked(&root);
+        #[cfg(test)]
+        DISCOVERY_WORK.with(|work| {
+            let mut sample = work.get();
+            sample.passes += 1;
+            sample.locked += started.elapsed();
+            work.set(sample);
+        });
+        result
+    }
+
+    /// Register every complete published upload before a discovery read opens its snapshot.
+    ///
+    /// Discovery cannot name the IDs it is looking for, so the outer call takes the upload
+    /// lock and scans. Inside a read snapshot (`!is_autocommit`) it neither locks nor
+    /// writes: the read sees what is registered and a later outer call recovers the rest.
+    /// Registration restores the original request outcome and provenance and never links
+    /// a Ticket or Plan. An invalid manifest still fails with a recovery error; no bytes
+    /// are moved or deleted.
+    pub(crate) fn prepare_discovery(&self) -> Result<(), Error> {
+        if !self.connection.is_autocommit() {
+            return Ok(());
+        }
+        self.recover_uploads()
+    }
+
+    /// Discover published uploads once, then answer related File reads from one snapshot.
+    pub fn read_after_attachment_discovery<T>(
+        &self,
+        read: impl FnOnce(&Workspace) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.prepare_discovery()?;
+        self.read(read)
     }
 
     pub(crate) fn attachment_backup_lock(&self) -> Result<File, Error> {
@@ -491,7 +633,7 @@ impl Workspace {
     }
 
     pub fn attachment(&self, id: &str) -> Result<Attachment, Error> {
-        self.recover_uploads()?;
+        self.prepare_known_file(id)?;
         read_attachment(&self.connection, id)
     }
 
@@ -514,8 +656,8 @@ impl Workspace {
     }
 
     /// The Files on the ticket, including its independent link attribution when known.
+    /// Upload recovery cannot create a saved Ticket link.
     pub fn ticket_files(&self, reference: &str) -> Result<Vec<TicketFile>, Error> {
-        self.recover_uploads()?;
         let ticket_id = relationships::id(&self.connection, reference)?;
         let origin = provenance::projection(Kind::Attachment, "a.id", "NULL");
         let link_origin = provenance::projection(Kind::AttachmentLink, "a.id", "t.ticket_id");
@@ -877,6 +1019,8 @@ pub(crate) fn replay_attachment(
     Ok(file)
 }
 
+const UPLOAD_MANIFEST: &str = ".ticketd-upload.json";
+
 pub(crate) const ATTACHMENT_COLUMNS: &str =
     "a.id, a.display_name, a.original_filename, a.size_bytes, a.locator, a.kind, a.quarantined,
      a.added_at, a.purge_state, EXISTS(SELECT 1 FROM drive_upload_operations u WHERE u.attachment_id = a.id)";
@@ -917,6 +1061,21 @@ pub(crate) fn attachment_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Attach
     })
 }
 
+/// The one error for a published upload folder that cannot be recovered. Logs the ID and
+/// kind only, never the record's contents.
+fn damaged_upload(id: &str, reason: String) -> Error {
+    let error = Error::DamagedUpload {
+        id: id.to_owned(),
+        reason,
+    };
+    tracing::warn!(
+        error_kind = error.diagnostic_name(),
+        upload_id = id,
+        "damaged upload"
+    );
+    error
+}
+
 pub(crate) fn lock_uploads(root: &Path) -> Result<File, Error> {
     let lock = OpenOptions::new()
         .read(true)
@@ -926,6 +1085,32 @@ pub(crate) fn lock_uploads(root: &Path) -> Result<File, Error> {
         .open(root.join(".uploads.lock"))?;
     FileExt::lock_exclusive(&lock)?;
     Ok(lock)
+}
+
+/// Acquires `.uploads.lock` exclusively within `wait`, failing with [`Error::UploadLock`]
+/// if another ticketd upload or process keeps holding it past the bound.
+pub(crate) fn lock_uploads_within(root: &Path, wait: Duration) -> Result<File, Error> {
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join(".uploads.lock"))?;
+    let contended = fs2::lock_contended_error().raw_os_error();
+    let deadline = Instant::now() + wait;
+    loop {
+        match FileExt::try_lock_exclusive(&lock) {
+            Ok(()) => return Ok(lock),
+            Err(source) if source.raw_os_error() == contended => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(Error::UploadLock { source });
+                }
+                std::thread::sleep(remaining.min(Duration::from_millis(25)));
+            }
+            Err(source) => return Err(source.into()),
+        }
+    }
 }
 
 pub(crate) fn sync_directory(path: &Path) -> Result<(), Error> {
@@ -1009,4 +1194,147 @@ pub(crate) fn validate_attachment_reference(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default)]
+struct DiscoveryWork {
+    passes: usize,
+    registrations: usize,
+    locked: std::time::Duration,
+}
+
+#[cfg(test)]
+thread_local! {
+    static DISCOVERY_WORK: std::cell::Cell<DiscoveryWork> =
+        std::cell::Cell::new(DiscoveryWork::default());
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::{DISCOVERY_WORK, Workspace};
+    use crate::{
+        AttachmentBrowseSort, AttachmentBrowseType, AttachmentStackScope, Error, LibraryTagFilter,
+    };
+
+    #[test]
+    fn discovery_checks_thousands_of_registered_folders_in_few_statements() {
+        use rusqlite::trace::TraceEventCodes;
+        use std::{cell::Cell, fs};
+
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let root = workspace.attachment_directory().unwrap();
+        fs::create_dir_all(root.join("not-an-upload")).unwrap();
+        assert_eq!(workspace.attachment_browse_counts(false).unwrap().all, 0);
+
+        // Span multiple batches with a partial tail. Registered folders need no manifest.
+        let ids = (1..=2_049)
+            .map(|i| uuid::Uuid::from_u128(i).to_string())
+            .collect::<Vec<_>>();
+        for id in &ids {
+            fs::create_dir(root.join(id)).unwrap();
+        }
+        workspace
+            .connection
+            .execute(
+                "INSERT INTO attachments (id, display_name, original_filename, size_bytes, kind, locator)
+                 SELECT value, 'a.txt', 'a.txt', 1, 'local_snapshot', value || '/bytes/a.txt'
+                 FROM json_each(?1)",
+                [serde_json::to_string(&ids).unwrap()],
+            )
+            .unwrap();
+
+        thread_local! {
+            static STATEMENTS: Cell<usize> = const { Cell::new(0) };
+        }
+        STATEMENTS.set(0);
+        workspace.connection.trace_v2(
+            TraceEventCodes::SQLITE_TRACE_STMT,
+            Some(|_| STATEMENTS.set(STATEMENTS.get() + 1)),
+        );
+        let counts = workspace.attachment_browse_counts(false).unwrap();
+        workspace
+            .connection
+            .trace_v2(TraceEventCodes::empty(), None);
+        assert_eq!(counts.all, 2_049);
+        let statements = STATEMENTS.get();
+        assert!((1..=16).contains(&statements), "{statements} statements");
+    }
+
+    #[test]
+    fn related_file_navigator_reads_share_one_recovery_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let ticket = workspace.create_ticket("Current File home").unwrap();
+        let files = (0..48)
+            .map(|index| {
+                workspace
+                    .import_attachment_bytes(&index.to_string(), "report.txt", b"report", |_, _| {
+                        true
+                    })
+                    .unwrap()
+            })
+            .collect::<Vec<_>>();
+        workspace
+            .set_ticket_attachment(&ticket.reference, &files[0].id, true)
+            .unwrap();
+        let filter = LibraryTagFilter::default();
+        let file_type = AttachmentBrowseType::All;
+
+        for (fixture, local_count) in [("dense", 48), ("sparse", 4)] {
+            if fixture == "sparse" {
+                let root = workspace.attachment_directory().unwrap();
+                for file in &files[local_count..] {
+                    std::fs::rename(root.join(&file.id), dir.path().join(&file.id)).unwrap();
+                }
+            }
+            for navigator in ["Current work", "Recent", "Recent stacks"] {
+                let rows = |w: &Workspace| -> Result<serde_json::Value, Error> {
+                    Ok(match navigator {
+                        "Current work" => serde_json::to_value(
+                            w.current_work_attachment_navigator(file_type, &filter, false)?,
+                        )?,
+                        "Recent" => serde_json::to_value(w.browse_attachments_filtered(
+                            file_type,
+                            AttachmentBrowseSort::Added,
+                            false,
+                            50,
+                            0,
+                            &filter,
+                        )?)?,
+                        _ => serde_json::to_value(w.attachment_stack_page(
+                            AttachmentStackScope::Recent,
+                            file_type,
+                            50,
+                            0,
+                            &filter,
+                        )?)?,
+                    })
+                };
+                let read = |w: &Workspace| {
+                    Ok((
+                        rows(w)?,
+                        w.attachment_browse_counts_filtered(false, &filter)?,
+                    ))
+                };
+                DISCOVERY_WORK.with(|work| work.set(Default::default()));
+                let separate = read(&workspace).unwrap();
+                let before = DISCOVERY_WORK.with(|work| work.replace(Default::default()));
+                let shared = workspace.read_after_attachment_discovery(read).unwrap();
+                let after = DISCOVERY_WORK.with(|work| work.get());
+
+                assert_eq!(before.passes, 2, "{fixture} {navigator} {before:?}");
+                assert_eq!(after.passes, 1, "{fixture} {navigator} {after:?}");
+                assert_eq!(before.registrations, local_count * 2);
+                assert_eq!(after.registrations, local_count);
+                assert_eq!(shared, separate);
+                assert_eq!(shared.1.all, 48);
+                println!(
+                    "{fixture} {navigator}: lock-held time {:?} -> {:?}",
+                    before.locked, after.locked
+                );
+            }
+        }
+    }
 }

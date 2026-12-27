@@ -3,7 +3,7 @@ import {
   tagVocabularyForCollection,
   type TagCollection,
 } from "@/lib/api/ticket-tag-groups";
-import { skip, ticketTagVocabularyRead, useRead } from "@/lib/workspace-reads";
+import { ticketTagVocabularyRead, useRead } from "@/lib/workspace-reads";
 import { ticketTagDisplay } from "@/features/tickets/ticket-tag-display";
 
 /** Index the Workspace vocabulary once for the library or reader using it. */
@@ -11,10 +11,9 @@ export function useLibraryTagDisplay(
   collection: TagCollection,
   enabled = true,
 ) {
-  const { value, failure, retry } = useRead(
-    ticketTagVocabularyRead,
-    enabled ? null : skip,
-  );
+  const { value, failure, retry } = useRead(ticketTagVocabularyRead, null, {
+    active: enabled,
+  });
   const display = useMemo(() => {
     const vocabulary = tagVocabularyForCollection(value, collection);
     return { ...ticketTagDisplay(vocabulary), vocabulary };

@@ -1,0 +1,16 @@
+/* The Plan's Overview | Tickets switch: a 26px `.rsegment` with 22px thumbs. */
+[data-density~="plan"] .plan-overview-switch .ui-segmented {
+  height: 26px;
+  padding: 2px;
+  border-radius: var(--radius);
+}
+[data-density~="plan"] .plan-overview-switch .ui-segmented > button {
+  height: 22px;
+  padding-inline: 10px;
+  font-size: var(--text-caption);
+  line-height: 22px;
+  font-weight: 500;
+}
+[data-density~="plan"] .plan-overview-switch .ui-count {
+  display: none;
+}

@@ -1,11 +1,14 @@
 import { SettingsLink } from "@/features/settings/layout/SettingsLink";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { FileCheck, RefreshCw } from "lucide-react";
+import { FileCheck, RefreshCw } from "@/features/settings/icons";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureState } from "@/components/ui/failure-alert";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { PathText } from "@/components/ui/path-text";
 import { Skeleton } from "@/components/ui/skeleton";
+import { WaitingGate } from "@/components/ui/waiting";
+import { useWaitingDelay } from "@/lib/waiting";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import type { StatusDotTone } from "@/components/ui/status-dot";
 import { StatusLabel } from "@/components/ui/status-label";
@@ -23,6 +26,7 @@ import {
 } from "@/features/settings/layout/SettingsList";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import { useSettingsState } from "@/features/settings/use-settings-state";
+import "@/features/sync/review-dialogs.css";
 
 type Status = { label: string; tone: StatusDotTone };
 
@@ -204,6 +208,7 @@ export function AgentSkillsCard({
 }) {
   const { openPage } = useSettingsState();
   const [load, setLoad] = useState<Load>({ phase: "loading" });
+  const waiting = useWaitingDelay(load.phase === "loading");
   const [checking, setChecking] = useState(true);
   const [checkFailure, setCheckFailure] = useState<FailureDescription | null>(
     null,
@@ -325,14 +330,14 @@ export function AgentSkillsCard({
             </SettingsList>
             <SettingsList>
               {load.phase === "loading" ? (
-                <div role="status" aria-label="Checking agent skills">
+                <WaitingGate when={waiting} label="Checking agent skills">
                   <SkillStatusSkeleton />
-                </div>
+                </WaitingGate>
               ) : (
                 <SettingsRow
                   leading={
                     <SettingsRowTile>
-                      <FileCheck size={20} />
+                      <FileCheck size={18} />
                     </SettingsRowTile>
                   }
                   title={
@@ -394,7 +399,7 @@ export function AgentSkillsCard({
         )}
       </section>
       {load.phase !== "failed" && (
-        <SettingsSection title="Agents on this computer">
+        <SettingsSection title="Chat apps on this computer">
           {load.phase === "loading" ? (
             <SettingsList>
               {[0, 1].map((index) => (
@@ -496,7 +501,7 @@ export function AgentSkillsCard({
                 </SettingsLink>
                 {". To run these agents inside ticketd, see "}
                 <SettingsLink onClick={() => openPage("agents")}>
-                  Agents
+                  Chat apps
                 </SettingsLink>
                 .
               </SettingsListFooter>
@@ -511,7 +516,7 @@ export function AgentSkillsCard({
         description="ticketd will install its own skill in this folder. The current SKILL.md is saved beside it first, so nothing is lost."
         size="sm"
         primaryLabel="Replace"
-        primaryIcon={<RefreshCw />}
+        primaryIcon={<DesktopIcon name="RefreshCw" size={14} />}
         blockedReason={busy ? "Replacing…" : null}
         busy={busy}
         onSubmit={() => reviewing && void run([reviewing], true)}
@@ -519,7 +524,9 @@ export function AgentSkillsCard({
         {reviewing && (
           <div className="agent-skill-folder">
             <span className="agent-skill-folder-label">Folder</span>
-            <PathText path={reviewing.path} />
+            <PathText
+              path={`${reviewing.path}${reviewing.path.includes("\\") ? "\\" : "/"}SKILL.md`}
+            />
           </div>
         )}
       </DialogShell>

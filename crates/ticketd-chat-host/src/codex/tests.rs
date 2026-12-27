@@ -269,7 +269,9 @@ async fn open_with(fixture: &str, session: SessionStart) -> (Peer, Result<Opened
         session,
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -722,6 +724,7 @@ fn start_turn(id: &str, text: &str) -> Submission {
         generation: GENERATION,
         kind: SubmissionKind::StartTurn,
         text: text.to_owned(),
+        context: Vec::new(),
         attachments: Vec::new(),
     }
 }
@@ -743,6 +746,7 @@ async fn a_screenshot_is_native_visual_input_with_or_without_text() {
     ] {
         let (mut peer, runtime, _events) = open().await;
         let submission = Submission {
+            context: Vec::new(),
             attachments: vec![image.clone()],
             ..start_turn("sub-1", text)
         };
@@ -771,6 +775,7 @@ async fn a_local_file_reaches_codex_as_a_readable_copy_of_the_snapshot() {
     for text in ["", "What does details.txt say?"] {
         let (mut peer, runtime, _events) = open().await;
         let submission = Submission {
+            context: Vec::new(),
             attachments: vec![file.clone()],
             ..start_turn("sub-1", text)
         };
@@ -836,6 +841,7 @@ async fn a_steer_carries_text_native_images_and_readable_file_snapshots_in_order
     )
     .unwrap();
     let submission = Submission {
+        context: Vec::new(),
         attachments: vec![file, image],
         ..steer("sub-2", "turn_1", "Read both")
     };
@@ -1219,7 +1225,7 @@ async fn a_withdrawn_or_answered_request_refuses_later_answers() {
             "turn-started turn_1",
             "approval 20 \"Write outside the workspace\" None [Allow, AllowForSession, Deny]",
             "resolved 20 Withdrawn",
-            "question 21 q1 \"Which scope?\" [\"Small\", \"Large\"]",
+            "question 21 q1 \"Which scope?\" [\"Small: Only this file\", \"Large: The whole folder\"]",
             "approval 22 \"Fetch the changelog\" None [Allow, AllowForSession, Deny]",
         ]
     );
@@ -1565,15 +1571,18 @@ async fn the_usage_probe_returns_reported_windows_without_private_identity() {
 
 #[tokio::test(start_paused = true)]
 async fn a_usage_read_discards_windows_when_the_account_switches_or_signs_out() {
-    for second_account in [
-        r#"{"type":"chatgpt","email":"other@example.com","planType":"plus","userId":"other"}"#,
-        "null",
+    for (second_account, user_id) in [
+        (
+            r#"{"type":"chatgpt","email":"other@example.com","planType":"plus"}"#,
+            r#""other""#,
+        ),
+        ("null", "null"),
     ] {
         let (mut peer, io) = pipes();
         let mut script: Vec<_> = fixture!("usage").lines().collect();
         script.pop();
         let next = format!(
-            r#"{{"server":{{"id":4,"result":{{"account":{second_account},"requiresOpenaiAuth":true}}}}}}"#
+            r#"{{"server":{{"id":4,"result":{{"account":{second_account},"userId":{user_id},"requiresOpenaiAuth":true}}}}}}"#
         );
         script.push(&next);
         peer.load(&script.join("\n"));
@@ -1591,6 +1600,156 @@ async fn a_usage_read_discards_windows_when_the_account_switches_or_signs_out() 
             assert_eq!(usage.account.as_deref(), Some("other@example.com"));
         }
     }
+}
+
+fn named_protocol(script: &str) -> String {
+    script.replacen(
+        r#""params":{"clientInfo""#,
+        r#""params":{"capabilities":{"experimentalApi":true},"clientInfo""#,
+        1,
+    )
+}
+
+#[tokio::test(start_paused = true)]
+async fn canceling_named_verification_closes_stdin_even_during_account_read() {
+    for lines in [2, 5] {
+        let (mut peer, io) = pipes();
+        let script = fixture!("login")
+            .lines()
+            .take(lines)
+            .collect::<Vec<_>>()
+            .join("\n");
+        peer.load(&named_protocol(&script));
+        let (stop, mut cancel) = tokio::sync::oneshot::channel();
+        let (result, ()) = tokio::join!(
+            super::runtime::probe_account(io, options(), true, Some(&mut cancel)),
+            async {
+                peer.play().await;
+                stop.send(()).unwrap();
+                assert!(peer.stdin_closed().await);
+                peer.exit(0);
+            }
+        );
+        assert_eq!(result, Err(super::CodexSignIn::Canceled));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancel_after_identity_reply_still_wins_during_probe_shutdown() {
+    let (mut peer, io) = pipes();
+    let script = named_protocol(fixture!("usage"));
+    peer.load(&script.lines().take(6).collect::<Vec<_>>().join("\n"));
+    let (stop, mut cancel) = tokio::sync::oneshot::channel();
+    let (result, ()) = tokio::join!(
+        super::runtime::probe_account(io, options(), true, Some(&mut cancel)),
+        async {
+            peer.play().await;
+            assert!(peer.stdin_closed().await);
+            stop.send(()).unwrap();
+            peer.exit(0);
+        }
+    );
+    assert_eq!(result, Err(super::CodexSignIn::Canceled));
+}
+
+#[tokio::test(start_paused = true)]
+async fn named_verification_and_usage_request_the_same_workspace_as_chat() {
+    let script = named_protocol(fixture!("usage")).replace(
+        r#""userId":"private-account-id""#,
+        r#""userId":"private-account-id","workspaceRouting":{"chatgptAccountId":"team"}"#,
+    );
+    let (mut peer, io) = pipes();
+    peer.load(&script.lines().take(6).collect::<Vec<_>>().join("\n"));
+    let (account, ()) = tokio::join!(
+        super::runtime::probe_account(io, options(), true, None),
+        async {
+            peer.play().await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        }
+    );
+    let reply = account.unwrap().unwrap();
+    let expected = super::runtime::account_identity(&reply).unwrap();
+    let mut other = reply;
+    other["workspaceRouting"]["chatgptAccountId"] = json!("other");
+    assert_eq!(
+        super::runtime::profile_login(&other, &expected),
+        LoginState::SignedOut
+    );
+    let (mut peer, io) = pipes();
+    peer.load(&script);
+    let (usage, ()) = tokio::join!(
+        super::runtime::probe_profile_usage(io, options(), &expected),
+        async {
+            peer.play().await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        }
+    );
+    assert_ne!(usage.state, crate::UsageState::SignedOut);
+    assert_eq!(usage.identity, Some(crate::device_usage_identity(expected)));
+    assert!(!usage.windows.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn rejected_login_cleanup_never_signs_out_a_changed_account() {
+    let (mut peer, io) = pipes();
+    let script = named_protocol(fixture!("usage"));
+    peer.load(&script.lines().take(6).collect::<Vec<_>>().join("\n"));
+    let (cleared, ()) = tokio::join!(
+        super::runtime::discard_rejected_login(io, options(), "previous-account"),
+        async {
+            peer.play().await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        }
+    );
+    assert!(!cleared);
+}
+
+#[tokio::test(start_paused = true)]
+async fn named_usage_drops_a_different_identity_without_reading_its_limits() {
+    let (mut peer, io) = pipes();
+    let script = fixture!("usage")
+        .lines()
+        .take(6)
+        .collect::<Vec<_>>()
+        .join("\n");
+    peer.load(&named_protocol(&script));
+    let (usage, ()) = tokio::join!(
+        super::runtime::probe_profile_usage(io, options(), "different-profile-hash"),
+        async {
+            peer.play().await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        }
+    );
+    assert_eq!(usage.state, crate::UsageState::SignedOut);
+    assert!(usage.account.is_none());
+    assert!(usage.windows.is_empty());
+}
+#[tokio::test(start_paused = true)]
+async fn named_usage_clears_windows_when_the_second_account_read_loses_its_id() {
+    let (mut peer, io) = pipes();
+    let mut script: Vec<_> = fixture!("usage").lines().collect();
+    *script.last_mut().unwrap() = r#"{"server":{"id":4,"result":{"account":{"type":"chatgpt","email":"user@example.com","planType":"plus","userId":"private-account-id"},"userId":null,"requiresOpenaiAuth":true}}}"#;
+    peer.load(&named_protocol(&script.join("\n")));
+    let expected = super::runtime::account_identity(&json!({
+        "account": { "type": "chatgpt", "email": "same-user-after-a-rename@example.test" },
+        "userId": "private-account-id"
+    }))
+    .unwrap();
+    let (usage, ()) = tokio::join!(
+        super::runtime::probe_profile_usage(io, options(), &expected),
+        async {
+            peer.play().await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        }
+    );
+    assert_eq!(usage.state, crate::UsageState::IdentityUnknown);
+    assert!(usage.windows.is_empty());
+    assert!(usage.identity.is_none());
 }
 
 #[tokio::test(start_paused = true)]
@@ -1691,7 +1850,9 @@ async fn a_new_session_sends_the_chosen_model_and_effort_with_its_first_turn() {
         session: SessionStart::New,
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings {
             model: Some("gpt-b".to_owned()),
@@ -1733,7 +1894,9 @@ async fn full_access_goes_out_with_each_turn_and_leaving_it_restores_the_threads
         session: SessionStart::New,
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings {
             permission: Some("full-access".to_owned()),
@@ -1781,6 +1944,7 @@ async fn full_access_goes_out_with_each_turn_and_leaving_it_restores_the_threads
     .unwrap();
     let (outcome, ()) = tokio::join!(
         runtime.submit(Submission {
+            context: Vec::new(),
             attachments: vec![file],
             ..start_turn("sub-3", "Careful now")
         }),
@@ -1872,7 +2036,9 @@ async fn a_reopened_chat_shows_and_applies_the_choice_its_record_kept() {
         session: SessionStart::Resume(NativeSessionId::new("thr_1")),
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: Some(kept.to_string()),
         settings: StartSettings::default(),
     };
@@ -1903,7 +2069,9 @@ async fn a_resumed_chat_in_full_access_leaves_it_for_the_recorded_own_settings()
         session: SessionStart::Resume(NativeSessionId::new("thr_1")),
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: Some(json!({"model": "gpt-test", "own": own}).to_string()),
         settings: StartSettings::default(),
     };
@@ -2381,7 +2549,9 @@ async fn an_unattended_thread_never_asks_and_a_declined_tool_fails_its_turn() {
         session: SessionStart::New,
         unattended: Some(unattended(false, false)),
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -2410,7 +2580,9 @@ async fn open_unattended(fixture: &str) -> Result<OpenedRuntime, Problem> {
         session: SessionStart::New,
         unattended: Some(unattended(false, false)),
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -2570,7 +2742,9 @@ async fn open_with_ticketd_tool_at(
         session: SessionStart::New,
         unattended: Some(agent),
         ticketd_cli: Some(cli),
+        codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -2904,7 +3078,9 @@ async fn a_taken_over_thread_is_resumed_with_its_configuration_read_first() {
         session: SessionStart::Resume(NativeSessionId::new("thr_1")),
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: true,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -2934,7 +3110,9 @@ async fn a_taken_over_chat_still_answers_the_ticketd_tool() {
         session: SessionStart::Resume(NativeSessionId::new("thr_1")),
         unattended: None,
         ticketd_cli: Some(PathBuf::from("/bin/ticketd")),
+        codex_account: None,
         taken_over: true,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -3012,7 +3190,9 @@ async fn settings_come_from_codex_lists_and_a_chosen_model_goes_out_with_the_nex
         session: SessionStart::New,
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -3073,6 +3253,7 @@ async fn settings_come_from_codex_lists_and_a_chosen_model_goes_out_with_the_nex
     ).unwrap();
     let refused = runtime
         .submit(Submission {
+            context: Vec::new(),
             attachments: vec![image.clone()],
             ..start_turn("with-attachment", "Look at this")
         })
@@ -3101,6 +3282,7 @@ async fn settings_come_from_codex_lists_and_a_chosen_model_goes_out_with_the_nex
     assert_eq!(
         runtime
             .submit(Submission {
+                context: Vec::new(),
                 attachments: vec![image.clone()],
                 ..steer("unsupported-steer", "turn_1", "Look at this")
             })
@@ -3123,6 +3305,7 @@ async fn settings_come_from_codex_lists_and_a_chosen_model_goes_out_with_the_nex
     assert_eq!(runtime.supports_steer_image_input(), Some(true));
     let (outcome, ()) = tokio::join!(
         runtime.submit(Submission {
+            context: Vec::new(),
             attachments: vec![image],
             ..steer("with-attachment", "turn_1", "Look at this")
         }),
@@ -3469,6 +3652,58 @@ async fn a_usage_timeout_cannot_confirm_the_account_read_before_an_update() {
     assert!(usage.plan.is_none());
     assert!(usage.identity.is_none());
     assert!(usage.read_at.is_none());
+    assert!(usage.windows.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_startup_account_updated_notification_retries_usage_read_once() {
+    let (mut peer, io) = pipes();
+    let mut script: Vec<_> = fixture!("usage").lines().collect();
+    script.insert(
+        7,
+        r#"{"server":{"method":"account/updated","params":{"authMode":"chatgpt","planType":"plus"}}}"#,
+    );
+    script.extend([
+        r#"{"client":{"id":5,"method":"account/rateLimits/read","params":null}}"#,
+        r#"{"server":{"id":5,"result":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":12,"windowDurationMins":300}},"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":12,"windowDurationMins":300},"secondary":{"usedPercent":80,"windowDurationMins":10080,"resetsAt":1893456000}}}}}}"#,
+        r#"{"client":{"id":6,"method":"account/read","params":{"refreshToken":false}}}"#,
+        r#"{"server":{"id":6,"result":{"account":{"type":"chatgpt","email":"user@example.com","planType":"plus"},"userId":"private-account-id","requiresOpenaiAuth":true}}}"#,
+    ]);
+    peer.load(&script.join("\n"));
+    let (usage, ()) = tokio::join!(super::runtime::probe_usage(io, options()), async {
+        peer.play().await;
+        assert!(peer.stdin_closed().await);
+        peer.exit(0);
+    });
+
+    assert_eq!(usage.state, crate::UsageState::Reported);
+    assert!(!usage.windows.is_empty());
+    assert!(usage.identity.is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_repeated_account_updated_notification_still_returns_unavailable() {
+    let (mut peer, io) = pipes();
+    let mut script: Vec<_> = fixture!("usage").lines().collect();
+    script.insert(
+        7,
+        r#"{"server":{"method":"account/updated","params":{"authMode":"chatgpt","planType":"plus"}}}"#,
+    );
+    script.extend([
+        r#"{"client":{"id":5,"method":"account/rateLimits/read","params":null}}"#,
+        r#"{"server":{"method":"account/updated","params":{"authMode":"chatgpt","planType":"plus"}}}"#,
+        r#"{"server":{"id":5,"result":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":12,"windowDurationMins":300}}}}}"#,
+        r#"{"client":{"id":6,"method":"account/read","params":{"refreshToken":false}}}"#,
+        r#"{"server":{"id":6,"result":{"account":{"type":"chatgpt","email":"user@example.com","planType":"plus"},"userId":"private-account-id","requiresOpenaiAuth":true}}}"#,
+    ]);
+    peer.load(&script.join("\n"));
+    let (usage, ()) = tokio::join!(super::runtime::probe_usage(io, options()), async {
+        peer.play().await;
+        assert!(peer.stdin_closed().await);
+        peer.exit(0);
+    });
+
+    assert_eq!(usage.state, crate::UsageState::Unavailable);
     assert!(usage.windows.is_empty());
 }
 
@@ -4328,7 +4563,9 @@ mod background_tasks {
             session: SessionStart::New,
             unattended: None,
             ticketd_cli: None,
+            codex_account: None,
             taken_over: false,
+            isolate_memory: false,
             recorded_settings: None,
             settings: StartSettings::default(),
         };
@@ -4364,4 +4601,464 @@ mod background_tasks {
             ]
         );
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn browser_login_waits_for_its_own_attempt_and_verifies_the_system_account() {
+    let (mut peer, io) = pipes();
+    peer.load(fixture!("browser_login"));
+    let (_cancel, mut cancellation) = tokio::sync::oneshot::channel();
+    let (outcome, ()) = tokio::join!(
+        super::login::sign_in_over(io, options(), &mut cancellation, |url| {
+            assert_eq!(
+                url,
+                "https://auth.openai.com/oauth/authorize?state=synthetic"
+            );
+            true
+        }),
+        async {
+            peer.play().await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        }
+    );
+    assert_eq!(outcome, super::CodexSignIn::SignedIn);
+}
+
+#[tokio::test(start_paused = true)]
+async fn browser_login_returns_canceled_even_if_codex_sends_a_late_success() {
+    let (mut peer, io) = pipes();
+    peer.load(fixture!("browser_login_cancel"));
+    let (cancel, mut cancellation) = tokio::sync::oneshot::channel();
+    let (outcome, ()) = tokio::join!(
+        super::login::sign_in_over(io, options(), &mut cancellation, |_| {
+            assert!(cancel.send(()).is_ok());
+            true
+        }),
+        async {
+            peer.play().await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        }
+    );
+    assert_eq!(outcome, super::CodexSignIn::Canceled);
+}
+
+#[tokio::test(start_paused = true)]
+async fn browser_login_canceled_before_start_replies_never_opens_a_browser() {
+    let (mut peer, io) = pipes();
+    peer.load(
+        &fixture!("browser_login")
+            .lines()
+            .take(5)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+    let (cancel, mut cancellation) = tokio::sync::oneshot::channel();
+    let (outcome, ()) = tokio::join!(
+        super::login::sign_in_over(io, options(), &mut cancellation, |_| {
+            panic!("canceling must prevent the browser opening")
+        }),
+        async {
+            peer.play().await;
+            assert!(cancel.send(()).is_ok());
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        }
+    );
+    assert_eq!(outcome, super::CodexSignIn::Canceled);
+}
+
+#[tokio::test(start_paused = true)]
+async fn browser_login_canceled_during_verification_ignores_the_late_account() {
+    let (mut peer, io) = pipes();
+    peer.load(
+        &fixture!("browser_login")
+            .lines()
+            .take(9)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+    let (cancel, mut cancellation) = tokio::sync::oneshot::channel();
+    let (outcome, ()) = tokio::join!(
+        super::login::sign_in_over(io, options(), &mut cancellation, |_| true),
+        async {
+            peer.play().await;
+            assert!(cancel.send(()).is_ok());
+            peer.load(concat!(
+                r#"{"client":{"id":4,"method":"account/login/cancel","params":{"loginId":"this-attempt"}}}"#, "\n",
+                r#"{"server":{"id":3,"result":{"account":{"type":"chatgpt"},"requiresOpenaiAuth":true}}}"#, "\n",
+                r#"{"server":{"id":4,"result":{"status":"notFound"}}}"#, "\n",
+            ));
+            peer.play().await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        }
+    );
+    assert_eq!(outcome, super::CodexSignIn::Canceled);
+}
+
+#[tokio::test(start_paused = true)]
+async fn branching_calls_thread_fork_inclusively_and_rejects_same_thread_or_error() {
+    let (mut peer, io) = pipes();
+    let request = OpenRequest {
+        generation: GENERATION,
+        chat_id: "chat-branch".into(),
+        working_directory: PathBuf::from("/work/chat-1"),
+        session: SessionStart::Branch {
+            session: NativeSessionId::new("thr_source"),
+            up_to: "turn_prev".into(),
+        },
+        unattended: None,
+        isolate_memory: false,
+        ticketd_cli: None,
+        codex_account: None,
+        taken_over: false,
+        recorded_settings: None,
+        settings: StartSettings {
+            model: Some("gpt-5".into()),
+            ..StartSettings::default()
+        },
+    };
+    let (opened, ()) = tokio::join!(open_over(io, &request, options()), async {
+        let init = peer.written().await;
+        assert_eq!(init["method"], "initialize");
+        peer.send(&format!(
+            "{}\n",
+            json!({"id": init["id"], "result": {"userAgent": "codex-cli/0.177.4", "platformOs": "macos"}})
+        ))
+        .await;
+        let _initialized = peer.written().await;
+        let fork = peer.written().await;
+        assert_eq!(fork["method"], "thread/fork");
+        assert_eq!(
+            fork["params"],
+            json!({
+                "threadId": "thr_source",
+                "lastTurnId": "turn_prev",
+                "cwd": "/work/chat-1",
+                "excludeTurns": true,
+                "model": "gpt-5",
+            })
+        );
+        peer.send(&format!(
+            "{}\n",
+            json!({
+                "id": fork["id"],
+                "result": {
+                    "thread": {"id": "thr_forked", "cliVersion": "0.177.4"},
+                    "model": "gpt-5",
+                    "approvalPolicy": "on-request",
+                    "sandbox": {"type": "workspaceWrite"},
+                }
+            })
+        ))
+        .await;
+    });
+    let mut opened = opened.expect("fork succeeds");
+    let seen = drain(&mut opened.events).await;
+    assert!(seen.iter().any(|event| matches!(
+        event,
+        EventKind::SessionIdentified { native_session } if native_session.0 == "thr_forked"
+    )));
+
+    // Same thread ID returned by server must be refused so the source Chat is never mutated.
+    let (mut peer, io) = pipes();
+    let (same_err, ()) = tokio::join!(open_over(io, &request, options()), async {
+        let init = peer.written().await;
+        peer.send(&format!(
+            "{}\n",
+            json!({"id": init["id"], "result": {"userAgent": "codex-cli/0.177.4", "platformOs": "macos"}})
+        ))
+        .await;
+        let _initialized = peer.written().await;
+        let fork = peer.written().await;
+        peer.send(&format!(
+            "{}\n",
+            json!({
+                "id": fork["id"],
+                "result": {"thread": {"id": "thr_source", "cliVersion": "0.177.4"}}
+            })
+        ))
+        .await;
+    });
+    assert!(same_err.is_err());
+
+    // Error response maps to Problem.
+    let (mut peer, io) = pipes();
+    let (rpc_err, ()) = tokio::join!(open_over(io, &request, options()), async {
+        let init = peer.written().await;
+        peer.send(&format!(
+            "{}\n",
+            json!({"id": init["id"], "result": {"userAgent": "codex-cli/0.177.4", "platformOs": "macos"}})
+        ))
+        .await;
+        let _initialized = peer.written().await;
+        let fork = peer.written().await;
+        peer.send(&format!(
+            "{}\n",
+            json!({
+                "id": fork["id"],
+                "error": {"code": -32600, "message": "no rollout found for thread id thr_source"}
+            })
+        ))
+        .await;
+    });
+    let err = rpc_err.expect_err("fork error");
+    assert_eq!(err.kind, ProblemKind::NativeHistoryUnavailable);
+}
+
+#[test]
+fn version_from_user_agent_parses_only_first_token() {
+    assert_eq!(
+        super::runtime::version_from_user_agent(
+            "ticketd/0.177.4 (Windows 10.0.26200; x86_64) dumb (ticketd; 0.2.0)"
+        )
+        .as_deref(),
+        Some("0.177.4")
+    );
+    assert_eq!(super::runtime::version_from_user_agent("fixture"), None);
+    assert_eq!(
+        super::runtime::version_from_user_agent("fixture (Windows 10.0.26200; x86_64)"),
+        None
+    );
+    assert_eq!(super::runtime::version_from_user_agent("/0.177.4"), None);
+}
+
+#[tokio::test]
+async fn open_target_rejects_system_and_profile_account_mismatches() {
+    let adapter = CodexAdapter::with_executable("/nonexistent-codex");
+    let account = ticketd_core::CodexAccount {
+        id: uuid::Uuid::new_v4(),
+        name: "Work".to_owned(),
+        recovery: None,
+    };
+    let req = |codex_account: Option<ticketd_core::CodexAccount>| crate::OpenRequest {
+        generation: RuntimeGeneration(1),
+        chat_id: "mismatch-chat".to_owned(),
+        codex_account,
+        working_directory: PathBuf::from("."),
+        session: SessionStart::New,
+        unattended: None,
+        settings: StartSettings::default(),
+        recorded_settings: None,
+        ticketd_cli: None,
+        taken_over: false,
+        isolate_memory: false,
+    };
+    let sys_err = adapter
+        .open_target(
+            crate::HarnessTarget::system("codex"),
+            req(Some(account.clone())),
+        )
+        .await
+        .expect_err("system target must reject named codex_account");
+    assert!(sys_err.message.contains("system Codex"));
+
+    let profile_err = adapter
+        .open_target(
+            crate::HarnessTarget::profile("codex", uuid::Uuid::new_v4()),
+            req(Some(account)),
+        )
+        .await
+        .expect_err("mismatched profile target must be rejected");
+    assert!(profile_err.message.contains("does not match"));
+}
+
+#[tokio::test]
+async fn warm_pool_closes_stdin_on_parked_drop_and_inflight_cancel() {
+    let (mut peer, io) = pipes();
+    let pool = super::warm::WarmPool::new(Duration::from_secs(30));
+    let key = super::warm::WarmKey {
+        executable: PathBuf::from("/fake/codex"),
+        home: None,
+        experimental: false,
+    };
+    peer.load(concat!(
+        r#"{"client":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"ticketd","title":"ticketd","version":"0.0.0-test"}}}}"#, "\n",
+        r#"{"server":{"id":1,"result":{"userAgent":"ticketd/0.177.4"}}}"#, "\n",
+        r#"{"client":{"method":"initialized"}}"#, "\n",
+    ));
+    let io_slot = std::sync::Mutex::new(Some(io));
+    let (res, ()) = tokio::join!(
+        pool.run(
+            key.clone(),
+            options(),
+            || io_slot.lock().unwrap().take().ok_or_else(|| "used".into()),
+            |_, _| async { super::warm::OpOutcome::Ok(()) },
+        ),
+        async {
+            peer.play().await;
+        }
+    );
+    res.unwrap();
+    drop(pool);
+    assert!(
+        peer.stdin_closed().await,
+        "dropping WarmPool with a parked entry must close stdin"
+    );
+    peer.exit(0);
+
+    // Dropping an in-flight WarmPool::run during initialize must close stdin too.
+    let (mut peer2, io2) = pipes();
+    let pool2 = super::warm::WarmPool::new(Duration::from_secs(30));
+    let io_slot2 = std::sync::Mutex::new(Some(io2));
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let started_tx = std::sync::Mutex::new(Some(started_tx));
+    {
+        let run = Box::pin(pool2.run(
+            key,
+            options(),
+            || {
+                if let Some(tx) = started_tx.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                io_slot2.lock().unwrap().take().ok_or_else(|| "used".into())
+            },
+            |_, _| async { super::warm::OpOutcome::Ok(()) },
+        ));
+        tokio::select! {
+            _ = run => panic!("run should stay waiting on initialize"),
+            _ = started_rx => {
+                let _ = tokio::time::timeout(Duration::from_millis(50), peer2.written()).await;
+            }
+        }
+    }
+    assert!(
+        peer2.stdin_closed().await,
+        "cancelling in-flight WarmPool::run must close stdin"
+    );
+    peer2.exit(0);
+}
+
+#[test]
+fn apply_limits_pins_account_wide_codex_bucket_first() {
+    let mut usage = crate::HarnessUsage::empty(crate::UsageState::Unavailable);
+    super::usage::apply_limits(
+        &mut usage,
+        &json!({
+            "rateLimits": {
+                "limitId": "codex",
+                "primary": {"usedPercent": 10, "windowDurationMins": 300}
+            },
+            "rateLimitsByLimitId": {
+                "aaa_model": {
+                    "limitId": "aaa_model",
+                    "limitName": "Alpha",
+                    "primary": {"usedPercent": 55, "windowDurationMins": 300}
+                },
+                "codex": {
+                    "limitId": "codex",
+                    "primary": {"usedPercent": 10, "windowDurationMins": 300}
+                }
+            }
+        }),
+    );
+    assert_eq!(usage.state, crate::UsageState::Reported);
+    assert_eq!(usage.windows[0].label, "Session");
+    assert_eq!(usage.windows[0].used_percent, 10.0);
+    assert_eq!(usage.windows[1].label, "Alpha session");
+}
+
+#[test]
+fn rate_limits_updated_notification_emits_live_event() {
+    let mut session = Session::default();
+    let events = session.notification(
+        "account/rateLimits/updated",
+        &json!({
+            "rateLimits": {
+                "limitId": "codex",
+                "primary": {"usedPercent": 42.5, "windowDurationMins": 300, "resetsAt": 253402300799_i64}
+            }
+        }),
+    );
+    match events.as_slice() {
+        [EventKind::RateLimitsUpdated(update)] => {
+            assert!(update.replaces_all);
+            assert_eq!(update.windows.len(), 1);
+            assert_eq!(update.windows[0].label, "Session");
+            assert_eq!(update.windows[0].used_percent_x100, Some(4250));
+            assert_eq!(update.windows[0].scope, Some(crate::UsageScope::Account));
+        }
+        other => panic!("expected RateLimitsUpdated, got {other:?}"),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn list_all_stops_on_ab_cycle_and_caps_runaway_pages() {
+    let (mut peer, io) = pipes();
+    peer.load(concat!(
+        r#"{"client":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"ticketd","title":"ticketd","version":"0.0.0-test"}}}}"#, "\n",
+        r#"{"server":{"id":1,"result":{"userAgent":"fixture"}}}"#, "\n",
+        r#"{"client":{"method":"initialized"}}"#, "\n",
+        r#"{"client":{"id":2,"method":"model/list","params":{}}}"#, "\n",
+        r#"{"server":{"id":2,"result":{"data":[{"id":"m1"}],"nextCursor":"A"}}}"#, "\n",
+        r#"{"client":{"id":3,"method":"model/list","params":{"cursor":"A"}}}"#, "\n",
+        r#"{"server":{"id":3,"result":{"data":[{"id":"m2"}],"nextCursor":"B"}}}"#, "\n",
+        r#"{"client":{"id":4,"method":"model/list","params":{"cursor":"B"}}}"#, "\n",
+        r#"{"server":{"id":4,"result":{"data":[{"id":"m3"}],"nextCursor":"A"}}}"#, "\n",
+        r#"{"client":{"id":5,"method":"permissionProfile/list","params":{}}}"#, "\n",
+        r#"{"server":{"id":5,"error":{"code":-32601,"message":"unsupported"}}}"#, "\n",
+    ));
+    let (listed, ()) = tokio::join!(probe_options(io, options()), async {
+        peer.play().await;
+        assert!(peer.stdin_closed().await);
+        peer.exit(0);
+    });
+    let listed = listed.expect("A->B->A cycle should terminate cleanly");
+    assert_eq!(listed.models.len(), 3);
+
+    // Runaway unique cursors exceed MAX_LIST_PAGES and return an error.
+    let (mut peer2, io2) = pipes();
+    let mut script = vec![
+        r#"{"client":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"ticketd","title":"ticketd","version":"0.0.0-test"}}}}"#.to_owned(),
+        r#"{"server":{"id":1,"result":{"userAgent":"fixture"}}}"#.to_owned(),
+        r#"{"client":{"method":"initialized"}}"#.to_owned(),
+    ];
+    for page in 0..super::runtime::MAX_LIST_PAGES {
+        let id = page + 2;
+        let cursor = if page == 0 {
+            "{}".to_owned()
+        } else {
+            format!(r#"{{"cursor":"c{}"}}"#, page - 1)
+        };
+        script.push(format!(
+            r#"{{"client":{{"id":{id},"method":"model/list","params":{cursor}}}}}"#
+        ));
+        script.push(format!(
+            r#"{{"server":{{"id":{id},"result":{{"data":[],"nextCursor":"c{page}"}}}}}}"#
+        ));
+    }
+    peer2.load(&script.join("\n"));
+    let (capped, ()) = tokio::join!(probe_options(io2, options()), async {
+        peer2.play().await;
+        assert!(peer2.stdin_closed().await);
+        peer2.exit(0);
+    });
+    assert!(capped.unwrap_err().contains("too many pages"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn probe_options_and_skills_enforce_overall_check_timeout() {
+    let (mut peer, io) = pipes();
+    peer.load(concat!(
+        r#"{"client":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"ticketd","title":"ticketd","version":"0.0.0-test"}}}}"#, "\n",
+    ));
+    let (listed, ()) = tokio::join!(probe_options(io, options()), async {
+        peer.play().await;
+        assert!(peer.stdin_closed().await);
+        peer.exit(0);
+    });
+    assert!(listed.unwrap_err().contains("too long"));
+
+    let (mut peer2, io2) = pipes();
+    peer2.load(concat!(
+        r#"{"client":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"ticketd","title":"ticketd","version":"0.0.0-test"}}}}"#, "\n",
+    ));
+    let (skills, ()) = tokio::join!(probe_skills(io2, options(), Path::new("/work")), async {
+        peer2.play().await;
+        assert!(peer2.stdin_closed().await);
+        peer2.exit(0);
+    });
+    assert!(skills.unwrap_err().contains("too long"));
 }

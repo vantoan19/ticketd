@@ -4,31 +4,67 @@
  * same thing always reads the same way:
  *
  * - `plural(3, "ticket")` → "3 tickets"; `noun(1, "ticket")` → "ticket".
+ * - `formatCount(12480)` → "12k".
  * - `ofTotal(3, 12)` → "3 of 12", only for filtered-of-total.
  * - `compactAgo` for trailing columns ("4h", "2d", then "Nov 2").
  * - `relativeDateTime` for sentences ("5 h ago", then "Nov 2").
  * - `formatTime` for clock times in transcripts (OS locale, 12/24h).
  * - `formatDateTime` for the exact local time in a tooltip.
  * - `listTime` for a list row's time: "23:43", "Mon", "25 Nov", then "25 Nov 2025".
+ * - `dayLabel` for a day heading: "Today", "Yesterday", then "Tuesday 22 December".
  */
+
+// Making a formatter costs far more than using one, and a list formats hundreds of dates.
+// One made before the computer changed time zone would keep the old zone.
+const formatters = new Map<string, Intl.DateTimeFormat>();
+let offset = new Date().getTimezoneOffset();
+
+function format(
+  date: Date,
+  options: Intl.DateTimeFormatOptions,
+  locale?: string,
+): string {
+  const now = new Date().getTimezoneOffset();
+  if (now !== offset) {
+    offset = now;
+    formatters.clear();
+  }
+  const key = JSON.stringify([locale, options]);
+  let formatter = formatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, options);
+    formatters.set(key, formatter);
+  }
+  return formatter.format(date);
+}
 
 /** The noun for a count: "ticket" for 1, "tickets" otherwise. */
 export function noun(count: number, singular: string, pluralForm?: string) {
   return count === 1 ? singular : (pluralForm ?? `${singular}s`);
 }
 
-/** A count and its noun: "1 comment", "3 comments", "0 files". */
+/**
+ * A count on screen: exact with separators up to 9,999 ("1,318"), then whole
+ * thousands ("12k"). Screen readers get the exact number (see `Count`).
+ */
+export function formatCount(count: number): string {
+  return count < 10_000
+    ? count.toLocaleString("en-US")
+    : `${Math.round(count / 1000).toLocaleString("en-US")}k`;
+}
+
+/** A count and its noun: "1 comment", "3 comments", "1,284 tickets". */
 export function plural(
   count: number,
   singular: string,
   pluralForm?: string,
 ): string {
-  return `${count} ${noun(count, singular, pluralForm)}`;
+  return `${count.toLocaleString("en-US")} ${noun(count, singular, pluralForm)}`;
 }
 
 /** Filtered of total: "3 of 12". Only where a filter narrows a known total. */
 export function ofTotal(shown: number, total: number): string {
-  return `${shown} of ${total}`;
+  return `${formatCount(shown)} of ${formatCount(total)}`;
 }
 
 /** Locale date and time for a stored timestamp, or the raw value if it is not a date. */
@@ -39,18 +75,12 @@ export function formatDateTime(
   const date = new Date(timestamp);
   return Number.isNaN(date.getTime())
     ? timestamp
-    : date.toLocaleString(undefined, {
-        dateStyle: "medium",
-        timeStyle,
-      });
+    : format(date, { dateStyle: "medium", timeStyle });
 }
 
 /** Locale time of day for a date, such as 9:00 AM or 09:00. */
 export function formatTime(date: Date): string {
-  return date.toLocaleTimeString(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  });
+  return format(date, { hour: "numeric", minute: "2-digit" });
 }
 
 /** Midnight at the start of the date's local day, in milliseconds. */
@@ -64,7 +94,7 @@ export function startOfLocalDay(date: Date): number {
 
 /** "Nov 2", with the year only when it is not this year. */
 function shortDate(then: Date, now: number): string {
-  return then.toLocaleDateString(undefined, {
+  return format(then, {
     month: "short",
     day: "numeric",
     ...(then.getFullYear() !== new Date(now).getFullYear()
@@ -137,17 +167,51 @@ export function listTime(
     (startOfLocalDay(new Date(now)) - startOfLocalDay(then)) / DAY,
   );
   if (days === 0)
-    return then.toLocaleTimeString(locale, {
-      hour: "numeric",
-      minute: "2-digit",
-    });
-  if (days > 0 && days < 7)
-    return then.toLocaleDateString(locale, { weekday: "short" });
+    return format(then, { hour: "numeric", minute: "2-digit" }, locale);
+  if (days > 0 && days < 7) return format(then, { weekday: "short" }, locale);
+  return format(
+    then,
+    {
+      day: "numeric",
+      month: "short",
+      ...(then.getFullYear() !== new Date(now).getFullYear()
+        ? { year: "numeric" }
+        : {}),
+    },
+    locale,
+  );
+}
+
+/** A day heading: "Today", "Yesterday", then the weekday and date, by the local
+ *  calendar, with the year only when it is not this year. */
+export function dayLabel(
+  timestamp: string,
+  now = Date.now(),
+  locale?: string,
+): string {
+  const then = new Date(timestamp);
+  const today = new Date(now);
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (then.toDateString() === today.toDateString()) return "Today";
+  if (then.toDateString() === yesterday.toDateString()) return "Yesterday";
   return then.toLocaleDateString(locale, {
+    weekday: "long",
     day: "numeric",
-    month: "short",
-    ...(then.getFullYear() !== new Date(now).getFullYear()
-      ? { year: "numeric" }
-      : {}),
+    month: "long",
+    ...(then.getFullYear() !== today.getFullYear() ? { year: "numeric" } : {}),
   });
+}
+
+/** Local clock time when `retryAfter` is still in the future, or null once past/unset. */
+export function pauseDeadline(
+  retryAfter: string | null | undefined,
+  now = Date.now(),
+): string | null {
+  if (!retryAfter) return null;
+  const timestamp = Date.parse(retryAfter);
+  if (!Number.isFinite(timestamp) || timestamp <= now) return null;
+  return timestamp - now < DAY
+    ? formatTime(new Date(timestamp))
+    : formatDateTime(retryAfter);
 }

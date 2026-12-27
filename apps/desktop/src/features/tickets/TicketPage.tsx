@@ -1,20 +1,27 @@
-import { ChevronDown, ChevronUp, RotateCcw } from "lucide-react";
+import { LinkedArtifacts } from "@/features/artifacts/organize/LinkedArtifacts";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { ChevronDown, ChevronUp } from "@/lib/icons";
 import { Alert, AlertActions, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Disclosure } from "@/components/ui/disclosure";
+import { FailureState } from "@/components/ui/failure-alert";
 import "./notices.css";
 import {
+  Fragment,
   useContext,
   useEffect,
   useLayoutEffect,
   useRef,
+  useCallback,
   useState,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { ReadingPlaceContext } from "./reading-place";
-import { CheckCheck, FileText, Paperclip } from "lucide-react";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Evidence } from "@/features/tickets/Evidence";
 import type { MentionTarget } from "@/features/tickets/Backlinks";
+import { TicketOrigins } from "@/features/discussions/TicketOrigins";
 import { RailPlacement } from "@/features/tickets/rail-placement";
 import { TicketClosingLine, TicketParentLine } from "./TicketPageLines";
 import { TicketContextLine, TicketBlockersPopover } from "./TicketContextLine";
@@ -31,6 +38,11 @@ import {
 import { useLinkedWork, orderBlockers } from "@/features/tickets/useLinkedWork";
 import { Activity } from "@/features/tickets/Activity";
 import { SourceConversation } from "@/features/tickets/SourceConversation";
+import {
+  DiscussionColumn,
+  DiscussionSlot,
+} from "@/features/discussions/header-slot";
+import { useTicketDiscussions } from "@/features/discussions/use-ticket-discussions";
 import { TicketDescription } from "./TicketDescription";
 import { TicketOutline } from "./TicketOutline";
 import { TicketPeek } from "./TicketPeek";
@@ -60,9 +72,13 @@ import { useTicketSeenTime } from "./ticket-seen-time";
 import { revealTicketDescription } from "./description-navigation";
 import { StatusDot } from "@/components/ui/status-dot";
 import { noun, plural } from "@/lib/format";
-import { useWorkspaceChange } from "@/lib/workspace-change";
+import { useLatchedWorkspaceChange } from "@/lib/workspace-change";
+import { useVisible } from "@/lib/workspace-reads";
 import type { Plan } from "@/lib/api/plans";
 import type { LatestUpdate } from "@/lib/api/progress";
+import type { RecordClickOptions } from "@/features/tabs/record-tab-navigation";
+import { TicketTabLinked } from "@/features/tabs/TicketTabLinked";
+import { TicketTabChatLine } from "@/features/tabs/TicketTabChatLine";
 import { onTicketUpdate } from "./activity-composer-request";
 
 type NoteTarget = { id: string; key: number };
@@ -71,7 +87,7 @@ type NoteTarget = { id: string; key: number };
 export function TicketPage({
   active,
   openFromPeek,
-  rail = false,
+  rail: paneRail = false,
   suppressDecisionCard = false,
   swap = false,
   leaving = false,
@@ -83,6 +99,7 @@ export function TicketPage({
   noteTarget,
   mention,
   onMention,
+  tabPlan,
 }: {
   /** Only the selected ticket reads its links, evidence, and backlinks. */
   active: boolean;
@@ -98,23 +115,42 @@ export function TicketPage({
   readReviewQueue?: ReadReviewQueue | undefined;
   projects: Project[];
   plans: Plan[];
-  select: (reference: string | null) => void;
+  select: (reference: string | null, options?: RecordClickOptions) => void;
   noteTarget: NoteTarget | null;
   /** The description mention being followed, once the ticket has been fetched. */
   mention: (MentionTarget & { key: number }) | null;
   onMention: (target: MentionTarget) => void;
+  /** Set in a Tab: the Plan opens beside the ticket and the Chat is a line. */
+  tabPlan?: ((planId: string) => void) | undefined;
 }) {
   // A known saved list copy (`opening`) reserves geometry until the fresh
   // read of the record settles.
-  const { record: ticket, opening, fresh, changed } = useOpenTicket();
+  const {
+    record: ticket,
+    opening,
+    fresh,
+    changed,
+    failure,
+    retry,
+  } = useOpenTicket();
   // Readers not yet on the Open Ticket (the source's conversation, rendered
-  // Markdown, the editor's conflict check) follow the Workspace's change.
-  const revision = useWorkspaceChange();
+  // Markdown, the editor's conflict check) follow the Workspace's change while shown.
+  const visible = useVisible();
+  const followRevision = active && visible;
+  const revision = useLatchedWorkspaceChange(followRevision);
   const seenTime = useTicketSeenTime(ticket.id, reading);
   const [representedUpdate, setRepresentedUpdate] =
     useState<LatestUpdate | null>(null);
   const [updateTarget, setUpdateTarget] = useState<NoteTarget | null>(null);
   const peeking = Boolean(openFromPeek);
+  const discussionSlot = useContext(DiscussionSlot);
+  const discussionColumn = useContext(DiscussionColumn);
+  // Full height beside the page, under its own header.
+  const panelColumn = peeking ? null : discussionColumn;
+  const [previewActivity, setPreviewActivity] = useState<
+    "unopened" | "open" | "closed"
+  >("unopened");
+  const activityOpen = previewActivity === "open";
   const [composer, setComposer] = useState({ peeking, requested: false });
   if (composer.peeking !== peeking || (!active && composer.requested))
     setComposer({
@@ -122,12 +158,20 @@ export function TicketPage({
       requested: active && !peeking && composer.requested,
     });
   useEffect(() => {
-    if (!openFromPeek || !active || leaving || ticket.trashed) return;
+    if (!openFromPeek || !active || leaving || ticket.trashed || activityOpen)
+      return;
     return onTicketUpdate(ticket.reference, () => {
       setComposer({ peeking: true, requested: true });
       openFromPeek();
     });
-  }, [active, leaving, openFromPeek, ticket.reference, ticket.trashed]);
+  }, [
+    active,
+    activityOpen,
+    leaving,
+    openFromPeek,
+    ticket.reference,
+    ticket.trashed,
+  ]);
   const work = useLinkedWork();
   const trash = useTicketTrash(changed);
   const [evidenceRequest, setEvidenceRequest] = useState(0);
@@ -147,6 +191,48 @@ export function TicketPage({
   // offset, so showing a ticket starts its document at the top.
   const page = useRef<HTMLDivElement>(null);
   const readingColumn = useRef<HTMLDivElement>(null);
+  const [column, setColumn] = useState<HTMLDivElement | null>(null);
+  const attachColumn = useCallback((node: HTMLDivElement | null) => {
+    readingColumn.current = node;
+    setColumn(node);
+  }, []);
+  const openUpdate = useCallback(
+    (id: string) => {
+      setUpdateTarget({ id, key: Date.now() });
+      openFromPeek?.();
+    },
+    [openFromPeek],
+  );
+  const discussions = useTicketDiscussions({
+    // A peek is the list's preview; comments belong to the full page in view.
+    ticketId: active && !openFromPeek ? ticket.id : null,
+    title: ticket.title,
+    reloadKey: ticket.updated_at ?? "",
+    column,
+    readOnly: ticket.trashed,
+    onReturnToUpdate: openUpdate,
+    onOpenTicket: select,
+  });
+  // A discussion beside the page takes the rail's place, so a pane it narrows
+  // does not move the properties up into the page.
+  const rail = paneRail || Boolean(panelColumn && discussions.panel);
+  const refreshTrigger = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    if (failure && active && !leaving) return;
+    const trigger = refreshTrigger.current;
+    refreshTrigger.current = null;
+    if (
+      active &&
+      !leaving &&
+      trigger &&
+      document.activeElement === document.body
+    ) {
+      page.current
+        ?.closest(".ticket-detail")
+        ?.querySelector<HTMLElement>(".detail-reference")
+        ?.focus({ preventScroll: true });
+    }
+  }, [active, failure, leaving]);
   const place = useContext(ReadingPlaceContext);
   useLayoutEffect(() => {
     const content = page.current;
@@ -226,34 +312,45 @@ export function TicketPage({
   const linkedFocus = useRef<
     (LinkedWorkRowFocus & { element: HTMLElement }) | null
   >(null);
+  const propertyFocus = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
+    if (!active || leaving || !page.current) return;
+    const property = propertyFocus.current;
+    if (property && !property.isConnected) {
+      propertyFocus.current = null;
+      if (document.activeElement === document.body) {
+        const buttons = Array.from(
+          page.current.querySelectorAll<HTMLButtonElement>(
+            '[aria-label="Ticket properties"] button:not([disabled])',
+          ),
+        );
+        const label = property.getAttribute("aria-label");
+        const match = buttons.find((button) =>
+          label
+            ? button.getAttribute("aria-label") === label
+            : button.textContent === property.textContent,
+        );
+        (match ?? buttons[0])?.focus({ preventScroll: true });
+      }
+    }
     const focus = linkedFocus.current;
-    if (
-      focus &&
-      !focus.element.isConnected &&
-      active &&
-      !leaving &&
-      page.current
-    ) {
+    if (focus && !focus.element.isConnected) {
       linkedFocus.current = null;
       linkedWork.current?.restoreRowFocus(focus, page.current);
     }
   }, [active, leaving, rail]);
   const parentRow = work.rows.find((row) => row.kind === "parent");
   const parent = work.current?.links ? parentRow : ticket.parent;
-  function openUpdate(id: string) {
-    setUpdateTarget({ id, key: Date.now() });
-    openFromPeek?.();
-  }
   const files = active && (
     <TicketFiles
       key={ticket.reference}
       onOpenUpdate={openUpdate}
       canEditDescription={!peeking && !contentLocked}
-      wide={rail}
+      wide={rail || peeking}
       addRequest={fileAddRequest}
       hideEmpty
       addTrigger={addTrigger}
+      compact={Boolean(tabPlan)}
     />
   );
   const runs = active && !peeking && (
@@ -265,6 +362,7 @@ export function TicketPage({
   const properties = (subtickets?: ReactNode, forceInline?: boolean) => (
     <TicketContextLine
       rail={forceInline ? false : rail}
+      openPlan={tabPlan}
       subtickets={subtickets}
       projects={projects}
       plans={plans}
@@ -276,7 +374,7 @@ export function TicketPage({
           <DropdownMenuItem
             onSelect={() => setEvidenceRequest((count) => count + 1)}
           >
-            <CheckCheck aria-hidden="true" />
+            <DesktopIcon name="CheckCheck" size={14} />
             Evidence…
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -284,7 +382,7 @@ export function TicketPage({
               setFileAddRequest({ kind: "file", key: Date.now() })
             }
           >
-            <Paperclip aria-hidden="true" />
+            <DesktopIcon name="Paperclip" size={14} />
             File…
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -292,7 +390,7 @@ export function TicketPage({
               setFileAddRequest({ kind: "document", key: Date.now() })
             }
           >
-            <FileText aria-hidden="true" />
+            <DesktopIcon name="FileText" size={14} />
             Document…
           </DropdownMenuItem>
         </>
@@ -334,49 +432,74 @@ export function TicketPage({
       decisionFocusRef.current = null;
     };
   }, [active, leaving]);
-  const decisionCard = suppressDecisionCard ? null : (
-    <TicketDecisionCard
-      active={active && !leaving}
-      seenTime={seenTime}
-      onRepresentedUpdate={setRepresentedUpdate}
-      reviewDecision={reviewDecision}
-      decisionFocusRef={decisionFocusRef}
-      blockerCount={blockerCount}
-      blockers={
-        blockerCount > 0 ? (
-          <TicketBlockersPopover
-            work={work}
-            select={select}
-            trigger={
-              <Button
-                variant="attention"
-                size="compact"
-                aria-label={`${plural(blockerCount, "blocker")} still open`}
-              >
-                <StatusDot tone="attention" size={6} />
-                <span className="ticket-blocker-text">
-                  {plural(blockerCount, "blocker")}
-                </span>
-              </Button>
-            }
-          />
-        ) : null
-      }
-      doneFallback={<TicketClosingLine />}
-      onOpenUpdate={openUpdate}
-      onEvidence={() => {
-        if (openFromPeek) {
-          showEvidenceOnExpand.current = true;
-          openFromPeek();
-        } else setShowEvidenceRequest((count) => count + 1);
-      }}
+  // Beside the rail, what the ticket waits for is said above its description.
+  const firstBlocker = orderBlockers(work).find((row) => row.unresolved);
+  const waitStrip = rail && !peeking && !ticket.trashed && firstBlocker && (
+    <TicketBlockersPopover
+      work={work}
       select={select}
-      onAcceptance={() => revealTicketDescription(ticket.id, "acceptance")}
+      trigger={
+        <button type="button" className="ticket-wait">
+          <DesktopIcon name="Hourglass" />
+          <span className="ticket-wait-text">
+            <strong>Blocked by {firstBlocker.reference}</strong>
+            <span>{firstBlocker.title}</span>
+          </span>
+          <DesktopIcon name="ChevronRight" />
+        </button>
+      }
     />
   );
+  // In a Tab (Design v4) the update reads in Activity; only a ticket waiting
+  // for review keeps its card, because the decision lives there.
+  const tabQuiet = Boolean(tabPlan) && ticket.status !== "In review";
+  const decisionCard =
+    suppressDecisionCard || tabQuiet ? null : (
+      <TicketDecisionCard
+        active={active && !leaving}
+        peeking={peeking}
+        seenTime={seenTime}
+        onRepresentedUpdate={setRepresentedUpdate}
+        reviewDecision={reviewDecision}
+        decisionFocusRef={decisionFocusRef}
+        blockers={
+          blockerCount > 0 ? (
+            <TicketBlockersPopover
+              work={work}
+              select={select}
+              trigger={
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  aria-label={`${plural(blockerCount, "blocker")} still open`}
+                >
+                  <StatusDot tone="blocked" size={6} />
+                  <span className="ticket-blocker-text">
+                    {plural(blockerCount, "blocker")}
+                  </span>
+                </Button>
+              }
+            />
+          ) : null
+        }
+        doneFallback={<TicketClosingLine />}
+        onOpenUpdate={openUpdate}
+        onEvidence={() => {
+          if (openFromPeek) {
+            showEvidenceOnExpand.current = true;
+            openFromPeek();
+          } else setShowEvidenceRequest((count) => count + 1);
+        }}
+        select={select}
+        onAcceptance={() => revealTicketDescription(ticket.id, "acceptance")}
+      />
+    );
   const context = (
     <>
       {!rail && properties()}
+      {!rail && tabPlan && !ticket.trashed && (
+        <TicketTabChatLine ticketId={ticket.id} reference={ticket.reference} />
+      )}
       {decisionCard}
     </>
   );
@@ -417,7 +540,7 @@ export function TicketPage({
         />
       )}
       {trashVisible && (
-        <Alert role="status">
+        <Alert role="status" data-trash-notice="">
           <AlertDescription>In Trash. Relationships are kept.</AlertDescription>
           <AlertActions
             trailing={
@@ -427,7 +550,7 @@ export function TicketPage({
                 disabled={trash.pending}
                 onClick={() => void trash.setTrashed(ticket.reference, false)}
               >
-                <RotateCcw aria-hidden="true" />
+                <DesktopIcon name="RotateCcw" size={14} />
                 Restore
               </Button>
             }
@@ -472,22 +595,7 @@ export function TicketPage({
         !work.pending && { onRemove: () => void work.remove(parentRow) })}
     />
   );
-  const linkedColumn = (
-    <RailPlacement value="column">
-      <div ref={linked} className="detail-connected">
-        {active && (
-          <LinkedWork
-            ref={linkedWork}
-            work={work}
-            select={select}
-            onMention={onMention}
-            inlineSubtickets={!openFromPeek}
-          />
-        )}
-      </div>
-    </RailPlacement>
-  );
-  const evidence = active && (
+  const evidence = active && !tabPlan && (
     <Evidence
       trashed={ticket.trashed}
       folded
@@ -496,12 +604,133 @@ export function TicketPage({
       addTrigger={addTrigger}
     />
   );
+  const linkedColumn = (
+    <RailPlacement value="column">
+      <div ref={linked} className="detail-connected">
+        {active && tabPlan ? (
+          <TicketTabLinked count={work.rows.length}>
+            <LinkedWork
+              ref={linkedWork}
+              work={work}
+              select={select}
+              onMention={onMention}
+              inlineSubtickets
+            />
+          </TicketTabLinked>
+        ) : (
+          active && (
+            <LinkedWork
+              ref={linkedWork}
+              work={work}
+              select={select}
+              onMention={onMention}
+              inlineSubtickets={!openFromPeek}
+            />
+          )
+        )}
+        {peeking && evidence}
+      </div>
+    </RailPlacement>
+  );
   const beforeTitle = (
     <>
+      {active && failure && (
+        <FailureState
+          size="inline"
+          failure={failure}
+          onRetry={(event) => {
+            refreshTrigger.current = event.currentTarget;
+            retry();
+          }}
+        />
+      )}
       {notices}
       {parentLine}
     </>
   );
+  const activity =
+    !peeking || previewActivity !== "unopened" ? (
+      <Activity
+        reference={ticket.reference}
+        ticketId={ticket.id}
+        target={
+          updateTarget && (!noteTarget || updateTarget.key > noteTarget.key)
+            ? updateTarget
+            : noteTarget
+        }
+        projects={projects}
+        plans={plans}
+        active={active && (!peeking || activityOpen)}
+        trashed={ticket.trashed}
+        select={select}
+        defaultView={tabPlan ? "all" : "updates"}
+        composeOnOpen={composer.requested}
+        latestNoteId={ticket.latest_update?.activity_id}
+        representedUpdate={
+          suppressDecisionCard || tabQuiet ? null : representedUpdate
+        }
+        seenTime={seenTime}
+        sourceName={source?.provider_name}
+        onComment={ticket.trashed || peeking ? undefined : discussions.comment}
+      />
+    ) : null;
+  const sections = {
+    linked:
+      !peeking && rail ? (
+        <div ref={setSubticketSection} className="detail-connected" />
+      ) : (
+        linkedColumn
+      ),
+    evidence: !peeking && evidence,
+    files: (
+      <RailPlacement value="column">
+        <div className="detail-connected">
+          {active && !peeking && (
+            <TicketOrigins
+              reference={ticket.reference}
+              revision={revision}
+              onOpenTicket={select}
+            />
+          )}
+          {runs}
+          {files}
+          {active && (
+            <LinkedArtifacts
+              owner={{ kind: "ticket", record: ticket.reference }}
+            />
+          )}
+        </div>
+      </RailPlacement>
+    ),
+    source: !peeking && active && ticket.source && (
+      <SourceConversation
+        source={ticket.source}
+        reference={ticket.reference}
+        revision={revision}
+        select={select}
+      />
+    ),
+    activity: peeking ? (
+      <div className="ticket-peek-activity">
+        <Disclosure
+          aria-label={activityOpen ? "Hide activity" : "Show activity"}
+          label={
+            <>
+              <span className="ticket-peek-activity-name">Activity</span>
+              <span>{activityOpen ? "Hide activity" : "Show activity"}</span>
+            </>
+          }
+          open={activityOpen}
+          onOpenChange={(open) => setPreviewActivity(open ? "open" : "closed")}
+          closeOnEscape
+        >
+          {activity}
+        </Disclosure>
+      </div>
+    ) : (
+      activity
+    ),
+  };
   return (
     <div
       ref={page}
@@ -513,9 +742,16 @@ export function TicketPage({
       data-fresh={fresh || undefined}
       data-leaving={leaving || undefined}
       data-trashed={(!peeking && ticket.trashed) || undefined}
-      data-rail={(!peeking && rail) || undefined}
+      data-rail={
+        (!peeking && rail && !(panelColumn && discussions.panel)) || undefined
+      }
       onFocusCapture={(event) => {
         const element = event.target;
+        propertyFocus.current = element.closest(
+          '[aria-label="Ticket properties"]',
+        )
+          ? element
+          : null;
         const row = element.closest<HTMLElement>(".reference-row");
         const { kind, reference } = row?.dataset ?? {};
         linkedFocus.current =
@@ -532,8 +768,10 @@ export function TicketPage({
         if (
           event.relatedTarget &&
           !event.currentTarget.contains(event.relatedTarget)
-        )
+        ) {
           linkedFocus.current = null;
+          propertyFocus.current = null;
+        }
       }}
     >
       {/* Mounted here, not inside the rail or the narrow layout, so crossing
@@ -550,12 +788,11 @@ export function TicketPage({
           }
         />
       )}
-      <div className="detail-document" ref={readingColumn}>
+      <div className="detail-document" ref={attachColumn}>
         {openFromPeek ? (
           <TicketPeek
             select={select}
             revision={revision}
-            onOpen={openFromPeek}
             properties={properties(undefined, true)}
             beforeTitle={beforeTitle}
           >
@@ -613,70 +850,71 @@ export function TicketPage({
                 mention={mention}
               >
                 {context}
+                {waitStrip}
               </TicketEditor>
             )}
           </>
         )}
-        {!peeking && rail ? (
-          <div ref={setSubticketSection} className="detail-connected" />
-        ) : (
-          linkedColumn
-        )}
-        {evidence}
-        {/* Crossing the Board breakpoint must keep open file viewers mounted. */}
-        <RailPlacement value="column">
-          <div className="detail-connected">
-            {runs}
-            {files}
+        {!peeking && discussions.button && (
+          <div className="ticket-discussions">
+            {!discussionSlot && <div>{discussions.button}</div>}
+            <div className="ticket-discuss-whole">{discussions.whole}</div>
+            {!rail && !panelColumn && discussions.panel}
           </div>
-        </RailPlacement>
-        {!peeking && active && ticket.source && (
-          <SourceConversation
-            source={ticket.source}
-            reference={ticket.reference}
-            revision={revision}
-            select={select}
-          />
         )}
-        {!peeking && (
-          <Activity
-            reference={ticket.reference}
-            ticketId={ticket.id}
-            target={
-              updateTarget && (!noteTarget || updateTarget.key > noteTarget.key)
-                ? updateTarget
-                : noteTarget
-            }
-            projects={projects}
-            plans={plans}
-            active={active}
-            trashed={ticket.trashed}
-            select={select}
-            foldEmpty
-            composeOnOpen={composer.requested}
-            latestNoteId={ticket.latest_update?.activity_id}
-            representedUpdate={suppressDecisionCard ? null : representedUpdate}
-            seenTime={seenTime}
-            sourceName={source?.provider_name}
-          />
-        )}
+        {!peeking && discussions.marks}
+        {panelColumn &&
+          discussions.panel &&
+          createPortal(
+            <div className={active ? "contents" : undefined} hidden={!active}>
+              {discussions.panel}
+            </div>,
+            panelColumn,
+          )}
+        {!peeking &&
+          discussionSlot &&
+          createPortal(discussions.button, discussionSlot)}
+        {/* The preview puts files and the conversation before what is linked
+            and proved. Keys keep open file viewers mounted across the change. */}
+        {(peeking
+          ? (["files", "activity", "linked", "evidence"] as const)
+          : (["linked", "evidence", "files", "source", "activity"] as const)
+        ).map((part) => (
+          <Fragment key={part}>{sections[part]}</Fragment>
+        ))}
       </div>
       {!peeking && rail && (
-        <aside className="ticket-detail-rail" aria-label="Ticket details">
+        <aside
+          className="ticket-detail-rail q-scroll"
+          hidden={Boolean(panelColumn && discussions.panel)}
+          aria-label="Ticket details"
+        >
+          {!panelColumn && discussions.panel}
           {active ? (
-            <LinkedWork
-              ref={linkedWork}
-              work={work}
-              select={select}
-              onMention={onMention}
-              subticketSection={subticketSection}
-              railLead={(subtickets) => (
-                <>
-                  {properties(subtickets)}
-                  <TicketOutline column={readingColumn} ticketId={ticket.id} />
-                </>
-              )}
-            />
+            <>
+              <LinkedWork
+                ref={linkedWork}
+                work={work}
+                select={select}
+                onMention={onMention}
+                subticketSection={subticketSection}
+                railLead={(subtickets) => (
+                  <>
+                    {properties(subtickets)}
+                    <TicketOutline
+                      column={readingColumn}
+                      ticketId={ticket.id}
+                      placement="lead"
+                    />
+                  </>
+                )}
+              />
+              <TicketOutline
+                column={readingColumn}
+                ticketId={ticket.id}
+                placement="trailing"
+              />
+            </>
           ) : (
             properties()
           )}

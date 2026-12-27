@@ -5,12 +5,23 @@
 //! One Workspace syncs to one folder. Nothing here deletes a record or a file
 //! in the storage; disconnecting only forgets the folder.
 
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "sync_attachments",
+        "device-local Workspace sync state",
+        Unchanged,
+    ),
+    Table::omitted("sync_state", "device-local Workspace sync state", Unchanged),
+]);
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Cursor,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -41,7 +52,7 @@ const PENDING_PAGE: usize = 50;
 /// a higher number is not rewritten from here.
 const SHARED_FORMAT: u64 = 1;
 /// The `sync_files.kind` values of records, as opposed to the shared files.
-const RECORDS: &str = "('ticket', 'document', 'plan', 'project', 'automation_agent', 'automation', 'ticket_tag_layout', 'ticket_tag_appearance', 'attachment_tags', 'record_origin')";
+const RECORDS: &str = "('ticket', 'document', 'plan', 'project', 'automation_agent', 'automation', 'agent_memory', 'ticket_tag_layout', 'ticket_tag_appearance', 'attachment_tags', 'artifact', 'record_origin', 'discussion')";
 
 pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch(
@@ -171,6 +182,7 @@ fn add_columns(connection: &Connection, columns: &[(&str, &str, &str)]) -> Resul
     Ok(())
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncConnection {
@@ -180,6 +192,7 @@ pub enum SyncConnection {
     Connected,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncState {
@@ -190,6 +203,7 @@ pub enum SyncState {
     NeedsAttention,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Why the last sync run could not use the storage. Local work is kept in
 /// every one of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -258,6 +272,7 @@ impl SyncRecovery {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The storage a Workspace's sync folder lives in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -276,6 +291,7 @@ impl SyncProvider {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Where an S3 binding keeps its folder, and how this desktop reaches it.
 /// The bucket and prefix belong to the Workspace; the profile and the path to
 /// the `aws` program are this desktop's own, like a credential.
@@ -338,6 +354,7 @@ pub fn s3_service_changed(recorded: &str, now: &str) -> String {
     )
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AttachmentDownload {
@@ -346,6 +363,7 @@ pub enum AttachmentDownload {
     OnOpen,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncDirection {
@@ -353,6 +371,7 @@ pub enum SyncDirection {
     Download,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncSettings {
     /// This desktop's name in the device registry; the computer name until set.
@@ -362,6 +381,7 @@ pub struct SyncSettings {
     pub attachment_download: AttachmentDownload,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// One computer of the device registry, as Settings lists the computers that share this Workspace.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncDevice {
@@ -375,6 +395,7 @@ pub struct SyncDevice {
     pub this: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A record or Attachment named in the status.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncItem {
@@ -384,17 +405,20 @@ pub struct SyncItem {
     pub reference: Option<String>,
     /// The record's title or name, or the Attachment's display name.
     pub title: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// Managed Attachment size, when the pending item is a file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size_bytes: Option<u64>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncFolder {
     pub id: String,
     pub name: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Progress of the first upload or download after setup, counted in files.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FirstSync {
@@ -403,6 +427,7 @@ pub struct FirstSync {
     pub total: u64,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncStatus {
     pub connection: SyncConnection,
@@ -454,6 +479,7 @@ pub struct SyncBinding {
     pub poll_secs: u64,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncCounts {
     pub tickets: u64,
@@ -461,6 +487,7 @@ pub struct SyncCounts {
     pub attachments: u64,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A Workspace folder found in the storage, as far as the storage can tell.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExistingWorkspace {
@@ -473,6 +500,7 @@ pub struct ExistingWorkspace {
     pub counts: SyncCounts,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetupOptions {
     pub local: SyncCounts,
@@ -892,27 +920,68 @@ fn remembered(state: &State, folders: &[RemoteFolder]) -> Option<SyncFolder> {
     })
 }
 
+// Each named kind supplies both its queue eligibility and its display query.
+macro_rules! named_pending_records {
+    ($($kind:ident($stored_kind:literal $(, $exists:literal)?) => $sql:literal,)+) => {
+        const PENDING_RECORDS: &str = concat!(
+            $("(d.kind = '", $stored_kind, "'" $(, " AND ", $exists)?, ") OR ",)+
+            "(d.kind = 'record_origin' AND EXISTS (
+                SELECT 1 FROM portable_record_origins WHERE id = d.id
+            ))"
+        );
+
+        fn record_display_query(kind: RecordKind) -> Option<&'static str> {
+            match kind {
+                $(RecordKind::$kind => Some($sql),)+
+                // Attachments are counted separately and origins have no display name.
+                RecordKind::Attachment | RecordKind::RecordOrigin => None,
+            }
+        }
+
+        #[cfg(test)]
+        #[test]
+        fn pending_record_kinds_match_capture_spellings() {
+            $(assert_eq!(RecordKind::$kind.as_str(), $stored_kind);)+
+        }
+    };
+}
+
+named_pending_records! {
+    Ticket("ticket", "d.id IN (SELECT id FROM tickets)") =>
+        "SELECT reference, title FROM tickets WHERE id = ?1",
+    Document("document", "d.id IN (SELECT id FROM documents)") =>
+        "SELECT NULL, COALESCE(title, '') FROM documents WHERE id = ?1",
+    Artifact("artifact", "d.id IN (SELECT id FROM artifacts UNION SELECT artifact_id FROM artifact_retired)") =>
+        "SELECT NULL, title FROM artifacts WHERE id = ?1
+         UNION ALL SELECT NULL, title FROM artifact_retired WHERE artifact_id = ?1",
+    Plan("plan", "d.id IN (SELECT id FROM plans)") =>
+        "SELECT NULL, name FROM plans WHERE id = ?1",
+    Project("project", "d.id IN (SELECT id FROM projects)") =>
+        "SELECT NULL, name FROM projects WHERE id = ?1",
+    Automation("automation", "d.id IN (SELECT id FROM automations)") =>
+        "SELECT NULL, name FROM automations WHERE id = ?1",
+    AutomationAgent("automation_agent", "d.id IN (SELECT id FROM automation_agents)") =>
+        "SELECT NULL, name FROM automation_agents WHERE id = ?1",
+    AgentMemory("agent_memory", "d.id IN (SELECT id FROM agent_memories)") =>
+        "SELECT NULL, 'Agent memory' FROM agent_memories WHERE id = ?1",
+    Discussion("discussion", "d.id IN (SELECT id FROM discussions)") =>
+        "SELECT NULL, COALESCE(quote, 'Discussion') FROM discussions WHERE id = ?1",
+    WorkspaceInstructions("workspace_instructions", "d.id IN (SELECT id FROM workspace_instructions)") =>
+        "SELECT NULL, 'Workflow guide' FROM workspace_instructions WHERE id = ?1",
+    TicketTagLayout("ticket_tag_layout") =>
+        "SELECT NULL, 'Ticket tag groups' WHERE ?1 IS NOT NULL",
+    AttachmentTags("attachment_tags", "EXISTS (
+        SELECT 1 FROM attachments WHERE id = d.id AND kind = 'local_snapshot'
+    )") =>
+        "SELECT NULL, display_name FROM attachments WHERE id = ?1 AND kind = 'local_snapshot'",
+    TicketTagAppearance("ticket_tag_appearance", "d.id IN (SELECT id FROM ticket_tag_definitions)") =>
+        "SELECT NULL, tag_name FROM ticket_tag_definitions WHERE id = ?1",
+}
+
 /// A record as the status names it, or `None` when it is not in this Workspace.
 fn item(connection: &Connection, kind: RecordKind, id: &str) -> Result<Option<SyncItem>, Error> {
-    let sql = match kind {
-        RecordKind::Ticket => "SELECT reference, title FROM tickets WHERE id = ?1",
-        RecordKind::TicketTagLayout => "SELECT NULL, 'Ticket tag groups' WHERE ?1 IS NOT NULL",
-        RecordKind::TicketTagAppearance => {
-            "SELECT NULL, tag_name FROM ticket_tag_definitions WHERE id = ?1"
-        }
-        RecordKind::Document => "SELECT NULL, COALESCE(title, '') FROM documents WHERE id = ?1",
-        RecordKind::AttachmentTags => {
-            "SELECT NULL, display_name FROM attachments WHERE id = ?1 AND kind = 'local_snapshot'"
-        }
-        RecordKind::WorkspaceInstructions => {
-            "SELECT NULL, 'Workflow guide' FROM workspace_instructions WHERE id = ?1"
-        }
-        RecordKind::Plan => "SELECT NULL, name FROM plans WHERE id = ?1",
-        RecordKind::Project => "SELECT NULL, name FROM projects WHERE id = ?1",
-        RecordKind::Automation => "SELECT NULL, name FROM automations WHERE id = ?1",
-        RecordKind::AutomationAgent => "SELECT NULL, name FROM automation_agents WHERE id = ?1",
-        // Named by what the storage holds, not by a mark.
-        RecordKind::Attachment | RecordKind::RecordOrigin => return Ok(None),
+    let Some(sql) = record_display_query(kind) else {
+        return Ok(None);
     };
     Ok(connection
         .query_row(sql, [id], |row| {
@@ -927,6 +996,38 @@ fn item(connection: &Connection, kind: RecordKind, id: &str) -> Result<Option<Sy
         .optional()?)
 }
 
+/// Count pending records and read only their display page.
+fn pending_records(connection: &Connection) -> Result<(u64, Vec<SyncItem>), Error> {
+    // Skip the eligibility queries when the queue is empty.
+    if !connection.query_row("SELECT EXISTS(SELECT 1 FROM sync_dirty)", [], |row| {
+        row.get::<_, bool>(0)
+    })? {
+        return Ok((0, Vec::new()));
+    }
+
+    // A held file has a notice instead of counting as a pending upload.
+    let pending_records = format!("d.id NOT IN ({HELD_FILE_IDS}) AND ({PENDING_RECORDS})");
+    let total = count(
+        connection,
+        &format!("SELECT COUNT(*) FROM sync_dirty d WHERE {pending_records}"),
+    )?;
+    let mut pending = Vec::new();
+    if total > 0 {
+        // Origins count toward the total but have no name to display.
+        let mut statement = connection.prepare(&format!(
+            "SELECT d.kind, d.id FROM sync_dirty d
+             WHERE d.kind <> 'record_origin' AND {pending_records}
+             ORDER BY d.mark, d.rowid LIMIT ?1"
+        ))?;
+        let mut rows = statement.query([PENDING_PAGE])?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(1)?;
+            pending.extend(item(connection, row.get(0)?, &id)?);
+        }
+    }
+    Ok((total, pending))
+}
+
 fn bind(
     connection: &Connection,
     folder: &str,
@@ -938,6 +1039,18 @@ fn bind(
         params![folder, name, label(direction)?],
     )?;
     touch(connection)
+}
+
+struct SyncRunStats {
+    records: usize,
+    synced: u64,
+    uploaded: usize,
+    list_ms: u64,
+    register_ms: u64,
+    attachment_records_ms: u64,
+    expire_revisions_ms: u64,
+    sync_records_ms: u64,
+    attachment_downloads_ms: u64,
 }
 
 impl Workspace {
@@ -1248,48 +1361,24 @@ impl Workspace {
 
     /// What to show about sync. Reads this Workspace only, never the storage.
     pub fn sync_status(&self) -> Result<SyncStatus, Error> {
+        self.read(Self::sync_status_snapshot)
+    }
+
+    fn sync_status_snapshot(&self) -> Result<SyncStatus, Error> {
         let connection = &self.connection;
         let state = state(connection)?;
         let connected = state.folder.is_some();
         let mut pending_uploads = Vec::new();
         let mut pending_total = 0;
         if connected {
-            // A held file has a notice instead of counting as a pending upload.
-            let mut statement = connection.prepare(HELD_FILE_IDS)?;
-            let held = statement
-                .query_map([], |row| row.get::<_, String>(0))?
-                .collect::<Result<BTreeSet<_>, _>>()?;
-            drop(statement);
-            for dirty in self.dirty_records()? {
-                if pending_uploads.len() == PENDING_PAGE {
-                    break;
-                }
-                if held.contains(&dirty.id) {
-                    continue;
-                }
-                pending_uploads.extend(item(connection, dirty.kind, &dirty.id)?);
-            }
-            let attachments = super::attachments::pending_uploads(connection)?;
-            pending_total = count(
-                connection,
-                &format!(
-                    "SELECT COUNT(*) FROM sync_dirty d WHERE d.id NOT IN ({HELD_FILE_IDS}) AND (
-                        (d.kind = 'ticket' AND d.id IN (SELECT id FROM tickets))
-                        OR (d.kind = 'document' AND d.id IN (SELECT id FROM documents))
-                        OR (d.kind = 'plan' AND d.id IN (SELECT id FROM plans))
-                        OR (d.kind = 'project' AND d.id IN (SELECT id FROM projects))
-                        OR (d.kind = 'automation' AND d.id IN (SELECT id FROM automations))
-                        OR (d.kind = 'automation_agent' AND d.id IN (SELECT id FROM automation_agents))
-                        OR (d.kind = 'workspace_instructions' AND d.id IN (SELECT id FROM workspace_instructions))
-                        OR d.kind = 'ticket_tag_layout'
-                        OR (d.kind = 'attachment_tags' AND d.id IN (SELECT id FROM attachments WHERE kind = 'local_snapshot'))
-                        OR (d.kind = 'ticket_tag_appearance' AND d.id IN (SELECT id FROM ticket_tag_definitions))
-                        OR (d.kind = 'record_origin' AND d.id IN (SELECT id FROM portable_record_origins))
-                    )"
-                ),
-            )? + attachments.len() as u64;
+            let (record_total, records) = pending_records(connection)?;
+            pending_total = record_total;
+            pending_uploads = records;
             let room = PENDING_PAGE - pending_uploads.len();
-            pending_uploads.extend(attachments.into_iter().take(room));
+            let (attachment_total, attachments) =
+                super::attachments::pending_uploads(connection, room)?;
+            pending_total += attachment_total;
+            pending_uploads.extend(attachments);
         }
         let mut statement = connection.prepare(concat!(
             "SELECT kind, id FROM sync_conflicts WHERE ",
@@ -1361,7 +1450,7 @@ impl Workspace {
                     SyncDirection::Upload => {
                         count(
                             connection,
-                            "SELECT (SELECT COUNT(*) FROM tickets) + (SELECT COUNT(*) FROM documents) + (SELECT COUNT(*) FROM plans) + (SELECT COUNT(*) FROM projects) + (SELECT COUNT(*) FROM automations) + (SELECT COUNT(*) FROM automation_agents) + (SELECT COUNT(*) FROM attachments WHERE kind = 'local_snapshot') + (SELECT COUNT(*) FROM portable_record_origins)",
+                            "SELECT (SELECT COUNT(*) FROM tickets) + (SELECT COUNT(*) FROM documents) + (SELECT COUNT(*) FROM plans) + (SELECT COUNT(*) FROM projects) + (SELECT COUNT(*) FROM automations) + (SELECT COUNT(*) FROM automation_agents) + (SELECT COUNT(*) FROM agent_memories) + (SELECT COUNT(*) FROM discussions) + (SELECT COUNT(*) FROM attachments WHERE kind = 'local_snapshot') + (SELECT COUNT(*) FROM portable_record_origins)",
                         )? + super::ticket_tags::ids(connection, SyncKind::TicketTagLayout)?.len()
                             as u64
                             + super::ticket_tags::ids(connection, SyncKind::TicketTagAppearance)?
@@ -1528,7 +1617,7 @@ impl Workspace {
         let (workspace, outcome) = self.sync_download_with_safety_copy(remote, folder_id, None)?;
         if let Some(error) = outcome.sync_error {
             tracing::warn!(
-                error_kind = error.kind().code(),
+                error_kind = error.diagnostic_name(),
                 %error,
                 "workspace replacement directory sync failed"
             );
@@ -1704,12 +1793,17 @@ impl Workspace {
         if Running::session_begun(file) {
             return Ok(());
         }
+        let started = Instant::now();
         self.connection
             .execute("UPDATE sync_state SET run_due = 1", [])?;
         self.connection
             .execute("UPDATE sync_files SET version = NULL WHERE newer", [])?;
         self.reset_interrupted_downloads()?;
         Running::begin_session(file);
+        tracing::info!(
+            elapsed_ms = crate::elapsed_ms(started),
+            "Workspace sync session initialized"
+        );
         Ok(())
     }
 
@@ -1768,7 +1862,63 @@ impl Workspace {
     ) -> Result<(), Error> {
         let state = state(&self.connection)?;
         let folder = state.folder.clone().ok_or_else(not_connected)?;
-        let listing = remote.list(&folder)?;
+        let first_sync_direction = match state.first_sync {
+            Some(SyncDirection::Upload) => Some("upload"),
+            Some(SyncDirection::Download) => Some("download"),
+            None => None,
+        };
+        let run_due = state.run_due;
+        let started = Instant::now();
+        tracing::info!(
+            first_sync = first_sync_direction.is_some(),
+            first_sync_direction,
+            run_due,
+            "Workspace sync run started"
+        );
+        match self.run_connected(&state, &folder, remote, observe) {
+            Ok(stats) => {
+                tracing::info!(
+                    first_sync = first_sync_direction.is_some(),
+                    first_sync_direction,
+                    run_due,
+                    records = stats.records,
+                    synced = stats.synced,
+                    uploaded = stats.uploaded,
+                    list_ms = stats.list_ms,
+                    register_ms = stats.register_ms,
+                    attachment_records_ms = stats.attachment_records_ms,
+                    expire_revisions_ms = stats.expire_revisions_ms,
+                    sync_records_ms = stats.sync_records_ms,
+                    attachment_downloads_ms = stats.attachment_downloads_ms,
+                    elapsed_ms = crate::elapsed_ms(started),
+                    "Workspace sync run finished"
+                );
+                Ok(())
+            }
+            Err(error) => {
+                tracing::warn!(
+                    first_sync = first_sync_direction.is_some(),
+                    first_sync_direction,
+                    run_due,
+                    elapsed_ms = crate::elapsed_ms(started),
+                    error_kind = error.kind().code(),
+                    "Workspace sync run failed"
+                );
+                Err(error)
+            }
+        }
+    }
+
+    fn run_connected(
+        &mut self,
+        state: &State,
+        folder: &str,
+        remote: &dyn RemoteStorage,
+        observe: &mut dyn FnMut(Option<SyncUploadProgress>),
+    ) -> Result<SyncRunStats, Error> {
+        let list_started = Instant::now();
+        let listing = remote.list(folder)?;
+        let list_ms = crate::elapsed_ms(list_started);
         let records = listing
             .iter()
             .filter(|file| !matches!(file.key.kind, RemoteKind::Attachment | RemoteKind::Devices))
@@ -1787,6 +1937,7 @@ impl Workspace {
         if first_download {
             update_first_download_total(&self.connection, records)?;
         }
+        let register_started = Instant::now();
         let version = |id: &str| {
             let listed = listing
                 .iter()
@@ -1794,15 +1945,20 @@ impl Workspace {
             listed.map(|file| fits(id, file)).transpose()
         };
         let (registry, manifest) = (version(REGISTRY)?, version(MANIFEST)?);
-        let (device_id, device_name) =
-            self.register(remote, &folder, registry.as_deref(), &state)?;
+        let (device_id, device_name) = self.register(remote, folder, registry.as_deref(), state)?;
+        let register_ms = crate::elapsed_ms(register_started);
         // Bytes go up before any record that names them.
-        self.sync_attachment_records(remote, &folder, manifest.as_deref())?;
+        let attach_records_started = Instant::now();
+        self.sync_attachment_records(remote, folder, manifest.as_deref())?;
         if first_download {
             update_first_download_total(&self.connection, records)?;
         }
+        let attachment_records_ms = crate::elapsed_ms(attach_records_started);
+        let expire_started = Instant::now();
         self.expire_attachment_revisions(None, None)?;
-        let uploaded = self.sync_listed(remote, &folder, &device_name, listing, observe)?;
+        let expire_revisions_ms = crate::elapsed_ms(expire_started);
+        let records_started = Instant::now();
+        let uploaded = self.sync_listed(remote, folder, &device_name, listing, observe)?;
         if uploaded > 0 {
             let now: String = self
                 .connection
@@ -1810,7 +1966,7 @@ impl Workspace {
             let known = self.shared_version(REGISTRY)?;
             self.shared_file::<Registry>(
                 remote,
-                &folder,
+                folder,
                 REGISTRY,
                 known.as_deref(),
                 &mut |registry| match registry.devices.get_mut(&device_id) {
@@ -1822,11 +1978,26 @@ impl Workspace {
                 },
             )?;
         }
+        let sync_records_ms = crate::elapsed_ms(records_started);
         // Last, so that a download that fails takes nothing else with it.
+        let attach_downloads_started = Instant::now();
         if state.attachment_download == AttachmentDownload::Automatic {
-            self.download_attachments(remote, &folder)?;
+            self.download_attachments(remote, folder)?;
+            self.download_artifact_payloads(remote, folder)?;
         }
-        Ok(())
+        self.settle_awaited_payloads()?;
+        let attachment_downloads_ms = crate::elapsed_ms(attach_downloads_started);
+        Ok(SyncRunStats {
+            records,
+            synced,
+            uploaded,
+            list_ms,
+            register_ms,
+            attachment_records_ms,
+            expire_revisions_ms,
+            sync_records_ms,
+            attachment_downloads_ms,
+        })
     }
 
     /// Make sure the registry lists this device under a code no other device
@@ -2112,3 +2283,6 @@ impl Drop for Running {
         runs().running.remove(&self.0);
     }
 }
+
+#[cfg(test)]
+mod status_tests;

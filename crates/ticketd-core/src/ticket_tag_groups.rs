@@ -1,3 +1,22 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::exported("ticket_tag_appearance", "singleton, other_look", Moves)
+        .legacy_export_order(40),
+    Table::exported(
+        "ticket_tag_definitions",
+        "tag_name, id, group_id, color, description, icon",
+        Moves,
+    )
+    .legacy_export_order(39),
+    Table::exported(
+        "ticket_tag_groups",
+        "position, id, name, name_key, look, scope",
+        Moves,
+    )
+    .legacy_export_order(38),
+]);
+
 use std::collections::BTreeSet;
 
 use rusqlite::{
@@ -120,6 +139,8 @@ pub struct TicketTag {
     pub document_usage_count: u64,
     #[serde(default)]
     pub file_usage_count: u64,
+    #[serde(default)]
+    pub artifact_usage_count: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -241,6 +262,8 @@ impl Workspace {
                             (SELECT count(*) FROM document_tags AS assignment
                              WHERE assignment.tag_name = definition.tag_name),
                             (SELECT count(*) FROM attachment_tags AS assignment
+                             WHERE assignment.tag_name = definition.tag_name),
+                            (SELECT count(*) FROM artifact_tags AS assignment
                              WHERE assignment.tag_name = definition.tag_name)
                      FROM ticket_tag_definitions AS definition ORDER BY tag_name",
                 )?
@@ -504,6 +527,7 @@ fn tag_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TicketTag> {
         usage_count: row.get(6)?,
         document_usage_count: row.get(7)?,
         file_usage_count: row.get(8)?,
+        artifact_usage_count: row.get(9)?,
     })
 }
 
@@ -530,7 +554,7 @@ pub(crate) fn create_tag(
     }
     Ok(connection.query_row(
         "UPDATE ticket_tag_definitions SET group_id = ?1 WHERE tag_name = ?2
-         RETURNING id, tag_name, group_id, color, description, icon, 0, 0, 0",
+         RETURNING id, tag_name, group_id, color, description, icon, 0, 0, 0, 0",
         params![group_id, name],
         tag_from_row,
     )?)

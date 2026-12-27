@@ -18,8 +18,9 @@ import {
   FolderX,
   GitBranch,
   Layers,
-} from "lucide-react";
+} from "@/lib/icons";
 import { Button } from "@/components/ui/button";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   Popover,
@@ -33,26 +34,37 @@ import {
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useCopy } from "@/components/ui/use-copy";
+import { useStatusLine } from "@/components/ui/use-status-line";
 import { fileManagerName } from "@/lib/platform";
+import { SettingsNavigation } from "@/lib/settings-navigation";
+import { FolderRows } from "@/features/chats/chat-menus";
+import { useChatMenuActions } from "@/features/chats/chat-menu-actions";
 import { PathText } from "@/components/ui/path-text";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
 import {
   useChatClient,
-  type ChatClient,
   type ChatState,
   type ContextUsage,
-  type HarnessStatus,
 } from "@/features/chats/client";
 import { HarnessMark } from "@/features/chats/HarnessMark";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { ProjectNavigation } from "@/features/documents/navigation";
 import type { Document } from "@/features/documents/api";
 import { ChatGuideEditor } from "@/features/chats/ChatGuideEditor";
 import { useOpenChatGuide } from "@/features/chats/use-open-chat-guide";
-import { contextLabel, folderLabel } from "@/features/chats/model";
+import {
+  firstLinks,
+  orderedLinks,
+  contextLabel,
+  folderLabel,
+} from "@/features/chats/model";
 import { LinkPicker, RecordChip } from "@/features/chats/LinkPicker";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { useChatGitStatus } from "@/features/chats/chat-git";
+import {
+  useAgentChecks,
+  useTrackedCodexAccounts,
+} from "@/features/chats/harness-store";
 import "./chat-git.css";
 import { chatFailure, type ChatFailureNotice } from "./failure";
 import {
@@ -65,20 +77,6 @@ import {
 /** A check that has not answered by then reads as "Couldn't check". */
 const CHECK_TIMEOUT_MS = 8_000;
 
-/**
- * The last answer per harness, per client: reopening the popover shows it while
- * the check runs again, instead of "Checking…" every time.
- */
-const lastChecks = new WeakMap<ChatClient, Map<string, HarnessStatus | null>>();
-function checksOf(client: ChatClient) {
-  let checks = lastChecks.get(client);
-  if (!checks) {
-    checks = new Map();
-    lastChecks.set(client, checks);
-  }
-  return checks;
-}
-
 /** The folder's Project icon, else the folder; a missing folder says so. */
 function FolderLead({ chat }: { chat: ChatState }) {
   if (chat.folder.missing) return <FolderX aria-hidden />;
@@ -88,6 +86,8 @@ function FolderLead({ chat }: { chat: ChatState }) {
 
 export function FolderGroup({ chat }: { chat: ChatState }) {
   const { copied, copy } = useCopy();
+  const menu = useChatMenuActions();
+  const navigateSettings = useContext(SettingsNavigation);
   const { status: gitStatus } = useChatGitStatus(chat);
   const { folder } = chat;
   const branch =
@@ -104,104 +104,115 @@ export function FolderGroup({ chat }: { chat: ChatState }) {
     Boolean(gitStatus?.is_git_repo) &&
     ((gitStatus?.ahead ?? 0) > 0 || (gitStatus?.dirty_count ?? 0) > 0);
   return (
-    <section aria-label="Folder">
-      <span className="chat-pop-section-title">Folder &amp; Git</span>
-      <div className="chat-pop-title">
-        <span className="chat-pop-line">
-          <FolderLead chat={chat} />
-          <span className="chat-pop-truncate">{folderLabel(folder)}</span>
-        </span>
-        <IconButton
-          size="icon-compact"
-          label={copied ? "Copied" : "Copy path"}
-          onClick={() => void copy("Path", folder.path)}
-        >
-          {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
-        </IconButton>
-      </div>
-      {/* A folder ticketd keeps says so; its scratch path means nothing to
+    <ContextMenuTarget
+      label={`${folderLabel(folder)} folder actions`}
+      menu={() => (
+        <FolderRows
+          path={folder.path}
+          branch={branch?.name ?? undefined}
+          missing={folder.missing}
+          actions={menu}
+          onManage={
+            navigateSettings ? () => navigateSettings("files") : undefined
+          }
+        />
+      )}
+    >
+      <section aria-label="Folder">
+        <span className="chat-pop-section-title">Folder &amp; Git</span>
+        <div className="chat-pop-title">
+          <span className="chat-pop-line">
+            <FolderLead chat={chat} />
+            <span className="chat-pop-truncate">{folderLabel(folder)}</span>
+          </span>
+          <IconButton
+            size="icon-compact"
+            label={copied ? "Copied" : "Copy path"}
+            onClick={() => void copy("Path", folder.path)}
+          >
+            {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
+          </IconButton>
+        </div>
+        {/* A folder ticketd keeps says so; its scratch path means nothing to
           read, and Copy still gives it (LIVE2-6). */}
-      {!folder.managed && <PathText path={folder.path} layout="folder" />}
-      {branch &&
-        (branch.name ? (
-          <p className="chat-pop-branch">
-            <GitBranch aria-hidden />
-            {branch.kind === "detached" && <span>Detached at</span>}
-            {/* Right-to-left puts the ellipsis at the start: the end of a
+        {!folder.managed && <PathText path={folder.path} layout="folder" />}
+        {branch &&
+          (branch.name ? (
+            <p className="chat-pop-branch">
+              <GitBranch aria-hidden />
+              {branch.kind === "detached" && <span>Detached at</span>}
+              {/* Right-to-left puts the ellipsis at the start: the end of a
                 branch name tells branches apart. */}
-            <span className="chat-pop-branch-name">
-              <bdo dir="ltr">{branch.name}</bdo>
-            </span>
-            {showGitStats && gitStatus && (
-              <span className="chat-git-branch-stats">
-                {gitStatus.ahead > 0 && (
-                  <span className="chat-git-ahead">{`↑${gitStatus.ahead}`}</span>
-                )}
-                {gitStatus.dirty_count > 0 && (
-                  <span className="chat-git-dirty">{`${gitStatus.dirty_count} changed`}</span>
-                )}
+              <span className="chat-pop-branch-name">
+                <bdo dir="ltr">{branch.name}</bdo>
               </span>
-            )}
-          </p>
-        ) : (
-          <small>Couldn’t read the branch</small>
-        ))}
-      {folder.missing && <small>Not found on this computer</small>}
-      {folder.managed && <small>Kept by ticketd for this Chat</small>}
-    </section>
+              {showGitStats && gitStatus && (
+                <span className="chat-git-branch-stats">
+                  {gitStatus.ahead > 0 && (
+                    <span className="chat-git-ahead">{`↑${gitStatus.ahead}`}</span>
+                  )}
+                  {gitStatus.dirty_count > 0 && (
+                    <span className="chat-git-dirty">{`${gitStatus.dirty_count} changed`}</span>
+                  )}
+                </span>
+              )}
+            </p>
+          ) : (
+            <small>Couldn’t read the branch</small>
+          ))}
+        {folder.missing && <small>Not found on this computer</small>}
+        {folder.managed && <small>Kept by ticketd for this Chat</small>}
+      </section>
+    </ContextMenuTarget>
   );
 }
 
 function HarnessGroup({ chat }: { chat: ChatState }) {
-  const client = useChatClient();
   const id = chat.harness.id;
-  const known = checksOf(client);
-  // undefined: no answer yet; null: the check failed or never answered.
-  const [status, setStatus] = useState<HarnessStatus | null | undefined>(() =>
-    known.get(id),
-  );
-  const [checks, setChecks] = useState(0);
-  const [checking, setChecking] = useState(true);
+  const { checks, checkAgain } = useAgentChecks();
+  const accountId = id === "codex" ? chat.codex_account?.id : undefined;
+  const profiles = useTrackedCodexAccounts(accountId ? [accountId] : []);
+  const profile = accountId ? profiles.get(accountId) : undefined;
+  const found = accountId
+    ? profile?.status
+    : checks.harnesses.find((item) => item.id === id);
+  const waiting =
+    !found &&
+    (accountId
+      ? !profile?.removed
+      : checks.phase === "idle" || checks.phase === "loading");
+  const [timedOut, setTimedOut] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    let current = true;
-    const answer = (found: HarnessStatus | null) => {
-      if (!current) return;
-      known.set(id, found);
-      setStatus(found);
-      setChecking(false);
-    };
-    const timer = setTimeout(() => answer(null), CHECK_TIMEOUT_MS);
-    client.harnesses().then(
-      (found) => {
-        clearTimeout(timer);
-        answer(found.find((item) => item.id === id) ?? null);
-      },
-      // A check that failed says nothing about the sign-in: not "Signed in".
-      () => {
-        clearTimeout(timer);
-        answer(null);
-      },
-    );
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [client, known, id, checks]);
+    if (!waiting) return;
+    const timer = setTimeout(() => setTimedOut(true), CHECK_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [waiting, attempt]);
+  const status =
+    !accountId && checks.phase === "failed"
+      ? null
+      : (found ?? (waiting && !timedOut ? undefined : null));
   const word = status?.word;
   const ready = status != null && !word;
   const version = status?.version;
   const executable = status?.path;
+  const markId = chat.harness.mark_id ?? status?.mark_id;
   return (
     <section aria-label="Harness">
       <div className="chat-pop-harness">
         <span className="chat-pop-line">
-          <HarnessMark harness={id} name={chat.harness.name} decorative />
+          <HarnessMark
+            harness={id}
+            {...(markId && { markId })}
+            name={chat.harness.name}
+            decorative
+          />
           <span className="chat-pop-truncate">{chat.harness.name}</span>
         </span>
         <span className="chat-pop-status" role="status">
-          {/* Opening shows the last answer while it checks again; asking
-              to check again says it is checking. */}
-          {status === undefined || (checking && checks > 0) ? (
+          {profile?.removed ? (
+            "Account removed"
+          ) : status === undefined || checks.forcing ? (
             "Checking…"
           ) : status ? (
             <>
@@ -230,15 +241,16 @@ function HarnessGroup({ chat }: { chat: ChatState }) {
           <span className="chat-skeleton chat-pop-skeleton-line" aria-hidden />
         )
       )}
-      {!ready && status !== undefined && (
+      {!ready && !profile?.removed && status !== undefined && (
         <Button
           variant="ghost"
           size="xs"
           data-recheck=""
-          disabled={checking}
+          disabled={checks.forcing}
           onClick={() => {
-            setChecking(true);
-            setChecks((count) => count + 1);
+            setTimedOut(false);
+            setAttempt((previous) => previous + 1);
+            void checkAgain();
           }}
         >
           Check again
@@ -309,10 +321,7 @@ export function ContextGroup({
           />
         )}
       </div>
-      <small className="chat-pop-context-note">
-        {words.full && <StatusDot tone="attention" size={6} />}
-        {note}
-      </small>
+      <small className="chat-pop-context-note">{note}</small>
       {categories.length > 0 && (
         <>
           <Button
@@ -395,7 +404,7 @@ function PlacesGroup({
   guideAction: ReactNode;
 }) {
   const client = useChatClient();
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const openProject = useContext(ProjectNavigation);
   const [failure, setFailure] = useState("");
   const [others, setOthers] = useState(false);
@@ -488,13 +497,26 @@ function LinkedRecordsGroup({
   onNavigate?: (() => void) | undefined;
 }) {
   const client = useChatClient();
+  const statusLine = useStatusLine();
   const links = chat.links;
+  const [all, setAll] = useState(false);
+  const shown = firstLinks(orderedLinks(links), all);
   const settle = (name: string, action: () => Promise<void>): void =>
     void action().then(
       () => onFailure?.(null),
       (reason: unknown) =>
         onFailure?.(chatFailure(reason, name, () => settle(name, action))),
     );
+  const remove = (record: (typeof links)[number]) =>
+    settle(`remove the link to ${record.title}`, async () => {
+      const link = { kind: record.kind, id: record.id };
+      await client.removeLink(chat.id, link);
+      // Undo links it again; the host's own relinking rules apply to it as to any link.
+      statusLine.show({
+        message: `Removed the link to ${record.kind === "ticket" ? record.reference : record.title}`,
+        undo: () => client.addLink(chat.id, link),
+      });
+    });
   return (
     <div role="group" aria-label="Linked records" className="chat-pop-linked">
       <div className="chat-pop-linked-head">
@@ -512,24 +534,31 @@ function LinkedRecordsGroup({
       </div>
       {links.length > 0 ? (
         <ul className="chat-pop-linked-list">
-          {links.map((record) => (
+          {shown.map((record) => (
             <li key={`${record.kind}:${record.id}`}>
               <RecordChip
                 record={record}
                 backLabel={`Back to ${chat.title}`}
                 chatTitle={chat.title}
                 onNavigate={onNavigate}
-                onRemove={() =>
-                  settle(`remove the link to ${record.title}`, () =>
-                    client.removeLink(chat.id, {
-                      kind: record.kind,
-                      id: record.id,
-                    }),
-                  )
-                }
+                onRemove={() => remove(record)}
               />
             </li>
           ))}
+          {links.length > 7 && (
+            <li>
+              <button
+                type="button"
+                className="rail-row-more"
+                aria-expanded={all}
+                onClick={() => setAll(!all)}
+              >
+                {all
+                  ? "Show fewer"
+                  : `Show ${links.length - shown.length} more`}
+              </button>
+            </li>
+          )}
         </ul>
       ) : (
         <small>No linked records</small>
@@ -783,9 +812,10 @@ export function ChatContext({
 }
 
 /**
- * How full the context window is, as a quiet count before Stop ("144k"); from
- * 80% it says the share with the attention dot. It opens the same popover as
- * the header, at its Context group, and closing it returns to the message box.
+ * How full the context window is, hidden in the message box below 80% (Details
+ * still shows it). From 80% it shows the share with an amber StatusDot before
+ * Stop. It opens the same popover as the header, at its Context group, and
+ * closing it returns to the message box.
  */
 export function ContextCount({
   chat,
@@ -799,6 +829,7 @@ export function ContextCount({
   returnTo: RefObject<HTMLElement | null>;
 }) {
   const words = contextWords(context);
+  if (!words.full) return null;
   return (
     <ContextPopover chat={chat} asOf={asOf} returnTo={returnTo} focusContext>
       <PopoverTrigger asChild>
@@ -807,24 +838,18 @@ export function ContextCount({
           variant="ghost"
           size="xs"
           data-context-count=""
-          data-full={words.full ? "" : undefined}
+          data-full=""
           aria-label={words.label}
           // The message box keeps focus while the popover opens.
           onMouseDown={(event) => event.preventDefault()}
         >
-          {words.full ? (
-            <>
-              <StatusDot tone="attention" size={6} />
-              {words.percent}% context
-            </>
-          ) : (
-            tokens(context.used)
-          )}
+          <StatusDot tone="attention" size={6} />
+          {`${words.percent}% context`}
         </Button>
       </PopoverTrigger>
       {/* Said once when the window passes 80%. */}
       <span className="sr-only" role="status">
-        {words.full ? `Context window ${words.percent}% full` : ""}
+        {`Context window ${words.percent}% full`}
       </span>
     </ContextPopover>
   );

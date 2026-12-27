@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CircleCheck, EyeOff } from "lucide-react";
+import { CircleCheck, EyeOff } from "@/features/settings/icons";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { useStatusLine } from "@/components/ui/use-status-line";
@@ -94,7 +94,7 @@ export function SetupPage() {
         ) : undefined
       }
     >
-      <section className="settings-section">
+      <section className="settings-section setup-checklist">
         <SetupChecklist />
         {finished && <SupportLine />}
       </section>

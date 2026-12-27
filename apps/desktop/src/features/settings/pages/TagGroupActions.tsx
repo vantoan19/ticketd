@@ -6,7 +6,7 @@ import {
   Pencil,
   SlidersHorizontal,
   Trash2,
-} from "lucide-react";
+} from "@/features/settings/icons";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import {
   DropdownMenu,

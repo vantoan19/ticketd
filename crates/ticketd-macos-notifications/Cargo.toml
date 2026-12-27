@@ -8,7 +8,7 @@ publish.workspace = true
 repository.workspace = true
 license.workspace = true
 
-# The one crate that may hold `unsafe`: Apple's notification center hands its
+# One of the two crates that may hold `unsafe` (with ticketd-webview-snapshot): Apple's notification center hands its
 # answer to a callback as a raw pointer, which only unsafe code can read. The
 # application crates keep `unsafe_code = "forbid"`.
 [lints.rust]

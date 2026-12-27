@@ -1,5 +1,5 @@
 import { useId, type ComponentProps } from "react";
-import { ChevronRight, CircleDot, UserRound } from "lucide-react";
+import { ChevronRight, CircleDot, UserRound } from "@/features/settings/icons";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import type { FailureDescription } from "@/lib/api/describe-failure";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import {
   SettingsRowTile,
 } from "@/features/settings/layout/SettingsList";
 import { GithubRepositories } from "@/features/settings/sources/GithubRepositories";
+import { SourceRepositoryRoutes } from "@/features/settings/sources/SourceRepositoryRoutes";
 import { GithubMark } from "@/features/settings/sources/GithubMark";
 import { githubRepositoryHost } from "@/features/settings/sources/github-repositories";
 import type { GithubHost, GithubIntegration } from "@/lib/api/github";
@@ -18,7 +19,9 @@ export function GithubPage({
   integration,
   hidden = false,
   failure,
+  readinessFailure = null,
   onCheck,
+  onRetryLocal,
   onBack,
   onOpenSourceControl,
   onChanged,
@@ -27,7 +30,9 @@ export function GithubPage({
   integration: GithubIntegration | null;
   hidden?: boolean;
   failure: FailureDescription | null;
+  readinessFailure?: FailureDescription | null;
   onCheck: () => void;
+  onRetryLocal?: () => void;
   onBack: () => void;
   onOpenSourceControl: (host: string) => void;
   onChanged: () => void;
@@ -54,9 +59,20 @@ export function GithubPage({
       {!hidden && (
         <>
           {failure && (
-            <FailureAlert size="compact" failure={failure} onRetry={onCheck} />
+            <FailureAlert
+              size="compact"
+              failure={failure}
+              onRetry={onRetryLocal ?? onCheck}
+            />
           )}
           <section className="settings-section" aria-label="GitHub sign-in">
+            {readinessFailure && (
+              <FailureAlert
+                size="compact"
+                failure={readinessFailure}
+                onRetry={onCheck}
+              />
+            )}
             <SettingsList>
               {[...importHosts].map((host) => (
                 <ImportSignInSummary
@@ -75,6 +91,16 @@ export function GithubPage({
               integration={integration}
               onChanged={onChanged}
               {...(projectSetup && { projectSetup })}
+            />
+          )}
+          {integration && !projectSetup && (
+            <SourceRepositoryRoutes
+              connection={integration.id}
+              hidden={hidden}
+              savedKey={integration.repositories
+                .map(({ repository }) => repository)
+                .join("|")}
+              onProjectLinked={onChanged}
             />
           )}
         </>
@@ -105,7 +131,7 @@ function ImportSignInSummary({
     <SettingsRow
       leading={
         <SettingsRowTile>
-          <UserRound />
+          <UserRound size={18} />
         </SettingsRowTile>
       }
       title="GitHub CLI sign-in"

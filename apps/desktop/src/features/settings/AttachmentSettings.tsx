@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Cloud, ExternalLink, HardDrive } from "lucide-react";
+import { Cloud, ExternalLink, HardDrive } from "@/features/settings/icons";
 import { Button } from "@/components/ui/button";
 import { ChoiceTile, ChoiceTiles } from "@/components/ui/choice-tiles";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -187,7 +187,7 @@ export function AttachmentSettings() {
         <ChoiceTile
           value="local"
           title="This computer"
-          icon={<HardDrive />}
+          icon={<HardDrive size={18} />}
           description="Kept beside this Workspace."
         >
           {/* Facts in words; status colour never decorates an icon. */}
@@ -198,7 +198,7 @@ export function AttachmentSettings() {
         <ChoiceTile
           value="google_drive"
           title="Google Drive"
-          icon={<Cloud />}
+          icon={<Cloud size={18} />}
           description="Kept in a folder in your Drive."
           disabled={driveUnavailable}
         >

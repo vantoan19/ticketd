@@ -1,0 +1,12 @@
+{
+  "extends": "../desktop/tsconfig.json",
+  "exclude": [],
+  "include": [
+    ".storybook/**/*.ts",
+    ".storybook/**/*.tsx",
+    "*.ts",
+    "*.tsx",
+    "../desktop/src/**/*.d.ts",
+    "../desktop/src/**/*.stories.tsx"
+  ]
+}

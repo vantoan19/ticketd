@@ -32,6 +32,15 @@ export function ChatOutlineRail({
   );
 }
 
+/** The list opens with the turn in view in its middle. */
+const centreCurrent = (list: HTMLUListElement | null) => {
+  const item = list?.querySelector("[aria-current]");
+  if (!list || !item) return;
+  const box = list.getBoundingClientRect();
+  const row = item.getBoundingClientRect();
+  list.scrollTop += row.top - box.top - (box.height - row.height) / 2;
+};
+
 function Outline({
   ticks,
   current,
@@ -117,7 +126,7 @@ function Outline({
           side="left"
           align="start"
           aria-label="Turn Outline"
-          className="w-64"
+          className="w-90"
           onPointerEnter={clearHover}
           onPointerLeave={leave}
           onOpenAutoFocus={(event) => {
@@ -128,10 +137,8 @@ function Outline({
             chosen.current = false;
           }}
         >
-          <div className="px-2 py-1 text-xs font-medium text-muted-foreground">
-            Turn Outline
-          </div>
-          <ul className="m-0 flex max-h-64 list-none flex-col overflow-auto p-0">
+          <div className="chat-outline-title">Turn Outline</div>
+          <ul ref={centreCurrent} className="chat-outline-list">
             {ticks.map((turn) => (
               <li key={turn.id}>
                 <Button

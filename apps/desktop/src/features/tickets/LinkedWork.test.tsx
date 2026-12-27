@@ -230,10 +230,10 @@ test("Linked prioritizes open groups and keeps finished work folded", async () =
       })
       .map((group) => group.textContent),
   ).toEqual([
-    "Blocked by 1 open1",
-    "Subtickets all done1",
-    "Blocks 1 open1",
-    "Related all finished1",
+    "Blocked by 1 open 1",
+    "Subtickets all done 1",
+    "Blocks 1 open 1",
+    "Related all finished 1",
   ]);
   expect(
     within(linked).getByRole("button", {
@@ -833,6 +833,9 @@ test("Link ticket adds a relationship in the chosen direction", async () => {
   bridge();
   renderSection(base);
   await chooseTarget();
+  expect(
+    screen.getByRole("combobox", { name: "Relationship: is related to" }),
+  ).toBeTruthy();
   await chooseRelationship("blocks");
   fireEvent.click(
     within(screen.getByRole("dialog")).getByRole("button", {
@@ -847,6 +850,10 @@ test("Link ticket adds a relationship in the chosen direction", async () => {
   );
   await waitFor(() => expect(relationshipReads()).toBe(2));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await chooseTarget();
+  expect(
+    screen.getByRole("combobox", { name: "Relationship: is related to" }),
+  ).toBeTruthy();
 });
 
 test("a refused link shows the reason inline and keeps the dialog open", async () => {

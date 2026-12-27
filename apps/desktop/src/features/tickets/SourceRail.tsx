@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Cloud, LaptopMinimal, RefreshCw, Settings2 } from "lucide-react";
+import { Cloud, LaptopMinimal, RefreshCw, Settings2 } from "@/lib/icons";
 import { FailureDetails } from "@/components/ui/failure-alert";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -17,7 +17,9 @@ import {
 } from "@/components/ui/popover-footer";
 import { StatusDot } from "@/components/ui/status-dot";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
+import { sourceProviderPageId } from "@/features/settings/sources/source-rows";
 import { client, type Ticket } from "@/lib/api/client";
+import type { SourceEntry } from "@/lib/api/sources";
 import { LocalPublication } from "./PublishToSource";
 import { RailRow, RailSection } from "./RailSection";
 import { SourceLink } from "./SourceLink";
@@ -31,6 +33,18 @@ import {
 import { useNow } from "@/lib/use-now";
 import { formatDateTime } from "@/lib/format";
 import { useTicketRefresh } from "./useTicketRefresh";
+
+function discoverySettingsTarget(
+  provider: string,
+  entries: readonly SourceEntry[] | null,
+): string {
+  if (provider === "github") return "github";
+  const saved = entries?.find(
+    (entry) => entry.connector.provider === provider && entry.saved,
+  );
+  if (saved?.saved) return saved.saved.id ?? provider;
+  return sourceProviderPageId(provider);
+}
 
 /**
  * The rail's Source section: who owns the ticket, how fresh it is, and the actions
@@ -167,7 +181,14 @@ export function SourceRail({
               <RailRow
                 icon={<Settings2 aria-hidden="true" />}
                 muted
-                onClick={() => activity.openSettings(availableOwner.provider)}
+                onClick={() =>
+                  activity.openSettings(
+                    discoverySettingsTarget(
+                      availableOwner.provider,
+                      activity.entries,
+                    ),
+                  )
+                }
               >
                 Discovery settings
               </RailRow>
@@ -225,7 +246,14 @@ export function SourceRail({
             Refresh
           </PopoverFooterRow>
           <PopoverFooterRow
-            onClick={() => activity.openSettings(availableOwner.provider)}
+            onClick={() =>
+              activity.openSettings(
+                discoverySettingsTarget(
+                  availableOwner.provider,
+                  activity.entries,
+                ),
+              )
+            }
           >
             Discovery settings
           </PopoverFooterRow>

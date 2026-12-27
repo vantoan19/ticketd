@@ -2,9 +2,9 @@ import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
 
 import {
+  act,
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
 } from "@testing-library/react";
@@ -15,7 +15,10 @@ import {
   type Conflict,
   type ConflictSummary,
 } from "@/lib/sync-review-api";
-import { WorkspaceChangeProvider } from "@/lib/workspace-change";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { deferred } from "@/lib/workspace-reads/test-support";
+import { TestReads } from "@/lib/workspace-reads/testing";
+import { renderWithReads as render } from "@/test/render-with-reads";
 import { ConflictReview } from "./ConflictReview";
 import { dayTime } from "./labels";
 
@@ -95,7 +98,7 @@ test("this desktop's value is preselected and saving keeps it", async () => {
       .getByRole("radio", { name: "Description from this desktop" })
       .getAttribute("aria-checked"),
   ).toBe("true");
-  expect(screen.getByText("Studio desktop")).toBeTruthy();
+  expect(screen.getAllByText("Studio desktop").length).toBeGreaterThan(0);
   expect(syncReview.conflict).toHaveBeenCalledWith({
     kind: "ticket",
     id: "guid-12",
@@ -196,6 +199,41 @@ test("the words that differ between the two sides are marked", async () => {
     name: "Description from Studio desktop",
   });
   expect(remote.querySelector("ins")?.textContent).toBe("10");
+});
+
+test("refreshing one side updates both comparisons and keeps the edit", async () => {
+  const body = {
+    ...conflict.fields[1]!,
+    local: "Local\nsame\nsame\nsame",
+    remote: "Remote\nsame\nsame\nsame",
+  };
+  vi.mocked(syncReview.conflict)
+    .mockResolvedValueOnce({ ...conflict, fields: [body] })
+    .mockResolvedValueOnce({
+      ...conflict,
+      fields: [{ ...body, local: "Remote\nNew" }],
+    });
+  vi.mocked(syncReview.resolve).mockRejectedValueOnce(
+    new BridgeFailure("review_changed", "the values to review changed"),
+  );
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "Edit instead" }));
+  const draft = () =>
+    screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edited description",
+    });
+  fireEvent.change(draft(), { target: { value: "My edit" } });
+  expect(screen.getAllByText("3 lines are the same")).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button", { name: "Show the full text" }));
+  const remote = () =>
+    screen.getByRole("radio", { name: "Description from Studio desktop" });
+  expect(remote().textContent).toContain(body.remote);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByRole("alert");
+  expect(screen.getByText("New").tagName).toBe("INS");
+  expect(remote().querySelector("ins")?.textContent).toBe("same\nsame\nsame");
+  expect(screen.queryByText("Show only the differences")).toBeNull();
+  expect(draft().value).toBe("My edit");
 });
 
 test("a side whose value was cleared is labelled Empty, not a blank card", async () => {
@@ -362,7 +400,7 @@ test("values that changed during the review are loaded again and nothing is save
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
   expect((await screen.findByRole("alert")).textContent).toContain(
-    "changed while you were reviewing",
+    "changed during review",
   );
   // The other side's new value is shown, and the choice made on the old one is gone.
   const local = await screen.findByRole("radio", {
@@ -384,13 +422,112 @@ test("values that changed during the review are loaded again and nothing is save
   );
 });
 
+test("a value that changed loses its pick and an unchanged one keeps it", async () => {
+  const second = {
+    ...conflict.fields[0]!,
+    field: "title",
+    local: "Mine",
+    remote: "Theirs",
+  };
+  const fields = [conflict.fields[0]!, second];
+  vi.mocked(syncReview.conflict).mockResolvedValue({ ...conflict, fields });
+  vi.mocked(syncReview.resolve).mockRejectedValueOnce(
+    new BridgeFailure("review_changed", "the values to review changed"),
+  );
+  open();
+  fireEvent.click(
+    await screen.findByRole("radio", {
+      name: "Status from Studio desktop: Done",
+    }),
+  );
+  fireEvent.click(
+    screen.getByRole("radio", { name: "Title from Studio desktop: Theirs" }),
+  );
+  vi.mocked(syncReview.conflict).mockResolvedValue({
+    ...conflict,
+    fields: [{ ...fields[0]!, remote: "Canceled" }, second],
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await screen.findByRole("radio", {
+    name: "Status from Studio desktop: Canceled",
+  });
+  expect(
+    screen
+      .getByRole("radio", { name: "Title from Studio desktop: Theirs" })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
+  expect(
+    screen
+      .getByRole("radio", { name: "Status from this desktop: In review" })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
+});
+
+test("a failed refresh keeps the proposed description and requires refreshing the comparison before saving", async () => {
+  vi.mocked(syncReview.resolve).mockRejectedValueOnce(
+    new BridgeFailure("review_changed", "the values to review changed"),
+  );
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "Edit instead" }));
+  const draft = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edited description",
+  });
+  fireEvent.change(draft, { target: { value: "Allow 7 failed attempts" } });
+  vi.mocked(syncReview.conflict).mockRejectedValueOnce(
+    new BridgeFailure("failed", "the storage is unavailable"),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  const refresh = await screen.findByRole("button", {
+    name: "Refresh comparison",
+  });
+  expect(draft.value).toBe("Allow 7 failed attempts");
+  expect(
+    screen.getByRole("radio", { name: "Description from Studio desktop" }),
+  ).toBeTruthy();
+  expect(onResolved).not.toHaveBeenCalled();
+
+  const later = "2026-11-11T19:02:00Z";
+  vi.mocked(syncReview.conflict).mockResolvedValueOnce({
+    ...conflict,
+    fields: [
+      {
+        ...conflict.fields[1]!,
+        remote: "Allow 12 failed attempts",
+        detected_at: later,
+      },
+    ],
+  });
+  fireEvent.click(refresh);
+  const save = await screen.findByRole("button", { name: "Save" });
+  expect(syncReview.resolve).toHaveBeenCalledTimes(1);
+  expect(draft.value).toBe("Allow 7 failed attempts");
+  expect(screen.getByText("12")).toBeTruthy();
+  fireEvent.click(save);
+  await waitFor(() => expect(onResolved).toHaveBeenCalled());
+  expect(syncReview.resolve).toHaveBeenLastCalledWith(
+    { kind: "ticket", id: "guid-12" },
+    [
+      {
+        field: "body",
+        choice: "edited",
+        value: "Allow 7 failed attempts",
+        detected_at: later,
+      },
+    ],
+    expect.any(String),
+  );
+});
+
 test("a review whose values were all settled meanwhile says so and offers nothing to save", async () => {
   vi.mocked(syncReview.resolve).mockRejectedValueOnce(
     new BridgeFailure("review_changed", "the values to review changed"),
   );
   open();
   await screen.findByRole("radio", { name: /Status from this desktop/ });
-  vi.mocked(syncReview.conflict).mockRejectedValue(new Error("not found"));
+  vi.mocked(syncReview.conflict).mockRejectedValue(
+    new BridgeFailure("not_found", "the conflict was settled"),
+  );
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
   expect((await screen.findByRole("alert")).textContent).toContain(
@@ -417,15 +554,15 @@ test("the keyboard starts on the first choice, and reaches Save before Later", a
 });
 
 test("a review that a newer change settles while open says so and stays open", async () => {
-  const view = (change: number) => (
-    <WorkspaceChangeProvider value={change}>
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
       <ConflictReview conflict={summary} onClose={onClose} />
-    </WorkspaceChangeProvider>
+    </TestReads>,
   );
-  const { rerender } = render(view(0));
   await screen.findByRole("radio", { name: /Status from this desktop/ });
   vi.mocked(syncReview.conflicts).mockResolvedValue([]);
-  rerender(view(1));
+  await act(async () => signal.change());
   expect((await screen.findByRole("status")).textContent).toContain(
     "A newer change settled this while it was open",
   );
@@ -436,6 +573,40 @@ test("a review that a newer change settles while open says so and stays open", a
   // Nothing is left to put off.
   expect(screen.queryByRole("button", { name: "Later" })).toBeNull();
   expect(onClose).not.toHaveBeenCalled();
+});
+
+test("a late comparison leaves the settled review open without choices", async () => {
+  const signal = fakeChangeSignal();
+  const details = deferred<Conflict>();
+  vi.mocked(syncReview.conflict).mockReturnValueOnce(details.promise);
+  vi.mocked(syncReview.conflicts).mockResolvedValueOnce([
+    summary,
+    { ...summary, id: "guid-13" },
+  ]);
+  render(
+    <TestReads signal={signal}>
+      <ConflictReview conflict={summary} onClose={onClose} />
+    </TestReads>,
+  );
+  await screen.findByText("1 of 2");
+  vi.mocked(syncReview.conflicts).mockResolvedValue([]);
+  await act(async () => signal.change());
+  const settled = await screen.findByText(/A newer change settled this/);
+  await act(async () =>
+    details.resolve({
+      ...conflict,
+      fields: [
+        {
+          ...conflict.fields[1]!,
+          // This run used to exceed the argument limit during comparison.
+          local: "A" + "\n".repeat(140_000) + "L",
+          remote: "A\nR",
+        },
+      ],
+    }),
+  );
+  expect(screen.getByRole("status")).toBe(settled);
+  expect(screen.queryByRole("radio")).toBeNull();
 });
 
 test.each(["ticket", "document", "attachment_tags"] as const)(
@@ -570,3 +741,31 @@ test.each([
     );
   },
 );
+
+test("values that changed on one record leave the picks on another", async () => {
+  const other = { ...conflict, id: "guid-13", reference: "T-KQ13" };
+  vi.mocked(syncReview.conflicts).mockResolvedValue([
+    summary,
+    { ...summary, id: other.id, reference: other.reference },
+  ]);
+  vi.mocked(syncReview.conflict).mockImplementation(async ({ id }) =>
+    id === other.id ? other : conflict,
+  );
+  vi.mocked(syncReview.resolve).mockRejectedValueOnce(
+    new BridgeFailure("review_changed", "the values to review changed"),
+  );
+  open();
+  const done = { name: "Status from Studio desktop: Done" };
+  fireEvent.click(await screen.findByRole("radio", done));
+  fireEvent.click(await screen.findByRole("button", { name: "Next record" }));
+  await screen.findByText("2 of 2");
+  fireEvent.click(await screen.findByRole("radio", done));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "Previous record" }));
+
+  await screen.findByText("1 of 2");
+  expect(
+    (await screen.findByRole("radio", done)).getAttribute("aria-checked"),
+  ).toBe("true");
+});

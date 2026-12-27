@@ -9,10 +9,11 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { pdfDocument } from "@/test/pdf-document";
 import { AttachmentCard } from "./AttachmentCard";
 import { fitName } from "./file-name";
-import { openPdf } from "./pdf-document";
-import { fakePdf } from "@/test/fake-pdf";
+import { deferred } from "@/lib/workspace-reads/test-support";
+import { Visibility } from "@/lib/workspace-reads";
 import type { Attachment } from "@/lib/api/attachments";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -22,7 +23,13 @@ vi.mock("@tauri-apps/api/core", () => ({
     `http://attachment-media.localhost/${value}`,
 }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
-vi.mock("./pdf-document", () => ({ openPdf: vi.fn() }));
+const { getDocument } = vi.hoisted(() => ({ getDocument: vi.fn() }));
+vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
+  GlobalWorkerOptions: {},
+  VerbosityLevel: { ERRORS: 0 },
+  getDocument,
+}));
+
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
@@ -50,24 +57,39 @@ function info(file: Attachment, media_type: string | null = "image/png") {
   };
 }
 
-/** An IntersectionObserver the test drives: `arrive()` brings every card near. */
-function viewport() {
+/**
+ * An IntersectionObserver the test drives: `arrive()` brings every card near,
+ * `arrive(false)` takes it away, and `arrive(false, 0)` hides the page it is on.
+ * `margins` are the ones asked for, from the window and from what scrolls.
+ */
+function viewport({ scrollMargin = true } = {}) {
   const callbacks: Array<(entries: IntersectionObserverEntry[]) => void> = [];
-  vi.stubGlobal(
-    "IntersectionObserver",
-    class {
-      constructor(callback: (entries: IntersectionObserverEntry[]) => void) {
-        callbacks.push(callback);
-      }
-      observe() {}
-      disconnect() {}
-    },
-  );
-  return () =>
+  const margins: object[] = [];
+  class Observer {
+    constructor(
+      callback: (entries: IntersectionObserverEntry[]) => void,
+      asked: object,
+    ) {
+      callbacks.push(callback);
+      margins.push(asked);
+    }
+    observe() {}
+    disconnect() {}
+  }
+  if (scrollMargin)
+    Object.defineProperty(Observer.prototype, "scrollMargin", { value: "" });
+  vi.stubGlobal("IntersectionObserver", Observer);
+  const arrive = (isIntersecting = true, width = 240) =>
     act(() => {
       for (const callback of callbacks)
-        callback([{ isIntersecting: true } as IntersectionObserverEntry]);
+        callback([
+          {
+            isIntersecting,
+            boundingClientRect: new DOMRect(0, 0, width, width),
+          } as unknown as IntersectionObserverEntry,
+        ]);
     });
+  return Object.assign(arrive, { margins });
 }
 
 test("a card is a labeled tile with the app's type word and size, and one action", () => {
@@ -123,6 +145,34 @@ test("an authored label names the card and the file name moves to the tooltip", 
   expect(screen.getByRole("button", { name: "Run log" })).toBeTruthy();
 });
 
+test("a kept version names its file format beside the text excerpt", async () => {
+  const arrive = viewport();
+  const file = stored("kept-log", "build.log");
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "attachment_workspace_id"
+      ? "workspace"
+      : {
+          ...info(file, null),
+          status: "unsupported",
+          text_excerpt: { text: "Checks passed", truncated: false },
+        },
+  );
+  render(
+    <AttachmentCard
+      file={file}
+      label="Build results"
+      keptVersionLabel="Version 2"
+      showTextExcerpt
+      onOpen={() => {}}
+    />,
+  );
+  arrive();
+  await screen.findByText("Checks passed");
+  expect(
+    screen.getByRole("button", { name: "Build results" }).textContent,
+  ).toContain("Version 2 · Log · 4 KB");
+});
+
 test("a long name gives way in the middle and keeps its end", () => {
   expect(fitName("refund.png")).toEqual({ text: "refund.png", cut: false });
   const long = "PSP Refunds API v3 — partial captures (signed) 2026-11-25.pdf";
@@ -149,6 +199,21 @@ test("a still is asked for only once the card is near the viewport", async () =>
   expect(screen.queryByRole("presentation", { hidden: true })).toBeNull();
   expect(screen.getByRole("button").textContent).toContain("PNG");
 });
+
+/** A report's card brought near, with its frame drawn. */
+async function reportCard(id: string, arrive: () => void) {
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_html") return "<h1>Refunds</h1>";
+    return null;
+  });
+  const { container } = render(
+    <AttachmentCard file={stored(id, "report.html", 2048)} onOpen={() => {}} />,
+  );
+  arrive();
+  await waitFor(() => expect(container.querySelector("iframe")).toBeTruthy());
+  return container;
+}
 
 test("an HTML report's still is the sanitised report in a sandboxed frame, read only when near", async () => {
   const arrive = viewport();
@@ -184,6 +249,171 @@ test("an HTML report's still is the sanitised report in a sandboxed frame, read 
     "open_html_preview",
     expect.anything(),
   );
+});
+
+test("a report's frame goes once its card is far away, and returns with it", async () => {
+  const arrive = viewport();
+  const container = await reportCard("far-report", arrive);
+  // Far away is more than a screen from the window, and from its pane's edge.
+  expect(arrive.margins).toContainEqual({
+    rootMargin: "100% 0px",
+    scrollMargin: "100% 0px",
+  });
+  arrive(false);
+  expect(container.querySelector("iframe")).toBeNull();
+  arrive();
+  await waitFor(() => expect(container.querySelector("iframe")).toBeTruthy());
+});
+
+test("a report's frame stays on a zero-width layout tick while visible", async () => {
+  const arrive = viewport();
+  const container = await reportCard("hidden-report", arrive);
+  const frame = container.querySelector("iframe");
+  arrive(false, 0);
+  expect(container.querySelector("iframe")).toBe(frame);
+});
+
+test("leaving a ticket with 27 HTML reports drops every report iframe and scrolling drops far ones", async () => {
+  const observers = new Map<
+    Element,
+    (entries: IntersectionObserverEntry[]) => void
+  >();
+  class PerElementObserver {
+    private callback: (entries: IntersectionObserverEntry[]) => void;
+    private observed = new Set<Element>();
+    constructor(callback: (entries: IntersectionObserverEntry[]) => void) {
+      this.callback = callback;
+    }
+    observe(element: Element) {
+      this.observed.add(element);
+      observers.set(element, this.callback);
+    }
+    disconnect() {
+      for (const element of this.observed) observers.delete(element);
+      this.observed.clear();
+    }
+  }
+  Object.defineProperty(PerElementObserver.prototype, "scrollMargin", {
+    value: "",
+  });
+  vi.stubGlobal("IntersectionObserver", PerElementObserver);
+
+  let htmlReads = 0;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_html") {
+      htmlReads += 1;
+      return "<h1>Report</h1>";
+    }
+    return null;
+  });
+
+  const reports = Array.from({ length: 27 }, (_, index) =>
+    stored(`report-27-${index}`, `report-${index}.html`, 2048),
+  );
+  const view = (hidden: boolean) => (
+    <Visibility hidden={hidden}>
+      <div>
+        {reports.map((file) => (
+          <AttachmentCard key={file.id} file={file} onOpen={() => {}} />
+        ))}
+      </div>
+    </Visibility>
+  );
+  const { container, rerender } = render(view(false));
+  const cards = [...container.querySelectorAll(".file-card")];
+  expect(cards).toHaveLength(27);
+
+  const setNear = (indexes: number[], isIntersecting: boolean) =>
+    act(() => {
+      for (const index of indexes) {
+        const element = cards[index]!;
+        observers.get(element)?.([
+          {
+            target: element,
+            isIntersecting,
+            boundingClientRect: new DOMRect(0, 0, 240, 150),
+          } as unknown as IntersectionObserverEntry,
+        ]);
+      }
+    });
+
+  // Bring the first 6 cards into view.
+  setNear([0, 1, 2, 3, 4, 5], true);
+  await waitFor(() =>
+    expect(container.querySelectorAll("iframe")).toHaveLength(6),
+  );
+  const readsBeforeScroll = htmlReads;
+
+  // Scroll down: first 6 leave the viewport, next 6 enter.
+  setNear([0, 1, 2, 3, 4, 5], false);
+  setNear([6, 7, 8, 9, 10, 11], true);
+  await waitFor(() =>
+    expect(container.querySelectorAll("iframe")).toHaveLength(6),
+  );
+  const readsBeforeHide = htmlReads;
+  expect(readsBeforeHide).toBeGreaterThan(readsBeforeScroll);
+
+  // Leave the ticket (Visibility hidden): every iframe unmounts immediately.
+  rerender(view(true));
+  expect(container.querySelectorAll("iframe")).toHaveLength(0);
+
+  // Return to the ticket: the near 6 remount from kept state without re-reading HTML.
+  rerender(view(false));
+  await waitFor(() =>
+    expect(container.querySelectorAll("iframe")).toHaveLength(6),
+  );
+  expect(htmlReads).toBe(readsBeforeHide);
+});
+
+test("a report's frame stays where the engine can't tell far away from just out of its pane", async () => {
+  const arrive = viewport({ scrollMargin: false });
+  const container = await reportCard("kept-report", arrive);
+  arrive(false);
+  expect(container.querySelector("iframe")).toBeTruthy();
+});
+
+test("a grid report covers its preview frame as the track resizes", async () => {
+  const arrive = viewport();
+  let resizeTo: ((width: number, height: number) => void) | undefined;
+  const observe = vi.fn();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(
+        callback: (entries: Pick<ResizeObserverEntry, "contentRect">[]) => void,
+      ) {
+        resizeTo = (width, height) =>
+          callback([{ contentRect: new DOMRect(0, 0, width, height) }]);
+      }
+      observe = observe;
+      disconnect() {}
+    },
+  );
+  const file = stored("grid-report", "report.html");
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_html") return "<h1>Report</h1>";
+    return null;
+  });
+  const { container } = render(
+    <ul className="file-grid">
+      <li>
+        <AttachmentCard file={file} onOpen={() => {}} />
+      </li>
+    </ul>,
+  );
+  arrive();
+  await waitFor(() => expect(container.querySelector("iframe")).toBeTruthy());
+  const report = container.querySelector("iframe")!;
+
+  resizeTo?.(196, 122.5);
+  expect(report.style.transform).toBe("scale(0.153125)");
+  expect(observe).toHaveBeenCalledWith(report.parentElement);
+
+  resizeTo?.(224, 141);
+  expect(report.style.transform).toBe("scale(0.17625)");
+  expect(container.querySelector("iframe")).toBe(report);
 });
 
 test("a report that can't show, a failed read, a large report or a missing file keep the tile", async () => {
@@ -272,8 +502,7 @@ test("a PDF's still is its first page as paper, and the caption gains the page c
       ? "workspace"
       : new Uint8Array([37, 80, 68, 70]),
   );
-  const pdf = fakePdf(12);
-  vi.mocked(openPdf).mockResolvedValue(pdf.document);
+  const pdf = pdfDocument(getDocument, 12);
   vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue(
     "data:image/png;base64,AAAA",
   );
@@ -287,9 +516,9 @@ test("a PDF's still is its first page as paper, and the caption gains the page c
   expect(paper.hasAttribute("data-paper")).toBe(true);
   expect(screen.getByText("PDF · 12 pages · 1.1 MB")).toBeTruthy();
   // Only the first page is drawn, small, and the parsed file is let go.
-  expect(pdf.renders).toHaveLength(1);
-  expect(pdf.renders[0]![0]).toBe(0);
-  expect(pdf.renders[0]![1]).toBeCloseTo(240 / 612);
+  expect(pdf.getPage).toHaveBeenCalledExactlyOnceWith(1);
+  expect(pdf.draw).toHaveBeenCalledTimes(1);
+  expect(pdf.viewport).toHaveBeenLastCalledWith({ scale: 240 / 612 });
   expect(pdf.destroy).toHaveBeenCalled();
 });
 
@@ -302,7 +531,7 @@ test("a PDF that could not be read is tried again, and nothing is asked before a
     if (!here) throw new Error("not downloaded yet");
     return new Uint8Array([37, 80, 68, 70]);
   });
-  vi.mocked(openPdf).mockResolvedValue(fakePdf(2).document);
+  pdfDocument(getDocument, 2);
   vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue(
     "data:image/png;base64,AAAA",
   );
@@ -336,7 +565,11 @@ test("a PDF that can't render, is large or isn't here keeps the tile", async () 
       ? "workspace"
       : new Uint8Array([37, 80, 68, 70]),
   );
-  vi.mocked(openPdf).mockRejectedValue(new Error("password"));
+  const destroy = vi.fn().mockResolvedValue(undefined);
+  getDocument.mockImplementation(() => ({
+    promise: Promise.reject(new Error("corrupt PDF")),
+    destroy,
+  }));
   const { container } = render(
     <>
       <AttachmentCard file={stored("bad", "locked.pdf")} onOpen={() => {}} />
@@ -352,7 +585,7 @@ test("a PDF that can't render, is large or isn't here keeps the tile", async () 
     </>,
   );
   arrive();
-  await waitFor(() => expect(openPdf).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(destroy).toHaveBeenCalledTimes(1));
   await act(async () => {});
   expect(container.querySelector("img")).toBeNull();
   for (const id of ["big", "away"])
@@ -362,6 +595,80 @@ test("a PDF that can't render, is large or isn't here keeps the tile", async () 
     );
   expect(screen.getByText("PDF · 4 KB")).toBeTruthy();
   expect(screen.getAllByRole("button")).toHaveLength(3);
+});
+
+test("leaving a PDF card cancels its pending render and the next visit tries again", async () => {
+  const arrive = viewport();
+  const file = stored("pending-pdf", "pending.pdf");
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "attachment_workspace_id"
+      ? "workspace"
+      : new Uint8Array([37, 80, 68, 70]),
+  );
+  const pending = deferred<void>();
+  const first = pdfDocument(getDocument, 12, pending.promise);
+  const png = vi
+    .spyOn(HTMLCanvasElement.prototype, "toDataURL")
+    .mockReturnValue("data:image/png;base64,AAAA");
+  const card = <AttachmentCard file={file} onOpen={() => {}} />;
+  const { unmount } = render(card);
+  arrive();
+  await waitFor(() => expect(first.draw).toHaveBeenCalledTimes(1));
+  unmount();
+  try {
+    await waitFor(() => expect(first.cancel).toHaveBeenCalledTimes(1));
+    expect(first.destroy).toHaveBeenCalledTimes(1);
+    await act(async () => pending.resolve());
+    expect(png).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalledWith(
+      "record_attachment_pdf_pages",
+      expect.anything(),
+    );
+
+    const revisit = pdfDocument(getDocument, 12);
+    render(card);
+    arrive();
+    expect(await screen.findByText("PDF · 12 pages · 4 KB")).toBeTruthy();
+    expect(revisit.draw).toHaveBeenCalledTimes(1);
+  } finally {
+    pending.resolve();
+    png.mockRestore();
+  }
+});
+
+test("revisiting a PDF reuses its thumbnail until the payload is replaced", async () => {
+  const arrive = viewport();
+  const file = stored("pdf-cache", "report.pdf");
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "attachment_workspace_id"
+      ? "workspace"
+      : new Uint8Array([37, 80, 68, 70]),
+  );
+  const original = pdfDocument(getDocument, 25);
+  vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue(
+    "data:image/png;base64,AAAA",
+  );
+  const card = <AttachmentCard file={file} onOpen={() => {}} />;
+  const first = render(card);
+  arrive();
+  expect(await screen.findByText("PDF · 25 pages · 4 KB")).toBeTruthy();
+  first.unmount();
+
+  const replacement = pdfDocument(getDocument, 1);
+  const revisit = render(card);
+  arrive();
+  expect(await screen.findByText("PDF · 25 pages · 4 KB")).toBeTruthy();
+  expect(original.getPage).toHaveBeenCalledExactlyOnceWith(1);
+  expect(replacement.getPage).not.toHaveBeenCalled();
+
+  revisit.rerender(
+    <AttachmentCard
+      file={{ ...file, locator: "pdf-cache/replacement/report.pdf" }}
+      onOpen={() => {}}
+    />,
+  );
+  expect(await screen.findByText("PDF · 1 page · 4 KB")).toBeTruthy();
+  expect(replacement.getPage).toHaveBeenCalledExactlyOnceWith(1);
 });
 
 test("cards that left before their turn do not hold up the one still waiting behind them", async () => {
@@ -424,6 +731,35 @@ test("a picture card asks for its file's facts once, not once for the still and 
     vi.mocked(invoke).mock.calls.filter(([command]) => command === name);
   expect(asked("attachment_preview")).toHaveLength(1);
   expect(asked("attachment_workspace_id")).toHaveLength(1);
+});
+
+test("a confirmed Missing caption survives a stale storage read until availability changes", async () => {
+  const arrive = viewport();
+  const file = stored("missing", "missing.txt");
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    return { ...info(file, null), status: "missing" };
+  });
+  const card = (current: boolean, state: "downloaded" | "not_downloaded") => (
+    <AttachmentCard
+      file={file}
+      storage={{ id: file.id, state, progress: null }}
+      storageCurrent={current}
+      onOpen={() => {}}
+    />
+  );
+  const view = render(card(true, "downloaded"));
+  arrive();
+  await screen.findByText("Missing · 4 KB");
+  vi.mocked(invoke).mockClear();
+
+  view.rerender(card(false, "downloaded"));
+  expect(screen.getByText("Missing · 4 KB")).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalled();
+
+  view.rerender(card(true, "not_downloaded"));
+  expect(screen.getByText("Not downloaded · 4 KB")).toBeTruthy();
+  expect(screen.queryByText("Missing · 4 KB")).toBeNull();
 });
 
 test("a loaded still goes away while the file is not in this computer's storage, and returns with it", async () => {
