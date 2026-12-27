@@ -1352,12 +1352,63 @@ impl Workspace {
             }
         }
         engine.check_refresh_canceled()?;
-        let report = self.in_write_scope(|workspace| {
+        // Each batch belongs to a single provider. Drop the whole batch if its
+        // approval changed, including failures, coverage and retry deadlines.
+        // Acquire the approval gate after all connector work and before SQLite.
+        let approvals = engine.lock_extension_approvals_for(
+            gathered
+                .iter()
+                .flat_map(|(_, batch)| batch.configurations.keys().map(String::as_str)),
+        );
+        let mut approval_failures = Vec::new();
+        let mut connections = Vec::new();
+        gathered.retain(|(source, batch)| {
+            let connection_id = source.map(|source| source.saved.id.as_str());
+            let accepted = batch.configurations.keys().all(|provider| {
+                let mut discard = |error: &SourceError| {
+                    if matches!(error, SourceError::NotSent(_)) {
+                        tracing::info!(
+                            source_id = connection_id.unwrap_or(provider),
+                            error_kind = error.code(),
+                            reason = %error,
+                            "discarded refresh from a retired extension"
+                        );
+                    } else {
+                        approval_failures.push(RefreshFailure {
+                            provider: provider.clone(),
+                            connection_id: connection_id.map(str::to_owned),
+                            reference: None,
+                            scope: FailureScope::Source,
+                            code: error.code().to_owned(),
+                            message: format!(
+                                "Could not confirm the source extension’s approval. Retry the refresh or check Settings › Ticket sources. {error}"
+                            ),
+                            retry_after_secs: None,
+                        });
+                        // Use the coordinator's failure backoff without recording a
+                        // source attempt, last success or warnings in the Workspace.
+                        connections.extend(connection_id.map(str::to_owned));
+                    }
+                    false
+                };
+                match &approvals {
+                    Ok(guard) => guard.check(provider).map_or_else(|error| discard(&error), |()| true),
+                    Err(error) if engine.requires_extension_approval(provider) => discard(error),
+                    Err(_) => true,
+                }
+            });
+            if accepted {
+                connections.extend(connection_id.map(str::to_owned));
+            }
+            accepted
+        });
+        engine.check_refresh_canceled()?;
+        self.in_write_scope(|workspace| {
             let mut report = RefreshReport {
                 imported: Vec::new(),
                 updated: Vec::new(),
                 unchanged: 0,
-                failures: Vec::new(),
+                failures: approval_failures,
                 refreshed_at: started.clone(),
             };
             let mut recorded = HashSet::new();
@@ -1381,11 +1432,10 @@ impl Workspace {
                 record_attempt_seq(&workspace.connection, &ticket_id, attempt.seq)?;
             }
             engine.check_refresh_canceled()?;
-            Ok(report)
-        })?;
-        Ok(RefreshRun {
-            report,
-            connections: jobs.iter().map(|source| source.saved.id.clone()).collect(),
+            Ok(RefreshRun {
+                report,
+                connections,
+            })
         })
     }
 }

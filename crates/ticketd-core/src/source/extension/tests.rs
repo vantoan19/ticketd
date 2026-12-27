@@ -1366,3 +1366,5 @@ fn a_development_link_is_never_stopped_and_has_no_origin() {
     assert!(!states[0].stopped);
     assert_eq!(states[0].extension.origin, None);
 }
+
+mod refresh_approvals;
