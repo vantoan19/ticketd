@@ -1,5 +1,5 @@
 import { Channel } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { emitTo, listen } from "@tauri-apps/api/event";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { z } from "zod";
 import { BridgeFailure, invoke, structured, toFailure } from "./bridge-failure";
@@ -354,10 +354,20 @@ export async function onSourceExtensionShutdownUnconfirmed(
   handler: (details: string) => void,
 ): Promise<() => void> {
   if (!("__TAURI_INTERNALS__" in window)) return () => {};
-  return listen<unknown>("source-extension-shutdown-unconfirmed", (event) => {
-    if (typeof event.payload === "string" && event.payload.trim())
-      handler(event.payload);
-  });
+  const unlisten = await listen<unknown>(
+    "source-extension-shutdown-unconfirmed",
+    (event) => {
+      if (typeof event.payload === "string" && event.payload.trim())
+        handler(event.payload);
+    },
+  );
+  try {
+    await emitTo({ kind: "App" }, "source-extension-shutdown-listening");
+    return unlisten;
+  } catch (error) {
+    unlisten();
+    throw error;
+  }
 }
 
 /** How a source is doing, as the core decides it. Clients only word it. */

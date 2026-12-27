@@ -788,22 +788,72 @@ pub(super) fn publish_source_refresh_activity(
     });
 }
 
+const SOURCE_SHUTDOWN_EVENT: &str = "source-extension-shutdown-unconfirmed";
+const SOURCE_SHUTDOWN_LISTENING: &str = "source-extension-shutdown-listening";
+
 pub(super) fn publish_source_shutdown_notices(app: tauri::AppHandle, sources: SourceRegistry) {
+    use tauri::Listener;
+
+    let (ready, mut subscriptions) = tokio::sync::watch::channel(());
+    app.listen(SOURCE_SHUTDOWN_LISTENING, move |_| {
+        let _ = ready.send(());
+    });
     tauri::async_runtime::spawn(async move {
-        while let Some(notices) = sources.next_shutdown_notices().await {
-            for notice in notices {
-                emit_source_shutdown_notice(&app, notice);
+        let mut publisher = SourceShutdownNotices::new(app);
+        loop {
+            tokio::select! {
+                ready = subscriptions.changed() => {
+                    if ready.is_err() {
+                        break;
+                    }
+                    publisher.replay();
+                }
+                notices = sources.next_shutdown_notices() => {
+                    let Some(notices) = notices else { break };
+                    for notice in notices {
+                        publisher.record(notice);
+                    }
+                }
             }
         }
     });
 }
 
-fn emit_source_shutdown_notice<R: tauri::Runtime>(app: &tauri::AppHandle<R>, notice: SourceError) {
-    use tauri::Emitter;
-    let _ = app.emit(
-        "source-extension-shutdown-unconfirmed",
-        notice.message_for(ticketd_core::source::Surface::Desktop),
-    );
+struct SourceShutdownNotices<R: tauri::Runtime> {
+    app: tauri::AppHandle<R>,
+    messages: Vec<String>,
+    listening: bool,
+}
+
+impl<R: tauri::Runtime> SourceShutdownNotices<R> {
+    fn new(app: tauri::AppHandle<R>) -> Self {
+        Self {
+            app,
+            messages: Vec::new(),
+            listening: false,
+        }
+    }
+
+    fn record(&mut self, notice: SourceError) {
+        use tauri::Emitter;
+
+        let message = notice.message_for(ticketd_core::source::Surface::Desktop);
+        if self.listening {
+            let _ = self.app.emit(SOURCE_SHUTDOWN_EVENT, &message);
+        }
+        self.messages.push(message);
+    }
+
+    fn replay(&mut self) {
+        use tauri::Emitter;
+
+        // The Host reports each approval once. Keep its notices for the first
+        // listener and any later WebView subscription within this app session.
+        self.listening = true;
+        for message in &self.messages {
+            let _ = self.app.emit(SOURCE_SHUTDOWN_EVENT, message);
+        }
+    }
 }
 
 /// Starts the periodic refresh while the desktop runs. It wakes every few seconds only
@@ -938,28 +988,39 @@ mod tests {
     }
 
     #[test]
-    fn a_host_shutdown_notice_crosses_the_bridge_as_a_string() {
+    fn shutdown_notices_reach_the_bridge_before_and_after_subscribing() {
         use tauri::Listener;
 
         let app = tauri::test::mock_builder()
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .expect("mock app");
+        let mut publisher = SourceShutdownNotices::new(app.handle().clone());
+        let notice = |message: &str| SourceError::ExtensionLifecycle {
+            failure: ExtensionLifecycleFailure::ShutdownUnconfirmed,
+            message: message.into(),
+            source: None,
+        };
+        publisher.record(notice("host could not confirm the first shutdown"));
+
         let (sent, received) = std::sync::mpsc::channel();
-        app.listen("source-extension-shutdown-unconfirmed", move |event| {
+        app.listen(SOURCE_SHUTDOWN_EVENT, move |event| {
             sent.send(event.payload().to_owned())
                 .expect("listener is active");
         });
-        emit_source_shutdown_notice(
-            app.handle(),
-            SourceError::ExtensionLifecycle {
-                failure: ExtensionLifecycleFailure::ShutdownUnconfirmed,
-                message: "host could not confirm shutdown".into(),
-                source: None,
-            },
+        publisher.replay();
+        assert_eq!(
+            received.try_recv().expect("early shutdown event"),
+            r#""host could not confirm the first shutdown""#,
+        );
+
+        publisher.record(notice("host could not confirm the second shutdown"));
+        assert_eq!(
+            received.try_recv().expect("live shutdown event"),
+            r#""host could not confirm the second shutdown""#,
         );
         assert_eq!(
-            received.try_recv().expect("shutdown event"),
-            r#""host could not confirm shutdown""#,
+            received.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
         );
     }
 }
