@@ -4008,8 +4008,8 @@ ticket_tag_appearance: name color description icon
 attachment_tags: tags group_values
 project: name
 document: title created_at tags origin_activity trashed kept pinned
-board: name created_at trashed
-note: board x y width color created_at withdrawn author tickets documents
+board: name created_at trashed trashed_at
+note: board x y width color created_at withdrawn author tickets documents trashed_at
 plan: name archived spec documents
 ticket: ref title status project plan parent blocked_by blocked_since blocked_by_removed parent_removed related discovered duplicate_of duplicate_restore tags documents attachments trashed following reminder source_provider source_external_id source_locator source_display source_url source_origin source_linked_at source_authority source_authority_changed_at source_state source_closure_reason source_updated_at
 automation_agent: name harness model turn_limit time_limit_minutes read_files edit_files run_commands any_command allowed_commands use_web trashed

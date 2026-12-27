@@ -22,6 +22,7 @@ fn add(workspace: &mut Workspace, board: &str, body: &str) -> Note {
             NewNote {
                 body: body.into(),
                 place,
+                from: None,
             },
         )
         .unwrap()
