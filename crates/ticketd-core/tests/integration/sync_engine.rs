@@ -4598,7 +4598,8 @@ fn mid_batch_upload_error_commits_sibling_successes() {
     let mut devices = devices();
     let before = devices.versions().len();
     let mut ids = Vec::new();
-    for i in 0..6 {
+    // More than one batch, so some have not started when the third one fails.
+    for i in 0..18 {
         ids.push(
             devices.workspaces[0]
                 .create_ticket(&format!("Sibling {i}"))
@@ -4624,10 +4625,10 @@ fn mid_batch_upload_error_commits_sibling_successes() {
         .map(|dirty| dirty.id)
         .collect();
     assert!(waiting.contains(&ids[2]), "{waiting:?}");
-    assert_eq!(devices.versions().len() - before + waiting.len(), 6);
+    assert_eq!(devices.versions().len() - before + waiting.len(), 18);
 
     assert_eq!(devices.sync(0).pending, 0);
-    assert_eq!(devices.versions().len() - before, 6);
+    assert_eq!(devices.versions().len() - before, 18);
 }
 
 #[test]

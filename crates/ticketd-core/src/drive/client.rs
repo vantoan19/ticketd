@@ -428,11 +428,11 @@ impl<'a> DriveClient<'a> {
                 _ => return Ok(response),
             };
             // A server may ask for any wait; a long one is the caller's to schedule.
-            if attempt == MAX_RETRIES || retry_after.is_some_and(|wait| wait > MAX_RETRY_AFTER) {
+            if retry_after.is_some_and(|wait| wait > MAX_RETRY_AFTER) {
                 return Ok(response);
             }
-            let wait = backoff(attempt, retry_after);
-            let pause = if is_rate_limit {
+            let mut wait = backoff(attempt, retry_after);
+            if is_rate_limit {
                 let now = (self.now)();
                 let mut until = self
                     .rate_limit_until
@@ -440,11 +440,13 @@ impl<'a> DriveClient<'a> {
                     .unwrap_or_else(PoisonError::into_inner);
                 let longest = until.map_or(now + wait, |until| until.max(now + wait));
                 *until = Some(longest);
-                longest.saturating_duration_since(now)
-            } else {
-                wait
-            };
-            (self.pause)(pause);
+                wait = longest.saturating_duration_since(now);
+            }
+            // Only after the wait is recorded: it also counts for the other threads.
+            if attempt == MAX_RETRIES {
+                return Ok(response);
+            }
+            (self.pause)(wait);
             attempt += 1;
         }
     }

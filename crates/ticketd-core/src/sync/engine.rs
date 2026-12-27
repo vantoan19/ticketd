@@ -1753,6 +1753,10 @@ fn winning_layout(
     Ok(record.filter(|record| record.kind == SyncKind::TicketTagLayout && record.id == key.id))
 }
 
+fn is_layout_file(kind: SyncKind, id: &str) -> bool {
+    kind == SyncKind::TicketTagLayout && id == ticket_tags::LAYOUT_ID
+}
+
 /// When a changed record goes up: one stage after the other, in this order.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum UploadStage {
@@ -1761,7 +1765,8 @@ enum UploadStage {
     TagAppearance,
     /// Several at once: none of these has to be in the storage before another.
     Records,
-    /// One at a time, each after the Files it names.
+    /// One at a time, each after the Files it names. Last of the records, so that a
+    /// File that cannot be stored holds none of them back.
     Artifacts,
     /// After the changed Documents, which this setting can name.
     Instructions,
@@ -2075,8 +2080,7 @@ impl Workspace {
             if held.contains(&file.key) {
                 continue;
             }
-            let is_layout =
-                kind == SyncKind::TicketTagLayout && file.key.id == ticket_tags::LAYOUT_ID;
+            let is_layout = is_layout_file(kind, &file.key.id);
             let mut download = needs_download(&self.connection, kind, &file)?;
             if download == Download::Held && !pending.is_empty() {
                 // The record that holds it may be about to change in this batch.
@@ -2160,8 +2164,7 @@ impl Workspace {
             let Some(bytes) = bytes? else {
                 continue;
             };
-            let is_layout =
-                kind == SyncKind::TicketTagLayout && file.key.id == ticket_tags::LAYOUT_ID;
+            let is_layout = is_layout_file(kind, &file.key.id);
             let text = String::from_utf8(bytes);
             let mut collision = None;
             let merged = match &text {
