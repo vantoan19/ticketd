@@ -267,6 +267,7 @@ export function SettingsView({
       />
       {selected === "ticket-sources" && (
         <SourcesPage
+          active={chosen === "ticket-sources"}
           onOpen={(pageId) => onSelect?.(pageId)}
           onChanged={onSourcesChanged}
           {...(projectSourceSetup &&
