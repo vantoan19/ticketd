@@ -14,6 +14,7 @@ import { StatusLineRegion } from "@/components/ui/status-line";
 import type { Project, Ticket } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
 import { TestOpenTicket } from "./open-ticket/testing";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { TicketContextLine } from "./TicketContextLine";
 import type { LinkedWorkState } from "./useLinkedWork";
 
@@ -283,4 +284,56 @@ test("rail properties cap visible tags at 4 and open a portal 2-column tags popo
   for (const tag of tags) {
     expect(within(popover).getByText(tag)).toBeTruthy();
   }
+});
+
+test("the Agent row shows an assigned Agent, and an unassigned ticket offers it under +", async () => {
+  const line = (ticket: Ticket) => (
+    <TestReads>
+      <TestOpenTicket ticket={ticket}>
+        <StatusLineRegion>
+          <TicketContextLine
+            rail
+            projects={projects}
+            plans={plans}
+            work={makeWork(ticket)}
+            select={vi.fn()}
+            onOpenSubtickets={vi.fn()}
+          />
+        </StatusLineRegion>
+      </TestOpenTicket>
+    </TestReads>
+  );
+  const shown = render(
+    line(
+      makeTicket({
+        assigned_agent: {
+          id: "folio",
+          name: "Folio",
+          handle: "folio",
+          avatar: "",
+          available: false,
+        },
+      }),
+    ),
+  );
+  expect(
+    screen.getByRole("button", { name: "Agent: Folio, unavailable" })
+      .textContent,
+  ).toBe("Folio · Unavailable");
+  shown.unmount();
+
+  render(line(makeTicket()));
+  expect(screen.queryByRole("button", { name: /^Agent:/ })).toBeNull();
+  fireEvent.keyDown(screen.getByRole("button", { name: "Add property" }), {
+    key: "Enter",
+  });
+  await act(async () => {});
+  vi.useFakeTimers();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Agent" }));
+  await act(async () => {
+    await vi.runAllTimersAsync();
+  });
+  vi.useRealTimers();
+  expect(screen.getByRole("button", { name: "Agent: Empty" })).toBeTruthy();
+  expect(screen.getByRole("dialog", { name: "Agent" })).toBeTruthy();
 });

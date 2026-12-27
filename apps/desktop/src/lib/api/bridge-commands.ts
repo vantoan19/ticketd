@@ -378,6 +378,7 @@ export type BridgeCommand =
   | "preview_github_repository"
   | "preview_publication"
   | "preview_ticket_tag_move"
+  | "project_agents"
   | "project_icon"
   | "project_instructions"
   | "project_instructions_summaries"

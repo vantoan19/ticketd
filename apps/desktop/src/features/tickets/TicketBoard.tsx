@@ -89,6 +89,8 @@ import {
   type RecordClickOptions,
 } from "@/features/tabs/record-tab-navigation";
 import { StatusIcon } from "./StatusIcon";
+import { AssignedFace } from "./AgentPicker";
+import { assignedName } from "./agent-picking";
 import { SourcePill } from "./TicketList";
 import { PullRequestAttentionFlag } from "./PullRequestAttentionFlag";
 import {
@@ -1629,6 +1631,30 @@ const BoardCard = memo(function BoardCard({
               disclosure={copy ? "none" : "focus"}
             />
           </span>
+        )}
+        {ticket.assigned_agent && (
+          <Tooltip
+            content={
+              ticket.assigned_agent.available
+                ? assignedName(ticket.assigned_agent)
+                : `${assignedName(ticket.assigned_agent)} is unavailable`
+            }
+          >
+            <span
+              className="board-card-agent"
+              // The face lies over the card, so a click on it is a click on the card.
+              onClick={(event) =>
+                event.currentTarget.parentElement
+                  ?.querySelector("button")
+                  ?.click()
+              }
+            >
+              <AssignedFace agent={ticket.assigned_agent} size={20} />
+              <span className="sr-only">
+                {assignedName(ticket.assigned_agent)}
+              </span>
+            </span>
+          </Tooltip>
         )}
         {footerTags.length > 0 && (
           <span className="board-card-tags" data-multi={manyTags || undefined}>
