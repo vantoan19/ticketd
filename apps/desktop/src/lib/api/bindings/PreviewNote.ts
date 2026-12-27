@@ -11,4 +11,4 @@ text: string,
 /**
  * The first picture's link.
  */
-picture: string | null, };
+picture: string | null, group: string | null, connects: Array<string>, };

@@ -15,4 +15,8 @@ width?: number | null,
 /**
  * A tag tint's name; empty takes the color off.
  */
-color?: string | null, };
+color?: string | null,
+/**
+ * A group of its board to be in; empty takes it out.
+ */
+group?: string | null, };

@@ -15,6 +15,7 @@ fn add(workspace: &mut Workspace, board: &str, body: &str, x: i64, y: i64) -> No
     let note = NewNote {
         body: body.into(),
         place: Place::At { x, y },
+        from: None,
     };
     workspace.add_note(board, note).unwrap()
 }
@@ -287,6 +288,7 @@ fn a_new_note_keeps_clear_of_a_group() {
                 after: None,
                 view_width: Some(400),
             },
+            from: None,
         };
         workspace.add_note(&board, note).unwrap()
     };
@@ -299,6 +301,7 @@ fn a_new_note_keeps_clear_of_a_group() {
             after: None,
             view_width: Some(400),
         },
+        from: None,
     };
     assert!(workspace.add_note(&board, note).unwrap().y > 172);
 }
