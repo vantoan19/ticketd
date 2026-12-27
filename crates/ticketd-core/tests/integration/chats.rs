@@ -5691,6 +5691,7 @@ fn sub_agent_ticket_links_isolate_accumulate_suppress_and_survive_backup_and_exp
         sa_links.get("sa-1").unwrap(),
         &vec![
             SubAgentLinkedTicket {
+                project_status: None,
                 id: t_created_in_plan.id.clone(),
                 reference: t_created_in_plan.reference.clone(),
                 title: "Sub-agent Plan member".into(),
@@ -5698,6 +5699,7 @@ fn sub_agent_ticket_links_isolate_accumulate_suppress_and_survive_backup_and_exp
                 trashed: false,
             },
             SubAgentLinkedTicket {
+                project_status: None,
                 id: t_non_status.id.clone(),
                 reference: t_non_status.reference.clone(),
                 title: "Edited by sub-agent".into(),
@@ -5705,6 +5707,7 @@ fn sub_agent_ticket_links_isolate_accumulate_suppress_and_survive_backup_and_exp
                 trashed: false,
             },
             SubAgentLinkedTicket {
+                project_status: None,
                 id: t_evidence.id.clone(),
                 reference: t_evidence.reference.clone(),
                 title: "Evidence ticket".into(),

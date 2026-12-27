@@ -95,7 +95,8 @@ impl Workspace {
                         BatchOperation::Change { ticket, change } => {
                             let reference = ticket_change::resolve(&names, &ticket)?;
                             let has_activities = !change.activities.is_empty();
-                            let has_status_flag = change.patch.status.is_some();
+                            let has_status_flag = change.patch.status.is_some()
+                                || change.patch.project_status.is_some();
                             let (updated, delta) = ticket_change::apply(
                                 scope, &reference, *change, &names, &deadline,
                             )?;

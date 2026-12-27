@@ -150,6 +150,15 @@ pub(crate) fn short_folder(path: &Path) -> Option<String> {
     label(path.file_name()?.to_str()?)
 }
 
+/// Whether this connection is a command line's.
+pub(crate) fn from_command_line(connection: &Connection) -> Result<bool, Error> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'origin_command_line')",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
 pub(crate) fn now(connection: &Connection) -> Result<String, Error> {
     Ok(connection.query_row(&format!("SELECT {NOW}"), [], |row| row.get(0))?)
 }

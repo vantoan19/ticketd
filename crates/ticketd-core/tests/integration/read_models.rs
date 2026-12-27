@@ -55,6 +55,7 @@ fn attention_the_old_way(workspace: &Workspace) -> InboxAttention {
     let reviews: Vec<ReviewState> = reviewed
         .into_iter()
         .map(|reference| ReviewState {
+            project_status: None,
             status: workspace.show_ticket(&reference).unwrap().status,
             status_history_number: None,
             current_review_entry_id: None,
@@ -1136,6 +1137,7 @@ fn a_ticket_row_says_what_the_full_ticket_says_without_its_body() {
                     // The seeded Workspace has no source, so no row names one.
                     assert!(ticket.source.is_none());
                     TicketRow {
+                        project_status: None,
                         local_number: ticket.local_number.unwrap(),
                         tags: ticket.tags,
                         latest_update,

@@ -54,7 +54,7 @@ impl Workspace {
                     home_ctes()
                 ),
                 "SELECT f.id AS attachment_id, h.ticket_id, h.document_id, h.reference, h.title,
-                        h.status, h.plan_id, h.plan_name, h.plan_archived, h.spec
+                        h.status, h.project_status, h.plan_id, h.plan_name, h.plan_archived, h.spec
                  FROM attachment_ids f LEFT JOIN attachment_homes h ON h.attachment_id = f.id",
                 "date(a.added_at, 'localtime')",
             ),

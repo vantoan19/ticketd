@@ -199,3 +199,61 @@ fn chat_link_and_unlink_require_exactly_one_non_blank_target_with_exit_2() {
     }
     assert!(!workspace.exists());
 }
+
+#[test]
+fn a_project_status_is_managed_and_taken_by_name_from_the_command_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("w.sqlite3");
+    let json = |args: &[&str]| -> serde_json::Value {
+        let output = run(&workspace, args, "");
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let folder = dir.path().to_str().unwrap();
+    let project = json(&["project", "create", "Press kit", folder])["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let p = project.as_str();
+    json(&[
+        "project",
+        "status",
+        "add",
+        p,
+        "Drafting",
+        "--kind",
+        "in-progress",
+    ]);
+    json(&[
+        "project",
+        "status",
+        "edit",
+        p,
+        "Drafting",
+        "--color",
+        "teal",
+        "--default",
+    ]);
+    let listed = json(&[
+        "project", "status", "move", p, "Drafting", "--before", "Todo",
+    ]);
+    assert_eq!(listed["statuses"][0]["name"], "Drafting");
+    assert_eq!(listed["statuses"][0]["default"], true);
+    assert_eq!(json(&["project", "statuses", p]), listed);
+
+    let reference = json(&["create", "Film the reel", "--project", p])["reference"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let changed = json(&["change", &reference, "--status", "drafting"]);
+    assert_eq!(changed["status"], "In progress");
+    assert_eq!(changed["project_status"]["name"], "Drafting");
+
+    let output = run(&workspace, &["change", &reference, "--status", "nope"], "");
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("choose one of: Drafting, Todo, In progress"),
+        "{}",
+        stderr(&output)
+    );
+}

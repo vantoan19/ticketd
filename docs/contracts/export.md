@@ -116,10 +116,20 @@ Managed file history is included in `attachment_revisions`. Entries carry the st
 Saved Artifacts are in `artifacts`, `artifact_versions` and `artifact_members`; `artifacts.archived` marks the ones set aside, `artifact_versions.note` holds each version's change note, and `artifact_favorites` lists the person's favorites. Each member names the File and the revision, immutable payload ID, filename, size and SHA-256 that its version opens. `origin` columns hold the JSON origin of the Artifact or version.
 
 The root object has integer `format_version` 3 and arrays named `projects`,
-`project_checkouts`, `plans`, `plan_documents`, `ticket_documents`, `tickets`, `documents`, `workspace_instructions`, `document_opens`, `document_pins`, `document_tags`, `entities`, `context_mentions`, `numeric_mentions`, `activity_mentions`, `activities`, `evidence`, `ticket_history`, `record_origins`,
+`project_statuses`, `project_checkouts`, `plans`, `plan_documents`, `ticket_documents`, `tickets`, `documents`, `workspace_instructions`, `document_opens`, `document_pins`, `document_tags`, `entities`, `context_mentions`, `numeric_mentions`, `activity_mentions`, `activities`, `evidence`, `ticket_history`, `record_origins`,
 `ticket_follows`, `inbox_entries`, `tags`, `ticket_tags`, `dependencies`,
 `duplicate_tickets`, `ticket_parents`, `external_identities`, `external_ownership`, `source_sync`, `external_duplicate_targets`, `source_conversation`, `source_status`, `publication_attempts`, `discussions`, `discussion_entries`, `discussion_outcomes`, and the attachment, reminder, relationship, Chat and Automation arrays described below. Each array contains objects
-with the corresponding record fields. IDs are strings; `ticket_id`, `project_id`,
+with the corresponding record fields.
+
+`project_statuses` holds the statuses Projects own: `id`, `project_id`, `name`,
+`kind`, `color`, `position`, `is_default` and `trashed` (1 for a deleted status,
+kept so that history can name it). A ticket's `project_status_id` names one of
+them, of the kind in its `status`; null shows the default status of that kind.
+A `ticket_history` status row's `from_status_id` and `to_status_id` are the
+statuses it moved between, or null for built-in ones. A move within a kind has
+equal `from_value` and `to_value`.
+
+IDs are strings; `ticket_id`, `project_id`,
 `plan_id`, `child_id`, `parent_id`, `blocker_id`, and `dependent_id` refer to
 IDs in the relevant array. `ticket_tags.tag_name` refers to `tags.name`.
 

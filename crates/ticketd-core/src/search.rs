@@ -117,6 +117,8 @@ pub struct TicketMetadata {
     pub reference: String,
     pub title: String,
     pub status: Status,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<crate::ProjectStatusRef>,
     pub trashed: bool,
     pub project_id: Option<String>,
     pub plan_id: Option<String>,
@@ -148,6 +150,9 @@ pub struct TicketRow {
     pub reference: String,
     pub title: String,
     pub status: Status,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<crate::ProjectStatusRef>,
     pub trashed: bool,
     pub project_id: Option<String>,
     pub plan_id: Option<String>,
@@ -177,12 +182,19 @@ pub struct ActiveTicket {
     pub reference: String,
     pub title: String,
     pub status: Status,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<crate::ProjectStatusRef>,
     pub project_id: Option<String>,
     /// Last content or organization change; unknown for legacy tickets with no dated records.
     pub updated_at: Option<String>,
 }
 
-const ACTIVE_COLUMNS: &str = "id, reference, title, status, project_id, updated_at";
+fn active_columns() -> String {
+    format!(
+        "id, reference, title, status, project_id, updated_at, {} AS project_status",
+        crate::statuses::ref_sql("tickets")
+    )
+}
 
 pub(crate) fn active_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ActiveTicket> {
     Ok(ActiveTicket {
@@ -198,6 +210,7 @@ pub(crate) fn active_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Activ
         })?,
         project_id: row.get(4)?,
         updated_at: row.get(5)?,
+        project_status: row.get("project_status")?,
     })
 }
 
@@ -213,10 +226,11 @@ pub(crate) fn suggestion_candidates(
     // The first `count` in that order are among the first `count` of the Project and the
     // first `count` of all: at most as many of all's first come from the Project as it
     // has. Each reads the trashed and status index in order and stops.
+    let columns = active_columns();
     let first = |status: &str, count: &str| {
         let changed_last = |project: &str| {
             format!(
-                "SELECT * FROM (SELECT {ACTIVE_COLUMNS}, number FROM tickets WHERE trashed = 0 AND status = {status}{project}
+                "SELECT * FROM (SELECT {columns}, number FROM tickets WHERE trashed = 0 AND status = {status}{project}
                    ORDER BY updated_at DESC, number DESC LIMIT {count})"
             )
         };
@@ -227,7 +241,7 @@ pub(crate) fn suggestion_candidates(
         )
     };
     let mut statement = connection.prepare_cached(&format!(
-        "{} UNION {} UNION SELECT {ACTIVE_COLUMNS}, number FROM tickets WHERE trashed = 0 AND reference IN (SELECT value FROM json_each(?6))
+        "{} UNION {} UNION SELECT {columns}, number FROM tickets WHERE trashed = 0 AND reference IN (SELECT value FROM json_each(?6))
          ORDER BY number DESC",
         first("?2", "?3"),
         first("?4", "?5"),
@@ -528,7 +542,8 @@ impl Workspace {
     /// most recent first.
     pub fn active_tickets(&self, limit: usize) -> Result<Vec<ActiveTicket>, Error> {
         let mut statement = self.connection.prepare_cached(&format!(
-            "SELECT {ACTIVE_COLUMNS} FROM tickets WHERE trashed = 0 ORDER BY updated_at DESC, number DESC LIMIT ?1"
+            "SELECT {} FROM tickets WHERE trashed = 0 ORDER BY updated_at DESC, number DESC LIMIT ?1",
+            active_columns()
         ))?;
         Ok(statement
             .query_map([i64::try_from(limit).unwrap_or(i64::MAX)], active_from_row)?
@@ -556,8 +571,9 @@ impl Workspace {
             let (conditions, mut values) = self.filter_conditions(filter)?;
             let trashed = trashed_column(filter.order);
             let mut sql = format!(
-                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number FROM tickets t WHERE {trashed} = 0{conditions}",
-                crate::readiness::indicator_sql("t")
+                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number, {} FROM tickets t WHERE {trashed} = 0{conditions}",
+                crate::readiness::indicator_sql("t"),
+                crate::statuses::ref_sql("t")
             );
             match filter.order {
                 TicketOrder::Newest => sql.push_str(" ORDER BY t.number DESC"),
@@ -589,6 +605,7 @@ impl Workspace {
                         updated_at: row.get(7)?,
                         availability: row.get(8)?,
                         local_number: row.get(9)?,
+                        project_status: row.get(10)?,
                         tags: Vec::new(),
                         latest_update: None,
                         source: None,
@@ -624,8 +641,9 @@ impl Workspace {
             let (conditions, mut values) = self.filter_conditions(filter)?;
             let trashed = trashed_column(filter.order);
             let mut sql = format!(
-                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {} FROM tickets t WHERE {trashed} = 0{conditions}",
-                crate::readiness::indicator_sql("t")
+                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, {} FROM tickets t WHERE {trashed} = 0{conditions}",
+                crate::readiness::indicator_sql("t"),
+                crate::statuses::ref_sql("t")
             );
             if let Some(selection) = selection {
                 let (column, named) = match selection {
@@ -673,6 +691,7 @@ impl Workspace {
                         plan_id: row.get(6)?,
                         availability: row.get(8)?,
                         updated_at: row.get(7)?,
+                        project_status: row.get(9)?,
                         source: None,
                         prerequisites: None,
                     })

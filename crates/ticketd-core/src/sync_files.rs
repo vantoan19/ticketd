@@ -3425,6 +3425,18 @@ impl Apply<'_> {
             }
             (SyncKind::Ticket, "body") => put(c, table, field, id, &value.unwrap_or(""))?,
             (SyncKind::Plan, "body") => put(c, table, "purpose", id, &value.unwrap_or(""))?,
+            // A file carries the kind and the Project, not the Project status: each
+            // write takes the default of the kind, so the pair stays valid.
+            (SyncKind::Ticket, "project") => {
+                if let Some(project) = self.target(field, "projects")? {
+                    crate::statuses::set_project(c, id, project.as_deref())?;
+                }
+            }
+            (SyncKind::Ticket, "status") => {
+                if let Some(kind) = value {
+                    crate::statuses::write_kind(c, id, kind.parse()?)?;
+                }
+            }
             (_, "name" | "title" | "status" | "created_at") => put(c, table, field, id, &value)?,
             (SyncKind::Project, "archived") => {
                 // An incoming transition invalidates a desktop's pending Undo.
@@ -3458,11 +3470,6 @@ impl Apply<'_> {
             (SyncKind::Plan, "spec") => {
                 if let Some(document) = self.target(field, "documents")? {
                     put(c, table, "spec_document_id", id, &document)?;
-                }
-            }
-            (SyncKind::Ticket, "project") => {
-                if let Some(project) = self.target(field, "projects")? {
-                    put(c, table, "project_id", id, &project)?;
                 }
             }
             (SyncKind::Ticket, "plan") => {

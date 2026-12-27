@@ -71,8 +71,8 @@ pub(crate) fn prerequisites(
 ) -> Result<HashMap<String, Vec<Prerequisite>>, Error> {
     grouped(
         connection,
-        "SELECT d.dependent_id, t.reference, t.title, t.status, t.trashed FROM dependencies d JOIN tickets t ON t.id = d.blocker_id
-          WHERE d.dependent_id IN (SELECT value FROM json_each(?1)) ORDER BY t.number",
+        &format!("SELECT d.dependent_id, t.reference, t.title, t.status, t.trashed, {} FROM dependencies d JOIN tickets t ON t.id = d.blocker_id
+          WHERE d.dependent_id IN (SELECT value FROM json_each(?1)) ORDER BY t.number", crate::statuses::ref_sql("t")),
         ids,
         |row| {
             let status = status_at(row, 3)?;
@@ -82,6 +82,7 @@ pub(crate) fn prerequisites(
                 trashed: row.get(4)?,
                 unresolved: crate::readiness::unresolved(status),
                 status,
+                project_status: row.get(5)?,
             })
         },
     )
@@ -217,10 +218,11 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
     let mut duplicates = duplicates(connection, &ids)?;
     let mut latest = grouped(
         connection,
-        "SELECT j.value, t.updated_at, a.id, a.reported_at, a.editing_agent,
-                (SELECT MAX(h.number) FROM ticket_history h WHERE h.ticket_id = t.id AND h.kind = 'status')
+        &format!("SELECT j.value, t.updated_at, a.id, a.reported_at, a.editing_agent,
+                (SELECT MAX(h.number) FROM ticket_history h WHERE h.ticket_id = t.id AND h.kind = 'status'),
+                {}
            FROM json_each(?1) j JOIN tickets t ON t.id = j.value
-           LEFT JOIN activities a ON a.number = (SELECT number FROM activities WHERE ticket_id = j.value ORDER BY number DESC LIMIT 1)",
+           LEFT JOIN activities a ON a.number = (SELECT number FROM activities WHERE ticket_id = j.value ORDER BY number DESC LIMIT 1)", crate::statuses::ref_sql("t")),
         &ids,
         |row| {
             let update = match row.get::<_, Option<String>>(2)? {
@@ -231,7 +233,12 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
                 }),
                 None => None,
             };
-            Ok((row.get::<_, Option<String>>(1)?, update, row.get::<_, Option<i64>>(5)?))
+            Ok((
+                row.get::<_, Option<String>>(1)?,
+                update,
+                row.get::<_, Option<i64>>(5)?,
+                row.get::<_, Option<crate::ProjectStatusRef>>(6)?,
+            ))
         },
     )?;
     // Few tickets have a source or a publication under way: only those read theirs.
@@ -258,6 +265,7 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
             ticket.updated_at,
             ticket.latest_update,
             ticket.status_history_number,
+            ticket.project_status,
         ) = first(&mut latest, id).unwrap_or_default();
         ticket.source = None;
         if sourced.iter().any(|sourced| sourced == id) {
