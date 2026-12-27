@@ -164,7 +164,15 @@ fn refresh_with_changed_approval(scheduled: bool, change: impl FnOnce(&Extension
             Run::Skipped(Skip::NotDue { in_secs: 300 })
         );
     } else {
-        assert!(report.failures.is_empty(), "{:?}", report.failures);
+        let [failure] = report.failures.as_slice() else {
+            panic!(
+                "expected an explanation for the discarded refresh, got {:?}",
+                report.failures
+            );
+        };
+        assert_eq!(failure.provider, "fixture");
+        assert_eq!(failure.connection_id.as_deref(), Some("fixture"));
+        assert!(failure.message.contains("removed or replaced"));
     }
     assert_eq!(reopened.list_tickets().unwrap().len(), 2);
     let current = reopened.show_ticket(&first_ticket.reference).unwrap();

@@ -135,6 +135,7 @@ use super::{
     ExternalState, SourceError, StateCategory,
     contract::FailureCode,
     conversation,
+    extension::ApprovalRejection,
     freshness::{self, ProviderRun, SourceUnavailable},
 };
 use crate::{Error, Status, Ticket, Workspace, duplicates, history};
@@ -1187,8 +1188,15 @@ impl Workspace {
         options: &RefreshOptions,
         selected: Option<&[String]>,
     ) -> Result<RefreshReport, Error> {
-        self.refresh_selected_with_clock(engine, options, selected, &|| options.now.clone(), None)
-            .map(|run| run.report.for_client())
+        self.refresh_selected_with_clock(
+            engine,
+            options,
+            selected,
+            &|| options.now.clone(),
+            None,
+            true,
+        )
+        .map(|run| run.report.for_client())
     }
 
     pub(super) fn refresh_selected_with_clock(
@@ -1198,6 +1206,7 @@ impl Workspace {
         selected: Option<&[String]>,
         received_at: &(dyn Fn() -> Option<String> + Sync),
         activity: Option<&super::refresh_activity::RefreshActivity>,
+        report_retirement: bool,
     ) -> Result<RefreshRun, Error> {
         engine.check_refresh_canceled()?;
         let (seq, started, explicit_clock) =
@@ -1365,37 +1374,45 @@ impl Workspace {
         gathered.retain(|(source, batch)| {
             let connection_id = source.map(|source| source.saved.id.as_str());
             let accepted = batch.configurations.keys().all(|provider| {
-                let mut discard = |error: &SourceError| {
-                    if matches!(error, SourceError::NotSent(_)) {
-                        tracing::info!(
-                            source_id = connection_id.unwrap_or(provider),
-                            error_kind = error.code(),
-                            reason = %error,
-                            "discarded refresh from a retired extension"
-                        );
-                    } else {
-                        approval_failures.push(RefreshFailure {
-                            provider: provider.clone(),
-                            connection_id: connection_id.map(str::to_owned),
-                            reference: None,
-                            scope: FailureScope::Source,
-                            code: error.code().to_owned(),
-                            message: format!(
-                                "Could not confirm the source extension’s approval. Retry the refresh or check Settings › Ticket sources. {error}"
-                            ),
-                            retry_after_secs: None,
-                        });
-                        // Use the coordinator's failure backoff without recording a
-                        // source attempt, last success or warnings in the Workspace.
-                        connections.extend(connection_id.map(str::to_owned));
-                    }
-                    false
+                let rejection = match approvals.accept(provider) {
+                    Ok(()) => return true,
+                    Err(rejection) => rejection,
                 };
-                match &approvals {
-                    Ok(guard) => guard.check(provider).map_or_else(|error| discard(&error), |()| true),
-                    Err(error) if engine.requires_extension_approval(provider) => discard(error),
-                    Err(_) => true,
+                let error = match &rejection {
+                    ApprovalRejection::Retired(error)
+                    | ApprovalRejection::Unreadable(error) => error,
+                    ApprovalRejection::LockFailed(error) => error,
+                };
+                let retired = matches!(rejection, ApprovalRejection::Retired(_));
+                if retired {
+                    tracing::info!(
+                        source_id = connection_id.unwrap_or(provider),
+                        error_kind = error.code(),
+                        error = %error,
+                        "discarded refresh from a retired extension"
+                    );
+                } else {
+                    // Retry registry failures without recording a source attempt in the Workspace.
+                    connections.extend(connection_id.map(str::to_owned));
                 }
+                if report_retirement || !retired {
+                    approval_failures.push(RefreshFailure {
+                        provider: provider.clone(),
+                        connection_id: connection_id.map(str::to_owned),
+                        reference: None,
+                        scope: FailureScope::Source,
+                        code: error.code().to_owned(),
+                        message: if retired {
+                            error.to_string()
+                        } else {
+                            format!(
+                                "Could not confirm the source extension’s approval. Retry the refresh or check Settings › Ticket sources. {error}"
+                            )
+                        },
+                        retry_after_secs: None,
+                    });
+                }
+                false
             });
             if accepted {
                 connections.extend(connection_id.map(str::to_owned));
