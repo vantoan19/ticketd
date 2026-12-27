@@ -30,7 +30,7 @@ use super::{
     logs::ExtensionLog,
     process::{CallBudget, CallControl, EXIT_POLL, Exchange, Fault, LINE_LIMIT, Process},
     redaction::Redactions,
-    registry::Approval,
+    registry::{Approval, ApprovalStatus},
     wire::{Call, Description, JsonRpc, Request},
 };
 
@@ -314,12 +314,12 @@ impl Host {
         let task = runtime.handle.spawn({
             let id = key.id.clone();
             let limits = self.limits.clone();
-            let closing = closing.clone();
+            let close = close.clone();
             let redactions = redactions.clone();
             let running = running.clone();
             async move {
                 let confirmed =
-                    session(id, limits, closing, messages, redactions, log, &running).await;
+                    session(id, limits, close, messages, redactions, log, &running).await;
                 if !confirmed {
                     tracing::warn!("could not confirm source extension shutdown");
                 }
@@ -604,12 +604,13 @@ impl Write for CappedFrame {
 async fn session(
     id: Option<String>,
     limits: Arc<Mutex<Limits>>,
-    mut closing: watch::Receiver<Close>,
+    close: watch::Sender<Close>,
     mut messages: mpsc::Receiver<Message>,
     redactions: Redactions,
     log: Option<Arc<ExtensionLog>>,
     running: &AtomicBool,
 ) -> bool {
+    let mut closing = close.subscribe();
     let read_limits = || *limits.lock().unwrap_or_else(|error| error.into_inner());
     let diagnostics = SessionDiagnostics { redactions, log };
     let mut active = None;
@@ -677,6 +678,8 @@ async fn session(
                         closing: &mut closing,
                         deadline: request.deadline.map(Instant::from_std),
                         source_id: id.as_deref(),
+                        approval: definition.approval.as_ref(),
+                        sent: false,
                     };
                     let session_limits = read_limits();
                     let result = serve(
@@ -688,7 +691,12 @@ async fn session(
                         &diagnostics,
                         (admission, running),
                     ).await;
+                    let sent = control.sent;
                     let result = match result {
+                        Err(Fault::Retired) => {
+                            close.send_replace(Close::Retired);
+                            Err(Fault::Retired.into())
+                        }
                         Ok(CallOutcome::Completed(result)) => {
                             consecutive_timeouts = 0;
                             result
@@ -718,18 +726,24 @@ async fn session(
                         }
                     };
                     idle_at = Instant::now() + session_limits.idle;
-                    let result = if *closing.borrow() == Close::Retired
-                        && let Some(approval) = &definition.approval
-                        && (!request.publishing || matches!(result, Err(SourceError::RefreshCanceled)))
-                    {
-                        let error = approval.retired_error();
-                        if request.publishing {
-                            Err(SourceError::PublicationUnconfirmed(Box::new(error)))
-                        } else {
-                            Err(error)
+                    let result = match result {
+                        Err(error)
+                            if (!request.publishing
+                                || !sent
+                                || matches!(error, SourceError::RefreshCanceled))
+                                && let Some(retired) =
+                                    retirement_error(definition.approval.as_ref(), *closing.borrow()) =>
+                        {
+                            Err(if request.publishing && sent {
+                                SourceError::PublicationUnconfirmed(Box::new(retired))
+                            } else {
+                                retired
+                            })
                         }
-                    } else {
-                        result
+                        Err(error) if request.publishing && !sent && !error.ruled_out_creation() => {
+                            Err(SourceError::NotSent(error.to_string()))
+                        }
+                        result => result,
                     };
                     let _ = reply.send(result);
                 }
@@ -782,7 +796,7 @@ fn observe_retirements(state: &Mutex<State>, running_only: bool) {
     for (approval, sessions) in approvals.into_values() {
         // Inspect the record for the exact approval identified above. A
         // previously read catalog snapshot could mark a newer session stale.
-        if approval.check().is_err() {
+        if matches!(approval.status(), Ok(ApprovalStatus::Retired)) {
             for closing in sessions {
                 closing.send_if_modified(|current| {
                     if *current == Close::Open {
@@ -900,10 +914,12 @@ async fn serve(
             serde_json::to_vec(&hello).map_err(|error| Fault::Protocol(error.to_string()))?;
         frame.push(b'\n');
         if let Some(process) = active.as_mut() {
-            let response = match process
+            let response = process
                 .exchange(hello.id, &frame, limits.budget(true), control)
-                .await?
-            {
+                .await;
+            // Sending describe says nothing about sending a later publication.
+            control.sent = false;
+            let response = match response? {
                 Exchange::Response(response) => response,
                 Exchange::Canceled => return Err(Fault::Canceled),
                 Exchange::TimedOut => return Err(Fault::Timeout),
@@ -919,26 +935,6 @@ async fn serve(
             });
             if let Err(error) = checked {
                 return Ok(CallOutcome::InvalidHandshake(error));
-            }
-        }
-        if let Some(approval) = &definition.approval {
-            let checked = {
-                let approval = approval.clone();
-                let check = tokio::task::spawn_blocking(move || approval.check());
-                tokio::select! {
-                    biased;
-                    _ = wait_for_close(control.closing) => {
-                        return Ok(CallOutcome::NotSent(definition.approval.as_ref()
-                            .filter(|_| *control.closing.borrow() == Close::Retired)
-                            .map_or_else(closed_error, Approval::retired_error)));
-                    }
-                    checked = check => checked,
-                }
-            };
-            match checked {
-                Ok(Ok(())) => (),
-                Ok(Err(error)) => return Ok(CallOutcome::NotSent(error)),
-                Err(_) => return Ok(CallOutcome::NotSent(closed_error())),
             }
         }
     }
@@ -1033,6 +1029,12 @@ pub(super) fn validate_handshake(launch: &Launch, hello: &Description) -> Result
         ));
     }
     Ok(())
+}
+
+fn retirement_error(approval: Option<&Approval>, close: Close) -> Option<SourceError> {
+    approval
+        .filter(|_| close == Close::Retired)
+        .map(Approval::retired_error)
 }
 
 fn closed_error() -> SourceError {

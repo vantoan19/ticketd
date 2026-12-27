@@ -900,6 +900,86 @@ fn package_for(folder: &Path, provider: &str) {
     }
 }
 
+fn fixture_arguments(package: &Path, args: serde_json::Value) {
+    let path = package.join("ticketd-source.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["args"] = args;
+    std::fs::write(path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+}
+
+#[test]
+fn a_publication_canceled_during_the_cold_handshake_was_never_sent() {
+    let scratch = tempfile::tempdir().unwrap();
+    let registry = ExtensionRegistry::new(scratch.path().join("extensions"));
+    let package = scratch.path().join("package");
+    let port_file = scratch.path().join("handshake-port");
+    package_for(&package, "scripted");
+    fixture_arguments(&package, json!(["driver.mjs", "hold-handshake", port_file]));
+    install_fixture(&registry, &package);
+    let listener = fixture_listener();
+    std::fs::write(
+        &port_file,
+        listener.local_addr().unwrap().port().to_string(),
+    )
+    .unwrap();
+
+    let config = configuration("complete");
+    let engine = registry
+        .engine()
+        .unwrap()
+        .for_connection("scripted", "cold", &config);
+    thread::scope(|scope| {
+        let publication = scope.spawn(|| {
+            engine.publish(
+                "scripted",
+                &config,
+                &conformance::publication_search().request,
+            )
+        });
+        let _handshake = fixture_socket(&listener, Duration::from_secs(5));
+        registry.remove("scripted").unwrap();
+        let error = publication.join().unwrap().unwrap_err();
+        assert!(
+            matches!(&error, SourceError::NotSent(message) if message.contains("removed or replaced")),
+            "{error:?}"
+        );
+    });
+}
+
+#[test]
+fn an_unreadable_registration_reports_its_error_and_the_warm_approval_recovers() {
+    let scratch = tempfile::tempdir().unwrap();
+    let folder = scratch.path().join("extensions");
+    let registry = ExtensionRegistry::new(folder.clone());
+    install_fixture(&registry, &fixture_folder());
+    let config = configuration("session");
+    let engine = registry
+        .engine()
+        .unwrap()
+        .for_connection("scripted", "warm", &config);
+    let account = || {
+        engine
+            .check_connection("scripted", &config)
+            .map(|info| info.account)
+    };
+    let original = account().unwrap();
+    let record = folder.join("scripted.json");
+    let backup = scratch.path().join("registration-backup");
+    std::fs::copy(&record, &backup).unwrap();
+
+    std::fs::write(&record, "invalid record").unwrap();
+    registry.engine().unwrap(); // An observer sees the damaged record.
+    let error = account().unwrap_err();
+    assert!(
+        matches!(&error, SourceError::Protocol(message) if message == "invalid source extension record"),
+        "{error:?}"
+    );
+    std::fs::rename(backup, record).unwrap();
+
+    assert_eq!(account().unwrap(), original);
+}
+
 fn install_fixture(registry: &ExtensionRegistry, package: &Path) {
     registry
         .add(registry.prepare_add(package).unwrap())

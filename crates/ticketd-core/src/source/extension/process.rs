@@ -1,20 +1,22 @@
 //! Owns the process tree, and all three pipes, on the host runtime.
 
 use std::{
+    pin::Pin,
     process::Stdio,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
+    task::{Context, Poll, Wake, Waker},
     time::Duration,
 };
 
 use serde_json::Value;
 use ticketd_process::{Frame, FrameBuffer, Overflow, OwnedChild};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
     process::{ChildStdin, ChildStdout, Command},
-    sync::{mpsc, watch},
+    sync::{Notify, mpsc, watch},
     task::JoinHandle,
     time::{Instant, Interval, interval, sleep, sleep_until, timeout},
 };
@@ -29,7 +31,7 @@ use super::{
     },
 };
 
-use super::host::Close;
+use super::{host::Close, registry::Approval};
 
 pub(super) use super::wire::LINE_LIMIT;
 const STDERR_LIMIT: usize = 16 * 1024;
@@ -49,6 +51,8 @@ pub(super) enum Fault {
     Timeout,
     NotSent,
     Canceled,
+    Retired,
+    Approval(SourceError),
 }
 
 /// A completed or cooperatively canceled RPC exchange on a healthy process.
@@ -74,7 +78,8 @@ impl From<Fault> for SourceError {
             Fault::NotSent => {
                 Self::NotSent("the source extension request expired before sending".into())
             }
-            Fault::Canceled => Self::RefreshCanceled,
+            Fault::Retired | Fault::Canceled => Self::RefreshCanceled,
+            Fault::Approval(error) => error,
         }
     }
 }
@@ -91,6 +96,8 @@ pub(super) struct CallControl<'a> {
     pub closing: &'a mut watch::Receiver<Close>,
     pub deadline: Option<Instant>,
     pub source_id: Option<&'a str>,
+    pub approval: Option<&'a Approval>,
+    pub sent: bool,
 }
 
 impl CallControl<'_> {
@@ -220,6 +227,7 @@ impl Process {
         let mut polls = interval(EXIT_POLL);
         let stdin = self.stdin.as_mut().ok_or(Fault::Crash)?;
         let mut sent = 0;
+        let approval = control.approval;
         while sent < frame.len() {
             // write is cancellation-safe: a deadline before its first
             // successful write proves that this request was never sent.
@@ -231,13 +239,14 @@ impl Process {
                 } else {
                     Fault::Timeout
                 }),
-                written = stdin.write(&frame[sent..]) => written.map_err(|_| Fault::Crash)?,
+                written = write_request(stdin, &frame[sent..], approval, deadline) => written?,
                 _ = watch_for_exit(&mut self.child, &mut polls) => return Err(Fault::Crash),
             };
             if length == 0 {
                 return Err(Fault::Crash);
             }
             sent += length;
+            control.sent = true;
         }
         loop {
             let inbound = tokio::select! {
@@ -392,6 +401,58 @@ impl Process {
             "source extension shutdown"
         );
         confirmed
+    }
+}
+
+struct WriteReady(Notify);
+
+impl Wake for WriteReady {
+    fn wake(self: Arc<Self>) {
+        self.0.notify_one();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.0.notify_one();
+    }
+}
+
+async fn write_request(
+    stdin: &mut (impl AsyncWrite + Unpin),
+    bytes: &[u8],
+    approval: Option<&Approval>,
+    deadline: Instant,
+) -> Result<usize, Fault> {
+    let Some(approval) = approval else {
+        return stdin.write(bytes).await.map_err(|_| Fault::Crash);
+    };
+    let ready = Arc::new(WriteReady(Notify::new()));
+    let waker = Waker::from(ready.clone());
+    loop {
+        let approval = approval.clone();
+        let lock = tokio::task::spawn_blocking(move || approval.lock_current())
+            .await
+            .map_err(|_| {
+                Fault::Approval(SourceError::Unavailable(
+                    "could not check the source extension’s approval".into(),
+                ))
+            })?
+            .map_err(Fault::Approval)?
+            .ok_or(Fault::Retired)?;
+        if Instant::now() >= deadline {
+            // Let exchange classify the deadline based on earlier accepted bytes.
+            drop(lock);
+            return std::future::pending().await;
+        }
+
+        // A single poll hands off only what stdin can accept now. Give up the
+        // approval lock before waiting for readiness or a response, and
+        // recheck it before handing off any more bytes.
+        let written = Pin::new(&mut *stdin).poll_write(&mut Context::from_waker(&waker), bytes);
+        drop(lock);
+        match written {
+            Poll::Ready(written) => return written.map_err(|_| Fault::Crash),
+            Poll::Pending => ready.0.notified().await,
+        }
     }
 }
 

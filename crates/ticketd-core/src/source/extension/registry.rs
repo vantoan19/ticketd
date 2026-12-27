@@ -63,9 +63,12 @@ impl Approval {
     }
 
     pub(super) fn lock(&self) -> Result<File, SourceError> {
+        self.lock_current()?.ok_or_else(|| self.retired_error())
+    }
+
+    pub(super) fn lock_current(&self) -> Result<Option<File>, SourceError> {
         let lock = approval_lock(&self.folder, false)?;
-        self.check()?;
-        Ok(lock)
+        Ok((self.status()? == ApprovalStatus::Current).then_some(lock))
     }
 
     pub(super) fn retired_error(&self) -> SourceError {
