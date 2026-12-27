@@ -283,6 +283,24 @@ function Page({
     const next = revealView(boxes(items), shown, body, near);
     if (next !== shown) glideTo(next);
   };
+  /* Notes that go to the Chat come into view, once the Tabs have their room. */
+  const [sharing, setSharing] = useState<readonly string[]>([]);
+  const share = (ids: readonly string[]) => {
+    tabs.share(ids);
+    setSharing(ids);
+  };
+  const showShared = useEffectEvent(() => {
+    reveal(
+      list.filter((note) => sharing.includes(note.id)),
+      true,
+    );
+    setSharing([]);
+  });
+  useEffect(() => {
+    if (!sharing.length) return;
+    const settled = setTimeout(() => showShared(), 100);
+    return () => clearTimeout(settled);
+  }, [sharing, body.w]);
 
   // The board keeps the place it had on the card until the person moves it.
   if (open && !view && notes.value && body.w) setView(seat);
@@ -778,7 +796,7 @@ function Page({
         one && copy(noteLink(one.id, one.body), "Copied the link", "the link"),
       copyMarkdown: () =>
         one && copy(one.body, "Copied Markdown", "the Markdown"),
-      share: () => tabs.share(ids),
+      share: () => share(ids),
       move: () => askWhere(ids, at),
       openChat: tabs.openChat,
       createTicket: () => {
@@ -841,7 +859,7 @@ function Page({
       !window.getSelection()?.toString()
     ) {
       event.preventDefault();
-      tabs.share([...selection]);
+      share([...selection]);
       return;
     }
     if (event.defaultPrevented) return;

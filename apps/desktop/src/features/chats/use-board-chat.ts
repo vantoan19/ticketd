@@ -20,9 +20,11 @@ export function useBoardChat(
   const board = useMemo<BoardChat | null>(() => {
     if (!boardId) return null;
     const keep = async (text: string) => {
+      const words = text.trim();
       const note = await whiteboardApi.add(
         boardId,
-        text.trim(),
+        // A note starts with a capital, wherever in a sentence it was taken.
+        words.charAt(0).toUpperCase() + words.slice(1),
         { kind: "free", after: null, view_width: null },
         undefined,
         [],

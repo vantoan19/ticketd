@@ -184,3 +184,16 @@ it("undoes a note that a Chat beside the board saved", async () => {
     ]),
   );
 });
+
+it("brings the notes added to a Chat into view", async () => {
+  const user = userEvent.setup();
+  await openBoard();
+  const view = () =>
+    document.querySelector<HTMLElement>(".react-flow__viewport")!.style
+      .transform;
+  // Zoomed in until the selected note has left the screen.
+  await user.keyboard("++++++");
+  const away = view();
+  await user.keyboard("{Meta>}l{/Meta}");
+  await waitFor(() => expect(view()).not.toBe(away));
+});
