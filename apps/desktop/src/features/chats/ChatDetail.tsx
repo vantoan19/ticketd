@@ -1424,29 +1424,35 @@ function Conversation({
         questionDrafts.close(item.id);
     }
   }, [all, questionDrafts]);
-  const {
-    text: draftText,
-    items: draftFiles,
-    restored,
-    saving: savingDraft,
-    transfer,
-    queueEdits,
-  } = useSyncExternalStore(draft.subscribe, draft.snapshot);
-  const draftLocked = savingDraft || transfer !== null;
+  // The Composer owns live text. The conversation only needs the draft state
+  // that affects attachments, queue controls, or the route to a question.
+  const draftFiles = useSyncExternalStore(
+    draft.subscribe,
+    () => draft.snapshot().items,
+  );
+  const transfer = useSyncExternalStore(
+    draft.subscribe,
+    () => draft.snapshot().transfer,
+  );
+  const queueEdits = useSyncExternalStore(
+    draft.subscribe,
+    () => draft.snapshot().queueEdits,
+  );
+  const draftLocked = useSyncExternalStore(draft.subscribe, () => {
+    const { saving, transfer } = draft.snapshot();
+    return saving || transfer !== null;
+  });
   const hasAttachments = draftFiles.length > 0;
   const hasImages = draftFiles.some(
     (file) =>
       file.state === "ready" && file.content.dataUrl.startsWith("data:image/"),
   );
   // A message draft stays separate while the question accepts its own text.
-  const answering =
-    Boolean(question) &&
-    !draftText.trim() &&
-    quotes.length === 0 &&
-    !hasAttachments &&
-    queueEdits.length === 0 &&
-    !independentAnswer &&
-    !restored;
+  const answering = useSyncExternalStore(draft.subscribe, () => {
+    if (!question || quotes.length || independentAnswer) return false;
+    const { text, items, queueEdits, restored } = draft.snapshot();
+    return !text.trim() && !items.length && !queueEdits.length && !restored;
+  });
   const stoppable =
     isLive(chat) && !chat.stopping && !unconfirmedStart && chat.has_composer;
   const stopTurn = () => {
@@ -2177,12 +2183,21 @@ function Conversation({
           ))}
       </>
     ) : undefined;
+  // Let styles read the composer mode without matching :has() across the
+  // transcript whenever the textarea changes.
+  const showComposer = !picked && !trashed && chat.has_composer && !paused;
   return (
     <AgentChatContext value={agentChat}>
       <AddressedContext value={addressed}>
         <TurnRecipientContext value={turnRecipient}>
           <OverlayBoundary element={body}>
-            <div ref={setBody} className="chat-body" onKeyDown={onPaneKey}>
+            <div
+              ref={setBody}
+              className="chat-body"
+              data-home={showComposer && homeAgentId ? "" : undefined}
+              data-discussion={showComposer && discussion ? "" : undefined}
+              onKeyDown={onPaneKey}
+            >
               {showLinkedStrip && !trashed && !picked && (
                 <LinkedRecords
                   chat={chat}

@@ -661,7 +661,7 @@ form.chat-composer[data-home] .chat-composer-field textarea {
   display: none;
 }
 /* The design dates no line in an Agent's Home Chat. */
-.chat-pane:has(.chat-composer[data-home]) .agent-author .chat-turn-time {
+.chat-pane .chat-body[data-home] .agent-author .chat-turn-time {
   display: none;
 }
 .agent-home-head .agent-home-name {
@@ -685,7 +685,7 @@ form.chat-composer[data-home] .chat-composer-field textarea {
 }
 /* The person's words to an Agent take the drawn width, not the ordinary cap. */
 .chat-pane .chat-you-box.chat-you-box:has(.chat-asked),
-.chat-pane:has(.chat-composer[data-home]) .chat-you-box.chat-you-box {
+.chat-pane .chat-body[data-home] .chat-you-box.chat-you-box {
   max-width: 82%;
 }
 
@@ -715,7 +715,7 @@ form.chat-composer[data-home] .chat-composer-field textarea {
 .chat-composer[data-discussion] button:has(> .chat-stop-mark) {
   display: none;
 }
-.chat-pane:has(.chat-composer[data-discussion]) .chat-working {
+.chat-pane .chat-body[data-discussion] .chat-working {
   display: none;
 }
 
@@ -761,7 +761,7 @@ form.chat-composer[data-home] .chat-composer-field textarea {
   align-self: stretch;
 }
 
-.chat-pane:has(.chat-composer[data-home]) .chat-scroll {
+.chat-pane .chat-body[data-home] .chat-scroll {
   --chat-top-padding: 16px;
 }
 .chat-composer[data-home] .chat-controls [data-slot="popover-trigger"] {
@@ -790,7 +790,7 @@ form.chat-composer[data-home] .chat-composer-field textarea {
 .chat-pane.chat-pane > .detail-header.detail-header:has(.agent-home-head) {
   padding-inline-start: 16px;
 }
-.chat-pane:has(.chat-composer[data-home]) .chat-turn-unit[data-agent] {
+.chat-pane .chat-body[data-home] .chat-turn-unit[data-agent] {
   gap: 6px;
 }
 .chat-composer[data-home] .chat-controls .harness-mark,
@@ -837,7 +837,8 @@ form.chat-composer[data-home] .chat-composer-field textarea {
   padding-top: 0;
 }
 /* A turn map takes room at the end; the column stays where the box is. */
-.chat-pane:has(.chat-composer:is([data-discussion], [data-home]))
+.chat-pane
+  .chat-body:is([data-discussion], [data-home])
   .chat-reading:has(.chat-outline-rail)
   .chat-scroll {
   padding-inline-start: max(var(--chat-gutter), 32px);
