@@ -9,6 +9,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { StatusLineRegion } from "@/components/ui/status-line";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { SHOW_NOTE } from "@/features/chats/board-chat";
 import { ChatProvider } from "@/features/chats/ChatProvider";
@@ -87,20 +88,22 @@ async function openBoard() {
   const registry = createOwnerTabsRegistry();
   const store = registry.forOwner({ kind: "board", id: "spring" });
   renderWithReads(
-    <TooltipProvider>
-      <ChatClientContext value={client}>
-        <ChatProvider>
-          <MainObjectTabsProvider registry={registry}>
-            <Whiteboards
-              board="spring"
-              onBoard={() => {}}
-              active
-              target={{ noteId: "n1", key: 1 }}
-            />
-          </MainObjectTabsProvider>
-        </ChatProvider>
-      </ChatClientContext>
-    </TooltipProvider>,
+    <StatusLineRegion>
+      <TooltipProvider>
+        <ChatClientContext value={client}>
+          <ChatProvider>
+            <MainObjectTabsProvider registry={registry}>
+              <Whiteboards
+                board="spring"
+                onBoard={() => {}}
+                active
+                target={{ noteId: "n1", key: 1 }}
+              />
+            </MainObjectTabsProvider>
+          </ChatProvider>
+        </ChatClientContext>
+      </TooltipProvider>
+    </StatusLineRegion>,
   );
   const selected = (await screen.findByText("Wrap the bowls")).closest(
     "article",
@@ -196,4 +199,14 @@ it("brings the notes added to a Chat into view", async () => {
   const away = view();
   await user.keyboard("{Meta>}l{/Meta}");
   await waitFor(() => expect(view()).not.toBe(away));
+});
+
+it("says so when a message being sent takes no more notes", async () => {
+  const user = userEvent.setup();
+  const { client, store } = await openBoard();
+  act(() => store.open({ kind: "chat", chatId: "c1", title: "Launch order" }));
+  draftOf(client, "c1").save("send", () => new Promise(() => {}));
+  await user.keyboard("{Meta>}l{/Meta}");
+  await screen.findByText(/a message is being sent/);
+  expect(going(client, "c1")).toEqual([]);
 });

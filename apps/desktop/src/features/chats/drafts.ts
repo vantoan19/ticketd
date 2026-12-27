@@ -197,8 +197,11 @@ export class ComposerDraft {
     if (!this.locked()) this.update({ skipped });
   }
 
+  /** False while a message is going: it takes no more notes. */
   addNotes(ids: string[]) {
-    if (!this.locked()) this.update({ notes: union(this.state.notes, ids) });
+    if (this.locked()) return false;
+    this.update({ notes: union(this.state.notes, ids) });
+    return true;
   }
 
   /** A sent message's notes, for the draft that edits it. */

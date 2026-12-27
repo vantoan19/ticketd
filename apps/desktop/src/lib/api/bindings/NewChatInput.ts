@@ -27,6 +27,10 @@ worktree_id?: string | null, links: Array<LinkRef>, message: string, attachments
  */
 notes?: Array<string>,
 /**
+ * The Whiteboard board the Chat is started beside.
+ */
+board?: string | null,
+/**
  * New Chat's picks: option ids the harness listed. Unset keeps its own setting.
  */
 model?: string | null, effort?: string | null, permission?: string | null, };

@@ -1,3 +1,4 @@
+import { useStatusLine } from "@/components/ui/use-status-line";
 import {
   useMemo,
   useSyncExternalStore,
@@ -97,6 +98,7 @@ export function useBoardTabs({
     openChatTab(store, chatId, title);
     layout.openPanel();
   };
+  const statusLine = useStatusLine();
   const share = (ids: readonly string[]) => {
     let chatId = current?.chatId;
     if (current) openChat(current.chatId, current.title);
@@ -106,7 +108,12 @@ export function useBoardTabs({
       const started = store.snapshot().open.find((tab) => tab.kind === "chat");
       chatId = started?.kind === "chat" ? started.chatId : undefined;
     }
-    if (chatId) draftOf(client, chatId).addNotes([...ids]);
+    if (chatId && !draftOf(client, chatId).addNotes([...ids]))
+      statusLine.show({
+        message:
+          "Couldn’t add the notes: a message is being sent. Add them once it has gone.",
+        tone: "error",
+      });
     setTimeout(() =>
       document
         .querySelector<HTMLTextAreaElement>(
