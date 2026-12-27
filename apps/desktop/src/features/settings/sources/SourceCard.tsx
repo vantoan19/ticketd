@@ -295,7 +295,18 @@ export function SourceCard({
   const [busy, setBusy] = useState<Busy>(null);
   const [failure, setFailure] = useState<SourceFailure | null>(null);
   const [failedStep, setFailedStep] = useState<Exclude<Busy, null>>("saving");
-  const [account, setAccount] = useState<Account | null>(null);
+  // A retained draft may outlive the program that checked the account.
+  const [accountCheck, recordCheck] = useState<{
+    revision: string | undefined;
+    result: Account;
+  } | null>(null);
+  const accountChanged =
+    accountCheck !== null && accountCheck.revision !== approvalRevision;
+  const account =
+    programMissing || accountChanged ? null : (accountCheck?.result ?? null);
+  function setAccount(result: Account) {
+    recordCheck({ revision: approvalRevision, result });
+  }
   const [signIn, setSignIn] = useState(false);
   const checks = useRef(0);
   const [previewed, setPreviewed] = useState<{
@@ -729,27 +740,34 @@ export function SourceCard({
     ).some((field) => field.type === "secret") &&
     (account?.status === "signed_out" ||
       (!staleAuthentication && SIGNED_OUT.includes(health?.error?.code ?? "")));
-  const accountLabel = credentialRecovery ? (
-    <StatusLabel tone="attention">Needs sign-in</StatusLabel>
-  ) : signedIn ? (
-    <StatusLabel tone="positive">Signed in as {signedIn}</StatusLabel>
-  ) : account === null || account.status === "checking" ? (
-    <span className="source-checking">
-      Checking your {connector.name} account…
-    </span>
-  ) : account.status === "signed_out" ? (
-    <StatusLabel tone="attention">
-      Not signed in to {connector.name}
-    </StatusLabel>
-  ) : account.status === "settings" ? (
-    <StatusLabel tone={settingsProblem ? "attention" : "neutral"}>
-      {settingsProblem ? "Connection settings need attention" : "Check needed"}
-    </StatusLabel>
-  ) : (
-    <StatusLabel tone="attention">
-      Couldn't check your {connector.name} account
-    </StatusLabel>
-  );
+  const accountLabel =
+    programMissing || accountChanged ? (
+      <StatusLabel tone="neutral">
+        {programMissing ? "Source unavailable" : "Check needed"}
+      </StatusLabel>
+    ) : credentialRecovery ? (
+      <StatusLabel tone="attention">Needs sign-in</StatusLabel>
+    ) : signedIn ? (
+      <StatusLabel tone="positive">Signed in as {signedIn}</StatusLabel>
+    ) : account === null || account.status === "checking" ? (
+      <span className="source-checking">
+        Checking your {connector.name} account…
+      </span>
+    ) : account.status === "signed_out" ? (
+      <StatusLabel tone="attention">
+        Not signed in to {connector.name}
+      </StatusLabel>
+    ) : account.status === "settings" ? (
+      <StatusLabel tone={settingsProblem ? "attention" : "neutral"}>
+        {settingsProblem
+          ? "Connection settings need attention"
+          : "Check needed"}
+      </StatusLabel>
+    ) : (
+      <StatusLabel tone="attention">
+        Couldn't check your {connector.name} account
+      </StatusLabel>
+    );
   const accountFailure =
     account?.status === "signed_out" || account?.status === "failed"
       ? account.failure

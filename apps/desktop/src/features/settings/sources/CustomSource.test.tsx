@@ -394,6 +394,8 @@ test("a retired first save explains how to retry and preserves the connection dr
     ...jira,
     extension: { ...extension, approval_revision: "jira-approval-b" },
   });
+  expect(screen.queryByText("Signed in as Sam")).toBeNull();
+  expect(screen.getByText("Check needed")).toBeTruthy();
   expect(bar.getByRole("button", { name: "Add connection" })).toHaveProperty(
     "disabled",
     true,

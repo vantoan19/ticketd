@@ -628,17 +628,15 @@ export const sourcesClient = {
     config: SourceConfig,
     approvalRevision?: string,
   ) {
-    return z
-      .array(summaryPartSchema)
-      .parse(
-        await structured(
-          invoke("source_configuration_summary", {
-            provider,
-            approvalRevision,
-            config,
-          }),
-        ),
-      );
+    return z.array(summaryPartSchema).parse(
+      await structured(
+        invoke("source_configuration_summary", {
+          provider,
+          approvalRevision,
+          config,
+        }),
+      ),
+    );
   },
   async options(
     provider: string,

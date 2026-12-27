@@ -277,6 +277,7 @@ test("a saved source can still take a second connection, for another account", a
     "github-3",
     "Side project",
     { repositories: ["o/side"] },
+    undefined,
   );
   expect(onChanged).toHaveBeenCalledWith({
     ...withRepositories,
