@@ -25,7 +25,7 @@ use tokio::{
 };
 
 use super::{
-    super::contract::check_publication_deadline,
+    super::{ExtensionLifecycleFailure, contract::check_publication_deadline},
     CONTRACT_VERSION, Launch, RefreshControl, SourceError,
     logs::ExtensionLog,
     process::{
@@ -791,9 +791,11 @@ async fn session(
                         }
                     };
                     if let Some(error) = &child.shutdown_failure {
-                        let _ = reply.send(Err(SourceError::NotSent(format!(
-                            "ticketd could not confirm that the previous source extension process stopped ({error}). Quit and restart ticketd before retrying",
-                        ))));
+                        let _ = reply.send(Err(SourceError::shutdown_unconfirmed(
+                            ExtensionLifecycleFailure::ShutdownUnconfirmed,
+                            "ticketd could not confirm that the previous source extension process stopped",
+                            error,
+                        )));
                         continue;
                     }
                     if crashes.len() >= CRASH_LIMIT {

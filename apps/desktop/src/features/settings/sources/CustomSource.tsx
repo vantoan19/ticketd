@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { EmptyState } from "@/components/ui/empty-state";
+import { useStatusLine } from "@/components/ui/use-status-line";
 import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
 import {
   SettingsList,
@@ -46,6 +47,7 @@ export function ProgramSection({
   onRemoved: () => void;
 }) {
   const { readCatalog } = useSourceActivity();
+  const statusLine = useStatusLine();
   const { extension } = entry;
   const id = extension?.id ?? entry.connector.provider;
   const name = entry.connector.name;
@@ -61,13 +63,18 @@ export function ProgramSection({
     setRemoved("busy");
     try {
       await sourcesClient.removeExtension(id);
-      readCatalog?.();
-      setRemoving(false);
-      setRemoved(null);
-      onRemoved();
     } catch (reason) {
-      setRemoved(describeFailure(reason, "remove this source").sentence);
+      const failure = describeFailure(reason, "remove this source");
+      if (failure.code !== "extension_registration_changed") {
+        setRemoved(failure.sentence);
+        return;
+      }
+      statusLine.show({ tone: "error", message: failure.sentence });
     }
+    readCatalog?.();
+    setRemoving(false);
+    setRemoved(null);
+    onRemoved();
   }
   return (
     <SettingsSection title="Program">

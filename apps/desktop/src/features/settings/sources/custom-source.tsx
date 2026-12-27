@@ -60,7 +60,7 @@ export function ProgramFacts({
 export function AddCustomSourceRow({
   onAdded,
 }: {
-  onAdded: (extension: RegisteredExtension) => void;
+  onAdded: (id: string) => void;
 }) {
   const { choose, busy, refusal, dialog } = useAddCustomSource({ onAdded });
   return (

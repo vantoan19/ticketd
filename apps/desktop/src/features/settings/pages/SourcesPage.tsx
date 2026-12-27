@@ -172,9 +172,9 @@ export function SourcesPage({
             </table>
           </section>
           <AddCustomSourceRow
-            onAdded={(extension) => {
+            onAdded={(id) => {
               readCatalog?.();
-              setOpening(extension.id);
+              setOpening(id);
             }}
           />
         </>

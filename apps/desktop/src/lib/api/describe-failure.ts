@@ -119,6 +119,11 @@ function plainCause(
       return "The source extension stopped after repeated crashes.";
     case "extension_timeout_limit":
       return "The source extension stopped after repeated timeouts.";
+    case "extension_approval_retired":
+      return "This source was removed or replaced. Try again with the current program, or add the source again.";
+    case "extension_shutdown_unconfirmed":
+    case "extension_registration_changed":
+      return "Quit and restart ticketd. The old program may still be running.";
     case "offline":
     case "unavailable":
       return "ticketd can't reach the service. Check the connection.";
@@ -165,6 +170,8 @@ function plainCause(
 function nextStep(code: ReportedFailureCode): FailureDescription["action"] {
   switch (code) {
     case "unrecognized":
+    case "extension_shutdown_unconfirmed":
+    case "extension_registration_changed":
     case "not_configured":
     case "too_large":
       // Retrying cannot help and the Files page has no limit to change: the text says it.
@@ -221,7 +228,9 @@ export function describeFailure(
     title:
       code === "installed_workspace_unavailable"
         ? "Couldn't load the replacement Workspace"
-        : `Couldn't ${action}`,
+        : code === "extension_registration_changed"
+          ? "Source registration changed"
+          : `Couldn't ${action}`,
     sentence:
       // A read commits nothing, so an unclassified one can say so.
       code === "failed" && !readable && action.startsWith("load ")

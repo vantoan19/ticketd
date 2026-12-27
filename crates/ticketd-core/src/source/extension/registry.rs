@@ -19,7 +19,8 @@ use super::{
     process::ShutdownError, redaction::Redactions, wire::Description,
 };
 use crate::source::{
-    CONTRACT_VERSION, ConfigValues, ConformanceOptions, ConformanceReport, Engine, conformance,
+    CONTRACT_VERSION, ConfigValues, ConformanceOptions, ConformanceReport, Engine,
+    ExtensionLifecycleFailure, conformance,
 };
 
 pub(super) const MANIFEST: &str = "ticketd-source.json";
@@ -61,17 +62,24 @@ impl Approval {
     }
 
     pub(super) fn shutdown_error(&self, error: &ShutdownError) -> SourceError {
-        SourceError::NotSent(format!(
-            "source extension '{}' was removed or replaced, but ticketd could not confirm its old program stopped ({error}). Quit and restart ticketd before retrying",
-            self.launch.manifest.id
-        ))
+        SourceError::shutdown_unconfirmed(
+            ExtensionLifecycleFailure::ShutdownUnconfirmed,
+            format_args!(
+                "source extension '{}' was removed or replaced, but ticketd could not confirm its old program stopped",
+                self.launch.manifest.id
+            ),
+            error,
+        )
     }
 
     pub(super) fn retired_error(&self) -> SourceError {
-        SourceError::NotSent(format!(
-            "source extension '{}' was removed or replaced. Add it again or retry with the current extension",
-            self.launch.manifest.id
-        ))
+        SourceError::ExtensionLifecycle {
+            failure: ExtensionLifecycleFailure::ApprovalRetired,
+            message: format!(
+                "source extension '{}' was removed or replaced. Add it again or retry with the current extension",
+                self.launch.manifest.id
+            ),
+        }
     }
 }
 
@@ -932,10 +940,14 @@ impl ExtensionRegistry {
                     RegistrationChange::Removed => "removed",
                     RegistrationChange::Replaced => "replaced",
                 };
-                SourceError::Unavailable(format!(
-                    "source extension '{}' was {action}, but ticketd could not confirm its old program stopped ({error}). Quit and restart ticketd before retrying",
-                    approval.launch.manifest.id
-                ))
+                SourceError::shutdown_unconfirmed(
+                    ExtensionLifecycleFailure::RegistrationChanged,
+                    format_args!(
+                        "source extension '{}' was {action}, but ticketd could not confirm its old program stopped",
+                        approval.launch.manifest.id
+                    ),
+                    error,
+                )
             })
         } else {
             Ok(())

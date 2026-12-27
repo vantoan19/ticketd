@@ -14,8 +14,9 @@ use std::{
 
 use serde_json::json;
 
-use crate::source::conformance::{
-    self, ClosureProbes, CommentProbe, Driver, Fixture, PublishFailure,
+use crate::source::{
+    ExtensionLifecycleFailure,
+    conformance::{self, ClosureProbes, CommentProbe, Driver, Fixture, PublishFailure},
 };
 
 use super::{
@@ -954,7 +955,13 @@ fn a_publication_canceled_during_the_cold_handshake_was_never_sent() {
         registry.remove("scripted").unwrap();
         let error = publication.join().unwrap().unwrap_err();
         assert!(
-            matches!(&error, SourceError::NotSent(message) if message.contains("removed or replaced")),
+            matches!(
+                error,
+                SourceError::ExtensionLifecycle {
+                    failure: ExtensionLifecycleFailure::ApprovalRetired,
+                    ..
+                }
+            ),
             "{error:?}"
         );
     });
@@ -1128,8 +1135,13 @@ fn retired_settings_verification(method: &str) {
         reply.shutdown(std::net::Shutdown::Write).unwrap();
         let outcome = edit.join().unwrap();
         assert!(
-            matches!(&outcome, Err(Error::Source(SourceError::NotSent(message)))
-                    if message.contains("removed or replaced") && message.contains("retry")),
+            matches!(
+                outcome,
+                Err(Error::Source(SourceError::ExtensionLifecycle {
+                    failure: ExtensionLifecycleFailure::ApprovalRetired,
+                    ..
+                }))
+            ),
             "{method}: {outcome:?}"
         );
     });
@@ -1234,8 +1246,16 @@ fn retired_publication_verification(
         reply.shutdown(std::net::Shutdown::Write).unwrap();
         let outcome = resolving.join().unwrap();
         assert!(
-            matches!(&outcome, Err(Error::Publication(PublicationError::Unverified { source: SourceError::NotSent(message), .. }))
-                    if message.contains("removed or replaced") && message.contains("retry")),
+            matches!(
+                outcome,
+                Err(Error::Publication(PublicationError::Unverified {
+                    source: SourceError::ExtensionLifecycle {
+                        failure: ExtensionLifecycleFailure::ApprovalRetired,
+                        ..
+                    },
+                    ..
+                }))
+            ),
             "{method}: {outcome:?}"
         );
     });
@@ -1403,6 +1423,13 @@ fn removal_reports_unconfirmed_exit_if_the_shutdown_deadline_elapses() {
 
     let error = registry.remove("scripted").unwrap_err();
 
+    assert!(matches!(
+        error,
+        SourceError::ExtensionLifecycle {
+            failure: ExtensionLifecycleFailure::RegistrationChanged,
+            ..
+        }
+    ));
     assert!(error.to_string().contains("could not confirm"), "{error}");
     assert!(registry.list().unwrap().is_empty());
     assert!(engine.check_connection("scripted", &config).is_err());
