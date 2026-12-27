@@ -108,11 +108,6 @@
 .seeded-title {
   position: relative;
 }
-/* The Document window's writing column clips: widen it to hold the margin. */
-.ui-dialog[data-surface="capture"] .document-main:has(.seeded-title) {
-  margin-left: -10px;
-  padding-left: 10px;
-}
 .seeded-title:has(#document-title:focus-visible)::before,
 .create-form [data-slot="field"]:has(#create-title:focus-visible)::before {
   content: "";
