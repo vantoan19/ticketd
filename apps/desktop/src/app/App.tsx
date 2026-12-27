@@ -111,6 +111,7 @@ import { NewPlanDialog } from "@/features/plans/NewPlanDialog";
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -777,6 +778,7 @@ function AppContent() {
     githubCatalogFailure,
     githubReadinessFailure,
     sourceCatalogLoading,
+    retrySourceCatalog,
     readSourceEntries,
     refreshGithubReadiness,
     checkGithubReadiness,
@@ -1043,6 +1045,18 @@ function AppContent() {
   const reportChange = useTicketChanged();
   const pendingSourceSetup =
     projectSource?.mode === "setup" ? projectSource : null;
+  const showingSourceCatalog =
+    view === "settings" &&
+    graphOrigin === null &&
+    settingsSection === "ticket-sources" &&
+    !pendingSourceSetup;
+  const readSourceCatalogOnEntry = useEffectEvent(() => {
+    if (!sourceCatalogLoading) void retrySourceCatalog();
+  });
+  useEffect(() => {
+    // CLI registrations live outside the Workspace change token.
+    if (showingSourceCatalog) readSourceCatalogOnEntry();
+  }, [showingSourceCatalog]);
   const scopedProject = projects.find((item) => item.id === navigation.project);
   useQuickCaptureBridge({
     activeProjectId:
