@@ -27,7 +27,8 @@ pub fn bare(result: WriteResult) -> Result<String, Failure> {
         WriteResult::Note(value) => serde_json::to_string(&value)?,
         WriteResult::Notes(value) => serde_json::to_string(&value)?,
         WriteResult::Board(value) => serde_json::to_string(&value)?,
-        WriteResult::BoardRenamed => serde_json::to_string(&())?,
+        WriteResult::Group(value) => serde_json::to_string(&value)?,
+        WriteResult::BoardRenamed | WriteResult::GroupRenamed => serde_json::to_string(&())?,
         WriteResult::Ticket(value) => serde_json::to_string(&value)?,
         WriteResult::Tickets(value) => serde_json::to_string(&value)?,
         WriteResult::PlanTicketMove(value) => serde_json::to_string(&value)?,
@@ -46,7 +47,8 @@ pub fn bare(result: WriteResult) -> Result<String, Failure> {
         WriteResult::Following(value)
         | WriteResult::InboxRead(value)
         | WriteResult::NoteWithdrawn(value)
-        | WriteResult::NoteLinked(value) => serde_json::to_string(&value)?,
+        | WriteResult::NotesConnected(value) => serde_json::to_string(&value)?,
+        WriteResult::NoteLinked(value) => serde_json::to_string(&value)?,
         WriteResult::WorkflowGuideChosen(value) => serde_json::to_string(&value)?,
         WriteResult::ProjectWorkflowGuideChosen(value) => serde_json::to_string(&value)?,
         WriteResult::WorkflowGuideTrashed { was_active, .. } => serde_json::to_string(&was_active)?,

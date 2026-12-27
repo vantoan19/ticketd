@@ -21,6 +21,7 @@ fn tagged(workspace: &mut Workspace, board: &str, body: &str, tags: &[&str]) -> 
                 place: Place::At { x: 84, y: 64 },
                 tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
                 from: None,
+                copy_of: None,
             },
         )
         .unwrap()
@@ -160,6 +161,7 @@ fn tags_from_two_desktops_are_both_kept_and_survive_a_restore() {
         ids: ids.to_vec(),
         tag: "launch".into(),
         present: true,
+        restore: false,
     };
     assert!(matches!(
         devices.workspaces[1].write(Some("tag-1"), request).unwrap(),
@@ -196,4 +198,39 @@ fn tags_from_two_desktops_are_both_kept_and_survive_a_restore() {
         tags(&Workspace::open(&restored).unwrap(), &note.id),
         ["launch"]
     );
+}
+
+#[test]
+fn a_tag_that_became_a_group_value_stays_with_copies_and_undo() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = workspace(&directory);
+    let group = workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let removal = workspace.remove_ticket_tag_group(&group.id).unwrap();
+    let note = tagged(&mut workspace, SCRATCHPAD_BOARD_ID, "Kraft", &["bug"]);
+    let other = tagged(&mut workspace, SCRATCHPAD_BOARD_ID, "Box", &[]);
+    workspace.undo_ticket_tag_group_removal(&removal).unwrap();
+    let ids = std::slice::from_ref(&note.id);
+
+    assert_eq!(workspace.duplicate_notes(ids).unwrap()[0].tags, ["bug"]);
+    // A rewrite saved beside its note.
+    let rewrite = NewNote {
+        body: "Kraft paper".into(),
+        place: Place::At { x: 84, y: 64 },
+        tags: vec!["bug".into()],
+        from: None,
+        copy_of: Some(note.id.clone()),
+    };
+    let beside = workspace.add_note(SCRATCHPAD_BOARD_ID, rewrite).unwrap();
+    assert_eq!(beside.tags, ["bug"]);
+    // Taken off, then put back by Undo.
+    workspace.tag_notes(ids, "bug", false).unwrap();
+    workspace.restore_note_tag(ids, "bug").unwrap();
+    assert_eq!(tags(&workspace, &note.id), ["bug"]);
+    // Newly chosen, it is still refused.
+    assert!(matches!(
+        workspace.tag_notes(std::slice::from_ref(&other.id), "bug", true),
+        Err(Error::TagBecameGroupChoice)
+    ));
 }

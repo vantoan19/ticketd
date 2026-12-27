@@ -5,6 +5,7 @@ const tags: NoteTagChoice[] = ["paper", "packaging", "bug"].map((name) => ({
   name,
   color: "neutral",
   grouped: name === "bug",
+  used: false,
 }));
 const names = (query: string, have: string[] = []) =>
   hashOptions(query, tags, have).map(

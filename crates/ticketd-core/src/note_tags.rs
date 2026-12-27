@@ -40,6 +40,8 @@ pub struct NoteTagChoice {
     pub icon: Option<TicketTagIcon>,
     /// One value of a group such as Type: never offered on a note.
     pub grouped: bool,
+    /// A note that shows has it, so a filter offers it.
+    pub used: bool,
 }
 
 /// A note a tag filter found, with where it lies.
@@ -62,9 +64,22 @@ pub(crate) fn from_column(joined: Option<String>) -> Vec<String> {
     })
 }
 
+/// A note's tags, in the order they were added here.
+pub(crate) fn of(connection: &Connection, note_id: &str) -> Result<Vec<String>, Error> {
+    Ok(connection
+        .prepare("SELECT tag_name FROM note_tags WHERE note_id = ?1 ORDER BY rowid")?
+        .query_map([note_id], |row| row.get(0))?
+        .collect::<Result<_, _>>()?)
+}
+
 /// Put a tag on a note; false when it already had it. A grouped tag, one value of
-/// Type or Readiness say, is never put on a note.
-pub(crate) fn add(connection: &Connection, note_id: &str, name: &str) -> Result<bool, Error> {
+/// Type or Readiness say, is never newly chosen: `kept` says a note had it already.
+pub(crate) fn add(
+    connection: &Connection,
+    note_id: &str,
+    name: &str,
+    kept: bool,
+) -> Result<bool, Error> {
     let name = tags::normalize_new(name)?;
     let grouped: bool = connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM ticket_tag_definitions
@@ -72,7 +87,7 @@ pub(crate) fn add(connection: &Connection, note_id: &str, name: &str) -> Result<
         [&name],
         |row| row.get(0),
     )?;
-    if grouped {
+    if grouped && !kept {
         return Err(Error::TagBecameGroupChoice);
     }
     tags::ensure_name(connection, &name)?;
@@ -87,7 +102,11 @@ impl Workspace {
     pub fn note_tag_choices(&self) -> Result<Vec<NoteTagChoice>, Error> {
         let mut statement = self.connection.prepare(
             "SELECT tags.name, definition.color, definition.icon,
-                    definition.group_id IS NOT NULL FROM tags
+                    definition.group_id IS NOT NULL,
+                    EXISTS(SELECT 1 FROM note_tags JOIN notes ON notes.id = note_tags.note_id
+                           WHERE note_tags.tag_name = tags.name AND NOT notes.withdrawn
+                             AND notes.board_id IN (SELECT id FROM boards WHERE NOT trashed))
+             FROM tags
              JOIN ticket_tag_definitions AS definition ON definition.tag_name = tags.name
              ORDER BY tags.rowid",
         )?;
@@ -100,6 +119,7 @@ impl Workspace {
                         .get::<_, Option<String>>(2)?
                         .and_then(|icon| serde_json::from_str(&icon).ok()),
                     grouped: row.get(3)?,
+                    used: row.get(4)?,
                 })
             })?
             .collect::<Result<_, _>>()?)
@@ -123,8 +143,8 @@ impl Workspace {
             .query_map([wanted], |row| {
                 Ok(TaggedNote {
                     note: note_from_row(row)?,
-                    board: row.get(11)?,
-                    changed_at: row.get(12)?,
+                    board: row.get(13)?,
+                    changed_at: row.get(14)?,
                 })
             })?
             .collect::<Result<_, _>>()?)
@@ -138,6 +158,22 @@ impl Workspace {
         tag: &str,
         present: bool,
     ) -> Result<Vec<Note>, Error> {
+        self.set_note_tag(ids, tag, present, false)
+    }
+
+    /// Undo and Redo put back a tag the notes had, even one that has since
+    /// become a group's value.
+    pub fn restore_note_tag(&mut self, ids: &[String], tag: &str) -> Result<Vec<Note>, Error> {
+        self.set_note_tag(ids, tag, true, true)
+    }
+
+    fn set_note_tag(
+        &mut self,
+        ids: &[String],
+        tag: &str,
+        present: bool,
+        kept: bool,
+    ) -> Result<Vec<Note>, Error> {
         // A tag from before today's limits can still be taken off.
         let name = tags::normalize(tag)?;
         write_scope::run(&self.connection, |tx| {
@@ -145,7 +181,7 @@ impl Workspace {
             for id in ids {
                 read_note(tx, id)?;
                 let wrote = if present {
-                    add(tx, id, &name)?
+                    add(tx, id, &name, kept)?
                 } else {
                     tx.execute(
                         "DELETE FROM note_tags WHERE note_id = ?1 AND tag_name = ?2",

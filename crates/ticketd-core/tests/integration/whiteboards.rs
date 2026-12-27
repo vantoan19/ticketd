@@ -424,6 +424,7 @@ fn add(workspace: &mut Workspace, board: &str, body: &str, place: Place) -> tick
                 place,
                 tags: Vec::new(),
                 from: None,
+                copy_of: None,
             },
         )
         .unwrap()
@@ -490,6 +491,7 @@ fn a_named_board_fills_in_reading_order_and_moves_nothing() {
                 place: next(None),
                 tags: Vec::new(),
                 from: None,
+                copy_of: None,
             }
         ),
         Err(Error::BoardNotFound(_))
@@ -667,6 +669,7 @@ fn a_note_kept_from_an_answer_names_its_writer_everywhere_and_its_chat_only_here
                     chat_id: chat_id.clone(),
                 }),
                 tags: Vec::new(),
+                copy_of: None,
             },
         )
         .unwrap();

@@ -98,7 +98,9 @@ beforeEach(() => {
         name,
         color: "teal",
         grouped: false,
+        used: true,
       }));
+    if (command === "board_groups") return [{ id: "g1", name: "Cards" }];
     if (command === "tagged_notes")
       return notes
         .filter((item) =>
@@ -543,6 +545,70 @@ it("offers tags under # and adds one only when it is chosen", async () => {
   );
 });
 
+it("closes the # list when the caret leaves the word, and removes nothing", async () => {
+  const user = userEvent.setup();
+  renderWithReads(<Page />);
+  await card("Wrap the bowls");
+  const sheet = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Write a note",
+  });
+  const list = () => screen.queryByRole("listbox", { name: "Tags" });
+
+  await user.type(sheet, "Kraft #pa");
+  await screen.findByRole("option", { name: "paper" });
+  await user.keyboard("{ArrowLeft}");
+  expect(list()).toBeNull();
+
+  await user.type(sheet, "{End} #pa");
+  await screen.findByRole("option", { name: "paper" });
+  sheet.setSelectionRange(0, 0);
+  fireEvent.pointerUp(sheet);
+  expect(list()).toBeNull();
+
+  // The caret moved and nothing said so before the choice.
+  await user.type(sheet, "{End} #pa");
+  await screen.findByRole("option", { name: "paper" });
+  sheet.setSelectionRange(0, 0);
+  fireEvent.keyDown(sheet, { key: "Enter" });
+  expect(sheet.value).toBe("Kraft #pa #pa #pa");
+  expect(screen.queryByRole("button", { name: "Remove tag paper" })).toBeNull();
+});
+
+it("offers tags under # in the board's field", async () => {
+  const user = userEvent.setup();
+  renderWithReads(<Page />);
+  await card("Wrap the bowls");
+  await user.click(screen.getByRole("button", { name: "Open Scratchpad" }));
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Add a note",
+  });
+  await user.type(field, "Kraft #lau");
+  await screen.findByRole("option", { name: "launch" });
+  await user.keyboard("{Enter}");
+  expect(field.value).toBe("Kraft");
+  screen.getByRole("button", { name: "Remove tag launch" });
+  await user.keyboard("{Enter}");
+  await waitFor(() =>
+    expect(written("add_note")).toMatchObject([
+      { note: { body: "Kraft", tags: ["launch"] } },
+    ]),
+  );
+});
+
+it("creates a tag from the picker", async () => {
+  const user = await openSpring();
+  (document.activeElement as HTMLElement).blur();
+  await user.keyboard("{Meta>}a{/Meta}t");
+  await screen.findByRole("option", { name: "paper" });
+  await user.keyboard("Gold");
+  await user.click(await screen.findByRole("option", { name: /gold/i }));
+  await waitFor(() =>
+    expect(written("tag_notes")).toMatchObject([
+      { ids: ["n1", "n2"], tag: "gold", present: true },
+    ]),
+  );
+});
+
 it("puts a dropped picture where it was dropped", async () => {
   uploads();
   await openSpring();
@@ -640,8 +706,12 @@ it("copies a note as Markdown from its menu", async () => {
 });
 
 it("fades what a board's filter leaves out, and selects the matches when asked", async () => {
-  notes = [{ ...notes[0]!, tags: ["paper"] }, notes[1]!];
+  notes = [
+    { ...notes[0]!, tags: ["paper"] },
+    { ...notes[1]!, group: "g1" },
+  ];
   const user = await openSpring();
+  const group = () => document.querySelector<HTMLElement>(".wb-group")!;
   await user.click(screen.getByRole("button", { name: "Filter by tag" }));
   await user.click(
     await screen.findByRole("menuitemcheckbox", { name: "paper" }),
@@ -649,12 +719,15 @@ it("fades what a board's filter leaves out, and selects the matches when asked",
   await user.keyboard("{Escape}");
   const other = await card("Gift box");
   expect(other.dataset["dimmed"]).toBe("true");
+  // A group with no match fades too.
+  expect(group().dataset["dimmed"]).toBe("true");
   expect((await card("Wrap the bowls")).dataset["dimmed"]).toBeUndefined();
   expect(screen.queryByRole("toolbar", { name: "Selected notes" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Select 1" }));
   expect((await card("Wrap the bowls")).ariaCurrent).toBe("true");
   await user.click(screen.getByRole("button", { name: "Clear filters" }));
   expect((await card("Gift box")).dataset["dimmed"]).toBeUndefined();
+  expect(group().dataset["dimmed"]).toBeUndefined();
 });
 
 it("lists the matching notes of every board in the filtered gallery", async () => {

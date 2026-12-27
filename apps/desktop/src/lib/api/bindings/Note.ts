@@ -10,6 +10,14 @@ export type Note = { id: string, board_id: string,
  */
 body: string, x: number, y: number, width: number, color: string | null, created_at: string, tags?: Array<string>,
 /**
+ * The group of its board it is in.
+ */
+group: string | null,
+/**
+ * The notes on its board it points at.
+ */
+connects: Array<string>,
+/**
  * The Harness that wrote it, for a note taken from a Chat.
  */
 author: string | null,

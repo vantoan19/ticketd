@@ -5,7 +5,13 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { NoteMenuRows, type NoteActions } from "./BoardMenus";
+import {
+  NoteMenuRows,
+  type GroupActions,
+  type NoteActions,
+} from "./BoardMenus";
+import { wells } from "./arrange";
+import type { useArrangement } from "./use-arrangement";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -14,7 +20,8 @@ import { EmptyState } from "@/components/ui/empty-state";
 import type { Note } from "./api";
 import { bounds, ZOOM, type Box, type Size, type View } from "./board-view";
 
-export type Tool = "select" | "hand" | "note";
+export type Tool = "select" | "hand" | "note" | "link" | "group";
+type Arrangement = ReturnType<typeof useArrangement>;
 
 /** The design's order; "" is no color. */
 const COLORS = [
@@ -48,6 +55,9 @@ export function BoardChrome({
   actions,
   quiet,
   tagging,
+  arrangement,
+  ringed,
+  group,
 }: {
   tool: Tool;
   onTool: (tool: Tool) => void;
@@ -77,7 +87,21 @@ export function BoardChrome({
   quiet: boolean;
   /** Puts the tag picker on the bar's Tags button. */
   tagging: (button: React.ReactElement) => React.ReactNode;
+  arrangement: Arrangement;
+  /** The wholly selected group, and what its menu offers. */
+  ringed: string | null;
+  group: GroupActions | null;
 }) {
+  // A selected group's bar stands over its box, name and all.
+  const anchor = () => {
+    const all = boxes(selected);
+    const well =
+      ringed &&
+      wells(selected.map((note, index) => ({ ...note, box: all[index]! }))).get(
+        ringed,
+      );
+    return well || bounds(all);
+  };
   return (
     <>
       {empty && (
@@ -93,6 +117,7 @@ export function BoardChrome({
       <ToolRail
         tool={tool}
         onTool={onTool}
+        onGroup={arrangement.group}
         canUndo={undo.canUndo}
         canRedo={undo.canRedo}
         onUndo={undo.undo}
@@ -115,8 +140,12 @@ export function BoardChrome({
           onColoring={onColoring}
           onColor={onColor}
           actions={actions}
+          linked={arrangement.linked}
+          onConnect={arrangement.toggle}
+          onGroup={arrangement.group}
+          group={group}
           tagging={tagging}
-          {...over(bounds(boxes(selected)), view, size)}
+          {...over(anchor(), view, size)}
         />
       )}
     </>
@@ -147,9 +176,11 @@ function ToolRail({
   canRedo,
   onUndo,
   onRedo,
+  onGroup,
 }: {
   tool: Tool;
   onTool: (tool: Tool) => void;
+  onGroup: () => void;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -191,10 +222,22 @@ function ToolRail({
       >
         <DesktopIcon name="Note" />
       </IconButton>
-      <IconButton {...side} label="Connect" shortcut="L">
+      <IconButton
+        {...side}
+        label="Connect"
+        shortcut="L"
+        aria-pressed={tool === "link"}
+        onClick={() => onTool("link")}
+      >
         <DesktopIcon name="Spline" />
       </IconButton>
-      <IconButton {...side} label="Group" shortcut={chordKeys("G")}>
+      <IconButton
+        {...side}
+        label="Group"
+        shortcut={chordKeys("G")}
+        aria-pressed={tool === "group"}
+        onClick={onGroup}
+      >
         <DesktopIcon name="Group" />
       </IconButton>
       <hr />
@@ -287,7 +330,15 @@ function SelectionBar({
   middle,
   y,
   width,
+  linked,
+  onConnect,
+  onGroup,
+  group,
 }: {
+  linked: boolean;
+  onConnect: () => void;
+  onGroup: () => void;
+  group: GroupActions | null;
   ids: readonly string[];
   count: number;
   color: string | null;
@@ -345,13 +396,29 @@ function SelectionBar({
             </IconButton>,
           )}
           {count === 2 && (
-            <IconButton {...size} label="Connect">
+            <IconButton
+              {...size}
+              label={linked ? "Remove connector" : "Connect"}
+              shortcut="L"
+              aria-pressed={linked}
+              onClick={onConnect}
+            >
               <DesktopIcon name="Spline" size={14} />
             </IconButton>
           )}
-          {count > 1 && (
-            <IconButton {...size} label="Group" shortcut={chordKeys("G")}>
+          {count > 1 && !group && (
+            <IconButton
+              {...size}
+              label="Group"
+              shortcut={chordKeys("G")}
+              onClick={onGroup}
+            >
               <DesktopIcon name="Group" size={14} />
+            </IconButton>
+          )}
+          {group && (
+            <IconButton {...size} label="Ungroup" onClick={group.ungroup}>
+              <DesktopIcon name="Ungroup" size={14} />
             </IconButton>
           )}
           <DropdownMenu>
@@ -361,7 +428,12 @@ function SelectionBar({
               </IconButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-64">
-              <NoteMenuRows ids={ids} full={false} actions={actions} />
+              <NoteMenuRows
+                ids={ids}
+                full={false}
+                actions={actions}
+                group={group}
+              />
             </DropdownMenuContent>
           </DropdownMenu>
         </>

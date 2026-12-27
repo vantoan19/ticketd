@@ -9,4 +9,8 @@ export type NewNote = { body: string, place: Place,
 /**
  * The tags the person chose while writing it.
  */
-tags?: Array<string>, from: NoteSource | null, };
+tags?: Array<string>, from: NoteSource | null,
+/**
+ * The note this one rewrites: its tags carry over as they are.
+ */
+copy_of: string | null, };

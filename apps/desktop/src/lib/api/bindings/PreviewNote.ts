@@ -15,4 +15,4 @@ picture: string | null,
 /**
  * Its chips make the note taller on the card too.
  */
-tags?: Array<string>, };
+tags?: Array<string>, group: string | null, connects: Array<string>, };

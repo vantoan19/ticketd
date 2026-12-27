@@ -15,6 +15,8 @@ const choiceSchema = lazySchema(() =>
     icon: z.custom<TicketTagIcon>().optional(),
     /** A value of a group such as Type: never offered on a note. */
     grouped: z.boolean().default(false),
+    /** A note that shows has it. */
+    used: z.boolean().default(false),
   }),
 );
 export type NoteTagChoice = z.infer<typeof choiceSchema>;
@@ -52,12 +54,15 @@ export const tagNotes = async (
   ids: readonly string[],
   tag: string,
   present: boolean,
+  /** Undo and Redo put back what was there, grouped since or not. */
+  restore = false,
 ) =>
   z.array(noteSchema).parse(
     await invoke("tag_notes", {
       ids,
       tag,
       present,
+      restore,
       requestId: crypto.randomUUID(),
     }),
   );
@@ -92,6 +97,7 @@ export function hashOptions(
       name: needle,
       color: "neutral",
       grouped: false,
+      used: false,
       create: true,
     });
   return options.slice(0, 5);

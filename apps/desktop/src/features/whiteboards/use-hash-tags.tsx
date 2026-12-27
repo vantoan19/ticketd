@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { TagDot } from "./TagDot";
 import {
@@ -26,6 +26,8 @@ export function useHashTags(
   tags: readonly NoteTagChoice[] | undefined,
   have: readonly string[],
   onPick: (tag: string, query: string) => void,
+  /** The text before the caret now. */
+  before: () => string | null,
 ) {
   const [open, setOpen] = useState<Open | null>(null);
   const id = useId();
@@ -35,8 +37,24 @@ export function useHashTags(
   const pick = (option: HashOption) => {
     if (!open) return;
     setOpen(null);
-    onPick(option.name, open.query);
+    if (hashAt(before() ?? "") === open.query) onPick(option.name, open.query);
   };
+  const moved = useEffectEvent(() => {
+    const query = hashAt(before() ?? "");
+    setOpen((now) => (now && query !== now.query ? null : now));
+  });
+  // Arrows, Home, End and clicks move the caret without typing.
+  const listening = Boolean(open);
+  useEffect(() => {
+    if (!listening) return;
+    const check = () => moved();
+    document.addEventListener("keyup", check);
+    document.addEventListener("pointerup", check);
+    return () => {
+      document.removeEventListener("keyup", check);
+      document.removeEventListener("pointerup", check);
+    };
+  }, [listening]);
   return {
     open: options.length > 0,
     /** After typing: the text before the caret, and where the list goes. */
@@ -184,14 +202,20 @@ export function useTextareaHash(
   },
 ) {
   const pasted = useRef(false);
-  const caret = useRef(0);
-  const hash = useHashTags(known, tags, (tag, query) => {
-    const cut = cutHash(value, caret.current, query);
-    change({ text: cut.text, tags: [...tags, tag] });
-    requestAnimationFrame(() =>
-      input.current?.setSelectionRange(cut.caret, cut.caret),
-    );
-  });
+  const before = () =>
+    input.current?.value.slice(0, input.current.selectionStart) ?? null;
+  const hash = useHashTags(
+    known,
+    tags,
+    (tag, query) => {
+      const cut = cutHash(value, before()!.length, query);
+      change({ text: cut.text, tags: [...tags, tag] });
+      requestAnimationFrame(() =>
+        input.current?.setSelectionRange(cut.caret, cut.caret),
+      );
+    },
+    before,
+  );
   return {
     ...hash,
     onPaste: () => {
@@ -202,7 +226,6 @@ export function useTextareaHash(
       const type = (event.nativeEvent as InputEvent).inputType ?? "";
       const quiet = pasted.current || type.startsWith("insertFrom");
       pasted.current = false;
-      caret.current = target.selectionStart;
       change({ text: target.value });
       hash.typed(
         quiet ? null : target.value.slice(0, target.selectionStart),
@@ -231,13 +254,18 @@ export function useEditorHash(
   } | null>,
   onPick: (tag: string) => void,
 ) {
-  const hash = useHashTags(known, tags, (tag, query) => {
-    // The word and the space before it.
-    const before = editor.current?.before() ?? "";
-    const spaced = /[ \t]#[^#]*$/.test(before) ? 1 : 0;
-    editor.current?.remove(query.length + 1 + spaced);
-    onPick(tag);
-  });
+  const before = () => editor.current?.before() ?? null;
+  const hash = useHashTags(
+    known,
+    tags,
+    (tag, query) => {
+      // The word and the space before it.
+      const spaced = /[ \t]#[^#]*$/.test(before() ?? "") ? 1 : 0;
+      editor.current?.remove(query.length + 1 + spaced);
+      onPick(tag);
+    },
+    before,
+  );
   return {
     ...hash,
     /** After a key that types or deletes. */

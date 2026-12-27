@@ -571,6 +571,8 @@ const BOARD: &[Field] = &[
     ("name", Type::Name, true),
     ("created_at", Type::Time, true),
     ("trashed", Type::Flag, false),
+    // Each `<id> <name>`.
+    ("groups", Type::Texts, false),
 ];
 /// The text after the header is the note's Markdown. `board`, `x` and `y` place it.
 const NOTE: &[Field] = &[
@@ -590,6 +592,9 @@ const NOTE: &[Field] = &[
     // The tickets and Documents made from the note.
     ("tickets", Type::Ids, false),
     ("documents", Type::Ids, false),
+    // The group the note is in, and the notes it points at.
+    ("group", Type::Id, false),
+    ("connects", Type::Ids, false),
 ];
 const PROJECT_ARCHIVE: &[Field] = &[("archived", Type::Flag, false)];
 const PROJECT_INSTRUCTIONS: &[Field] = &[(PROJECT_GUIDE_FIELD, Type::ProjectGuide, false)];
@@ -2524,6 +2529,17 @@ fn redact_worktree_paths(parts: &mut [SyncPart]) -> Result<(), Error> {
     Ok(())
 }
 
+/// A set kept in a column as a JSON array; an empty one is no field at all.
+fn stored_set(fields: &mut Fields, name: &str) -> Result<(), Error> {
+    let members: BTreeSet<String> = serde_json::from_str(text(fields, name).unwrap_or("[]"))
+        .map_err(|error| Error::SyncFile(error.to_string()))?;
+    fields.remove(name);
+    if !members.is_empty() {
+        fields.insert(name.to_owned(), SyncValue::Set(members));
+    }
+    Ok(())
+}
+
 /// Format 92 reads tickets without the later source presentation fields.
 pub(crate) fn read_ticket_before_source_presentation(
     c: &Connection,
@@ -2586,12 +2602,15 @@ fn read_record_before_source_presentation(
         )],
         SyncKind::WorkspaceInstructions => &[(READ_GUIDE_SELECTION, &[GUIDE_FIELD])],
         SyncKind::Board => &[(
-            "SELECT name, created_at, trashed FROM boards WHERE id = ?1",
-            &["name", "created_at", "trashed"],
+            "SELECT name, created_at, trashed, groups FROM boards WHERE id = ?1",
+            &["name", "created_at", "trashed", "groups"],
         )],
         SyncKind::Note => &[(
-            "SELECT board_id, CAST(x AS TEXT), CAST(y AS TEXT), CAST(width AS TEXT), color, created_at, body, withdrawn, author FROM notes WHERE id = ?1",
-            &["board", "x", "y", "width", "color", "created_at", "body", "withdrawn", "author"],
+            "SELECT board_id, CAST(x AS TEXT), CAST(y AS TEXT), CAST(width AS TEXT), color, created_at, body, withdrawn, author, group_id, connects FROM notes WHERE id = ?1",
+            &[
+                "board", "x", "y", "width", "color", "created_at", "body", "withdrawn", "author",
+                "group", "connects",
+            ],
         )],
         SyncKind::Plan => &[(
             "SELECT name, purpose, archived, spec_document_id FROM plans WHERE id = ?1",
@@ -2713,10 +2732,10 @@ fn read_record_before_source_presentation(
             let body = crate::automations::file_body(text(&fields, "body").unwrap_or(""))?;
             fields.insert("body".into(), SyncValue::Text(body));
         }
+        SyncKind::Board => stored_set(&mut fields, "groups")?,
+        SyncKind::Note => stored_set(&mut fields, "connects")?,
         SyncKind::Project
         | SyncKind::Document
-        | SyncKind::Board
-        | SyncKind::Note
         | SyncKind::WorkspaceInstructions
         | SyncKind::Plan
         | SyncKind::Ticket
@@ -3274,6 +3293,12 @@ impl Apply<'_> {
                 )?;
             }
             (SyncKind::Note, "color" | "author") => put(c, table, field, id, &value)?,
+            (SyncKind::Note, "group") => put(c, table, "group_id", id, &value)?,
+            (SyncKind::Note, "connects") | (SyncKind::Board, "groups") => {
+                let members = serde_json::to_string(&set(fields, field))
+                    .map_err(|error| bad(error.to_string()))?;
+                put(c, table, field, id, &members)?;
+            }
             (SyncKind::AutomationAgent, "body") => {
                 put(c, table, "instructions", id, &value.unwrap_or(""))?;
             }
@@ -3996,8 +4021,8 @@ ticket_tag_appearance: name color description icon
 attachment_tags: tags group_values
 project: name
 document: title created_at tags origin_activity trashed kept pinned
-board: name created_at trashed
-note: board x y width color created_at withdrawn tags author tickets documents
+board: name created_at trashed groups
+note: board x y width color created_at withdrawn tags author tickets documents group connects
 plan: name archived spec documents
 ticket: ref title status project plan parent blocked_by blocked_since blocked_by_removed parent_removed related discovered duplicate_of duplicate_restore tags documents attachments trashed following reminder source_provider source_external_id source_locator source_display source_url source_origin source_linked_at source_authority source_authority_changed_at source_state source_closure_reason source_updated_at
 automation_agent: name harness model turn_limit time_limit_minutes read_files edit_files run_commands any_command allowed_commands use_web trashed
@@ -4047,8 +4072,8 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             "document: title summary created_at",
         );
         let format_6 = format_5.replace(
-            "document: title summary created_at tags origin_activity trashed kept pinned\nboard: name created_at trashed\nnote: board x y width color created_at withdrawn tags author tickets documents\n",
-            "document: title summary created_at tags origin_activity trashed kept pinned role\nboard: name created_at trashed\nnote: board x y width color created_at withdrawn tags author tickets documents\nworkspace_instructions: guide\n",
+            "document: title summary created_at tags origin_activity trashed kept pinned\nboard: name created_at trashed groups\nnote: board x y width color created_at withdrawn tags author tickets documents group connects\n",
+            "document: title summary created_at tags origin_activity trashed kept pinned role\nboard: name created_at trashed groups\nnote: board x y width color created_at withdrawn tags author tickets documents group connects\nworkspace_instructions: guide\n",
         );
         let format_7 = format_6.replace(
             "source_provider_name source_provider_icon_svg\n",

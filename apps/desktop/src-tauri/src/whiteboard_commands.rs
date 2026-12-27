@@ -1,7 +1,7 @@
 use crate::{BridgeFailure, open_workspace};
 use ticketd_core::{
-    Board, BoardPreview, ChatSharedNotes, NewNote, Note, NoteChange, NoteLink, NoteTagChoice,
-    TaggedNote, WriteRequest, WriteResult,
+    Board, BoardPreview, ChatSharedNotes, Group, NewNote, Note, NoteChange, NoteLink,
+    NoteTagChoice, TaggedNote, WriteRequest, WriteResult,
 };
 
 #[tauri::command]
@@ -148,12 +148,66 @@ fn tag_notes(
     ids: Vec<String>,
     tag: String,
     present: bool,
+    restore: bool,
     request_id: String,
 ) -> Result<Vec<Note>, BridgeFailure> {
-    match write(&request_id, WriteRequest::TagNotes { ids, tag, present })? {
+    let request = WriteRequest::TagNotes {
+        ids,
+        tag,
+        present,
+        restore,
+    };
+    match write(&request_id, request)? {
         WriteResult::Notes(notes) => Ok(notes),
         _ => Err("Unexpected note tag result".into()),
     }
+}
+
+#[tauri::command]
+fn board_groups(board_id: String) -> Result<Vec<Group>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.board_groups(&board_id))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn group_notes(ids: Vec<String>, request_id: String) -> Result<Group, BridgeFailure> {
+    match write(&request_id, WriteRequest::GroupNotes { ids })? {
+        WriteResult::Group(group) => Ok(group),
+        _ => Err("Unexpected group creation result".into()),
+    }
+}
+
+#[tauri::command]
+fn rename_group(
+    board_id: String,
+    id: String,
+    name: String,
+    request_id: String,
+) -> Result<(), BridgeFailure> {
+    write(
+        &request_id,
+        WriteRequest::RenameGroup { board_id, id, name },
+    )
+    .map(drop)
+}
+
+#[tauri::command]
+fn connect_notes(
+    from: String,
+    to: String,
+    connected: bool,
+    request_id: String,
+) -> Result<(), BridgeFailure> {
+    write(
+        &request_id,
+        WriteRequest::ConnectNotes {
+            from,
+            to,
+            connected,
+        },
+    )
+    .map(drop)
 }
 
 command_family![
@@ -174,4 +228,8 @@ command_family![
     list_note_tags: blocking,
     tagged_notes: blocking,
     tag_notes: blocking,
+    board_groups: blocking,
+    group_notes: blocking,
+    rename_group: blocking,
+    connect_notes: blocking,
 ];

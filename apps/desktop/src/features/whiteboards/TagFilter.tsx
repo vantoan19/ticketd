@@ -24,14 +24,15 @@ export function TagFilterButton({
   on,
   onChange,
 }: {
-  notes: readonly { tags?: string[] | undefined }[] | undefined;
+  /** The open board's notes; in the gallery, every note that shows. */
+  notes?: readonly { tags?: string[] | undefined }[] | undefined;
   on: readonly string[];
   onChange: (on: string[]) => void;
 }) {
   const tags = useRead(noteTagsRead, null);
   const used = new Set(notes?.flatMap((note) => note.tags ?? []));
   const offered = (tags.value ?? []).filter(
-    (tag) => on.includes(tag.name) || used.has(tag.name),
+    (tag) => on.includes(tag.name) || (notes ? used.has(tag.name) : tag.used),
   );
   return (
     <DropdownMenu>

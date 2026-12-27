@@ -124,6 +124,7 @@ export function useNoteEdit(
           { kind: "at", x: edit.x + by, y: edit.y + by },
           edit.request,
           tags ?? edit.tags,
+          edit.id ?? undefined,
         ),
       );
     if (!edit.id) return beside(0);
@@ -176,7 +177,7 @@ export function useNoteEdit(
         x: note.x,
         y: note.y,
         ...splitPictures(note.body),
-        tags: [],
+        tags: note.tags ?? [],
         was: note.body,
         request: crypto.randomUUID(),
       });

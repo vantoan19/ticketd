@@ -69,8 +69,9 @@ import { padOpenSeat, padSeat, padSize } from "./pad-seat";
 import { useElementSize } from "./use-element-size";
 import { draftBody, useNoteDraft } from "./use-note-draft";
 import { useBoardNotes } from "./use-board-notes";
+import { useArrangement } from "./use-arrangement";
+import { wells, wholeGroup } from "./arrange";
 import { UNSAVED, useNoteEdit } from "./use-note-edit";
-import { taggedNotesRead } from "./note-tags";
 import { NoteTagPicker } from "./NoteTags";
 import { TagFilterButton, TagFilterLine, TaggedRows } from "./TagFilter";
 import { useUndo } from "./use-undo";
@@ -176,7 +177,6 @@ function Page({ board, onBoard, active, target }: Props) {
   // The gallery's filter is kept; a board's ends when it is left.
   const [galleryTags, setGalleryTags] = useState<string[]>([]);
   const [boardTags, setBoardTags] = useState<string[]>([]);
-  const everyNote = useRead(taggedNotesRead, open ? skip : "[]");
   const [renaming, setRenaming] = useState<{
     board: string;
     name: string;
@@ -214,6 +214,16 @@ function Page({ board, onBoard, active, target }: Props) {
   const opening = useRef<number>(undefined);
   useEffect(() => () => clearTimeout(opening.current), []);
 
+  const arrangement = useArrangement({
+    boardId,
+    changes,
+    undo,
+    wrote,
+    fail,
+    selection,
+    tool,
+    setTool,
+  });
   const boxes = (items: readonly Note[]): Box[] =>
     items.map((note) => ({
       x: note.x,
@@ -577,9 +587,19 @@ function Page({ board, onBoard, active, target }: Props) {
     const copies = await changes.duplicate([...ids]);
     if (copies.length) setSelection(new Set(copies.map((note) => note.id)));
   };
-  const matches = list.filter((note) =>
-    boardTags.every((tag) => note.tags?.includes(tag)),
+  const matches = useMemo(
+    () =>
+      list.filter((note) => boardTags.every((tag) => note.tags?.includes(tag))),
+    [list, boardTags],
   );
+  // What a board's filter leaves out.
+  const faded = useMemo(() => {
+    if (!open || !boardTags.length) return NONE;
+    const kept = new Set(matches);
+    return new Set(
+      list.filter((note) => !kept.has(note)).map((note) => note.id),
+    );
+  }, [open, boardTags, list, matches]);
   // The line of filters takes its height off the canvas; notes stay put.
   const filterBoard = (next: string[]) => {
     const line = Number(next.length > 0) - Number(boardTags.length > 0);
@@ -619,7 +639,23 @@ function Page({ board, onBoard, active, target }: Props) {
       },
     };
   };
-  const fit = () => glideTo(fitView(boxes(list), body));
+  /* Everything on the board, groups included. */
+  const fit = () => {
+    const all = boxes(list);
+    const groups = wells(
+      list.map((note, index) => ({ ...note, box: all[index]! })),
+    );
+    glideTo(fitView([...all, ...groups.values()], body));
+  };
+  const groupRows = (ids: readonly string[]) => {
+    const group = wholeGroup(list, new Set(ids));
+    if (!group) return null;
+    return {
+      rename: () => arrangement.rename(group),
+      ungroup: () => arrangement.ungroup(group),
+    };
+  };
+  const ringed = wholeGroup(list, selection);
   const zoom = (z: number) => setView(zoomView(shown, z, body));
 
   /* Focus follows the keyboard to a note that may only now be drawn. */
@@ -684,7 +720,10 @@ function Page({ board, onBoard, active, target }: Props) {
     }
     if (mod) {
       if (!onCanvas) return;
-      if (key === "a") {
+      if (key === "g") {
+        done();
+        arrangement.group();
+      } else if (key === "a") {
         done();
         selectAll();
       } else if (key === "d" && ids.length) {
@@ -738,6 +777,9 @@ function Page({ board, onBoard, active, target }: Props) {
     } else if (key === "t" && ids.length) {
       done();
       setPicking(true);
+    } else if (key === "l") {
+      done();
+      arrangement.toggle();
     } else if (key === "n") {
       done();
       setTool("note");
@@ -832,7 +874,12 @@ function Page({ board, onBoard, active, target }: Props) {
   const count = list.length;
   const canvasMenu = () =>
     aimed.ids.length ? (
-      <NoteMenuRows ids={aimed.ids} full actions={noteActions(aimed.ids)} />
+      <NoteMenuRows
+        ids={aimed.ids}
+        full
+        actions={noteActions(aimed.ids)}
+        group={groupRows(aimed.ids)}
+      />
     ) : (
       <CanvasMenuRows
         onNew={() => placeAt(aimed.point.x, aimed.point.y)}
@@ -851,10 +898,18 @@ function Page({ board, onBoard, active, target }: Props) {
     const id =
       at(event.target as Element) ??
       (event.button === 2 ? undefined : at(document.activeElement));
+    const group = (event.target as Element).closest<HTMLElement>("[data-group]")
+      ?.dataset["group"];
     // A menu that moves to stay in the window keeps what it is aimed at.
     if (menuOpen && !id && event.button !== 2) return;
     setAimed({
-      ids: !id ? [] : selection.has(id) ? [...selection] : [id],
+      ids: group
+        ? arrangement.members(group).map((note) => note.id)
+        : !id
+          ? []
+          : selection.has(id)
+            ? [...selection]
+            : [id],
       point: point(event),
     });
   };
@@ -957,11 +1012,7 @@ function Page({ board, onBoard, active, target }: Props) {
                 <IconButton label="Search whiteboards">
                   <DesktopIcon name="Search" />
                 </IconButton>
-                <TagFilterButton
-                  notes={everyNote.value?.map((found) => found.note)}
-                  on={galleryTags}
-                  onChange={setGalleryTags}
-                />
+                <TagFilterButton on={galleryTags} onChange={setGalleryTags} />
                 <IconButton label="More">
                   <DesktopIcon name="MoreHorizontal" />
                 </IconButton>
@@ -1010,6 +1061,8 @@ function Page({ board, onBoard, active, target }: Props) {
             if (!open || tool !== "select") return;
             const note = target.closest<HTMLElement>(".wb-canvas [data-note]");
             if (note) return beginEdit(note.dataset.note!);
+            const group = target.closest<HTMLElement>("[data-group]");
+            if (group) return arrangement.rename(group.dataset.group!);
             if (!target.classList.contains("react-flow__pane")) return;
             const at = point(event);
             placeAt(at.x - 20, at.y - 22);
@@ -1085,15 +1138,7 @@ function Page({ board, onBoard, active, target }: Props) {
                             : NONE
                         }
                         writer={writer}
-                        dimmed={
-                          open && boardTags.length
-                            ? new Set(
-                                list
-                                  .filter((note) => !matches.includes(note))
-                                  .map((note) => note.id),
-                              )
-                            : NONE
-                        }
+                        dimmed={faded}
                         links={work.byNote}
                         onOpenLink={tabs.openRecord}
                         onPlace={(event) => {
@@ -1116,6 +1161,13 @@ function Page({ board, onBoard, active, target }: Props) {
                           setHeights((now) => new Map([...now, ...measured]))
                         }
                         onOpen={(noteId) => openScratchpad(noteId ?? undefined)}
+                        groups={arrangement.groups}
+                        naming={open ? arrangement.naming : null}
+                        onNamed={arrangement.named}
+                        onConnect={arrangement.connect}
+                        onDrawn={(ids) =>
+                          ids.length ? arrangement.make(ids) : setTool("select")
+                        }
                       />
                     </div>
                   </ContextMenuTarget>
@@ -1200,6 +1252,9 @@ function Page({ board, onBoard, active, target }: Props) {
                 editOf([...selection], () => ({ color }));
               }}
               actions={noteActions([...selection])}
+              arrangement={arrangement}
+              ringed={ringed}
+              group={groupRows([...selection])}
               quiet={Boolean(editing) || Boolean(work.editor)}
               tagging={(button) => (
                 <NoteTagPicker

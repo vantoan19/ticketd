@@ -4,14 +4,17 @@ import { whiteboardApi, type Note, type NoteChange, type Place } from "./api";
 import { tagNotes } from "./note-tags";
 import type { useUndo } from "./use-undo";
 
-type Patch = Partial<Pick<Note, "body" | "x" | "y" | "width" | "color">>;
+type Patch = Partial<
+  Pick<Note, "body" | "x" | "y" | "width" | "color" | "group">
+>;
 
-const patchOf = ({ body, x, y, width, color }: NoteChange): Patch => ({
+const patchOf = ({ body, x, y, width, color, group }: NoteChange): Patch => ({
   ...(body !== undefined && { body }),
   ...(x !== undefined && { x }),
   ...(y !== undefined && { y }),
   ...(width !== undefined && { width }),
   ...(color !== undefined && { color: color || null }),
+  ...(group !== undefined && { group: group || null }),
 });
 
 /** The same fields as `change`, as the note has them now: its way back. */
@@ -23,12 +26,14 @@ function before(change: NoteChange, note: Note): NoteChange {
     ...(change.y !== undefined && { y: note.y }),
     ...(change.width !== undefined && { width: note.width }),
     ...(change.color !== undefined && { color: note.color ?? "" }),
+    ...(change.group !== undefined && { group: note.group ?? "" }),
   };
 }
 
 const differs = (change: NoteChange, note: Note) =>
   Object.entries(patchOf(change)).some(
-    ([field, value]) => note[field as keyof Patch] !== value,
+    // A note with no group may not say so at all.
+    ([field, value]) => (note[field as keyof Patch] ?? null) !== value,
   );
 
 /**
@@ -131,6 +136,7 @@ export function useBoardNotes({
     place: Place,
     requestId?: string,
     tags?: readonly string[],
+    copyOf?: string,
   ) => {
     try {
       const note = await whiteboardApi.add(
@@ -139,6 +145,8 @@ export function useBoardNotes({
         place,
         requestId,
         tags,
+        undefined,
+        copyOf,
       );
       undo.did({ kind: "add", noteIds: [note.id] }, boardId);
       await wrote();
