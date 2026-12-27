@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { useState } from "react";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -153,6 +159,19 @@ it("draws a connector from one note to another with the Connect tool", async () 
   fireEvent.pointerUp(window, { clientX: 420, clientY: 120 });
   await waitFor(() =>
     expect(sent("connect_notes")[0]).toMatchObject({ from: "n1", to: "n2" }),
+  );
+  await act(async () => {});
+
+  // The same drag the other way takes that connector away, as L would.
+  press("l");
+  const to = screen.getByText("Gift box");
+  fireEvent.pointerDown(to, { button: 0, clientX: 420, clientY: 120 });
+  fireEvent.pointerMove(window, { clientX: 120, clientY: 120 });
+  fireEvent.pointerUp(window, { clientX: 120, clientY: 120 });
+  await waitFor(() =>
+    expect(sent("connect_notes").slice(1)).toMatchObject([
+      { from: "n1", to: "n2", connected: false },
+    ]),
   );
 });
 

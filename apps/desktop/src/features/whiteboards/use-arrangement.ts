@@ -48,25 +48,24 @@ export function useArrangement({
     await whiteboardApi.connect(from, to, connected);
     undo.did({ kind: "connect", from, to, connected }, boardId);
   };
-  /** A connector drawn from one note to another, where there is none yet. */
+  const joined = (a: string, b: string) => connects(a, b) || connects(b, a);
+  /** Connects two notes, or takes their connector away, whichever way it points. */
+  const flip = (from: string, to: string) =>
+    void save("change the connector", async () => {
+      if (!joined(from, to)) return set(from, to, true);
+      if (connects(from, to)) await set(from, to, false);
+      if (connects(to, from)) await set(to, from, false);
+    });
+  /** The connect tool, dragged from one note to another. */
   const connect = (from: string, to: string) => {
     setTool("select");
-    if (!connects(from, to))
-      void save("connect the notes", () => set(from, to, true));
+    flip(from, to);
   };
   const [first, second] = selection.size === 2 ? [...selection] : [];
-  const linked = Boolean(
-    first && second && (connects(first, second) || connects(second, first)),
-  );
+  const linked = Boolean(first && second && joined(first, second));
   /** L and the bar: two selected notes, or else the connect tool. */
-  const toggle = () => {
-    if (!first || !second) return setTool("link");
-    void save("change the connector", async () => {
-      if (!linked) return set(first, second, true);
-      if (connects(first, second)) await set(first, second, false);
-      if (connects(second, first)) await set(second, first, false);
-    });
-  };
+  const toggle = () =>
+    first && second ? flip(first, second) : setTool("link");
 
   /** Puts `ids` in a new group, then asks for its name. */
   const make = (ids: readonly string[]) => {
