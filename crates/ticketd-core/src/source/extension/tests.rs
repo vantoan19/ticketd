@@ -1145,6 +1145,71 @@ fn retired_account_check_cannot_save_connection_credentials() {
     retired_settings_verification("check_connection");
 }
 
+#[test]
+fn a_retired_account_test_cannot_record_a_credential_rejection() {
+    use crate::{Error, Workspace};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let folder = scratch.path().join("extensions");
+    let registry = ExtensionRegistry::new(folder.clone());
+    // Hold the reply after handoff to exercise the Workspace acceptance gate.
+    registry.set_host_limits(Limits {
+        observe_approvals: false,
+        ..Limits::default()
+    });
+    let package = scratch.path().join("package");
+    let hold = scratch.path().join("hold");
+    package_for(&package, "scripted");
+    fixture_arguments(
+        &package,
+        json!([
+            "driver.mjs",
+            "hold-reply",
+            "check_connection",
+            hold,
+            "reject-credentials"
+        ]),
+    );
+    install_fixture(&registry, &package);
+    let listener = fixture_listener();
+    let mut config = configuration("valid");
+    config.insert(
+        "port".into(),
+        listener.local_addr().unwrap().port().to_string().into(),
+    );
+    let engine = registry.engine().unwrap();
+    let database = scratch.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&database).unwrap();
+    workspace
+        .add_source_connection(&engine, "scripted", None, None, &config)
+        .unwrap();
+    let before = workspace.source_statuses().unwrap();
+    std::fs::write(&hold, "").unwrap();
+
+    let outcome = thread::scope(|scope| {
+        let test = scope.spawn(|| workspace.test_source_connection(&engine, "scripted"));
+        let reply = fixture_socket(&listener, Duration::from_secs(10));
+        replace_extension_process(&folder, &fixture_folder());
+        reply.shutdown(std::net::Shutdown::Write).unwrap();
+        test.join().unwrap()
+    });
+
+    drop(workspace);
+    let mut reopened = Workspace::open(&database).unwrap();
+    assert_eq!(reopened.source_statuses().unwrap(), before);
+    let Error::Source(error) = outcome.unwrap_err() else {
+        panic!("expected an extension retirement error");
+    };
+    assert!(error.to_string().contains("removed or replaced"), "{error}");
+    assert_eq!(
+        reopened
+            .test_source_connection(&registry.engine().unwrap(), "scripted")
+            .unwrap()
+            .account,
+        "octo"
+    );
+}
+
 fn retired_settings_verification(method: &str) {
     use crate::{Error, Workspace};
 

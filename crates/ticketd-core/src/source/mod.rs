@@ -864,6 +864,8 @@ impl Workspace {
                         .iter()
                         .any(|field| matches!(field.kind, FieldKind::Secret))
                 {
+                    let _approval = engine
+                        .lock_extension_approval(&saved.saved.provider, Some(&saved.saved.id))?;
                     crate::write_scope::run(&self.connection, |transaction| {
                         transaction.execute(
                             "INSERT INTO source_connection_status (connection_id, last_attempt_at, error_code, error_message, failing_since)

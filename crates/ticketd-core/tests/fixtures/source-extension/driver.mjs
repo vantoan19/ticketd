@@ -293,6 +293,9 @@ async function dispatch({ id, method, params }, signal) {
     } finally {
       socket.end();
     }
+    if (process.argv[5] === "reject-credentials") {
+      return problem("unauthenticated", "fixture credentials rejected", "auth");
+    }
   }
   switch (method) {
     case "check_connection":
