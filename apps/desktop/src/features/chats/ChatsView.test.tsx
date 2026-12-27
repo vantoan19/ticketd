@@ -34,6 +34,7 @@ import { resetNotificationPermission } from "@/lib/notification-permission";
 import { setPreference } from "@/lib/preferences";
 import { addQuote, clearQuotes, quoteDraft } from "@/features/chats/quotes";
 import { ChatsView } from "@/features/chats/ChatsView";
+import * as transcript from "@/features/chats/Transcript";
 import { rememberHarness } from "@/features/chats/harness-selection";
 import {
   createHostChatClient,
@@ -3753,6 +3754,105 @@ test("a reconnect keeps the first prompt of a Chat that opened empty", async () 
   expect(await conversation().findByText("The latest message")).toBeTruthy();
   expect(conversation().getByText("The original prompt")).toBeTruthy();
   expect(conversation().getByText("An update missed by the feed")).toBeTruthy();
+});
+
+test("typing into a Chat draft leaves the loaded transcript alone", async () => {
+  const renderTranscript = vi.spyOn(transcript, "Transcript");
+  const client = await open(
+    one({ id: "c1", title: "Long Chat" }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:00:01Z"),
+      inTurn({
+        id: "history-steps",
+        at,
+        kind: "steps",
+        steps: Array.from({ length: 100 }, () => ({
+          kind: "run" as const,
+          target: "npm test",
+        })),
+      }),
+      inTurn(reply("history-reply", "The tests passed.")),
+    ]),
+  );
+  expect(await conversation().findByText("The tests passed.")).toBeTruthy();
+  const box = composer() as HTMLTextAreaElement;
+  box.focus();
+  const reopen = vi.spyOn(client, "openChat");
+  const send = vi.spyOn(client, "send");
+  expect(renderTranscript).toHaveBeenCalled();
+  renderTranscript.mockClear();
+
+  await userEvent.setup().keyboard("Read the next report.");
+
+  expect(box.value).toBe("Read the next report.");
+  expect(document.activeElement).toBe(box);
+  expect(reopen).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  expect(renderTranscript.mock.calls).toHaveLength(0);
+});
+
+test("a delayed send and a reconnect keep the composer on the current draft", async () => {
+  const client = await open(
+    one({
+      id: "c1",
+      title: "Reconnect Chat",
+      steering: { available: true, effect: "Joins after the current step" },
+    }),
+  );
+  const acknowledged = deferred<void>();
+  const send = client.send;
+  const submit = vi
+    .spyOn(client, "send")
+    .mockImplementationOnce(async (...args) => {
+      await acknowledged.promise;
+      return send(...args);
+    });
+  const box = composer() as HTMLTextAreaElement;
+  box.focus();
+  const user = userEvent.setup();
+  await user.keyboard("Start the report{Enter}");
+
+  expect(submit).toHaveBeenCalledExactlyOnceWith("c1", "Start the report", []);
+  expect(box.value).toBe("Start the report");
+  expect(document.activeElement).toBe(box);
+  await act(async () => acknowledged.resolve());
+  expect(await conversation().findByText("Start the report")).toBeTruthy();
+  expect(box.value).toBe("");
+
+  act(() => {
+    client.push("c1", {
+      id: "r1",
+      at,
+      kind: "response",
+      text: "Report",
+      state: "streaming",
+    });
+  });
+  await user.keyboard("Include");
+  act(() => {
+    client.streamText("c1", "r1", " is");
+    client.dropChanges("c1", 1);
+    client.streamText("c1", "r1", " already");
+    client.streamText("c1", "r1", " running.");
+  });
+  await waitFor(() => {
+    expect(conversation().getByText(/Report/).textContent).toBe(
+      "Report is already running.",
+    );
+  });
+  expect(box.value).toBe("Include");
+  expect(document.activeElement).toBe(box);
+  await user.keyboard(" the totals too");
+
+  steerNow();
+
+  expect(
+    await conversation().findByText("Include the totals too"),
+  ).toBeTruthy();
+  expect(submit).toHaveBeenCalledTimes(2);
+  expect(submit).toHaveBeenLastCalledWith("c1", "Include the totals too", []);
+  expect(box.value).toBe("");
+  expect(document.activeElement).toBe(box);
 });
 
 // The full history and 20 streaming batches can take over two minutes on a busy runner.
