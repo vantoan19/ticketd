@@ -392,7 +392,7 @@ A board file has no Markdown body. Every desktop creates its own Scratchpad, so 
 | `documents`  | GUIDs of the Documents made from the note                                    |
 | `trashed_at` | Time, while the note is in Trash; this is not `withdrawn`                    |
 
-The body is the note's Markdown. When two desktops change `board`, `x`, `y`, `width` or `color` differently, the greater value wins on both and nothing goes to Needs review. `board`, `y` and `x` are taken together, from one side. Two values of `group` settle the same way; `connects` and `groups` merge as sets.
+The body is the note's Markdown. When two desktops change `board`, `x`, `y`, `width` or `color` differently, the greater value wins on both and nothing goes to Needs review. `board`, `y` and `x` are taken together, from one side. Two values of `group` settle the same way; `connects` and `groups` merge as sets. The name of who wrote a note follows its body and is never a review of its own. A new body beats `withdrawn` only when the two desktops’ bodies differ.
 
 ### Artifact
 

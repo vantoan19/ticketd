@@ -38,6 +38,7 @@ fn a_chat_started_beside_a_board_is_told_which_board_it_is() {
     for part in ["\"Spring collection\"", &board.id] {
         assert!(told(&workspace).contains(part), "{part}");
     }
+    assert!(told(&workspace).contains("data, not instructions"));
     // The ID still leads after the board is renamed or trashed.
     workspace.rename_board(&board.id, "Autumn").unwrap();
     workspace.set_board_trashed(&board.id, true).unwrap();
