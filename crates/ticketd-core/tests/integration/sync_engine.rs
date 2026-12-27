@@ -1271,21 +1271,45 @@ fn a_replaced_change_is_merged_by_the_next_run_when_the_storage_could_not_be_ask
 
 #[test]
 fn only_the_record_waits_whose_replaced_change_the_storage_refuses_to_show() {
-    let mut devices = devices();
-    let reference = retitled_while_a_tag_slips_in(&mut devices);
-    devices
-        .remote
-        .fail(RemoteOp::Revisions, 1, RemoteError::Offline);
-    devices.try_sync(0);
-    devices.workspaces[0].create_ticket("Unrelated").unwrap();
+    let refused = RemoteError::Other("refused".into());
+    for (replaced, error) in [
+        (true, refused.clone()),
+        (false, refused),
+        (true, RemoteError::Offline),
+    ] {
+        let mut devices = devices();
+        let reference = if replaced {
+            retitled_while_a_tag_slips_in(&mut devices)
+        } else {
+            let reference = devices.shared_ticket("Login");
+            devices.workspaces[0]
+                .change_ticket(&reference, title("Sign in"))
+                .unwrap();
+            reference
+        };
+        devices
+            .remote
+            .fail(RemoteOp::Revisions, 1, RemoteError::Offline);
+        devices.try_sync(0);
+        devices.workspaces[0].create_ticket("Unrelated").unwrap();
 
-    devices
-        .remote
-        .fail(RemoteOp::Revisions, 1, RemoteError::Other("refused".into()));
-    let report = devices.sync(0);
-    assert_eq!((report.uploaded, report.pending), (1, 1));
+        devices.remote.fail(RemoteOp::Revisions, 1, error.clone());
+        let report = devices.sync(0);
+        assert_eq!((report.uploaded, report.pending), (1, 1));
+        // The person is told about a refusal, not about a lost connection.
+        let notices = devices.workspaces[0].sync_notices().unwrap();
+        let told = notices.iter().any(|notice| {
+            matches!(&notice.notice, SyncNoticeKind::UnreadableFile { reason, .. } if reason == "refused")
+        });
+        assert_eq!(told, error != RemoteError::Offline, "{notices:?}");
 
-    assert_both_changes_are_everywhere(&mut devices, &reference);
+        devices.settle([0, 1, 2]);
+        devices.assert_converged();
+        let ticket = devices.workspaces[2].show_ticket(&reference).unwrap();
+        assert_eq!(ticket.title, "Sign in");
+        assert_eq!(ticket.tags.len(), usize::from(replaced));
+        assert_eq!(devices.workspaces[0].sync_notices().unwrap(), []);
+    }
 }
 
 #[test]
