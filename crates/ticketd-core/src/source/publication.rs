@@ -1383,25 +1383,23 @@ impl Workspace {
     ) -> Result<PublishOutcome, Error> {
         let linked = {
             let source = &started.source.saved;
-            let approvals = engine.lock_extension_approvals_for([source.provider.as_str()]);
-            match approvals.accept(&source.provider, Some(&source.id)) {
-                Ok(()) => self
+            match engine.lock_extension_approval(&source.provider, Some(&source.id)) {
+                Ok(_approval) => self
                     .link_created(started, issue, options.now.as_deref())
-                    .map_err(|error| format!(
-                        "{provider_name} created {} ({}), but ticketd could not record it: {error}.",
-                        issue.display, issue.url
+                    .map_err(|error| (
+                        "local_persistence_failed",
+                        format!(
+                            "{provider_name} created {} ({}), but ticketd could not record it: {error}.",
+                            issue.display, issue.url
+                        )
                     )),
-                Err(rejection) => {
-                    let reason = if matches!(rejection, super::extension::ApprovalRejection::Retired(_)) {
-                        "the source extension was removed or replaced".into()
-                    } else {
-                        rejection.error().to_string()
-                    };
-                    Err(format!(
-                        "{provider_name} created {}, but ticketd could not confirm the source extension’s approval ({reason}). Review the publication to attach the known issue.",
+                Err(error) => Err((
+                    "extension_approval_unconfirmed",
+                    format!(
+                        "{provider_name} created {}, but ticketd could not confirm the source extension’s approval ({error}). Review the publication to attach the known issue.",
                         issue.display
-                    ))
-                }
+                    ),
+                )),
             }
         };
         let (code, message) = match linked {
@@ -1432,7 +1430,7 @@ impl Workspace {
                     issue.display
                 ),
             ),
-            Err(message) => ("local_persistence_failed", message),
+            Err(failure) => failure,
         };
         // Keep what we learned: the created issue's identity, so resolving never
         // has to guess. A no-op when the attempt was settled elsewhere.
@@ -2044,6 +2042,9 @@ impl Workspace {
         if recovery {
             verify_unbound_issue(&attempt, &found, &account.account).map_err(unverified)?;
         }
+        let _approval = engine
+            .lock_extension_approval(&attempt.provider, Some(&source.saved.id))
+            .map_err(unverified)?;
         self.attach_verified(
             &ticket,
             &attempt,
@@ -2473,6 +2474,9 @@ impl Workspace {
                 attempt.display_destination()
             ))));
         }
+        let _approval = engine
+            .lock_extension_approval(&attempt.provider, Some(&source.saved.id))
+            .map_err(unverified)?;
         crate::write_scope::run(&self.connection, |transaction| {
             let now = clock(transaction, now)?;
             if !search_settled(&attempt.lease_expires_at, &now) {

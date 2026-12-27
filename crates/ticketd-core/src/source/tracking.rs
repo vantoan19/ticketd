@@ -1379,7 +1379,10 @@ impl Workspace {
                     Err(rejection) => rejection,
                 };
                 let error = rejection.error();
-                let retired = matches!(rejection, ApprovalRejection::Retired(_));
+                let retired = match rejection {
+                    ApprovalRejection::Retired(_) => true,
+                    ApprovalRejection::Unreadable(_) | ApprovalRejection::LockFailed(_) => false,
+                };
                 if retired {
                     tracing::info!(
                         source_id = connection_id.unwrap_or(provider),

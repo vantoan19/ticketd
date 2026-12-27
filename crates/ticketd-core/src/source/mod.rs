@@ -1126,7 +1126,8 @@ impl Workspace {
             .check_connection(provider, &previous.account_check_configuration(&normalized))?;
         previous.verify_account(&verified)?;
         let (_, staged) = stage_credentials(&schema, id, normalized)?;
-        crate::write_scope::run(&self.connection, |transaction| {
+        let approval = engine.lock_extension_approval(provider, Some(id))?;
+        let outcome = crate::write_scope::run(&self.connection, |transaction| {
             let current =
                 configured_source(transaction, id)?.ok_or_else(|| unknown_connection(id))?;
             if previous.revision != current.revision {
@@ -1142,7 +1143,9 @@ impl Workspace {
             )?;
             clear_source_auth_error(transaction, id)?;
             Ok(())
-        })?;
+        });
+        drop(approval);
+        outcome?;
         staged.committed(&previous.credentials);
         self.source_connection(id)
     }
@@ -1238,13 +1241,8 @@ impl Workspace {
             verified,
         } = prepared;
         let account_key = verified.account_key();
-        // Retirement and the first commit share a cutoff, even after the last
-        // discovery reply has returned. Acquire approval before the Workspace lock.
-        let approvals = if new_name.is_some() {
-            Some(engine.lock_extension_approval(provider)?)
-        } else {
-            None
-        };
+        // A completed discovery still needs approval at the Workspace commit.
+        let approval = engine.lock_extension_approval(provider, Some(id))?;
         let outcome = crate::write_scope::run(&self.connection, |transaction| {
             let names = check_credential_environment(transaction, engine, provider, id)?;
             if let Some(name) = new_name {
@@ -1296,7 +1294,7 @@ impl Workspace {
                 .saved;
             Ok(SaveOutcome { source, preview })
         });
-        drop(approvals);
+        drop(approval);
         let outcome = outcome?;
         let empty = credentials::References::new();
         staged.committed(previous.map_or(&empty, |old| &old.credentials));
