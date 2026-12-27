@@ -510,7 +510,11 @@ fn a_turn_says_what_it_added_and_rewrote_on_each_board_after_a_restart() {
                 id: note.id.clone(),
                 before: "My own words".into(),
                 after: "Own words".into(),
-                mark: NoteMark::default(),
+                // The person wrote it; the Chat it came from stays in the menu.
+                mark: NoteMark {
+                    author: None,
+                    chat_id: Some(chat.id.clone()),
+                },
             }],
         }]
     );
