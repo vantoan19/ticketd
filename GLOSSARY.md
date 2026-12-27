@@ -30,7 +30,13 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Open Ticket**: The Ticket currently shown in the detail pane; says nothing about its status or external issue state.
 
-**Ticket status**: One of `Todo`, `In progress`, `In review`, `Done`, `Canceled`, or `Duplicate`. Status changes never cascade automatically to related tickets.
+**Ticket status**: What a ticket shows: a Project status, or else the built-in status named after its status kind. Status changes never cascade automatically to related tickets.
+
+**Status kind**: One of `Todo`, `In progress`, `In review`, `Done`, `Canceled`, or `Duplicate`. Ready, Blocked, Plan progress, review requests and source closure read the kind. _Avoid_: category, state.
+
+**Project status**: A named, colored status that a Project owns, with one status kind other than `Duplicate`.
+
+**Default status**: The Project status a ticket gets when something names only its kind.
 
 **In review**: Implementation is finished and awaiting review; remains an unresolved blocker for dependent tickets.
 
