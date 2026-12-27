@@ -28,6 +28,7 @@ pub fn bare(result: WriteResult) -> Result<String, Failure> {
         WriteResult::Notes(value) => serde_json::to_string(&value)?,
         WriteResult::Board(value) => serde_json::to_string(&value)?,
         WriteResult::Group(value) => serde_json::to_string(&value)?,
+        WriteResult::BoardBatch(value) => serde_json::to_string(&value)?,
         WriteResult::NotesMoved(value) => serde_json::to_string(&value)?,
         WriteResult::BoardRenamed | WriteResult::GroupRenamed => serde_json::to_string(&())?,
         WriteResult::Ticket(value) => serde_json::to_string(&value)?,
