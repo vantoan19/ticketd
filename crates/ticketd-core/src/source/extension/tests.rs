@@ -873,6 +873,14 @@ fn fixture_listener() -> TcpListener {
 }
 
 fn fixture_socket(listener: &TcpListener, timeout: Duration) -> TcpStream {
+    fixture_socket_until(listener, timeout, || false).unwrap()
+}
+
+fn fixture_socket_until(
+    listener: &TcpListener,
+    timeout: Duration,
+    finished: impl Fn() -> bool,
+) -> Option<TcpStream> {
     let deadline = Instant::now() + timeout;
     loop {
         match listener.accept() {
@@ -882,7 +890,10 @@ fn fixture_socket(listener: &TcpListener, timeout: Duration) -> TcpStream {
                 let mut ready = [0; 5];
                 stream.read_exact(&mut ready).unwrap();
                 assert_eq!(&ready, b"ready");
-                return stream;
+                return Some(stream);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && finished() => {
+                return None;
             }
             Err(error)
                 if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline =>
@@ -1211,7 +1222,14 @@ fn retired_publication_verification(
 
     thread::scope(|scope| {
         let resolving = scope.spawn(|| workspace.resolve_publication(&engine, &ticket, &resolve));
-        let reply = fixture_socket(&listener, Duration::from_secs(10));
+        let Some(reply) = fixture_socket_until(&listener, Duration::from_secs(15), || {
+            resolving.is_finished()
+        }) else {
+            panic!(
+                "{method} completed before waiting for the fixture reply: {:?}",
+                resolving.join().unwrap()
+            );
+        };
         replace_extension_process(&folder, &fixture_folder());
         reply.shutdown(std::net::Shutdown::Write).unwrap();
         let outcome = resolving.join().unwrap();
