@@ -17,7 +17,8 @@ import {
   DocumentNavigation,
   PlanNavigation,
 } from "@/features/documents/navigation";
-import { plansClient, type PlanCounts } from "@/lib/api/plans";
+import { usePlanProgress } from "@/features/plans/plan-reads";
+import type { PlanCounts } from "@/lib/api/plans";
 import { useInboxAttention } from "@/features/tickets/use-inbox-attention";
 import {
   workspaceGraphCommand,
@@ -52,7 +53,16 @@ import {
 import { Duplicates } from "@/features/tickets/Duplicates";
 import { ConfirmLeaveDuplicate } from "@/features/tickets/ConfirmLeaveDuplicate";
 import { useResultCascade } from "./use-result-cascade";
-import { useContext, useEffect, useRef, useState, type RefObject } from "react";
+import {
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import {
   Command,
   CommandEmpty,
@@ -108,6 +118,105 @@ const targets: {
   { id: "settings", label: "Settings", icon: "Settings", key: "go-settings" },
   { id: "trash", label: "Trash", icon: "Trash2", key: "go-trash" },
 ];
+
+// Typing changes the highlights without rebuilding every matching command.
+const PlanFilter = createContext("");
+
+function PlanName({ name }: { name: string }) {
+  return <CommandMatch text={name} query={useContext(PlanFilter)} />;
+}
+
+const PlanDestination = memo(function PlanDestination({
+  id,
+  name,
+  counts,
+  run,
+}: {
+  id: string;
+  name: string;
+  counts: PlanCounts | null | undefined;
+  run: (action: () => void) => void;
+}) {
+  const openPlan = useContext(PlanNavigation);
+  return (
+    <CommandItem
+      value={`plan-${id}`}
+      onSelect={() => run(() => openPlan?.(id))}
+    >
+      <DesktopIcon name="Layers" />
+      <span className="min-w-0 flex-1 truncate">
+        <PlanName name={name} />
+      </span>
+      <CommandShortcut>
+        Plan
+        {counts &&
+          ` · ${counts.done} of ${counts.todo + counts.in_progress + counts.in_review + counts.done} done`}
+      </CommandShortcut>
+    </CommandItem>
+  );
+});
+
+function PaletteFailure({
+  failures,
+  input,
+}: {
+  failures: { key: string; failure: FailureDescription; retry: () => void }[];
+  input: RefObject<HTMLInputElement | null>;
+}) {
+  // Keep the same source selected as the other lookups settle.
+  const [source, setSource] = useState(failures[0]!.key);
+  const index = Math.max(
+    0,
+    failures.findIndex(({ key }) => key === source),
+  );
+  const { key, failure, retry } = failures[index]!;
+  if (source !== key) setSource(key);
+  return (
+    <div className="ui-palette-failure">
+      <Alert
+        tone="error"
+        size="compact"
+        onKeyDown={(event) => event.stopPropagation()}
+      >
+        <AlertDescription>
+          <strong>{failure.title}.</strong> <span>{failure.sentence}</span>
+        </AlertDescription>
+        {failures.length > 1 && (
+          <Button
+            variant="ghost"
+            size="quiet"
+            aria-label={`Next error, ${index + 1} of ${failures.length}`}
+            onClick={() =>
+              setSource(failures[(index + 1) % failures.length]!.key)
+            }
+          >
+            {index + 1}/{failures.length}
+            <DesktopIcon name="ArrowRight" size={14} />
+          </Button>
+        )}
+        {failure.action === "retry" && (
+          <Button
+            variant="ghost"
+            size="quiet"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              retry();
+              input.current?.focus({ preventScroll: true });
+            }}
+          >
+            Retry
+          </Button>
+        )}
+        <FailureDetails
+          key={key}
+          details={failure.details}
+          variant="popover"
+          small
+        />
+      </Alert>
+    </div>
+  );
+}
 
 export function CommandPalette({
   pageZoom = null,
@@ -186,7 +295,6 @@ export function CommandPalette({
   const navigateSettings = useContext(SettingsNavigation);
   const openGraph = useContext(ContextGraphNavigation);
   const openDocument = useContext(DocumentNavigation);
-  const openPlan = useContext(PlanNavigation);
   const attention = useInboxAttention();
   const [recentDocuments, setRecentDocuments] = useState<DocumentSummary[]>([]);
   const [foundDocuments, setFoundDocuments] = useState<{
@@ -202,7 +310,11 @@ export function CommandPalette({
   } | null>(null);
   const [recentAttempt, setRecentAttempt] = useState(0);
   const [documentAttempt, setDocumentAttempt] = useState(0);
-  const [planCounts, setPlanCounts] = useState<Record<string, PlanCounts>>({});
+  // Radix keeps the last visible rows mounted until the exit animation ends.
+  const [phase, setPhase] = useState<"open" | "closing" | "closed">(
+    open ? "open" : "closed",
+  );
+  const planProgress = usePlanProgress(open || phase !== "closed" ? plans : []);
   const [query, setQuery] = useState("");
   const [custom, setCustom] = useState(false);
   const [draft, setDraft] = useState("");
@@ -237,32 +349,6 @@ export function CommandPalette({
       active = false;
     };
   }, [open, recentAttempt]);
-  useEffect(() => {
-    if (!open) return;
-    let active = true;
-    void Promise.all(
-      plans
-        .filter((plan) => !plan.archived)
-        .map(async (plan) => {
-          try {
-            return [
-              plan.id,
-              (await plansClient.show(plan.id, 0, 0, false)).counts,
-            ] as const;
-          } catch {
-            return null;
-          }
-        }),
-    ).then((entries) => {
-      if (active)
-        setPlanCounts(
-          Object.fromEntries(entries.filter((entry) => entry !== null)),
-        );
-    });
-    return () => {
-      active = false;
-    };
-  }, [open, plans]);
   useEffect(() => {
     if (!open || commandsOnly || referencesOnly || !query.trim()) return;
     let active = true;
@@ -332,9 +418,8 @@ export function CommandPalette({
     void actions.apply(value);
   }
   const [highlight, setHighlight] = useState<string | undefined>();
-  const [wasOpen, setWasOpen] = useState(open);
-  if (open !== wasOpen) {
-    setWasOpen(open);
+  if (open !== (phase === "open")) {
+    setPhase(open ? "open" : "closing");
     if (open) {
       setHighlight(undefined);
       setQuery("");
@@ -363,11 +448,22 @@ export function CommandPalette({
     failure: FailureDescription;
   } | null>(null);
   const [fileAttempt, setFileAttempt] = useState(0);
+  const planFailure =
+    !scope && !commandsOnly && !referencesOnly && planProgress.failure;
   const lookupFailures =
     !scope && !commandsOnly
       ? [
           ...(search.failure
             ? [{ key: "tickets", failure: search.failure, retry: search.retry }]
+            : []),
+          ...(planFailure
+            ? [
+                {
+                  key: "plan-progress",
+                  failure: planFailure,
+                  retry: planProgress.retry,
+                },
+              ]
             : []),
           ...(!referencesOnly && recentFailure
             ? [
@@ -431,11 +527,14 @@ export function CommandPalette({
         searchMatch(item.heading, query) !== null,
     ),
   ].slice(0, 8);
-  const run = (action: () => void, focus: "main" | "new-chat" = "main") => {
-    navigated.current = focus;
-    onOpenChange(false);
-    action();
-  };
+  const run = useCallback(
+    (action: () => void, focus: "main" | "new-chat" = "main") => {
+      navigated.current = focus;
+      onOpenChange(false);
+      action();
+    },
+    [onOpenChange],
+  );
   function drillBack() {
     setCustom(false);
     setScope(null);
@@ -465,6 +564,7 @@ export function CommandPalette({
             input.current?.focus();
           }}
           onCloseAutoFocus={(event) => {
+            setPhase((state) => (state === "closing" ? "closed" : state));
             if (navigated.current) {
               event.preventDefault();
               // A create command can open a dialog that owns its own focus.
@@ -929,7 +1029,7 @@ export function CommandPalette({
               {!scope && !commandsOnly && !referencesOnly && query.trim() && (
                 <PlanResults
                   plans={plans}
-                  counts={planCounts}
+                  counts={planProgress.value}
                   query={query}
                   run={run}
                 />
@@ -1302,31 +1402,22 @@ export function CommandPalette({
                         </CommandShortcut>
                       </CommandItem>
                     ))}
-                  {plans
-                    .filter(
-                      (plan) =>
-                        !commandsOnly && !plan.archived && matches(plan.name),
-                    )
-                    .map((plan) => {
-                      const counts = planCounts[plan.id];
-                      return (
-                        <CommandItem
+                  <PlanFilter.Provider value={filter}>
+                    {plans
+                      .filter(
+                        (plan) =>
+                          !commandsOnly && !plan.archived && matches(plan.name),
+                      )
+                      .map((plan) => (
+                        <PlanDestination
                           key={plan.id}
-                          value={`plan-${plan.id}`}
-                          onSelect={() => run(() => openPlan?.(plan.id))}
-                        >
-                          <DesktopIcon name="Layers" />
-                          <span className="min-w-0 flex-1 truncate">
-                            <CommandMatch text={plan.name} query={filter} />
-                          </span>
-                          <CommandShortcut>
-                            Plan
-                            {counts &&
-                              ` · ${counts.done} of ${counts.todo + counts.in_progress + counts.in_review + counts.done} done`}
-                          </CommandShortcut>
-                        </CommandItem>
-                      );
-                    })}
+                          id={plan.id}
+                          name={plan.name}
+                          counts={planProgress.value(plan.id)}
+                          run={run}
+                        />
+                      ))}
+                  </PlanFilter.Provider>
                 </CommandGroup>
               )}
               {!scope && (
@@ -1448,44 +1539,18 @@ export function CommandPalette({
                     No matches
                     <span className="block text-xs">{actions.projectHint}</span>
                   </span>
-                ) : lookupFailures.length > 0 ? (
+                ) : lookupFailures.some(
+                    ({ key }) => key !== "plan-progress",
+                  ) ? (
                   "Some results couldn't be loaded."
                 ) : (
                   actions.error || "No tickets or destinations found."
                 )}
               </CommandEmpty>
             </CommandList>
-            {lookupFailures.map(({ key, failure, retry }) => (
-              <div className="ui-palette-failure" key={key}>
-                <Alert
-                  tone="error"
-                  size="compact"
-                  onKeyDown={(event) => event.stopPropagation()}
-                >
-                  <AlertDescription className="min-w-0 flex-1">
-                    <strong>{failure.title}.</strong> {failure.sentence}
-                  </AlertDescription>
-                  {failure.action === "retry" && (
-                    <Button
-                      variant="ghost"
-                      size="compact"
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => {
-                        retry();
-                        input.current?.focus({ preventScroll: true });
-                      }}
-                    >
-                      Retry
-                    </Button>
-                  )}
-                  <FailureDetails
-                    details={failure.details}
-                    variant="popover"
-                    small
-                  />
-                </Alert>
-              </div>
-            ))}
+            {lookupFailures.length > 0 && (
+              <PaletteFailure failures={lookupFailures} input={input} />
+            )}
             <div className="ui-palette-footer">
               {actions.error ? (
                 <>

@@ -39,7 +39,9 @@ function Command({
       )}
       {...props}
     >
-      <HighlightGroup value={group}>{children}</HighlightGroup>
+      <HighlightGroup value={variant === "palette" ? null : group}>
+        {children}
+      </HighlightGroup>
       <CommandActiveOption />
     </CommandPrimitive>
   );
