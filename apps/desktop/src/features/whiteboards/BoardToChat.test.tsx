@@ -14,13 +14,14 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { SHOW_NOTE } from "@/features/chats/board-chat";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatClientContext } from "@/features/chats/client";
+import { startChatTab } from "@/features/chats/chat-tab";
 import { draftOf } from "@/features/chats/drafts";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import { MainObjectTabsProvider } from "@/features/tabs/MainObjectTabsProvider";
 import { createOwnerTabsRegistry } from "@/features/tabs/owner-tabs";
 import { renderWithReads } from "@/test/render-with-reads";
 import type { Note } from "./api";
-import { Whiteboards } from "./Whiteboards";
+import { Whiteboards, type NoteTarget } from "./Whiteboards";
 
 window.ResizeObserver = class {
   constructor(private report: ResizeObserverCallback) {}
@@ -87,7 +88,7 @@ async function openBoard() {
   });
   const registry = createOwnerTabsRegistry();
   const store = registry.forOwner({ kind: "board", id: "spring" });
-  renderWithReads(
+  const page = (target: NoteTarget) => (
     <StatusLineRegion>
       <TooltipProvider>
         <ChatClientContext value={client}>
@@ -97,19 +98,25 @@ async function openBoard() {
                 board="spring"
                 onBoard={() => {}}
                 active
-                target={{ noteId: "n1", key: 1 }}
+                target={target}
               />
             </MainObjectTabsProvider>
           </ChatProvider>
         </ChatClientContext>
       </TooltipProvider>
-    </StatusLineRegion>,
+    </StatusLineRegion>
   );
+  const view = renderWithReads(page({ noteId: "n1", key: 1 }));
   const selected = (await screen.findByText("Wrap the bowls")).closest(
     "article",
   )!;
   await waitFor(() => expect(selected.ariaCurrent).toBe("true"));
-  return { client, store, selected };
+  return {
+    client,
+    store,
+    selected,
+    ask: (next: NoteTarget) => view.rerender(page(next)),
+  };
 }
 
 /** The notes waiting in a Chat's message box. */
@@ -209,4 +216,28 @@ it("says so when a message being sent takes no more notes", async () => {
   await user.keyboard("{Meta>}l{/Meta}");
   await screen.findByText(/a message is being sent/);
   expect(going(client, "c1")).toEqual([]);
+});
+
+it("starts an empty Chat for added notes, leaving a closed draft where it is", async () => {
+  const user = userEvent.setup();
+  const { client, store } = await openBoard();
+  const closed = startChatTab(client, store);
+  const [old] = chatIds(store);
+  draftOf(client, old!).setText("Half a thought", []);
+  act(() => store.close(closed));
+  await user.keyboard("{Meta>}l{/Meta}");
+  await waitFor(() => expect(chatIds(store)).toHaveLength(1));
+  const [id] = chatIds(store);
+  expect(id).not.toBe(old);
+  expect(draftOf(client, id!).snapshot().text).toBe("");
+  expect(going(client, id)).toEqual(["n1"]);
+});
+
+it("says once why a linked note could not be opened", async () => {
+  const error = "Couldn’t open the note: it is in Trash or no longer exists.";
+  const { ask } = await openBoard();
+  ask({ noteId: "gone", key: 2, error });
+  expect((await screen.findByText(/in Trash or no longer/)).textContent).toBe(
+    error,
+  );
 });

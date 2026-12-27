@@ -44,10 +44,8 @@ import {
   freshFilesPlace,
 } from "@/features/attachments/files-place";
 import type { AttachmentCommands } from "@/features/attachments/AttachmentLibrary";
-import type { NoteTarget } from "@/features/whiteboards/Whiteboards";
-import { SCRATCHPAD_BOARD_ID, whiteboardApi } from "@/features/whiteboards/api";
-import { toFailure } from "@/lib/api/bridge-failure";
-import { failureText } from "@/lib/api/describe-failure";
+import { useNoteLink } from "@/features/whiteboards/use-note-link";
+import { SCRATCHPAD_BOARD_ID, TRASH } from "@/features/whiteboards/api";
 import { sourceSettingsPageId } from "@/features/settings/sources/source-rows";
 import {
   initialSettingsPage,
@@ -718,41 +716,16 @@ function AppContent() {
     recall?: boolean;
   } | null>(null);
   // The note Quick Capture asked to show.
-  const noteTargetKey = useRef(0);
-  const [noteTarget, setNoteTarget] = useState<NoteTarget>();
   // The open board is the page's record; it stays while another page shows.
   const [shownBoard, setShownBoard] = useState<string | null>(null);
   if (view === "whiteboards" && shownBoard !== nav.place.record)
     setShownBoard(nav.place.record);
   const openBoard = (board: string | null) =>
     nav.openRecord("whiteboards", { record: board });
-  const openBoardLink = (
-    link: { board: string } | { note: string | string[] },
-  ) => {
-    if ("board" in link) return openBoard(link.board);
-    const key = ++noteTargetKey.current;
-    const noteId = link.note;
-    // Wherever the notes are now; of several, the first still on a board.
-    void Promise.allSettled([noteId].flat().map(whiteboardApi.note)).then(
-      (read) => {
-        const found = read.find((each) => each.status === "fulfilled");
-        if (found) {
-          setNoteTarget({ noteId, key });
-          return openBoard(found.value.board_id);
-        }
-        const { reason } = read[0] as PromiseRejectedResult;
-        setNoteTarget({
-          noteId,
-          key,
-          error:
-            toFailure(reason).kind === "not_found"
-              ? "It is in Trash or no longer exists."
-              : failureText(reason, "open the note"),
-        });
-        openBoard(null);
-      },
-    );
-  };
+  const noteLink = useNoteLink(
+    openBoard,
+    view === "whiteboards" && shownBoard !== TRASH ? shownBoard : null,
+  );
   const [creating, setCreating] = useState(false);
   // The status a group's Add action asked for; the sidebar's New ticket has none.
   const [createStatus, setCreateStatus] = useState<string | undefined>();
@@ -1127,7 +1100,7 @@ function AppContent() {
     },
     onOpenNote: (id) => {
       void reportChange();
-      setNoteTarget({ noteId: id, key: ++noteTargetKey.current });
+      noteLink.show(id);
       openBoard(SCRATCHPAD_BOARD_ID);
     },
     onOpenChats: () => {
@@ -1547,7 +1520,7 @@ function AppContent() {
               >
                 <SteadyProvider
                   context={WhiteboardNavigation}
-                  value={openBoardLink}
+                  value={noteLink.open}
                 >
                   <SteadyProvider
                     context={PlanNavigation}
@@ -2290,7 +2263,7 @@ function AppContent() {
                                                       board={shownBoard}
                                                       onBoard={openBoard}
                                                       active={whiteboardsShown}
-                                                      target={noteTarget}
+                                                      target={noteLink.target}
                                                     />
                                                   </DraftRecoveryGate>
                                                 </Kept>

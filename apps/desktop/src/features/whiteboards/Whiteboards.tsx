@@ -437,7 +437,7 @@ function Page({
   }
 
   const showError = useEffectEvent(() => {
-    if (target?.error) fail(`Could not open the note: ${target.error}`);
+    if (target?.error) fail(target.error);
     else if (!open) gallery.current?.scrollTo?.({ top: 0 });
   });
   useEffect(() => {
