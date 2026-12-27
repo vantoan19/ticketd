@@ -84,7 +84,8 @@ use ticketd_test_support::workspace::worktree_git;
 mod worktree_storage_commands;
 
 use source_commands::{
-    Refresher, SourceRegistry, publish_source_refresh_activity, start_periodic_refresh,
+    Refresher, SourceRegistry, publish_source_refresh_activity, publish_source_shutdown_notices,
+    start_periodic_refresh,
 };
 use ticket_record_commands::OpenWorkspace;
 use ticketd_core::{Workspace, source::ExtensionRegistry};
@@ -802,7 +803,8 @@ pub fn run() -> Result<(), tauri::Error> {
             updates::start(app.handle());
             agent_skills::refresh_at_launch();
             publish_source_refresh_activity(app.handle().clone(), coordinator.activity());
-            start_periodic_refresh(app.handle().clone(), coordinator, refresh_registry);
+            publish_source_shutdown_notices(app.handle().clone(), refresh_registry.clone());
+            start_periodic_refresh(coordinator, refresh_registry);
             pull_request_refresh::start(app.handle().clone());
             start_reminder_timer(open_workspace);
             let handle = app.handle().clone();

@@ -2,7 +2,7 @@
 //! A single runtime thread serves the whole registry and owns no Workspace.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     fs::File,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -97,6 +97,7 @@ pub(super) struct Host {
     next: AtomicU64,
     limits: Arc<Mutex<Limits>>,
     log_dir: Mutex<Option<PathBuf>>,
+    shutdown_notices_changed: watch::Sender<()>,
 }
 
 #[derive(Default)]
@@ -104,6 +105,7 @@ struct State {
     runtime: Option<Runtime>,
     stopped: bool,
     connections: HashMap<ConnectionKey, Session>,
+    reported_shutdowns: HashSet<Approval>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -184,6 +186,7 @@ struct Session {
     closing: watch::Sender<Close>,
     running: Arc<AtomicBool>,
     task: Option<JoinHandle<()>>,
+    local_retirement: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -256,9 +259,7 @@ impl Host {
     pub(super) fn with_limits(limits: Limits) -> Self {
         Self {
             limits: Arc::new(Mutex::new(limits)),
-            state: Arc::default(),
-            next: AtomicU64::new(0),
-            log_dir: Mutex::default(),
+            ..Self::default()
         }
     }
 
@@ -350,6 +351,7 @@ impl Host {
             let redactions = redactions.clone();
             let running = running.clone();
             let approval = definition.approval.clone();
+            let shutdown_notices_changed = self.shutdown_notices_changed.clone();
             async move {
                 session(
                     SessionProcess {
@@ -360,6 +362,7 @@ impl Host {
                         exited,
                         active: None,
                         shutdown_failure: None,
+                        shutdown_notices_changed,
                     },
                     limits,
                     messages,
@@ -384,6 +387,7 @@ impl Host {
                 closing: close,
                 running,
                 task: Some(task),
+                local_retirement: false,
             },
         );
         Ok(endpoint)
@@ -552,6 +556,59 @@ impl Host {
         observe_retirements(&self.state, false);
     }
 
+    pub(super) async fn next_shutdown_notices(&self) -> Option<Vec<SourceError>> {
+        let mut changes = self.shutdown_notices_changed.subscribe();
+        loop {
+            {
+                let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+                if state.stopped {
+                    return None;
+                }
+                let State {
+                    connections,
+                    reported_shutdowns,
+                    ..
+                } = &mut *state;
+                let mut notices = Vec::new();
+                for (key, session) in connections {
+                    if let SessionProgram::Approved(approval) = &key.program
+                        && !session.local_retirement
+                        && let ExitConfirmation::Unconfirmed(error) =
+                            &*session.endpoint.stopped.borrow()
+                        && !reported_shutdowns.contains(approval)
+                    {
+                        reported_shutdowns.insert(approval.clone());
+                        notices.push(approval.shutdown_notice(error.clone()));
+                    }
+                }
+                if !notices.is_empty() {
+                    return Some(notices);
+                }
+            }
+            changes.changed().await.ok()?;
+        }
+    }
+
+    pub(super) fn commit_registration_change(
+        &self,
+        previous: Option<&Approval>,
+        commit: impl FnOnce() -> Result<(), SourceError>,
+    ) -> Result<(), SourceError> {
+        let Some(previous) = previous else {
+            return commit();
+        };
+        // A local registration change returns an action-specific result. Mark
+        // its sessions before a background observer can publish the same failure.
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        commit()?;
+        for (key, session) in &mut state.connections {
+            if matches!(&key.program, SessionProgram::Approved(approval) if approval == previous) {
+                session.local_retirement = true;
+            }
+        }
+        Ok(())
+    }
+
     fn retire_limit(&self) -> Duration {
         self.limits
             .lock()
@@ -631,6 +688,7 @@ impl Host {
                 .collect();
             (state.runtime.take(), sessions)
         };
+        self.shutdown_notices_changed.send_replace(());
         if let Some(runtime) = runtime {
             let _ = runtime.sessions.send(sessions);
             let _ = runtime.thread.join();
@@ -675,6 +733,7 @@ struct SessionProcess {
     exited: watch::Sender<ExitConfirmation>,
     active: Option<Process>,
     shutdown_failure: Option<Arc<ShutdownError>>,
+    shutdown_notices_changed: watch::Sender<()>,
 }
 
 impl SessionProcess {
@@ -699,6 +758,8 @@ impl SessionProcess {
                 "could not confirm source extension shutdown"
             );
             self.shutdown_failure.get_or_insert(error);
+            self.report_exit();
+            self.shutdown_notices_changed.send_replace(());
         } else {
             self.running.store(false, Ordering::Relaxed);
         }

@@ -1543,8 +1543,17 @@ fn removing_an_extension_closes_both_saved_connections_and_keeps_the_other_provi
     );
 }
 
-#[test]
-fn removal_reports_unconfirmed_exit_if_the_shutdown_deadline_elapses() {
+#[tokio::test]
+async fn removal_reports_unconfirmed_exit_if_the_shutdown_deadline_elapses() {
+    local_registration_change_reports_unconfirmed_shutdown("removed").await;
+}
+
+#[tokio::test]
+async fn replacement_reports_unconfirmed_exit_if_the_shutdown_deadline_elapses() {
+    local_registration_change_reports_unconfirmed_shutdown("replaced").await;
+}
+
+async fn local_registration_change_reports_unconfirmed_shutdown(action: &str) {
     let scratch = tempfile::tempdir().unwrap();
     let registry = ExtensionRegistry::new(scratch.path().join("extensions"));
     install_fixture(&registry, &fixture_folder());
@@ -1565,7 +1574,12 @@ fn removal_reports_unconfirmed_exit_if_the_shutdown_deadline_elapses() {
         ..Limits::default()
     });
 
-    let error = registry.remove("scripted").unwrap_err();
+    let error = if action == "removed" {
+        registry.remove("scripted").unwrap_err()
+    } else {
+        let prepared = registry.prepare_add(&fixture_folder()).unwrap();
+        registry.add(prepared).map(|_| ()).unwrap_err()
+    };
 
     assert!(matches!(
         error,
@@ -1574,7 +1588,12 @@ fn removal_reports_unconfirmed_exit_if_the_shutdown_deadline_elapses() {
             ..
         }
     ));
-    assert!(error.to_string().contains("could not confirm"), "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains(&format!("was {action}, but ticketd could not confirm")),
+        "{error}"
+    );
     assert!(
         error.to_string().contains("shutdown deadline elapsed"),
         "{error}"
@@ -1587,9 +1606,17 @@ fn removal_reports_unconfirmed_exit_if_the_shutdown_deadline_elapses() {
         std::error::Error::source(&error).is_some_and(|error| error.is::<process::ShutdownError>()),
         "{error:?}"
     );
-    assert!(registry.list().unwrap().is_empty());
+    assert_eq!(
+        registry.list().unwrap().len(),
+        usize::from(action == "replaced")
+    );
     assert!(engine.check_connection("scripted", &config).is_err());
     assert_eq!(child.read(&mut [0]).unwrap(), 0);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), registry.next_shutdown_notices())
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -1609,31 +1636,39 @@ async fn a_process_start_io_failure_preserves_its_cause_and_proves_no_send() {
     );
 }
 
-// Invoked explicitly with disposable paths by the replacement test.
+// Invoked explicitly with disposable paths by the retirement tests.
 #[test]
-#[ignore = "subprocess entry point for the registry replacement test"]
-fn replace_extension_in_another_process() {
+#[ignore = "subprocess entry point for the registry retirement tests"]
+fn retire_extension_in_another_process() {
     let Some(registry) = std::env::var_os("TICKETD_TEST_RETIRE_REGISTRY") else {
         return;
     };
-    let package = std::env::var_os("TICKETD_TEST_RETIRE_PACKAGE").unwrap();
-    install_fixture(
-        &ExtensionRegistry::new(PathBuf::from(registry)),
-        Path::new(&package),
-    );
+    let registry = ExtensionRegistry::new(PathBuf::from(registry));
+    if let Some(package) = std::env::var_os("TICKETD_TEST_RETIRE_PACKAGE") {
+        install_fixture(&registry, Path::new(&package));
+    } else {
+        registry.remove("scripted").unwrap();
+    }
 }
 
 fn replace_extension_process(folder: &Path, package: &Path) {
-    let command = Command::new(std::env::current_exe().unwrap())
+    retire_extension_process(folder, Some(package));
+}
+
+fn retire_extension_process(folder: &Path, package: Option<&Path>) {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
         .args([
             "--ignored",
             "--exact",
-            "source::extension::tests::replace_extension_in_another_process",
+            "source::extension::tests::retire_extension_in_another_process",
         ])
-        .env("TICKETD_TEST_RETIRE_REGISTRY", folder)
-        .env("TICKETD_TEST_RETIRE_PACKAGE", package)
-        .output()
-        .unwrap();
+        .env("TICKETD_TEST_RETIRE_REGISTRY", folder);
+    match package {
+        Some(package) => command.env("TICKETD_TEST_RETIRE_PACKAGE", package),
+        None => command.env_remove("TICKETD_TEST_RETIRE_PACKAGE"),
+    };
+    let command = command.output().unwrap();
     assert!(
         command.status.success(),
         "{}",

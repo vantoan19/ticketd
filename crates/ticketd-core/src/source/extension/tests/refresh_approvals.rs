@@ -157,6 +157,59 @@ fn workspace_refresh_keeps_the_public_code_after_an_unconfirmed_idle_shutdown() 
     refresh_after_unconfirmed_idle_shutdown(RefreshCaller::Workspace, "unavailable");
 }
 
+#[tokio::test]
+async fn external_removal_reports_an_unconfirmed_idle_shutdown_without_a_refresh() {
+    let scratch = tempfile::tempdir().unwrap();
+    let folder = scratch.path().join("extensions");
+    let registry = ExtensionRegistry::new(folder.clone());
+    install_fixture(&registry, &fixture_folder());
+    let engine = registry.engine().unwrap();
+    let database = scratch.path().join("workspace.sqlite3");
+    let open = || Workspace::open(&database);
+    let mut workspace = open().unwrap();
+    workspace
+        .add_source_connection(&engine, "scripted", None, None, &configuration("normal"))
+        .unwrap();
+    let clock = Arc::new(RefreshClock(AtomicU64::new(1_772_323_200)));
+    let coordinator = RefreshCoordinator::new(clock, RefreshPolicy::default());
+    let seed = coordinator.refresh_now(&engine, &open, None).unwrap();
+    assert!(seed.failures.is_empty(), "{:?}", seed.failures);
+    assert!(!seed.imported.is_empty());
+    let before = open().unwrap().source_statuses().unwrap();
+    registry.set_host_limits(Limits {
+        retire: Duration::ZERO,
+        ..Limits::default()
+    });
+    retire_extension_process(&folder, None);
+
+    let notices = tokio::time::timeout(Duration::from_secs(5), registry.next_shutdown_notices())
+        .await
+        .expect("the idle host should warn without a refresh or a registry read")
+        .expect("the host is running");
+    let [notice] = notices.as_slice() else {
+        panic!("expected one host notice, got {notices:?}");
+    };
+    assert_eq!(notice.desktop_code(), "extension_shutdown_unconfirmed");
+    assert!(notice.to_string().contains("scripted"), "{notice}");
+    assert!(
+        notice.to_string().contains("Quit and restart ticketd"),
+        "{notice}"
+    );
+    assert!(registry.list().unwrap().is_empty());
+    assert!(matches!(
+        coordinator
+            .tick(&registry.engine().unwrap(), &open)
+            .unwrap(),
+        Run::Skipped(Skip::NotDue { .. })
+    ));
+    assert_eq!(open().unwrap().source_statuses().unwrap(), before);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), registry.next_shutdown_notices())
+            .await
+            .is_err()
+    );
+}
+
 fn refresh_after_unconfirmed_idle_shutdown(caller: RefreshCaller, expected_code: &str) {
     let scratch = tempfile::tempdir().unwrap();
     let registry = ExtensionRegistry::new(scratch.path().join("extensions"));
