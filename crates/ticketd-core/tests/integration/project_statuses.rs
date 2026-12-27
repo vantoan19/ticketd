@@ -2,9 +2,9 @@
 
 use serde_json::json;
 use ticketd_core::{
-    Automation, AutomationDefinition, BatchOperation, Error, ProjectStatusEdit, RecordKind, Status,
-    StatusPlace, Step, StepAction, Ticket, TicketPatch, TicketTagColor, Trigger, Workspace,
-    WriteRequest, WriteResult,
+    Automation, AutomationDefinition, BatchOperation, Error, ProjectStatusEdit, ProjectStatusRef,
+    RecordKind, Status, StatusPlace, Step, StepAction, Ticket, TicketPatch, TicketTagColor,
+    Trigger, Workspace, WriteRequest, WriteResult,
 };
 
 use crate::support::sync_desks::Devices;
@@ -648,4 +648,290 @@ fn statuses_stay_on_their_computer_and_a_synced_kind_keeps_the_pair_valid() {
     devices.sync(0);
     let arrived = devices.workspaces[0].show_ticket(&reference).unwrap();
     assert_eq!(shown(&arrived), is(Status::Done, "Done"));
+}
+
+fn last_move(world: &World, reference: &str) -> (String, String) {
+    let last = world
+        .workspace
+        .ticket_history(reference)
+        .unwrap()
+        .pop()
+        .unwrap();
+    let name = |status: Option<ProjectStatusRef>| status.map(|own| own.name).unwrap_or_default();
+    (name(last.from_project_status), name(last.to_project_status))
+}
+
+fn names(world: &World) -> Vec<String> {
+    world
+        .workspace
+        .project_statuses(&world.project)
+        .unwrap()
+        .statuses
+        .into_iter()
+        .map(|status| status.name)
+        .collect()
+}
+
+fn move_to(project: Option<&str>) -> TicketPatch {
+    TicketPatch {
+        project_id: Some(project.map(Into::into)),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn deleting_a_used_status_moves_every_ticket_in_one_step_and_undo_brings_them_back() {
+    let mut world = world();
+    world.add("Drafting", Status::InProgress);
+    world.add("Editing", Status::InProgress);
+    world.edit("Drafting", default()).unwrap();
+    let by_default = world.create("Shows the default");
+    world
+        .workspace
+        .change_ticket(&by_default, kind(Status::InProgress))
+        .unwrap();
+    let trashed = world.create("In Trash");
+    world.to(&trashed, "Drafting");
+    world.workspace.set_trashed(&trashed, true, None).unwrap();
+    let moved_later = world.create("Moved later");
+    world.to(&moved_later, "Drafting");
+
+    let preview = world
+        .workspace
+        .project_status_removal(&world.project, "drafting")
+        .unwrap();
+    assert_eq!(preview.tickets, 3);
+    // A status of the same kind comes first.
+    assert_eq!(preview.suggested.unwrap().name, "In progress");
+    let refused = world
+        .workspace
+        .delete_project_status(&world.project, "Drafting", None, None)
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("3 tickets"), "{refused}");
+    assert_eq!(world.shown(&by_default), is(Status::InProgress, "Drafting"));
+
+    let before = names(&world);
+    let cursor = world.workspace.workspace_event_head().unwrap();
+    let removal = world
+        .workspace
+        .delete_project_status(&world.project, "Drafting", Some("Editing"), None)
+        .unwrap();
+    assert_eq!(removal.tickets.len(), 3);
+    for reference in [&by_default, &trashed, &moved_later] {
+        assert_eq!(world.shown(reference), is(Status::InProgress, "Editing"));
+        assert_eq!(
+            last_move(&world, reference),
+            ("Drafting".into(), "Editing".into())
+        );
+    }
+    let events = world.workspace.workspace_events_after(cursor, 100).unwrap();
+    assert_eq!(events.len(), 3);
+    let version = world
+        .workspace
+        .versions(RecordKind::Ticket, &by_default)
+        .unwrap()
+        .remove(0);
+    assert_eq!(version.changed, ["status"]);
+    assert!(!names(&world).contains(&"Drafting".to_owned()));
+
+    // Other changes since: one ticket moved on, and the order changed.
+    world.to(&moved_later, "Done");
+    world
+        .workspace
+        .move_project_status(&world.project, "Done", StatusPlace::Before("Todo"))
+        .unwrap();
+    world.add("Drafting", Status::Todo);
+    let taken = world
+        .workspace
+        .undo_project_status_removal(&removal)
+        .unwrap_err()
+        .to_string();
+    assert!(taken.contains("Drafting"), "{taken}");
+    assert_eq!(world.shown(&by_default), is(Status::InProgress, "Editing"));
+    world
+        .edit(
+            "Drafting",
+            ProjectStatusEdit {
+                name: Some("Sketching".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let skipped = world
+        .workspace
+        .undo_project_status_removal(&removal)
+        .unwrap();
+    assert_eq!(skipped, std::slice::from_ref(&moved_later));
+    assert_eq!(world.shown(&by_default), is(Status::InProgress, "Drafting"));
+    assert_eq!(world.shown(&trashed), is(Status::InProgress, "Drafting"));
+    assert_eq!(world.shown(&moved_later), is(Status::Done, "Done"));
+    let restored = names(&world);
+    let place = |names: &[String], name: &str| names.iter().position(|n| n == name).unwrap();
+    assert_eq!(
+        place(&restored, "Drafting"),
+        place(&restored, &before[place(&before, "Drafting") - 1]) + 1
+    );
+    let statuses = world
+        .workspace
+        .project_statuses(&world.project)
+        .unwrap()
+        .statuses;
+    assert!(statuses.iter().any(|s| s.name == "Drafting" && s.default));
+    // Once only.
+    assert!(
+        world
+            .workspace
+            .undo_project_status_removal(&removal)
+            .is_err()
+    );
+}
+
+#[test]
+fn deleting_into_another_kind_follows_that_kinds_rules_and_the_last_todo_and_done_stay() {
+    let mut world = world();
+    // A Project with no statuses of its own answers too.
+    for status in ["Todo", "Done"] {
+        for refused in [
+            world
+                .workspace
+                .project_status_removal(&world.project, status)
+                .map(drop),
+            world
+                .workspace
+                .delete_project_status(&world.project, status, Some("In review"), None)
+                .map(drop),
+        ] {
+            assert_eq!(
+                refused.unwrap_err().to_string(),
+                format!("Press kit needs one {status} status.")
+            );
+        }
+    }
+    let unused = world
+        .workspace
+        .project_status_removal(&world.project, "In review")
+        .unwrap();
+    // Without another of its kind, the one before it.
+    assert_eq!(
+        (unused.tickets, unused.suggested.unwrap().name.as_str()),
+        (0, "In progress")
+    );
+
+    world.add("Released", Status::Done);
+    let plan = world.workspace.create_plan("Launch").unwrap().id;
+    let blocker = world.create("Blocker");
+    let dependent = world.create("Dependent");
+    world
+        .workspace
+        .add_dependency(&blocker, &dependent, None)
+        .unwrap();
+    world
+        .workspace
+        .set_plan(&blocker, Some(&plan), None)
+        .unwrap();
+    world.to(&blocker, "In progress");
+    world.workspace.set_following(&blocker, true).unwrap();
+    let done = |world: &World| {
+        let context = world.workspace.plan_context(&plan, false).unwrap();
+        serde_json::to_value(context).unwrap()["counts"]["done"].clone()
+    };
+    world
+        .workspace
+        .delete_project_status(&world.project, "In progress", Some("Released"), None)
+        .unwrap();
+    assert_eq!(done(&world), 1);
+    assert_eq!(
+        world.ticket(&dependent).availability.as_deref(),
+        Some("Ready")
+    );
+    let removal = world
+        .workspace
+        .delete_project_status(&world.project, "Released", Some("In review"), None)
+        .unwrap();
+    assert_eq!(done(&world), 0);
+    assert_eq!(
+        world.ticket(&dependent).availability.as_deref(),
+        Some("Blocked")
+    );
+    assert_eq!(world.workspace.inbox_attention().unwrap().reviews.len(), 1);
+    world
+        .workspace
+        .undo_project_status_removal(&removal)
+        .unwrap();
+    assert_eq!(world.shown(&blocker), is(Status::Done, "Released"));
+}
+
+#[test]
+fn moves_duplicates_and_versions_keep_the_status_of_the_same_name_and_kind() {
+    let mut world = world();
+    world.add("Drafting", Status::InProgress);
+    world.add("Editing", Status::InProgress);
+    let other_checkout = tempfile::tempdir().unwrap();
+    let other = world
+        .workspace
+        .create_project("Web", other_checkout.path().to_str().unwrap())
+        .unwrap()
+        .id;
+    for (name, status_kind) in [
+        ("Building", Status::InProgress),
+        ("editing", Status::InProgress),
+        ("Drafting", Status::InReview),
+    ] {
+        world
+            .workspace
+            .add_project_status(&other, name, status_kind, TicketTagColor::Teal, None)
+            .unwrap();
+    }
+    let reference = world.create("Film the reel");
+    world.to(&reference, "Editing");
+    let moved = world
+        .workspace
+        .change_ticket(&reference, move_to(Some(&other)))
+        .unwrap();
+    assert_eq!(shown(&moved), is(Status::InProgress, "editing"));
+    // The same name in another kind is another status: the kind's default.
+    world.to(&reference, "Building");
+    let back = world
+        .workspace
+        .apply_batch(vec![BatchOperation::Change {
+            ticket: reference.clone(),
+            change: Box::new(
+                serde_json::from_value(json!({ "project_id": world.project })).unwrap(),
+            ),
+        }])
+        .unwrap();
+    assert_eq!(shown(&back[0]), is(Status::InProgress, "In progress"));
+
+    world.to(&reference, "Editing");
+    let canonical = world.create("Canonical");
+    world
+        .workspace
+        .mark_duplicate(&reference, &canonical, None)
+        .unwrap();
+    let restored = world.workspace.remove_duplicate(&reference, None).unwrap();
+    assert_eq!(shown(&restored), is(Status::InProgress, "Editing"));
+
+    // Moved while a duplicate, it comes back to the same name there.
+    world
+        .workspace
+        .mark_duplicate(&reference, &canonical, None)
+        .unwrap();
+    world
+        .workspace
+        .change_ticket(&reference, move_to(Some(&other)))
+        .unwrap();
+    let restored = world.workspace.remove_duplicate(&reference, None).unwrap();
+    assert_eq!(shown(&restored), is(Status::InProgress, "editing"));
+
+    // A version from the first Project brings back the status of that name.
+    world.to(&reference, "Done");
+    let version = world
+        .workspace
+        .versions(RecordKind::Ticket, &reference)
+        .unwrap()
+        .remove(0);
+    world.workspace.restore_version(version.id).unwrap();
+    assert_eq!(world.shown(&reference), is(Status::InProgress, "editing"));
 }

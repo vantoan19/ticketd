@@ -256,4 +256,25 @@ fn a_project_status_is_managed_and_taken_by_name_from_the_command_line() {
         "{}",
         stderr(&output)
     );
+
+    let delete = ["project", "status", "delete", p, "Drafting"];
+    let output = run(&workspace, &delete, "");
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("Drafting has 1 ticket;"),
+        "{}",
+        stderr(&output)
+    );
+    let removed = json(&[&delete[..], &["--to", "In progress"]].concat());
+    assert_eq!(removed["tickets"][0]["reference"], reference.as_str());
+    assert_eq!(
+        json(&["show", &reference])["project_status"]["name"],
+        "In progress"
+    );
+    let output = run(&workspace, &["project", "status", "delete", p, "Done"], "");
+    assert!(
+        stderr(&output).contains("Press kit needs one Done status."),
+        "{}",
+        stderr(&output)
+    );
 }
