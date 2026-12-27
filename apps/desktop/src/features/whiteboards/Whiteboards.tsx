@@ -241,15 +241,23 @@ function Page({ board, onBoard, active, target }: Props) {
 
   /* A note asked for, by the card, Quick Capture or a link. */
   const [pending, setPending] = useState<string | null>(null);
+  const showNote = useEffectEvent((event: Event) => {
+    const {
+      boardId: of,
+      noteId,
+      kept,
+    } = (
+      event as CustomEvent<{ boardId: string; noteId: string; kept: boolean }>
+    ).detail;
+    if (of !== board) return;
+    // "Save as note" in a Chat beside the board is the person's own step.
+    if (kept) undo.did({ kind: "add", noteIds: [noteId] });
+    setPending(noteId);
+  });
   useEffect(() => {
-    const show = (event: Event) => {
-      const asked = (event as CustomEvent<{ boardId: string; noteId: string }>)
-        .detail;
-      if (asked.boardId === board) setPending(asked.noteId);
-    };
-    window.addEventListener(SHOW_NOTE, show);
-    return () => window.removeEventListener(SHOW_NOTE, show);
-  }, [board]);
+    window.addEventListener(SHOW_NOTE, showNote);
+    return () => window.removeEventListener(SHOW_NOTE, showNote);
+  }, []);
   const [asked, setAsked] = useState<number>();
   if (target && asked !== target.key) {
     setAsked(target.key);

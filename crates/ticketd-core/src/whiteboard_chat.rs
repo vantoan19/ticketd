@@ -102,6 +102,28 @@ impl Workspace {
         chat_id: &str,
         note_ids: &[String],
     ) -> Result<(), Error> {
+        self.prepare_edited_input_notes(request_id, chat_id, note_ids, chat_id, &[])
+    }
+
+    /// The same for an input that edits `messages` of `source_chat_id`: a note
+    /// one of them shared is kept as it was then.
+    pub fn prepare_edited_input_notes(
+        &mut self,
+        request_id: &str,
+        chat_id: &str,
+        note_ids: &[String],
+        source_chat_id: &str,
+        messages: &[String],
+    ) -> Result<(), Error> {
+        let mut shared = Vec::new();
+        if !messages.is_empty() {
+            for kept in kept(&self.connection, source_chat_id)? {
+                let saved = crate::participation::saved_input(&self.connection, &kept.request_id)?;
+                if saved.is_some_and(|id| messages.contains(&id)) {
+                    shared.push(kept);
+                }
+            }
+        }
         write_scope::run(&self.connection, |tx| {
             let known: Vec<String> = tx
                 .prepare(
@@ -118,13 +140,31 @@ impl Workspace {
             }
             for (position, note_id) in note_ids.iter().enumerate() {
                 let id = Uuid::new_v4().to_string();
-                let added = tx.execute(
-                    "INSERT INTO chat_input_notes
-                     SELECT ?1, ?2, ?3, ?4, n.id, b.id, b.name, n.body, n.color
-                     FROM notes n JOIN boards b ON b.id = n.board_id
-                     WHERE n.id = ?5 AND NOT n.withdrawn AND NOT b.trashed",
-                    params![id, request_id, chat_id, position, note_id],
-                )?;
+                let added = match shared.iter().find(|kept| kept.note.note_id == *note_id) {
+                    Some(Kept {
+                        board_name, note, ..
+                    }) => tx.execute(
+                        "INSERT INTO chat_input_notes VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                        params![
+                            id,
+                            request_id,
+                            chat_id,
+                            position,
+                            note_id,
+                            note.board_id,
+                            board_name,
+                            note.body,
+                            note.color
+                        ],
+                    )?,
+                    None => tx.execute(
+                        "INSERT INTO chat_input_notes
+                         SELECT ?1, ?2, ?3, ?4, n.id, b.id, b.name, n.body, n.color
+                         FROM notes n JOIN boards b ON b.id = n.board_id
+                         WHERE n.id = ?5 AND NOT n.withdrawn AND NOT b.trashed",
+                        params![id, request_id, chat_id, position, note_id],
+                    )?,
+                };
                 if added == 0 {
                     return Err(Error::NoteNotFound(note_id.clone()));
                 }
@@ -231,9 +271,13 @@ impl Workspace {
     fn note_picture(&self, id: &str) -> Option<ChatAttachmentContent> {
         let path = self.attachment_open_path(id).ok()?;
         let name = self.attachment(id).ok()?.original_filename;
-        let picture =
-            ChatAttachmentContent::from_bytes(&name, "", std::fs::read(path).ok()?, u64::MAX)
-                .ok()?;
+        let picture = ChatAttachmentContent::from_bytes(
+            &name,
+            "",
+            std::fs::read(path).ok()?,
+            self.attachment_upload_limit().ok()?,
+        )
+        .ok()?;
         picture.is_image().then_some(picture)
     }
 }
