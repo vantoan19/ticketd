@@ -6,6 +6,7 @@ import {
   AlertTitle,
 } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { FailureDetails } from "@/components/ui/failure-alert";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
 import type { Ticket } from "@/lib/api/client";
 import { TakeOwnership } from "./TakeOwnership";
@@ -37,6 +38,9 @@ export function SourceUnavailableNotice({
   const notice = source ? unavailableNotice(source) : null;
   if (!source || !notice || hidden) return null;
   const name = source.provider_name;
+  const oldProgram =
+    failure?.code === "extension_approval_retired" ||
+    failure?.code === "extension_shutdown_unconfirmed";
   return (
     <Alert
       presentation="card"
@@ -68,8 +72,15 @@ export function SourceUnavailableNotice({
             {notice.canRetry !== false && retrying && (
               <span role="status">Refreshing {name}…</span>
             )}
-            {notice.canRetry !== false && failure && !retrying && (
-              <span role="alert">Still unavailable. {failure.sentence}</span>
+            {failure && !retrying && (
+              <>
+                <span role="alert">Still unavailable. {failure.sentence}</span>
+                <FailureDetails
+                  details={failure.details}
+                  variant="popover"
+                  small
+                />
+              </>
             )}
           </>
         }
@@ -81,10 +92,10 @@ export function SourceUnavailableNotice({
                 size="compact"
                 variant="paper"
                 disabled={retrying}
-                onClick={() => void retry(true)}
+                onClick={() => void retry(!oldProgram)}
               >
                 <DesktopIcon name="RefreshCw" size={14} />
-                Retry now
+                {oldProgram ? "Refresh" : "Retry now"}
               </Button>
             )}
           </>

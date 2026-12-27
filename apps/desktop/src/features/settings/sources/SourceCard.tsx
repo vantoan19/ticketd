@@ -23,6 +23,7 @@ import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureDetails } from "@/components/ui/failure-alert";
 import {
   describeFailure,
+  describeSourceRefreshFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { StatusDot, type StatusDotTone } from "@/components/ui/status-dot";
@@ -469,6 +470,9 @@ export function SourceCard({
   const outcome = connectionId
     ? refreshes.outcomes.get(connectionId)
     : undefined;
+  const syncFailure = outcome?.error
+    ? describeSourceRefreshFailure(outcome.error, "sync this connection")
+    : null;
   const retry = isExtensionLatched(outcome?.error?.code ?? health?.error?.code);
   const progress =
     runningSync === undefined ? activeSync?.progress : runningSync;
@@ -967,16 +971,23 @@ export function SourceCard({
                   }.`
             } An issue that stops matching stays in your workspace and keeps syncing.`}
           />
-          {(outcome?.error || outcome?.cancelError) && (
+          {(syncFailure || outcome?.cancelError) && (
             <SettingsRow
               description={
                 <span role="alert">
-                  {outcome.cancelError
+                  {outcome?.cancelError
                     ? describeFailure(outcome.cancelError, "cancel this sync")
                         .sentence
-                    : describeFailure(outcome.error, "sync this connection")
-                        .sentence}
+                    : syncFailure?.sentence}
                 </span>
+              }
+              trailing={
+                syncFailure && (
+                  <FailureDetails
+                    details={syncFailure.details}
+                    variant="popover"
+                  />
+                )
               }
             />
           )}

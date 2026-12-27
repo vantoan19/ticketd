@@ -350,6 +350,16 @@ export async function onSourceRefreshActivity(
   });
 }
 
+export async function onSourceExtensionShutdownUnconfirmed(
+  handler: (details: string) => void,
+): Promise<() => void> {
+  if (!("__TAURI_INTERNALS__" in window)) return () => {};
+  return listen<unknown>("source-extension-shutdown-unconfirmed", (event) => {
+    if (typeof event.payload === "string" && event.payload.trim())
+      handler(event.payload);
+  });
+}
+
 /** How a source is doing, as the core decides it. Clients only word it. */
 export const sourceHealthValues = [
   "waiting",

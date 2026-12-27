@@ -376,7 +376,12 @@ function FloatingLine({
           <StatusDot tone={error ? "attention" : "neutral"} size={10} />
         )}
       </span>
-      <span className="ui-status-line-message">{shown.message}</span>
+      <span
+        className="ui-status-line-message"
+        style={shown.wrap ? { whiteSpace: "normal" } : undefined}
+      >
+        {shown.message}
+      </span>
       {shown.details && (
         <FailureDetails details={shown.details} variant="popover" />
       )}

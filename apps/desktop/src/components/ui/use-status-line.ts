@@ -17,6 +17,8 @@ export type StatusLineAction = {
  */
 export type StatusLineMessage = {
   message: string;
+  /** Keep longer recovery instructions readable in narrow panes. */
+  wrap?: boolean;
   /** Raw diagnostics shown only in the anchored Details popover. */
   details?: string;
   tone?: "default" | "error";

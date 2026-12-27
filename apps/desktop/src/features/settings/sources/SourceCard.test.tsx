@@ -1635,6 +1635,41 @@ test("an immediate sync timeout-limit failure switches Sync now to Retry before 
   );
 });
 
+test.each([
+  ["extension_shutdown_unconfirmed", "Quit and restart ticketd."],
+  [
+    "extension_approval_retired",
+    "Changes from the old program were discarded.",
+  ],
+])("Sync now explains the embedded %s failure", async (code, advice) => {
+  const raw = "RAW-SETTINGS-REFRESH-LIFECYCLE";
+  vi.mocked(sourcesClient.refresh).mockResolvedValueOnce({
+    imported: [],
+    updated: [],
+    unchanged: 0,
+    failures: [
+      {
+        provider: "github",
+        reference: null,
+        code,
+        message: raw,
+        scope: "source",
+      },
+    ],
+    refreshed_at: "2026-02-02T00:00:00Z",
+  });
+  render(<SourceCard entry={savedRepositories} />);
+  const sync = within(screen.getByRole("region", { name: "Sync" }));
+  fireEvent.click(sync.getByRole("button", { name: "Sync now" }));
+  const failure = await sync.findByRole("alert");
+  expect(failure.textContent).toContain(advice);
+  expect(failure.textContent).not.toContain("Check the connection");
+  expect(failure.textContent).not.toContain(raw);
+  expect(sync.queryByRole("button", { name: "Retry" })).toBeNull();
+  fireEvent.click(sync.getByRole("button", { name: "Details" }));
+  expect(screen.getByText(raw)).toBeTruthy();
+});
+
 test("LinkRepositoryProjectDialog waits 300 ms before showing Loading projects", async () => {
   vi.useFakeTimers();
   try {
