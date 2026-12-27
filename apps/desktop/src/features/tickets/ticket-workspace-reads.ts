@@ -110,6 +110,11 @@ export type BoardColumnArgs = {
   name: string;
   /** The Board's filter narrowed to the column. */
   filter: FindFilter;
+  /**
+   * The Board's own filter. Part of the read's identity, so a column is read
+   * anew when the Board comes to be filtered to what the column already asks.
+   */
+  board: FindFilter;
 };
 
 /** One Board column’s card pages, with the same progress as List rows. */

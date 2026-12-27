@@ -238,6 +238,14 @@ function skips(column: BoardColumnSpec, filter: FindFilter) {
   return Boolean(filter.status && filter.status !== column.kind);
 }
 
+function columnArgs(
+  source: BoardColumnSource,
+  column: BoardColumnSpec,
+  board: FindFilter,
+) {
+  return { name: column.name, filter: source.filterFor(column, board), board };
+}
+
 /** Every column's read: its pages, its count, its failure and its retry. */
 function useBoardColumnReads(
   source: BoardColumnSource,
@@ -252,9 +260,7 @@ function useBoardColumnReads(
       (column) =>
         [
           column.id,
-          skips(column, filter)
-            ? skip
-            : { name: column.name, filter: source.filterFor(column, filter) },
+          skips(column, filter) ? skip : columnArgs(source, column, filter),
         ] as const,
     ),
     { active, keepPreviousData: true },
@@ -680,10 +686,11 @@ export function useTicketBoard(
 
       for (const col of columns) {
         if (col.skipped) continue;
-        const colArgs = {
-          name: col.name,
-          filter: source.filterFor(columnById(source, col.id), requestFilter),
-        };
+        const colArgs = columnArgs(
+          source,
+          columnById(source, col.id),
+          requestFilter,
+        );
         const inCol = col.tickets.some((item) => item.id === ticket.id);
         if (col.id !== target) {
           if (!inCol) continue;
