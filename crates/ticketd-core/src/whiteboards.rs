@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
+use crate::whiteboard_arrangement as arranged;
 use crate::{Error, Workspace, embedded_attachments, write_scope};
 
 /// The permanent board every Workspace has. The ID is the same everywhere, so two
@@ -109,6 +110,20 @@ pub(crate) const STORAGE: Storage = Storage {
             },
             tables: &[],
         },
+        // Sets and names are JSON arrays on the rows sync, backup and the change
+        // token already carry (`whiteboard_arrangement`).
+        Migration {
+            id: "whiteboards.arrange",
+            requires: &["whiteboards.create"],
+            apply: |transaction| {
+                Ok(transaction.execute_batch(
+                    "ALTER TABLE notes ADD COLUMN group_id TEXT;
+                 ALTER TABLE notes ADD COLUMN connects TEXT NOT NULL DEFAULT '[]';
+                 ALTER TABLE boards ADD COLUMN groups TEXT NOT NULL DEFAULT '[]';",
+                )?)
+            },
+            tables: &[],
+        },
         // Who wrote a note that a person did not: its Harness, which syncs. The Chat
         // it came from stays on this device, as Chats do.
         Migration {
@@ -152,6 +167,12 @@ pub struct Note {
     #[serde(default)]
     pub color: Option<String>,
     pub created_at: String,
+    /// The group of its board it is in.
+    #[serde(default)]
+    pub group: Option<String>,
+    /// The notes on its board it points at.
+    #[serde(default)]
+    pub connects: Vec<String>,
     /// The Harness that wrote it, for a note taken from a Chat.
     #[serde(default)]
     pub author: Option<String>,
@@ -214,6 +235,9 @@ pub struct NoteChange {
     /// A tag tint's name; empty takes the color off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// A group of its board to be in; empty takes it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 /// A named board as its card in the gallery shows it.
@@ -246,6 +270,8 @@ pub struct PreviewNote {
     pub text: String,
     /// The first picture's link.
     pub picture: Option<String>,
+    pub group: Option<String>,
+    pub connects: Vec<String>,
 }
 
 /// The first picture and the start of the text of a note's Markdown.
@@ -299,8 +325,30 @@ fn spot(
     }
 }
 
+/// A note's row; [`arranged::COLUMNS`] follow these.
 const NOTE_COLUMNS: &str = "id, board_id, body, x, y, width, color, created_at, author,
     (SELECT chat_id FROM note_chat_origins o WHERE o.note_id = notes.id)";
+
+fn note_select(filter: &str) -> String {
+    format!(
+        "SELECT {NOTE_COLUMNS}, {} FROM notes {filter}",
+        arranged::COLUMNS
+    )
+}
+
+/// The connectors, in one order whichever desktop drew them first.
+fn connects(row: &Row<'_>, index: usize) -> rusqlite::Result<Vec<String>> {
+    let mut ids: Vec<String> =
+        serde_json::from_str(&row.get::<_, String>(index)?).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                index,
+                rusqlite::types::Type::Text,
+                error.into(),
+            )
+        })?;
+    ids.sort();
+    Ok(ids)
+}
 
 fn note_from_row(row: &Row<'_>) -> rusqlite::Result<Note> {
     Ok(Note {
@@ -314,12 +362,14 @@ fn note_from_row(row: &Row<'_>) -> rusqlite::Result<Note> {
         created_at: row.get(7)?,
         author: row.get(8)?,
         chat_id: row.get(9)?,
+        group: row.get(10)?,
+        connects: connects(row, 11)?,
     })
 }
 
-fn read_note(c: &Connection, id: &str) -> Result<Note, Error> {
+pub(crate) fn read_note(c: &Connection, id: &str) -> Result<Note, Error> {
     c.query_row(
-        &format!("SELECT {NOTE_COLUMNS} FROM notes WHERE id = ?1 AND NOT withdrawn"),
+        &note_select("WHERE id = ?1 AND NOT withdrawn"),
         [id],
         note_from_row,
     )
@@ -328,13 +378,41 @@ fn read_note(c: &Connection, id: &str) -> Result<Note, Error> {
 }
 
 fn read_notes(c: &Connection, board_id: &str) -> Result<Vec<Note>, Error> {
-    let mut statement = c.prepare(&format!(
-        "SELECT {NOTE_COLUMNS} FROM notes WHERE board_id = ?1 AND NOT withdrawn
-         ORDER BY created_at, rowid"
+    let mut statement = c.prepare(&note_select(
+        "WHERE board_id = ?1 AND NOT withdrawn ORDER BY created_at, rowid",
     ))?;
     Ok(statement
         .query_map([board_id], note_from_row)?
         .collect::<Result<_, _>>()?)
+}
+
+/// The boxes a board's groups are drawn as: 8px around their notes and 44px for
+/// the name. Nothing new is placed on one.
+fn wells(notes: &[Note]) -> Vec<Bounds> {
+    let mut groups = std::collections::BTreeMap::<&str, (i64, i64, i64, i64)>::new();
+    for note in notes {
+        let Some(group) = note.group.as_deref() else {
+            continue;
+        };
+        let b = Bounds::of(note);
+        let (right, bottom) = (b.x + b.width, b.y + b.height);
+        let all = groups.entry(group).or_insert((b.x, b.y, right, bottom));
+        *all = (
+            all.0.min(b.x),
+            all.1.min(b.y),
+            all.2.max(right),
+            all.3.max(bottom),
+        );
+    }
+    groups
+        .into_values()
+        .map(|(left, top, right, bottom)| Bounds {
+            x: left - 8,
+            y: top - 44,
+            width: right - left + 16,
+            height: bottom - top + 52,
+        })
+        .collect()
 }
 
 /// Where a note lies, with the height the core estimates for it.
@@ -559,7 +637,7 @@ impl Workspace {
                 Place::Free { after, view_width } => {
                     let notes = read_notes(tx, board_id)?;
                     let linked = crate::note_links::linked_notes(tx, board_id)?;
-                    let taken: Vec<Bounds> = notes
+                    let mut taken: Vec<Bounds> = notes
                         .iter()
                         .map(|note| {
                             let mut bounds = Bounds::of(note);
@@ -569,6 +647,7 @@ impl Workspace {
                             bounds
                         })
                         .collect();
+                    taken.extend(wells(&notes));
                     let height = estimated_height(body, NOTE_WIDTH);
                     if board_id == SCRATCHPAD_BOARD_ID {
                         on_top(&taken, height)
@@ -638,9 +717,12 @@ impl Workspace {
         )?;
         let mut shown = self.connection.prepare(
             // Text enough for the card even after a picture's line.
-            "SELECT id, x, y, width, color, substr(body, 1, 1000) FROM notes
-             WHERE board_id = ?1 AND NOT withdrawn AND x < ?2 AND y < ?3
-             ORDER BY created_at, rowid",
+            &format!(
+                "SELECT id, x, y, width, color, substr(body, 1, 1000), {} FROM notes
+                 WHERE board_id = ?1 AND NOT withdrawn AND x < ?2 AND y < ?3
+                 ORDER BY created_at, rowid",
+                arranged::COLUMNS
+            ),
         )?;
         named
             .map(|board| {
@@ -667,6 +749,8 @@ impl Workspace {
                                 color: row.get(4)?,
                                 text,
                                 picture,
+                                group: row.get(6)?,
+                                connects: connects(row, 7)?,
                             })
                         },
                     )?
@@ -748,6 +832,13 @@ fn apply(tx: &Connection, change: &NoteChange) -> Result<Note, Error> {
     let width = change.width.map_or(note.width, |width| {
         width.clamp(*WIDTHS.start(), *WIDTHS.end())
     });
+    // Untouched unless asked: a note can carry a group its board cannot show.
+    if let Some(group) = change.group.as_deref() {
+        tx.execute(
+            "UPDATE notes SET group_id = NULLIF(?2, '') WHERE id = ?1",
+            params![note.id, group],
+        )?;
+    }
     tx.execute(
         "UPDATE notes SET body = ?2, x = ?3, y = ?4, width = ?5, color = ?6,
                 changed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')

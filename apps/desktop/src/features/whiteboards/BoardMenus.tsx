@@ -85,6 +85,8 @@ export type NoteActions = {
   createDocument: () => void;
 };
 
+export type GroupActions = { rename: () => void; ungroup: () => void };
+
 /**
  * A note's menu, or a selection's. The bar's ⋯ leaves out what the bar already
  * offers (`full` is the right-click menu).
@@ -93,10 +95,13 @@ export function NoteMenuRows({
   ids,
   full,
   actions,
+  group,
 }: {
   ids: readonly string[];
   full: boolean;
   actions: NoteActions;
+  /** Offered when the notes are a whole group. */
+  group: GroupActions | null;
 }) {
   const { Item, Separator, Shortcut } = useMenuParts();
   const one = ids.length === 1;
@@ -127,19 +132,31 @@ export function NoteMenuRows({
           <Separator />
         </>
       )}
-      {full && (
+      {group && (
         <>
-          <Item onSelect={actions.color}>
-            <DesktopIcon name="Palette" size={14} />
-            Color…
+          <Item onSelect={group.rename}>
+            <DesktopIcon name="Pencil" size={14} />
+            Rename group
           </Item>
-          <Separator />
-          <Item onSelect={actions.share}>
-            <DesktopIcon name="MessageSquarePlus" size={14} />
-            {one ? "Add to chat" : `Add ${ids.length} notes to chat`}
-            <Shortcut>{chord("L")}</Shortcut>
+          <Item onSelect={group.ungroup}>
+            <DesktopIcon name="Ungroup" size={14} />
+            Ungroup
           </Item>
         </>
+      )}
+      {full && (
+        <Item onSelect={actions.color}>
+          <DesktopIcon name="Palette" size={14} />
+          Color…
+        </Item>
+      )}
+      {(full || group) && <Separator />}
+      {full && (
+        <Item onSelect={actions.share}>
+          <DesktopIcon name="MessageSquarePlus" size={14} />
+          {one ? "Add to chat" : `Add ${ids.length} notes to chat`}
+          <Shortcut>{chord("L")}</Shortcut>
+        </Item>
       )}
       {/* One note at a time makes linked work. */}
       {one && (

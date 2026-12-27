@@ -362,13 +362,14 @@ guide available to choose again.
 
 ### Board
 
-| Field        | Value             |
-| ------------ | ----------------- |
-| `name`       | Text              |
-| `created_at` | Time              |
-| `trashed`    | `true` or `false` |
+| Field        | Value                                                                                                          |
+| ------------ | -------------------------------------------------------------------------------------------------------------- |
+| `name`       | Text                                                                                                           |
+| `created_at` | Time                                                                                                           |
+| `trashed`    | `true` or `false`                                                                                              |
+| `groups`     | A set of `<group GUID> <name>`, one or more for each group; readers take the greatest name. Omitted when empty |
 
-A board file has no Markdown body. Scratchpad has no file: every desktop creates its own, with the GUID `6b0b1d5e-93a4-4b5f-9a0e-2f4f3f0c7a11`.
+A board file has no Markdown body. Every desktop creates its own Scratchpad, so it has a file only once it has groups, under the GUID `6b0b1d5e-93a4-4b5f-9a0e-2f4f3f0c7a11`.
 
 ### Note
 
@@ -380,10 +381,12 @@ A board file has no Markdown body. Scratchpad has no file: every desktop creates
 | `color`      | `red`, `orange`, `yellow`, `green`, `teal` or `purple`; omitted for no color |
 | `created_at` | Time                                                                         |
 | `withdrawn`  | `true` once Undo has taken the note off its board; Redo sets it back         |
+| `group`      | The GUID of the note's group; omitted for none                               |
+| `connects`   | A set of the GUIDs of the notes its connectors reach; omitted when empty     |
 | `tickets`    | GUIDs of the tickets made from the note                                      |
 | `documents`  | GUIDs of the Documents made from the note                                    |
 
-The body is the note's Markdown. When two desktops change `board`, `x`, `y`, `width` or `color` differently, the greater value wins on both and nothing goes to Needs review. `board`, `y` and `x` are taken together, from one side.
+The body is the note's Markdown. When two desktops change `board`, `x`, `y`, `width` or `color` differently, the greater value wins on both and nothing goes to Needs review. `board`, `y` and `x` are taken together, from one side. Two values of `group` settle the same way; `connects` and `groups` merge as sets.
 
 ### Artifact
 
