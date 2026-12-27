@@ -36,22 +36,35 @@ import { chordKeys } from "./chord";
 import { Marked } from "./marked";
 import "./find.css";
 
-const useMatches = (query: string) =>
-  useRead(searchRead, query.trim() || skip, { keepPreviousData: true });
+/** What is listed: the gallery's tag filter keeps the notes that have all. */
+function useMatches(query: string, tags: readonly string[]) {
+  const found = useRead(searchRead, query.trim() || skip, {
+    keepPreviousData: true,
+  });
+  const listed = found.value && {
+    boards: found.value.boards,
+    notes: found.value.notes.filter((note) =>
+      tags.every((tag) => note.tags.includes(tag)),
+    ),
+  };
+  return { ...found, listed };
+}
 
 /** The gallery's search, in the title's place. */
 export function SearchField({
   query,
+  tags,
   onQuery,
   onClose,
   input,
 }: {
   query: string;
+  tags: readonly string[];
   onQuery: (query: string) => void;
   onClose: () => void;
   input: RefObject<HTMLInputElement | null>;
 }) {
-  const found = useMatches(query).value;
+  const { listed } = useMatches(query, tags);
   return (
     <label className="wb-search">
       <DesktopIcon name="Search" size={16} />
@@ -68,9 +81,9 @@ export function SearchField({
           onClose();
         }}
       />
-      {query.trim() && found && (
+      {query.trim() && listed && (
         <span className="wb-search-count">
-          {found.boards.length + found.notes.length}
+          {listed.boards.length + listed.notes.length}
         </span>
       )}
       <IconButton label="Close search" size="icon-compact" onClick={onClose}>
@@ -111,13 +124,8 @@ export function SearchResults({
   onNote: (boardId: string, noteId: string) => void;
   onClear: () => void;
 }) {
-  const found = useMatches(query);
-  const value = found.value && {
-    boards: found.value.boards,
-    notes: found.value.notes.filter((note) =>
-      tags.every((tag) => note.tags.includes(tag)),
-    ),
-  };
+  const found = useMatches(query, tags);
+  const value = found.listed;
   if (value === undefined)
     return found.failure ? (
       <div className="wb-rows wb-results">
@@ -215,6 +223,58 @@ function lineOf(body: string, needle: string) {
   return lines.find((line) => line.toLowerCase().includes(needle)) ?? lines[0];
 }
 
+/** Mounted only while Find is open: it reads the text of every note. */
+function FindList({
+  query,
+  onQuery,
+  notes,
+  onChoose,
+}: {
+  query: string;
+  onQuery: (query: string) => void;
+  notes: readonly Note[];
+  onChoose: (note: Note, words: string) => void;
+}) {
+  const words = query.trim();
+  const needle = words.toLowerCase();
+  const found = readingOrder(notes).filter((note) =>
+    plainText(note.body).toLowerCase().includes(needle),
+  );
+  return (
+    <div className="wb-look">
+      <Command data-choice-size="default" shouldFilter={false} loop>
+        <CommandInput
+          aria-label="Find on this board"
+          placeholder="Find on this board…"
+          autoFocus
+          value={query}
+          onValueChange={onQuery}
+        />
+        <CommandList aria-label="Notes">
+          <CommandEmpty>No note here says “{words}”.</CommandEmpty>
+          {found.map((note) => (
+            <CommandItem
+              key={note.id}
+              value={note.id}
+              onSelect={() => onChoose(note, words)}
+            >
+              <i className="wb-pin" data-color={note.color ?? undefined}>
+                <DesktopIcon name="Note" size={14} />
+              </i>
+              <span>
+                <Marked
+                  text={lineOf(note.body, needle) ?? "Image"}
+                  words={words}
+                />
+              </span>
+            </CommandItem>
+          ))}
+        </CommandList>
+      </Command>
+    </div>
+  );
+}
+
 /** The open board's Find: its header button and the list under it. */
 export function FindOnBoard({
   query,
@@ -231,11 +291,6 @@ export function FindOnBoard({
   onChoose: (note: Note, words: string) => void;
 }) {
   const [chose, setChose] = useState(false);
-  const words = query?.trim() ?? "";
-  const needle = words.toLowerCase();
-  const found = readingOrder(notes).filter((note) =>
-    plainText(note.body).toLowerCase().includes(needle),
-  );
   return (
     <Popover
       open={query !== null}
@@ -269,40 +324,15 @@ export function FindOnBoard({
           }
         }}
       >
-        <div className="wb-look">
-          <Command data-choice-size="default" shouldFilter={false} loop>
-            <CommandInput
-              aria-label="Find on this board"
-              placeholder="Find on this board…"
-              autoFocus
-              value={query ?? ""}
-              onValueChange={onQuery}
-            />
-            <CommandList aria-label="Notes">
-              <CommandEmpty>No note here says “{words}”.</CommandEmpty>
-              {found.map((note) => (
-                <CommandItem
-                  key={note.id}
-                  value={note.id}
-                  onSelect={() => {
-                    setChose(true);
-                    onChoose(note, words);
-                  }}
-                >
-                  <i className="wb-pin" data-color={note.color ?? undefined}>
-                    <DesktopIcon name="Note" size={14} />
-                  </i>
-                  <span>
-                    <Marked
-                      text={lineOf(note.body, needle) ?? "Image"}
-                      words={words}
-                    />
-                  </span>
-                </CommandItem>
-              ))}
-            </CommandList>
-          </Command>
-        </div>
+        <FindList
+          query={query ?? ""}
+          onQuery={onQuery}
+          notes={notes}
+          onChoose={(note, words) => {
+            setChose(true);
+            onChoose(note, words);
+          }}
+        />
       </PopoverContent>
     </Popover>
   );
