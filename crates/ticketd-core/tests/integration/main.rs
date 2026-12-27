@@ -152,6 +152,7 @@ mod upgrade_progress;
 mod upgrade_timing_logs;
 mod versions;
 mod whiteboard_arrangement;
+mod whiteboard_batch;
 mod whiteboard_links;
 mod whiteboard_tags;
 mod whiteboard_trash;

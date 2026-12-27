@@ -1,12 +1,21 @@
 // @vitest-environment jsdom
 import { useState } from "react";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { attachments } from "@/lib/api/attachments";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { renderWithReads } from "@/test/render-with-reads";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { SCRATCHPAD_BOARD_ID, type Note } from "./api";
 import { DraftRecoveryContext } from "@/lib/draft-recovery-context";
 import { Whiteboards, type NoteTarget } from "./Whiteboards";
@@ -744,3 +753,46 @@ it("lists the matching notes of every board in the filtered gallery", async () =
   expect(row.textContent).toContain("Scratchpad");
   expect(screen.queryByText("Gift box")).toBeNull();
 });
+
+it("shows a command line's changes without moving the canvas or the note being written", async () => {
+  await import("@/features/markdown/MarkdownEditor");
+  const user = userEvent.setup();
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
+      <Page />
+    </TestReads>,
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Spring collection, 2 notes" }),
+  );
+  await card("Wrap the bowls");
+  await user.keyboard("n");
+  fireEvent.click(document.querySelector(".react-flow__pane")!, {
+    clientX: 300,
+    clientY: 200,
+  });
+  const writer = await screen.findByRole(
+    "textbox",
+    { name: /Note text in Markdown/ },
+    { timeout: 20_000 },
+  );
+  await user.type(writer, "Half a thought");
+  const viewport = () =>
+    document.querySelector<HTMLElement>(".react-flow__viewport")!.style
+      .transform;
+  const before = viewport();
+
+  notes = [
+    { ...notes[0]!, body: "Wrap the cups" },
+    notes[1]!,
+    { ...note("a1", "From the agent", 612), author: "claude-code" },
+  ];
+  await act(async () => signal.change());
+
+  await card("From the agent");
+  await card("Wrap the cups");
+  expect(viewport()).toBe(before);
+  expect(writer.textContent).toContain("Half a thought");
+  expect(document.body.contains(writer)).toBe(true);
+}, 120_000);

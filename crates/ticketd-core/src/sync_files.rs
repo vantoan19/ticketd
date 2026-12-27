@@ -18,8 +18,8 @@ use crate::DiscussionAnchor;
 use crate::harnesses::{HARNESS_DESCRIPTORS, UnattendedSupport, descriptor};
 use crate::provenance::{self, OriginChannel};
 use crate::{
-    DocumentRole, Error, InstructionMode, Status, TicketTagIcon, Workspace, document_links,
-    history,
+    DocumentRole, Error, InstructionMode, InstructionTopic, Status, TicketTagIcon, Workspace,
+    document_links, history,
     inbox::LOCAL_PERSON,
     instructions, source,
     sync::{
@@ -170,9 +170,12 @@ const FILE_FORMAT_WITH_ARTIFACTS: i64 = 17;
 /// A discussion on an Artifact, or with an Artifact as an outcome. A ticketd that reads
 /// other discussions must leave these alone.
 const FILE_FORMAT_WITH_ARTIFACT_DISCUSSIONS: i64 = 18;
+/// The Whiteboards instructions Document. A ticketd that does not know the role
+/// would take the file for a mistake and replace it.
+const FILE_FORMAT_WITH_WHITEBOARD_INSTRUCTIONS: i64 = 19;
 /// The highest format this version reads. A file that says a higher number
 /// is left alone until this desktop runs a ticketd that reads it.
-const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_ARTIFACT_DISCUSSIONS;
+const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_WHITEBOARD_INSTRUCTIONS;
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The records kept as sections of their ticket's file.
@@ -1120,7 +1123,7 @@ fn expected(kind: Type) -> String {
         Type::Choice(options) => format!("one of {}", options.join(", ")),
         Type::Guide => "a workflow guide GUID or \"trashed <GUID>\"".into(),
         Type::ProjectGuide => "a workflow guide GUID, \"none\" or \"trashed <GUID>\"".into(),
-        Type::DocumentRole => "workflow_guide, tickets, updates, documents, files, evidence or plans".into(),
+        Type::DocumentRole => "workflow_guide, tickets, updates, documents, files, evidence, plans or whiteboards".into(),
         Type::AutomationHarness => {
             let options: Vec<_> = HARNESS_DESCRIPTORS
                 .iter()
@@ -1274,6 +1277,12 @@ fn write_block(
             .keys()
             .any(|field| ticket_tags::group_id(field).is_some());
     let format = match block {
+        Block::Record(SyncKind::Document)
+            if text(fields, "role")
+                == Some(DocumentRole::Instructions(InstructionTopic::Whiteboards).as_str()) =>
+        {
+            FILE_FORMAT_WITH_WHITEBOARD_INSTRUCTIONS
+        }
         Block::Record(SyncKind::Project) if fields.contains_key(PROJECT_GUIDE_FIELD) => {
             FILE_FORMAT_WITH_PROJECT_INSTRUCTIONS
         }
@@ -4143,7 +4152,9 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
              <!-- ticketd:artifact_release -->: version created_at origin\n";
         // Format 18 adds an Artifact as a discussion's source and outcome, not a field.
         let format_18 = format_17.clone();
-        assert_eq!(LATEST_FILE_FORMAT, 18);
+        // Format 19 adds the Whiteboards instructions role, not a field.
+        let format_19 = format_18.clone();
+        assert_eq!(LATEST_FILE_FORMAT, 19);
         for (format, expected) in [
             (1, FORMAT_1),
             (2, FORMAT_1),
@@ -4163,6 +4174,7 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             (16, format_16.as_str()),
             (17, format_17.as_str()),
             (18, format_18.as_str()),
+            (19, format_19.as_str()),
         ] {
             let parts = [
                 SyncPartKind::Activity,

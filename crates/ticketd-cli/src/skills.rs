@@ -57,6 +57,11 @@ const GUIDES: &[Guide] = &[
         content: include_str!("../skill-data/context.md"),
     },
     Guide {
+        name: "boards",
+        description: "Whiteboards: reading boards and writing notes",
+        content: include_str!("../skill-data/boards.md"),
+    },
+    Guide {
         name: "writes",
         description: "JSON writes, retry IDs, edit conflicts, and atomic ticket batches",
         content: include_str!("../skill-data/writes.md"),

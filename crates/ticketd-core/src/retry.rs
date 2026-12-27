@@ -198,6 +198,13 @@ write_requests! {
     DuplicateNotes {
         ids: Vec<String>,
     } => WriteResult::Notes(workspace.duplicate_notes(&ids)?),
+    BoardBatch {
+        operations: Vec<crate::BoardOperation>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+    } => WriteResult::BoardBatch(
+        workspace.apply_board_operations(operations, agent.as_deref())?,
+    ),
     GroupNotes {
         ids: Vec<String>,
     } => WriteResult::Group(workspace.group_notes(&ids)?),
@@ -910,6 +917,7 @@ pub enum WriteResult {
     NotesTrashed(bool),
     BoardTrashed(bool),
     Group(crate::Group),
+    BoardBatch(Vec<crate::BoardOperationResult>),
     GroupRenamed,
     NotesConnected(bool),
     WorkflowGuideChosen(Option<String>),
@@ -1070,6 +1078,10 @@ impl Workspace {
             )
         {
             return Err(Error::InstructionsRequireDesktop);
+        }
+        // Undo takes a note back without Trash, so no one could restore it.
+        if matches!(request, WriteRequest::SetNoteWithdrawn { .. }) {
+            return Err(Error::UndoRequiresDesktop);
         }
         self.write_with_access(request_id, request, false)
     }

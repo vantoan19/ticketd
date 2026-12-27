@@ -59,5 +59,9 @@ files, Trash rules and cleanup, for nothing a set on the note cannot say.
   Both notes are kept.
 - The height estimate can differ from the drawn height, so a new row can leave
   more or less than the usual space under it.
+- The command line changes boards through one batched write of the board's own
+  operations, so it adds no rules of its own. The `whiteboards` instructions
+  Document is sync format 19: an earlier ticketd would otherwise replace a file
+  whose role it does not know.
 - Workspace JSON export leaves boards and notes out until Whiteboards export
   exists. Backups include them.

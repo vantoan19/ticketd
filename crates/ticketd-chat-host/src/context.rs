@@ -69,7 +69,7 @@ fn context(
     };
     let _ = writeln!(
         text,
-        "\nBefore working on tickets, updates, Documents, files, evidence or Plans, run `ticketd instructions <topic> {scope}`. \
+        "\nBefore working on tickets, updates, Documents, files, evidence, Plans or Whiteboards, run `ticketd instructions <topic> {scope}`. \
          Read the topic even if it had no instructions when the Chat began. \
          Topic instructions take precedence over the workflow guide for that work. The person's request comes first.",
     );

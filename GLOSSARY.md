@@ -100,7 +100,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Workflow guide**: A Document describing a Workspace's conventions and agent reporting workflow. For its new Chats, including those an Automation starts, each Project can use the Workspace default, choose a saved guide, or choose No guide.
 
-**Instructions**: Per-topic Documents (`tickets`, `updates`, `documents`, `files`, `evidence`, `plans`) that agents read before that work. The person's request comes first, then Project topic instructions, Workspace instructions when included, and the Workflow guide.
+**Instructions**: Per-topic Documents (`tickets`, `updates`, `documents`, `files`, `evidence`, `plans`, `whiteboards`) that agents read before that work. The person's request comes first, then Project topic instructions, Workspace instructions when included, and the Workflow guide.
 
 **Project topic instructions**: Instructions scoped to a Project, one Document per topic (kept for an Archived Project too). Add to Workspace (`append`) places Project guidance after the Workspace's; Replace Workspace (`replace`) uses the Project's alone.
 

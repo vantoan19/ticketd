@@ -390,6 +390,26 @@ pub(crate) fn note_from_row(row: &Row<'_>) -> rusqlite::Result<Note> {
     })
 }
 
+/// Mark a note's text as an agent's, with the Chat it came from when there is one.
+pub(crate) fn attribute(
+    c: &Connection,
+    id: &str,
+    author: &str,
+    chat_id: Option<&str>,
+) -> Result<(), Error> {
+    c.execute(
+        "UPDATE notes SET author = ?2 WHERE id = ?1",
+        params![id, author],
+    )?;
+    if let Some(chat_id) = chat_id {
+        c.execute(
+            "INSERT OR REPLACE INTO note_chat_origins (note_id, chat_id) VALUES (?1, ?2)",
+            params![id, chat_id],
+        )?;
+    }
+    Ok(())
+}
+
 /// Note when a person last wrote or arranged a note.
 pub(crate) fn touch(c: &Connection, id: &str) -> Result<(), Error> {
     c.execute(
@@ -708,17 +728,17 @@ impl Workspace {
                 None,
                 (&note.tags, note.copy_of.as_deref()),
             )?;
-            let Some(from) = &note.from else {
-                return Ok(added);
-            };
-            tx.execute(
-                "UPDATE notes SET author = ?2 WHERE id = ?1",
-                params![added.id, from.author],
-            )?;
-            tx.execute(
-                "INSERT INTO note_chat_origins (note_id, chat_id) VALUES (?1, ?2)",
-                params![added.id, from.chat_id],
-            )?;
+            match &note.from {
+                Some(from) => attribute(tx, &added.id, &from.author, Some(&from.chat_id))?,
+                // A command run in a Chat is its agent's, whatever it says.
+                None => {
+                    let Some((harness, ..)) = crate::chats::origin_chat(tx)? else {
+                        return Ok(added);
+                    };
+                    let chat = crate::chats::writer_chat(tx)?;
+                    attribute(tx, &added.id, &harness, chat.as_deref())?;
+                }
+            }
             read_note(tx, &added.id)
         })
     }

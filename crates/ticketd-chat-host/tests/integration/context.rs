@@ -214,7 +214,7 @@ fn a_chat_without_links_still_gets_the_operating_guidance() {
     assert!(block.contains("Follow the Chat's workflow guide and the current topic instructions for tracking work, reporting and updating tickets."), "{block}");
     assert!(block.contains("`--agent claude-code`"), "{block}");
     assert!(
-        block.contains("Before working on tickets, updates, Documents, files, evidence or Plans, run `ticketd instructions <topic> --workspace`."),
+        block.contains("Before working on tickets, updates, Documents, files, evidence, Plans or Whiteboards, run `ticketd instructions <topic> --workspace`."),
         "{block}"
     );
     assert!(

@@ -114,6 +114,7 @@ mod documents;
 mod note_links;
 mod note_tags;
 mod whiteboard_arrangement;
+mod whiteboard_batch;
 mod whiteboard_chat;
 mod whiteboard_trash;
 mod whiteboards;
@@ -124,6 +125,7 @@ pub use documents::{
 pub use note_links::{NoteLink, NoteLinkKind};
 pub use note_tags::{NoteTagChoice, TaggedNote};
 pub use whiteboard_arrangement::Group;
+pub use whiteboard_batch::{BoardOperation, BoardOperationResult, WrittenNote};
 pub use whiteboard_chat::{ChatSharedNotes, SharedNote};
 pub use whiteboard_trash::Trashed;
 pub use whiteboards::{
@@ -464,7 +466,7 @@ pub enum Error {
     )]
     InstructionTargetChanged,
     #[error(
-        "unknown instructions topic '{0}'; use tickets, updates, documents, files, evidence or plans"
+        "unknown instructions topic '{0}'; use tickets, updates, documents, files, evidence, plans or whiteboards"
     )]
     UnknownInstructionTopic(String),
     #[error("unknown instruction mode '{0}'; use append or replace")]
@@ -805,6 +807,8 @@ pub enum Error {
     NoteChanged,
     #[error("{0} is not a note color")]
     UnknownNoteColor(String),
+    #[error("Undo belongs to the desktop. Use `ticketd board trash` to take a note off its board")]
+    UndoRequiresDesktop,
     #[error("choose notes of one board")]
     NotesNotOnOneBoard,
     #[error("note not found: {0}")]

@@ -149,6 +149,7 @@ impl Error {
             Self::ScratchpadPermanent => "scratchpad_permanent",
             Self::NotesNotOnOneBoard => "notes_not_on_one_board",
             Self::NoteChanged => "note_changed",
+            Self::UndoRequiresDesktop => "undo_requires_desktop",
             Self::UnknownNoteColor(_) => "unknown_note_color",
             Self::EvidenceNotFound(_) => "evidence_not_found",
             Self::ExternalContent { .. } => "external_content",
@@ -347,6 +348,7 @@ impl Error {
             | Self::TicketTagNotInGroup
             | Self::DocumentChanged(_)
             | Self::NoteChanged
+            | Self::UndoRequiresDesktop
             | Self::NotesNotOnOneBoard
             | Self::InstructionTargetChanged
             | Self::TopicInstructionsAlreadyExist { .. }
