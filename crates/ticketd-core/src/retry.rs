@@ -1020,13 +1020,8 @@ impl Workspace {
             {
                 return match result {
                     WriteResult::Attachment(file) => {
-                        if matches!(request, WriteRequest::RestoreAttachment { .. })
-                            && let Ok(current) =
-                                crate::attachments::read_attachment(&workspace.connection, &file.id)
-                            && current.purge_state == crate::AttachmentPurgeState::Retained
-                            && !current.quarantined
-                        {
-                            crate::attachment_cleanup::restore_reference(
+                        if matches!(request, WriteRequest::RestoreAttachment { .. }) {
+                            crate::attachment_cleanup::reconcile_replayed_restore(
                                 &workspace.connection,
                                 &file.id,
                             )?;

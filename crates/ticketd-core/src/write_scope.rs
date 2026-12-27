@@ -85,12 +85,12 @@ fn discard_deferred_restores_by_key(key: usize) {
 }
 
 /// Releases or rolls back one savepoint's deferred-restore frame, including on unwind.
-pub(crate) struct SavepointGuard {
+struct SavepointGuard {
     key: usize,
     active: bool,
 }
 
-pub(crate) fn push_savepoint_frame(connection: &Connection) -> SavepointGuard {
+fn push_savepoint_frame(connection: &Connection) -> SavepointGuard {
     push_frame(connection);
     SavepointGuard {
         key: conn_key(connection),
@@ -99,7 +99,7 @@ pub(crate) fn push_savepoint_frame(connection: &Connection) -> SavepointGuard {
 }
 
 impl SavepointGuard {
-    pub(crate) fn release(mut self, connection: &Connection) -> Result<(), Error> {
+    fn release(mut self, connection: &Connection) -> Result<(), Error> {
         self.active = false;
         let pending = take_frame_for_release(connection);
         if !pending.is_empty() {
@@ -108,7 +108,7 @@ impl SavepointGuard {
         Ok(())
     }
 
-    pub(crate) fn rollback(mut self) {
+    fn rollback(mut self) {
         self.active = false;
         pop_frame_by_key(self.key);
     }
@@ -124,12 +124,12 @@ impl Drop for SavepointGuard {
 
 /// Tracks deferred attachment restores across an outermost transaction, discarding
 /// pending moves if execution unwinds without committing.
-pub(crate) struct OuterTransactionGuard {
+struct OuterTransactionGuard {
     key: usize,
     active: bool,
 }
 
-pub(crate) fn begin_outer_transaction(connection: &Connection) -> OuterTransactionGuard {
+fn begin_outer_transaction(connection: &Connection) -> OuterTransactionGuard {
     discard_deferred_restores(connection);
     OuterTransactionGuard {
         key: conn_key(connection),
@@ -138,12 +138,12 @@ pub(crate) fn begin_outer_transaction(connection: &Connection) -> OuterTransacti
 }
 
 impl OuterTransactionGuard {
-    pub(crate) fn finish_commit(mut self, connection: &Connection) -> Result<(), Error> {
+    fn finish_commit(mut self, connection: &Connection) -> Result<(), Error> {
         self.active = false;
         flush_deferred_restores(connection)
     }
 
-    pub(crate) fn finish_rollback(mut self) {
+    fn finish_rollback(mut self) {
         self.active = false;
         discard_deferred_restores_by_key(self.key);
     }
@@ -213,7 +213,7 @@ pub(crate) fn defer_attachment_restore(
 
 /// Runs any attachment file restores promoted from inner write scopes after an
 /// enclosing transaction (such as `Workspace::write`) commits.
-pub(crate) fn flush_deferred_restores(connection: &Connection) -> Result<(), Error> {
+fn flush_deferred_restores(connection: &Connection) -> Result<(), Error> {
     let key = conn_key(connection);
     let pending = DEFERRED_RESTORES.with(|cell| {
         let mut map = cell.borrow_mut();
