@@ -186,10 +186,12 @@ fn two_desktops_that_arrange_apart_keep_both_works() {
         }
         let [one, two] = [0, 1].map(|device| {
             let workspace = &devices.workspaces[device];
-            (
-                workspace.board_groups(&board).unwrap(),
-                workspace.board_notes(&board).unwrap(),
-            )
+            let mut groups = workspace.board_groups(&board).unwrap();
+            let mut notes = workspace.board_notes(&board).unwrap();
+            // Notes made in the same millisecond come in each desktop's own order.
+            groups.sort_by(|a, z| a.id.cmp(&z.id));
+            notes.sort_by(|a, z| a.id.cmp(&z.id));
+            (groups, notes)
         });
         assert_eq!(one, two);
         assert!(one.0.iter().any(|group| group.name == "March"));
