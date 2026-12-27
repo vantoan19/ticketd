@@ -68,7 +68,7 @@ type Stacks = { undo: Step[]; redo: Step[] };
 /** This window's undo and redo, board by board: only what the person did here. */
 export function useUndo(
   boardId: string,
-  done: () => void,
+  done: (step: Step, from: "undo" | "redo") => void,
   failed: (error: unknown) => void,
 ) {
   const boards = useRef(new Map<string, Stacks>());
@@ -95,25 +95,30 @@ export function useUndo(
     id = boardId,
     step = of(id)[from].at(-1),
   ) => {
-    const stacks = of(id);
-    if (!step || !stacks[from].includes(step) || busy.current) return;
-    const drop = () => stacks[from].splice(stacks[from].indexOf(step), 1);
+    if (!step || !of(id)[from].includes(step) || busy.current) return;
+    // A move is one step on two boards: it leaves and lands on both together.
+    const settle = (to?: "undo" | "redo") => {
+      for (const [board, stacks] of boards.current) {
+        const at = stacks[from].indexOf(step);
+        if (at < 0) continue;
+        stacks[from].splice(at, 1);
+        if (to) stacks[to].push(step);
+        changed(board);
+      }
+    };
     busy.current = true;
     try {
       await apply(step, from === "undo");
-      drop();
-      stacks[from === "undo" ? "redo" : "undo"].push(step);
-      changed(id);
-      done();
+      settle(from === "undo" ? "redo" : "undo");
+      done(step, from);
     } catch (error) {
       failed(error);
       // A step whose note changed or went can never apply: it must not stand in
       // front of the steps under it.
       const { kind } = toFailure(error);
       if (kind === "conflict" || kind === "not_found") {
-        drop();
-        changed(id);
-        done();
+        settle();
+        done(step, from);
       }
     } finally {
       busy.current = false;
@@ -122,11 +127,14 @@ export function useUndo(
   return {
     canUndo: Boolean(depths[boardId]?.undo),
     canRedo: Boolean(depths[boardId]?.redo),
-    did(step: Step, id = boardId) {
-      const stacks = of(id);
-      stacks.undo.push(step);
-      stacks.redo = [];
-      changed(id);
+    /** `also`: the second board that offers the same step. */
+    did(step: Step, id = boardId, also?: string) {
+      for (const board of also ? [id, also] : [id]) {
+        const stacks = of(board);
+        stacks.undo.push(step);
+        stacks.redo = [];
+        changed(board);
+      }
     },
     undo: () => move("undo"),
     redo: () => move("redo"),
