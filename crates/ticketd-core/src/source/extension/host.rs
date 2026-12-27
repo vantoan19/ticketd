@@ -1088,7 +1088,7 @@ async fn serve(
         frame.push(b'\n');
         if let Some(process) = active.as_mut() {
             let response = process
-                .exchange(hello.id, &frame, limits.budget(true), control)
+                .exchange(hello.id, &frame, limits.budget(true), control, false)
                 .await;
             // Sending describe says nothing about sending a later publication.
             control.sent = false;
@@ -1123,6 +1123,7 @@ async fn serve(
             &request.frame,
             limits.budget(!connection),
             control,
+            request.publishing,
         )
         .await?;
     Ok(match outcome {

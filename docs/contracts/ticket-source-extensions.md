@@ -243,6 +243,7 @@ Reply to an unrecognized request method with JSON-RPC error code `-32601`
 
 Keep reading stdin while a request is in flight. If a person cancels or the
 call times out after the request was fully sent, ticketd sends a notification.
+The host also sends it when an approval is retired after request handoff.
 
 ```json
 { "jsonrpc": "2.0", "method": "cancel", "params": { "id": 7 } }
@@ -259,8 +260,10 @@ original request ID. The notification itself has no response.
 }
 ```
 
-A response already sent can cross the cancel notification and ticketd discards
-it. If the process sends no terminal response within about two seconds,
+A response can cross the cancel notification. ticketd discards it except for a
+confirmed publication receipt when retirement triggered cancellation. That
+receipt remains available for reconciliation without attaching the issue.
+If the process sends no terminal response within about two seconds,
 ticketd terminates the process tree. The next request starts a new process.
 
 To try cancellation with your linked extension, start **Sync now** in

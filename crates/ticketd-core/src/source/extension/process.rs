@@ -128,16 +128,22 @@ pub(super) struct CallControl<'a> {
 }
 
 impl CallControl<'_> {
-    async fn canceled(&mut self) {
+    async fn canceled(&mut self, publishing: bool) -> Fault {
         tokio::select! {
-            _ = self.closing.wait_for(|closed| *closed != Close::Open) => (),
+            closed = self.closing.wait_for(|closed| *closed != Close::Open) => {
+                if publishing && closed.is_ok_and(|closed| *closed == Close::Retired) {
+                    Fault::Retired
+                } else {
+                    Fault::Canceled
+                }
+            },
             _ = async {
                 if let Some(refresh) = self.refresh {
                     refresh.canceled().await;
                 } else {
                     std::future::pending::<()>().await;
                 }
-            } => (),
+            } => Fault::Canceled,
         }
     }
 }
@@ -240,6 +246,7 @@ impl Process {
         frame: &[u8],
         limits: CallBudget,
         control: &mut CallControl<'_>,
+        publishing: bool,
     ) -> Result<Exchange, Fault> {
         if let Some(refresh) = control.refresh {
             refresh.begin_call();
@@ -260,7 +267,7 @@ impl Process {
             // successful write proves that this request was never sent.
             let written = tokio::select! {
                 biased;
-                _ = control.canceled() => return Err(Fault::Canceled),
+                fault = control.canceled(false) => return Err(fault),
                 _ = sleep_until(deadline) => Err(Fault::Timeout),
                 written = write_request(stdin, &frame[sent..], approval, deadline) => written,
                 _ = watch_for_exit(&mut self.child, &mut polls) => return Err(Fault::Crash),
@@ -278,7 +285,7 @@ impl Process {
         loop {
             let inbound = tokio::select! {
                 biased;
-                _ = control.canceled() => Err(Fault::Canceled),
+                fault = control.canceled(publishing) => Err(fault),
                 _ = sleep_until(deadline) => Err(Fault::Timeout),
                 received = self.receive(id, &mut polls) => received,
             };
@@ -290,31 +297,39 @@ impl Process {
                     }
                 }
                 Ok(Inbound::Reply(Response::Success(response))) => {
-                    if self.redactions.contains_secret(&response.result) {
-                        return Err(Fault::Protocol(
-                            "source extension returned a credential in its result".into(),
-                        ));
-                    }
-                    return Ok(Exchange::Response(Ok(response.result)));
+                    return self.accept_result(response.result);
                 }
                 Ok(Inbound::Reply(Response::Failure(response))) => {
                     return Ok(Exchange::Response(Err(response
                         .error
                         .into_source_error(&self.redactions, control.source_id))));
                 }
-                Err(fault @ (Fault::Canceled | Fault::Timeout)) => {
-                    if self.cancel_request(id, limits.grace, control.refresh).await {
-                        return Ok(if matches!(fault, Fault::Timeout) {
-                            Exchange::TimedOut
-                        } else {
-                            Exchange::Canceled
-                        });
-                    }
-                    return Err(fault);
+                Err(fault @ (Fault::Canceled | Fault::Timeout | Fault::Retired)) => {
+                    let retired = matches!(fault, Fault::Retired);
+                    let reply = self
+                        .cancel_request(id, limits.grace, control.refresh, retired)
+                        .await;
+                    return match reply {
+                        Some(Response::Success(response)) if retired => {
+                            self.accept_result(response.result)
+                        }
+                        Some(_) if matches!(fault, Fault::Timeout) => Ok(Exchange::TimedOut),
+                        Some(_) => Ok(Exchange::Canceled),
+                        None => Err(fault),
+                    };
                 }
                 Err(fault) => return Err(fault),
             }
         }
+    }
+
+    fn accept_result(&self, result: Value) -> Result<Exchange, Fault> {
+        if self.redactions.contains_secret(&result) {
+            return Err(Fault::Protocol(
+                "source extension returned a credential in its result".into(),
+            ));
+        }
+        Ok(Exchange::Response(Ok(result)))
     }
 
     async fn receive(&mut self, id: u64, polls: &mut Interval) -> Result<Inbound, Fault> {
@@ -349,53 +364,51 @@ impl Process {
         }
     }
 
-    /// A terminal response means the process is ready for its next call. A
-    /// matching success can cross the cancel on the pipe but is still discarded.
+    /// A terminal response means the process has finished the canceled call.
     async fn cancel_request(
         &mut self,
         id: u64,
         grace: Duration,
         control: Option<&RefreshControl>,
-    ) -> bool {
-        let Some(stdin) = self.stdin.as_mut() else {
-            return false;
-        };
-        let Ok(mut frame) = serde_json::to_vec(&CancelNotification {
+        retired_publication: bool,
+    ) -> Option<Response<Value>> {
+        let stdin = self.stdin.as_mut()?;
+        let mut frame = serde_json::to_vec(&CancelNotification {
             jsonrpc: JsonRpc::V2,
             method: CancelMethod::Cancel,
             params: CancelParams { id },
-        }) else {
-            return false;
-        };
+        })
+        .ok()?;
         frame.push(b'\n');
         let deadline = Instant::now() + grace;
         let mut polls = interval(EXIT_POLL);
         let written = tokio::select! {
             biased;
-            _ = sleep_until(deadline) => return false,
+            _ = sleep_until(deadline) => return None,
             written = stdin.write_all(&frame) => written,
         };
-        if written.is_err() {
-            return false;
+        // A retiring extension may have sent a receipt before closing stdin.
+        if written.is_err() && !retired_publication {
+            return None;
         }
         loop {
             let received = tokio::select! {
                 biased;
-                _ = sleep_until(deadline) => return false,
+                _ = sleep_until(deadline) => return None,
                 received = self.receive(id, &mut polls) => received,
             };
             match received {
                 Ok(Inbound::Progress(_)) => continue,
                 Ok(Inbound::Reply(response)) => {
-                    if let Response::Failure(response) = response
+                    if let Response::Failure(response) = &response
                         && response.error.code == REQUEST_CANCELED
                         && let Some(control) = control
                     {
                         control.acknowledge();
                     }
-                    return true;
+                    return Some(response);
                 }
-                Err(_) => return false,
+                Err(_) => return None,
             }
         }
     }

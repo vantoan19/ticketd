@@ -381,6 +381,12 @@ async function dispatch({ id, method, params }, signal) {
     }
     case "fetch": {
       const id = params.reference.identity.id;
+      if (
+        id === "33" &&
+        ["hold-publication", "hold-publication-confirmed"].includes(mode)
+      ) {
+        return { result: issue("33", "Publish once") };
+      }
       const found =
         mode === "closure" ? closure[id] : id === "1" ? first : last;
       if (found && mode === "malformed_update") {
@@ -436,10 +442,15 @@ async function dispatch({ id, method, params }, signal) {
       };
     }
     case "publish":
-      if (mode === "hold-publication") {
+      if (["hold-publication", "hold-publication-confirmed"].includes(mode)) {
         const socket = await fixtureConnection(port);
         try {
           await waitForRelease(socket, signal);
+        } catch (error) {
+          // The tracker has already created the issue by the time cancel arrives.
+          if (mode !== "hold-publication-confirmed" || !signal.aborted) {
+            throw error;
+          }
         } finally {
           socket.end();
         }
@@ -537,7 +548,8 @@ for await (const line of lines) {
   const cooperative =
     (request.method === "describe" &&
       (holdingHandshake() || hangHelloMode() === "cooperative")) ||
-    (request.method === "publish" && mode === "hold-publication") ||
+    (request.method === "publish" &&
+      ["hold-publication", "hold-publication-confirmed"].includes(mode)) ||
     (request.method === "discover" &&
       ["cooperative", "retire_cooperative"].includes(mode));
   const unacked =
