@@ -145,6 +145,8 @@ fn attachment_preview_backups_inspect_and_restore_with_their_chat_data() {
         fixture
             .execute_batch(
                 "DROP TABLE workspace_migrations;
+                 DROP TABLE note_chat_origins;
+                 DROP TABLE chat_input_notes;
                  DROP TABLE notes;
                  DROP TABLE boards;
                  DROP TABLE chat_artifact_versions;
