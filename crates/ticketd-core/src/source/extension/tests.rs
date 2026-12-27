@@ -873,6 +873,14 @@ fn fixture_listener() -> TcpListener {
 }
 
 fn fixture_socket(listener: &TcpListener, timeout: Duration) -> TcpStream {
+    fixture_socket_until(listener, timeout, || false).unwrap()
+}
+
+fn fixture_socket_until(
+    listener: &TcpListener,
+    timeout: Duration,
+    finished: impl Fn() -> bool,
+) -> Option<TcpStream> {
     let deadline = Instant::now() + timeout;
     loop {
         match listener.accept() {
@@ -882,7 +890,10 @@ fn fixture_socket(listener: &TcpListener, timeout: Duration) -> TcpStream {
                 let mut ready = [0; 5];
                 stream.read_exact(&mut ready).unwrap();
                 assert_eq!(&ready, b"ready");
-                return stream;
+                return Some(stream);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && finished() => {
+                return None;
             }
             Err(error)
                 if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline =>
@@ -1028,6 +1039,17 @@ fn publication_during_replacement(confirmed_receipt: bool) {
         confirmed_receipt.then_some("33")
     );
     if confirmed_receipt {
+        let review = reopened
+            .review_publication(&registry.engine().unwrap(), &ticket, false)
+            .unwrap();
+        assert!(
+            review
+                .known
+                .iter()
+                .any(|line| line.contains("removed or replaced")),
+            "{:?}",
+            review.known
+        );
         assert!(
             attempt
                 .failure
@@ -1047,6 +1069,198 @@ fn publication_during_replacement(confirmed_receipt: bool) {
         "{retry:?}"
     );
     assert_eq!(reopened.publication_attempts(&ticket).unwrap(), attempts);
+}
+
+#[test]
+fn retired_discovery_cannot_save_connection_settings() {
+    retired_settings_verification("discover");
+}
+
+#[test]
+fn retired_account_check_cannot_save_connection_credentials() {
+    retired_settings_verification("check_connection");
+}
+
+fn retired_settings_verification(method: &str) {
+    use crate::{Error, Workspace};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let folder = scratch.path().join("extensions");
+    let registry = ExtensionRegistry::new(folder.clone());
+    registry.set_host_limits(Limits {
+        observe_approvals: false,
+        ..Limits::default()
+    });
+    let package = scratch.path().join("package");
+    let hold = scratch.path().join("hold");
+    package_for(&package, "scripted");
+    fixture_arguments(&package, json!(["driver.mjs", "hold-reply", method, hold]));
+    install_fixture(&registry, &package);
+    let listener = fixture_listener();
+    let mut config = configuration("valid");
+    config.insert(
+        "port".into(),
+        listener.local_addr().unwrap().port().to_string().into(),
+    );
+    let engine = registry.engine().unwrap();
+    let database = scratch.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&database).unwrap();
+    let saved = workspace
+        .add_source_connection(&engine, "scripted", None, None, &config)
+        .unwrap()
+        .source;
+    config.insert("mode".into(), "complete".into());
+    std::fs::write(&hold, "").unwrap();
+
+    thread::scope(|scope| {
+        let edit = scope.spawn(|| {
+            if method == "discover" {
+                workspace
+                    .update_source_connection(&engine, "scripted", &config)
+                    .map(|outcome| outcome.source)
+            } else {
+                // No actual secrets are stored in the developer's keychain.
+                workspace.update_source_credentials(&engine, "scripted", &Default::default())
+            }
+        });
+        let reply = fixture_socket(&listener, Duration::from_secs(10));
+        replace_extension_process(&folder, &fixture_folder());
+        reply.shutdown(std::net::Shutdown::Write).unwrap();
+        let outcome = edit.join().unwrap();
+        assert!(
+            matches!(&outcome, Err(Error::Source(SourceError::NotSent(message)))
+                    if message.contains("removed or replaced") && message.contains("retry")),
+            "{method}: {outcome:?}"
+        );
+    });
+
+    drop(workspace);
+    let reopened = Workspace::open(&database).unwrap();
+    assert_eq!(reopened.source_connection("scripted").unwrap(), saved);
+}
+
+#[test]
+fn retired_issue_lookup_cannot_attach_a_publication() {
+    retired_publication_verification(
+        "locate",
+        crate::source::Resolution::Attach {
+            issue: Some("33".into()),
+        },
+        crate::source::AttemptState::Succeeded,
+    );
+}
+
+#[test]
+fn retired_empty_search_cannot_enable_a_second_publish() {
+    retired_publication_verification(
+        "find_published",
+        crate::source::Resolution::NotCreated,
+        crate::source::AttemptState::Failed,
+    );
+}
+
+fn retired_publication_verification(
+    method: &str,
+    resolution: crate::source::Resolution,
+    settled: crate::source::AttemptState,
+) {
+    use crate::{
+        Error, Workspace,
+        source::{PublicationError, PublishOptions, ResolveOptions},
+    };
+
+    let scratch = tempfile::tempdir().unwrap();
+    let folder = scratch.path().join("extensions");
+    let registry = ExtensionRegistry::new(folder.clone());
+    registry.set_host_limits(Limits {
+        observe_approvals: false,
+        ..Limits::default()
+    });
+    let package = scratch.path().join("package");
+    let hold = scratch.path().join("hold");
+    package_for(&package, "scripted");
+    fixture_arguments(&package, json!(["driver.mjs", "hold-reply", method, hold]));
+    install_fixture(&registry, &package);
+    let listener = fixture_listener();
+    let mut config = configuration("reconcile");
+    config.insert(
+        "port".into(),
+        listener.local_addr().unwrap().port().to_string().into(),
+    );
+    let engine = registry.engine().unwrap();
+    let database = scratch.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&database).unwrap();
+    workspace
+        .add_source_connection(&engine, "scripted", None, None, &config)
+        .unwrap();
+    let ticket = workspace
+        .create_ticket("Recover publication")
+        .unwrap()
+        .reference;
+    let publish = PublishOptions {
+        connection: Some("scripted".into()),
+        destination: Some("o/r".into()),
+        now: Some("2026-01-31T23:59:00Z".into()),
+        ..Default::default()
+    };
+    let outcome = workspace.publish_ticket(&engine, &ticket, &publish);
+    assert!(
+        matches!(
+            outcome,
+            Err(Error::Publication(PublicationError::Unresolved { .. }))
+        ),
+        "{outcome:?}"
+    );
+    let before = workspace.publication_attempts(&ticket).unwrap();
+    let resolve = ResolveOptions {
+        resolution,
+        now: Some("2026-02-01T00:10:00Z".into()),
+        agent: None,
+        accept_different_content: false,
+    };
+    std::fs::write(&hold, "").unwrap();
+
+    thread::scope(|scope| {
+        let resolving = scope.spawn(|| workspace.resolve_publication(&engine, &ticket, &resolve));
+        let Some(reply) = fixture_socket_until(&listener, Duration::from_secs(15), || {
+            resolving.is_finished()
+        }) else {
+            panic!(
+                "{method} completed before waiting for the fixture reply: {:?}",
+                resolving.join().unwrap()
+            );
+        };
+        replace_extension_process(&folder, &fixture_folder());
+        reply.shutdown(std::net::Shutdown::Write).unwrap();
+        let outcome = resolving.join().unwrap();
+        assert!(
+            matches!(&outcome, Err(Error::Publication(PublicationError::Unverified { source: SourceError::NotSent(message), .. }))
+                    if message.contains("removed or replaced") && message.contains("retry")),
+            "{method}: {outcome:?}"
+        );
+    });
+
+    drop(workspace);
+    let mut reopened = Workspace::open(&database).unwrap();
+    assert_eq!(reopened.publication_attempts(&ticket).unwrap(), before);
+    assert!(reopened.show_ticket(&ticket).unwrap().source.is_none());
+    let current = registry.engine().unwrap();
+    let republish = reopened.publish_ticket(&current, &ticket, &publish);
+    assert!(
+        matches!(
+            republish,
+            Err(Error::Publication(PublicationError::Ineligible { .. }))
+        ),
+        "{republish:?}"
+    );
+    assert_eq!(
+        reopened
+            .resolve_publication(&current, &ticket, &resolve)
+            .unwrap()
+            .attempt
+            .state,
+        settled
+    );
 }
 
 #[test]
@@ -1471,6 +1685,36 @@ fn relinking_the_same_development_folder_restarts_its_warm_process() {
     std::fs::write(driver, updated).unwrap();
     registry.link(&package).unwrap();
     assert_eq!(account(), "relinked");
+}
+
+#[test]
+fn relinking_refuses_an_unreadable_registration_and_preserves_the_warm_program() {
+    let scratch = tempfile::tempdir().unwrap();
+    let folder = scratch.path().join("extensions");
+    let registry = ExtensionRegistry::new(folder.clone());
+    let package = scratch.path().join("development");
+    package_for(&package, "scripted");
+    registry.link(&package).unwrap();
+    let config = configuration("session");
+    let engine = registry
+        .engine()
+        .unwrap()
+        .for_connection("scripted", "warm", &config);
+    let original = engine.check_connection("scripted", &config).unwrap();
+    let record = folder.join("scripted.json");
+    let backup = std::fs::read(&record).unwrap();
+    std::fs::write(&record, "invalid record").unwrap();
+
+    let outcome = registry.link(&package);
+    assert!(
+        matches!(&outcome, Err(SourceError::Protocol(message)) if message == "invalid source extension record")
+    );
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), "invalid record");
+    std::fs::write(&record, backup).unwrap();
+    assert_eq!(
+        engine.check_connection("scripted", &config).unwrap(),
+        original
+    );
 }
 
 #[cfg(unix)]

@@ -237,7 +237,7 @@ fn refresh_with_changed_approval(case: RefreshCase) {
                     },
                 )
                 .unwrap();
-            assert_eq!(new.updated, [first_ticket.reference.clone()]);
+            assert_eq!(new.updated, std::slice::from_ref(&first_ticket.reference));
             assert_eq!(workspace.workspace_event_head().unwrap(), cursor + 1);
             accepted_status = statuses();
             assert_eq!(accepted_status.last_checked_tickets, Some(1));
@@ -336,6 +336,6 @@ fn refresh_with_changed_approval(case: RefreshCase) {
         else {
             panic!("a new approval must still be eligible after the old batch was discarded");
         };
-        assert_eq!(next.updated, [first_ticket.reference.clone()]);
+        assert_eq!(next.updated, std::slice::from_ref(&first_ticket.reference));
     }
 }

@@ -217,14 +217,15 @@ impl Engine {
         self.extension_approvals = Some(approvals.into());
     }
 
-    // Workspace save and refresh use the guard that belongs to the engine
-    // which gathered the results, rather than acquiring a fresh engine.
+    // Workflows use the guard that belongs to the engine that gathered
+    // the results.
     pub(super) fn lock_extension_approval(
         &self,
         provider: &str,
+        source_id: Option<&str>,
     ) -> Result<ExtensionApprovals<'_>, SourceError> {
         self.lock_extension_approvals_for([provider])
-            .require(provider)
+            .require(provider, source_id)
     }
 
     pub(super) fn lock_extension_approvals_for<'a>(

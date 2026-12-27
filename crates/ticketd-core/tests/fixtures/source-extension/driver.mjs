@@ -281,6 +281,19 @@ async function dispatch({ id, method, params }, signal) {
       return { result: { comments: [], events: [] } };
     }
   }
+  if (
+    process.argv[2] === "hold-reply" &&
+    method === process.argv[3] &&
+    existsSync(process.argv[4]) &&
+    (method !== "discover" || params.cursor === "2")
+  ) {
+    const socket = await fixtureConnection(port);
+    try {
+      await waitForRelease(socket);
+    } finally {
+      socket.end();
+    }
+  }
   switch (method) {
     case "check_connection":
       if (mode === "lifetime") {
@@ -455,7 +468,15 @@ async function dispatch({ id, method, params }, signal) {
       if (mode === "not_sent")
         return problem("not_sent", "request was never sent", "transient");
       return problem("unavailable", "response lost", "transient");
+    case "locate":
+      if (mode === "reconcile") {
+        return { result: issue("33", "Recover publication") };
+      }
+      return problem("unsupported", "method not implemented", "system");
     case "find_published":
+      if (mode === "reconcile") {
+        return { result: { matches: [], recent: [], complete: true } };
+      }
       if (mode === "create_then_rate_limit") {
         return { result: { matches: published, recent: [], complete: false } };
       }

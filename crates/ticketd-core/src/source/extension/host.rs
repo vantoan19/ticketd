@@ -474,9 +474,7 @@ impl Host {
                 fallback
             }
         };
-        let _serial = endpoint
-            .acquire(refresh, deadline)
-            .map_err(&explain_close)?;
+        let _serial = endpoint.acquire(refresh, deadline).map_err(explain_close)?;
         if let Some(refresh) = refresh {
             refresh.check()?;
         }

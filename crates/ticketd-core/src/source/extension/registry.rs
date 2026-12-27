@@ -55,13 +55,6 @@ impl Approval {
         }
     }
 
-    pub(super) fn check(&self) -> Result<(), SourceError> {
-        match self.status()? {
-            ApprovalStatus::Current => Ok(()),
-            ApprovalStatus::Retired => Err(self.retired_error()),
-        }
-    }
-
     pub(super) fn lock_current(&self) -> Result<Option<File>, SourceError> {
         let lock = approval_lock(&self.folder, false)?;
         Ok((self.status()? == ApprovalStatus::Current).then_some(lock))
@@ -128,16 +121,21 @@ impl<'a> ExtensionApprovals<'a> {
         }
     }
 
-    pub(in crate::source) fn require(self, provider: &str) -> Result<Self, SourceError> {
-        let Self { approvals, lock } = self;
-        let lock = lock?;
-        if let Some(approval) = approvals.and_then(|a| a.entries.get(provider)) {
-            approval.check()?;
+    pub(in crate::source) fn require(
+        self,
+        provider: &str,
+        source_id: Option<&str>,
+    ) -> Result<Self, SourceError> {
+        match self.accept(provider, source_id) {
+            Ok(()) => Ok(self),
+            Err(ApprovalRejection::Retired(error) | ApprovalRejection::Unreadable(error)) => {
+                Err(error)
+            }
+            Err(ApprovalRejection::LockFailed(_)) => self.lock.map(|lock| Self {
+                approvals: self.approvals,
+                lock: Ok(lock),
+            }),
         }
-        Ok(Self {
-            approvals,
-            lock: Ok(lock),
-        })
     }
 
     pub(in crate::source) fn accept(
@@ -642,7 +640,7 @@ impl ExtensionRegistry {
     ) -> Result<ConformanceReport, SourceError> {
         let engine = self.engine()?;
         let record = {
-            let _approval = engine.lock_extension_approval(provider)?;
+            let _approval = engine.lock_extension_approval(provider, None)?;
             self.read_record(provider)?
         };
         record.launch.verify_trust()?;
@@ -677,7 +675,11 @@ impl ExtensionRegistry {
     pub fn link(&self, path: &Path) -> Result<RegisteredExtension, SourceError> {
         let launch = Launch::load(path)?;
         let _lock = self.lock()?;
-        let previous = self.read_record(&launch.manifest.id).ok();
+        let previous = match self.read_record(&launch.manifest.id) {
+            Ok(record) => Some(record),
+            Err(SourceError::UnknownProvider(_)) => None,
+            Err(error) => return Err(error),
+        };
         if previous
             .as_ref()
             .is_some_and(|record| record.launch.is_installed())
