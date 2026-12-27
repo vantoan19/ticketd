@@ -8,6 +8,7 @@ import {
   render,
   screen,
   within,
+  waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { StatusLineRegion } from "@/components/ui/status-line";
@@ -55,6 +56,17 @@ test("a background warning waits for Undo and leaves open Details in place", asy
   await act(() => emit(event, "second unresolved exit"));
   expect(document.activeElement).toBe(copy);
   expect(screen.getByText("host could not confirm exit")).toBeTruthy();
+  await act(() => emit(event, "second unresolved exit"));
+  fireEvent.keyDown(copy, { key: "Escape" });
+  fireEvent.click(within(warning).getByRole("button", { name: "Dismiss" }));
+  const next = await screen.findByRole("alert");
+  fireEvent.click(within(next).getByRole("button", { name: "Details" }));
+  expect(await screen.findByText("second unresolved exit")).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("button", { name: "Copy details" }), {
+    key: "Escape",
+  });
+  fireEvent.click(within(next).getByRole("button", { name: "Dismiss" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });
 
 test("a shutdown warning advises restarting and keeps the diagnostic behind Details", async () => {

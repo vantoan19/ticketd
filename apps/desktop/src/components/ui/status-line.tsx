@@ -28,7 +28,7 @@ import {
 import "./patterns.css";
 
 type Shown = StatusLineMessage & { id: number; failedAction?: string };
-type Lines = { foreground: Shown | null; background: Shown | null };
+type Lines = { foreground: Shown | null; background: Shown[] };
 
 /** Shares the prompt's position with the panes in this window. */
 export function StatusLineBoundary({ children }: { children: ReactNode }) {
@@ -45,8 +45,8 @@ export function StatusLineBoundary({ children }: { children: ReactNode }) {
  * The pane's status line: the one transient surface (DESIGN.md section 12).
  * Wrap a pane's content in a region; the line floats 8px above the bottom
  * edge of the region's parent element, centred, 40px tall, at most 480px
- * wide. The newest foreground message replaces the last. One background
- * warning can wait until the foreground clears. Outcomes last 4s, 10s with
+ * wide. The newest foreground message replaces the last. Distinct background
+ * warnings wait until the foreground clears. Outcomes last 4s, 10s with
  * Undo, failures until dismissed. Hover or focus pauses the clock.
  */
 export function StatusLineRegion({
@@ -62,9 +62,9 @@ export function StatusLineRegion({
 }) {
   const [lines, setLines] = useState<Lines>({
     foreground: null,
-    background: null,
+    background: [],
   });
-  const shown = lines.foreground ?? lines.background;
+  const shown = lines.foreground ?? lines.background[0] ?? null;
   const [inset, setInset] = useState(0);
   const [clear, setClear] = useState<HTMLElement | null>(null);
   const counter = useRef(0);
@@ -73,12 +73,15 @@ export function StatusLineRegion({
   // that succeeds with "… · Undo") must not be closed by the line it replaced.
   const dismissLine = useCallback((id?: number) => {
     setLines((current) => {
-      const target = id ?? (current.foreground ?? current.background)?.id;
+      const target = id ?? (current.foreground ?? current.background[0])?.id;
       if (target === undefined) return current;
       if (current.foreground?.id === target)
         return { ...current, foreground: null };
-      if (current.background?.id === target)
-        return { ...current, background: null };
+      if (current.background.some((line) => line.id === target))
+        return {
+          ...current,
+          background: current.background.filter((line) => line.id !== target),
+        };
       return current;
     });
   }, []);
@@ -94,14 +97,20 @@ export function StatusLineRegion({
       setLines((current) => {
         if (
           retry &&
-          (current.foreground ?? current.background)?.id !== retry.id
+          (current.foreground ?? current.background[0])?.id !== retry.id
         )
           return current;
-        // A repeated background failure must not remount a focused Details popover.
-        if (message.whenIdle)
-          return current.background
-            ? current
-            : { ...current, background: next };
+        // Preserve the open Details and keep distinct failures available in order.
+        if (message.whenIdle) {
+          if (
+            current.background.some(
+              (line) =>
+                line.message === next.message && line.details === next.details,
+            )
+          )
+            return current;
+          return { ...current, background: [...current.background, next] };
+        }
         return { ...current, foreground: next };
       });
       return () => dismissLine(id);

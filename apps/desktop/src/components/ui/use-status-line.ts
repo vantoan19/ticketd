@@ -17,7 +17,7 @@ export type StatusLineAction = {
  */
 export type StatusLineMessage = {
   message: string;
-  /** One background warning waits behind the person's current action until dismissed. */
+  /** Show distinct background warnings in order after the current action clears. */
   whenIdle?: boolean;
   /** Keep longer recovery instructions readable in narrow panes. */
   wrap?: boolean;
