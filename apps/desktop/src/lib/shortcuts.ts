@@ -333,6 +333,16 @@ export const SHORTCUTS = [
     label: "New Document",
   },
   {
+    id: "quick-capture-type",
+    keys: [
+      ["Mod", "1"],
+      ["Mod", "2"],
+      ["Mod", "3"],
+    ],
+    scope: "Everywhere",
+    label: "In Quick Capture, save a note, ticket or Document",
+  },
+  {
     id: "add-to-chat",
     keys: [["Mod", "L"]],
     scope: "Everywhere",
