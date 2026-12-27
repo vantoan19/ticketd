@@ -127,7 +127,7 @@ pub use note_links::{NoteLink, NoteLinkKind};
 pub use note_tags::{NoteTagChoice, TaggedNote};
 pub use whiteboard_arrangement::Group;
 pub use whiteboard_batch::{BoardOperation, BoardOperationResult, WrittenNote};
-pub use whiteboard_chat::{ChatSharedNotes, SharedNote};
+pub use whiteboard_chat::{ChatBoard, ChatSharedNotes, SharedNote};
 pub use whiteboard_find::{
     BoardMatch, Connector, MoveTarget, NoteMatch, NoteMove, NotePlace, WhiteboardMatches,
 };

@@ -3694,6 +3694,15 @@ pub(crate) fn delete_where(
     filter: &str,
     params: &[&dyn rusqlite::ToSql],
 ) -> Result<(), Error> {
+    // What kept the pictures of the notes their messages shared in use.
+    connection.execute(
+        &format!(
+            "DELETE FROM embedded_attachments WHERE source_id IN (
+                 SELECT id FROM chat_input_notes
+                 WHERE chat_id IN (SELECT id FROM chats WHERE {filter}))"
+        ),
+        params,
+    )?;
     // Children before the rows they reference.
     for table in [
         "chat_link_observations",
@@ -3706,6 +3715,7 @@ pub(crate) fn delete_where(
         "chat_context_receipts",
         "chat_agent_requests",
         "chat_input_notes",
+        "chat_boards",
         "note_chat_origins",
         "chat_participants",
         "chat_session_resets",

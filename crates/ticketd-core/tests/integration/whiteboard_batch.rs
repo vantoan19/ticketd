@@ -4,8 +4,8 @@
 use ticketd_core::{
     BoardOperation, BoardOperationResult, Chat, ChatAgentChange, ChatObservation,
     ChatSubmissionIntent, ChatTurnState, Error, InstructionMode, InstructionTopic, NewChat,
-    NoteChange, NoteMark, RewrittenNote, SCRATCHPAD_BOARD_ID, SyncKind, Workspace, WriteRequest,
-    WriteResult,
+    NoteChange, NoteMark, RewrittenNote, SCRATCHPAD_BOARD_ID, Status, SyncKind, TicketPatch,
+    Workspace, WriteRequest, WriteResult,
 };
 
 use crate::support::sync_desks::Devices;
@@ -151,7 +151,8 @@ fn trash_restore_and_the_rules_of_a_board_hold() {
                 None,
                 WriteRequest::SetNoteWithdrawn {
                     id,
-                    withdrawn: true
+                    withdrawn: true,
+                    was: None,
                 }
             )
             .is_err()
@@ -174,7 +175,7 @@ fn a_batch_moves_notes_to_a_board_it_makes() {
         panic!("not a board batch")
     };
     let board = results[0].board.clone().unwrap();
-    let moved = workspace.note(&note.id).unwrap();
+    let moved = workspace.show_note(&note.id).unwrap();
     assert_eq!(moved.board_id, board);
     // Moving a note is not writing it.
     assert_eq!(moved.author, None);
@@ -530,7 +531,7 @@ fn a_notes_name_reaches_the_other_desktop_and_leaves_it_when_the_person_writes()
         for device in [0, 1, 0, 1] {
             devices.sync(device);
         }
-        devices.workspaces[1].note(&note.id).unwrap().author
+        devices.workspaces[1].show_note(&note.id).unwrap().author
     };
     assert_eq!(both(&mut devices).as_deref(), Some("codex"));
     let directory = tempfile::tempdir().unwrap();
@@ -538,7 +539,10 @@ fn a_notes_name_reaches_the_other_desktop_and_leaves_it_when_the_person_writes()
     devices.workspaces[1].backup(&backup).unwrap();
     let restored = directory.path().join("restored.sqlite");
     Workspace::restore(&restored, &backup).unwrap();
-    let kept = Workspace::open(&restored).unwrap().note(&note.id).unwrap();
+    let kept = Workspace::open(&restored)
+        .unwrap()
+        .show_note(&note.id)
+        .unwrap();
     assert_eq!(kept.author.as_deref(), Some("codex"));
     devices.workspaces[0]
         .change_notes(vec![NoteChange {
@@ -548,4 +552,79 @@ fn a_notes_name_reaches_the_other_desktop_and_leaves_it_when_the_person_writes()
         }])
         .unwrap();
     assert_eq!(both(&mut devices), None);
+}
+
+#[test]
+fn a_busy_turn_still_offers_to_restore_what_it_rewrote() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = workspace(&directory);
+    let note = host.create_note("Draft").unwrap();
+    let tickets: Vec<String> = (0..ticketd_core::CHAT_AGENT_CHANGES_LIMIT)
+        .map(|n| {
+            host.create_ticket(&format!("Ticket {n}"))
+                .unwrap()
+                .reference
+        })
+        .collect();
+    let (chat, mut command) = chat(&directory, &mut host);
+    turn(&mut host, &chat, "one", || {
+        for reference in &tickets {
+            command
+                .change_ticket(
+                    reference,
+                    TicketPatch {
+                        status: Some(Status::InProgress),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        run(
+            &mut command,
+            serde_json::json!([
+                {"operation": "change", "note": note.id, "body": "Sharper", "was": "Draft"},
+            ]),
+        );
+    });
+    let changes = host.chat_turn_agent_changes(&chat.id, "one").unwrap();
+    assert_eq!(changes.len(), ticketd_core::CHAT_AGENT_CHANGES_LIMIT);
+    assert!(
+        matches!(changes.last(), Some(ChatAgentChange::NotesRewritten { .. })),
+        "{changes:?}"
+    );
+}
+
+#[test]
+fn a_note_keeps_the_chats_that_wrote_it_and_its_copy_keeps_the_name() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = workspace(&directory);
+    let (first, mut one) = chat(&directory, &mut host);
+    let added = run(
+        &mut one,
+        serde_json::json!([
+            {"operation": "add", "board": SCRATCHPAD_BOARD_ID, "body": "Draft"},
+        ]),
+    );
+    let id = added[0].notes[0].id.clone();
+    let (second, mut two) = chat(&directory, &mut host);
+    run(
+        &mut two,
+        serde_json::json!([
+            {"operation": "change", "note": id, "body": "Sharper", "was": "Draft"},
+        ]),
+    );
+    // The one that wrote the current words comes first; the other is still there.
+    assert_eq!(
+        host.note_chats(&id).unwrap(),
+        [second.id.clone(), first.id.clone()]
+    );
+    assert_eq!(
+        host.show_note(&id).unwrap().chat_id.as_ref(),
+        Some(&second.id)
+    );
+    let copy = host.duplicate_notes(std::slice::from_ref(&id)).unwrap();
+    assert_eq!(
+        (copy[0].author.as_deref(), copy[0].chat_id.as_ref()),
+        (Some("codex"), Some(&second.id))
+    );
 }

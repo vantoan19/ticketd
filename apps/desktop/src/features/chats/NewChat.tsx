@@ -109,6 +109,7 @@ import {
   type ChatStart,
 } from "@/features/chats/ticket-chat";
 import { LinkPicker, RecordChip } from "@/features/chats/LinkPicker";
+import { BoardChatContext } from "@/features/chats/board-chat";
 import { BesideTicket } from "@/features/tickets/navigation";
 import { suggestionFill } from "@/features/chats/suggestion-fill";
 import { Suggestions } from "@/features/chats/Suggestions";
@@ -224,6 +225,8 @@ export function NewChat({
   const [accountsOpen, setAccountsOpen] = useState(false);
   const [linking, setLinking] = useState(false);
   const beside = useContext(BesideTicket) !== null;
+  // A Chat started beside a board is told which board that is.
+  const boardId = useContext(BoardChatContext)?.boardId;
   // An Agent's unsent Home message is its own, apart from New Chat's.
   const draftKey =
     compose?.draftKey ?? (home ? `agent:${home.agentId}` : draftId);
@@ -1264,6 +1267,7 @@ export function NewChat({
                       ...(draft.snapshot().notes.length && {
                         notes: draft.snapshot().notes,
                       }),
+                      ...(boardId && { board: boardId }),
                       ...(home && {
                         home: {
                           agent_id: home.agentId,

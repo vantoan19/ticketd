@@ -45,7 +45,7 @@ fn board_notes(board_id: String) -> Result<Vec<Note>, BridgeFailure> {
 #[tauri::command]
 fn show_note(id: String) -> Result<Note, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.note(&id))
+        .and_then(|w| w.show_note(&id))
         .map_err(BridgeFailure::from)
 }
 
@@ -67,13 +67,14 @@ fn chat_shared_notes(chat_id: String) -> Result<Vec<ChatSharedNotes>, BridgeFail
 fn set_note_withdrawn(
     id: String,
     withdrawn: bool,
+    was: Option<String>,
     request_id: String,
 ) -> Result<(), BridgeFailure> {
     open_workspace()
         .and_then(|mut w| {
             w.write(
                 Some(&request_id),
-                WriteRequest::SetNoteWithdrawn { id, withdrawn },
+                WriteRequest::SetNoteWithdrawn { id, withdrawn, was },
             )
         })
         .map(drop)

@@ -229,6 +229,7 @@ fn a_note_taken_back_is_gone_on_both_desktops_and_can_come_back() {
     let request = |withdrawn| WriteRequest::SetNoteWithdrawn {
         id: note.id.clone(),
         withdrawn,
+        was: None,
     };
     devices.workspaces[0]
         .write(Some("undo-1"), request(true))
@@ -342,9 +343,12 @@ fn a_message_keeps_its_notes_as_they_were_and_says_when_one_is_gone() {
         .unwrap()
         .unwrap();
     assert!(text.contains(&picture) && pictures.is_empty());
+    assert!(!text.contains("are attached"), "{text}");
     workspace.set_attachment_upload_limit(limit).unwrap();
 
-    workspace.set_note_withdrawn(&second.id, true).unwrap();
+    workspace
+        .set_note_withdrawn(&second.id, true, None)
+        .unwrap();
     let shared = workspace.chat_shared_notes(&chat_id).unwrap();
     assert_eq!(shared[0].message_id, message);
     let kept: Vec<_> = shared[0]

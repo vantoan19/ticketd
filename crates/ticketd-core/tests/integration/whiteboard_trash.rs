@@ -211,7 +211,7 @@ fn taking_a_note_back_is_not_trash() {
     let directory = tempfile::tempdir().unwrap();
     let mut workspace = workspace(&directory);
     let note = workspace.create_note("Added by mistake").unwrap();
-    workspace.set_note_withdrawn(&note.id, true).unwrap();
+    workspace.set_note_withdrawn(&note.id, true, None).unwrap();
     assert!(bin(&workspace).is_empty());
     assert!(matches!(
         workspace.set_notes_trashed(std::slice::from_ref(&note.id), false),
@@ -277,7 +277,7 @@ fn a_picture_that_redo_can_bring_back_cannot_be_cleaned_up() {
     let directory = tempfile::tempdir().unwrap();
     let mut workspace = workspace(&directory);
     let (file, note) = pictured(&mut workspace, SCRATCHPAD_BOARD_ID);
-    workspace.set_note_withdrawn(&note.id, true).unwrap();
+    workspace.set_note_withdrawn(&note.id, true, None).unwrap();
     protected(&workspace, &file, &note, false);
 }
 

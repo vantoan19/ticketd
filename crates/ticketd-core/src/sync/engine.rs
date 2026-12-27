@@ -458,6 +458,22 @@ fn notify_once(
     Ok(recorded > 0)
 }
 
+/// A note's name is kept beside the text in review, not shown as a field of it.
+const NOTE_NAME: &str = "kind = 'note' AND field = 'author'";
+
+/// The names no text in review needs any more.
+fn drop_stray_names(connection: &Connection, id: &str) -> Result<(), Error> {
+    connection.execute(
+        &format!(
+            "DELETE FROM sync_conflicts WHERE {NOTE_NAME} AND id = ?1 AND NOT EXISTS(
+                 SELECT 1 FROM sync_conflicts b
+                 WHERE b.kind = 'note' AND b.id = ?1 AND b.field = 'body')"
+        ),
+        [id],
+    )?;
+    Ok(())
+}
+
 fn record_conflicts(
     connection: &Connection,
     kind: SyncKind,
@@ -1176,22 +1192,20 @@ fn reconcile_document_scope(fields: &mut Fields) {
 /// Where a note lies and how it looks are never worth a review. When both sides
 /// changed them, the greater value wins, so both desktops pick the same one. A
 /// place is one value: its board and position move together.
-fn settle_note_layout(local: &Fields, remote: &Fields, merged: &mut Merged) {
+fn settle_note_layout(base: &Fields, local: &Fields, remote: &Fields, merged: &mut Merged) {
     let groups: [&[&str]; 4] = [&["board", "y", "x"], &["width"], &["color"], &["group"]];
     for group in groups {
-        let clashed = merged
-            .conflicts
-            .iter()
-            .any(|conflict| group.contains(&conflict.field.as_str()));
-        if !clashed {
-            continue;
-        }
         let value = |fields: &Fields| {
             group
                 .iter()
                 .map(|field| fields.get(*field).cloned())
                 .collect::<Vec<_>>()
         };
+        // Both moved it, even if in different parts of the place.
+        let (before, ours, theirs) = (value(base), value(local), value(remote));
+        if ours == before || theirs == before || ours == theirs {
+            continue;
+        }
         let winner = if value(remote) > value(local) {
             remote
         } else {
@@ -1206,6 +1220,47 @@ fn settle_note_layout(local: &Fields, remote: &Fields, merged: &mut Merged) {
         merged
             .conflicts
             .retain(|conflict| !group.contains(&conflict.field.as_str()));
+    }
+}
+
+/// Who wrote a note's text goes wherever the text goes, and is never a decision
+/// of its own. A text in review keeps both names, for the choice to take along.
+/// New text also outlasts an Undo that took the note back on another desktop.
+fn settle_note_text(base: &Fields, local: &Fields, remote: &Fields, merged: &mut Merged) {
+    const AUTHOR: &str = "author";
+    merged.conflicts.retain(|conflict| conflict.field != AUTHOR);
+    let rewritten = |fields: &Fields| fields.get("body") != base.get("body");
+    let clashed = merged.conflicts.iter().any(|c| c.field == "body");
+    let author = if clashed {
+        merged.conflicts.push(Conflict {
+            field: AUTHOR.into(),
+            base: base.get(AUTHOR).cloned(),
+            local: local.get(AUTHOR).cloned(),
+            remote: remote.get(AUTHOR).cloned(),
+        });
+        local.get(AUTHOR)
+    } else if local.get("body") == remote.get("body") {
+        // The same words under two names: the person's, or else the same one
+        // of the two on every desktop.
+        match (local.get(AUTHOR), remote.get(AUTHOR)) {
+            (ours, theirs) if ours == base.get(AUTHOR) => theirs,
+            (ours, theirs) if theirs == base.get(AUTHOR) => ours,
+            (ours, theirs) => ours.min(theirs),
+        }
+    } else if rewritten(local) {
+        local.get(AUTHOR)
+    } else {
+        remote.get(AUTHOR)
+    };
+    match author {
+        Some(author) => merged.fields.insert(AUTHOR.into(), author.clone()),
+        None => merged.fields.remove(AUTHOR),
+    };
+    let taken_back = |fields: &Fields| fields.get("withdrawn") == Some(&SyncValue::Flag(true));
+    if !taken_back(base)
+        && ((taken_back(local) && rewritten(remote)) || (taken_back(remote) && rewritten(local)))
+    {
+        merged.fields.remove("withdrawn");
     }
 }
 
@@ -1289,7 +1344,8 @@ fn merge_records(
             });
     }
     if local.kind == SyncKind::Note {
-        settle_note_layout(&local.fields, &remote.fields, &mut top);
+        settle_note_layout(base_fields, &local.fields, &remote.fields, &mut top);
+        settle_note_text(base_fields, &local.fields, &remote.fields, &mut top);
     }
     if matches!(local.kind, SyncKind::Board | SyncKind::Note) {
         settle_trash_time(&local.fields, &remote.fields, &mut top);
@@ -2026,6 +2082,9 @@ impl Workspace {
                 )?;
                 withdrawn = true;
             }
+            if conflict.kind == SyncKind::Note {
+                drop_stray_names(&self.connection, &conflict.id)?;
+            }
         }
         if withdrawn {
             touch(&self.connection)?;
@@ -2347,7 +2406,9 @@ impl Workspace {
                 .collect::<Result<Vec<_>, _>>()?;
             let mut withdrawn = false;
             for (field, other) in waiting {
-                if (deferred_assignment_base.is_some() && ticket_tags::group_id(&field).is_some())
+                if (kind == SyncKind::Note && field == "author")
+                    || (deferred_assignment_base.is_some()
+                        && ticket_tags::group_id(&field).is_some())
                     || conflicts.iter().any(|conflict| conflict.field == field)
                 {
                     continue;
@@ -2421,10 +2482,16 @@ impl Workspace {
             store(connection, kind, id, &stored)?;
             withdraw_unreadable(connection, kind, id)?;
             record_conflicts(connection, kind, id, device.as_deref(), &conflicts)?;
+            if kind == SyncKind::Note {
+                drop_stray_names(connection, id)?;
+            }
             if withdrawn {
                 touch(connection)?;
             }
-            Ok(conflicts.len())
+            Ok(conflicts
+                .iter()
+                .filter(|conflict| !(kind == SyncKind::Note && conflict.field == "author"))
+                .count())
         })
     }
 
@@ -3113,7 +3180,8 @@ impl Workspace {
         let mut statement = self.connection.prepare(concat!(
             "SELECT field, base, remote, remote_device, detected_at, read, remote_changed_at FROM sync_conflicts WHERE kind = ?1 AND id = ?2 AND ",
             ticket_tags::applicable_conflict!(),
-            " ORDER BY field",
+            // `NOTE_NAME`, which `concat!` cannot take.
+            " AND NOT (kind = 'note' AND field = 'author') ORDER BY field",
         ))?;
         let rows = statement
             .query_map(params![name(kind), id], |row| {
@@ -3293,6 +3361,11 @@ impl Workspace {
                 archive_displaced_evidence(current, previous)?;
             }
         }
+        if kind == SyncKind::Note
+            && let Some(resolution) = resolutions.iter().find(|r| r.field == "body")
+        {
+            self.name_chosen_text(&mut record, resolution)?;
+        }
         if kind == SyncKind::Document {
             reconcile_document_scope(&mut record.fields);
             if let Some(SyncValue::Text(project_id)) = record.fields.get("project") {
@@ -3333,7 +3406,44 @@ impl Workspace {
                 params![name(kind), id, resolution.field],
             )?;
         }
+        if kind == SyncKind::Note {
+            drop_stray_names(&self.connection, id)?;
+        }
         touch(&self.connection)
+    }
+
+    /// The text a review settled on takes the name of who wrote it: the other
+    /// side's words its name, new words none.
+    fn name_chosen_text(
+        &self,
+        record: &mut SyncRecord,
+        body: &SyncResolution,
+    ) -> Result<(), Error> {
+        let (other, name): (Option<String>, Option<String>) = self.connection.query_row(
+            &format!(
+                "SELECT (SELECT remote FROM sync_conflicts
+                         WHERE kind = 'note' AND id = ?1 AND field = 'body'),
+                        (SELECT remote FROM sync_conflicts WHERE {NOTE_NAME} AND id = ?1)"
+            ),
+            [&record.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let name = match &body.choice {
+            SyncChoice::Local => return Ok(()),
+            SyncChoice::Remote => from_json(name)?,
+            SyncChoice::Edited(text) => {
+                if from_json(other)? == Some(SyncValue::Text(text.clone())) {
+                    from_json(name)?
+                } else if self.show_note(&record.id)?.body == *text {
+                    // Unchanged from the local words, they keep their name.
+                    return Ok(());
+                } else {
+                    None
+                }
+            }
+        };
+        set_at(record, "author", name);
+        Ok(())
     }
 
     /// What sync did that needs no decision, newest first.

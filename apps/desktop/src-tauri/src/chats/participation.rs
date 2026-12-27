@@ -125,6 +125,7 @@ impl Chats {
                 message: input.message,
                 attachments: input.attachments,
                 notes: input.notes,
+                board: None,
                 model: agent.runs_with.model,
                 effort: None,
                 permission: None,

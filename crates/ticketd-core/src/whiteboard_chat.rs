@@ -2,7 +2,7 @@
 //! when the message was saved, so a queued or sent message never changes. Chats
 //! are device-local, and so are these.
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -28,14 +28,22 @@ pub(crate) const STORAGE: Storage = Storage {
                      body TEXT NOT NULL,
                      color TEXT
                  );
-                 CREATE INDEX chat_input_notes_chat ON chat_input_notes(chat_id, request_id);",
+                 CREATE INDEX chat_input_notes_chat ON chat_input_notes(chat_id, request_id);
+                 CREATE TABLE chat_boards (chat_id TEXT PRIMARY KEY NOT NULL, board_id TEXT NOT NULL);",
             )?)
         },
-        tables: &[Table::omitted(
-            "chat_input_notes",
-            "device-local notes each Chat input shared",
-            Unchanged,
-        )],
+        tables: &[
+            Table::omitted(
+                "chat_input_notes",
+                "device-local notes each Chat input shared",
+                Unchanged,
+            ),
+            Table::omitted(
+                "chat_boards",
+                "device-local board each Chat was started beside",
+                Unchanged,
+            ),
+        ],
     }],
 };
 
@@ -93,7 +101,45 @@ fn kept(c: &Connection, chat_id: &str) -> Result<Vec<Kept>, Error> {
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// The board a Chat was started beside, as it is now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatBoard {
+    pub id: String,
+    pub name: String,
+    pub trashed: bool,
+}
+
 impl Workspace {
+    /// Remember the board a new Chat was started beside, so its agent is told
+    /// which one "the board" is, also with no notes shared.
+    pub fn set_chat_board(&mut self, chat_id: &str, board_id: &str) -> Result<(), Error> {
+        write_scope::run(&self.connection, |tx| {
+            tx.execute(
+                "INSERT OR IGNORE INTO chat_boards (chat_id, board_id) VALUES (?1, ?2)",
+                params![chat_id, board_id],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn chat_board(&self, chat_id: &str) -> Result<Option<ChatBoard>, Error> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT b.id, b.name, b.trashed FROM chat_boards c
+                 JOIN boards b ON b.id = c.board_id WHERE c.chat_id = ?1",
+                [chat_id],
+                |row| {
+                    Ok(ChatBoard {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        trashed: row.get(2)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
     /// Keeps these notes, as they are now, for the input `request_id` will save.
     /// Repeating the request keeps what the first one did.
     pub fn prepare_chat_input_notes(
@@ -214,11 +260,12 @@ impl Workspace {
         })
     }
 
-    /// The Chats on this device a note went to or came from, the origin first.
+    /// The Chats on this device that added, rewrote or were given a note, the one
+    /// that wrote its current text first.
     pub fn note_chats(&self, note_id: &str) -> Result<Vec<String>, Error> {
         let mut statement = self.connection.prepare(
             "SELECT chat_id FROM (
-                 SELECT chat_id, 0 AS shared FROM note_chat_origins WHERE note_id = ?1
+                 SELECT chat_id, -current AS shared FROM note_chat_origins WHERE note_id = ?1
                  UNION ALL
                  SELECT chat_id, rowid FROM chat_input_notes WHERE note_id = ?1
              ) GROUP BY chat_id ORDER BY min(shared)",
@@ -245,15 +292,16 @@ impl Workspace {
             return Ok(None);
         }
         let mut text = String::from(
-            "The person shared these Whiteboard notes with this message, as they were then. \
-             Their pictures are attached.",
+            "The person shared these Whiteboard notes with this message, as they were then.",
         );
         let mut pictures = Vec::new();
+        let mut left_out = false;
+        let mut notes = String::new();
         for Kept {
             board_name, note, ..
         } in shared
         {
-            text.push_str(&format!(
+            notes.push_str(&format!(
                 "\n\nNote {} on the board \"{board_name}\" (board {}):\n{}",
                 note.note_id, note.board_id, note.body
             ));
@@ -261,11 +309,20 @@ impl Workspace {
                 let target = uri.rsplit('/').next().unwrap_or_default();
                 let (id, _) = embedded_attachments::attachment_reference(target);
                 // A file kept only in Drive, or gone, stays a link in the text.
-                if let Some(picture) = self.note_picture(id) {
-                    pictures.push(picture);
+                match self.note_picture(id) {
+                    Some(picture) => pictures.push(picture),
+                    None => left_out = true,
                 }
             }
         }
+        if !pictures.is_empty() {
+            text.push_str(if left_out {
+                " The pictures that could be read are attached."
+            } else {
+                " Their pictures are attached."
+            });
+        }
+        text.push_str(&notes);
         Ok(Some((text, pictures)))
     }
 

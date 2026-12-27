@@ -347,6 +347,10 @@ pub struct NewChatInput {
     #[serde(default)]
     #[cfg_attr(test, ts(optional = nullable))]
     pub notes: Vec<String>,
+    /// The Whiteboard board the Chat is started beside.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub board: Option<String>,
     /// New Chat's picks: option ids the harness listed. Unset keeps its own setting.
     #[serde(default)]
     #[cfg_attr(test, ts(optional = nullable))]
@@ -2931,6 +2935,9 @@ impl Chats {
         if !input.notes.is_empty() {
             self.workspace()?
                 .prepare_chat_input_notes(&first, &chat.id, &input.notes)?;
+        }
+        if let Some(board) = &input.board {
+            self.workspace()?.set_chat_board(&chat.id, board)?;
         }
         if let Some(follows) = follows {
             self.workspace()?.begin_chat_follow_up(

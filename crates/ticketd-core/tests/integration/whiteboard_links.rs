@@ -69,9 +69,9 @@ fn links_follow_the_note_and_show_what_is_in_trash() {
     assert_eq!(shown(&workspace, &board.id), both(&reference, false));
 
     // Taking the note off its board and back, as Undo does.
-    workspace.set_note_withdrawn(&note, true).unwrap();
+    workspace.set_note_withdrawn(&note, true, None).unwrap();
     assert!(shown(&workspace, &board.id).is_empty());
-    workspace.set_note_withdrawn(&note, false).unwrap();
+    workspace.set_note_withdrawn(&note, false, None).unwrap();
 
     workspace.set_trashed(&reference, true, None).unwrap();
     workspace.set_document_trashed(&document, true).unwrap();

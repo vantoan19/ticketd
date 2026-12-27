@@ -79,15 +79,15 @@ fn connectors_and_groups_leave_with_a_note_and_come_back_with_it() {
     ];
     assert_eq!(arrangement(&workspace, &board), whole);
 
-    workspace.set_note_withdrawn(&b, true).unwrap();
+    workspace.set_note_withdrawn(&b, true, None).unwrap();
     assert_eq!(
         arrangement(&workspace, &board),
         [row("A", "", &[]), row("C", "Launch", &[])]
     );
-    workspace.set_note_withdrawn(&c, true).unwrap();
+    workspace.set_note_withdrawn(&c, true, None).unwrap();
     assert!(workspace.board_groups(&board).unwrap().is_empty());
-    workspace.set_note_withdrawn(&b, false).unwrap();
-    workspace.set_note_withdrawn(&c, false).unwrap();
+    workspace.set_note_withdrawn(&b, false, None).unwrap();
+    workspace.set_note_withdrawn(&c, false, None).unwrap();
     assert_eq!(arrangement(&workspace, &board), whole);
 
     // Removing a connector and ungrouping free the notes.
@@ -484,7 +484,7 @@ fn search_looks_at_board_names_and_the_words_of_every_note() {
         0,
     );
     let gone = add(&mut workspace, &board, "paper, taken back", 0, 100);
-    workspace.set_note_withdrawn(&gone.id, true).unwrap();
+    workspace.set_note_withdrawn(&gone.id, true, None).unwrap();
     let trashed = workspace.create_board("Old paper").unwrap().id;
     add(&mut workspace, &trashed, "paper in Trash", 0, 0);
     workspace.set_board_trashed(&trashed, true).unwrap();

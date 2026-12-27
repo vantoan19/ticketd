@@ -6,7 +6,7 @@
 //! Nothing here writes harness settings, skills, hooks or permissions.
 use std::fmt::Write;
 
-use ticketd_core::{ChatLinkKind, ChatLinkedRecord, Error, InstructionTopic, Workspace};
+use ticketd_core::{ChatBoard, ChatLinkKind, ChatLinkedRecord, Error, InstructionTopic, Workspace};
 
 use crate::cli::CliStatus;
 
@@ -18,7 +18,13 @@ pub fn for_chat(workspace: &Workspace, chat_id: &str, cli: &CliStatus) -> Result
         let project = workspace.resolve_chat_project(chat_id)?;
         let project_id = project.as_ref().map(|project| project.id.as_str());
         let topics = workspace.effective_instruction_topics(project_id)?;
-        Ok(context(cli, &chat.harness, &records, &topics, project_id))
+        let mut text = context(cli, &chat.harness, &records, &topics, project_id);
+        if cli.problem().is_none()
+            && let Some(board) = workspace.chat_board(chat_id)?
+        {
+            append_board(&mut text, &board);
+        }
+        Ok(text)
     })
 }
 
@@ -81,6 +87,18 @@ fn context(
         }
     }
     text
+}
+
+fn append_board(text: &mut String, board: &ChatBoard) {
+    let ChatBoard { id, name, trashed } = board;
+    let trashed = if *trashed { " (in trash)" } else { "" };
+    // Writing to a String cannot fail.
+    let _ = writeln!(
+        text,
+        "\nThis Chat was started beside the Whiteboard board {name:?}{trashed} (board {id}). \
+         It is the board meant by \"the board\": `ticketd board read {id}`; \
+         `ticketd skills get boards` explains how to add and arrange notes there."
+    );
 }
 
 fn append_linked_records(text: &mut String, records: &[ChatLinkedRecord]) {

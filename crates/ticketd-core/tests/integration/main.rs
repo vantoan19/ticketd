@@ -154,6 +154,7 @@ mod versions;
 mod whiteboard_arrangement;
 mod whiteboard_batch;
 mod whiteboard_links;
+mod whiteboard_sync_rules;
 mod whiteboard_tags;
 mod whiteboard_trash;
 mod whiteboards;
