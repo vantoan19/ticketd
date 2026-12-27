@@ -16,7 +16,7 @@ use tokio::process::Command;
 
 use super::{
     Capability, Definition, Host, ProcessConnector, SourceError, host::validate_handshake,
-    redaction::Redactions, wire::Description,
+    process::ShutdownError, redaction::Redactions, wire::Description,
 };
 use crate::source::{
     CONTRACT_VERSION, ConfigValues, ConformanceOptions, ConformanceReport, Engine, conformance,
@@ -62,13 +62,16 @@ impl Approval {
         }
     }
 
-    pub(super) fn lock(&self) -> Result<File, SourceError> {
-        self.lock_current()?.ok_or_else(|| self.retired_error())
-    }
-
     pub(super) fn lock_current(&self) -> Result<Option<File>, SourceError> {
         let lock = approval_lock(&self.folder, false)?;
         Ok((self.status()? == ApprovalStatus::Current).then_some(lock))
+    }
+
+    pub(super) fn shutdown_error(&self, error: &ShutdownError) -> SourceError {
+        SourceError::NotSent(format!(
+            "source extension '{}' was removed or replaced, but ticketd could not confirm its old program stopped ({error}). Quit and restart ticketd before retrying",
+            self.launch.manifest.id
+        ))
     }
 
     pub(super) fn retired_error(&self) -> SourceError {
@@ -550,6 +553,14 @@ impl ExtensionRegistry {
         self.host.set_limits(limits);
     }
 
+    #[cfg(test)]
+    pub(super) fn test_approval(&self, provider: &str) -> Result<Approval, SourceError> {
+        Ok(Approval {
+            folder: self.folder.clone(),
+            launch: Arc::new(self.read_record(provider)?.launch),
+        })
+    }
+
     /// Lists cached metadata without asking subprocesses to start. A link made
     /// by a CLI while the desktop is open is visible on the next list.
     pub fn engine(&self) -> Result<Engine, SourceError> {
@@ -659,7 +670,7 @@ impl ExtensionRegistry {
         }
         let result = launch.registration();
         self.probe_and_record(launch)?;
-        self.finish_retirement(previous, "replaced")?;
+        self.finish_retirement(previous, RegistrationChange::Replaced)?;
         Ok(result)
     }
 
@@ -836,7 +847,7 @@ impl ExtensionRegistry {
             remove_package(&destination);
             return Err(error);
         }
-        self.finish_retirement(previous, "replaced")?;
+        self.finish_retirement(previous, RegistrationChange::Replaced)?;
         Ok(consent.extension)
     }
 
@@ -880,21 +891,31 @@ impl ExtensionRegistry {
             let _approval_lock = approval_lock(&self.folder, true)?;
             fs::remove_file(self.folder.join(format!("{id}.json"))).map_err(storage_error)?;
         }
-        self.finish_retirement(Some(record), "removed")
+        self.finish_retirement(Some(record), RegistrationChange::Removed)
     }
 
-    fn finish_retirement(&self, previous: Option<Record>, action: &str) -> Result<(), SourceError> {
+    fn finish_retirement(
+        &self,
+        previous: Option<Record>,
+        change: RegistrationChange,
+    ) -> Result<(), SourceError> {
         let result = if let Some(previous) = previous {
-            let stopped = self.host.retire(&previous.launch);
+            let approval = Approval {
+                folder: self.folder.clone(),
+                launch: Arc::new(previous.launch.clone()),
+            };
+            let stopped = self.host.retire(&approval);
             self.remove_legacy_package(&previous);
-            if stopped {
-                Ok(())
-            } else {
-                Err(SourceError::Unavailable(format!(
-                    "source extension '{}' was {action}, but ticketd could not confirm that its old program stopped. Quit and restart ticketd before retrying",
-                    previous.launch.manifest.id
-                )))
-            }
+            stopped.map_err(|error| {
+                let action = match change {
+                    RegistrationChange::Removed => "removed",
+                    RegistrationChange::Replaced => "replaced",
+                };
+                SourceError::Unavailable(format!(
+                    "source extension '{}' was {action}, but ticketd could not confirm its old program stopped ({error}). Quit and restart ticketd before retrying",
+                    approval.launch.manifest.id
+                ))
+            })
         } else {
             Ok(())
         };
@@ -1051,6 +1072,11 @@ impl ExtensionRegistry {
             approval,
         ))
     }
+}
+
+enum RegistrationChange {
+    Removed,
+    Replaced,
 }
 
 impl Drop for ExtensionRegistry {

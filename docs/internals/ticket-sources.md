@@ -17,11 +17,16 @@ From the inside out under `crates/ticketd-core/src/source/`:
 Registration changes take effect when the device registry atomically replaces
 or removes the approved record. The host keys sessions by connection and
 approval, so an older Engine cannot start the previous program or interrupt
-its replacement. Hosts check approval before admitting calls and poll for
-changes while they own running children. Registration changes wait for local
-exit confirmation outside the approval lock. Local result acceptance can use
-the same approval under a shared registry lock acquired before the Workspace
-write lock. Installation probes and shutdown waits use neither the approval lock nor the Workspace write lock.
+its replacement. The host holds the shared approval lock while handing off
+bytes to the process. It releases the lock before waiting for a writable pipe
+or a reply and checks again before handing off more bytes. Hosts poll while
+they own running children. An unreadable registry fails dispatch without
+declaring the approval retired. Registration changes wait for local exit
+confirmation outside the approval lock. The host that observes an external
+retirement reports an unconfirmed shutdown to affected callers and in
+diagnostics. Local result acceptance uses the same approval under a shared
+registry lock acquired before the Workspace write lock. Installation probes
+and shutdown waits use neither lock.
 
 ## Identity, authority, and provenance
 
@@ -29,7 +34,7 @@ write lock. Installation probes and shutdown waits use neither the approval lock
 - **Read-only conversation mirror (`source_conversation`):** External comments and timeline events are replaced atomically during refresh only when the issue changed, keep provider authors (never an editing agent), and survive ownership takeover as provenance.
 - **Device-local connections & PR cache:** `source_connections`, discovery affinity, refresh schedules, and linked GitHub PR status observations ([ADR 0036](../adr/0036-keep-pull-request-observations-on-the-reading-device.md)) stay device-local and off portable backups, JSON exports, and Workspace sync.
 - **Project remote routing ([ADR 0021](../adr/0021-route-external-tickets-to-projects-by-project-remote.md), [ADR 0026](../adr/0026-archive-projects-without-losing-identity.md)):** Imported tickets match normalized `host/owner/name` against **active** Projects only (archived Projects keep their remote claim reserved without capturing new imports). Refresh preserves existing Project membership and follows verified permanent GitHub repository transfers when creation times corroborate identity.
-- **Stale-run protection:** Refresh ignores observations older than the stored update timestamp and skips imports/transfers if connection rules changed during the network pass. An extension must still have the approval used to gather its results when refresh commits them. If that approval cannot be confirmed, refresh drops that provider’s pending results, failures and coverage while other providers continue. Retirement is recorded in diagnostics. Registry read and lock errors appear in the refresh report and trigger in-memory retry backoff. Desktop schedules staggered background refreshes via one `RefreshCoordinator` (at most two concurrent connections, serial within a connection, honoring backoff and persisted rate-limit deadlines).
+- **Stale-run protection:** Refresh ignores observations older than the stored update timestamp and skips imports/transfers if connection rules changed during the network pass. An extension must still have the approval used to gather its results when refresh commits them. If that approval cannot be confirmed, refresh drops that provider’s pending results, failures and coverage while other providers continue. Manual refresh explains discarded results in its report, and confirmed retirement stays out of scheduled run accounting. Registry read and lock errors appear in the refresh report and trigger in-memory retry backoff. Desktop schedules staggered background refreshes via one `RefreshCoordinator` (at most two concurrent connections, serial within a connection, honoring backoff and persisted rate-limit deadlines).
 
 ## Publication and takeover invariants
 

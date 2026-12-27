@@ -6,7 +6,7 @@ use std::{
 
 use crate::{
     Workspace,
-    source::{Clock, RefreshCoordinator, RefreshPolicy, Run, Skip},
+    source::{Clock, RefreshCoordinator, RefreshOptions, RefreshPolicy, Run, Skip},
 };
 
 use super::*;
@@ -38,19 +38,33 @@ fn refresh_package(root: &Path, provider: &str, label: &str) -> PathBuf {
 
 #[test]
 fn a_replacement_discards_buffered_results_while_another_source_refreshes() {
-    refresh_with_changed_approval(false, |registry, root| {
-        install_fixture(registry, &refresh_package(root, "fixture", "B"));
-    });
+    refresh_with_changed_approval(RefreshCase::Manual);
+}
+
+#[test]
+fn a_retired_refresh_cannot_overwrite_already_committed_replacement_results() {
+    refresh_with_changed_approval(RefreshCase::Newer);
+}
+
+#[test]
+fn a_scheduled_refresh_does_not_count_an_externally_retired_approval() {
+    refresh_with_changed_approval(RefreshCase::Scheduled);
 }
 
 #[test]
 fn scheduled_refresh_discards_unreadable_approval_results_and_keeps_other_results() {
-    refresh_with_changed_approval(true, |_, root| {
-        fs::write(root.join("extensions/fixture.json"), "invalid record").unwrap();
-    });
+    refresh_with_changed_approval(RefreshCase::Unreadable);
 }
 
-fn refresh_with_changed_approval(scheduled: bool, change: impl FnOnce(&ExtensionRegistry, &Path)) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RefreshCase {
+    Manual,
+    Newer,
+    Scheduled,
+    Unreadable,
+}
+
+fn refresh_with_changed_approval(case: RefreshCase) {
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path();
     let registry = ExtensionRegistry::new(root.join("extensions"));
@@ -115,10 +129,12 @@ fn refresh_with_changed_approval(scheduled: bool, change: impl FnOnce(&Extension
 
     fs::write(root.join("refresh"), "").unwrap();
     clock.0.store(1_772_496_000, Ordering::Relaxed); // 2026-03-03 UTC
+    let mut accepted_status = initial_status;
+    let mut accepted_ticket_source = first_ticket.source.clone();
     let report = thread::scope(|scope| {
         let run = scope.spawn(|| {
             let open = || Workspace::open(&database);
-            if scheduled {
+            if matches!(case, RefreshCase::Scheduled | RefreshCase::Unreadable) {
                 let Run::Ran(report) = coordinator.tick(&engine, &open).unwrap() else {
                     panic!("the seeded refresh should be due");
                 };
@@ -129,13 +145,68 @@ fn refresh_with_changed_approval(scheduled: bool, change: impl FnOnce(&Extension
         });
         // Conversation reads start after all discovery batches have been gathered.
         let connection = fixture_socket(&listener, Duration::from_secs(5));
-        change(&registry, root);
+        let replacement = || refresh_package(root, "fixture", "B");
+        match case {
+            RefreshCase::Manual | RefreshCase::Newer => install_fixture(&registry, &replacement()),
+            RefreshCase::Scheduled => {
+                replace_extension_process(&root.join("extensions"), &replacement())
+            }
+            RefreshCase::Unreadable => {
+                let mut damaged = tempfile::NamedTempFile::new_in(root.join("extensions")).unwrap();
+                std::io::Write::write_all(&mut damaged, b"invalid record").unwrap();
+                damaged
+                    .persist(root.join("extensions/fixture.json"))
+                    .unwrap();
+            }
+        }
+        if case == RefreshCase::Newer {
+            let mut workspace = Workspace::open(&database).unwrap();
+            let new = workspace
+                .refresh_connection(
+                    &registry.engine().unwrap(),
+                    "fixture",
+                    &RefreshOptions {
+                        ticket: None,
+                        now: Some("2026-03-04T00:00:00Z".into()),
+                    },
+                )
+                .unwrap();
+            assert_eq!(new.updated, [first_ticket.reference.clone()]);
+            assert_eq!(workspace.workspace_event_head().unwrap(), cursor + 1);
+            accepted_status = statuses();
+            assert_eq!(accepted_status.last_checked_tickets, Some(1));
+            assert!(
+                accepted_status
+                    .partial_message
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains("B warning"),
+                "{accepted_status:?}"
+            );
+            assert!(
+                accepted_status
+                    .last_refreshed_at
+                    .as_deref()
+                    .unwrap_or_default()
+                    .starts_with("2026-03-04")
+            );
+            accepted_ticket_source = workspace
+                .show_ticket(&first_ticket.reference)
+                .unwrap()
+                .source;
+        }
         connection.shutdown(Shutdown::Write).unwrap();
         run.join().unwrap()
     });
     let reopened = Workspace::open(&database).unwrap();
-    assert_eq!(reopened.workspace_event_head().unwrap(), 3);
-    let events = reopened.workspace_events_after(cursor, 10).unwrap();
+    let expected_cursor = cursor + i64::from(case == RefreshCase::Newer);
+    assert_eq!(
+        reopened.workspace_event_head().unwrap(),
+        expected_cursor + 1
+    );
+    let events = reopened
+        .workspace_events_after(expected_cursor, 10)
+        .unwrap();
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].ticket_id, other_ticket.id);
     assert_eq!(
@@ -143,7 +214,7 @@ fn refresh_with_changed_approval(scheduled: bool, change: impl FnOnce(&Extension
         std::slice::from_ref(&other_ticket.reference)
     );
     assert!(report.imported.is_empty());
-    if scheduled {
+    if case == RefreshCase::Unreadable {
         let [failure] = report.failures.as_slice() else {
             panic!(
                 "expected the approval read failure, got {:?}",
@@ -163,6 +234,8 @@ fn refresh_with_changed_approval(scheduled: bool, change: impl FnOnce(&Extension
                 .unwrap(),
             Run::Skipped(Skip::NotDue { in_secs: 300 })
         );
+    } else if case == RefreshCase::Scheduled {
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
     } else {
         let [failure] = report.failures.as_slice() else {
             panic!(
@@ -176,11 +249,27 @@ fn refresh_with_changed_approval(scheduled: bool, change: impl FnOnce(&Extension
     }
     assert_eq!(reopened.list_tickets().unwrap().len(), 2);
     let current = reopened.show_ticket(&first_ticket.reference).unwrap();
-    assert_eq!(current.title, "A fixture");
-    assert_eq!(current.source, first_ticket.source);
-    assert_eq!(statuses(), initial_status);
+    assert_eq!(
+        current.title,
+        if case == RefreshCase::Newer {
+            "B updated"
+        } else {
+            "A fixture"
+        }
+    );
+    assert_eq!(current.source, accepted_ticket_source);
+    assert_eq!(statuses(), accepted_status);
     assert_eq!(
         reopened.show_ticket(&other_ticket.reference).unwrap().title,
         "Z updated"
     );
+    if case == RefreshCase::Scheduled {
+        let Run::Ran(next) = coordinator
+            .tick(&registry.engine().unwrap(), &|| Workspace::open(&database))
+            .unwrap()
+        else {
+            panic!("a new approval must still be eligible after the old batch was discarded");
+        };
+        assert_eq!(next.updated, [first_ticket.reference.clone()]);
+    }
 }

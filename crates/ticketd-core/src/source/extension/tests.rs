@@ -368,11 +368,13 @@ async fn a_deadline_before_writing_is_a_definite_no_send() {
                 closing: &mut closed,
                 deadline: Some(Instant::now()),
                 source_id: None,
+                approval: None,
+                sent: false,
             },
         )
         .await;
     assert!(matches!(result, Err(Fault::NotSent)));
-    child.shutdown().await;
+    child.shutdown().await.unwrap();
 }
 
 #[test]
@@ -948,6 +950,64 @@ fn a_publication_canceled_during_the_cold_handshake_was_never_sent() {
 }
 
 #[test]
+fn replacement_during_a_warm_publication_keeps_the_attempt_unresolved() {
+    use crate::{
+        Error, Workspace,
+        source::{PublicationError, PublishOptions},
+    };
+
+    let scratch = tempfile::tempdir().unwrap();
+    let folder = scratch.path().join("extensions");
+    let registry = ExtensionRegistry::new(folder.clone());
+    let replacement = scratch.path().join("replacement");
+    package_for(&replacement, "scripted");
+    install_fixture(&registry, &fixture_folder());
+    let listener = fixture_listener();
+    let mut config = configuration("hold-publication");
+    config.insert(
+        "port".into(),
+        listener.local_addr().unwrap().port().to_string().into(),
+    );
+    let database = scratch.path().join("workspace.sqlite3");
+    let engine = registry.engine().unwrap();
+    let mut workspace = Workspace::open(&database).unwrap();
+    workspace
+        .add_source_connection(&engine, "scripted", None, None, &config)
+        .unwrap();
+    let ticket = workspace.create_ticket("Publish once").unwrap().reference;
+    let options = PublishOptions {
+        connection: Some("scripted".into()),
+        destination: Some("o/r".into()),
+        ..Default::default()
+    };
+    thread::scope(|scope| {
+        let publish = scope.spawn(|| workspace.publish_ticket(&engine, &ticket, &options));
+        let _request = fixture_socket(&listener, Duration::from_secs(10));
+        replace_extension_process(&folder, &replacement);
+        let outcome = publish.join().unwrap();
+        assert!(
+            matches!(
+                outcome,
+                Err(Error::Publication(PublicationError::Unresolved { .. }))
+            ),
+            "{outcome:?}"
+        );
+    });
+    drop(workspace);
+
+    let mut reopened = Workspace::open(&database).unwrap();
+    assert_eq!(reopened.publication_attempts(&ticket).unwrap().len(), 1);
+    let retry = reopened.publish_ticket(&registry.engine().unwrap(), &ticket, &options);
+    assert!(
+        matches!(
+            retry,
+            Err(Error::Publication(PublicationError::Ineligible { .. }))
+        ),
+        "{retry:?}"
+    );
+}
+
+#[test]
 fn an_unreadable_registration_reports_its_error_and_the_warm_approval_recovers() {
     let scratch = tempfile::tempdir().unwrap();
     let folder = scratch.path().join("extensions");
@@ -1123,6 +1183,133 @@ fn replace_extension_process(folder: &Path, package: &Path) {
         "{}",
         String::from_utf8_lossy(&command.stdout)
     );
+}
+
+#[tokio::test]
+async fn a_pipe_that_becomes_writable_after_replacement_cannot_accept_an_old_request() {
+    use std::{
+        io,
+        pin::Pin,
+        task::{Context, Poll},
+    };
+    use tokio::{
+        io::{AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream},
+        sync::oneshot,
+        time::{Instant as AsyncInstant, timeout},
+    };
+
+    // Use an actual backed-up pipe with a signal at the first Pending write.
+    // Keeping this at the writer boundary rules out the monitor masking a stale send.
+    struct ObservedPipe(DuplexStream, Option<oneshot::Sender<()>>);
+
+    impl AsyncWrite for ObservedPipe {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            bytes: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            let result = Pin::new(&mut self.0).poll_write(cx, bytes);
+            if result.is_pending()
+                && let Some(blocked) = self.1.take()
+            {
+                let _ = blocked.send(());
+            }
+            result
+        }
+
+        fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Pin::new(&mut self.0).poll_flush(cx)
+        }
+
+        fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Pin::new(&mut self.0).poll_shutdown(cx)
+        }
+    }
+
+    let scratch = tempfile::tempdir().unwrap();
+    let folder = scratch.path().join("extensions");
+    let registry = ExtensionRegistry::new(folder.clone());
+    let replacement = scratch.path().join("replacement");
+    package_for(&replacement, "scripted");
+    install_fixture(&registry, &fixture_folder());
+    let approval = registry.test_approval("scripted").unwrap();
+    let (mut writer, mut reader) = tokio::io::duplex(1);
+    writer.write_all(b"x").await.unwrap();
+    let (blocked, waiting) = oneshot::channel();
+    let request = tokio::spawn(async move {
+        process::write_request(
+            &mut ObservedPipe(writer, Some(blocked)),
+            b"\n",
+            Some(&approval),
+            AsyncInstant::now() + Duration::from_secs(15),
+        )
+        .await
+    });
+    timeout(Duration::from_secs(5), waiting)
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::task::spawn_blocking(move || replace_extension_process(&folder, &replacement))
+        .await
+        .unwrap();
+
+    assert_eq!(reader.read_u8().await.unwrap(), b'x');
+    let result = timeout(Duration::from_secs(5), request)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(result, Err(process::Fault::Retired)));
+    assert_eq!(reader.read(&mut [0]).await.unwrap(), 0);
+}
+
+#[test]
+fn external_replacement_explains_when_the_owning_host_cannot_confirm_shutdown() {
+    let scratch = tempfile::tempdir().unwrap();
+    let folder = scratch.path().join("extensions");
+    let registry = ExtensionRegistry::new(folder.clone());
+    let replacement = scratch.path().join("replacement");
+    package_for(&replacement, "scripted");
+    install_fixture(&registry, &fixture_folder());
+    let listener = fixture_listener();
+    let mut config = configuration("retire_cooperative");
+    config.insert(
+        "port".into(),
+        listener.local_addr().unwrap().port().to_string().into(),
+    );
+    let engine = registry
+        .engine()
+        .unwrap()
+        .for_connection("scripted", "scripted", &config);
+
+    thread::scope(|scope| {
+        let call =
+            scope.spawn(|| engine.discover("scripted", &config, |_| ControlFlow::Continue(())));
+        let _held = fixture_socket(&listener, Duration::from_secs(5));
+        registry.set_host_limits(Limits {
+            retire: Duration::ZERO,
+            ..Limits::default()
+        });
+        replace_extension_process(&folder, &replacement);
+        let error = call.join().unwrap().unwrap_err().to_string();
+        assert!(error.contains("was removed or replaced"), "{error}");
+        assert!(
+            error.contains("could not confirm its old program stopped"),
+            "{error}"
+        );
+        assert!(error.contains("shutdown deadline elapsed"), "{error}");
+        assert!(error.contains("Quit and restart ticketd"), "{error}");
+    });
+
+    registry.set_host_limits(Limits::default());
+    let error = engine.check_connection("scripted", &config).unwrap_err();
+    assert!(error.to_string().contains("could not confirm"), "{error}");
+    let config = configuration("valid");
+    registry
+        .engine()
+        .unwrap()
+        .for_connection("scripted", "scripted", &config)
+        .check_connection("scripted", &config)
+        .unwrap();
 }
 
 #[test]

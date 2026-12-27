@@ -14,7 +14,9 @@ async function fixtureConnection(port) {
 }
 
 async function waitForRelease(socket, signal) {
-  socket.setTimeout(30_000, () => socket.destroy(new Error("fixture release timed out")));
+  socket.setTimeout(30_000, () =>
+    socket.destroy(new Error("fixture release timed out")),
+  );
   const released = once(socket, "end", { signal });
   socket.write("ready");
   try {
@@ -64,7 +66,8 @@ const hangHelloMode = () =>
     : null;
 const handshakePortFile =
   process.argv[2] === "hold-handshake" ? process.argv[3] : null;
-const holdingHandshake = () => handshakePortFile && existsSync(handshakePortFile);
+const holdingHandshake = () =>
+  handshakePortFile && existsSync(handshakePortFile);
 const replacement = process.argv[2] === "first-save-replacement";
 const description = {
   provider,
@@ -118,7 +121,9 @@ const retirementSockets = new Map();
 async function dispatch({ id, method, params }, signal) {
   if (method === "describe") {
     if (holdingHandshake()) {
-      const socket = await fixtureConnection(readFileSync(handshakePortFile, "utf8"));
+      const socket = await fixtureConnection(
+        readFileSync(handshakePortFile, "utf8"),
+      );
       try {
         await waitForRelease(socket, signal);
       } finally {
@@ -251,10 +256,23 @@ async function dispatch({ id, method, params }, signal) {
         "1",
         `${label} ${refreshing ? "updated" : "fixture"}`,
       );
-      if (refreshing) first.updated_at = "2026-02-02T00:00:00Z";
+      if (refreshing)
+        first.updated_at =
+          label === "B" ? "2026-02-03T00:00:00Z" : "2026-02-02T00:00:00Z";
       const issues =
         refreshing && label === "A" ? [first, issue("2", "A import")] : [first];
-      return { result: { issues, next_cursor: null, skipped: [] } };
+      const skipped =
+        refreshing && label !== "Z"
+          ? [
+              {
+                code: "forbidden",
+                class: "auth",
+                message: label + " warning",
+                partition: "o/hidden",
+              },
+            ]
+          : [];
+      return { result: { issues, next_cursor: null, skipped } };
     }
     if (method === "conversation") {
       if (refreshing && label === "Z") {
@@ -278,7 +296,9 @@ async function dispatch({ id, method, params }, signal) {
               ? `${params.connection_id}:${process.pid}`
               : mode === "credential_account" && credential !== "private-first"
                 ? "another-account"
-                : replacement ? process.argv[4] : "octo",
+                : replacement
+                  ? process.argv[4]
+                  : "octo",
             site: "fixture",
           },
           derived: {
@@ -402,6 +422,15 @@ async function dispatch({ id, method, params }, signal) {
       };
     }
     case "publish":
+      if (mode === "hold-publication") {
+        const socket = await fixtureConnection(port);
+        try {
+          await waitForRelease(socket, signal);
+        } finally {
+          socket.end();
+        }
+        return { result: issue("33", params.request.title) };
+      }
       if (mode === "credential_account") {
         return credential === "private-first"
           ? { result: issue("33", params.request.title) }
@@ -486,6 +515,7 @@ for await (const line of lines) {
   const cooperative =
     (request.method === "describe" &&
       (holdingHandshake() || hangHelloMode() === "cooperative")) ||
+    (request.method === "publish" && mode === "hold-publication") ||
     (request.method === "discover" &&
       ["cooperative", "retire_cooperative"].includes(mode));
   const unacked =

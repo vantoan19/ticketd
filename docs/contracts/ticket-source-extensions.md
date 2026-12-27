@@ -218,9 +218,11 @@ keeps saved Source connections and previously committed Ticket data. Other
 extensions keep running. A host that sees an approval revoked cancels any
 active request, then closes stdin and stops the affected process tree. A
 separate ticketd process notices the change on a subsequent registry check.
+Request handoff requires a current approval. A publication already handed off
+may have created an issue and can still need reconciliation.
 The operation that changed the registration waits a bounded time for the
-children it owns and reports when it cannot confirm exit. If it reports an
-unconfirmed shutdown, quit and restart ticketd before retrying.
+children it owns. The owning host reports when it cannot confirm exit. If it
+reports an unconfirmed shutdown, quit and restart ticketd before retrying.
 
 The handshake, including the process's start, has 15 seconds. An ordinary
 request has a 30-second inactivity timeout and a five-minute hard deadline. To keep a long call active, send a
