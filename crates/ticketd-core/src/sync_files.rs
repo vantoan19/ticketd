@@ -4158,7 +4158,17 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
              <!-- ticketd:artifact_release -->: version created_at origin\n";
         // Format 18 adds an Artifact as a discussion's source and outcome, not a field.
         let format_18 = format_17.clone();
-        assert_eq!(LATEST_FILE_FORMAT, 18);
+        // Format 19 adds groups to a board file, and group and connectors to a note file.
+        let format_19 = format_18
+            .replace(
+                "board: name created_at trashed\n",
+                "board: name created_at trashed groups\n",
+            )
+            .replace(
+                "withdrawn author tickets documents\n",
+                "withdrawn author tickets documents group connects\n",
+            );
+        assert_eq!(LATEST_FILE_FORMAT, 19);
         for (format, expected) in [
             (1, FORMAT_1),
             (2, FORMAT_1),
@@ -4178,6 +4188,7 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             (16, format_16.as_str()),
             (17, format_17.as_str()),
             (18, format_18.as_str()),
+            (19, format_19.as_str()),
         ] {
             let parts = [
                 SyncPartKind::Activity,
