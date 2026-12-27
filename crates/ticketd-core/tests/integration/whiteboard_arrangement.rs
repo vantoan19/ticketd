@@ -23,9 +23,11 @@ fn add(workspace: &mut Workspace, board: &str, body: &str, x: i64, y: i64) -> No
     workspace.add_note(board, note).unwrap()
 }
 
-/// What a board shows: each note's text, its group's name and what it points at.
+/// What a board shows: each note's text, its group's name and what it points at, by text:
+/// notes made in the same millisecond come in each desktop's own order.
 fn arrangement(workspace: &Workspace, board: &str) -> Vec<(String, String, Vec<String>)> {
-    let notes = workspace.board_notes(board).unwrap();
+    let mut notes = workspace.board_notes(board).unwrap();
+    notes.sort_by(|a, z| a.body.cmp(&z.body));
     let groups = workspace.board_groups(board).unwrap();
     let text = |id: &String| notes.iter().find(|n| n.id == *id).unwrap().body.clone();
     notes
@@ -162,7 +164,6 @@ fn two_desktops_that_arrange_apart_keep_both_works() {
         for workspace in &devices.workspaces {
             assert!(workspace.sync_conflicts().unwrap().is_empty());
             let mut shown = arrangement(workspace, &board);
-            shown.sort();
             for row in &mut shown {
                 row.2.sort();
             }
@@ -351,9 +352,9 @@ fn a_move_takes_notes_to_another_board_and_back() {
     assert_eq!(
         arrangement(&workspace, &target),
         [
-            row("Ribbon", "", &[]),
             row("A", "", &["B"]),
-            row("B", "", &[])
+            row("B", "", &[]),
+            row("Ribbon", "", &[])
         ]
     );
     // The same notes, beside what was there.

@@ -87,6 +87,19 @@
   width: 28px;
 }
 
+/* At 480 px the design's field takes the empty notice slot's room. */
+@media (max-width: 600px) {
+  .wb-pane .ui-pane-header:has(.wb-search) .ui-shell-notice-slot:empty {
+    display: none;
+  }
+  .wb-pane[data-view="gallery"] .ui-pane-header-title:has(.wb-search) {
+    margin-left: 0;
+  }
+  .wb-pane .ui-pane-header-title > .wb-search {
+    margin-right: 4px;
+  }
+}
+
 /* Find on this board. */
 .ui-popover[data-variant="list"]:has(> .wb-look) {
   width: 388px;

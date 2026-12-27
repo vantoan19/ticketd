@@ -1,4 +1,4 @@
-import { useState, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { failureText } from "@/lib/api/describe-failure";
 import { useRead, useWrote } from "@/lib/workspace-reads";
@@ -28,9 +28,24 @@ export function WhiteboardRoutes({
   const { board, onBoard, target } = props;
   const wrote = useWrote();
   const statusLine = useStatusLine();
+  // A message's Undo outlives the render it was made in.
+  const shown = useRef(board);
+  useEffect(() => {
+    shown.current = board;
+  }, [board]);
   const undo = useUndo(
     board ?? SCRATCHPAD_BOARD_ID,
-    () => void wrote(),
+    (step, from) => {
+      void wrote();
+      // Undoing a move that made its board takes that board away.
+      if (
+        step.kind === "move" &&
+        from === "undo" &&
+        step.moved.created &&
+        shown.current === step.moved.board_id
+      )
+        onBoard(step.moved.before[0]?.board_id ?? null);
+    },
     (error) =>
       statusLine.show({
         message: failureText(error, "undo that"),

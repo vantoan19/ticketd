@@ -604,7 +604,7 @@ function Page({
     try {
       const moved = await whiteboardApi.move(ids, target);
       const step: Step = { kind: "move", moved };
-      undo.did(step, source);
+      undo.did(step, source, moved.board_id);
       setSelection(NONE);
       await wrote();
       const what =
@@ -1148,6 +1148,7 @@ function Page({
               titleEditor: (
                 <SearchField
                   query={search}
+                  tags={galleryTags}
                   onQuery={searchFor}
                   onClose={() => searchFor(null)}
                   input={searchInput}

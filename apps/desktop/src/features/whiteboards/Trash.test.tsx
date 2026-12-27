@@ -39,6 +39,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
+Element.prototype.scrollIntoView = () => {};
 window.ResizeObserver = class {
   constructor(private report: ResizeObserverCallback) {}
   observe(target: Element) {
@@ -233,6 +234,13 @@ it("opens a board in Trash read-only and restores it in place", async () => {
   await user.keyboard("{Escape}");
   screen.getByRole("button", { name: "Select 1" });
   await user.click(screen.getByRole("button", { name: "Clear filters" }));
+
+  // And searched: ⌘F marks the chosen note.
+  await user.keyboard("{Meta>}f{/Meta}");
+  await user.keyboard("bowls{Enter}");
+  await waitFor(() =>
+    expect(document.querySelector("mark")?.textContent).toBe("bowls"),
+  );
 
   await user.click(screen.getByRole("button", { name: "Restore" }));
   await screen.findByText("Restored Spring collection");
