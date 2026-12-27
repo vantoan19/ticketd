@@ -3,12 +3,8 @@
 /**
  * A board whose name has the words.
  */
-export type BoardMatch = {
-  id: string;
-  name: string;
-  /**
-   * Every note on the board.
-   */
-  count: number;
-  changed_at: string;
-};
+export type BoardMatch = { id: string, name: string,
+/**
+ * Every note on the board.
+ */
+count: number, changed_at: string, };

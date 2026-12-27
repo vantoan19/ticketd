@@ -5,17 +5,12 @@ import type { NotePlace } from "./NotePlace";
 /**
  * A move, with what it takes to take it back.
  */
-export type NoteMove = {
-  board_id: string;
-  board_name: string;
-  /**
-   * The move made the board.
-   */
-  created: boolean;
-  before: Array<NotePlace>;
-  after: Array<NotePlace>;
-  /**
-   * The connectors to notes left behind, which the move removed.
-   */
-  cut: Array<Connector>;
-};
+export type NoteMove = { board_id: string, board_name: string,
+/**
+ * The move made the board.
+ */
+created: boolean, before: Array<NotePlace>, after: Array<NotePlace>,
+/**
+ * The connectors to notes left behind, which the move removed.
+ */
+cut: Array<Connector>, };

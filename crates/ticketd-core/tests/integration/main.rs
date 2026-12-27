@@ -153,6 +153,7 @@ mod upgrade_timing_logs;
 mod versions;
 mod whiteboard_arrangement;
 mod whiteboard_links;
+mod whiteboard_trash;
 mod whiteboards;
 mod workspace;
 mod workspace_events;

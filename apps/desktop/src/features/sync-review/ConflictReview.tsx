@@ -1,5 +1,5 @@
 import { instructionModes } from "@/features/instructions/mode-copy";
-import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { Button } from "@/components/ui/button";
@@ -220,7 +220,16 @@ export function ConflictReview({
     }
   }
   const now = new Date();
-  const fields = conflict?.fields ?? [];
+  const fields = useMemo(() => {
+    if (!conflict || withdrawn) return [];
+    return conflict.fields.map((entry) => {
+      const { field, local, remote } = entry;
+      const body = field === "body" || field.endsWith(":body");
+      const foldable =
+        body && Boolean(foldLines(local, remote) || foldLines(remote, local));
+      return { ...entry, body, foldable };
+    });
+  }, [conflict, withdrawn]);
   const devices = [...new Set(fields.map((field) => field.remote_device))];
   // With three fields or more, one press picks a whole column.
   const columnPick = (side: "local" | "remote", device: string) =>
@@ -343,15 +352,13 @@ export function ConflictReview({
             </span>
           </div>
           {fields.map((entry) => {
-            const { field, local, remote, remote_device } = entry;
+            const { field, local, remote, remote_device, body, foldable } =
+              entry;
             const label = conflictLabel(kind, entry, now);
-            const body = field === "body" || field.endsWith(":body");
             const choice = choiceOf(field);
             const key = `${record}:${field}`;
             const unfolded = full[key] ?? false;
-            const foldable =
-              body &&
-              Boolean(foldLines(local, remote) || foldLines(remote, local));
+            const comparison = unfolded ? "full" : "folded";
             const unfold = foldable && (
               <Button
                 type="button"
@@ -403,7 +410,7 @@ export function ConflictReview({
                             value={local}
                             against={remote}
                             imagePng={entry.local_image_png}
-                            comparing={{ full: unfolded }}
+                            comparison={comparison}
                           />
                         </>
                       }
@@ -430,7 +437,7 @@ export function ConflictReview({
                             value={remote}
                             against={local}
                             imagePng={entry.remote_image_png}
-                            comparing={{ full: unfolded }}
+                            comparison={comparison}
                           />
                         </>
                       }

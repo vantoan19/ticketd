@@ -202,6 +202,8 @@ mockIPC(
         return 1;
       case "list_plans":
         return [plan.plan];
+      case "active_plan_counts":
+        return { [plan.plan.id]: plan.counts };
       case "show_plan":
         return plan;
       case "plan_dependency_graph":

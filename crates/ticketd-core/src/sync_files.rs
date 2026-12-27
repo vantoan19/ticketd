@@ -575,6 +575,7 @@ const BOARD: &[Field] = &[
     ("groups", Type::Texts, false),
     // A board a move made and Undo took back.
     ("withdrawn", Type::Flag, false),
+    ("trashed_at", Type::Time, false),
 ];
 /// The text after the header is the note's Markdown. `board`, `x` and `y` place it.
 const NOTE: &[Field] = &[
@@ -596,6 +597,7 @@ const NOTE: &[Field] = &[
     // The group the note is in, and the notes it points at.
     ("group", Type::Id, false),
     ("connects", Type::Ids, false),
+    ("trashed_at", Type::Time, false),
 ];
 const PROJECT_ARCHIVE: &[Field] = &[("archived", Type::Flag, false)];
 const PROJECT_INSTRUCTIONS: &[Field] = &[(PROJECT_GUIDE_FIELD, Type::ProjectGuide, false)];
@@ -2602,14 +2604,14 @@ fn read_record_before_source_presentation(
         )],
         SyncKind::WorkspaceInstructions => &[(READ_GUIDE_SELECTION, &[GUIDE_FIELD])],
         SyncKind::Board => &[(
-            "SELECT name, created_at, trashed, groups, withdrawn FROM boards WHERE id = ?1",
-            &["name", "created_at", "trashed", "groups", "withdrawn"],
+            "SELECT name, created_at, trashed, groups, withdrawn, trashed_at FROM boards WHERE id = ?1",
+            &["name", "created_at", "trashed", "groups", "withdrawn", "trashed_at"],
         )],
         SyncKind::Note => &[(
-            "SELECT board_id, CAST(x AS TEXT), CAST(y AS TEXT), CAST(width AS TEXT), color, created_at, body, withdrawn, author, group_id, connects FROM notes WHERE id = ?1",
+            "SELECT board_id, CAST(x AS TEXT), CAST(y AS TEXT), CAST(width AS TEXT), color, created_at, body, withdrawn, author, group_id, connects, trashed_at FROM notes WHERE id = ?1",
             &[
                 "board", "x", "y", "width", "color", "created_at", "body", "withdrawn", "author",
-                "group", "connects",
+                "group", "connects", "trashed_at",
             ],
         )],
         SyncKind::Plan => &[(
@@ -3293,6 +3295,7 @@ impl Apply<'_> {
                 )?;
             }
             (SyncKind::Note, "color" | "author") => put(c, table, field, id, &value)?,
+            (SyncKind::Board | SyncKind::Note, "trashed_at") => put(c, table, field, id, &value)?,
             (SyncKind::Note, "group") => put(c, table, "group_id", id, &value)?,
             (SyncKind::Note, "connects") | (SyncKind::Board, "groups") => {
                 let members = serde_json::to_string(&set(fields, field))
@@ -4021,8 +4024,8 @@ ticket_tag_appearance: name color description icon
 attachment_tags: tags group_values
 project: name
 document: title created_at tags origin_activity trashed kept pinned
-board: name created_at trashed groups
-note: board x y width color created_at withdrawn author tickets documents group connects
+board: name created_at trashed groups withdrawn trashed_at
+note: board x y width color created_at withdrawn author tickets documents group connects trashed_at
 plan: name archived spec documents
 ticket: ref title status project plan parent blocked_by blocked_since blocked_by_removed parent_removed related discovered duplicate_of duplicate_restore tags documents attachments trashed following reminder source_provider source_external_id source_locator source_display source_url source_origin source_linked_at source_authority source_authority_changed_at source_state source_closure_reason source_updated_at
 automation_agent: name harness model turn_limit time_limit_minutes read_files edit_files run_commands any_command allowed_commands use_web trashed
@@ -4072,8 +4075,8 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             "document: title summary created_at",
         );
         let format_6 = format_5.replace(
-            "document: title summary created_at tags origin_activity trashed kept pinned\nboard: name created_at trashed groups\nnote: board x y width color created_at withdrawn author tickets documents group connects\n",
-            "document: title summary created_at tags origin_activity trashed kept pinned role\nboard: name created_at trashed groups\nnote: board x y width color created_at withdrawn author tickets documents group connects\nworkspace_instructions: guide\n",
+            "document: title summary created_at tags origin_activity trashed kept pinned\nboard: name created_at trashed groups withdrawn trashed_at\nnote: board x y width color created_at withdrawn author tickets documents group connects trashed_at\n",
+            "document: title summary created_at tags origin_activity trashed kept pinned role\nboard: name created_at trashed groups withdrawn trashed_at\nnote: board x y width color created_at withdrawn author tickets documents group connects trashed_at\nworkspace_instructions: guide\n",
         );
         let format_7 = format_6.replace(
             "source_provider_name source_provider_icon_svg\n",

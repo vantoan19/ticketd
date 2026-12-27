@@ -3,16 +3,12 @@
 /**
  * A note with the words: the line that has them, never its whole text.
  */
-export type NoteMatch = {
-  id: string;
-  board_id: string;
-  /**
-   * Its board's name.
-   */
-  board: string;
-  /**
-   * The first written line with the words, without Markdown marks.
-   */
-  line: string;
-  changed_at: string;
-};
+export type NoteMatch = { id: string, board_id: string,
+/**
+ * Its board's name.
+ */
+board: string,
+/**
+ * The first written line with the words, without Markdown marks.
+ */
+line: string, changed_at: string, };

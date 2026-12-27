@@ -1209,6 +1209,21 @@ fn settle_note_layout(local: &Fields, remote: &Fields, merged: &mut Merged) {
     }
 }
 
+/// Two desktops that trashed the same note or board keep the later time: when it
+/// happened is not a decision.
+fn settle_trash_time(local: &Fields, remote: &Fields, merged: &mut Merged) {
+    merged.conflicts.retain(|conflict| {
+        if conflict.field != "trashed_at" {
+            return true;
+        }
+        let (ours, theirs) = (local.get("trashed_at"), remote.get("trashed_at"));
+        if let Some(later) = ours.max(theirs) {
+            merged.fields.insert("trashed_at".into(), later.clone());
+        }
+        false
+    });
+}
+
 /// Merge two versions of a record against their last-synced copy. Sections are
 /// matched by GUID; one removed on a side that the other side changed is kept.
 /// Conflicts keep the local value and name sections as `<GUID>:<field>`.
@@ -1275,6 +1290,9 @@ fn merge_records(
     }
     if local.kind == SyncKind::Note {
         settle_note_layout(&local.fields, &remote.fields, &mut top);
+    }
+    if matches!(local.kind, SyncKind::Board | SyncKind::Note) {
+        settle_trash_time(&local.fields, &remote.fields, &mut top);
     }
     if local.kind == SyncKind::Discussion {
         settle_discussion(&mut top);

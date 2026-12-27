@@ -187,10 +187,12 @@ fn two_desktops_that_arrange_apart_keep_both_works() {
         }
         let [one, two] = [0, 1].map(|device| {
             let workspace = &devices.workspaces[device];
-            (
-                workspace.board_groups(&board).unwrap(),
-                workspace.board_notes(&board).unwrap(),
-            )
+            let mut groups = workspace.board_groups(&board).unwrap();
+            let mut notes = workspace.board_notes(&board).unwrap();
+            // Notes made in the same millisecond come in each desktop's own order.
+            groups.sort_by(|a, z| a.id.cmp(&z.id));
+            notes.sort_by(|a, z| a.id.cmp(&z.id));
+            (groups, notes)
         });
         assert_eq!(one, two);
         assert!(one.0.iter().any(|group| group.name == "March"));
@@ -506,4 +508,39 @@ fn search_looks_at_board_names_and_the_words_of_every_note() {
             .boards
             .is_empty()
     );
+}
+
+#[test]
+fn search_and_moves_leave_trash_alone() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = workspace(&directory);
+    let spring = workspace.create_board("Spring").unwrap().id;
+    let gift = workspace.create_board("Gift").unwrap().id;
+    let kept = add(&mut workspace, &spring, "paper kept", 0, 0).id;
+    let binned = add(&mut workspace, &spring, "paper binned", 0, 200).id;
+    workspace
+        .set_notes_trashed(std::slice::from_ref(&binned), true)
+        .unwrap();
+    let found = workspace.search_whiteboards("paper").unwrap();
+    assert_eq!(found.notes.len(), 1);
+    let to_gift = || MoveTarget::Board { id: gift.clone() };
+    assert!(workspace.move_notes(&[binned], to_gift()).is_err());
+
+    workspace.set_board_trashed(&gift, true).unwrap();
+    assert!(
+        workspace
+            .search_whiteboards("gift")
+            .unwrap()
+            .boards
+            .is_empty()
+    );
+    assert!(
+        workspace
+            .move_notes(std::slice::from_ref(&kept), to_gift())
+            .is_err()
+    );
+    workspace.set_board_trashed(&gift, false).unwrap();
+    let moved = workspace.move_notes(&[kept], to_gift()).unwrap();
+    workspace.set_board_trashed(&spring, true).unwrap();
+    assert!(workspace.set_note_move(&moved, true).is_err());
 }

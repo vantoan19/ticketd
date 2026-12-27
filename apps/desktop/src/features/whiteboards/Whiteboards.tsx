@@ -42,6 +42,7 @@ import {
   boardPreviewsRead,
   boardsRead,
   SCRATCHPAD_BOARD_ID,
+  TRASH,
   whiteboardApi,
   type MoveTarget,
   type Note,
@@ -73,7 +74,7 @@ import { useBoardNotes } from "./use-board-notes";
 import { useArrangement } from "./use-arrangement";
 import { wells, wholeGroup } from "./arrange";
 import { UNSAVED, useNoteEdit } from "./use-note-edit";
-import { useUndo, type Step } from "./use-undo";
+import type { Step } from "./use-undo";
 import {
   FindOnBoard,
   MoveList,
@@ -81,13 +82,15 @@ import {
   SearchResults,
   type MoveAnchor,
 } from "./Find";
+import { GalleryMore } from "./GalleryMore";
+import { WhiteboardRoutes, type PageProps } from "./WhiteboardRoutes";
 import "./whiteboards.css";
 
 /** A note to bring into view; the key changes each time it is asked for. */
 export type NoteTarget = { noteId: string; key: number; error?: string };
 
-type Props = {
-  /** The open board, or the gallery. */
+export type Props = {
+  /** The open board, Trash, or the gallery. */
   board: string | null;
   onBoard: (board: string | null) => void;
   /** Whether the page is on screen: its keys work only then. */
@@ -113,13 +116,21 @@ export function Whiteboards(props: Props) {
       data-view={props.board ? "board" : "gallery"}
     >
       <StatusLineRegion>
-        <Page {...props} />
+        <WhiteboardRoutes {...props} page={Page} />
       </StatusLineRegion>
     </section>
   );
 }
 
-function Page({ board, onBoard, active, target }: Props) {
+function Page({
+  board,
+  onBoard,
+  active,
+  target,
+  undo,
+  trash,
+  kept,
+}: PageProps) {
   const open = board !== null;
   const boardId = board ?? SCRATCHPAD_BOARD_ID;
   const scratchpad = boardId === SCRATCHPAD_BOARD_ID;
@@ -131,11 +142,6 @@ function Page({ board, onBoard, active, target }: Props) {
   const wrote = useWrote();
   const statusLine = useStatusLine();
   const fail = (message: string) => statusLine.show({ message, tone: "error" });
-  const undo = useUndo(
-    boardId,
-    () => void wrote(),
-    (error) => fail(failureText(error, "undo that")),
-  );
   const changes = useBoardNotes({ notes: saved, undo, wrote, fail });
   const edit = useNoteEdit(board, changes, notes.value);
   const list = changes.list;
@@ -162,8 +168,9 @@ function Page({ board, onBoard, active, target }: Props) {
   const slim = size === "slim";
   const going = useMemo(() => new Set(tabs.going), [tabs.going]);
   const cardSeat = useMemo(() => padSeat(list, size), [list, size]);
-  // A named board opens at its origin; Scratchpad where its card shows it.
-  const seat = scratchpad ? cardSeat : ORIGIN;
+  // A named board opens at its origin, or where it was restored; Scratchpad
+  // where its card shows it.
+  const seat = scratchpad ? cardSeat : (kept ?? ORIGIN);
 
   const [view, setView] = useState<View | null>(null);
   const shown = (open && view) || seat;
@@ -602,7 +609,7 @@ function Page({ board, onBoard, active, target }: Props) {
         },
         secondaryAction: {
           label: "Undo",
-          run: () => undo.take(step, source),
+          run: () => undo.takeBack(step, source),
         },
       });
     } catch (error) {
@@ -661,12 +668,19 @@ function Page({ board, onBoard, active, target }: Props) {
     const copies = await changes.duplicate([...ids]);
     if (copies.length) setSelection(new Set(copies.map((note) => note.id)));
   };
+  const trashNotes = (ids: readonly string[]) => {
+    setSelection(NONE);
+    setFocused(null);
+    void trash.notes(ids, boardId);
+  };
   const noteActions = (
     ids: readonly string[],
     at?: { x: number; y: number },
   ) => {
     const one = list.find((note) => note.id === ids[0]);
     return {
+      count: ids.length,
+      trash: () => trashNotes(ids),
       edit: () => one && beginEdit(one.id),
       color: () => {
         setSelected(new Set(ids));
@@ -840,6 +854,13 @@ function Page({ board, onBoard, active, target }: Props) {
       if (ids.length) editOf(ids, (item) => ({ x: item.x + x, y: item.y + y }));
       // With nothing selected the canvas moves, six times as far.
       else setView({ x: shown.x - x * 6, y: shown.y - y * 6, z: shown.z });
+    } else if (
+      (key === "backspace" || key === "delete") &&
+      onCanvas &&
+      ids.length
+    ) {
+      done();
+      trashNotes(ids);
     } else if (key === "l") {
       done();
       arrangement.toggle();
@@ -1050,6 +1071,11 @@ function Page({ board, onBoard, active, target }: Props) {
                 }
               >
                 <BoardMenuRows
+                  onTrash={
+                    scratchpad
+                      ? undefined
+                      : () => void trash.board(boardId, name ?? "")
+                  }
                   onRename={
                     scratchpad
                       ? undefined
@@ -1093,9 +1119,7 @@ function Page({ board, onBoard, active, target }: Props) {
                 <IconButton label="Filter notes">
                   <DesktopIcon name="ListFilter" />
                 </IconButton>
-                <IconButton label="More">
-                  <DesktopIcon name="MoreHorizontal" />
-                </IconButton>
+                <GalleryMore onTrash={() => onBoard(TRASH)} />
                 <span className="wb-new">
                   <Button
                     variant="default"
@@ -1305,6 +1329,7 @@ function Page({ board, onBoard, active, target }: Props) {
                         size={size}
                         onOpen={openNamed}
                         onRename={renameBoard}
+                        onTrash={(id, title) => void trash.board(id, title)}
                         onCopy={copyBoardLink}
                       />
                     )}

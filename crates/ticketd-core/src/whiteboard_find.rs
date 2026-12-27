@@ -5,6 +5,7 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 use crate::whiteboard_arrangement::set_connector;
+use crate::whiteboard_trash::writable;
 use crate::whiteboards::{Note, free_spots, insert_board};
 use crate::{Error, Workspace, write_scope};
 
@@ -163,7 +164,8 @@ impl Workspace {
         }
         let boards = self.boards()?;
         let mut totals = self.connection.prepare(&format!(
-            "SELECT COUNT(*), MAX({CHANGED}) FROM notes WHERE board_id = ?1 AND NOT withdrawn"
+            "SELECT COUNT(*), MAX({CHANGED}) FROM notes
+             WHERE board_id = ?1 AND NOT withdrawn AND trashed_at IS NULL"
         ))?;
         for board in &boards {
             if !board.name.to_lowercase().contains(&words) {
@@ -179,7 +181,8 @@ impl Workspace {
             });
         }
         let mut statement = self.connection.prepare(&format!(
-            "SELECT id, board_id, body, {CHANGED} AS changed FROM notes WHERE NOT withdrawn
+            "SELECT id, board_id, body, {CHANGED} AS changed FROM notes
+             WHERE NOT withdrawn AND trashed_at IS NULL
              ORDER BY changed DESC, created_at DESC, rowid DESC"
         ))?;
         let mut rows = statement.query([])?;
@@ -216,6 +219,7 @@ impl Workspace {
             let mut seen = std::collections::HashSet::new();
             ids.retain(|id| seen.insert(id.clone()));
             let notes: Vec<Note> = crate::whiteboard_arrangement::same_board(tx, &ids)?;
+            writable(tx, &notes[0].board_id)?;
             let created = matches!(target, MoveTarget::New { .. });
             let (board_id, board_name) = match target {
                 MoveTarget::New { name } => {
@@ -285,7 +289,9 @@ impl Workspace {
                 )?;
             }
             for place in if undone { &moved.before } else { &moved.after } {
-                crate::whiteboards::read_note(tx, &place.id)?;
+                let note = crate::whiteboards::read_note(tx, &place.id)?;
+                writable(tx, &note.board_id)?;
+                writable(tx, &place.board_id)?;
                 put_note(tx, place)?;
             }
             for connector in &moved.cut {

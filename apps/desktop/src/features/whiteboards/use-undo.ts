@@ -13,6 +13,8 @@ export type Step =
   | { kind: "remove"; noteIds: string[] }
   | { kind: "link"; noteId: string; recordId: string }
   | { kind: "change"; before: NoteChange[]; after: NoteChange[] }
+  | { kind: "trash"; noteIds: string[]; trashed: boolean }
+  | { kind: "trash-board"; boardId: string; trashed: boolean }
   | { kind: "connect"; from: string; to: string; connected: boolean }
   | {
       kind: "rename-group";
@@ -28,6 +30,10 @@ async function apply(step: Step, undo: boolean) {
     return void (await whiteboardApi.setMove(step.moved, undo));
   if (step.kind === "change")
     return void (await whiteboardApi.change(undo ? step.before : step.after));
+  if (step.kind === "trash")
+    return whiteboardApi.setNotesTrashed(step.noteIds, step.trashed !== undo);
+  if (step.kind === "trash-board")
+    return whiteboardApi.setBoardTrashed(step.boardId, step.trashed !== undo);
   if (step.kind === "connect")
     return void (await whiteboardApi.connect(
       step.from,
@@ -73,10 +79,14 @@ export function useUndo(
     }));
   };
   const busy = useRef(false);
-  const move = async (from: "undo" | "redo", id = boardId, only?: Step) => {
+  /** Takes the top step of a board's stack, or the one named, if still there. */
+  const move = async (
+    from: "undo" | "redo",
+    id = boardId,
+    step = of(id)[from].at(-1),
+  ) => {
     const stacks = of(id);
-    const step = only ?? stacks[from].at(-1);
-    if (!step || busy.current || !stacks[from].includes(step)) return;
+    if (!step || !stacks[from].includes(step) || busy.current) return;
     const drop = () => stacks[from].splice(stacks[from].indexOf(step), 1);
     busy.current = true;
     try {
@@ -109,8 +119,8 @@ export function useUndo(
       changed(id);
     },
     undo: () => move("undo"),
-    /** Undoes one step of a board, whatever was done since. */
-    take: (step: Step, id: string) => move("undo", id, step),
     redo: () => move("redo"),
+    /** What a message offers: the step it announced, whatever came after. */
+    takeBack: (step: Step, id: string) => move("undo", id, step),
   };
 }

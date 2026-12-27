@@ -3,5 +3,4 @@
 /**
  * Where notes move to.
  */
-export type MoveTarget =
-  { kind: "board"; id: string } | { kind: "new"; name: string };
+export type MoveTarget = { "kind": "board", id: string, } | { "kind": "new", name: string, };

@@ -293,7 +293,9 @@ pub(crate) fn protection_cte(ids: &str) -> String {
             FROM {ids} f JOIN embedded_attachments a ON a.attachment_id = f.attachment_id
             JOIN documents d ON d.id = a.source_id
             UNION ALL
-            SELECT a.attachment_id, 'note_body', n.id, NULL, 0
+            SELECT a.attachment_id, 'note_body', n.id, NULL,
+                n.trashed_at IS NOT NULL
+                OR EXISTS (SELECT 1 FROM boards b WHERE b.id = n.board_id AND b.trashed)
             FROM {ids} f JOIN embedded_attachments a ON a.attachment_id = f.attachment_id
             JOIN notes n ON n.id = a.source_id
             UNION ALL

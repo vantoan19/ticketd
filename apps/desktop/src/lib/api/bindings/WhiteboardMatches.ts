@@ -2,10 +2,8 @@
 import type { BoardMatch } from "./BoardMatch";
 import type { NoteMatch } from "./NoteMatch";
 
-export type WhiteboardMatches = {
-  boards: Array<BoardMatch>;
-  /**
-   * The note written last comes first.
-   */
-  notes: Array<NoteMatch>;
-};
+export type WhiteboardMatches = { boards: Array<BoardMatch>,
+/**
+ * The note written last comes first.
+ */
+notes: Array<NoteMatch>, };

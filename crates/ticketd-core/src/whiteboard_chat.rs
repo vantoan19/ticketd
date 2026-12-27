@@ -69,7 +69,7 @@ struct Kept {
 fn kept(c: &Connection, chat_id: &str) -> Result<Vec<Kept>, Error> {
     let mut statement = c.prepare(
         "SELECT s.request_id, s.board_name, s.note_id, s.board_id, s.body, s.color,
-                n.body IS NOT s.body, n.id IS NULL OR b.trashed
+                n.body IS NOT s.body, n.id IS NULL OR b.trashed OR n.trashed_at IS NOT NULL
          FROM chat_input_notes s
          LEFT JOIN notes n ON n.id = s.note_id AND NOT n.withdrawn
          LEFT JOIN boards b ON b.id = n.board_id
@@ -161,7 +161,8 @@ impl Workspace {
                         "INSERT INTO chat_input_notes
                          SELECT ?1, ?2, ?3, ?4, n.id, b.id, b.name, n.body, n.color
                          FROM notes n JOIN boards b ON b.id = n.board_id
-                         WHERE n.id = ?5 AND NOT n.withdrawn AND NOT b.trashed",
+                         WHERE n.id = ?5 AND NOT n.withdrawn AND n.trashed_at IS NULL
+                           AND NOT b.trashed",
                         params![id, request_id, chat_id, position, note_id],
                     )?,
                 };

@@ -3,10 +3,4 @@
 /**
  * Where one note lay.
  */
-export type NotePlace = {
-  id: string;
-  board_id: string;
-  x: number;
-  y: number;
-  group: string | null;
-};
+export type NotePlace = { id: string, board_id: string, x: number, y: number, group: string | null, };

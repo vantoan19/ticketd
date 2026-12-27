@@ -400,6 +400,27 @@ fn a_message_keeps_its_notes_as_they_were_and_says_when_one_is_gone() {
 }
 
 #[test]
+fn a_sent_note_reads_as_gone_while_it_is_in_trash() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = workspace(&directory);
+    let note = workspace.create_note("Sample pack").unwrap();
+    let chat_id = chat(&mut workspace);
+    say(&mut workspace, &chat_id, "send-1", &[&note.id]);
+    let gone =
+        |workspace: &Workspace| workspace.chat_shared_notes(&chat_id).unwrap()[0].notes[0].gone;
+    let ids = [note.id.clone()];
+
+    workspace.set_notes_trashed(&ids, true).unwrap();
+    assert!(gone(&workspace));
+    assert!(matches!(
+        workspace.prepare_chat_input_notes("send-2", &chat_id, &ids),
+        Err(Error::NoteNotFound(_))
+    ));
+    workspace.set_notes_trashed(&ids, false).unwrap();
+    assert!(!gone(&workspace));
+}
+
+#[test]
 fn a_message_without_notes_tells_the_harness_nothing_more() {
     let directory = tempfile::tempdir().unwrap();
     let mut workspace = workspace(&directory);

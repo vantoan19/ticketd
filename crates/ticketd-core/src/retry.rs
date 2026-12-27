@@ -143,6 +143,20 @@ write_requests! {
         workspace.set_note_withdrawn(&id, withdrawn)?;
         WriteResult::NoteWithdrawn(withdrawn)
     },
+    SetNotesTrashed {
+        ids: Vec<String>,
+        trashed: bool,
+    } => {
+        workspace.set_notes_trashed(&ids, trashed)?;
+        WriteResult::NotesTrashed(trashed)
+    },
+    SetBoardTrashed {
+        id: String,
+        trashed: bool,
+    } => {
+        workspace.set_board_trashed(&id, trashed)?;
+        WriteResult::BoardTrashed(trashed)
+    },
     SetNoteLink {
         note_id: String,
         record: String,
@@ -891,6 +905,8 @@ pub enum WriteResult {
     Notes(Vec<crate::Note>),
     Board(crate::Board),
     BoardRenamed,
+    NotesTrashed(bool),
+    BoardTrashed(bool),
     Group(crate::Group),
     GroupRenamed,
     NotesConnected(bool),

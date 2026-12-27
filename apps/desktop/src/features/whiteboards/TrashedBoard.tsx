@@ -1,0 +1,178 @@
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import { overlays } from "@/app/use-command-keys";
+import { Button } from "@/components/ui/button";
+import { Count } from "@/components/ui/count";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { IconButton } from "@/components/ui/icon-button";
+import { PaneHeader, ReturnCrumb } from "@/components/ui/list-header";
+import { useRead } from "@/lib/workspace-reads";
+import { linksByNote, noteLinksRead } from "./note-links";
+import { boardGroupsRead, boardNotesRead, type Board } from "./api";
+import { ZoomBar } from "./BoardChrome";
+import { NoteCanvas } from "./NoteCanvas";
+import { FindOnBoard } from "./Find";
+import {
+  fitView,
+  estimatedHeight,
+  revealView,
+  zoomView,
+  type View,
+} from "./board-view";
+import { padSize } from "./pad-seat";
+import { useElementSize } from "./use-element-size";
+import "./whiteboards.css";
+import "./trash.css";
+
+/** A board in Trash opens a little lower, so its notice covers no note. */
+const UNDER: View = { x: 0, y: 28, z: 1 };
+const NONE: ReadonlySet<string> = new Set();
+const nothing = () => {};
+
+/** A board in Trash: every note in place, nothing to change. */
+export function TrashedBoard({
+  board,
+  active,
+  onBack,
+  onRestore,
+}: {
+  board: Board;
+  /** Whether the page is on screen: its keys work only then. */
+  active: boolean;
+  onBack: () => void;
+  /** With the view, so restoring moves nothing. */
+  onRestore: (view: View) => void;
+}) {
+  const notes = useRead(boardNotesRead, board.id);
+  const list = notes.value ?? [];
+  const links = useRead(noteLinksRead, board.id).value;
+  const groups = useRead(boardGroupsRead, board.id).value;
+  const byNote = useMemo(() => linksByNote(links), [links]);
+  const [ref, size] = useElementSize<HTMLDivElement>();
+  const [view, setView] = useState(UNDER);
+  const [heights, setHeights] = useState<ReadonlyMap<string, number>>(
+    () => new Map(),
+  );
+  const narrow = padSize(size.w);
+  const slim = narrow === "slim";
+  const count = list.length;
+  const [finding, setFinding] = useState<string | null>(null);
+  const [marked, setMarked] = useState<{ id: string; words: string } | null>(
+    null,
+  );
+  const boxes = (items: typeof list) =>
+    items.map((note) => ({
+      x: note.x,
+      y: note.y,
+      w: note.width,
+      h: heights.get(note.id) ?? estimatedHeight(note),
+    }));
+  const onKey = useEffectEvent((event: KeyboardEvent) => {
+    const from = event.target as HTMLElement;
+    if (from.closest?.(`${overlays}, [data-tabs-panel]`)) return;
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
+      event.preventDefault();
+      setMarked(null);
+      setFinding("");
+    } else if (event.key === "Escape") setMarked(null);
+  });
+  useEffect(() => {
+    if (!active) return;
+    const listen = (event: KeyboardEvent) => onKey(event);
+    window.addEventListener("keydown", listen);
+    return () => window.removeEventListener("keydown", listen);
+  }, [active]);
+  const zoom = (z: number) => setView(zoomView(view, z, size));
+  return (
+    <div className="wb-trashed">
+      <PaneHeader
+        title={board.name}
+        count={count > 0 && <Count>{count}</Count>}
+        leading={
+          <ReturnCrumb
+            origin="Trash"
+            iconOnly={slim}
+            arrowSize={14}
+            onReturn={onBack}
+          />
+        }
+        actions={
+          <>
+            <FindOnBoard
+              query={finding}
+              onQuery={(query) => {
+                setFinding(query);
+                if (query === "") setMarked(null);
+              }}
+              notes={list}
+              slim={slim}
+              onChoose={(note, words) => {
+                setFinding(null);
+                setMarked({ id: note.id, words });
+                setView(revealView(boxes([note]), view, size, false));
+              }}
+            />
+            {/* Filters arrive with their ticket. */}
+            <IconButton label="Filter by tag">
+              <DesktopIcon name="ListFilter" />
+            </IconButton>
+          </>
+        }
+      />
+      <div ref={ref} className="wb-body" data-size={narrow} data-plain>
+        <div className="wb-gallery">
+          <section className="wb-pad" aria-label={`${board.name} notes`}>
+            <div
+              className="wb-desk"
+              onPointerDownCapture={() => setMarked(null)}
+            >
+              <NoteCanvas
+                notes={list}
+                view={view}
+                onView={setView}
+                mode="hand"
+                selection={NONE}
+                onSelection={nothing}
+                focused={null}
+                aimed={NONE}
+                fresh={null}
+                writer={null}
+                heights={heights}
+                marked={marked}
+                links={byNote}
+                // Read-only: what a note made is named, not opened.
+                onOpenLink={undefined}
+                onHeights={(measured) =>
+                  setHeights((now) => new Map([...now, ...measured]))
+                }
+                onOpen={nothing}
+                onPlace={nothing}
+                onShow={nothing}
+                onMoved={nothing}
+                groups={groups ?? []}
+                naming={null}
+                onNamed={nothing}
+                onConnect={nothing}
+                onDrawn={nothing}
+              />
+            </div>
+          </section>
+        </div>
+        <div className="wb-gone" role="status">
+          <span>
+            {`In Trash. Its ${count} ${count === 1 ? "note is" : "notes are"} kept.`}
+          </span>
+          <Button size="compact" onClick={() => onRestore(view)}>
+            <DesktopIcon name="RotateCcw" size={14} />
+            Restore
+          </Button>
+        </div>
+        <ZoomBar
+          zoom={view.z}
+          slim={slim}
+          onZoom={zoom}
+          onFit={() => setView(fitView(boxes(list), size))}
+        />
+      </div>
+    </div>
+  );
+}

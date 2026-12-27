@@ -174,7 +174,7 @@ export function NoteCanvas({
   writer: Writer | null;
   /** What was made from each note, and opening it (not on the card). */
   links: ReadonlyMap<string, readonly NoteLink[]>;
-  onOpenLink: (link: NoteLink) => void;
+  onOpenLink: ((link: NoteLink) => void) | undefined;
   /** Each drawn note's height, for framing and for the bar over a selection. */
   heights: ReadonlyMap<string, number>;
   onHeights: (measured: [string, number][]) => void;

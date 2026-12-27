@@ -96,8 +96,19 @@ const moveSchema = lazySchema(() =>
 export type NoteMove = z.infer<typeof moveSchema>;
 export type MoveTarget =
   { kind: "board"; id: string } | { kind: "new"; name: string };
+const trashedSchema = lazySchema(() =>
+  z.object({
+    board: boardSchema,
+    note: noteSchema.nullable(),
+    count: z.number(),
+    trashed_at: z.string(),
+  }),
+);
+
 export type Group = z.infer<typeof groupSchema>;
 export type Board = z.infer<typeof boardSchema>;
+/** A board in Trash, or a note there whose board is not. */
+export type Trashed = z.infer<typeof trashedSchema>;
 export type Note = z.infer<typeof noteSchema>;
 export type BoardPreview = z.infer<typeof previewSchema>;
 export type PreviewNote = BoardPreview["notes"][number];
@@ -120,6 +131,9 @@ export type Place =
   | { kind: "at"; x: number; y: number }
   | { kind: "free"; after: string | null; view_width: number | null };
 
+/** Whiteboards' Trash, where a board's ID would stand. */
+export const TRASH = "trash";
+
 /** The permanent board every Workspace has; the core seeds it with this id. */
 export const SCRATCHPAD_BOARD_ID = "6b0b1d5e-93a4-4b5f-9a0e-2f4f3f0c7a11";
 
@@ -134,6 +148,13 @@ export const boardPreviewsRead = read({
   call: async () =>
     z.array(previewSchema).parse(await invoke("list_board_previews")),
   failure: "load boards",
+});
+
+export const trashRead = read({
+  key: "whiteboard-trash",
+  call: async () =>
+    z.array(trashedSchema).parse(await invoke("whiteboard_trash")),
+  failure: "load Trash",
 });
 
 export const boardNotesRead = read({
@@ -187,6 +208,10 @@ export const whiteboardApi = {
   /** Takes a note back off its board, or returns it: Undo and Redo. */
   setWithdrawn: async (id: string, withdrawn: boolean) =>
     void (await write("set_note_withdrawn", { id, withdrawn })),
+  setNotesTrashed: async (ids: string[], trashed: boolean) =>
+    void (await write("set_notes_trashed", { ids, trashed })),
+  setBoardTrashed: async (id: string, trashed: boolean) =>
+    void (await write("set_board_trashed", { id, trashed })),
   createBoard: async (name: string) =>
     boardSchema.parse(await write("create_board", { name })),
   renameBoard: async (id: string, name: string) =>
