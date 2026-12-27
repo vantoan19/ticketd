@@ -268,6 +268,16 @@ impl Fixture {
         request
     }
 
+    async fn wait_for_lead_submissions(&self, count: usize) {
+        // A paused clock can advance while the host is still preparing the input.
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            self.lead.wait_for_submissions(count),
+        )
+        .await
+        .unwrap();
+    }
+
     async fn lead_answers(&self, turn: &str, text: &str) {
         say(&self.lead, turn, text).await;
         end(&self.lead, turn, TurnOutcome::Completed).await;
@@ -646,7 +656,7 @@ async fn advice_asked_again_after_the_lead_replied_goes_with_the_next_message_on
         .send(&f.chat, None, "Go on.", SendMode::Auto)
         .await
         .unwrap();
-    settle().await;
+    f.wait_for_lead_submissions(2).await;
     let context = submits(&f.lead)[1].context.join("\n");
     assert!(context.contains("No idempotency key."), "{context}");
     assert!(
@@ -662,7 +672,7 @@ async fn advice_asked_again_after_the_lead_replied_goes_with_the_next_message_on
         .send(&f.chat, None, "And then?", SendMode::Auto)
         .await
         .unwrap();
-    settle().await;
+    f.wait_for_lead_submissions(3).await;
     let context = submits(&f.lead)[2].context.join("\n");
     assert!(!context.contains("No idempotency key."), "{context}");
 }
@@ -706,7 +716,7 @@ async fn after_a_quit_a_manual_resume_reuses_saved_advice_once() {
         .send(&f.chat, None, "Go on.", SendMode::Auto)
         .await
         .unwrap();
-    settle().await;
+    f.wait_for_lead_submissions(2).await;
     let context = submits(&f.lead)[1].context.join("\n");
     assert!(context.contains("Keys are missing."), "{context}");
     assert_eq!(
@@ -721,7 +731,7 @@ async fn after_a_quit_a_manual_resume_reuses_saved_advice_once() {
         .send(&f.chat, None, "And then?", SendMode::Auto)
         .await
         .unwrap();
-    settle().await;
+    f.wait_for_lead_submissions(3).await;
     let context = submits(&f.lead)[2].context.join("\n");
     assert!(!context.contains("Keys are missing."), "{context}");
 }
@@ -818,7 +828,7 @@ async fn a_resumed_request_publishes_one_answer_that_uses_the_saved_advice() {
     assert!(f.replies().is_empty());
 
     f.advice.resume(&f.chat).await.unwrap();
-    settle().await;
+    f.wait_for_lead_submissions(2).await;
     let again = &submits(&f.lead)[1];
     assert_eq!(again.text, "Can a retry charge twice?");
     assert!(again.context.join("\n").contains("Keys are missing."));
@@ -920,9 +930,7 @@ async fn an_interrupted_request_that_asked_no_advice_is_sent_again_only_on_resum
 
     f.advice.resume(&f.chat).await.unwrap();
     f.advice.resume(&f.chat).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(10), f.lead.wait_for_submissions(2))
-        .await
-        .unwrap();
+    f.wait_for_lead_submissions(2).await;
     let sent = submits(&f.lead);
     assert_eq!(sent.len(), 2, "once");
     assert_eq!(sent[1].text, "Can a retry charge twice?");
@@ -951,7 +959,7 @@ async fn a_stopped_or_overtaken_request_is_not_sent_again_on_resume() {
                 .send(&f.chat, None, "Never mind.", SendMode::Auto)
                 .await
                 .unwrap();
-            settle().await;
+            f.wait_for_lead_submissions(2).await;
             begin(&f.lead, "turn-2").await;
             f.lead_answers("turn-2", "All right.").await;
         }
@@ -976,6 +984,7 @@ async fn a_resume_that_never_reached_the_chat_can_be_repeated_and_is_sent_once()
 
     f.advice.resume(&f.chat).await.unwrap();
     f.advice.resume(&f.chat).await.unwrap();
+    f.wait_for_lead_submissions(2).await;
     settle().await;
     assert_eq!(submits(&f.lead).len(), 2);
     assert_eq!(f.resumable(), [false]);
@@ -1018,7 +1027,7 @@ async fn a_resume_that_never_left_is_dropped_once_the_person_carried_on() {
         .send(&f.chat, None, "Never mind.", SendMode::Auto)
         .await
         .unwrap();
-    settle().await;
+    f.wait_for_lead_submissions(2).await;
     begin(&f.lead, "turn-2").await;
     // This one is cut off too, which does not bring the old question back.
     end(&f.lead, "turn-2", TurnOutcome::Interrupted).await;

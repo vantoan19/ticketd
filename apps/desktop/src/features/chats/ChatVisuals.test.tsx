@@ -784,7 +784,7 @@ test("your message offers Copy and opens each of its images in a file tab", asyn
       ],
     },
   ]);
-  expect(button("Copy message")).toBeTruthy();
+  await screen.findByRole("button", { name: "Copy message" });
   for (const image of ["a", "b", "c", "d", "e"])
     expect(button(`Open image ${image}.png`)).toBeTruthy();
   fireEvent.click(button("Open image e.png"));
