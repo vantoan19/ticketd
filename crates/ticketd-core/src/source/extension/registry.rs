@@ -647,6 +647,25 @@ impl ExtensionRegistry {
         Ok(cache.engine.clone())
     }
 
+    /// Uses the same registry snapshot to check the reviewed approval and dispatch.
+    pub fn engine_for_approval(
+        &self,
+        provider: &str,
+        approval_revision: Option<&str>,
+    ) -> Result<Engine, SourceError> {
+        let engine = self.engine()?;
+        if let Some(expected) = approval_revision {
+            let approval = engine
+                .extension_approvals()
+                .and_then(|approvals| approvals.entries.get(provider))
+                .ok_or_else(|| retired_approval_error(provider))?;
+            if approval.launch.approval_revision()? != expected {
+                return Err(retired_approval_error(provider));
+            }
+        }
+        Ok(engine)
+    }
+
     pub fn is_development(&self, provider: &str) -> bool {
         self.cache
             .lock()
