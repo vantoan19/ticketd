@@ -74,11 +74,13 @@ under `DELETE` with `synchronous=FULL` cost 8.3 ms, against 1.8 ms under WAL,
 and a writer blocked readers. WAL alone makes each cold open slower (7 to
 9 ms), which is why it is enabled only inside the session.
 
-A change makes every visible read run again at once, about 36 on a full Files
-page. With SQLite's memory locks, sixteen connections opened together took
-374 ms each and one short read on sixteen warm ones 50 ms. Without them it is
-28 ms and 1.8 ms, for a tenth of the processor time (22 threads at about 90%
-load from other programs, both builds in turn).
+A change makes every visible read run again at once, about 20 on a Files page.
+With SQLite's memory locks, sixteen connections opened together took 374 ms
+each and one short read on sixteen warm ones 50 ms. Without them it is 28 ms and
+1.8 ms, for a tenth of the processor time (22 threads at about 90% load from
+other programs, both builds in turn). In the app, with 8,000 files, a connection
+opened after a change takes 11 ms instead of 58, and all reads are back after
+0.36 s instead of 0.45.
 
 A kept connection holds the shared lock rather than taking it per use, because
 the acquirer must know that no connection is still open before it swaps the
