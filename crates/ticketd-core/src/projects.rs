@@ -53,13 +53,9 @@ impl Project {
             .find(|project| {
                 std::iter::once(&project.path)
                     .chain(&project.paths)
-                    .any(|path| path_contains_folder(path, &folder))
+                    .any(|path| path_is_within(&folder, Path::new(path)))
             })
     }
-}
-
-fn path_contains_folder(stored: &str, folder: &Path) -> bool {
-    path_is_within(folder, Path::new(stored))
 }
 
 pub(crate) fn path_is_within(folder: &Path, root: &Path) -> bool {
@@ -97,7 +93,11 @@ pub(crate) fn paths_match(left: &Path, right: &Path) -> bool {
 }
 
 fn is_windows_reserved_name(component: &str) -> bool {
-    let stem = component.split('.').next().unwrap_or(component);
+    let stem = component
+        .split('.')
+        .next()
+        .unwrap_or(component)
+        .trim_end_matches(' ');
     let mut chars = stem.chars();
     match (
         chars.next().map(|c| c.to_ascii_uppercase()),
@@ -123,6 +123,9 @@ fn is_safe_win32_component(component: &str) -> bool {
         && component != "."
         && component != ".."
         && !component.ends_with(['.', ' '])
+        && !component
+            .chars()
+            .any(|c| matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*') || (c as u32) < 0x20)
         && !is_windows_reserved_name(component)
 }
 
@@ -554,6 +557,14 @@ impl Workspace {
                         )?;
                     }
                 }
+                for target_variant in stored_path_variants(&path) {
+                    if target_variant != path {
+                        tx.execute(
+                            "DELETE FROM project_checkouts WHERE project_id = ?1 AND path = ?2",
+                            params![id, target_variant],
+                        )?;
+                    }
+                }
                 // Also when the path is unchanged: a path an older version left behind after
                 // its checkout was unregistered is registered again by naming it.
                 tx.execute(
@@ -906,15 +917,15 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn path_contains_folder_matches_verbatim_stored_path_with_ordinary_folder() {
-        let verbatim_project_path = r"\\?\C:\Users\me\code\app";
-        assert!(path_contains_folder(
-            verbatim_project_path,
-            Path::new(r"C:\Users\me\code\app\nested")
+    fn path_is_within_matches_verbatim_stored_path_with_ordinary_folder() {
+        let verbatim_project_path = Path::new(r"\\?\C:\Users\me\code\app");
+        assert!(path_is_within(
+            Path::new(r"C:\Users\me\code\app\nested"),
+            verbatim_project_path
         ));
-        assert!(path_contains_folder(
-            r"C:\Users\me\code\app",
-            Path::new(r"\\?\C:\Users\me\code\app\nested")
+        assert!(path_is_within(
+            Path::new(r"\\?\C:\Users\me\code\app\nested"),
+            Path::new(r"C:\Users\me\code\app")
         ));
         let deep = format!(r"\\?\C:\Users\me\repo\{}", "a".repeat(260));
         assert!(path_is_within(
@@ -924,18 +935,39 @@ mod tests {
     }
 
     #[test]
-    fn path_contains_folder_string_variants_match_across_platforms() {
+    fn path_is_within_string_variants_match_across_platforms() {
         let variants = stored_path_variants(r"\\?\C:\Users\me\code\app");
         assert!(variants.iter().any(|v| v == r"C:\Users\me\code\app"));
         // On non-Windows hosts `\` is not a separator, so simulate folder prefixes on Windows
         // semantics using exact component equality (`folder == variant`) as well.
-        assert!(path_contains_folder(
-            r"\\?\C:\Users\me\code\app",
-            Path::new(r"C:\Users\me\code\app")
-        ));
-        assert!(path_contains_folder(
-            r"C:\Users\me\code\app",
+        assert!(path_is_within(
+            Path::new(r"C:\Users\me\code\app"),
             Path::new(r"\\?\C:\Users\me\code\app")
         ));
+        assert!(path_is_within(
+            Path::new(r"\\?\C:\Users\me\code\app"),
+            Path::new(r"C:\Users\me\code\app")
+        ));
+    }
+
+    #[test]
+    fn simplify_windows_verbatim_keeps_reserved_and_forbidden_win32_components() {
+        assert_eq!(
+            simplify_windows_verbatim_str(r"\\?\C:\Users\me\CON .txt"),
+            None
+        );
+        assert_eq!(simplify_windows_verbatim_str(r"\\?\C:\Users\me\CON:"), None);
+        assert_eq!(
+            simplify_windows_verbatim_str(r"\\?\C:\Users\me\bad*name"),
+            None
+        );
+        assert_eq!(
+            simplify_windows_verbatim_str(r"\\?\C:\Users\me\bad?name"),
+            None
+        );
+        assert_eq!(
+            simplify_windows_verbatim_str("\\\\?\\C:\\Users\\me\\bad\x01name"),
+            None
+        );
     }
 }

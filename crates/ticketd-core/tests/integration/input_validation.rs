@@ -165,7 +165,37 @@ fn windows_projects_strip_verbatim_prefix_and_keep_existing_verbatim_rows_workin
     assert_eq!(renamed.paths, vec![project.path.clone()]);
     assert_eq!(renamed.path, project.path);
 
-    let removed = workspace.remove_checkout(&project.id, &verbatim).unwrap();
+    // Switching primary to an existing verbatim secondary checkout collapses the verbatim row.
+    let second_dir = dir.path().join("second");
+    std::fs::create_dir_all(&second_dir).unwrap();
+    let second_registered = workspace
+        .register_checkout(&project.id, second_dir.to_str().unwrap())
+        .unwrap();
+    let second_ordinary = second_registered
+        .paths
+        .iter()
+        .find(|p| **p != project.path)
+        .unwrap()
+        .clone();
+    let second_verbatim = format!(r"\\?\{second_ordinary}");
+    drop(workspace);
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute(
+        "UPDATE project_checkouts SET path = ?1 WHERE project_id = ?2 AND path = ?3",
+        rusqlite::params![second_verbatim, project.id, second_ordinary],
+    )
+    .unwrap();
+    drop(conn);
+    let mut workspace = Workspace::open(&db).unwrap();
+    let switched = workspace
+        .edit_project(&project.id, "WinRenamed", second_dir.to_str().unwrap())
+        .unwrap();
+    assert_eq!(switched.path, second_ordinary);
+    assert_eq!(switched.paths, vec![second_ordinary]);
+
+    let removed = workspace
+        .remove_checkout(&project.id, &second_verbatim)
+        .unwrap();
     assert!(removed.paths.is_empty());
     assert!(removed.path.is_empty());
 }
