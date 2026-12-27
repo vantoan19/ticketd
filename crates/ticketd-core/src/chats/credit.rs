@@ -314,13 +314,7 @@ impl Placing {
         activities.sort_unstable();
         // SQLite drives this join from the covering Step index. Check for a window
         // first so a Chat with none doesn't walk every Step just to find that out.
-        let mut statement = connection.prepare(
-            "SELECT t.sub_agent_id, w.history_start, w.history_end, w.activities_start, w.activities_end, t.state = 'running', w.writes, t.position
-             FROM (SELECT 1 FROM chat_step_windows WHERE chat_id = ?1 LIMIT 1) AS has_windows
-             CROSS JOIN chat_tools t
-             JOIN chat_step_windows w ON t.chat_id = w.chat_id AND t.id = w.tool_id
-             WHERE w.chat_id = ?1",
-        )?;
+        let mut statement = connection.prepare(include_str!("credit_windows.sql"))?;
         let mut rows = statement.query([chat_id])?;
         while let Some(row) = rows.next()? {
             let mut window = Window {
