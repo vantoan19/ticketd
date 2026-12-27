@@ -372,6 +372,7 @@ async fn a_deadline_before_writing_is_a_definite_no_send() {
                 approval: None,
                 sent: false,
             },
+            false,
         )
         .await;
     assert!(matches!(result, Err(Fault::NotSent)));
@@ -969,24 +970,71 @@ fn a_publication_canceled_during_the_cold_handshake_was_never_sent() {
 
 #[test]
 fn replacement_during_a_warm_publication_keeps_the_attempt_unresolved() {
-    publication_during_replacement(false);
+    publication_during_replacement("hold-publication", false, None);
 }
 
 #[test]
 fn a_confirmed_receipt_from_a_retired_approval_is_kept_for_reconciliation() {
-    publication_during_replacement(true);
+    publication_during_replacement("hold-publication", true, Some("33"));
 }
 
-fn publication_during_replacement(confirmed_receipt: bool) {
+#[test]
+fn a_publication_receipt_returned_after_retirement_cancel_is_kept_for_reconciliation() {
+    publication_during_replacement("hold-publication-confirmed", false, Some("33"));
+}
+
+#[test]
+fn a_publication_reply_after_explicit_cancellation_or_timeout_is_discarded() {
+    let scratch = tempfile::tempdir().unwrap();
+    let registry = ExtensionRegistry::new(scratch.path().join("extensions"));
+    registry.set_host_limits(Limits {
+        request: Duration::from_secs(2),
+        ..Limits::default()
+    });
+    install_fixture(&registry, &fixture_folder());
+    let listener = fixture_listener();
+    let mut config = configuration("hold-publication-confirmed");
+    config.insert(
+        "port".into(),
+        listener.local_addr().unwrap().port().to_string().into(),
+    );
+    let request = conformance::publication_search().request;
+    let engine = registry
+        .engine()
+        .unwrap()
+        .for_connection("scripted", "scripted", &config);
+    for cancel in [true, false] {
+        let control = RefreshControl::default();
+        let controlled = engine.clone().with_refresh_control(control.clone());
+        let error = thread::scope(|scope| {
+            let publishing = scope.spawn(|| controlled.publish("scripted", &config, &request));
+            let _held = fixture_socket(&listener, Duration::from_secs(10));
+            if cancel {
+                control.cancel();
+            }
+            publishing.join().unwrap().unwrap_err()
+        });
+        if cancel {
+            assert!(matches!(error, SourceError::RefreshCanceled), "{error}");
+        } else {
+            assert!(
+                matches!(&error, SourceError::Unavailable(message) if message.contains("timed out")),
+                "{error}"
+            );
+        }
+    }
+}
+
+fn publication_during_replacement(mode: &str, release_reply: bool, known_issue: Option<&str>) {
     use crate::{
         Error, Workspace,
-        source::{AttemptState, PublicationError, PublishOptions},
+        source::{AttemptState, PublicationError, PublishOptions, Resolution, ResolveOptions},
     };
 
     let scratch = tempfile::tempdir().unwrap();
     let folder = scratch.path().join("extensions");
     let registry = ExtensionRegistry::new(folder.clone());
-    if confirmed_receipt {
+    if release_reply {
         registry.set_host_limits(Limits {
             observe_approvals: false,
             ..Limits::default()
@@ -996,7 +1044,7 @@ fn publication_during_replacement(confirmed_receipt: bool) {
     package_for(&replacement, "scripted");
     install_fixture(&registry, &fixture_folder());
     let listener = fixture_listener();
-    let mut config = configuration("hold-publication");
+    let mut config = configuration(mode);
     config.insert(
         "port".into(),
         listener.local_addr().unwrap().port().to_string().into(),
@@ -1017,7 +1065,7 @@ fn publication_during_replacement(confirmed_receipt: bool) {
         let publish = scope.spawn(|| workspace.publish_ticket(&engine, &ticket, &options));
         let request = fixture_socket(&listener, Duration::from_secs(10));
         replace_extension_process(&folder, &replacement);
-        if confirmed_receipt {
+        if release_reply {
             request.shutdown(std::net::Shutdown::Write).unwrap();
         }
         let outcome = publish.join().unwrap();
@@ -1043,9 +1091,9 @@ fn publication_during_replacement(confirmed_receipt: bool) {
             .issue
             .as_ref()
             .map(|issue| issue.identity.id.as_str()),
-        confirmed_receipt.then_some("33")
+        known_issue
     );
-    if confirmed_receipt {
+    if known_issue.is_some() {
         let review = reopened
             .review_publication(&registry.engine().unwrap(), &ticket, false)
             .unwrap();
@@ -1076,6 +1124,22 @@ fn publication_during_replacement(confirmed_receipt: bool) {
         "{retry:?}"
     );
     assert_eq!(reopened.publication_attempts(&ticket).unwrap(), attempts);
+    if known_issue.is_some() {
+        let resolved = reopened
+            .resolve_publication(
+                &registry.engine().unwrap(),
+                &ticket,
+                &ResolveOptions {
+                    resolution: Resolution::Attach { issue: None },
+                    now: None,
+                    agent: None,
+                    accept_different_content: false,
+                },
+            )
+            .unwrap();
+        assert_eq!(resolved.attempt.state, AttemptState::Succeeded);
+        assert!(reopened.show_ticket(&ticket).unwrap().source.is_some());
+    }
 }
 
 #[test]
@@ -1086,6 +1150,71 @@ fn retired_discovery_cannot_save_connection_settings() {
 #[test]
 fn retired_account_check_cannot_save_connection_credentials() {
     retired_settings_verification("check_connection");
+}
+
+#[test]
+fn a_retired_account_test_cannot_record_a_credential_rejection() {
+    use crate::{Error, Workspace};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let folder = scratch.path().join("extensions");
+    let registry = ExtensionRegistry::new(folder.clone());
+    // Hold the reply after handoff to exercise the Workspace acceptance gate.
+    registry.set_host_limits(Limits {
+        observe_approvals: false,
+        ..Limits::default()
+    });
+    let package = scratch.path().join("package");
+    let hold = scratch.path().join("hold");
+    package_for(&package, "scripted");
+    fixture_arguments(
+        &package,
+        json!([
+            "driver.mjs",
+            "hold-reply",
+            "check_connection",
+            hold,
+            "reject-credentials"
+        ]),
+    );
+    install_fixture(&registry, &package);
+    let listener = fixture_listener();
+    let mut config = configuration("valid");
+    config.insert(
+        "port".into(),
+        listener.local_addr().unwrap().port().to_string().into(),
+    );
+    let engine = registry.engine().unwrap();
+    let database = scratch.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&database).unwrap();
+    workspace
+        .add_source_connection(&engine, "scripted", None, None, &config)
+        .unwrap();
+    let before = workspace.source_statuses().unwrap();
+    std::fs::write(&hold, "").unwrap();
+
+    let outcome = thread::scope(|scope| {
+        let test = scope.spawn(|| workspace.test_source_connection(&engine, "scripted"));
+        let reply = fixture_socket(&listener, Duration::from_secs(10));
+        replace_extension_process(&folder, &fixture_folder());
+        reply.shutdown(std::net::Shutdown::Write).unwrap();
+        test.join().unwrap()
+    });
+
+    drop(workspace);
+    let mut reopened = Workspace::open(&database).unwrap();
+    assert_eq!(reopened.source_statuses().unwrap(), before);
+    let Error::Source(error) = outcome.unwrap_err() else {
+        panic!("expected an extension retirement error");
+    };
+    assert!(error.to_string().contains("removed or replaced"), "{error}");
+    assert_eq!(
+        reopened
+            .test_source_connection(&registry.engine().unwrap(), "scripted")
+            .unwrap()
+            .account,
+        "octo"
+    );
 }
 
 fn retired_settings_verification(method: &str) {
