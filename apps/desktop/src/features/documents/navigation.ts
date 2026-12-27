@@ -10,9 +10,9 @@ export const PlanNavigation = createContext<
   ((id: string, options?: RecordClickOptions) => void) | null
 >(null);
 
-/** Opens a board, or a note on its board. */
+/** Opens a board, or a note on its board (several of one board's together). */
 export const WhiteboardNavigation = createContext<
-  ((link: { board: string } | { note: string }) => void) | null
+  ((link: { board: string } | { note: string | string[] }) => void) | null
 >(null);
 
 /** Follows a `ticketd://artifact/` link. */

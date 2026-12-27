@@ -133,8 +133,8 @@ pub use whiteboard_find::{
 };
 pub use whiteboard_trash::Trashed;
 pub use whiteboards::{
-    Board, BoardPreview, NOTE_WIDTH, NewNote, Note, NoteChange, NoteSource, Place, PreviewNote,
-    SCRATCHPAD_BOARD_ID,
+    Board, BoardPreview, NOTE_WIDTH, NewNote, Note, NoteChange, NoteMark, NoteSource, Place,
+    PreviewNote, SCRATCHPAD_BOARD_ID,
 };
 mod duplicates;
 pub use duplicates::{
@@ -397,7 +397,7 @@ pub use chats::{
     ChatTurnStarter, ChatTurnState, ChatWorkflowGuide, ChatWorkflowGuideStatus,
     ChatWorkflowGuideView, ChatWriteCredit, CliChatLinkResult, CliChatLinksResult, CodexAccount,
     FolderChat, NewBranchChat, NewChat, PreparedChatInput, ReviewHandoff, ReviewHandoffUnavailable,
-    SelectedChatFile, SubAgentLinkedTicket, TicketLinkedSubAgent, TicketWorkAction,
+    RewrittenNote, SelectedChatFile, SubAgentLinkedTicket, TicketLinkedSubAgent, TicketWorkAction,
     TicketWorkAttempt, TicketWorkReceipt, TicketWorkState, TicketWorkWorker, TicketWriteCredits,
     TicketWritingAgent, sub_agent_title,
 };

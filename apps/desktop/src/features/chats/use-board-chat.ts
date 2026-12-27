@@ -19,7 +19,7 @@ export function useBoardChat(
   const wrote = useWrote();
   const board = useMemo<BoardChat | null>(() => {
     if (!boardId) return null;
-    const show = (noteId: string, kept = false) =>
+    const show = (noteId: string | string[], kept = false) =>
       void window.dispatchEvent(
         new CustomEvent(SHOW_NOTE, { detail: { boardId, noteId, kept } }),
       );
@@ -38,6 +38,7 @@ export function useBoardChat(
       show(note.id, true);
     };
     return {
+      boardId,
       show: (noteId) => show(noteId),
       opened: (id) => {
         harness.current = id;

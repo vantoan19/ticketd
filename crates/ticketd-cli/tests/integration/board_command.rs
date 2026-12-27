@@ -221,3 +221,30 @@ fn a_note_written_from_a_chat_is_its_agents() {
         assert_eq!(note.chat_id.as_ref(), Some(&chat.id));
     }
 }
+
+#[test]
+fn an_agents_stale_rewrite_goes_beside_the_note_and_says_so() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    let added = run(
+        &path,
+        &["board", "add", SCRATCHPAD_BOARD_ID, "--body", "Mine now"],
+    );
+    let note = added["notes"][0]["id"].as_str().unwrap();
+    let change = [
+        "board", "change", note, "--body", "Theirs", "--agent", "codex",
+    ];
+    let blind = command(&path, &change).output().unwrap();
+    assert_eq!(blind.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&blind.stderr).contains("--was-file"));
+
+    let mut stale = change.to_vec();
+    stale.extend(["--was", "Mine then"]);
+    let said = run(&path, &stale);
+    assert_ne!(said["notes"][0]["id"], note);
+    assert!(
+        said["notice"].as_str().unwrap().contains("beside"),
+        "{said}"
+    );
+    assert_eq!(run(&path, &["board", "note", note])["body"], "Mine now");
+}

@@ -20,6 +20,7 @@ import {
   stopMarkerText,
   type TranscriptPart,
   type TurnRow,
+  changeLine,
 } from "./model";
 import { isContextInjectionStep } from "./stretch";
 import type { TranscriptDetail } from "./transcript-detail";
@@ -83,6 +84,9 @@ function recordText(change: RecordChange, includeArticle = true) {
       return `Moved ${change.reference}${goneWords(change.gone)} to ${change.to}`;
     case "update":
       return `Posted an update on ${change.reference}${goneWords(change.gone)}`;
+    case "notes_added":
+    case "notes_rewritten":
+      return changeLine(change);
     case "document":
       return `Created ${includeArticle ? "the Document " : ""}${change.title}${goneWords(change.gone)}`;
   }

@@ -353,6 +353,26 @@ blockquote.chat-quote {
 .chat-records-ref:hover {
   color: var(--interactive);
 }
+/* A board receipt reads at the Whiteboards design's size, in the Chat pane too. */
+.chat-pane .chat-records:has(.chat-records-notes),
+.chat-records:has(.chat-records-notes) {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+/* "3 notes": words, not a reference, so they keep the row's own type. */
+.chat-records .chat-records-notes > * {
+  padding: 0;
+  margin: 0;
+  border-radius: var(--tag-radius);
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.chat-records .chat-records-notes > *:hover {
+  color: var(--link-foreground);
+}
 .chat-records-more {
   display: inline-flex;
   flex: none;

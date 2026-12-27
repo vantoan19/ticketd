@@ -133,7 +133,8 @@ export function useNoteEdit(
     if (!board.list.some((item) => item.id === edit.id)) return beside(20);
     let conflict = false;
     const saved = await board.commit(
-      [{ id: edit.id, body, was: edit.was }],
+      // An agent may have rewritten it meanwhile: these words stay here.
+      [{ id: edit.id, body, was: edit.was, keep_mine: true }],
       board.list,
       (error) => (conflict = toFailure(error).kind === "conflict"),
     );

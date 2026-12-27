@@ -63,7 +63,14 @@ it("takes back and redoes text, additions, moves, width and color", async () => 
     [{ id: "n1", color: "" }],
     [{ id: "n1", width: 240 }],
     [{ id: "n1", x: 84, y: 64 }],
-    [{ id: "n1", body: "Wrap the bowls", was: "Wrap the cups" }],
+    [
+      {
+        id: "n1",
+        body: "Wrap the bowls",
+        was: "Wrap the cups",
+        mark: { author: null, chat_id: null },
+      },
+    ],
   ]);
   expect(result.current.undo.canUndo).toBe(false);
 
